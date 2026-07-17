@@ -1,0 +1,2 @@
+{"file":".trellis/spec/jovemail/unified-mail-architecture.md","reason":"实现任务使用的规划基线：provider、mailbox、ingress、message 和安全边界。"}
+{"file":".trellis/tasks/07-17-jovemail-unified-mail-platform/research/reference-code-analysis.md","reason":"HloolMail、ShiroMail、outlookEmail 的源码依据，以及为 JoveMail 选择或拒绝的模式。"}

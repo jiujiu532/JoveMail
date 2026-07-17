@@ -1,0 +1,352 @@
+.settings-menu {
+  --settings-control-width: 6.9rem;
+  display: grid;
+  width: var(--settings-control-width);
+  max-width: calc(100vw - 2.75rem);
+  align-items: center;
+  gap: 0.42rem;
+}
+
+.settings-menu-admin {
+  --settings-control-width: 8.35rem;
+  width: max-content;
+  grid-template-columns: max-content var(--settings-control-width);
+  column-gap: 0.85rem;
+  row-gap: 0.45rem;
+}
+
+.settings-row {
+  display: grid;
+  gap: 0.22rem;
+}
+
+.settings-menu-admin .settings-row {
+  display: contents;
+}
+
+.settings-label {
+  align-self: center;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 660;
+  line-height: 1;
+}
+
+.settings-menu-admin .settings-label {
+  color: var(--foreground);
+  font-size: 0.86rem;
+  font-weight: 620;
+}
+
+.theme-toggle-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: var(--settings-control-width);
+  justify-content: start;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--panel) 82%, var(--soft));
+  padding: 0.12rem;
+}
+
+.theme-choice {
+  display: grid;
+  width: 2.02rem;
+  height: 2rem;
+  justify-self: center;
+  align-self: center;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--muted);
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.theme-choice:hover,
+.theme-choice-active {
+  border-color: color-mix(in srgb, var(--focus) 35%, var(--border));
+  background: color-mix(in srgb, var(--focus) 12%, var(--panel));
+  color: var(--foreground);
+}
+
+.theme-choice-active {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--focus) 18%, transparent);
+}
+
+.settings-select-shell {
+  position: relative;
+  display: flex;
+  width: var(--settings-control-width);
+  min-width: 0;
+  justify-self: start;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--panel) 82%, var(--soft));
+}
+
+.settings-select {
+  width: 100%;
+  height: 2.25rem;
+  min-width: 0;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  outline: none;
+  padding: 0 2rem 0 0.75rem;
+  font-size: 0.86rem;
+}
+
+.settings-select-icon {
+  position: absolute;
+  right: 0.68rem;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.settings-select-shell:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--focus-soft);
+}
+
+.settings-popover {
+  position: absolute;
+  top: calc(100% + 0.8rem);
+  right: 0;
+  z-index: 40;
+  width: min(22rem, calc(100vw - 2rem));
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  padding: 0.85rem;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(18px);
+  animation: popover-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.settings-popover-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.8rem;
+}
+
+.settings-popover-header h2 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.settings-popover-header p {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.settings-close {
+  display: grid;
+  width: 1.8rem;
+  height: 1.8rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--soft);
+  color: var(--foreground);
+}
+
+.settings-field {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.7rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.settings-field input {
+  height: 2.25rem;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--soft);
+  color: var(--foreground);
+  padding: 0 0.7rem;
+  outline: none;
+}
+
+.settings-field input:focus {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--focus-soft);
+}
+
+.settings-action {
+  display: flex;
+  width: 100%;
+  height: 2.35rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.settings-version-control {
+  display: grid;
+  width: var(--settings-control-width);
+  min-width: 0;
+  justify-self: start;
+  gap: 0.38rem;
+}
+
+.settings-version-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  align-self: center;
+  justify-self: start;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--panel) 82%, var(--soft));
+  padding: 0.12rem 0.42rem 0.12rem 0.72rem;
+}
+
+.settings-version-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.settings-version-refresh {
+  display: grid;
+  flex: 0 0 auto;
+  width: 1.4rem;
+  height: 1.4rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: transparent;
+  color: var(--muted);
+  transition: color 180ms ease, border-color 180ms ease;
+}
+
+.settings-version-refresh:hover {
+  color: var(--foreground);
+  border-color: var(--focus);
+}
+
+.settings-version-refresh:disabled {
+  cursor: default;
+  opacity: 0.74;
+}
+
+.settings-version-refresh-spin {
+  animation: spin 0.8s linear infinite;
+}
+
+.settings-version-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.42rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+  padding: 0.46rem 0.5rem;
+}
+
+.settings-version-card-available {
+  border-color: color-mix(in srgb, var(--focus) 36%, var(--border));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--focus) 13%, transparent), transparent 62%),
+    color-mix(in srgb, var(--panel) 86%, var(--soft));
+}
+
+.settings-version-card-current {
+  border-color: color-mix(in srgb, var(--good) 30%, var(--border));
+}
+
+.settings-version-card-error {
+  border-color: color-mix(in srgb, var(--bad) 34%, var(--border));
+}
+
+.settings-version-card-icon {
+  display: grid;
+  width: 1.35rem;
+  height: 1.35rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.42rem;
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  color: var(--muted);
+}
+
+.settings-version-card-available .settings-version-card-icon {
+  border-color: color-mix(in srgb, var(--focus) 32%, var(--border));
+  color: var(--focus);
+}
+
+.settings-version-card-current .settings-version-card-icon {
+  color: var(--good);
+}
+
+.settings-version-card-error .settings-version-card-icon {
+  color: var(--bad);
+}
+
+.settings-version-card-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.12rem;
+}
+
+.settings-version-card-copy strong {
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.settings-version-card-action {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 34%, var(--border));
+  border-radius: 0.48rem;
+  background: color-mix(in srgb, var(--focus) 12%, var(--panel));
+  color: var(--foreground);
+  padding: 0.36rem 0.48rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.settings-version-card-action:hover {
+  border-color: var(--focus);
+  background: color-mix(in srgb, var(--focus) 18%, var(--panel));
+  transform: translateY(-1px);
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}

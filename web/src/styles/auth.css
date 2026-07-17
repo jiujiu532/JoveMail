@@ -1,0 +1,505 @@
+.auth-panel {
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.95rem;
+  background: color-mix(in srgb, var(--background) 92%, transparent);
+  padding: 0.85rem;
+  box-shadow: 0 24px 90px rgba(15, 15, 15, 0.1);
+  backdrop-filter: blur(18px);
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--soft) 72%, transparent);
+  padding: 0.16rem;
+}
+
+.auth-tabs button {
+  height: 2.15rem;
+  border: 0;
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 720;
+  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.auth-tabs .auth-tab-active {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+}
+
+.auth-heading {
+  padding: 1.05rem 0.25rem 0.8rem;
+}
+
+.auth-heading h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 780;
+}
+
+.auth-heading p {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.65;
+}
+
+.auth-form {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.auth-loading-state {
+  min-height: 17.25rem;
+  color: var(--muted);
+}
+
+.auth-form-skeleton {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.auth-skeleton-line,
+.auth-skeleton-input,
+.auth-skeleton-button,
+.auth-skeleton-divider {
+  display: block;
+  overflow: hidden;
+  border-radius: 0.65rem;
+  background:
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--background) 72%, transparent), transparent),
+    color-mix(in srgb, var(--soft) 74%, var(--border));
+  background-size: 220% 100%;
+  animation: loading-state-sheen 1.8s ease-in-out infinite;
+}
+
+.auth-skeleton-line {
+  width: 58%;
+  height: 0.8rem;
+  margin: 0.12rem 0.25rem;
+  border-radius: 999px;
+}
+
+.auth-skeleton-line-wide {
+  width: 76%;
+}
+
+.auth-skeleton-input {
+  height: 2.55rem;
+}
+
+.auth-skeleton-button {
+  height: 2.55rem;
+  background-color: color-mix(in srgb, var(--foreground) 9%, var(--soft));
+}
+
+.auth-skeleton-button-muted {
+  background-color: color-mix(in srgb, var(--soft) 86%, var(--border));
+}
+
+.auth-skeleton-divider {
+  width: 100%;
+  height: 1px;
+  margin: 0.35rem 0;
+  border-radius: 999px;
+}
+
+.auth-submit {
+  width: 100%;
+}
+
+.auth-turnstile-widget {
+  display: flex;
+  min-height: 65px;
+  align-items: center;
+  justify-content: center;
+}
+
+.auth-turnstile-error {
+  margin: -0.2rem 0 0;
+  border: 1px solid color-mix(in srgb, var(--danger, #dc2626) 28%, var(--border));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--danger, #dc2626) 8%, var(--background));
+  color: color-mix(in srgb, var(--danger, #dc2626) 82%, var(--foreground));
+  padding: 0.55rem 0.65rem;
+  font-size: 0.76rem;
+  font-weight: 680;
+  line-height: 1.45;
+}
+
+.auth-captcha-box {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.auth-captcha-challenge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.25rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.auth-captcha-challenge span {
+  min-height: 2.4rem;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 70%, var(--background));
+  color: var(--foreground);
+  padding: 0.45rem 0.65rem;
+  font-size: 0.86rem;
+  font-weight: 780;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.auth-verification-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, auto);
+  gap: 0.5rem;
+  align-items: start;
+}
+
+.auth-verification-request {
+  min-height: 2.55rem;
+  white-space: nowrap;
+}
+
+.auth-verification-hint {
+  margin: -0.3rem 0 0 0.25rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+.oauth-login-box {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.8rem;
+}
+
+.oauth-login-box-primary {
+  margin-top: 0;
+}
+
+.oauth-login-divider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 760;
+}
+
+.oauth-login-divider::before,
+.oauth-login-divider::after {
+  height: 1px;
+  background: var(--border);
+  content: "";
+}
+
+.oauth-login-actions {
+  display: grid;
+  gap: 0.5rem;
+}
+
+@media (min-width: 460px) {
+  .oauth-login-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 459px) {
+  .auth-verification-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.oauth-login-button {
+  display: inline-flex;
+  min-height: 2.45rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 0.55rem 0.7rem;
+  font-size: 0.84rem;
+  font-weight: 720;
+  line-height: 1.25;
+  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
+}
+
+.oauth-login-button:hover {
+  border-color: color-mix(in srgb, var(--focus) 38%, var(--border));
+  background: color-mix(in srgb, var(--focus) 8%, var(--background));
+  transform: translateY(-1px);
+}
+
+/* ── Submit loading state ── */
+
+.auth-submit-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.auth-submit-loading::before {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
+  border: 2px solid color-mix(in srgb, var(--background) 60%, transparent);
+  border-top-color: currentColor;
+  border-radius: 999px;
+  content: "";
+  animation: auth-spin 600ms linear infinite;
+}
+
+@keyframes auth-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Confirm password transition ── */
+
+.auth-confirm-wrapper {
+  overflow: hidden;
+  max-height: 4rem;
+  opacity: 1;
+  transition: max-height 250ms ease, opacity 250ms ease;
+}
+
+.auth-confirm-wrapper.auth-confirm-collapsed {
+  max-height: 0;
+  opacity: 0;
+}
+
+.auth-confirm-wrapper .input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* ── Password hint ── */
+
+.auth-password-hint {
+  margin: -0.35rem 0 -0.1rem 0.2rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.45;
+  animation: landing-rise 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── OAuth error fallback ── */
+
+.oauth-error-fallback {
+  margin: 0.5rem 0 0;
+  color: var(--destructive, #e65054);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.oauth-error-alert {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  margin: -0.25rem 0 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, var(--border));
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--warn) 8%, var(--background));
+  padding: 0.78rem;
+}
+
+.oauth-error-alert-icon {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--border));
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--background) 74%, transparent);
+  color: var(--warn);
+}
+
+.oauth-error-alert-content {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.oauth-error-alert h3 {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.92rem;
+  font-weight: 780;
+}
+
+.oauth-error-alert p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.oauth-error-alert .btn-secondary {
+  justify-self: start;
+  min-height: 2.15rem;
+  padding: 0.45rem 0.65rem;
+}
+
+/* ── Page terms footer ── */
+
+.auth-page-terms {
+  margin-top: 1rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.auth-page-terms a {
+  color: var(--focus);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.auth-page-terms a:hover {
+  color: var(--foreground);
+}
+
+/* ── Legal page ── */
+
+.legal-page {
+  min-height: 100vh;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.legal-page-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.5rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--background) 92%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.legal-page-header h1 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.legal-back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.legal-back-button:hover {
+  background: var(--soft);
+  border-color: color-mix(in srgb, var(--foreground) 20%, var(--border));
+}
+
+.legal-page-content {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+.legal-page-content h1 {
+  margin: 2rem 0 1rem;
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+
+.legal-page-content h2 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.5rem;
+}
+
+.legal-page-content h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.1rem;
+  font-weight: 650;
+}
+
+.legal-page-content p {
+  margin: 0.75rem 0;
+  line-height: 1.75;
+}
+
+.legal-page-content ul {
+  margin: 0.75rem 0;
+  padding-left: 1.5rem;
+}
+
+.legal-page-content li {
+  margin: 0.35rem 0;
+  line-height: 1.65;
+}
+
+.legal-page-content strong {
+  font-weight: 650;
+}
+
+.legal-page-content code {
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.3rem;
+  background: var(--soft);
+  font-size: 0.88em;
+}
+
+.legal-page-content hr {
+  margin: 2rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.legal-page-content table {
+  width: 100%;
+  margin: 1rem 0;
+  border-collapse: collapse;
+}
+
+.legal-page-content th,
+.legal-page-content td {
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  text-align: left;
+  font-size: 0.9rem;
+}
+
+.legal-page-content th {
+  background: var(--soft);
+  font-weight: 650;
+}

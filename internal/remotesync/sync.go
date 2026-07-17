@@ -1,0 +1,335 @@
+package remotesync
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"jovemail/internal/models"
+	"jovemail/internal/secret"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Runner performs remote mailbox synchronization into local messages.
+type Runner struct {
+	DB         *gorm.DB
+	Secrets    *secret.Cipher
+	Graph      *GraphClient
+	IMAPDialTLS func(network, addr string) (interface{ /* set via IMAPFetch.DialTLS */ }, error)
+	// For tests
+	IMAPFetchFunc func(host, user, pass string, limit int) ([]IMAPMessage, error)
+	GraphListFunc func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
+	GraphTokenFunc func(ctx context.Context, clientID, refreshToken, scope string) (string, error)
+}
+
+type Result struct {
+	ConnectionID uint   `json:"connection_id"`
+	Status       string `json:"status"`
+	Imported     int    `json:"imported"`
+	Message      string `json:"message"`
+}
+
+type extraConfig struct {
+	ClientID  string `json:"client_id"`
+	IMAPHost  string `json:"imap_host"`
+	IMAPPort  int    `json:"imap_port"`
+	GraphScope string `json:"graph_scope"`
+}
+
+func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID uint) (Result, error) {
+	var conn models.RemoteConnection
+	if err := r.DB.WithContext(ctx).Where("id = ? AND owner_id = ?", connectionID, ownerID).First(&conn).Error; err != nil {
+		return Result{}, err
+	}
+	plain, err := openSecret(r.Secrets, conn.SecretCipher)
+	if err != nil || strings.TrimSpace(plain) == "" {
+		_ = r.mark(ctx, &conn, "reauthorization_required", "secret missing or undecryptable")
+		return Result{ConnectionID: conn.ID, Status: "reauthorization_required", Message: "secret missing"}, fmt.Errorf("secret unavailable")
+	}
+
+	if conn.ProviderKind == "microsoft_imap" {
+		if conn.SecretKind != "oauth_refresh" {
+			_ = r.mark(ctx, &conn, "reauthorization_required", "imap requires oauth_refresh")
+			return Result{ConnectionID: conn.ID, Status: "reauthorization_required"}, fmt.Errorf("invalid secret kind for microsoft_imap")
+		}
+		if conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") && !strings.Contains(strings.ToLower(conn.ScopesJSON), "imap") {
+			_ = r.mark(ctx, &conn, "reauthorization_required", "graph-only scopes cannot fallback to imap")
+			return Result{ConnectionID: conn.ID, Status: "reauthorization_required"}, fmt.Errorf("graph-only scopes")
+		}
+	}
+
+	var extra extraConfig
+	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
+		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
+	}
+
+	imported := 0
+	switch conn.ProviderKind {
+	case "microsoft_graph":
+		n, err := r.syncGraph(ctx, &conn, ownerID, plain, extra)
+		if err != nil {
+			_ = r.mark(ctx, &conn, "degraded", err.Error())
+			return Result{ConnectionID: conn.ID, Status: "degraded", Message: err.Error()}, err
+		}
+		imported = n
+	case "microsoft_imap":
+		n, err := r.syncMicrosoftIMAP(ctx, &conn, ownerID, plain, extra)
+		if err != nil {
+			_ = r.mark(ctx, &conn, "degraded", err.Error())
+			return Result{ConnectionID: conn.ID, Status: "degraded", Message: err.Error()}, err
+		}
+		imported = n
+	case "gmail_imap", "generic_imap":
+		n, err := r.syncIMAP(ctx, &conn, ownerID, plain, extra)
+		if err != nil {
+			_ = r.mark(ctx, &conn, "degraded", err.Error())
+			return Result{ConnectionID: conn.ID, Status: "degraded", Message: err.Error()}, err
+		}
+		imported = n
+	default:
+		return Result{}, fmt.Errorf("unsupported provider %s", conn.ProviderKind)
+	}
+	_ = r.mark(ctx, &conn, "healthy", "")
+	return Result{ConnectionID: conn.ID, Status: "healthy", Imported: imported, Message: fmt.Sprintf("imported %d messages", imported)}, nil
+}
+
+func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, ownerID uint, refreshToken string, extra extraConfig) (int, error) {
+	client := r.Graph
+	if client == nil {
+		client = &GraphClient{}
+	}
+	scope := extra.GraphScope
+	if scope == "" && conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
+		scope = conn.ScopesJSON
+	}
+	var access string
+	var err error
+	if r.GraphTokenFunc != nil {
+		access, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
+	} else {
+		access, err = client.RefreshAccessToken(ctx, extra.ClientID, refreshToken, scope)
+	}
+	if err != nil {
+		return 0, err
+	}
+	var list []graphMessage
+	if r.GraphListFunc != nil {
+		list, err = r.GraphListFunc(ctx, access, 25)
+	} else {
+		list, err = client.ListMessages(ctx, access, 25)
+	}
+	if err != nil {
+		return 0, err
+	}
+	imported := 0
+	for _, gm := range list {
+		providerMsgID := fmt.Sprintf("graph:%d:%s", conn.ID, gm.ID)
+		var count int64
+		if err := r.DB.WithContext(ctx).Model(&models.Message{}).Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ?",
+			conn.Address, gm.Subject, graphFrom(gm), "%"+gm.ID+"%").Count(&count).Error; err == nil && count > 0 {
+			continue
+		}
+		// Prefer stable uniqueness via headers_json embedding provider id
+		fromAddr, fromName := graphFrom(gm), graphFromName(gm)
+		bodyText, bodyHTML := "", ""
+		if gm.Body != nil {
+			if strings.EqualFold(gm.Body.ContentType, "html") {
+				bodyHTML = gm.Body.Content
+			} else {
+				bodyText = gm.Body.Content
+			}
+		}
+		if bodyText == "" {
+			bodyText = gm.BodyPreview
+		}
+		now := time.Now()
+		msg := models.Message{
+			ID:              uuid.NewString(),
+			Recipient:       conn.Address,
+			RecipientLocal:  localPart(conn.Address),
+			RecipientDomain: domainPart(conn.Address),
+			RootDomain:      domainPart(conn.Address),
+			OwnerID:         &ownerID,
+			FromAddress:     fromAddr,
+			FromName:        fromName,
+			Subject:         gm.Subject,
+			TextContent:     bodyText,
+			HTMLContent:     bodyHTML,
+			HeadersJSON:     fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":["microsoft_graph"]}`, providerMsgID),
+			Seen:            gm.IsRead,
+			ExpiresAt:       now.Add(72 * time.Hour),
+		}
+		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
+			return imported, err
+		}
+		imported++
+		_ = providerMsgID
+	}
+	return imported, nil
+}
+
+func (r *Runner) syncIMAP(ctx context.Context, conn *models.RemoteConnection, ownerID uint, password string, extra extraConfig) (int, error) {
+	host := extra.IMAPHost
+	if host == "" {
+		host = defaultIMAPHost(conn.ProviderKind, conn.Address)
+	}
+	var list []IMAPMessage
+	var err error
+	if r.IMAPFetchFunc != nil {
+		list, err = r.IMAPFetchFunc(host, conn.Address, password, 20)
+	} else {
+		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, Pass: password}
+		list, err = fetcher.FetchRecent(20)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return r.importIMAPMessages(ctx, conn, ownerID, list)
+}
+
+func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConnection, ownerID uint, refreshToken string, extra extraConfig) (int, error) {
+	client := r.Graph
+	if client == nil {
+		client = &GraphClient{}
+	}
+	// Exchange refresh token for access token with IMAP scope.
+	scope := "https://outlook.office.com/IMAP.AccessAsUser.All offline_access"
+	if extra.GraphScope != "" {
+		scope = extra.GraphScope
+	} else if conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
+		scope = conn.ScopesJSON
+	}
+	var access string
+	var err error
+	if r.GraphTokenFunc != nil {
+		access, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
+	} else {
+		// Token endpoint for consumers often works with login.microsoftonline.com/common
+		access, err = client.RefreshAccessToken(ctx, extra.ClientID, refreshToken, scope)
+	}
+	if err != nil {
+		return 0, err
+	}
+	host := extra.IMAPHost
+	if host == "" {
+		host = "outlook.office365.com"
+	}
+	var list []IMAPMessage
+	if r.IMAPFetchFunc != nil {
+		// test hook still uses password path; encode access as pass for tests
+		list, err = r.IMAPFetchFunc(host, conn.Address, access, 20)
+	} else {
+		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, AccessToken: access}
+		list, err = fetcher.FetchRecent(20)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return r.importIMAPMessages(ctx, conn, ownerID, list)
+}
+
+func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConnection, ownerID uint, list []IMAPMessage) (int, error) {
+	imported := 0
+	for _, im := range list {
+		providerMsgID := fmt.Sprintf("imap:%d:%s:%s", conn.ID, im.Date, im.Subject)
+		var count int64
+		_ = r.DB.WithContext(ctx).Model(&models.Message{}).
+			Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ?", conn.Address, im.Subject, normalizeFrom(im.From), "%"+providerMsgID+"%").
+			Count(&count)
+		if count > 0 {
+			continue
+		}
+		now := time.Now()
+		msg := models.Message{
+			ID:              uuid.NewString(),
+			Recipient:       conn.Address,
+			RecipientLocal:  localPart(conn.Address),
+			RecipientDomain: domainPart(conn.Address),
+			RootDomain:      domainPart(conn.Address),
+			OwnerID:         &ownerID,
+			FromAddress:     normalizeFrom(im.From),
+			Subject:         im.Subject,
+			TextContent:     im.Body,
+			HeadersJSON:     fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":[%q],"date":[%q]}`, providerMsgID, conn.ProviderKind, im.Date),
+			ExpiresAt:       now.Add(72 * time.Hour),
+		}
+		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
+			return imported, err
+		}
+		imported++
+	}
+	return imported, nil
+}
+
+func graphFrom(gm graphMessage) string {
+	if gm.From == nil {
+		return "unknown@localhost"
+	}
+	addr := strings.ToLower(strings.TrimSpace(gm.From.EmailAddress.Address))
+	if addr == "" {
+		return "unknown@localhost"
+	}
+	return addr
+}
+
+func graphFromName(gm graphMessage) string {
+	if gm.From == nil {
+		return ""
+	}
+	return gm.From.EmailAddress.Name
+}
+
+func normalizeFrom(from string) string {
+	from = strings.TrimSpace(from)
+	if from == "" {
+		return "unknown@localhost"
+	}
+	// crude extract email
+	if i := strings.LastIndex(from, "<"); i >= 0 {
+		if j := strings.LastIndex(from, ">"); j > i {
+			return strings.ToLower(strings.TrimSpace(from[i+1 : j]))
+		}
+	}
+	return strings.ToLower(from)
+}
+
+func (r *Runner) mark(ctx context.Context, conn *models.RemoteConnection, status, lastErr string) error {
+	now := time.Now()
+	conn.Status = status
+	conn.LastError = lastErr
+	conn.LastSyncAt = &now
+	return r.DB.WithContext(ctx).Save(conn).Error
+}
+
+func openSecret(c *secret.Cipher, payload string) (string, error) {
+	if c != nil {
+		return c.Open(payload)
+	}
+	if strings.HasPrefix(payload, "enc:") {
+		return strings.TrimPrefix(payload, "enc:"), nil
+	}
+	if strings.HasPrefix(payload, "v1:") {
+		return "", fmt.Errorf("cipher required for v1 secrets")
+	}
+	return payload, nil
+}
+
+func localPart(addr string) string {
+	at := strings.LastIndex(addr, "@")
+	if at <= 0 {
+		return addr
+	}
+	return addr[:at]
+}
+
+func domainPart(addr string) string {
+	at := strings.LastIndex(addr, "@")
+	if at < 0 || at == len(addr)-1 {
+		return "localhost"
+	}
+	return addr[at+1:]
+}

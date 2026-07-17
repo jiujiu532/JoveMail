@@ -1,0 +1,2 @@
+{"file":".trellis/spec/jovemail/unified-mail-architecture.md","reason":"检查实现是否保持 provider 分离、durable ingress、所有权、凭据和能力集边界。"}
+{"file":".trellis/tasks/07-17-jovemail-unified-mail-platform/prd.md","reason":"检查每个实施阶段是否符合用户批准的产品需求和验收标准。"}

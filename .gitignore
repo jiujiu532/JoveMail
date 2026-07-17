@@ -1,0 +1,27 @@
+# deps / build
+node_modules/
+web/node_modules/
+web/dist/
+bin/
+*.exe
+*.test
+coverage.out
+coverage.html
+
+# local env / secrets
+.env
+storage/
+*.db
+
+# tooling runtime
+.omo/
+.playwright-mcp/
+.opencode/
+.trellis/.runtime/
+.trellis/.developer
+.trellis/workspace/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/

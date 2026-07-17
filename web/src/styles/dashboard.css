@@ -1,0 +1,168 @@
+.home-kicker {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  padding: 0.35rem 0.7rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+/* Dashboard welcome */
+.dashboard-welcome {
+  overflow: hidden;
+}
+.dashboard-welcome-inner {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.dashboard-welcome-avatar {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  border-radius: 0.75rem;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 1.2rem;
+  font-weight: 780;
+  flex-shrink: 0;
+}
+.dashboard-welcome-inner h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 760;
+}
+.dashboard-welcome-inner p {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.dashboard-alerts {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.dashboard-alert {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--panel);
+  padding: 0.75rem 0.85rem;
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.dashboard-alert span {
+  min-width: 0;
+  overflow: visible;
+  line-height: 1.45;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.dashboard-alert-warning {
+  border-color: color-mix(in srgb, var(--warn) 32%, var(--border));
+  color: var(--warn);
+}
+
+.dashboard-alert-critical {
+  border-color: color-mix(in srgb, var(--bad) 32%, var(--border));
+  color: var(--bad);
+}
+
+/* Chart panels */
+.chart-panel {
+  overflow: hidden;
+}
+.chart-panel .panel-header {
+  margin-bottom: 0;
+}
+.chart-wrap {
+  position: relative;
+  width: 100%;
+}
+.chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.chart-loading .chart-svg {
+  cursor: default;
+}
+
+.chart-skeleton-svg {
+  opacity: 0.9;
+}
+
+.chart-skeleton-area {
+  fill: color-mix(in srgb, var(--soft) 78%, transparent);
+  animation: metric-shimmer 1.6s ease-in-out infinite;
+}
+
+.chart-skeleton-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 28%, transparent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  animation: metric-shimmer 1.6s ease-in-out infinite;
+}
+.chart-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 8rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.chart-skeleton {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: 6rem;
+  border-radius: 0.5rem;
+  background: var(--soft);
+  animation: metric-shimmer 1.4s ease-in-out infinite;
+}
+.chart-x-labels {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 12px 4px;
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-skeleton-labels span {
+  display: inline-block;
+  width: 2.2rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--soft);
+  animation: metric-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Dashboard domain cell */
+.dashboard-domain-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
