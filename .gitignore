@@ -13,17 +13,11 @@ coverage.html
 storage/
 *.db
 
-# tooling runtime
+# local AI / workflow tooling (do not upload)
 .omo/
-.playwright-mcp/
 .opencode/
-
-# trellis local-only
-.trellis/.runtime/
-.trellis/.developer
-.trellis/.backup-*/
-.trellis/worktrees/
-.trellis/.cache/
+.playwright-mcp/
+.trellis/
 
 # OS / IDE
 .DS_Store
