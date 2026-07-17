@@ -17,9 +17,13 @@ storage/
 .omo/
 .playwright-mcp/
 .opencode/
+
+# trellis local-only
 .trellis/.runtime/
 .trellis/.developer
-.trellis/workspace/
+.trellis/.backup-*/
+.trellis/worktrees/
+.trellis/.cache/
 
 # OS / IDE
 .DS_Store
