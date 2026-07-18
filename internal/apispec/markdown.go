@@ -202,6 +202,34 @@ func Markdown(cfg Config) string {
 		"",
 		endpointTable(WebSessionOperations()),
 		"",
+		"## Web 会话 · Gmail / Outlook 远程邮箱管理",
+		"",
+		"远程邮箱管理是 **Web Console 会话 API**，只接受 `gptmail_session` cookie，**不要**发送 `X-API-Key`。",
+		"这些接口管理的是外部 Gmail/Outlook 连接与已导入快照，**不是**本地域名收件箱。",
+		"",
+		"### 边界（必读）",
+		"",
+		"- 远程邮件只能通过 `/api/remote-connections/:id/messages*` 读取；**不能**用 `/api/emails`、`/api/emails/next` 或分享/Webhook 路径访问。",
+		"- `family=gmail` 对应 `gmail_imap` / `generic_imap`；`family=outlook` 对应 `microsoft_graph` / `microsoft_imap`。",
+		"- `secret` / `refresh_token` 只写不读；响应只有 `has_secret`，永不回显 `secret`、`refresh_token`、`app_password`、`secret_cipher`。",
+		"- 别名是 **JoveMail 本地查询别名**，不是 Gmail sendAs / Microsoft proxyAddresses，也不会在提供商侧创建别名。",
+		"- 同步导入的是连接作用域快照（默认 INBOX 近期邮件），不是实时 folder/search/attachment 全功能客户端。",
+		"- 批量同步/删除必须传显式 `connection_ids`，并由服务端按 owner + family 重载；不能按“当前筛选条件”批量。",
+		"",
+		"### 常用流程",
+		"",
+		"1. `GET /api/remote-connections?family=gmail` 或 `family=outlook` 列出连接。",
+		"2. `POST /api/remote-connections?family=...` 创建单条，或 `POST /api/remote-connections/batch?family=...` 批量导入（≤50，部分成功）。",
+		"3. `POST /api/remote-connections/:id/sync` 导入邮件快照。",
+		"4. `GET /api/remote-connections/:id/messages` 读取已导入邮件；详情/已读/删除走同前缀路径。",
+		"5. Outlook 需要重绑时调用 `POST /api/remote-connections/:id/credentials`（仅 Outlook）。",
+		"6. 本地别名用 `GET/PUT /api/remote-connections/:id/aliases`。",
+		"7. 分组/标签走 `/api/remote-connection-groups` 与 `/api/remote-connection-tags`。",
+		"",
+		"### 远程管理端点表",
+		"",
+		endpointTable(remoteManagementOperations()),
+		"",
 		"## 响应信封",
 		"",
 		"成功：",
@@ -271,6 +299,14 @@ func operationByID(id string) Operation {
 		}
 	}
 	return Operation{}
+}
+
+func remoteManagementOperations() []Operation {
+	return filterOperations(func(op Operation) bool {
+		return strings.HasPrefix(op.Path, "/api/remote-connections") ||
+			strings.HasPrefix(op.Path, "/api/remote-connection-groups") ||
+			strings.HasPrefix(op.Path, "/api/remote-connection-tags")
+	})
 }
 
 func normalizedBaseURL(value string) string {

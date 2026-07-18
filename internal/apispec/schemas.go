@@ -363,6 +363,159 @@ func Schemas() map[string]Schema {
 		"DeletedData": objectSchema([]string{"deleted"}, map[string]any{
 			"deleted": boolSchema(),
 		}),
+		"OkData": objectSchema([]string{"ok"}, map[string]any{
+			"ok": boolSchema(),
+		}),
+		"RemoteFamily": Schema{
+			"type":        "string",
+			"enum":        []any{"gmail", "outlook"},
+			"description": "产品族：gmail 或 outlook。",
+		},
+		"RemoteProviderKind": Schema{
+			"type":        "string",
+			"enum":        []any{"gmail_imap", "generic_imap", "microsoft_graph", "microsoft_imap"},
+			"description": "Gmail 族：gmail_imap/generic_imap；Outlook 族：microsoft_graph/microsoft_imap。",
+		},
+		"RemoteConnectionTag": objectSchema([]string{"id", "owner_id", "name"}, map[string]any{
+			"id":         integerSchema("uint64"),
+			"owner_id":   integerSchema("uint64"),
+			"name":       stringSchema(""),
+			"color":      stringSchema(""),
+			"created_at": stringSchema("date-time"),
+			"updated_at": stringSchema("date-time"),
+		}),
+		"RemoteConnectionGroup": objectSchema([]string{"id", "owner_id", "family", "name", "sort_order"}, map[string]any{
+			"id":         integerSchema("uint64"),
+			"owner_id":   integerSchema("uint64"),
+			"family":     schemaRef("RemoteFamily"),
+			"name":       stringSchema(""),
+			"sort_order": integerSchema("int32"),
+			"created_at": stringSchema("date-time"),
+			"updated_at": stringSchema("date-time"),
+		}),
+		"RemoteConnection": objectSchema([]string{"id", "owner_id", "provider_kind", "address", "status", "has_secret"}, map[string]any{
+			"id":            integerSchema("uint64"),
+			"owner_id":      integerSchema("uint64"),
+			"provider_kind": schemaRef("RemoteProviderKind"),
+			"address":       stringSchema("email"),
+			"display_name":  stringSchema(""),
+			"note":          stringSchema(""),
+			"group_id":      nullable(integerSchema("uint64")),
+			"status":        stringSchema(""),
+			"secret_kind":   stringSchema(""),
+			"scopes_json":   stringSchema(""),
+			"client_id":     stringSchema(""),
+			"resource":      stringSchema(""),
+			"last_sync_at":  stringSchema("date-time"),
+			"last_error":    stringSchema(""),
+			"tags":          arraySchema(schemaRef("RemoteConnectionTag")),
+			"created_at":    stringSchema("date-time"),
+			"updated_at":    stringSchema("date-time"),
+			"has_secret":    boolSchema(),
+		}),
+		"RemoteConnectionCreateRequest": objectSchema([]string{"provider_kind", "address", "secret"}, map[string]any{
+			"provider_kind": schemaRef("RemoteProviderKind"),
+			"address":       stringSchema("email"),
+			"display_name":  stringSchema(""),
+			"note":          stringSchema(""),
+			"group_id":      integerSchema("uint64"),
+			"tag_ids":       arraySchema(integerSchema("uint64")),
+			"secret": Schema{
+				"type":        "string",
+				"writeOnly":   true,
+				"description": "写入凭据（Gmail 应用密码 / Outlook refresh_token / IMAP 密码）。响应永不回显。",
+			},
+			"secret_kind": stringSchema(""),
+			"scopes":      stringSchema(""),
+			"client_id":   stringSchema(""),
+			"resource":    stringSchema(""),
+		}),
+		"RemoteConnectionMetaRequest": objectSchema(nil, map[string]any{
+			"display_name": stringSchema(""),
+			"note":         stringSchema(""),
+			"group_id":     integerSchema("uint64"),
+			"clear_group":  boolSchema(),
+			"tag_ids":      arraySchema(integerSchema("uint64")),
+		}),
+		"RemoteBatchImportRequest": objectSchema([]string{"connections"}, map[string]any{
+			"connections": Schema{
+				"type":        "array",
+				"maxItems":    50,
+				"items":       schemaRef("RemoteConnectionCreateRequest"),
+				"description": "最多 50 条连接；部分成功，单条失败不影响其他项。",
+			},
+		}),
+		"RemoteBatchImportItem": objectSchema([]string{"index", "address", "status"}, map[string]any{
+			"index":      integerSchema("int32"),
+			"address":    stringSchema("email"),
+			"status":     stringSchema(""),
+			"error":      stringSchema(""),
+			"connection": schemaRef("RemoteConnection"),
+		}),
+		"RemoteBatchImportData": objectSchema([]string{"results"}, map[string]any{
+			"results": arraySchema(schemaRef("RemoteBatchImportItem")),
+		}),
+		"RemoteBulkIDsRequest": objectSchema([]string{"connection_ids"}, map[string]any{
+			"connection_ids": Schema{
+				"type":        "array",
+				"maxItems":    50,
+				"items":       integerSchema("uint64"),
+				"description": "显式连接 ID 列表；服务端会按 owner+family 重载，禁止按筛选条件批量。",
+			},
+		}),
+		"RemoteBulkItemResult": objectSchema([]string{"connection_id", "status"}, map[string]any{
+			"connection_id": integerSchema("uint64"),
+			"status":        stringSchema(""),
+			"error":         stringSchema(""),
+			"imported":      integerSchema("int32"),
+		}),
+		"RemoteBulkResultsData": objectSchema([]string{"results"}, map[string]any{
+			"results": arraySchema(schemaRef("RemoteBulkItemResult")),
+		}),
+		"RemoteSyncResult": objectSchema([]string{"connection_id", "status", "imported", "message"}, map[string]any{
+			"connection_id": integerSchema("uint64"),
+			"status":        stringSchema(""),
+			"imported":      integerSchema("int32"),
+			"message":       stringSchema(""),
+		}),
+		"RemoteAlias": objectSchema([]string{"id", "remote_connection_id", "owner_id", "normalized_address"}, map[string]any{
+			"id":                   integerSchema("uint64"),
+			"remote_connection_id": integerSchema("uint64"),
+			"owner_id":             integerSchema("uint64"),
+			"normalized_address":   stringSchema("email"),
+			"created_at":           stringSchema("date-time"),
+			"updated_at":           stringSchema("date-time"),
+		}),
+		"RemoteAliasReplaceRequest": objectSchema([]string{"aliases"}, map[string]any{
+			"aliases": Schema{
+				"type":        "array",
+				"items":       stringSchema("email"),
+				"description": "JoveMail 本地查询别名整体替换；不是 Gmail sendAs / Microsoft proxyAddresses。",
+			},
+		}),
+		"RemoteCredentialUpdateRequest": objectSchema([]string{"client_id", "refresh_token"}, map[string]any{
+			"client_id": stringSchema(""),
+			"refresh_token": Schema{
+				"type":        "string",
+				"writeOnly":   true,
+				"description": "仅 Outlook 连接可用。写入 refresh_token，响应永不回显。",
+			},
+			"scopes":   stringSchema(""),
+			"resource": stringSchema(""),
+		}),
+		"RemoteGroupCreateRequest": objectSchema([]string{"name", "family"}, map[string]any{
+			"name":       stringSchema(""),
+			"family":     schemaRef("RemoteFamily"),
+			"sort_order": integerSchema("int32"),
+		}),
+		"RemoteGroupPatchRequest": objectSchema(nil, map[string]any{
+			"name":       stringSchema(""),
+			"sort_order": integerSchema("int32"),
+		}),
+		"RemoteTagCreateRequest": objectSchema([]string{"name"}, map[string]any{
+			"name":  stringSchema(""),
+			"color": stringSchema(""),
+		}),
 		"GenericData": Schema{
 			"type":                 "object",
 			"additionalProperties": true,
@@ -393,13 +546,25 @@ func EnvelopeSchemas() map[string]Schema {
 		"EnvelopeWebhookPage":         "WebhookEndpointPage",
 		"EnvelopeWebhookDelivery":     "WebhookDelivery",
 		"EnvelopeWebhookDeliveries":   "WebhookDeliveryPage",
-		"EnvelopeDeleted":             "DeletedData",
-		"EnvelopeGeneric":             "GenericData",
+		"EnvelopeDeleted":           "DeletedData",
+		"EnvelopeOk":                "OkData",
+		"EnvelopeRemoteConnection":  "RemoteConnection",
+		"EnvelopeRemoteSyncResult":  "RemoteSyncResult",
+		"EnvelopeRemoteBatchImport": "RemoteBatchImportData",
+		"EnvelopeRemoteBulkResults": "RemoteBulkResultsData",
+		"EnvelopeRemoteGroup":       "RemoteConnectionGroup",
+		"EnvelopeRemoteTag":         "RemoteConnectionTag",
+		"EnvelopeGeneric":           "GenericData",
 	}
 	out := map[string]Schema{}
 	for envelopeName, dataName := range dataSchemas {
 		out[envelopeName] = envelopeSchema(schemaRef(dataName))
 	}
+	out["EnvelopeRemoteConnections"] = envelopeSchema(arraySchema(schemaRef("RemoteConnection")))
+	out["EnvelopeRemoteMessages"] = envelopeSchema(arraySchema(schemaRef("MessageSummary")))
+	out["EnvelopeRemoteAliases"] = envelopeSchema(arraySchema(schemaRef("RemoteAlias")))
+	out["EnvelopeRemoteGroups"] = envelopeSchema(arraySchema(schemaRef("RemoteConnectionGroup")))
+	out["EnvelopeRemoteTags"] = envelopeSchema(arraySchema(schemaRef("RemoteConnectionTag")))
 	out["EnvelopePublicShared"] = envelopeSchema(Schema{"oneOf": []any{
 		schemaRef("PublicSharedLocked"),
 		schemaRef("PublicSharedMailbox"),

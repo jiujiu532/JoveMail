@@ -152,13 +152,127 @@ func assertSchemaOmitsProperties(t *testing.T, doc OpenAPI, name string, forbidd
 	if !ok {
 		t.Fatalf("schema %q missing", name)
 	}
-	properties, ok := schema["properties"].(map[string]any)
-	if !ok {
+	properties := schemaProperties(schema)
+	if properties == nil {
 		t.Fatalf("schema %q properties missing", name)
 	}
 	for _, property := range forbidden {
 		if _, ok := properties[property]; ok {
 			t.Fatalf("schema %q should not expose property %q", name, property)
+		}
+	}
+}
+
+func schemaProperties(schema Schema) map[string]any {
+	switch props := schema["properties"].(type) {
+	case map[string]any:
+		return props
+	case Schema:
+		return props
+	default:
+		return nil
+	}
+}
+
+func schemaAsMap(value any) map[string]any {
+	switch typed := value.(type) {
+	case map[string]any:
+		return typed
+	case Schema:
+		return typed
+	default:
+		return nil
+	}
+}
+
+func assertWriteOnlyProperty(t *testing.T, doc OpenAPI, schemaName, property string) {
+	t.Helper()
+	schema, ok := doc.Components.Schemas[schemaName]
+	if !ok {
+		t.Fatalf("schema %q missing", schemaName)
+	}
+	props := schemaProperties(schema)
+	if props == nil {
+		t.Fatalf("schema %q properties missing", schemaName)
+	}
+	field := schemaAsMap(props[property])
+	if field == nil {
+		t.Fatalf("schema %q property %q missing", schemaName, property)
+	}
+	if field["writeOnly"] != true {
+		t.Fatalf("schema %q property %q should be writeOnly, got %#v", schemaName, property, field["writeOnly"])
+	}
+}
+
+func TestRemoteManagementContractsAreTypedAndSessionOnly(t *testing.T) {
+	var remoteOps []Operation
+	for _, op := range Operations() {
+		if strings.HasPrefix(op.Path, "/api/remote-connections") ||
+			strings.HasPrefix(op.Path, "/api/remote-connection-groups") ||
+			strings.HasPrefix(op.Path, "/api/remote-connection-tags") {
+			remoteOps = append(remoteOps, op)
+		}
+	}
+	if len(remoteOps) < 20 {
+		t.Fatalf("expected full remote management surface, got %d ops", len(remoteOps))
+	}
+	for _, op := range remoteOps {
+		if op.Auth != AuthSession {
+			t.Fatalf("%s %s auth = %s, want session", op.Method, op.Path, op.Auth)
+		}
+		if !hasTag(op.Tags, TagWebSession) {
+			t.Fatalf("%s %s missing web session tag", op.Method, op.Path)
+		}
+		if op.IsAutomation() {
+			t.Fatalf("%s %s must not be automation", op.Method, op.Path)
+		}
+		primary := op.PrimaryResponse()
+		if primary.SchemaName == "" || primary.SchemaName == "EnvelopeGeneric" {
+			t.Fatalf("%s %s still uses generic/empty response schema %q", op.Method, op.Path, primary.SchemaName)
+		}
+		if !strings.HasPrefix(primary.SchemaName, "Envelope") {
+			t.Fatalf("%s %s response schema %q is not an envelope", op.Method, op.Path, primary.SchemaName)
+		}
+	}
+
+	for _, op := range AutomationOperations() {
+		if strings.Contains(op.Path, "remote-connection") {
+			t.Fatalf("automation surface leaked remote path %s", op.Path)
+		}
+	}
+
+	doc := OpenAPIDocument(Config{BaseURL: "https://mail.example.com", Version: "test"})
+	assertSchemaOmitsProperties(t, doc, "RemoteConnection", "secret", "refresh_token", "app_password", "secret_cipher")
+	assertSchemaOmitsProperties(t, doc, "RemoteConnectionCreateRequest", "secret_cipher", "has_secret")
+	assertSchemaOmitsProperties(t, doc, "RemoteCredentialUpdateRequest", "secret", "secret_cipher", "app_password")
+
+	assertWriteOnlyProperty(t, doc, "RemoteConnectionCreateRequest", "secret")
+	assertWriteOnlyProperty(t, doc, "RemoteCredentialUpdateRequest", "refresh_token")
+
+	docs := Markdown(Config{BaseURL: "https://mail.example.com"})
+	skill := SkillMarkdown(Config{BaseURL: "https://mail.example.com"})
+	for _, needle := range []string{
+		"/api/remote-connections",
+		"本地查询别名",
+		"X-API-Key",
+		"cookie",
+	} {
+		if !strings.Contains(docs, needle) {
+			t.Fatalf("docs.md missing remote guidance %q", needle)
+		}
+	}
+	if !strings.Contains(docs, "不要") {
+		t.Fatal("docs.md should warn operators not to treat remote management as API-key automation")
+	}
+	if !strings.Contains(skill, "/api/remote-connections") {
+		t.Fatal("skill.md should explicitly mention remote management exclusion")
+	}
+	if strings.Contains(skill, "POST /api/remote-connections") {
+		t.Fatal("skill.md must not list remote management as callable automation endpoints")
+	}
+	for _, forbidden := range []string{"\"refresh_token\": \"ey", "\"secret\": \"ya29", "enc:"} {
+		if strings.Contains(docs, forbidden) {
+			t.Fatalf("docs leaked secret material text %q", forbidden)
 		}
 	}
 }
