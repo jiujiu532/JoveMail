@@ -25,22 +25,22 @@ func (h *Handler) requireRemoteActor(c *gin.Context) (*models.User, bool) {
 	return nil, false
 }
 
-func (h *Handler) resolveRemoteConnectionForActor(c *gin.Context, user *models.User) (*models.RemoteConnection, bool) {
+func (h *Handler) resolveRemoteConnectionForActor(c *gin.Context, user *models.User) (*models.RemoteConnection, *models.RemoteResolveResult, bool) {
 	email := strings.TrimSpace(c.Query("email"))
 	if email == "" {
 		fail(c, http.StatusBadRequest, "email is required")
-		return nil, false
+		return nil, nil, false
 	}
-	connection, err := models.ResolveOwnedRemoteConnection(h.DB, user.ID, email)
+	result, err := models.ResolveOwnedRemoteConnectionDetailed(h.DB, user.ID, email)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			fail(c, http.StatusNotFound, "remote connection not found for email/alias")
-			return nil, false
+			return nil, nil, false
 		}
 		fail(c, http.StatusBadRequest, err.Error())
-		return nil, false
+		return nil, nil, false
 	}
-	return connection, true
+	return result.Connection, result, true
 }
 
 // listRemoteMail is API-Key/session automation for live remote mail by email or local alias.
@@ -53,7 +53,7 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
-	connection, okConn := h.resolveRemoteConnectionForActor(c, user)
+	connection, resolved, okConn := h.resolveRemoteConnectionForActor(c, user)
 	if !okConn {
 		return
 	}
@@ -72,12 +72,16 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{
-		"connection_id": connection.ID,
-		"address":       connection.Address,
-		"provider_kind": connection.ProviderKind,
-		"folder":        result.Folder,
-		"source":        result.Source,
-		"messages":      result.Messages,
+		"connection_id":          connection.ID,
+		"address":                connection.Address,
+		"provider_kind":          connection.ProviderKind,
+		"requested_email":        resolved.RequestedEmail,
+		"resolved_email":         resolved.ResolvedEmail,
+		"fallback_used":          resolved.FallbackUsed,
+		"matched_via":            resolved.MatchedVia,
+		"folder":                 result.Folder,
+		"source":                 result.Source,
+		"messages":               result.Messages,
 	})
 }
 
@@ -90,9 +94,18 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
-	connection, okConn := h.resolveRemoteConnectionForActor(c, user)
+	connection, resolved, okConn := h.resolveRemoteConnectionForActor(c, user)
 	if !okConn {
 		return
+	}
+
+	meta := gin.H{
+		"connection_id":   connection.ID,
+		"address":         connection.Address,
+		"requested_email": resolved.RequestedEmail,
+		"resolved_email":  resolved.ResolvedEmail,
+		"fallback_used":   resolved.FallbackUsed,
+		"matched_via":     resolved.MatchedVia,
 	}
 
 	// Prefer local imported unread first (cheap); fall back to live inbox.
@@ -100,7 +113,10 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 	if err := h.DB.Where("owner_id = ? AND remote_connection_id = ? AND seen = ?", user.ID, connection.ID, false).
 		Order("created_at desc").First(&imported).Error; err == nil {
 		_ = h.DB.Model(&imported).Update("seen", true)
-		ok(c, gin.H{"has_email": true, "source": "imported", "message": webMessageDetail(imported)})
+		meta["has_email"] = true
+		meta["source"] = "imported"
+		meta["message"] = webMessageDetail(imported)
+		ok(c, meta)
 		return
 	}
 
@@ -114,11 +130,16 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 	}
 	for _, msg := range result.Messages {
 		if !msg.IsRead {
-			ok(c, gin.H{"has_email": true, "source": "live", "message": msg})
+			meta["has_email"] = true
+			meta["source"] = "live"
+			meta["message"] = msg
+			ok(c, meta)
 			return
 		}
 	}
-	ok(c, gin.H{"has_email": false, "message": nil})
+	meta["has_email"] = false
+	meta["message"] = nil
+	ok(c, meta)
 }
 
 // getRemoteMailMessage returns an imported remote message owned by the actor.

@@ -213,6 +213,7 @@ func Markdown(cfg Config) string {
 		"- `family=gmail` 对应 `gmail_imap` / `generic_imap`；`family=outlook` 对应 `microsoft_graph` / `microsoft_imap`。",
 		"- `secret` / `refresh_token` 只写不读；响应只有 `has_secret`，永不回显 `secret`、`refresh_token`、`app_password`、`secret_cipher`。",
 		"- 别名是 **JoveMail 本地查询别名**，不是 Gmail sendAs / Microsoft proxyAddresses，也不会在提供商侧创建别名。",
+		"- **Plus 地址自动回退**：邮箱库只有主号 `123@outlook.com` 时，仍可用 `123+shop@outlook.com` 调用 `/api/remote-mail`；系统会解析到主号连接并读其收件箱（与 outlookEmail 一致）。登记别名可选，便于管理。",
 		"- 同步导入的是连接作用域快照（默认 INBOX 近期邮件），不是实时 folder/search/attachment 全功能客户端。",
 		"- 批量同步/删除必须传显式 `connection_ids`，并由服务端按 owner + family 重载；不能按“当前筛选条件”批量。",
 		"",

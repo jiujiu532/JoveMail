@@ -24,15 +24,14 @@ func TestResolveRemoteMailByAliasAndRejectOtherOwner(t *testing.T) {
 
 	// owner resolves alias
 	context, recorder := remoteContext(http.MethodGet, "/api/remote-mail?email=alias@example.com", nil, user)
-	// nextRemoteMail will try live fetch without secrets; resolve path is enough via resolve helper
-	resolved, ok := handler.resolveRemoteConnectionForActor(context, user)
-	if !ok || resolved.ID != conn.ID {
+	resolved, detail, ok := handler.resolveRemoteConnectionForActor(context, user)
+	if !ok || resolved.ID != conn.ID || detail == nil {
 		t.Fatalf("expected resolve ok, got %#v status=%d", resolved, recorder.Code)
 	}
 
 	// other owner cannot resolve
 	contextOther, _ := remoteContext(http.MethodGet, "/api/remote-mail?email=alias@example.com", nil, other)
-	if _, ok := handler.resolveRemoteConnectionForActor(contextOther, other); ok {
+	if _, _, ok := handler.resolveRemoteConnectionForActor(contextOther, other); ok {
 		t.Fatal("other owner should not resolve")
 	}
 }
