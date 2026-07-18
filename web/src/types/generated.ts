@@ -764,6 +764,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-connections/{id}/live-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 实时读取远程连接邮件
+         * @description 网页登录会话端点。从 Graph/IMAP 实时拉取；folder=inbox|junk|deleted|all；支持 q/from/subject/skip/top。
+         */
+        get: operations["listRemoteLiveMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-connections/{id}/messages": {
         parameters: {
             query?: never;
@@ -773,11 +793,31 @@ export interface paths {
         };
         /**
          * 列出远程连接邮件
-         * @description 网页登录会话端点。只返回当前用户指定远程连接已导入的邮件（最多 100 封）。不可用 `/api/emails` 读取。
+         * @description 网页登录会话端点。只返回当前用户指定远程连接已导入的邮件。支持 q/from/subject 与 page/per_page。不可用 `/api/emails` 读取。
          */
         get: operations["listRemoteMessages"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/{id}/messages/bulk-read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量标记远程导入邮件已读
+         * @description 网页登录会话端点。显式 message_ids（≤50），仅连接作用域导入邮件。
+         */
+        post: operations["bulkMarkRemoteMessagesRead"];
         delete?: never;
         options?: never;
         head?: never;
@@ -803,6 +843,46 @@ export interface paths {
          * @description 网页登录会话端点。删除连接作用域内的已导入邮件快照。
          */
         delete: operations["deleteRemoteMessage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/{id}/messages/{message_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 下载远程导入邮件附件
+         * @description 网页登录会话端点。连接作用域所有权校验；仅当附件已落盘时可用。
+         */
+        get: operations["downloadRemoteMessageAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/{id}/messages/{message_id}/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 下载远程导入邮件原始 EML
+         * @description 网页登录会话端点。连接作用域所有权校验；仅当导入时已存储 raw 时可用。
+         */
+        get: operations["downloadRemoteMessageRaw"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -842,6 +922,66 @@ export interface paths {
          * @description 网页登录会话端点。触发 Graph/IMAP 同步并把近期邮件导入连接作用域快照（默认 INBOX，非实时全量搜索）。
          */
         post: operations["syncRemoteConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按地址/别名实时读取远程邮件
+         * @description API Key 或登录会话。按邮箱地址或 JoveMail 本地别名解析 owner 下的远程连接，并实时 Graph/IMAP 取信。不是本地域名 `/api/emails`。
+         */
+        get: operations["listRemoteMail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-mail/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取已导入的远程邮件详情
+         * @description API Key 或登录会话。仅 owner 下 remote_connection_id 非空的导入邮件。
+         */
+        get: operations["getRemoteMailMessage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-mail/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取下一封未读远程邮件
+         * @description API Key 或登录会话。优先返回已导入未读；否则实时拉 inbox 中第一封未读。
+         */
+        get: operations["nextRemoteMail"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1404,6 +1544,12 @@ export interface components {
             success: boolean;
             usage?: components["schemas"]["Usage"];
         };
+        EnvelopeRemoteBulkRead: {
+            data: components["schemas"]["RemoteBulkReadResult"];
+            error: string | null;
+            success: boolean;
+            usage?: components["schemas"]["Usage"];
+        };
         EnvelopeRemoteBulkResults: {
             data: components["schemas"]["RemoteBulkResultsData"];
             error: string | null;
@@ -1430,6 +1576,24 @@ export interface components {
         };
         EnvelopeRemoteGroups: {
             data: components["schemas"]["RemoteConnectionGroup"][];
+            error: string | null;
+            success: boolean;
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRemoteLiveResult: {
+            data: components["schemas"]["RemoteLiveResult"];
+            error: string | null;
+            success: boolean;
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRemoteMailList: {
+            data: components["schemas"]["RemoteMailListData"];
+            error: string | null;
+            success: boolean;
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRemoteMailNext: {
+            data: components["schemas"]["RemoteMailNextData"];
             error: string | null;
             success: boolean;
             usage?: components["schemas"]["Usage"];
@@ -1769,6 +1933,14 @@ export interface components {
             imported?: number;
             status: string;
         };
+        RemoteBulkReadRequest: {
+            /** @description 显式导入邮件 ID 列表，最多 50。 */
+            message_ids: string[];
+        };
+        RemoteBulkReadResult: {
+            /** Format: int64 */
+            updated: number;
+        };
         RemoteBulkResultsData: {
             results: components["schemas"]["RemoteBulkItemResult"][];
         };
@@ -1871,6 +2043,41 @@ export interface components {
             name?: string;
             /** Format: int32 */
             sort_order?: number;
+        };
+        RemoteLiveMessage: {
+            folder: string;
+            from_address: string;
+            from_name?: string;
+            has_attachments: boolean;
+            is_read: boolean;
+            preview: string;
+            provider_message_id: string;
+            /** Format: date-time */
+            received_at?: string;
+            subject: string;
+        };
+        RemoteLiveResult: {
+            /** Format: uint64 */
+            connection_id: number;
+            folder: string;
+            messages: components["schemas"]["RemoteLiveMessage"][];
+            source: string;
+        };
+        RemoteMailListData: {
+            /** Format: email */
+            address: string;
+            /** Format: uint64 */
+            connection_id: number;
+            folder: string;
+            messages: components["schemas"]["RemoteLiveMessage"][];
+            provider_kind: components["schemas"]["RemoteProviderKind"];
+            source: string;
+        };
+        RemoteMailNextData: {
+            has_email: boolean;
+            /** @description imported MessageDetail or live RemoteLiveMessage */
+            message?: unknown;
+            source?: string;
         };
         /**
          * @description Gmail 族：gmail_imap/generic_imap；Outlook 族：microsoft_graph/microsoft_imap。
@@ -6295,9 +6502,155 @@ export interface operations {
             };
         };
     };
+    listRemoteLiveMessages: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 文件夹：inbox/junk/deleted/all。
+                 * @example inbox
+                 */
+                folder?: string;
+                /**
+                 * @description 关键词搜索。
+                 * @example code
+                 */
+                q?: string;
+                /**
+                 * @description 发件人过滤。
+                 * @example noreply@
+                 */
+                from?: string;
+                /**
+                 * @description 主题过滤。
+                 * @example verify
+                 */
+                subject?: string;
+                /**
+                 * @description 跳过条数。
+                 * @example 0
+                 */
+                skip?: number;
+                /**
+                 * @description 返回条数，最大 50。
+                 * @example 25
+                 */
+                top?: number;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 连接 ID。
+                 * @example 1
+                 */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteLiveResult"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listRemoteMessages: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 关键词（主题/发件人/正文）。
+                 * @example code
+                 */
+                q?: string;
+                /**
+                 * @description 发件人过滤。
+                 * @example noreply@
+                 */
+                from?: string;
+                /**
+                 * @description 主题过滤。
+                 * @example verify
+                 */
+                subject?: string;
+                /**
+                 * @description 页码。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页数量。
+                 * @example 20
+                 */
+                per_page?: number;
+            };
             header?: never;
             path: {
                 /**
@@ -6317,6 +6670,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeRemoteMessages"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bulkMarkRemoteMessagesRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 连接 ID。
+                 * @example 1
+                 */
+                id: number;
+            };
+            cookie?: never;
+        };
+        /** @description 消息 ID 列表。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "message_ids": [
+                 *         "msg-uuid"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["RemoteBulkReadRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteBulkRead"];
                 };
             };
             /** @description 请求参数错误 */
@@ -6572,6 +7026,203 @@ export interface operations {
             };
         };
     };
+    downloadRemoteMessageAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 连接 ID。
+                 * @example 1
+                 */
+                id: number;
+                /**
+                 * @description 邮件 ID。
+                 * @example msg-uuid
+                 */
+                message_id: string;
+                /**
+                 * @description 附件 ID。
+                 * @example att-uuid
+                 */
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 附件内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    downloadRemoteMessageRaw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 连接 ID。
+                 * @example 1
+                 */
+                id: number;
+                /**
+                 * @description 邮件 ID。
+                 * @example msg-uuid
+                 */
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description EML 内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     markRemoteMessageRead: {
         parameters: {
             query?: never;
@@ -6688,6 +7339,308 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeRemoteSyncResult"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listRemoteMail: {
+        parameters: {
+            query: {
+                /**
+                 * @description 主地址或本地查询别名。
+                 * @example user@gmail.com
+                 */
+                email: string;
+                /**
+                 * @description 文件夹：inbox/junk/deleted/all。
+                 * @example inbox
+                 */
+                folder?: string;
+                /**
+                 * @description 关键词。
+                 * @example code
+                 */
+                q?: string;
+                /**
+                 * @description 发件人。
+                 * @example noreply@
+                 */
+                from?: string;
+                /**
+                 * @description 主题。
+                 * @example verify
+                 */
+                subject?: string;
+                /**
+                 * @description 跳过条数。
+                 * @example 0
+                 */
+                skip?: number;
+                /**
+                 * @description 返回条数，最大 50。
+                 * @example 25
+                 */
+                top?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteMailList"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getRemoteMailMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 邮件 ID。
+                 * @example msg-uuid
+                 */
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeMessageDetail"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    nextRemoteMail: {
+        parameters: {
+            query: {
+                /**
+                 * @description 主地址或本地查询别名。
+                 * @example user@gmail.com
+                 */
+                email: string;
+                /**
+                 * @description 实时回退时的文件夹。
+                 * @example inbox
+                 */
+                folder?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteMailNext"];
                 };
             };
             /** @description 请求参数错误 */

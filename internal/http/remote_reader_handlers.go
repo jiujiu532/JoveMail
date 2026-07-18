@@ -1,0 +1,354 @@
+package httpapi
+
+import (
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type remoteAliasRequest struct {
+	Aliases []string `json:"aliases"`
+}
+
+type remoteCredentialRequest struct {
+	ClientID     string `json:"client_id"`
+	RefreshToken string `json:"refresh_token"`
+	Scopes       string `json:"scopes"`
+	Resource     string `json:"resource"`
+}
+
+type remoteBulkReadRequest struct {
+	MessageIDs []string `json:"message_ids"`
+}
+
+func (h *Handler) ownedRemoteConnection(c *gin.Context) (*models.RemoteConnection, bool) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return nil, false
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid connection id")
+		return nil, false
+	}
+	var connection models.RemoteConnection
+	if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&connection).Error; err != nil {
+		fail(c, http.StatusNotFound, "connection not found")
+		return nil, false
+	}
+	return &connection, true
+}
+
+func (h *Handler) ownedRemoteMessage(c *gin.Context) (*models.RemoteConnection, *models.Message, bool) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return nil, nil, false
+	}
+	var message models.Message
+	if err := h.DB.Where("id = ? AND owner_id = ? AND remote_connection_id = ?", c.Param("message_id"), connection.OwnerID, connection.ID).First(&message).Error; err != nil {
+		fail(c, http.StatusNotFound, "remote message not found")
+		return nil, nil, false
+	}
+	return connection, &message, true
+}
+
+func (h *Handler) listRemoteMessages(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	query := h.DB.Where("owner_id = ? AND remote_connection_id = ?", connection.OwnerID, connection.ID)
+	if q := strings.TrimSpace(c.Query("q")); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		query = query.Where("LOWER(subject) LIKE ? OR LOWER(from_address) LIKE ? OR LOWER(text_content) LIKE ?", like, like, like)
+	}
+	if from := strings.TrimSpace(c.Query("from")); from != "" {
+		query = query.Where("LOWER(from_address) LIKE ?", "%"+strings.ToLower(from)+"%")
+	}
+	if subject := strings.TrimSpace(c.Query("subject")); subject != "" {
+		query = query.Where("LOWER(subject) LIKE ?", "%"+strings.ToLower(subject)+"%")
+	}
+
+	page := parsePage(c.Query("page"))
+	perPage := parseLimit(c.Query("per_page"), 20, 100)
+	if c.Query("page") != "" || c.Query("per_page") != "" {
+		var total int64
+		if err := query.Session(&gorm.Session{}).Model(&models.Message{}).Count(&total).Error; err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		totalPages := pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		var messages []models.Message
+		if err := query.Session(&gorm.Session{}).Order("created_at desc").Limit(perPage).Offset((page - 1) * perPage).Find(&messages).Error; err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		ok(c, paginatedResponse[messageSummary]{
+			Items:      messageSummaries(messages),
+			Page:       page,
+			PerPage:    perPage,
+			Total:      total,
+			TotalPages: totalPages,
+		})
+		return
+	}
+
+	var messages []models.Message
+	if err := query.Order("created_at desc").Limit(100).Find(&messages).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, messageSummaries(messages))
+}
+
+func (h *Handler) listRemoteLiveMessages(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	top, _ := strconv.Atoi(c.Query("top"))
+	skip, _ := strconv.Atoi(c.Query("skip"))
+	result, err := h.newRemoteSyncRunner().ListLiveMessages(c.Request.Context(), connection.ID, connection.OwnerID, remotesync.LiveQuery{
+		Folder:  c.Query("folder"),
+		Q:       c.Query("q"),
+		From:    c.Query("from"),
+		Subject: c.Query("subject"),
+		Skip:    skip,
+		Top:     top,
+	})
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	ok(c, result)
+}
+
+func (h *Handler) bulkMarkRemoteMessagesRead(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	var req remoteBulkReadRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	ids := make([]string, 0, len(req.MessageIDs))
+	seen := map[string]struct{}{}
+	for _, id := range req.MessageIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+		if len(ids) >= 50 {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		fail(c, http.StatusBadRequest, "message_ids required")
+		return
+	}
+	result := h.DB.Model(&models.Message{}).
+		Where("owner_id = ? AND remote_connection_id = ? AND id IN ?", connection.OwnerID, connection.ID, ids).
+		Update("seen", true)
+	if result.Error != nil {
+		fail(c, http.StatusInternalServerError, result.Error.Error())
+		return
+	}
+	ok(c, gin.H{"updated": result.RowsAffected})
+}
+
+func (h *Handler) getRemoteMessage(c *gin.Context) {
+	_, message, authorized := h.ownedRemoteMessage(c)
+	if !authorized {
+		return
+	}
+	ok(c, webMessageDetail(*message))
+}
+
+func (h *Handler) markRemoteMessageRead(c *gin.Context) {
+	_, message, authorized := h.ownedRemoteMessage(c)
+	if !authorized {
+		return
+	}
+	if err := h.DB.Model(message).Update("seen", true).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, gin.H{"id": message.ID, "seen": true})
+}
+
+func (h *Handler) deleteRemoteMessage(c *gin.Context) {
+	_, message, authorized := h.ownedRemoteMessage(c)
+	if !authorized {
+		return
+	}
+	if err := h.DB.Delete(message).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, gin.H{"ok": true})
+}
+
+func (h *Handler) downloadRemoteMessageRaw(c *gin.Context) {
+	_, message, authorized := h.ownedRemoteMessage(c)
+	if !authorized {
+		return
+	}
+	if h.MailStore == nil {
+		fail(c, http.StatusNotImplemented, "mail storage is not configured")
+		return
+	}
+	if strings.TrimSpace(message.RawStorageKey) == "" {
+		fail(c, http.StatusNotFound, "raw eml not stored for this remote import")
+		return
+	}
+	data, err := h.MailStore.Read(message.RawStorageKey)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "failed to read raw eml")
+		return
+	}
+	c.Header("Content-Disposition", "attachment; filename=\""+message.ID+".eml\"")
+	c.Data(http.StatusOK, "message/rfc822", data)
+}
+
+func (h *Handler) downloadRemoteMessageAttachment(c *gin.Context) {
+	_, message, authorized := h.ownedRemoteMessage(c)
+	if !authorized {
+		return
+	}
+	if h.MailStore == nil {
+		fail(c, http.StatusNotImplemented, "mail storage is not configured")
+		return
+	}
+	var att models.MessageAttachment
+	if err := h.DB.Where("id = ? AND message_id = ?", c.Param("attachment_id"), message.ID).First(&att).Error; err != nil {
+		fail(c, http.StatusNotFound, "attachment not found")
+		return
+	}
+	if strings.TrimSpace(att.StorageKey) == "" {
+		fail(c, http.StatusNotFound, "attachment content not stored")
+		return
+	}
+	data, err := h.MailStore.Read(att.StorageKey)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "failed to read attachment")
+		return
+	}
+	filename := att.Filename
+	if filename == "" {
+		filename = "attachment.bin"
+	}
+	contentType := att.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	c.Header("Content-Disposition", "attachment; filename=\""+filepath.Base(filename)+"\"")
+	c.Data(http.StatusOK, contentType, data)
+}
+
+func (h *Handler) listRemoteAliases(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	var aliases []models.RemoteAlias
+	if err := h.DB.Where("remote_connection_id = ? AND owner_id = ?", connection.ID, connection.OwnerID).Order("normalized_address asc").Find(&aliases).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, aliases)
+}
+
+func (h *Handler) replaceRemoteAliases(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	var req remoteAliasRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	aliases := make([]models.RemoteAlias, 0, len(req.Aliases))
+	normalizedAddresses := make([]string, 0, len(req.Aliases))
+	seen := make(map[string]struct{}, len(req.Aliases))
+	for _, value := range req.Aliases {
+		normalized, err := models.NormalizeRemoteAlias(value)
+		if err != nil || normalized == strings.ToLower(connection.Address) {
+			fail(c, http.StatusBadRequest, "invalid alias or primary address conflict")
+			return
+		}
+		if _, duplicate := seen[normalized]; duplicate {
+			fail(c, http.StatusBadRequest, "duplicate alias")
+			return
+		}
+		seen[normalized] = struct{}{}
+		normalizedAddresses = append(normalizedAddresses, normalized)
+		aliases = append(aliases, models.RemoteAlias{RemoteConnectionID: connection.ID, OwnerID: connection.OwnerID, NormalizedAddress: normalized})
+	}
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var primaryCount int64
+		if err := tx.Model(&models.RemoteConnection{}).Where("address IN ? AND id <> ?", normalizedAddresses, connection.ID).Count(&primaryCount).Error; err != nil || primaryCount > 0 {
+			return gorm.ErrDuplicatedKey
+		}
+		if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteAlias{}).Error; err != nil {
+			return err
+		}
+		if len(aliases) == 0 {
+			return nil
+		}
+		return tx.Create(&aliases).Error
+	}); err != nil {
+		fail(c, http.StatusConflict, "alias conflicts with an existing remote identity")
+		return
+	}
+	created(c, aliases)
+}
+
+func (h *Handler) updateRemoteCredentials(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	if models.RemoteProviderFamily(connection.ProviderKind) != models.RemoteFamilyOutlook {
+		fail(c, http.StatusBadRequest, "credentials update is only available for Outlook connections")
+		return
+	}
+	var req remoteCredentialRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.ClientID) == "" || strings.TrimSpace(req.RefreshToken) == "" {
+		fail(c, http.StatusBadRequest, "client_id and refresh_token are required")
+		return
+	}
+	connection.ClientID = strings.TrimSpace(req.ClientID)
+	connection.SecretCipher = h.sealSecret(req.RefreshToken)
+	connection.ScopesJSON = strings.TrimSpace(req.Scopes)
+	connection.Resource = strings.TrimSpace(req.Resource)
+	connection.Status = "initial"
+	connection.LastError = ""
+	if err := h.DB.Save(connection).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	connection.SecretCipher = ""
+	ok(c, connection)
+}

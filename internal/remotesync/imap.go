@@ -16,16 +16,20 @@ func encodeBase64Std(s string) string {
 	return base64.StdEncoding.EncodeToString([]byte(s))
 }
 
-// IMAPFetch does a minimal IMAP auth + SELECT INBOX + FETCH last N messages.
+// IMAPFetch does a minimal IMAP auth + SELECT folder + FETCH last N messages.
 // Supports LOGIN (app password) and AUTHENTICATE XOAUTH2 (Bearer access token).
 type IMAPFetch struct {
-	Host       string
-	Port       int
-	User       string
-	Pass       string
+	Host        string
+	Port        int
+	User        string
+	Pass        string
 	AccessToken string // when set, uses XOAUTH2 instead of LOGIN
-	Timeout    time.Duration
-	DialTLS    func(network, addr string) (net.Conn, error)
+	Folder      string // default INBOX
+	Subject     string // SEARCH SUBJECT
+	From        string // SEARCH FROM
+	Keyword     string // SEARCH TEXT
+	Timeout     time.Duration
+	DialTLS     func(network, addr string) (net.Conn, error)
 }
 
 type IMAPMessage struct {
@@ -96,7 +100,11 @@ func (f *IMAPFetch) FetchRecent(limit int) ([]IMAPMessage, error) {
 			return nil, fmt.Errorf("login: %w", err)
 		}
 	}
-	if err := writeCmd(conn, "a002 SELECT INBOX"); err != nil {
+	folder := strings.TrimSpace(f.Folder)
+	if folder == "" {
+		folder = "INBOX"
+	}
+	if err := writeCmd(conn, "a002 SELECT %s", quoteIMAP(folder)); err != nil {
 		return nil, err
 	}
 	exists := 0
@@ -114,11 +122,57 @@ func (f *IMAPFetch) FetchRecent(limit int) ([]IMAPMessage, error) {
 		_ = writeCmd(conn, "a003 LOGOUT")
 		return nil, nil
 	}
-	start := exists - limit + 1
-	if start < 1 {
-		start = 1
+
+	// Optional SEARCH path when filters are present.
+	var seqSet string
+	if subject := strings.TrimSpace(f.Subject); subject != "" || strings.TrimSpace(f.From) != "" || strings.TrimSpace(f.Keyword) != "" {
+		parts := []string{"a003", "SEARCH", "ALL"}
+		if subject := strings.TrimSpace(f.Subject); subject != "" {
+			parts = append(parts, "SUBJECT", quoteIMAP(subject))
+		}
+		if from := strings.TrimSpace(f.From); from != "" {
+			parts = append(parts, "FROM", quoteIMAP(from))
+		}
+		if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
+			parts = append(parts, "TEXT", quoteIMAP(keyword))
+		}
+		if err := writeCmd(conn, strings.Join(parts, " ")); err != nil {
+			return nil, err
+		}
+		var ids []int
+		if err := scanUntilOK(r, "a003", func(line string) {
+			if strings.HasPrefix(line, "* SEARCH") {
+				fields := strings.Fields(line)
+				for _, field := range fields[2:] {
+					if n, err := strconv.Atoi(field); err == nil {
+						ids = append(ids, n)
+					}
+				}
+			}
+		}); err != nil {
+			return nil, err
+		}
+		if len(ids) == 0 {
+			_ = writeCmd(conn, "a005 LOGOUT")
+			return nil, nil
+		}
+		if len(ids) > limit {
+			ids = ids[len(ids)-limit:]
+		}
+		strIDs := make([]string, 0, len(ids))
+		for _, id := range ids {
+			strIDs = append(strIDs, strconv.Itoa(id))
+		}
+		seqSet = strings.Join(strIDs, ",")
+	} else {
+		start := exists - limit + 1
+		if start < 1 {
+			start = 1
+		}
+		seqSet = fmt.Sprintf("%d:%d", start, exists)
 	}
-	if err := writeCmd(conn, "a004 FETCH %d:%d (BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)] BODY.PEEK[TEXT]<0.4000>)", start, exists); err != nil {
+
+	if err := writeCmd(conn, "a004 FETCH %s (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)] BODY.PEEK[TEXT]<0.4000>)", seqSet); err != nil {
 		return nil, err
 	}
 	var messages []IMAPMessage
@@ -129,6 +183,14 @@ func (f *IMAPFetch) FetchRecent(limit int) ([]IMAPMessage, error) {
 				messages = append(messages, *current)
 			}
 			current = &IMAPMessage{}
+			if idx := strings.Index(strings.ToUpper(line), "UID "); idx >= 0 {
+				fields := strings.Fields(line[idx:])
+				if len(fields) >= 2 {
+					if uid, err := strconv.ParseUint(fields[1], 10, 32); err == nil {
+						current.UID = uint32(uid)
+					}
+				}
+			}
 			return
 		}
 		if current == nil {

@@ -20,6 +20,7 @@ import (
 	"jovemail/internal/jobs"
 	"jovemail/internal/mailer"
 	"jovemail/internal/ratelimit"
+	"jovemail/internal/remotesync"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -58,7 +59,7 @@ type Handler struct {
 	AuditLogger  *AuditLogger
 	Mailer       mailer.Sender
 	EmailWorker  *emaildelivery.Worker
-	MailStore interface {
+	MailStore    interface {
 		StoreEML(messageID string, raw []byte) (string, error)
 		Read(key string) ([]byte, error)
 	}
@@ -66,11 +67,15 @@ type Handler struct {
 		Seal(plain string) (string, error)
 		Open(payload string) (string, error)
 	}
+	RemoteRefreshLocks *remotesync.RefreshCoordinator
 
 	rateLimiterOnce sync.Once
 }
 
 func NewRouter(h *Handler) *gin.Engine {
+	if h.RemoteRefreshLocks == nil {
+		h.RemoteRefreshLocks = remotesync.NewRefreshCoordinator()
+	}
 	if h.Config.DevMode {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -137,6 +142,10 @@ func NewRouter(h *Handler) *gin.Engine {
 	mailGroup.PATCH("/email/:id/read", h.markEmailRead)
 	mailGroup.DELETE("/email/:id", h.deleteEmail)
 	mailGroup.DELETE("/emails/clear", h.clearEmails)
+	// Remote mail automation (API Key or session). Resolves by address/local alias; never first-party authorizeInbox.
+	mailGroup.GET("/remote-mail", h.listRemoteMail)
+	mailGroup.GET("/remote-mail/next", h.nextRemoteMail)
+	mailGroup.GET("/remote-mail/messages/:message_id", h.getRemoteMailMessage)
 	mailGroup.GET("/mailboxes", h.listMailboxes)
 	mailGroup.GET("/mailboxes/stats", h.mailboxStats)
 	mailGroup.DELETE("/mailboxes/:id", h.deleteMailbox)
@@ -190,10 +199,35 @@ func NewRouter(h *Handler) *gin.Engine {
 	extGroup.GET("/messages/:id/extractions", h.listMessageExtractions)
 	extGroup.GET("/remote-connections", h.listRemoteConnections)
 	extGroup.POST("/remote-connections", h.createRemoteConnection)
+	extGroup.POST("/remote-connections/batch", h.batchImportRemoteConnections)
+	extGroup.POST("/remote-connections/bulk-sync", h.bulkSyncRemoteConnections)
+	extGroup.POST("/remote-connections/bulk-delete", h.bulkDeleteRemoteConnections)
+	extGroup.PATCH("/remote-connections/:id", h.patchRemoteConnectionMeta)
 	extGroup.DELETE("/remote-connections/:id", h.deleteRemoteConnection)
 	extGroup.POST("/remote-connections/:id/sync", h.syncRemoteConnection)
+	extGroup.GET("/remote-connections/:id/messages", h.listRemoteMessages)
+	extGroup.POST("/remote-connections/:id/messages/bulk-read", h.bulkMarkRemoteMessagesRead)
+	extGroup.GET("/remote-connections/:id/live-messages", h.listRemoteLiveMessages)
+	extGroup.GET("/remote-connections/:id/messages/:message_id", h.getRemoteMessage)
+	extGroup.POST("/remote-connections/:id/messages/:message_id/read", h.markRemoteMessageRead)
+	extGroup.DELETE("/remote-connections/:id/messages/:message_id", h.deleteRemoteMessage)
+	extGroup.GET("/remote-connections/:id/messages/:message_id/raw", h.downloadRemoteMessageRaw)
+	extGroup.GET("/remote-connections/:id/messages/:message_id/attachments/:attachment_id", h.downloadRemoteMessageAttachment)
+	extGroup.GET("/remote-connections/:id/aliases", h.listRemoteAliases)
+	extGroup.PUT("/remote-connections/:id/aliases", h.replaceRemoteAliases)
+	extGroup.POST("/remote-connections/:id/credentials", h.updateRemoteCredentials)
+	extGroup.GET("/remote-connection-groups", h.listRemoteGroups)
+	extGroup.POST("/remote-connection-groups", h.createRemoteGroup)
+	extGroup.PATCH("/remote-connection-groups/:id", h.patchRemoteGroup)
+	extGroup.DELETE("/remote-connection-groups/:id", h.deleteRemoteGroup)
+	extGroup.GET("/remote-connection-tags", h.listRemoteTags)
+	extGroup.POST("/remote-connection-tags", h.createRemoteTag)
+	extGroup.DELETE("/remote-connection-tags/:id", h.deleteRemoteTag)
 	extGroup.GET("/dns-providers", h.listDNSProviders)
 	extGroup.POST("/dns-providers", h.createDNSProvider)
+	extGroup.POST("/dns-providers/:id/validate", h.validateDNSProvider)
+	extGroup.GET("/dns-providers/:id/zones", h.listDNSProviderZones)
+	extGroup.GET("/dns-providers/:id/records", h.listDNSProviderRecords)
 	extGroup.POST("/dns-providers/:id/change-sets", h.createDNSChangeSet)
 	extGroup.POST("/dns-change-sets/:id/apply", h.applyDNSChangeSet)
 	extGroup.GET("/dns-change-sets", h.listDNSChangeSets)

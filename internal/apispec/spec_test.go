@@ -227,6 +227,10 @@ func TestRemoteManagementContractsAreTypedAndSessionOnly(t *testing.T) {
 			t.Fatalf("%s %s must not be automation", op.Method, op.Path)
 		}
 		primary := op.PrimaryResponse()
+		// Binary downloads intentionally omit JSON envelope schemas.
+		if strings.HasSuffix(op.Path, "/raw") || strings.Contains(op.Path, "/attachments/") {
+			continue
+		}
 		if primary.SchemaName == "" || primary.SchemaName == "EnvelopeGeneric" {
 			t.Fatalf("%s %s still uses generic/empty response schema %q", op.Method, op.Path, primary.SchemaName)
 		}

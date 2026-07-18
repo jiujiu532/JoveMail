@@ -1,0 +1,192 @@
+import { api, postJSON, type MessageDetail, type MessageSummary } from '../../api';
+import type {
+  BatchImportResult,
+  CreateConnectionInput,
+  RemoteAlias,
+  RemoteConnection,
+  RemoteConnectionGroup,
+  RemoteConnectionTag,
+  RemoteFamily
+} from './types';
+
+export const remoteMailboxKeys = {
+  connections: (family: RemoteFamily, filters?: { groupId?: number | null; tagId?: number | null; q?: string }) =>
+    ['remote-connections', family, filters?.groupId ?? null, filters?.tagId ?? null, filters?.q ?? ''] as const,
+  groups: (family: RemoteFamily) => ['remote-connection-groups', family] as const,
+  tags: () => ['remote-connection-tags'] as const,
+  messages: (connectionId: number) => ['remote-connection-messages', connectionId] as const,
+  message: (connectionId: number, messageId: string) =>
+    ['remote-connection-message', connectionId, messageId] as const,
+  aliases: (connectionId: number) => ['remote-connection-aliases', connectionId] as const
+};
+
+function jsonHeaders(): HeadersInit {
+  return { 'Content-Type': 'application/json' };
+}
+
+export function listRemoteConnections(
+  family: RemoteFamily,
+  filters?: { groupId?: number | null; tagId?: number | null; q?: string }
+) {
+  const params = new URLSearchParams({ family });
+  if (filters?.groupId) params.set('group_id', String(filters.groupId));
+  if (filters?.tagId) params.set('tag_id', String(filters.tagId));
+  if (filters?.q) params.set('q', filters.q);
+  return api<RemoteConnection[]>(`/api/remote-connections?${params.toString()}`);
+}
+
+export function createRemoteConnection(family: RemoteFamily, body: CreateConnectionInput) {
+  return postJSON<RemoteConnection>(`/api/remote-connections?family=${encodeURIComponent(family)}`, body);
+}
+
+export function batchImportRemoteConnections(family: RemoteFamily, connections: CreateConnectionInput[]) {
+  return postJSON<{ results: BatchImportResult[] }>(
+    `/api/remote-connections/batch?family=${encodeURIComponent(family)}`,
+    { connections }
+  );
+}
+
+export function bulkSyncRemoteConnections(family: RemoteFamily, connectionIds: number[]) {
+  return postJSON<{ results: Array<{ connection_id: number; status: string; error?: string; imported?: number }> }>(
+    `/api/remote-connections/bulk-sync?family=${encodeURIComponent(family)}`,
+    { connection_ids: connectionIds }
+  );
+}
+
+export function bulkDeleteRemoteConnections(family: RemoteFamily, connectionIds: number[]) {
+  return postJSON<{ results: Array<{ connection_id: number; status: string; error?: string }> }>(
+    `/api/remote-connections/bulk-delete?family=${encodeURIComponent(family)}`,
+    { connection_ids: connectionIds }
+  );
+}
+
+export function listRemoteGroups(family: RemoteFamily) {
+  return api<RemoteConnectionGroup[]>(`/api/remote-connection-groups?family=${encodeURIComponent(family)}`);
+}
+
+export function createRemoteGroup(family: RemoteFamily, name: string) {
+  return postJSON<RemoteConnectionGroup>('/api/remote-connection-groups', { family, name });
+}
+
+export function deleteRemoteGroup(id: number) {
+  return api<{ ok: boolean }>(`/api/remote-connection-groups/${id}`, { method: 'DELETE' });
+}
+
+export function listRemoteTags() {
+  return api<RemoteConnectionTag[]>('/api/remote-connection-tags');
+}
+
+export function createRemoteTag(name: string, color?: string) {
+  return postJSON<RemoteConnectionTag>('/api/remote-connection-tags', { name, color });
+}
+
+export function deleteRemoteTag(id: number) {
+  return api<{ ok: boolean }>(`/api/remote-connection-tags/${id}`, { method: 'DELETE' });
+}
+
+export function patchRemoteConnectionMeta(
+  id: number,
+  body: { display_name?: string; note?: string; group_id?: number; clear_group?: boolean; tag_ids?: number[] }
+) {
+  return api<RemoteConnection>(`/api/remote-connections/${id}`, {
+    method: 'PATCH',
+    headers: jsonHeaders(),
+    body: JSON.stringify(body)
+  });
+}
+
+export function deleteRemoteConnection(id: number) {
+  return api<{ ok: boolean }>(`/api/remote-connections/${id}`, { method: 'DELETE' });
+}
+
+export function syncRemoteConnection(id: number) {
+  return postJSON(`/api/remote-connections/${id}/sync`, {});
+}
+
+export function listRemoteMessages(
+  connectionId: number,
+  filters?: { q?: string; from?: string; subject?: string; page?: number; perPage?: number }
+) {
+  const params = new URLSearchParams();
+  if (filters?.q) params.set('q', filters.q);
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.subject) params.set('subject', filters.subject);
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.perPage) params.set('per_page', String(filters.perPage));
+  const qs = params.toString();
+  return api<MessageSummary[] | { items: MessageSummary[]; page: number; per_page: number; total: number; total_pages: number }>(
+    `/api/remote-connections/${connectionId}/messages${qs ? `?${qs}` : ''}`
+  );
+}
+
+export type LiveRemoteMessage = {
+  provider_message_id: string;
+  subject: string;
+  from_address: string;
+  from_name?: string;
+  preview: string;
+  received_at?: string;
+  is_read: boolean;
+  folder: string;
+  has_attachments: boolean;
+};
+
+export function listRemoteLiveMessages(
+  connectionId: number,
+  filters?: { folder?: string; q?: string; from?: string; subject?: string; skip?: number; top?: number }
+) {
+  const params = new URLSearchParams();
+  if (filters?.folder) params.set('folder', filters.folder);
+  if (filters?.q) params.set('q', filters.q);
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.subject) params.set('subject', filters.subject);
+  if (filters?.skip != null) params.set('skip', String(filters.skip));
+  if (filters?.top != null) params.set('top', String(filters.top));
+  const qs = params.toString();
+  return api<{ connection_id: number; folder: string; source: string; messages: LiveRemoteMessage[] }>(
+    `/api/remote-connections/${connectionId}/live-messages${qs ? `?${qs}` : ''}`
+  );
+}
+
+export function bulkMarkRemoteMessagesRead(connectionId: number, messageIds: string[]) {
+  return postJSON<{ updated: number }>(`/api/remote-connections/${connectionId}/messages/bulk-read`, {
+    message_ids: messageIds
+  });
+}
+
+export function getRemoteMessage(connectionId: number, messageId: string) {
+  return api<MessageDetail>(`/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}`);
+}
+
+export function markRemoteMessageRead(connectionId: number, messageId: string) {
+  return postJSON<{ id: string; seen: boolean }>(
+    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}/read`,
+    {}
+  );
+}
+
+export function deleteRemoteMessage(connectionId: number, messageId: string) {
+  return api<{ ok: boolean }>(
+    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export function listRemoteAliases(connectionId: number) {
+  return api<RemoteAlias[]>(`/api/remote-connections/${connectionId}/aliases`);
+}
+
+export function replaceRemoteAliases(connectionId: number, aliases: string[]) {
+  return api<RemoteAlias[]>(`/api/remote-connections/${connectionId}/aliases`, {
+    method: 'PUT',
+    headers: jsonHeaders(),
+    body: JSON.stringify({ aliases })
+  });
+}
+
+export function updateRemoteCredentials(
+  connectionId: number,
+  body: { client_id: string; refresh_token: string; scopes?: string; resource?: string }
+) {
+  return postJSON<RemoteConnection>(`/api/remote-connections/${connectionId}/credentials`, body);
+}
