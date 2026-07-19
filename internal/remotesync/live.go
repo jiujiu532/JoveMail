@@ -92,6 +92,14 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	switch conn.ProviderKind {
 	case "microsoft_graph":
 		msgs, err := r.liveGraph(ctx, &conn, plain, extra, query)
+		if err != nil && shouldFallbackGraphToIMAP(err) {
+			// Production fallback: Graph failed (non-auth) → try Outlook IMAP with same refresh token.
+			fallback, err2 := r.liveMicrosoftIMAP(ctx, &conn, plain, extra, query)
+			if err2 == nil {
+				return LiveResult{ConnectionID: conn.ID, Folder: query.Folder, Messages: fallback, Source: "fallback_imap"}, nil
+			}
+			return LiveResult{}, fmt.Errorf("graph: %v; imap fallback: %w", err, err2)
+		}
 		if err != nil {
 			return LiveResult{}, err
 		}
@@ -111,6 +119,21 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	default:
 		return LiveResult{}, fmt.Errorf("unsupported provider %s", conn.ProviderKind)
 	}
+}
+
+// shouldFallbackGraphToIMAP returns true for transient/path failures, not credential revocation.
+func shouldFallbackGraphToIMAP(err error) bool {
+	if err == nil {
+		return false
+	}
+	if isReauthorizationError(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "secret unavailable") || strings.Contains(msg, "client_id") {
+		return false
+	}
+	return true
 }
 
 func (r *Runner) graphAccess(ctx context.Context, conn *models.RemoteConnection, refreshToken string, extra extraConfig) (*GraphClient, string, error) {

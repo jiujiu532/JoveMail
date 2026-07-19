@@ -63,22 +63,24 @@ type PublicSharedMailboxMessageDTO struct {
 type WebhookMessagePayloadDTO = messagekit.WebhookMessagePayloadDTO
 
 type ShareLinkDTO struct {
-	ID             uint       `json:"id"`
-	ResourceType   string     `json:"resource_type"`
-	MailboxID      *uint      `json:"mailbox_id,omitempty"`
-	MailboxEmail   string     `json:"mailbox_email,omitempty"`
-	Token          string     `json:"token,omitempty"`
-	AccessKey      string     `json:"access_key,omitempty"`
-	TokenPrefix    string     `json:"token_prefix"`
-	ShareURL       string     `json:"share_url,omitempty"`
-	AccessURL      string     `json:"access_url,omitempty"`
-	KeySet         bool       `json:"key_set"`
-	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
-	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
-	AccessCount    int64      `json:"access_count"`
-	LastAccessedAt *time.Time `json:"last_accessed_at,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID                   uint       `json:"id"`
+	ResourceType         string     `json:"resource_type"`
+	MailboxID            *uint      `json:"mailbox_id,omitempty"`
+	MailboxEmail         string     `json:"mailbox_email,omitempty"`
+	RemoteConnectionID   *uint      `json:"remote_connection_id,omitempty"`
+	RemoteConnectionAddr string     `json:"remote_connection_address,omitempty"`
+	Token                string     `json:"token,omitempty"`
+	AccessKey            string     `json:"access_key,omitempty"`
+	TokenPrefix          string     `json:"token_prefix"`
+	ShareURL             string     `json:"share_url,omitempty"`
+	AccessURL            string     `json:"access_url,omitempty"`
+	KeySet               bool       `json:"key_set"`
+	ExpiresAt            *time.Time `json:"expires_at,omitempty"`
+	RevokedAt            *time.Time `json:"revoked_at,omitempty"`
+	AccessCount          int64      `json:"access_count"`
+	LastAccessedAt       *time.Time `json:"last_accessed_at,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }
 
 type AdminShareLinkDTO struct {

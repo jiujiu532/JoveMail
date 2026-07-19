@@ -3,6 +3,7 @@ package remotesync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,14 +17,16 @@ import (
 
 // Runner performs remote mailbox synchronization into local messages.
 type Runner struct {
-	DB         *gorm.DB
-	Secrets    *secret.Cipher
-	Graph      *GraphClient
-	IMAPDialTLS func(network, addr string) (interface{ /* set via IMAPFetch.DialTLS */ }, error)
+	DB           *gorm.DB
+	Secrets      *secret.Cipher
+	Graph        *GraphClient
+	RefreshLocks *RefreshCoordinator
+	IMAPDialTLS  func(network, addr string) (interface { /* set via IMAPFetch.DialTLS */
+	}, error)
 	// For tests
-	IMAPFetchFunc func(host, user, pass string, limit int) ([]IMAPMessage, error)
-	GraphListFunc func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
-	GraphTokenFunc func(ctx context.Context, clientID, refreshToken, scope string) (string, error)
+	IMAPFetchFunc  func(host, user, pass string, limit int) ([]IMAPMessage, error)
+	GraphListFunc  func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
+	GraphTokenFunc func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error)
 }
 
 type Result struct {
@@ -34,9 +37,9 @@ type Result struct {
 }
 
 type extraConfig struct {
-	ClientID  string `json:"client_id"`
-	IMAPHost  string `json:"imap_host"`
-	IMAPPort  int    `json:"imap_port"`
+	ClientID   string `json:"client_id"`
+	IMAPHost   string `json:"imap_host"`
+	IMAPPort   int    `json:"imap_port"`
 	GraphScope string `json:"graph_scope"`
 }
 
@@ -66,23 +69,40 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
 	}
+	if extra.ClientID == "" {
+		extra.ClientID = conn.ClientID
+	}
+	if (conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap") && r.RefreshLocks != nil {
+		release := r.RefreshLocks.Lock(conn.ID)
+		defer release()
+	}
 
 	imported := 0
+	source := conn.ProviderKind
 	switch conn.ProviderKind {
 	case "microsoft_graph":
 		n, err := r.syncGraph(ctx, &conn, ownerID, plain, extra)
+		if err != nil && shouldFallbackGraphToIMAP(err) {
+			n2, err2 := r.syncMicrosoftIMAP(ctx, &conn, ownerID, plain, extra)
+			if err2 == nil {
+				imported = n2
+				source = "fallback_imap"
+				break
+			}
+			return r.syncFailure(ctx, &conn, fmt.Errorf("graph: %v; imap fallback: %w", err, err2))
+		}
 		if err != nil {
-			_ = r.mark(ctx, &conn, "degraded", err.Error())
-			return Result{ConnectionID: conn.ID, Status: "degraded", Message: err.Error()}, err
+			return r.syncFailure(ctx, &conn, err)
 		}
 		imported = n
+		source = "graph"
 	case "microsoft_imap":
 		n, err := r.syncMicrosoftIMAP(ctx, &conn, ownerID, plain, extra)
 		if err != nil {
-			_ = r.mark(ctx, &conn, "degraded", err.Error())
-			return Result{ConnectionID: conn.ID, Status: "degraded", Message: err.Error()}, err
+			return r.syncFailure(ctx, &conn, err)
 		}
 		imported = n
+		source = "imap"
 	case "gmail_imap", "generic_imap":
 		n, err := r.syncIMAP(ctx, &conn, ownerID, plain, extra)
 		if err != nil {
@@ -90,11 +110,12 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 			return Result{ConnectionID: conn.ID, Status: "degraded", Message: err.Error()}, err
 		}
 		imported = n
+		source = "imap"
 	default:
 		return Result{}, fmt.Errorf("unsupported provider %s", conn.ProviderKind)
 	}
 	_ = r.mark(ctx, &conn, "healthy", "")
-	return Result{ConnectionID: conn.ID, Status: "healthy", Imported: imported, Message: fmt.Sprintf("imported %d messages", imported)}, nil
+	return Result{ConnectionID: conn.ID, Status: "healthy", Imported: imported, Message: fmt.Sprintf("imported %d messages via %s", imported, source)}, nil
 }
 
 func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, ownerID uint, refreshToken string, extra extraConfig) (int, error) {
@@ -106,21 +127,24 @@ func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, o
 	if scope == "" && conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		scope = conn.ScopesJSON
 	}
-	var access string
+	var token TokenRefreshResult
 	var err error
 	if r.GraphTokenFunc != nil {
-		access, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
+		token, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
 	} else {
-		access, err = client.RefreshAccessToken(ctx, extra.ClientID, refreshToken, scope)
+		token, err = client.RefreshAccessToken(ctx, extra.ClientID, refreshToken, scope)
 	}
 	if err != nil {
 		return 0, err
 	}
+	if err := r.persistRotatedRefreshToken(ctx, conn, token.RefreshToken); err != nil {
+		return 0, err
+	}
 	var list []graphMessage
 	if r.GraphListFunc != nil {
-		list, err = r.GraphListFunc(ctx, access, 25)
+		list, err = r.GraphListFunc(ctx, token.AccessToken, 25)
 	} else {
-		list, err = client.ListMessages(ctx, access, 25)
+		list, err = client.ListMessages(ctx, token.AccessToken, 25)
 	}
 	if err != nil {
 		return 0, err
@@ -148,20 +172,21 @@ func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, o
 		}
 		now := time.Now()
 		msg := models.Message{
-			ID:              uuid.NewString(),
-			Recipient:       conn.Address,
-			RecipientLocal:  localPart(conn.Address),
-			RecipientDomain: domainPart(conn.Address),
-			RootDomain:      domainPart(conn.Address),
-			OwnerID:         &ownerID,
-			FromAddress:     fromAddr,
-			FromName:        fromName,
-			Subject:         gm.Subject,
-			TextContent:     bodyText,
-			HTMLContent:     bodyHTML,
-			HeadersJSON:     fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":["microsoft_graph"]}`, providerMsgID),
-			Seen:            gm.IsRead,
-			ExpiresAt:       now.Add(72 * time.Hour),
+			ID:                 uuid.NewString(),
+			Recipient:          conn.Address,
+			RecipientLocal:     localPart(conn.Address),
+			RecipientDomain:    domainPart(conn.Address),
+			RootDomain:         domainPart(conn.Address),
+			OwnerID:            &ownerID,
+			RemoteConnectionID: &conn.ID,
+			FromAddress:        fromAddr,
+			FromName:           fromName,
+			Subject:            gm.Subject,
+			TextContent:        bodyText,
+			HTMLContent:        bodyHTML,
+			HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":["microsoft_graph"]}`, providerMsgID),
+			Seen:               gm.IsRead,
+			ExpiresAt:          now.Add(72 * time.Hour),
 		}
 		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
 			return imported, err
@@ -203,15 +228,18 @@ func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 	} else if conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		scope = conn.ScopesJSON
 	}
-	var access string
+	var token TokenRefreshResult
 	var err error
 	if r.GraphTokenFunc != nil {
-		access, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
+		token, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
 	} else {
 		// Token endpoint for consumers often works with login.microsoftonline.com/common
-		access, err = client.RefreshAccessToken(ctx, extra.ClientID, refreshToken, scope)
+		token, err = client.RefreshAccessToken(ctx, extra.ClientID, refreshToken, scope)
 	}
 	if err != nil {
+		return 0, err
+	}
+	if err := r.persistRotatedRefreshToken(ctx, conn, token.RefreshToken); err != nil {
 		return 0, err
 	}
 	host := extra.IMAPHost
@@ -221,15 +249,48 @@ func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 	var list []IMAPMessage
 	if r.IMAPFetchFunc != nil {
 		// test hook still uses password path; encode access as pass for tests
-		list, err = r.IMAPFetchFunc(host, conn.Address, access, 20)
+		list, err = r.IMAPFetchFunc(host, conn.Address, token.AccessToken, 20)
 	} else {
-		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, AccessToken: access}
+		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, AccessToken: token.AccessToken}
 		list, err = fetcher.FetchRecent(20)
 	}
 	if err != nil {
 		return 0, err
 	}
 	return r.importIMAPMessages(ctx, conn, ownerID, list)
+}
+
+func (r *Runner) persistRotatedRefreshToken(ctx context.Context, conn *models.RemoteConnection, replacement string) error {
+	if strings.TrimSpace(replacement) == "" {
+		return nil
+	}
+	if r.Secrets == nil {
+		return fmt.Errorf("cipher required to persist rotated refresh token")
+	}
+	ciphertext, err := r.Secrets.Seal(replacement)
+	if err != nil {
+		return fmt.Errorf("encrypt rotated refresh token: %w", err)
+	}
+	conn.SecretCipher = ciphertext
+	return r.DB.WithContext(ctx).Model(conn).Update("secret_cipher", ciphertext).Error
+}
+
+func (r *Runner) syncFailure(ctx context.Context, conn *models.RemoteConnection, err error) (Result, error) {
+	status := "degraded"
+	if isReauthorizationError(err) {
+		status = "reauthorization_required"
+	}
+	_ = r.mark(ctx, conn, status, err.Error())
+	return Result{ConnectionID: conn.ID, Status: status, Message: err.Error()}, err
+}
+
+func isReauthorizationError(err error) bool {
+	var tokenError *GraphTokenError
+	if errors.As(err, &tokenError) {
+		code := strings.ToLower(tokenError.Code)
+		return code == "invalid_grant" || strings.HasPrefix(code, "aadsts70000") || strings.HasPrefix(code, "aadsts50173")
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "revoked")
 }
 
 func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConnection, ownerID uint, list []IMAPMessage) (int, error) {
@@ -245,17 +306,18 @@ func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConn
 		}
 		now := time.Now()
 		msg := models.Message{
-			ID:              uuid.NewString(),
-			Recipient:       conn.Address,
-			RecipientLocal:  localPart(conn.Address),
-			RecipientDomain: domainPart(conn.Address),
-			RootDomain:      domainPart(conn.Address),
-			OwnerID:         &ownerID,
-			FromAddress:     normalizeFrom(im.From),
-			Subject:         im.Subject,
-			TextContent:     im.Body,
-			HeadersJSON:     fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":[%q],"date":[%q]}`, providerMsgID, conn.ProviderKind, im.Date),
-			ExpiresAt:       now.Add(72 * time.Hour),
+			ID:                 uuid.NewString(),
+			Recipient:          conn.Address,
+			RecipientLocal:     localPart(conn.Address),
+			RecipientDomain:    domainPart(conn.Address),
+			RootDomain:         domainPart(conn.Address),
+			OwnerID:            &ownerID,
+			RemoteConnectionID: &conn.ID,
+			FromAddress:        normalizeFrom(im.From),
+			Subject:            im.Subject,
+			TextContent:        im.Body,
+			HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":[%q],"date":[%q]}`, providerMsgID, conn.ProviderKind, im.Date),
+			ExpiresAt:          now.Add(72 * time.Hour),
 		}
 		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
 			return imported, err

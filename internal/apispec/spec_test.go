@@ -227,12 +227,12 @@ func TestRemoteManagementContractsAreTypedAndSessionOnly(t *testing.T) {
 			t.Fatalf("%s %s must not be automation", op.Method, op.Path)
 		}
 		primary := op.PrimaryResponse()
-		// Binary downloads intentionally omit JSON envelope schemas.
-		if strings.HasSuffix(op.Path, "/raw") || strings.Contains(op.Path, "/attachments/") || strings.HasSuffix(op.Path, "/download-all") {
+		// Binary downloads / event streams intentionally omit JSON envelope schemas.
+		if strings.HasSuffix(op.Path, "/raw") || strings.Contains(op.Path, "/attachments/") || strings.HasSuffix(op.Path, "/download-all") || strings.HasSuffix(op.Path, "/stream") {
 			continue
 		}
-		// New automation account list and live Graph extras may use EnvelopeGeneric until specialized DTOs land.
-		if op.Path == "/api/remote-mail/accounts" || strings.Contains(op.Path, "/live-messages/") {
+		// New automation account list, live Graph extras, refresh jobs may use EnvelopeGeneric until specialized DTOs land.
+		if op.Path == "/api/remote-mail/accounts" || strings.Contains(op.Path, "/live-messages/") || strings.Contains(op.Path, "/refresh-") {
 			if primary.SchemaName == "EnvelopeGeneric" || primary.SchemaName == "" {
 				continue
 			}

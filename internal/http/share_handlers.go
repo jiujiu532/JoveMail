@@ -19,10 +19,11 @@ import (
 const shareTokenPrefixLength = 24
 
 type createShareLinkRequest struct {
-	ResourceType string `json:"resource_type"`
-	MessageID    string `json:"message_id"`
-	MailboxID    *uint  `json:"mailbox_id"`
-	ExpiresAt    string `json:"expires_at"`
+	ResourceType       string `json:"resource_type"`
+	MessageID          string `json:"message_id"`
+	MailboxID          *uint  `json:"mailbox_id"`
+	RemoteConnectionID *uint  `json:"remote_connection_id"`
+	ExpiresAt          string `json:"expires_at"`
 }
 
 type patchShareLinkRequest struct {
@@ -93,9 +94,11 @@ func (h *Handler) createShareLink(c *gin.Context) {
 	}
 	switch resourceType {
 	case models.ShareResourceTypeMessage:
-		fail(c, http.StatusBadRequest, "only mailbox sharing is supported")
+		fail(c, http.StatusBadRequest, "only mailbox and remote_connection sharing is supported")
 	case models.ShareResourceTypeMailbox:
 		h.createMailboxShareLink(c, user, input, expiresAt)
+	case models.ShareResourceTypeRemoteConnection:
+		h.createRemoteConnectionShareLink(c, user, input, expiresAt)
 	default:
 		fail(c, http.StatusBadRequest, "unsupported resource_type")
 	}
@@ -269,7 +272,7 @@ func (h *Handler) rotateShareLinkToken(c *gin.Context) {
 		"token_prefix": prefix,
 	}
 	accessKey := ""
-	if link.ResourceType == models.ShareResourceTypeMailbox {
+	if link.ResourceType == models.ShareResourceTypeMailbox || link.ResourceType == models.ShareResourceTypeRemoteConnection {
 		var accessKeyHash string
 		accessKey, accessKeyHash, err = newShareAccessKey()
 		if err != nil {
@@ -299,8 +302,8 @@ func (h *Handler) rotateShareLinkKey(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if link.ResourceType != models.ShareResourceTypeMailbox {
-		fail(c, http.StatusBadRequest, "share key is only supported for mailbox shares")
+	if link.ResourceType != models.ShareResourceTypeMailbox && link.ResourceType != models.ShareResourceTypeRemoteConnection {
+		fail(c, http.StatusBadRequest, "share key is only supported for mailbox and remote_connection shares")
 		return
 	}
 	accessKey, accessKeyHash, err := newShareAccessKey()
@@ -469,12 +472,19 @@ func (h *Handler) getSharedLink(c *gin.Context) {
 		fail(c, http.StatusNotFound, "share link not found")
 	case models.ShareResourceTypeMailbox:
 		h.writeSharedMailboxMetadata(c, link, false)
+	case models.ShareResourceTypeRemoteConnection:
+		h.writeSharedRemoteConnectionMetadata(c, link, false)
 	default:
 		fail(c, http.StatusNotFound, "share link not found")
 	}
 }
 
 func (h *Handler) listSharedMailboxMessages(c *gin.Context) {
+	// Route shared remote connections without going through mailbox authorize path.
+	if link, ok := h.peekPublicShare(c); ok && link.ResourceType == models.ShareResourceTypeRemoteConnection {
+		h.listSharedRemoteMessages(c)
+		return
+	}
 	link, mailbox, ok := h.resolveMailboxShareWithKey(c)
 	if !ok {
 		return
@@ -542,6 +552,10 @@ func (h *Handler) listSharedMailboxMessages(c *gin.Context) {
 }
 
 func (h *Handler) getSharedMailboxMessage(c *gin.Context) {
+	if link, ok := h.peekPublicShare(c); ok && link.ResourceType == models.ShareResourceTypeRemoteConnection {
+		h.getSharedRemoteMessage(c)
+		return
+	}
 	link, mailbox, ok := h.resolveMailboxShareWithKey(c)
 	if !ok {
 		return
@@ -806,20 +820,24 @@ func (h *Handler) recordShareAccess(c *gin.Context, link *models.ShareLink, succ
 
 func (h *Handler) shareLinkDTO(c *gin.Context, link models.ShareLink, token, accessKey string) ShareLinkDTO {
 	dto := ShareLinkDTO{
-		ID:             link.ID,
-		ResourceType:   link.ResourceType,
-		MailboxID:      link.MailboxID,
-		TokenPrefix:    link.TokenPrefix,
-		KeySet:         link.AccessKeyHash != "",
-		ExpiresAt:      link.ExpiresAt,
-		RevokedAt:      link.RevokedAt,
-		AccessCount:    link.AccessCount,
-		LastAccessedAt: link.LastAccessedAt,
-		CreatedAt:      link.CreatedAt,
-		UpdatedAt:      link.UpdatedAt,
+		ID:                 link.ID,
+		ResourceType:       link.ResourceType,
+		MailboxID:          link.MailboxID,
+		RemoteConnectionID: link.RemoteConnectionID,
+		TokenPrefix:        link.TokenPrefix,
+		KeySet:             link.AccessKeyHash != "",
+		ExpiresAt:          link.ExpiresAt,
+		RevokedAt:          link.RevokedAt,
+		AccessCount:        link.AccessCount,
+		LastAccessedAt:     link.LastAccessedAt,
+		CreatedAt:          link.CreatedAt,
+		UpdatedAt:          link.UpdatedAt,
 	}
 	if link.Mailbox != nil && link.Mailbox.ID != 0 {
 		dto.MailboxEmail = link.Mailbox.Email
+	}
+	if link.RemoteConnection != nil && link.RemoteConnection.ID != 0 {
+		dto.RemoteConnectionAddr = link.RemoteConnection.Address
 	}
 	if token != "" {
 		dto.Token = token

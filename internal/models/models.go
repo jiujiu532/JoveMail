@@ -25,8 +25,9 @@ const (
 
 	PendingDomainTTL = 2 * time.Hour
 
-	ShareResourceTypeMessage = "message"
-	ShareResourceTypeMailbox = "mailbox"
+	ShareResourceTypeMessage          = "message"
+	ShareResourceTypeMailbox          = "mailbox"
+	ShareResourceTypeRemoteConnection = "remote_connection"
 
 	WebhookEventMessageReceived = "message.received"
 	WebhookEventEndpointTest    = "endpoint.test"
@@ -273,28 +274,30 @@ type SessionToken struct {
 }
 
 type Message struct {
-	ID              string         `gorm:"primaryKey;size:36;not null" json:"id"`
-	Recipient       string         `gorm:"index:idx_messages_recipient_created,priority:1;size:320;not null" json:"recipient"`
-	RecipientLocal  string         `gorm:"size:160;not null" json:"recipient_local"`
-	RecipientDomain string         `gorm:"index;size:255;not null" json:"recipient_domain"`
-	RootDomain      string         `gorm:"index;size:255;not null" json:"root_domain"`
-	DomainID        *uint          `gorm:"index" json:"domain_id,omitempty"`
-	DomainRef       *Domain        `gorm:"foreignKey:DomainID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
-	OwnerID         *uint          `gorm:"index" json:"owner_id,omitempty"`
-	Owner           *User          `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
-	MailboxID       *uint          `gorm:"index;index:idx_messages_mailbox_created,priority:1" json:"mailbox_id,omitempty"`
-	Mailbox         *Mailbox       `gorm:"foreignKey:MailboxID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
-	FromAddress     string         `gorm:"size:320;not null" json:"from_address"`
-	FromName        string         `gorm:"size:255" json:"from_name,omitempty"`
-	Subject         string         `gorm:"size:500;not null" json:"subject"`
-	Seen            bool           `gorm:"index;not null;default:false" json:"seen"`
-	TextContent     string         `gorm:"type:text" json:"text_content,omitempty"`
-	HTMLContent     string         `gorm:"type:text" json:"html_content,omitempty"`
-	HeadersJSON     string         `gorm:"type:text" json:"headers_json,omitempty"`
-	RawStorageKey   string         `gorm:"size:500" json:"raw_storage_key,omitempty"`
-	CreatedAt       time.Time      `gorm:"index:idx_messages_recipient_created,priority:2;index:idx_messages_mailbox_created,priority:2" json:"created_at"`
-	ExpiresAt       time.Time      `gorm:"index;not null" json:"expires_at"`
-	DeletedAt       gorm.DeletedAt `gorm:"index" json:"-"`
+	ID                 string            `gorm:"primaryKey;size:36;not null" json:"id"`
+	Recipient          string            `gorm:"index:idx_messages_recipient_created,priority:1;size:320;not null" json:"recipient"`
+	RecipientLocal     string            `gorm:"size:160;not null" json:"recipient_local"`
+	RecipientDomain    string            `gorm:"index;size:255;not null" json:"recipient_domain"`
+	RootDomain         string            `gorm:"index;size:255;not null" json:"root_domain"`
+	DomainID           *uint             `gorm:"index" json:"domain_id,omitempty"`
+	DomainRef          *Domain           `gorm:"foreignKey:DomainID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	OwnerID            *uint             `gorm:"index" json:"owner_id,omitempty"`
+	Owner              *User             `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	MailboxID          *uint             `gorm:"index;index:idx_messages_mailbox_created,priority:1" json:"mailbox_id,omitempty"`
+	Mailbox            *Mailbox          `gorm:"foreignKey:MailboxID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	RemoteConnectionID *uint             `gorm:"index" json:"remote_connection_id,omitempty"`
+	RemoteConnection   *RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	FromAddress        string            `gorm:"size:320;not null" json:"from_address"`
+	FromName           string            `gorm:"size:255" json:"from_name,omitempty"`
+	Subject            string            `gorm:"size:500;not null" json:"subject"`
+	Seen               bool              `gorm:"index;not null;default:false" json:"seen"`
+	TextContent        string            `gorm:"type:text" json:"text_content,omitempty"`
+	HTMLContent        string            `gorm:"type:text" json:"html_content,omitempty"`
+	HeadersJSON        string            `gorm:"type:text" json:"headers_json,omitempty"`
+	RawStorageKey      string            `gorm:"size:500" json:"raw_storage_key,omitempty"`
+	CreatedAt          time.Time         `gorm:"index:idx_messages_recipient_created,priority:2;index:idx_messages_mailbox_created,priority:2" json:"created_at"`
+	ExpiresAt          time.Time         `gorm:"index;not null" json:"expires_at"`
+	DeletedAt          gorm.DeletedAt    `gorm:"index" json:"-"`
 }
 
 type MessageAttachment struct {
@@ -374,20 +377,64 @@ type ExtractionResult struct {
 
 // RemoteConnection stores Outlook/Gmail/IMAP connection metadata.
 type RemoteConnection struct {
-	ID             uint       `gorm:"primaryKey" json:"id"`
-	OwnerID        uint       `gorm:"index;not null" json:"owner_id"`
-	ProviderKind   string     `gorm:"size:40;index;not null" json:"provider_kind"`
-	Address        string     `gorm:"size:320;index;not null" json:"address"`
-	DisplayName    string     `gorm:"size:120" json:"display_name"`
-	Status         string     `gorm:"size:40;index;not null;default:initial" json:"status"`
-	SecretCipher   string     `gorm:"type:text" json:"-"`
-	SecretKind     string     `gorm:"size:40" json:"secret_kind"` // oauth_refresh | app_password | imap_password
-	ScopesJSON     string     `gorm:"type:text" json:"scopes_json,omitempty"`
-	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
-	LastError      string     `gorm:"type:text" json:"last_error,omitempty"`
-	Cursor         string     `gorm:"type:text" json:"-"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID           uint                  `gorm:"primaryKey" json:"id"`
+	OwnerID      uint                  `gorm:"index;not null" json:"owner_id"`
+	ProviderKind string                `gorm:"size:40;index;not null" json:"provider_kind"`
+	Address      string                `gorm:"size:320;index;not null" json:"address"`
+	DisplayName  string                `gorm:"size:120" json:"display_name"`
+	Note         string                `gorm:"size:1000" json:"note,omitempty"`
+	GroupID      *uint                 `gorm:"index" json:"group_id,omitempty"`
+	Group        *RemoteConnectionGroup `gorm:"foreignKey:GroupID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	Status       string                `gorm:"size:40;index;not null;default:initial" json:"status"`
+	SecretCipher string                `gorm:"type:text" json:"-"`
+	SecretKind   string                `gorm:"size:40" json:"secret_kind"` // oauth_refresh | app_password | imap_password
+	ScopesJSON   string                `gorm:"type:text" json:"scopes_json,omitempty"`
+	ClientID     string                `gorm:"type:text" json:"client_id,omitempty"`
+	Resource     string                `gorm:"type:text" json:"resource,omitempty"`
+	LastSyncAt   *time.Time            `json:"last_sync_at,omitempty"`
+	LastError    string                `gorm:"type:text" json:"last_error,omitempty"`
+	Cursor       string                `gorm:"type:text" json:"-"`
+	Tags         []RemoteConnectionTag `gorm:"many2many:remote_connection_tag_joins;" json:"tags,omitempty"`
+	CreatedAt    time.Time             `json:"created_at"`
+	UpdatedAt    time.Time             `json:"updated_at"`
+}
+
+// RemoteConnectionGroup organizes connections within one owner + provider family.
+type RemoteConnectionGroup struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	OwnerID   uint      `gorm:"uniqueIndex:idx_remote_group_owner_family_name,priority:1;index;not null" json:"owner_id"`
+	Family    string    `gorm:"uniqueIndex:idx_remote_group_owner_family_name,priority:2;size:20;not null" json:"family"`
+	Name      string    `gorm:"uniqueIndex:idx_remote_group_owner_family_name,priority:3;size:120;not null" json:"name"`
+	SortOrder int       `gorm:"not null;default:0" json:"sort_order"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// RemoteConnectionTag is an owner-scoped label attachable to connections.
+type RemoteConnectionTag struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	OwnerID   uint      `gorm:"uniqueIndex:idx_remote_tag_owner_name,priority:1;index;not null" json:"owner_id"`
+	Name      string    `gorm:"uniqueIndex:idx_remote_tag_owner_name,priority:2;size:80;not null" json:"name"`
+	Color     string    `gorm:"size:20" json:"color,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// RemoteConnectionTagJoin is the many-to-many join between connections and tags.
+type RemoteConnectionTagJoin struct {
+	RemoteConnectionID uint `gorm:"primaryKey;not null" json:"remote_connection_id"`
+	RemoteConnectionTagID uint `gorm:"primaryKey;not null" json:"remote_connection_tag_id"`
+}
+
+// RemoteAlias is a JoveMail-local lookup alias. It never creates a provider alias.
+type RemoteAlias struct {
+	ID                 uint             `gorm:"primaryKey" json:"id"`
+	RemoteConnectionID uint             `gorm:"uniqueIndex:idx_remote_alias_connection_normalized;index;not null" json:"remote_connection_id"`
+	RemoteConnection   RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	OwnerID            uint             `gorm:"index;not null" json:"owner_id"`
+	NormalizedAddress  string           `gorm:"uniqueIndex:idx_remote_alias_normalized;uniqueIndex:idx_remote_alias_connection_normalized;size:320;not null" json:"normalized_address"`
+	CreatedAt          time.Time        `json:"created_at"`
+	UpdatedAt          time.Time        `json:"updated_at"`
 }
 
 // DNSProviderAccount stores Cloudflare/Spaceship credentials for DNS automation.
@@ -435,25 +482,58 @@ type MessageDailyStat struct {
 }
 
 type ShareLink struct {
-	ID             uint           `gorm:"primaryKey" json:"id"`
-	OwnerID        uint           `gorm:"index;not null" json:"owner_id"`
-	Owner          User           `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
-	TokenHash      string         `gorm:"type:text;not null" json:"-"`
-	TokenPrefix    string         `gorm:"index;size:32;not null" json:"token_prefix"`
-	ResourceType   string         `gorm:"size:40;index;not null;default:mailbox" json:"resource_type"`
-	MessageID      *string        `gorm:"size:36;index" json:"message_id,omitempty"`
-	Message        *Message       `gorm:"foreignKey:MessageID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
-	MailboxID      *uint          `gorm:"index" json:"mailbox_id,omitempty"`
-	Mailbox        *Mailbox       `gorm:"foreignKey:MailboxID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
-	AccessKeyHash  string         `gorm:"type:text" json:"-"`
-	PasswordHash   string         `gorm:"type:text" json:"-"`
-	ExpiresAt      *time.Time     `gorm:"index" json:"expires_at,omitempty"`
-	RevokedAt      *time.Time     `gorm:"index" json:"revoked_at,omitempty"`
-	AccessCount    int64          `gorm:"not null;default:0" json:"access_count"`
-	LastAccessedAt *time.Time     `json:"last_accessed_at,omitempty"`
-	CreatedAt      time.Time      `json:"created_at"`
-	UpdatedAt      time.Time      `json:"updated_at"`
-	DeletedAt      gorm.DeletedAt `gorm:"index" json:"-"`
+	ID                 uint              `gorm:"primaryKey" json:"id"`
+	OwnerID            uint              `gorm:"index;not null" json:"owner_id"`
+	Owner              User              `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	TokenHash          string            `gorm:"type:text;not null" json:"-"`
+	TokenPrefix        string            `gorm:"index;size:32;not null" json:"token_prefix"`
+	ResourceType       string            `gorm:"size:40;index;not null;default:mailbox" json:"resource_type"`
+	MessageID          *string           `gorm:"size:36;index" json:"message_id,omitempty"`
+	Message            *Message          `gorm:"foreignKey:MessageID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	MailboxID          *uint             `gorm:"index" json:"mailbox_id,omitempty"`
+	Mailbox            *Mailbox          `gorm:"foreignKey:MailboxID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	RemoteConnectionID *uint             `gorm:"index" json:"remote_connection_id,omitempty"`
+	RemoteConnection   *RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	AccessKeyHash      string            `gorm:"type:text" json:"-"`
+	PasswordHash       string            `gorm:"type:text" json:"-"`
+	ExpiresAt          *time.Time        `gorm:"index" json:"expires_at,omitempty"`
+	RevokedAt          *time.Time        `gorm:"index" json:"revoked_at,omitempty"`
+	AccessCount        int64             `gorm:"not null;default:0" json:"access_count"`
+	LastAccessedAt     *time.Time        `json:"last_accessed_at,omitempty"`
+	CreatedAt          time.Time         `json:"created_at"`
+	UpdatedAt          time.Time         `json:"updated_at"`
+	DeletedAt          gorm.DeletedAt    `gorm:"index" json:"-"`
+}
+
+// RemoteRefreshJob tracks a bulk sync/refresh run for production fleets.
+type RemoteRefreshJob struct {
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	OwnerID      uint       `gorm:"index;not null" json:"owner_id"`
+	Family       string     `gorm:"size:20;index" json:"family,omitempty"`
+	Status       string     `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|running|completed|stopped|failed
+	Total        int        `gorm:"not null;default:0" json:"total"`
+	Succeeded    int        `gorm:"not null;default:0" json:"succeeded"`
+	Failed       int        `gorm:"not null;default:0" json:"failed"`
+	Concurrency  int        `gorm:"not null;default:20" json:"concurrency"`
+	StopRequested bool      `gorm:"not null;default:false" json:"stop_requested"`
+	StartedAt    *time.Time `json:"started_at,omitempty"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// RemoteRefreshLog is one connection attempt inside a bulk refresh job.
+type RemoteRefreshLog struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	JobID        uint      `gorm:"index;not null" json:"job_id"`
+	OwnerID      uint      `gorm:"index;not null" json:"owner_id"`
+	ConnectionID uint      `gorm:"index;not null" json:"connection_id"`
+	Address      string    `gorm:"size:320" json:"address"`
+	Status       string    `gorm:"size:40;index;not null" json:"status"` // success|error|skipped
+	Imported     int       `gorm:"not null;default:0" json:"imported"`
+	Error        string    `gorm:"type:text" json:"error,omitempty"`
+	Source       string    `gorm:"size:40" json:"source,omitempty"` // graph|imap|fallback_imap
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type ShareLinkAccessLog struct {
