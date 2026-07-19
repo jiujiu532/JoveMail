@@ -1629,7 +1629,11 @@ func (h *Handler) deleteDomainWithDependents(d models.Domain) error {
 				return err
 			}
 		}
-		messageQuery := tx.Model(&models.Message{}).Where("domain_id = ? OR (domain_id IS NULL AND root_domain = ?)", d.ID, d.Domain)
+		// Domain teardown is first-party only; remote imports may share root_domain labels.
+		messageQuery := tx.Model(&models.Message{}).Where(
+			"remote_connection_id IS NULL AND (domain_id = ? OR (domain_id IS NULL AND root_domain = ?))",
+			d.ID, d.Domain,
+		)
 		if err := deleteDomainMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
@@ -2550,7 +2554,11 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 		if err := deleteShareLinksForMailboxQuery(tx, mailbox.ID); err != nil {
 			return err
 		}
-		messageQuery := tx.Model(&models.Message{}).Where("mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?)", mailbox.ID, mailbox.OwnerID, mailbox.Email, mailbox.Email)
+		// Never cascade-delete remote-imported mail when removing a first-party mailbox.
+		messageQuery := tx.Model(&models.Message{}).Where(
+			"remote_connection_id IS NULL AND (mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?))",
+			mailbox.ID, mailbox.OwnerID, mailbox.Email, mailbox.Email,
+		)
 		if err := deleteMailboxMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}

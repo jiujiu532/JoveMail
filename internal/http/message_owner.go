@@ -88,14 +88,23 @@ func (h *Handler) scopeInboxMessagesForMailbox(query *gorm.DB, mailbox models.Ma
 }
 
 func (h *Handler) scopeInboxMessagesForOwner(query *gorm.DB, recipient string, owner messageOwnerInfo) *gorm.DB {
+	// First-party inbox never includes remote-imported rows, even when a local mailbox exists.
 	if owner.MailboxID != nil {
-		return query.Where("mailbox_id = ?", *owner.MailboxID)
+		return query.Where("mailbox_id = ? AND remote_connection_id IS NULL", *owner.MailboxID)
 	}
 	return query.Where("owner_id = ? AND recipient = ? AND mailbox_id IS NULL AND remote_connection_id IS NULL", owner.OwnerID, recipient)
 }
 
+func isRemoteImportedMessage(msg models.Message) bool {
+	return msg.RemoteConnectionID != nil
+}
+
 func (h *Handler) actorCanAccessMessage(actor *requestActor, msg models.Message) (bool, error) {
 	if actor == nil {
+		return false, nil
+	}
+	// Direct-ID first-party routes share this guard; remote-imported mail must use remote reader APIs.
+	if isRemoteImportedMessage(msg) {
 		return false, nil
 	}
 	ownerID, ok := actor.ownerID()
