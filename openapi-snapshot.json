@@ -5343,6 +5343,502 @@
         "x-hlool-auth": "cookie/session"
       }
     },
+    "/api/remote-connections/{id}/live-messages/{provider_message_id}/attachments": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "列出 Graph 实时邮件附件",
+        "description": "网页登录会话。仅 microsoft_graph。",
+        "operationId": "listRemoteLiveAttachments",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "连接 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "provider_message_id",
+            "in": "path",
+            "required": true,
+            "description": "Graph message id。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "AAMk..."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeGeneric"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-hlool-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/{id}/live-messages/{provider_message_id}/attachments/{attachment_id}": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "下载 Graph 实时邮件附件",
+        "description": "网页登录会话。仅 microsoft_graph。",
+        "operationId": "downloadRemoteLiveAttachment",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "连接 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "provider_message_id",
+            "in": "path",
+            "required": true,
+            "description": "Graph message id。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "AAMk..."
+          },
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "required": true,
+            "description": "附件 ID。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "att"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "附件二进制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-hlool-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/{id}/live-messages/{provider_message_id}/raw": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "下载 Graph 实时邮件 EML",
+        "description": "网页登录会话。仅 microsoft_graph。",
+        "operationId": "downloadRemoteLiveMIME",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "连接 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "provider_message_id",
+            "in": "path",
+            "required": true,
+            "description": "Graph message id。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "AAMk..."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "EML",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-hlool-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/{id}/live-messages/{provider_message_id}/read": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "标记 Graph 实时邮件已读",
+        "description": "网页登录会话。仅 microsoft_graph。",
+        "operationId": "markRemoteLiveMessageRead",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "连接 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "provider_message_id",
+            "in": "path",
+            "required": true,
+            "description": "Graph message id。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "AAMk..."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeGeneric"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-hlool-auth": "cookie/session"
+      }
+    },
     "/api/remote-connections/{id}/messages": {
       "get": {
         "tags": [
@@ -5790,6 +6286,128 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EnvelopeMessageDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-hlool-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/{id}/messages/{message_id}/attachments/download-all": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "打包下载导入邮件全部附件",
+        "description": "网页登录会话。ZIP 打包已落盘附件。",
+        "operationId": "downloadRemoteMessageAttachmentsZip",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "连接 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "description": "邮件 ID。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "msg-uuid"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ZIP",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
                 }
               }
             }
@@ -6443,6 +7061,115 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EnvelopeRemoteMailList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-hlool-auth": "X-API-Key"
+      }
+    },
+    "/api/remote-mail/accounts": {
+      "get": {
+        "tags": [
+          "API Key 自动化"
+        ],
+        "summary": "列出远程邮箱账号池",
+        "description": "API Key 或登录会话。列出当前 owner 的远程连接（无凭据），类似 outlookEmail external/accounts。",
+        "operationId": "listRemoteMailAccounts",
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "query",
+            "description": "可选 gmail/outlook。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeGeneric"
                 }
               }
             }
@@ -12781,6 +13508,15 @@
       "queryTemplate": "email=user@gmail.com\u0026folder=inbox\u0026top=25",
       "title": "远程实时取信",
       "description": "按 email/alias 实时取信（非本地域）。"
+    },
+    {
+      "method": "GET",
+      "path": "/api/remote-mail/accounts",
+      "auth": "apiKey",
+      "requestPath": "/api/remote-mail/accounts",
+      "queryTemplate": "family=outlook",
+      "title": "远程账号池",
+      "description": "列出远程连接（无 secret）。"
     },
     {
       "method": "GET",

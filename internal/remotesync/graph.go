@@ -205,6 +205,44 @@ func escapeOData(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
 }
 
+type graphAttachmentList struct {
+	Value []GraphAttachment `json:"value"`
+}
+
+// GraphAttachment is metadata for a Microsoft Graph message attachment.
+type GraphAttachment struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"contentType"`
+	Size        int64  `json:"size"`
+	IsInline    bool   `json:"isInline"`
+	ODataType   string `json:"@odata.type"`
+}
+
+// ListMessageAttachments lists Graph file attachments for a message.
+func (c *GraphClient) ListMessageAttachments(ctx context.Context, accessToken, messageID string) ([]GraphAttachment, error) {
+	endpoint := fmt.Sprintf("https://graph.microsoft.com/v1.0/me/messages/%s/attachments?$select=id,name,contentType,size,isInline", url.PathEscape(messageID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("graph attachments status %d: %s", resp.StatusCode, string(raw))
+	}
+	var list graphAttachmentList
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	return list.Value, nil
+}
+
 // GetMessageAttachmentBytes downloads one Graph attachment payload (raw content).
 func (c *GraphClient) GetMessageAttachmentBytes(ctx context.Context, accessToken, messageID, attachmentID string) ([]byte, string, string, error) {
 	endpoint := fmt.Sprintf("https://graph.microsoft.com/v1.0/me/messages/%s/attachments/%s/$value", url.PathEscape(messageID), url.PathEscape(attachmentID))
@@ -225,4 +263,46 @@ func (c *GraphClient) GetMessageAttachmentBytes(ctx context.Context, accessToken
 	contentType := resp.Header.Get("Content-Type")
 	filename := resp.Header.Get("Content-Disposition")
 	return raw, contentType, filename, nil
+}
+
+// MarkMessageRead sets isRead=true on a Graph message.
+func (c *GraphClient) MarkMessageRead(ctx context.Context, accessToken, messageID string) error {
+	endpoint := fmt.Sprintf("https://graph.microsoft.com/v1.0/me/messages/%s", url.PathEscape(messageID))
+	body := strings.NewReader(`{"isRead":true}`)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("graph mark-read status %d: %s", resp.StatusCode, string(raw))
+	}
+	return nil
+}
+
+// GetMessageMIME downloads the full MIME (.eml) for a Graph message.
+func (c *GraphClient) GetMessageMIME(ctx context.Context, accessToken, messageID string) ([]byte, error) {
+	endpoint := fmt.Sprintf("https://graph.microsoft.com/v1.0/me/messages/%s/$value", url.PathEscape(messageID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 12<<20))
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("graph mime status %d: %s", resp.StatusCode, string(raw))
+	}
+	return raw, nil
 }

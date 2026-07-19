@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"archive/zip"
+	"bytes"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -58,12 +61,19 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 		return
 	}
 	top, _ := strconv.Atoi(c.Query("top"))
+	if c.Query("top") == "" {
+		top = 10 // closer to outlookEmail external/emails default usability
+	}
 	skip, _ := strconv.Atoi(c.Query("skip"))
+	// Accept upstream-compatible query names.
+	q := firstNonEmptyQuery(c, "q", "keyword")
+	from := firstNonEmptyQuery(c, "from", "from_contains")
+	subject := firstNonEmptyQuery(c, "subject", "subject_contains")
 	result, err := h.newRemoteSyncRunner().ListLiveMessages(c.Request.Context(), connection.ID, user.ID, remotesync.LiveQuery{
 		Folder:  c.Query("folder"),
-		Q:       c.Query("q"),
-		From:    c.Query("from"),
-		Subject: c.Query("subject"),
+		Q:       q,
+		From:    from,
+		Subject: subject,
 		Skip:    skip,
 		Top:     top,
 	})
@@ -158,4 +168,161 @@ func (h *Handler) getRemoteMailMessage(c *gin.Context) {
 		return
 	}
 	ok(c, webMessageDetail(message))
+}
+
+// listRemoteMailAccounts lists owner remote connections for automation (no secrets).
+// Comparable to outlookEmail GET /api/external/accounts.
+func (h *Handler) listRemoteMailAccounts(c *gin.Context) {
+	user, okAuth := h.requireRemoteActor(c)
+	if !okAuth {
+		return
+	}
+	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
+		return
+	}
+	query := h.DB.Where("owner_id = ?", user.ID).Preload("Tags")
+	if family := strings.TrimSpace(c.Query("family")); family != "" {
+		kinds := models.ProviderKindsForFamily(family)
+		if len(kinds) == 0 {
+			fail(c, http.StatusBadRequest, "unsupported provider family")
+			return
+		}
+		query = query.Where("provider_kind IN ?", kinds)
+	}
+	var rows []models.RemoteConnection
+	if err := query.Order("id desc").Find(&rows).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]remoteConnectionDTO, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toRemoteConnectionDTO(row))
+	}
+	ok(c, gin.H{"accounts": out, "total": len(out)})
+}
+
+func firstNonEmptyQuery(c *gin.Context, names ...string) string {
+	for _, name := range names {
+		if v := strings.TrimSpace(c.Query(name)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// --- Session live Graph extras (attachments / raw / mark-read) ---
+
+func (h *Handler) listRemoteLiveAttachments(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	items, err := h.newRemoteSyncRunner().ListLiveAttachments(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	ok(c, items)
+}
+
+func (h *Handler) downloadRemoteLiveAttachment(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	data, contentType, filename, err := h.newRemoteSyncRunner().DownloadLiveAttachment(
+		c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"), c.Param("attachment_id"),
+	)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	if filename == "" {
+		filename = "attachment.bin"
+	}
+	c.Header("Content-Disposition", "attachment; filename=\""+filepath.Base(filename)+"\"")
+	c.Data(http.StatusOK, contentType, data)
+}
+
+func (h *Handler) downloadRemoteLiveMIME(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	data, err := h.newRemoteSyncRunner().DownloadLiveMIME(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	c.Header("Content-Disposition", "attachment; filename=\""+c.Param("provider_message_id")+".eml\"")
+	c.Data(http.StatusOK, "message/rfc822", data)
+}
+
+func (h *Handler) markRemoteLiveMessageRead(c *gin.Context) {
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	if err := h.newRemoteSyncRunner().MarkLiveMessageRead(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id")); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	ok(c, gin.H{"provider_message_id": c.Param("provider_message_id"), "seen": true})
+}
+
+func (h *Handler) downloadRemoteMessageAttachmentsZip(c *gin.Context) {
+	_, message, authorized := h.ownedRemoteMessage(c)
+	if !authorized {
+		return
+	}
+	if h.MailStore == nil {
+		fail(c, http.StatusNotImplemented, "mail storage is not configured")
+		return
+	}
+	var atts []models.MessageAttachment
+	if err := h.DB.Where("message_id = ?", message.ID).Order("sequence asc").Find(&atts).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(atts) == 0 {
+		fail(c, http.StatusNotFound, "no attachments stored")
+		return
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	added := 0
+	for _, att := range atts {
+		if strings.TrimSpace(att.StorageKey) == "" {
+			continue
+		}
+		data, err := h.MailStore.Read(att.StorageKey)
+		if err != nil {
+			continue
+		}
+		name := att.Filename
+		if name == "" {
+			name = att.ID + ".bin"
+		}
+		w, err := zw.Create(filepath.Base(name))
+		if err != nil {
+			continue
+		}
+		if _, err := w.Write(data); err != nil {
+			continue
+		}
+		added++
+	}
+	if err := zw.Close(); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if added == 0 {
+		fail(c, http.StatusNotFound, "attachment content not stored")
+		return
+	}
+	c.Header("Content-Disposition", "attachment; filename=\""+message.ID+"-attachments.zip\"")
+	c.Data(http.StatusOK, "application/zip", buf.Bytes())
 }
