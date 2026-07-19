@@ -249,6 +249,11 @@ func TestAutoMigrateCreatesIntegrityConstraints(t *testing.T) {
 	}
 	assertIndex(t, database, "messages", "idx_messages_root_domain")
 	assertIndex(t, database, "messages", "idx_messages_mailbox_created")
+	assertNotNullColumns(t, database, "remote_aliases", "remote_connection_id", "owner_id", "normalized_address")
+	assertForeignKey(t, database, "messages", "remote_connection_id", "remote_connections")
+	assertForeignKey(t, database, "remote_aliases", "remote_connection_id", "remote_connections")
+	assertIndex(t, database, "messages", "idx_messages_remote_connection_id")
+	assertIndex(t, database, "remote_aliases", "idx_remote_aliases_owner_id")
 }
 
 func TestAutoMigrateBackfillsMessageDailyStats(t *testing.T) {

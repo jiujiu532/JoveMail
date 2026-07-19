@@ -1,0 +1,416 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FolderPlus, Plus, Tag, Upload } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { ConfirmModal, TitleWithHelp } from '../../components/shared';
+import { Button, PageHeader, Panel } from '../../components/ui';
+import { useText } from '../../locales';
+import '../../styles/automation.css';
+import { BatchImportDialog } from './BatchImportDialog';
+import { ConnectionCreateDialog } from './ConnectionCreateDialog';
+import { ConnectionDetailDialog } from './ConnectionDetailDialog';
+import { ConnectionMessagePanel, type MobileMailStage } from './ConnectionMessagePanel';
+import { ConnectionRail } from './ConnectionRail';
+import { filterConnections, type ConnectionStatusFilter } from './filterConnections';
+import {
+  bulkDeleteRemoteConnections,
+  bulkSyncRemoteConnections,
+  createRemoteGroup,
+  createRemoteTag,
+  deleteRemoteConnection,
+  deleteRemoteGroup,
+  listRemoteConnections,
+  listRemoteGroups,
+  listRemoteTags,
+  remoteMailboxKeys,
+  syncRemoteConnection
+} from './remoteMailboxApi';
+import type { FamilyConfig, RemoteConnection } from './types';
+
+type DetailDialog = 'aliases' | 'credentials' | null;
+type MobileView = 'rail' | 'mail';
+
+type Props = {
+  config: FamilyConfig;
+};
+
+export function ProviderMailboxManager({ config }: Props) {
+  const text = useText();
+  const queryClient = useQueryClient();
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<ConnectionStatusFilter>('all');
+  const [groupFilter, setGroupFilter] = useState<number | null>(null);
+  const [tagFilter, setTagFilter] = useState<number | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [detailDialog, setDetailDialog] = useState<DetailDialog>(null);
+  const [pendingDelete, setPendingDelete] = useState<RemoteConnection | null>(null);
+  const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
+  const [mobileView, setMobileView] = useState<MobileView>('rail');
+  const [mobileMailStage, setMobileMailStage] = useState<MobileMailStage>('list');
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newTagName, setNewTagName] = useState('');
+
+  const filters = useMemo(
+    () => ({ groupId: groupFilter, tagId: tagFilter, q: search.trim() || undefined }),
+    [groupFilter, search, tagFilter]
+  );
+
+  const connections = useQuery({
+    queryKey: remoteMailboxKeys.connections(config.family, filters),
+    queryFn: () => listRemoteConnections(config.family, filters)
+  });
+  const groups = useQuery({
+    queryKey: remoteMailboxKeys.groups(config.family),
+    queryFn: () => listRemoteGroups(config.family)
+  });
+  const tags = useQuery({
+    queryKey: remoteMailboxKeys.tags(),
+    queryFn: () => listRemoteTags()
+  });
+
+  const invalidateAll = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['remote-connections', config.family] });
+    await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.groups(config.family) });
+    await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.tags() });
+  };
+
+  const syncConnection = useMutation({
+    mutationFn: (id: number) => syncRemoteConnection(id),
+    onSuccess: async (_, connectionId) => {
+      toast.success('同步完成');
+      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connectionId) });
+      await invalidateAll();
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const removeConnection = useMutation({
+    mutationFn: (id: number) => deleteRemoteConnection(id),
+    onSuccess: async (_, connectionId) => {
+      toast.success('已删除连接及其导入邮件');
+      if (pendingDelete && selectedId === pendingDelete.id) {
+        setSelectedId(null);
+        setMobileView('rail');
+        setMobileMailStage('list');
+      }
+      setPendingDelete(null);
+      setSelectedIds((ids) => ids.filter((id) => id !== pendingDelete?.id));
+      queryClient.removeQueries({ queryKey: remoteMailboxKeys.messages(connectionId) });
+      queryClient.removeQueries({ queryKey: ['remote-connection-message', connectionId] });
+      queryClient.removeQueries({ queryKey: remoteMailboxKeys.aliases(connectionId) });
+      await invalidateAll();
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const bulkSync = useMutation({
+    mutationFn: () => bulkSyncRemoteConnections(config.family, selectedIds),
+    onSuccess: async (data) => {
+      const rows = data.results || [];
+      const okCount = rows.filter((row) => row.status === 'healthy' || row.status === 'ok').length;
+      toast.success(`批量同步完成：${okCount}/${rows.length}`);
+      await Promise.all(selectedIds.map((connectionId) => queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connectionId) })));
+      await invalidateAll();
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const bulkDelete = useMutation({
+    mutationFn: () => bulkDeleteRemoteConnections(config.family, selectedIds),
+    onSuccess: async (data) => {
+      const rows = data.results || [];
+      const deleted = rows.filter((row) => row.status === 'deleted').length;
+      toast.success(`批量删除完成：${deleted}/${rows.length}`);
+      setSelectedIds([]);
+      setPendingBulkDelete(false);
+      if (selectedId && selectedIds.includes(selectedId)) {
+        setSelectedId(null);
+        setMobileView('rail');
+      }
+      for (const connectionId of selectedIds) {
+        queryClient.removeQueries({ queryKey: remoteMailboxKeys.messages(connectionId) });
+        queryClient.removeQueries({ queryKey: ['remote-connection-message', connectionId] });
+        queryClient.removeQueries({ queryKey: remoteMailboxKeys.aliases(connectionId) });
+      }
+      await invalidateAll();
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const addGroup = useMutation({
+    mutationFn: () => createRemoteGroup(config.family, newGroupName.trim()),
+    onSuccess: async () => {
+      setNewGroupName('');
+      toast.success('分组已创建');
+      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.groups(config.family) });
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const removeGroup = useMutation({
+    mutationFn: (id: number) => deleteRemoteGroup(id),
+    onSuccess: async () => {
+      if (groupFilter) setGroupFilter(null);
+      toast.success('分组已删除');
+      await invalidateAll();
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const addTag = useMutation({
+    mutationFn: () => createRemoteTag(newTagName.trim()),
+    onSuccess: async () => {
+      setNewTagName('');
+      toast.success('标签已创建');
+      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.tags() });
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const list = Array.isArray(connections.data) ? connections.data : [];
+  const filtered = useMemo(
+    () => filterConnections(list, search, statusFilter),
+    [list, search, statusFilter]
+  );
+  const selected = filtered.find((row) => row.id === selectedId) || list.find((row) => row.id === selectedId) || null;
+  const detailTarget =
+    detailDialog && selectedId
+      ? list.find((row) => row.id === selectedId) || null
+      : null;
+  const groupList = Array.isArray(groups.data) ? groups.data : [];
+  const tagList = Array.isArray(tags.data) ? tags.data : [];
+
+  const selectConnection = (connection: RemoteConnection) => {
+    setSelectedId(connection.id);
+    setMobileView('mail');
+    setMobileMailStage('list');
+  };
+
+  const toggleSelected = (id: number, checked: boolean) => {
+    setSelectedIds((current) => {
+      if (checked) return current.includes(id) ? current : [...current, id];
+      return current.filter((value) => value !== id);
+    });
+  };
+
+  return (
+    <div className="automation-page remote-workspace-page">
+      <Panel className="automation-panel remote-workspace-panel">
+        <PageHeader
+          title={<TitleWithHelp title={config.pageTitle} help={config.help} />}
+          description={config.pageDescription}
+          actions={
+            <div className="table-actions">
+              <Button variant="secondary" leadingIcon={<Upload size={16} />} onClick={() => setImportOpen(true)}>
+                导入账号
+              </Button>
+              <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
+                添加连接
+              </Button>
+            </div>
+          }
+        />
+
+        <div className="remote-workspace remote-workspace-with-groups" data-mobile-view={mobileView}>
+          <aside className="remote-group-rail" aria-label="连接分组">
+            <section className="remote-group-section">
+              <div className="remote-group-rail-title">
+                <FolderPlus size={13} aria-hidden />
+                <span>分组</span>
+              </div>
+              <button
+                type="button"
+                className={`remote-group-item ${groupFilter === null ? 'is-active' : ''}`}
+                onClick={() => setGroupFilter(null)}
+              >
+                <span className="remote-group-item-label">全部连接</span>
+                <span className="remote-group-count">{list.length}</span>
+              </button>
+              {groupList.map((group) => (
+                <div key={group.id} className={`remote-group-item-row ${groupFilter === group.id ? 'is-active' : ''}`}>
+                  <button type="button" className="remote-group-item" onClick={() => setGroupFilter(group.id)}>
+                    <span className="remote-group-item-label">{group.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="remote-group-delete"
+                    onClick={() => removeGroup.mutate(group.id)}
+                    aria-label={`删除分组 ${group.name}`}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <div className="remote-group-create">
+                <input
+                  className="input remote-group-input"
+                  value={newGroupName}
+                  onChange={(event) => setNewGroupName(event.target.value)}
+                  placeholder="新建分组"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && newGroupName.trim() && !addGroup.isPending) addGroup.mutate();
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!newGroupName.trim() || addGroup.isPending}
+                  onClick={() => addGroup.mutate()}
+                  aria-label="添加分组"
+                >
+                  +
+                </Button>
+              </div>
+            </section>
+
+            <section className="remote-group-section">
+              <div className="remote-group-rail-title">
+                <Tag size={13} aria-hidden />
+                <span>标签</span>
+              </div>
+              <button
+                type="button"
+                className={`remote-group-item ${tagFilter === null ? 'is-active' : ''}`}
+                onClick={() => setTagFilter(null)}
+              >
+                <span className="remote-group-item-label">全部标签</span>
+              </button>
+              {tagList.map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  className={`remote-group-item ${tagFilter === tag.id ? 'is-active' : ''}`}
+                  onClick={() => setTagFilter(tag.id)}
+                >
+                  <span className="remote-group-item-label">{tag.name}</span>
+                </button>
+              ))}
+              <div className="remote-group-create">
+                <input
+                  className="input remote-group-input"
+                  value={newTagName}
+                  onChange={(event) => setNewTagName(event.target.value)}
+                  placeholder="新建标签"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && newTagName.trim() && !addTag.isPending) addTag.mutate();
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!newTagName.trim() || addTag.isPending}
+                  onClick={() => addTag.mutate()}
+                  aria-label="添加标签"
+                >
+                  +
+                </Button>
+              </div>
+            </section>
+          </aside>
+
+          <ConnectionRail
+            config={config}
+            list={filtered}
+            selectedId={selectedId}
+            selectedIds={selectedIds}
+            loading={connections.isLoading}
+            errorMessage={connections.isError ? connections.error.message : undefined}
+            loadingLabel={text.common.loading}
+            search={search}
+            statusFilter={statusFilter}
+            syncPending={syncConnection.isPending || bulkSync.isPending}
+            onSearchChange={setSearch}
+            onStatusFilterChange={setStatusFilter}
+            onToggleSelect={toggleSelected}
+            onToggleSelectAll={(checked) => setSelectedIds(checked ? filtered.map((row) => row.id) : [])}
+            onSelect={selectConnection}
+            onSync={(connection) => syncConnection.mutate(connection.id)}
+            onOpenAliases={(connection) => {
+              setSelectedId(connection.id);
+              setDetailDialog('aliases');
+            }}
+            onOpenCredentials={(connection) => {
+              setSelectedId(connection.id);
+              setDetailDialog('credentials');
+            }}
+            onDelete={setPendingDelete}
+          />
+
+          <div className="remote-workspace-main">
+            {selectedIds.length > 0 ? (
+              <div className="remote-bulk-bar">
+                <span>已选 {selectedIds.length} 个连接</span>
+                <div className="table-actions">
+                  <Button variant="secondary" size="sm" disabled={bulkSync.isPending} onClick={() => bulkSync.mutate()}>
+                    批量同步
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setPendingBulkDelete(true)}>
+                    批量删除
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setSelectedIds([])}>
+                    清空选择
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            {selected ? (
+              <ConnectionMessagePanel
+                key={selected.id}
+                connection={selected}
+                mobileStage={mobileMailStage}
+                onMobileStageChange={setMobileMailStage}
+                onBackToAccounts={() => setMobileView('rail')}
+              />
+            ) : (
+              <div className="remote-pane-empty remote-pane-empty-main" role="status">
+                <p className="remote-pane-empty-title">未选择连接</p>
+                <p className="remote-pane-empty-text">在中间列表点选一个邮箱，即可查看导入邮件。</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </Panel>
+
+      <ConnectionCreateDialog open={createOpen} config={config} onClose={() => setCreateOpen(false)} />
+      <BatchImportDialog open={importOpen} config={config} onClose={() => setImportOpen(false)} />
+      <ConnectionDetailDialog
+        mode={detailDialog}
+        connection={detailTarget}
+        config={config}
+        onClose={() => setDetailDialog(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(pendingDelete)}
+        title="删除连接"
+        description={
+          pendingDelete
+            ? `将删除连接 ${pendingDelete.address} 及其导入的远程邮件。此操作不可撤销。`
+            : ''
+        }
+        confirmText="删除连接"
+        cancelText="取消"
+        danger
+        confirmLoading={removeConnection.isPending}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) removeConnection.mutate(pendingDelete.id);
+        }}
+      />
+      <ConfirmModal
+        open={pendingBulkDelete}
+        title="批量删除连接"
+        description={`将删除已选 ${selectedIds.length} 个连接及其导入邮件。跨家族/无权 ID 会被服务端拒绝。`}
+        confirmText="批量删除"
+        cancelText="取消"
+        danger
+        confirmLoading={bulkDelete.isPending}
+        onCancel={() => setPendingBulkDelete(false)}
+        onConfirm={() => bulkDelete.mutate()}
+      />
+    </div>
+  );
+}

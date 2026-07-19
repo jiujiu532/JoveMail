@@ -1,0 +1,3 @@
+-- Additive remote connection organization schema is applied by GORM AutoMigrate
+-- after this version marker (fresh installs create base tables only after SQL
+-- migrations). Marker keeps a stable rollout boundary for groups/tags/notes.

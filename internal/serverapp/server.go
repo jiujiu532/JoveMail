@@ -60,6 +60,9 @@ func Run(ctx context.Context) error {
 	if err := cfg.ValidateSessionSecret(adminCount > 0); err != nil {
 		return fmt.Errorf("insecure session configuration: %w", err)
 	}
+	if err := cfg.ValidateSecretEncryptionKey(adminCount > 0); err != nil {
+		return fmt.Errorf("insecure credential configuration: %w", err)
+	}
 
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -84,8 +87,6 @@ func Run(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("secret cipher init failed: %w", err)
 		}
-	} else {
-		slog.Warn("SECRET_ENCRYPTION_KEY empty; remote/DNS secrets use legacy enc: storage")
 	}
 	processor := &spool.Processor{
 		DB:                 database,

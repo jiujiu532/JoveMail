@@ -1,0 +1,5 @@
+-- This version marker records the remote-mail ownership rollout. The project
+-- runs GORM AutoMigrate after SQL migrations; AutoMigrate creates the nullable
+-- message foreign key, its indexes, RemoteConnection metadata columns, and the
+-- remote_aliases table for both fresh and existing databases. This file performs
+-- no DDL because baseline tables do not exist yet on a fresh install.

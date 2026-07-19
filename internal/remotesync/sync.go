@@ -82,15 +82,6 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	switch conn.ProviderKind {
 	case "microsoft_graph":
 		n, err := r.syncGraph(ctx, &conn, ownerID, plain, extra)
-		if err != nil && shouldFallbackGraphToIMAP(err) {
-			n2, err2 := r.syncMicrosoftIMAP(ctx, &conn, ownerID, plain, extra)
-			if err2 == nil {
-				imported = n2
-				source = "fallback_imap"
-				break
-			}
-			return r.syncFailure(ctx, &conn, fmt.Errorf("graph: %v; imap fallback: %w", err, err2))
-		}
 		if err != nil {
 			return r.syncFailure(ctx, &conn, err)
 		}

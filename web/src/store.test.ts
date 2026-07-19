@@ -31,3 +31,26 @@ describe('app store sidebar defaults', () => {
     expect(useAppStore.getState().sidebarCollapsed).toBe(false);
   });
 });
+
+describe('page hash routing for mailbox modules', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = '';
+  });
+
+  it('keeps legacy remote-connections as an explicit handoff page, not dashboard', async () => {
+    window.location.hash = '#/remote-connections';
+    const { pageFromHash } = await importFreshStore();
+    expect(pageFromHash()).toBe('remote-connections');
+  });
+
+  it('routes the new provider family pages', async () => {
+    window.location.hash = '#/gmail-mailboxes';
+    const { pageFromHash: pageFromHashGmail } = await importFreshStore();
+    expect(pageFromHashGmail()).toBe('gmail-mailboxes');
+
+    window.location.hash = '#/outlook-mailboxes';
+    const { pageFromHash: pageFromHashOutlook } = await importFreshStore();
+    expect(pageFromHashOutlook()).toBe('outlook-mailboxes');
+  });
+});

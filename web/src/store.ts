@@ -1,7 +1,24 @@
 import { create } from 'zustand';
 import { adminLegacyTabAliases, adminPageIds, defaultAdminPageId } from './features/admin/pageIds';
 
-const basePages = ['dashboard', 'inbox', 'share-links', 'domain-management', 'api-keys', 'webhooks', 'api-docs', 'extractor-rules', 'remote-connections', 'dns-providers', 'users', 'admin-oauth', 'announcements'] as const;
+const basePages = [
+  'dashboard',
+  'inbox',
+  'share-links',
+  'domain-management',
+  'api-keys',
+  'webhooks',
+  'api-docs',
+  'extractor-rules',
+  'gmail-mailboxes',
+  'outlook-mailboxes',
+  // Legacy hash handoff only — not a product navigation entry.
+  'remote-connections',
+  'dns-providers',
+  'users',
+  'admin-oauth',
+  'announcements'
+] as const;
 const pages = [...basePages, ...adminPageIds] as const;
 
 export type Page = (typeof pages)[number];

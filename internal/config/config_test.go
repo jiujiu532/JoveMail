@@ -409,6 +409,21 @@ func TestValidateSessionSecretAllowsInstallAndDevMode(t *testing.T) {
 	}
 }
 
+func TestValidateSecretEncryptionKeyRequiresInstalledProductionKey(t *testing.T) {
+	if err := (Config{DevMode: false}).ValidateSecretEncryptionKey(true); err == nil {
+		t.Fatal("expected installed production to require SECRET_ENCRYPTION_KEY")
+	}
+	if err := (Config{DevMode: false}).ValidateSecretEncryptionKey(false); err != nil {
+		t.Fatalf("expected pre-install production to be allowed: %v", err)
+	}
+	if err := (Config{DevMode: true}).ValidateSecretEncryptionKey(true); err != nil {
+		t.Fatalf("expected development mode to be allowed: %v", err)
+	}
+	if err := (Config{SecretEncryptionKey: "test-key"}).ValidateSecretEncryptionKey(true); err != nil {
+		t.Fatalf("expected configured production key to be accepted: %v", err)
+	}
+}
+
 func TestValidateAcceptsLoadedDefaults(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {

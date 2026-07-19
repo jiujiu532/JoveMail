@@ -6,8 +6,9 @@ import {
   Inbox,
   KeyRound,
   LayoutDashboard,
-  Link2,
   LogIn,
+  Mail,
+  Mails,
   Megaphone,
   Network,
   ScanSearch,
@@ -37,6 +38,8 @@ export function navGroups(user: User, text = currentText()): { title: string; it
       items: [
         { page: 'dashboard' as Page, label: text.page.dashboard, icon: LayoutDashboard },
         { page: 'inbox' as Page, label: text.page.inbox, icon: Inbox },
+        { page: 'gmail-mailboxes' as Page, label: text.page['gmail-mailboxes'] || 'Gmail 邮箱管理', icon: Mail },
+        { page: 'outlook-mailboxes' as Page, label: text.page['outlook-mailboxes'] || 'Outlook 邮箱管理', icon: Mails },
         { page: 'share-links' as Page, label: text.page['share-links'], icon: Share2 }
       ]
     },
@@ -52,8 +55,7 @@ export function navGroups(user: User, text = currentText()): { title: string; it
         { page: 'api-keys' as Page, label: text.page['api-keys'], icon: KeyRound },
         { page: 'webhooks' as Page, label: text.page.webhooks, icon: Webhook },
         { page: 'extractor-rules' as Page, label: text.page['extractor-rules'] || '提取规则', icon: ScanSearch },
-        { page: 'remote-connections' as Page, label: text.page['remote-connections'] || '远程邮箱', icon: Link2 },
-        { page: 'dns-providers' as Page, label: text.page['dns-providers'] || 'DNS Providers', icon: Cloud },
+        { page: 'dns-providers' as Page, label: text.page['dns-providers'] || 'DNS 管理', icon: Cloud },
         { page: 'api-docs' as Page, label: text.page['api-docs'], icon: BookOpen }
       ]
     }

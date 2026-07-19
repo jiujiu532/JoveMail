@@ -73,8 +73,8 @@ func TestGraphSyncImportsMessages(t *testing.T) {
 	_ = db.Create(&conn).Error
 	runner := &Runner{
 		DB: db, Secrets: ciph,
-		GraphTokenFunc: func(ctx context.Context, clientID, refreshToken, scope string) (string, error) {
-			return "access", nil
+		GraphTokenFunc: func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error) {
+			return TokenRefreshResult{AccessToken: "access"}, nil
 		},
 		GraphListFunc: func(ctx context.Context, accessToken string, top int) ([]graphMessage, error) {
 			var gm graphMessage
@@ -109,11 +109,11 @@ func TestMicrosoftIMAPXOAUTH2UsesAccessToken(t *testing.T) {
 	_ = db.Create(&conn).Error
 	runner := &Runner{
 		DB: db, Secrets: ciph,
-		GraphTokenFunc: func(ctx context.Context, clientID, refreshToken, scope string) (string, error) {
+		GraphTokenFunc: func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error) {
 			if !strings.Contains(strings.ToLower(scope), "imap") {
 				t.Fatalf("scope %s", scope)
 			}
-			return "access-token", nil
+			return TokenRefreshResult{AccessToken: "access-token"}, nil
 		},
 		IMAPFetchFunc: func(host, user, pass string, limit int) ([]IMAPMessage, error) {
 			if pass != "access-token" {
@@ -125,5 +125,56 @@ func TestMicrosoftIMAPXOAUTH2UsesAccessToken(t *testing.T) {
 	res, err := runner.SyncConnection(context.Background(), conn.ID, 3)
 	if err != nil || res.Imported != 1 {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestGraphSyncPersistsRotatedRefreshToken(t *testing.T) {
+	// Given: a Microsoft Graph connection whose token refresh rotates its refresh token.
+	db, err := gorm.Open(sqlite.Open("file:remotesync-rotation?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secret.New("unit-test-secret-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldCiphertext, err := cipher.Seal("old-refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := models.RemoteConnection{OwnerID: 4, ProviderKind: "microsoft_graph", Address: "user@outlook.com", ClientID: "client-id", SecretCipher: oldCiphertext, SecretKind: "oauth_refresh"}
+	if err := db.Create(&connection).Error; err != nil {
+		t.Fatal(err)
+	}
+	runner := &Runner{
+		DB: db, Secrets: cipher,
+		GraphTokenFunc: func(_ context.Context, clientID, refreshToken, _ string) (TokenRefreshResult, error) {
+			if clientID != "client-id" || refreshToken != "old-refresh" {
+				t.Fatalf("refresh inputs = %q, %q", clientID, refreshToken)
+			}
+			return TokenRefreshResult{AccessToken: "access", RefreshToken: "rotated-refresh"}, nil
+		},
+		GraphListFunc: func(context.Context, string, int) ([]graphMessage, error) { return nil, nil },
+	}
+
+	// When: the connection synchronizes.
+	if _, err := runner.SyncConnection(context.Background(), connection.ID, connection.OwnerID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then: the replacement refresh token is encrypted and persisted.
+	var stored models.RemoteConnection
+	if err := db.First(&stored, connection.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	plain, err := cipher.Open(stored.SecretCipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain != "rotated-refresh" {
+		t.Fatalf("stored refresh token = %q", plain)
 	}
 }

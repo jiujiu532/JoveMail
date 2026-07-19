@@ -339,8 +339,13 @@ func (h *Handler) updateRemoteCredentials(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "client_id and refresh_token are required")
 		return
 	}
+	secretCipher, err := h.sealSecret(req.RefreshToken)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "secret encryption is unavailable")
+		return
+	}
 	connection.ClientID = strings.TrimSpace(req.ClientID)
-	connection.SecretCipher = h.sealSecret(req.RefreshToken)
+	connection.SecretCipher = secretCipher
 	connection.ScopesJSON = strings.TrimSpace(req.Scopes)
 	connection.Resource = strings.TrimSpace(req.Resource)
 	connection.Status = "initial"

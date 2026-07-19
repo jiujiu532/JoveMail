@@ -259,6 +259,13 @@ func (c Config) ValidateSessionSecret(installed bool) error {
 	return nil
 }
 
+func (c Config) ValidateSecretEncryptionKey(installed bool) error {
+	if c.DevMode || !installed || strings.TrimSpace(c.SecretEncryptionKey) != "" {
+		return nil
+	}
+	return fmt.Errorf("SECRET_ENCRYPTION_KEY must be set before starting production")
+}
+
 func IsInsecureSecret(secret string) bool {
 	trimmed := strings.TrimSpace(secret)
 	if len(trimmed) < minProductionSecretLength {

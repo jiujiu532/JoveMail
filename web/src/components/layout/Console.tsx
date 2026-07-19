@@ -22,11 +22,14 @@ const UsersPage = lazy(() => import('../../pages/UsersPage').then(m => ({ defaul
 const LoginSettingsPage = lazy(() => import('../../pages/LoginSettingsPage').then(m => ({ default: m.LoginSettingsPage })));
 const AnnouncementsPage = lazy(() => import('../../pages/AnnouncementsPage').then(m => ({ default: m.AnnouncementsPage })));
 const ExtractorRulesPage = lazy(() => import('../../pages/ExtractorRulesPage').then(m => ({ default: m.ExtractorRulesPage })));
+const GmailMailboxesPage = lazy(() => import('../../pages/GmailMailboxesPage').then(m => ({ default: m.GmailMailboxesPage })));
+const OutlookMailboxesPage = lazy(() => import('../../pages/OutlookMailboxesPage').then(m => ({ default: m.OutlookMailboxesPage })));
 const RemoteConnectionsPage = lazy(() => import('../../pages/RemoteConnectionsPage').then(m => ({ default: m.RemoteConnectionsPage })));
 const DNSProvidersPage = lazy(() => import('../../pages/DNSProvidersPage').then(m => ({ default: m.DNSProvidersPage })));
 import { AppFrame } from './AppFrame';
 import { AppInset } from './AppInset';
 import { Main } from './Main';
+import { AutomationGuide } from './AutomationGuide';
 import { OnboardingGuide } from './OnboardingGuide';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
@@ -46,6 +49,7 @@ export function Console({ user }: { user: User }) {
     }))
   );
   const [tutorialReplayKey, setTutorialReplayKey] = useState(0);
+  const [automationGuideReplayKey, setAutomationGuideReplayKey] = useState(0);
   const adminPages = new Set<Page>([...adminPageSet, 'users', 'admin-oauth', 'announcements']);
   const visiblePage: Page = user.role !== 'admin' && adminPages.has(page) ? 'inbox' : page;
   const shouldReduceMotion = useReducedMotion();
@@ -93,7 +97,11 @@ export function Console({ user }: { user: User }) {
 
   return (
     <AppFrame collapsed={sidebarCollapsed}>
-      <Topbar user={user} onReplayTutorial={() => setTutorialReplayKey((key) => key + 1)} />
+      <Topbar
+        user={user}
+        onReplayTutorial={() => setTutorialReplayKey((key) => key + 1)}
+        onReplayAutomationGuide={() => setAutomationGuideReplayKey((key) => key + 1)}
+      />
       <div className="app-body">
         <Sidebar user={user} />
         <Main>
@@ -109,6 +117,8 @@ export function Console({ user }: { user: User }) {
                     {visiblePage === 'api-keys' && <ApiKeysFeature user={user} />}
                     {visiblePage === 'webhooks' && <WebhooksFeature />}
                     {visiblePage === 'extractor-rules' && <ExtractorRulesPage />}
+                    {visiblePage === 'gmail-mailboxes' && <GmailMailboxesPage />}
+                    {visiblePage === 'outlook-mailboxes' && <OutlookMailboxesPage />}
                     {visiblePage === 'remote-connections' && <RemoteConnectionsPage />}
                     {visiblePage === 'dns-providers' && <DNSProvidersPage />}
                     {visiblePage === 'api-docs' && <APIDocsPage />}
@@ -124,6 +134,7 @@ export function Console({ user }: { user: User }) {
         </Main>
       </div>
       <OnboardingGuide user={user} replayKey={tutorialReplayKey} />
+      <AutomationGuide enabled replayKey={automationGuideReplayKey} />
     </AppFrame>
   );
 }

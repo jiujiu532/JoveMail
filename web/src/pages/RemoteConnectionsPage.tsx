@@ -1,118 +1,48 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { toast } from 'sonner';
-import { api, postJSON } from '../api';
+import { Mail, Mails } from 'lucide-react';
+import { TitleWithHelp } from '../components/shared';
+import { Button, PageHeader, Panel } from '../components/ui';
+import { useAppStore } from '../store';
+import '../styles/automation.css';
 
-type RemoteConnection = {
-  id: number;
-  provider_kind: string;
-  address: string;
-  display_name?: string;
-  status: string;
-  secret_kind?: string;
-};
-
-const PROVIDERS = [
-  { value: 'microsoft_graph', label: 'Microsoft Graph' },
-  { value: 'microsoft_imap', label: 'Microsoft IMAP' },
-  { value: 'gmail_imap', label: 'Gmail IMAP' },
-  { value: 'generic_imap', label: '通用 IMAP' }
-] as const;
-
+/**
+ * Legacy hash handoff for `#/remote-connections`.
+ * Never silently falls back to dashboard — users must pick a provider module.
+ */
 export function RemoteConnectionsPage() {
-  const queryClient = useQueryClient();
-  const [providerKind, setProviderKind] = useState<string>('gmail_imap');
-  const [address, setAddress] = useState('');
-  const [secret, setSecret] = useState('');
-  const connections = useQuery({
-    queryKey: ['remote-connections'],
-    queryFn: () => api<RemoteConnection[]>('/api/remote-connections')
-  });
-
-  const createConnection = useMutation({
-    mutationFn: () =>
-      postJSON('/api/remote-connections', {
-        provider_kind: providerKind,
-        address,
-        secret,
-        secret_kind: providerKind.startsWith('microsoft') ? 'oauth_refresh' : 'app_password',
-        scopes: providerKind === 'microsoft_imap' ? 'IMAP.AccessAsUser.All offline_access' : providerKind === 'microsoft_graph' ? 'Mail.Read offline_access' : ''
-      }),
-    onSuccess: async () => {
-      toast.success('连接已创建');
-      setSecret('');
-      await queryClient.invalidateQueries({ queryKey: ['remote-connections'] });
-    },
-    onError: (err: Error) => toast.error(err.message)
-  });
-
-  const syncConnection = useMutation({
-    mutationFn: (id: number) => postJSON(`/api/remote-connections/${id}/sync`, {}),
-    onSuccess: async () => {
-      toast.success('同步已触发');
-      await queryClient.invalidateQueries({ queryKey: ['remote-connections'] });
-    },
-    onError: (err: Error) => toast.error(err.message)
-  });
-
-  const list = Array.isArray(connections.data) ? connections.data : [];
+  const setPage = useAppStore((state) => state.setPage);
 
   return (
-    <div className="page-card" style={{ padding: 20 }}>
-      <h2 style={{ marginTop: 0 }}>远程邮箱连接</h2>
-      <p style={{ color: 'var(--muted)', marginBottom: 16 }}>
-        管理 Outlook/Hotmail/Gmail/IMAP 账号（行为基线参考 outlookEmail）。凭据加密存储，不会再次回显。
-      </p>
-      <div style={{ display: 'grid', gap: 8, maxWidth: 560, marginBottom: 20 }}>
-        <select value={providerKind} onChange={(e) => setProviderKind(e.target.value)}>
-          {PROVIDERS.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-        <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="邮箱地址" />
-        <input
-          value={secret}
-          onChange={(e) => setSecret(e.target.value)}
-          placeholder={providerKind.startsWith('microsoft') ? 'Refresh Token' : 'App Password / IMAP 密码'}
-          type="password"
+    <div className="automation-page">
+      <Panel className="automation-panel">
+        <PageHeader
+          title={<TitleWithHelp title="选择邮箱管理模块" help="此兼容入口已拆分为 Gmail 与 Outlook 两个独立管理模块。" />}
+          description="请选择要进入的管理页面。旧链接 #/remote-connections 仅作兼容跳转引导，不会自动进入任一模块。"
         />
-        <button type="button" onClick={() => createConnection.mutate()} disabled={createConnection.isPending}>
-          添加连接
-        </button>
-      </div>
-      <div className="data-table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>类型</th>
-              <th>地址</th>
-              <th>状态</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((row) => (
-              <tr key={row.id}>
-                <td>{row.provider_kind}</td>
-                <td>{row.address}</td>
-                <td>{row.status}</td>
-                <td>
-                  <button type="button" onClick={() => syncConnection.mutate(row.id)} disabled={syncConnection.isPending}>
-                    同步
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {!connections.isLoading && list.length === 0 && (
-              <tr>
-                <td colSpan={4}>暂无远程连接。</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+
+        <div className="remote-handoff-grid">
+          <div className="remote-handoff-card">
+            <span className="remote-handoff-icon" aria-hidden>
+              <Mail size={22} />
+            </span>
+            <span className="remote-handoff-title">Gmail 邮箱管理</span>
+            <span className="remote-handoff-desc">Gmail IMAP 与高级通用 IMAP、同步状态、导入邮件与本地查询别名。</span>
+            <Button variant="primary" size="sm" onClick={() => setPage('gmail-mailboxes')}>
+              进入 Gmail
+            </Button>
+          </div>
+
+          <div className="remote-handoff-card">
+            <span className="remote-handoff-icon" aria-hidden>
+              <Mails size={22} />
+            </span>
+            <span className="remote-handoff-title">Outlook 邮箱管理</span>
+            <span className="remote-handoff-desc">Microsoft Graph / IMAP、client_id 凭证更新、同步状态与导入邮件。</span>
+            <Button variant="primary" size="sm" onClick={() => setPage('outlook-mailboxes')}>
+              进入 Outlook
+            </Button>
+          </div>
+        </div>
+      </Panel>
     </div>
   );
 }

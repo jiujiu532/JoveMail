@@ -84,14 +84,14 @@ func (h *Handler) scopeInboxMessagesForUser(query *gorm.DB, user *models.User, r
 }
 
 func (h *Handler) scopeInboxMessagesForMailbox(query *gorm.DB, mailbox models.Mailbox) *gorm.DB {
-	return query.Where("mailbox_id = ?", mailbox.ID)
+	return query.Where("mailbox_id = ? AND remote_connection_id IS NULL", mailbox.ID)
 }
 
 func (h *Handler) scopeInboxMessagesForOwner(query *gorm.DB, recipient string, owner messageOwnerInfo) *gorm.DB {
 	if owner.MailboxID != nil {
 		return query.Where("mailbox_id = ?", *owner.MailboxID)
 	}
-	return query.Where("owner_id = ? AND recipient = ? AND mailbox_id IS NULL", owner.OwnerID, recipient)
+	return query.Where("owner_id = ? AND recipient = ? AND mailbox_id IS NULL AND remote_connection_id IS NULL", owner.OwnerID, recipient)
 }
 
 func (h *Handler) actorCanAccessMessage(actor *requestActor, msg models.Message) (bool, error) {

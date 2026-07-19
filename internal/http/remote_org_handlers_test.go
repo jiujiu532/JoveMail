@@ -1,0 +1,141 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+
+	"jovemail/internal/models"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestRemoteGroupFamilyIsolationAndSetNull(t *testing.T) {
+	handler, user, other := newRemoteHandlerTest(t)
+	if err := handler.DB.AutoMigrate(&models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{}, &models.RemoteConnectionTagJoin{}); err != nil {
+		t.Fatal(err)
+	}
+	group := models.RemoteConnectionGroup{OwnerID: user.ID, Family: models.RemoteFamilyGmail, Name: "工作"}
+	if err := handler.DB.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	connection := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "a@gmail.com", GroupID: &group.ID}
+	if err := handler.DB.Create(&connection).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	context, recorder := remoteContext(http.MethodGet, "/?family=gmail", nil, other)
+	handler.listRemoteGroups(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	var listEnvelope struct {
+		Data []models.RemoteConnectionGroup `json:"data"`
+	}
+	_ = json.Unmarshal(recorder.Body.Bytes(), &listEnvelope)
+	if len(listEnvelope.Data) != 0 {
+		t.Fatalf("other user saw %d groups", len(listEnvelope.Data))
+	}
+
+	context, recorder = remoteContext(http.MethodDelete, "/", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(group.ID), 10)}}
+	handler.deleteRemoteGroup(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("delete status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var reloaded models.RemoteConnection
+	if err := handler.DB.First(&reloaded, connection.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.GroupID != nil {
+		t.Fatalf("group_id = %v, want nil", reloaded.GroupID)
+	}
+}
+
+func TestRemoteBatchImportPartialAndRedaction(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	body := []byte(`{"connections":[
+		{"provider_kind":"gmail_imap","address":"ok@gmail.com","secret":"app-pass"},
+		{"provider_kind":"microsoft_graph","address":"x@outlook.com","secret":"token"},
+		{"provider_kind":"gmail_imap","address":"","secret":"x"}
+	]}`)
+	context, recorder := remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.batchImportRemoteConnections(context)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	payload := recorder.Body.String()
+	if strings.Contains(payload, "app-pass") || strings.Contains(payload, "secret_cipher") {
+		t.Fatalf("response leaked secret material: %s", payload)
+	}
+	var envelope struct {
+		Data struct {
+			Results []remoteBatchItemResult `json:"results"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if len(envelope.Data.Results) != 3 {
+		t.Fatalf("results = %d", len(envelope.Data.Results))
+	}
+	if envelope.Data.Results[0].Status != "created" {
+		t.Fatalf("first = %+v", envelope.Data.Results[0])
+	}
+	if envelope.Data.Results[1].Status != "invalid" {
+		t.Fatalf("second should reject cross-family: %+v", envelope.Data.Results[1])
+	}
+	if envelope.Data.Results[2].Status != "invalid" {
+		t.Fatalf("third = %+v", envelope.Data.Results[2])
+	}
+}
+
+func TestRemoteBulkDeleteFailClosed(t *testing.T) {
+	handler, user, other := newRemoteHandlerTest(t)
+	mine := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "mine@gmail.com"}
+	theirs := models.RemoteConnection{OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs@gmail.com"}
+	outlook := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "me@outlook.com"}
+	if err := handler.DB.Create(&mine).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&theirs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&outlook).Error; err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"connection_ids":[` +
+		strconv.FormatUint(uint64(mine.ID), 10) + `,` +
+		strconv.FormatUint(uint64(theirs.ID), 10) + `,` +
+		strconv.FormatUint(uint64(outlook.ID), 10) + `]}`)
+	context, recorder := remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.bulkDeleteRemoteConnections(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var envelope struct {
+		Data struct {
+			Results []remoteBulkItemResult `json:"results"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(recorder.Body.Bytes(), &envelope)
+	if len(envelope.Data.Results) != 3 {
+		t.Fatalf("results = %d", len(envelope.Data.Results))
+	}
+	if envelope.Data.Results[0].Status != "deleted" {
+		t.Fatalf("mine = %+v", envelope.Data.Results[0])
+	}
+	if envelope.Data.Results[1].Status != "not_found" {
+		t.Fatalf("theirs = %+v", envelope.Data.Results[1])
+	}
+	if envelope.Data.Results[2].Status != "not_found" {
+		t.Fatalf("outlook = %+v", envelope.Data.Results[2])
+	}
+	var theirsCount int64
+	handler.DB.Model(&models.RemoteConnection{}).Where("id = ?", theirs.ID).Count(&theirsCount)
+	if theirsCount != 1 {
+		t.Fatalf("foreign connection deleted")
+	}
+}

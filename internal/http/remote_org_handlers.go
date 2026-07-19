@@ -1,0 +1,624 @@
+package httpapi
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+
+	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
+	"jovemail/internal/secret"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type remoteGroupRequest struct {
+	Name      string `json:"name"`
+	Family    string `json:"family"`
+	SortOrder int    `json:"sort_order"`
+}
+
+type remoteTagRequest struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+type remoteConnectionMetaRequest struct {
+	DisplayName *string `json:"display_name"`
+	Note        *string `json:"note"`
+	GroupID     *uint   `json:"group_id"`
+	ClearGroup  bool    `json:"clear_group"`
+	TagIDs      []uint  `json:"tag_ids"`
+}
+
+type remoteBatchImportRequest struct {
+	Connections []remoteConnectionRequest `json:"connections"`
+}
+
+type remoteBulkIDsRequest struct {
+	ConnectionIDs []uint `json:"connection_ids"`
+}
+
+type remoteConnectionDTO struct {
+	ID           uint                         `json:"id"`
+	OwnerID      uint                         `json:"owner_id"`
+	ProviderKind string                       `json:"provider_kind"`
+	Address      string                       `json:"address"`
+	DisplayName  string                       `json:"display_name"`
+	Note         string                       `json:"note,omitempty"`
+	GroupID      *uint                        `json:"group_id,omitempty"`
+	Status       string                       `json:"status"`
+	SecretKind   string                       `json:"secret_kind,omitempty"`
+	ScopesJSON   string                       `json:"scopes_json,omitempty"`
+	ClientID     string                       `json:"client_id,omitempty"`
+	Resource     string                       `json:"resource,omitempty"`
+	LastSyncAt   any                          `json:"last_sync_at,omitempty"`
+	LastError    string                       `json:"last_error,omitempty"`
+	Tags         []models.RemoteConnectionTag `json:"tags,omitempty"`
+	CreatedAt    any                          `json:"created_at"`
+	UpdatedAt    any                          `json:"updated_at"`
+	HasSecret    bool                         `json:"has_secret"`
+}
+
+type remoteBatchItemResult struct {
+	Index      int                  `json:"index"`
+	Address    string               `json:"address"`
+	Status     string               `json:"status"`
+	Error      string               `json:"error,omitempty"`
+	Connection *remoteConnectionDTO `json:"connection,omitempty"`
+}
+
+type remoteBulkItemResult struct {
+	ConnectionID uint   `json:"connection_id"`
+	Status       string `json:"status"`
+	Error        string `json:"error,omitempty"`
+	Imported     int    `json:"imported,omitempty"`
+}
+
+func toRemoteConnectionDTO(row models.RemoteConnection) remoteConnectionDTO {
+	return remoteConnectionDTO{
+		ID:           row.ID,
+		OwnerID:      row.OwnerID,
+		ProviderKind: row.ProviderKind,
+		Address:      row.Address,
+		DisplayName:  row.DisplayName,
+		Note:         row.Note,
+		GroupID:      row.GroupID,
+		Status:       row.Status,
+		SecretKind:   row.SecretKind,
+		ScopesJSON:   row.ScopesJSON,
+		ClientID:     row.ClientID,
+		Resource:     row.Resource,
+		LastSyncAt:   row.LastSyncAt,
+		LastError:    row.LastError,
+		Tags:         row.Tags,
+		CreatedAt:    row.CreatedAt,
+		UpdatedAt:    row.UpdatedAt,
+		HasSecret:    strings.TrimSpace(row.SecretCipher) != "",
+	}
+}
+
+func requireRemoteFamilyQuery(c *gin.Context) (string, bool) {
+	family := strings.TrimSpace(c.Query("family"))
+	if !models.IsRemoteFamily(family) {
+		fail(c, http.StatusBadRequest, "family must be gmail or outlook")
+		return "", false
+	}
+	return family, true
+}
+
+func (h *Handler) listRemoteGroups(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
+	var rows []models.RemoteConnectionGroup
+	if err := h.DB.Where("owner_id = ? AND family = ?", user.ID, family).Order("sort_order asc, id asc").Find(&rows).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, rows)
+}
+
+func (h *Handler) createRemoteGroup(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	var req remoteGroupRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	family := strings.TrimSpace(req.Family)
+	if family == "" {
+		family = strings.TrimSpace(c.Query("family"))
+	}
+	if !models.IsRemoteFamily(family) {
+		fail(c, http.StatusBadRequest, "family must be gmail or outlook")
+		return
+	}
+	name := models.NormalizeRemoteGroupName(req.Name)
+	if name == "" {
+		fail(c, http.StatusBadRequest, "name is required")
+		return
+	}
+	row := models.RemoteConnectionGroup{OwnerID: user.ID, Family: family, Name: name, SortOrder: req.SortOrder}
+	if err := h.DB.Create(&row).Error; err != nil {
+		if isUniqueViolation(err) {
+			fail(c, http.StatusConflict, "group name already exists")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	created(c, row)
+}
+
+func (h *Handler) patchRemoteGroup(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var row models.RemoteConnectionGroup
+	if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&row).Error; err != nil {
+		fail(c, http.StatusNotFound, "group not found")
+		return
+	}
+	var req remoteGroupRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if name := models.NormalizeRemoteGroupName(req.Name); name != "" {
+		row.Name = name
+	}
+	row.SortOrder = req.SortOrder
+	if err := h.DB.Save(&row).Error; err != nil {
+		if isUniqueViolation(err) {
+			fail(c, http.StatusConflict, "group name already exists")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, row)
+}
+
+func (h *Handler) deleteRemoteGroup(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var row models.RemoteConnectionGroup
+	if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&row).Error; err != nil {
+		fail(c, http.StatusNotFound, "group not found")
+		return
+	}
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.RemoteConnection{}).Where("owner_id = ? AND group_id = ?", user.ID, row.ID).Update("group_id", nil).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&row).Error
+	}); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, gin.H{"ok": true})
+}
+
+func (h *Handler) listRemoteTags(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	var rows []models.RemoteConnectionTag
+	if err := h.DB.Where("owner_id = ?", user.ID).Order("name asc").Find(&rows).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, rows)
+}
+
+func (h *Handler) createRemoteTag(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	var req remoteTagRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	name := models.NormalizeRemoteTagName(req.Name)
+	if name == "" {
+		fail(c, http.StatusBadRequest, "name is required")
+		return
+	}
+	row := models.RemoteConnectionTag{OwnerID: user.ID, Name: name, Color: strings.TrimSpace(req.Color)}
+	if err := h.DB.Create(&row).Error; err != nil {
+		if isUniqueViolation(err) {
+			fail(c, http.StatusConflict, "tag name already exists")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	created(c, row)
+}
+
+func (h *Handler) deleteRemoteTag(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var row models.RemoteConnectionTag
+	if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&row).Error; err != nil {
+		fail(c, http.StatusNotFound, "tag not found")
+		return
+	}
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("remote_connection_tag_id = ?", row.ID).Delete(&models.RemoteConnectionTagJoin{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&row).Error
+	}); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, gin.H{"ok": true})
+}
+
+func (h *Handler) patchRemoteConnectionMeta(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	connection, authorized := h.ownedRemoteConnection(c)
+	if !authorized {
+		return
+	}
+	var req remoteConnectionMetaRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.DisplayName != nil {
+		connection.DisplayName = strings.TrimSpace(*req.DisplayName)
+	}
+	if req.Note != nil {
+		connection.Note = models.ClampRemoteNote(*req.Note)
+	}
+	if req.ClearGroup {
+		connection.GroupID = nil
+	} else if req.GroupID != nil {
+		if err := h.validateConnectionGroup(user.ID, *req.GroupID, connection.ProviderKind); err != nil {
+			fail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		connection.GroupID = req.GroupID
+	}
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(connection).Error; err != nil {
+			return err
+		}
+		if req.TagIDs != nil {
+			return h.replaceConnectionTags(tx, user.ID, connection.ID, req.TagIDs)
+		}
+		return nil
+	}); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = h.DB.Preload("Tags").First(connection, connection.ID)
+	ok(c, toRemoteConnectionDTO(*connection))
+}
+
+func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	family := strings.TrimSpace(c.Query("family"))
+	if family != "" && !models.IsRemoteFamily(family) {
+		fail(c, http.StatusBadRequest, "unsupported provider family")
+		return
+	}
+	var req remoteBatchImportRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(req.Connections) == 0 {
+		fail(c, http.StatusBadRequest, "connections required")
+		return
+	}
+	if len(req.Connections) > models.RemoteBatchMaxItems {
+		req.Connections = req.Connections[:models.RemoteBatchMaxItems]
+	}
+	results := make([]remoteBatchItemResult, 0, len(req.Connections))
+	for index, item := range req.Connections {
+		result := remoteBatchItemResult{Index: index, Address: strings.ToLower(strings.TrimSpace(item.Address))}
+		row, err := h.createRemoteConnectionRow(user.ID, family, item)
+		if err != nil {
+			result.Status = "invalid"
+			result.Error = err.Error()
+			results = append(results, result)
+			continue
+		}
+		result.Status = "created"
+		dto := toRemoteConnectionDTO(*row)
+		result.Connection = &dto
+		results = append(results, result)
+	}
+	created(c, gin.H{"results": results})
+}
+
+func (h *Handler) bulkSyncRemoteConnections(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
+	var req remoteBulkIDsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	ids := uniqueUints(req.ConnectionIDs, models.RemoteBulkMaxItems)
+	if len(ids) == 0 {
+		fail(c, http.StatusBadRequest, "connection_ids required")
+		return
+	}
+	kinds := models.ProviderKindsForFamily(family)
+	runner := h.newRemoteSyncRunner()
+	sem := make(chan struct{}, models.RemoteBulkSyncConcurrency)
+	var wait sync.WaitGroup
+	results := make([]remoteBulkItemResult, len(ids))
+	for i, id := range ids {
+		wait.Add(1)
+		go func(index int, connectionID uint) {
+			defer wait.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			item := remoteBulkItemResult{ConnectionID: connectionID}
+			var connection models.RemoteConnection
+			if err := h.DB.Where("id = ? AND owner_id = ? AND provider_kind IN ?", connectionID, user.ID, kinds).First(&connection).Error; err != nil {
+				item.Status = "not_found"
+				item.Error = "connection not found for owner and family"
+				results[index] = item
+				return
+			}
+			syncResult, err := runner.SyncConnection(context.Background(), connection.ID, user.ID)
+			if err != nil {
+				item.Status = syncResult.Status
+				if item.Status == "" {
+					item.Status = "error"
+				}
+				item.Error = err.Error()
+				results[index] = item
+				return
+			}
+			item.Status = syncResult.Status
+			item.Imported = syncResult.Imported
+			results[index] = item
+		}(i, id)
+	}
+	wait.Wait()
+	ok(c, gin.H{"results": results})
+}
+
+func (h *Handler) bulkDeleteRemoteConnections(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
+	var req remoteBulkIDsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	ids := uniqueUints(req.ConnectionIDs, models.RemoteBulkMaxItems)
+	if len(ids) == 0 {
+		fail(c, http.StatusBadRequest, "connection_ids required")
+		return
+	}
+	kinds := models.ProviderKindsForFamily(family)
+	results := make([]remoteBulkItemResult, 0, len(ids))
+	for _, id := range ids {
+		item := remoteBulkItemResult{ConnectionID: id}
+		var connection models.RemoteConnection
+		if err := h.DB.Where("id = ? AND owner_id = ? AND provider_kind IN ?", id, user.ID, kinds).First(&connection).Error; err != nil {
+			item.Status = "not_found"
+			item.Error = "connection not found for owner and family"
+			results = append(results, item)
+			continue
+		}
+		if err := h.deleteOwnedRemoteConnection(user.ID, &connection); err != nil {
+			item.Status = "error"
+			item.Error = err.Error()
+			results = append(results, item)
+			continue
+		}
+		item.Status = "deleted"
+		results = append(results, item)
+	}
+	ok(c, gin.H{"results": results})
+}
+
+func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req remoteConnectionRequest) (*models.RemoteConnection, error) {
+	kind := strings.TrimSpace(req.ProviderKind)
+	address := strings.ToLower(strings.TrimSpace(req.Address))
+	secretValue := strings.TrimSpace(req.Secret)
+	if kind == "" || address == "" || secretValue == "" {
+		return nil, fmt.Errorf("provider_kind, address and secret are required")
+	}
+	if !models.IsRemoteProviderKind(kind) {
+		return nil, fmt.Errorf("unsupported provider_kind")
+	}
+	if family != "" && models.RemoteProviderFamily(kind) != family {
+		return nil, fmt.Errorf("provider_kind does not belong to requested family")
+	}
+	secretKind := strings.TrimSpace(req.SecretKind)
+	if secretKind == "" {
+		if kind == "microsoft_graph" || kind == "microsoft_imap" {
+			secretKind = "oauth_refresh"
+		} else {
+			secretKind = "app_password"
+		}
+	}
+	secretCipher, err := h.sealSecret(secretValue)
+	if err != nil {
+		return nil, err
+	}
+	row := models.RemoteConnection{
+		OwnerID:      ownerID,
+		ProviderKind: kind,
+		Address:      address,
+		DisplayName:  strings.TrimSpace(req.DisplayName),
+		Note:         models.ClampRemoteNote(req.Note),
+		Status:       "initial",
+		SecretCipher: secretCipher,
+		SecretKind:   secretKind,
+		ScopesJSON:   strings.TrimSpace(req.Scopes),
+		ClientID:     strings.TrimSpace(req.ClientID),
+		Resource:     strings.TrimSpace(req.Resource),
+	}
+	if req.GroupID != nil {
+		if err := h.validateConnectionGroup(ownerID, *req.GroupID, kind); err != nil {
+			return nil, err
+		}
+		row.GroupID = req.GroupID
+	}
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&row).Error; err != nil {
+			return err
+		}
+		if len(req.TagIDs) > 0 {
+			return h.replaceConnectionTags(tx, ownerID, row.ID, req.TagIDs)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	_ = h.DB.Preload("Tags").First(&row, row.ID)
+	row.SecretCipher = ""
+	return &row, nil
+}
+
+func (h *Handler) validateConnectionGroup(ownerID, groupID uint, providerKind string) error {
+	var group models.RemoteConnectionGroup
+	if err := h.DB.Where("id = ? AND owner_id = ?", groupID, ownerID).First(&group).Error; err != nil {
+		return fmt.Errorf("group not found")
+	}
+	if group.Family != models.RemoteProviderFamily(providerKind) {
+		return fmt.Errorf("group family does not match provider")
+	}
+	return nil
+}
+
+func (h *Handler) replaceConnectionTags(tx *gorm.DB, ownerID, connectionID uint, tagIDs []uint) error {
+	ids := uniqueUints(tagIDs, 100)
+	if err := tx.Where("remote_connection_id = ?", connectionID).Delete(&models.RemoteConnectionTagJoin{}).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var count int64
+	if err := tx.Model(&models.RemoteConnectionTag{}).Where("owner_id = ? AND id IN ?", ownerID, ids).Count(&count).Error; err != nil {
+		return err
+	}
+	if int(count) != len(ids) {
+		return fmt.Errorf("one or more tags not found")
+	}
+	joins := make([]models.RemoteConnectionTagJoin, 0, len(ids))
+	for _, tagID := range ids {
+		joins = append(joins, models.RemoteConnectionTagJoin{RemoteConnectionID: connectionID, RemoteConnectionTagID: tagID})
+	}
+	return tx.Create(&joins).Error
+}
+
+func (h *Handler) deleteOwnedRemoteConnection(ownerID uint, connection *models.RemoteConnection) error {
+	return h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("owner_id = ? AND remote_connection_id = ?", ownerID, connection.ID).Delete(&models.Message{}).Error; err != nil {
+			return err
+		}
+		legacyGraph := fmt.Sprintf("%%graph:%d:%%", connection.ID)
+		legacyIMAP := fmt.Sprintf("%%imap:%d:%%", connection.ID)
+		if err := tx.Where("owner_id = ? AND recipient = ? AND remote_connection_id IS NULL AND (headers_json LIKE ? OR headers_json LIKE ?)", ownerID, connection.Address, legacyGraph, legacyIMAP).Delete(&models.Message{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteConnectionTagJoin{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(connection).Error
+	})
+}
+
+func (h *Handler) newRemoteSyncRunner() *remotesync.Runner {
+	runner := &remotesync.Runner{DB: h.DB, RefreshLocks: h.RemoteRefreshLocks}
+	if h.Secrets != nil && h.Config.SecretEncryptionKey != "" {
+		if ciph, err := secret.New(strings.TrimSpace(h.Config.SecretEncryptionKey)); err == nil {
+			runner.Secrets = ciph
+		}
+	}
+	return runner
+}
+
+func uniqueUints(values []uint, max int) []uint {
+	seen := make(map[uint]struct{}, len(values))
+	out := make([]uint, 0, len(values))
+	for _, value := range values {
+		if value == 0 {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+		if max > 0 && len(out) >= max {
+			break
+		}
+	}
+	return out
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
+}
