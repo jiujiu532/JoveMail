@@ -342,9 +342,8 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
-	family := strings.TrimSpace(c.Query("family"))
-	if family != "" && !models.IsRemoteFamily(family) {
-		fail(c, http.StatusBadRequest, "unsupported provider family")
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
 		return
 	}
 	var req remoteBatchImportRequest
@@ -357,11 +356,22 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 		return
 	}
 	if len(req.Connections) > models.RemoteBatchMaxItems {
-		req.Connections = req.Connections[:models.RemoteBatchMaxItems]
+		fail(c, http.StatusBadRequest, fmt.Sprintf("connections exceed max batch size of %d", models.RemoteBatchMaxItems))
+		return
 	}
+	seenAddresses := make(map[string]int, len(req.Connections))
 	results := make([]remoteBatchItemResult, 0, len(req.Connections))
 	for index, item := range req.Connections {
 		result := remoteBatchItemResult{Index: index, Address: strings.ToLower(strings.TrimSpace(item.Address))}
+		if result.Address != "" {
+			if first, exists := seenAddresses[result.Address]; exists {
+				result.Status = "invalid"
+				result.Error = fmt.Sprintf("duplicate address in batch (first at index %d)", first)
+				results = append(results, result)
+				continue
+			}
+			seenAddresses[result.Address] = index
+		}
 		row, err := h.createRemoteConnectionRow(user.ID, family, item)
 		if err != nil {
 			result.Status = "invalid"
@@ -391,7 +401,15 @@ func (h *Handler) bulkSyncRemoteConnections(c *gin.Context) {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	ids := uniqueUints(req.ConnectionIDs, models.RemoteBulkMaxItems)
+	if len(req.ConnectionIDs) == 0 {
+		fail(c, http.StatusBadRequest, "connection_ids required")
+		return
+	}
+	if len(req.ConnectionIDs) > models.RemoteBulkMaxItems {
+		fail(c, http.StatusBadRequest, fmt.Sprintf("connection_ids exceed max bulk size of %d", models.RemoteBulkMaxItems))
+		return
+	}
+	ids := uniqueUints(req.ConnectionIDs, 0)
 	if len(ids) == 0 {
 		fail(c, http.StatusBadRequest, "connection_ids required")
 		return
@@ -421,7 +439,7 @@ func (h *Handler) bulkSyncRemoteConnections(c *gin.Context) {
 				if item.Status == "" {
 					item.Status = "error"
 				}
-				item.Error = err.Error()
+				item.Error = remotesync.PublicErrorMessage(err)
 				results[index] = item
 				return
 			}
@@ -448,7 +466,15 @@ func (h *Handler) bulkDeleteRemoteConnections(c *gin.Context) {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	ids := uniqueUints(req.ConnectionIDs, models.RemoteBulkMaxItems)
+	if len(req.ConnectionIDs) == 0 {
+		fail(c, http.StatusBadRequest, "connection_ids required")
+		return
+	}
+	if len(req.ConnectionIDs) > models.RemoteBulkMaxItems {
+		fail(c, http.StatusBadRequest, fmt.Sprintf("connection_ids exceed max bulk size of %d", models.RemoteBulkMaxItems))
+		return
+	}
+	ids := uniqueUints(req.ConnectionIDs, 0)
 	if len(ids) == 0 {
 		fail(c, http.StatusBadRequest, "connection_ids required")
 		return
@@ -466,7 +492,7 @@ func (h *Handler) bulkDeleteRemoteConnections(c *gin.Context) {
 		}
 		if err := h.deleteOwnedRemoteConnection(user.ID, &connection); err != nil {
 			item.Status = "error"
-			item.Error = err.Error()
+			item.Error = "failed to delete connection"
 			results = append(results, item)
 			continue
 		}
@@ -488,6 +514,11 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 	}
 	if family != "" && models.RemoteProviderFamily(kind) != family {
 		return nil, fmt.Errorf("provider_kind does not belong to requested family")
+	}
+	if kind == "microsoft_graph" || kind == "microsoft_imap" {
+		if strings.TrimSpace(req.ClientID) == "" {
+			return nil, fmt.Errorf("client_id is required for Outlook connections")
+		}
 	}
 	secretKind := strings.TrimSpace(req.SecretKind)
 	if secretKind == "" {
@@ -522,6 +553,9 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&row).Error; err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("connection address already exists for owner")
+			}
 			return err
 		}
 		if len(req.TagIDs) > 0 {
@@ -570,20 +604,65 @@ func (h *Handler) replaceConnectionTags(tx *gorm.DB, ownerID, connectionID uint,
 }
 
 func (h *Handler) deleteOwnedRemoteConnection(ownerID uint, connection *models.RemoteConnection) error {
-	return h.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("owner_id = ? AND remote_connection_id = ?", ownerID, connection.ID).Delete(&models.Message{}).Error; err != nil {
-			return err
-		}
+	var blobKeys []string
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		// Owned remote imports for this connection.
+		ownedQuery := tx.Model(&models.Message{}).Where("owner_id = ? AND remote_connection_id = ?", ownerID, connection.ID)
+		// Legacy imports matched by embedded provider id before remote_connection_id existed.
 		legacyGraph := fmt.Sprintf("%%graph:%d:%%", connection.ID)
 		legacyIMAP := fmt.Sprintf("%%imap:%d:%%", connection.ID)
-		if err := tx.Where("owner_id = ? AND recipient = ? AND remote_connection_id IS NULL AND (headers_json LIKE ? OR headers_json LIKE ?)", ownerID, connection.Address, legacyGraph, legacyIMAP).Delete(&models.Message{}).Error; err != nil {
+		legacyQuery := tx.Model(&models.Message{}).Where(
+			"owner_id = ? AND recipient = ? AND remote_connection_id IS NULL AND (headers_json LIKE ? OR headers_json LIKE ?)",
+			ownerID, connection.Address, legacyGraph, legacyIMAP,
+		)
+		// Collect keys for both message sets before deleting rows.
+		ownedKeys, err := collectMessageStorageKeys(tx, ownedQuery)
+		if err != nil {
+			return err
+		}
+		legacyKeys, err := collectMessageStorageKeys(tx, legacyQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = append(ownedKeys, legacyKeys...)
+		if err := deleteMessageDependentsForQuery(tx, ownedQuery); err != nil {
+			return err
+		}
+		if err := deleteMessageDependentsForQuery(tx, legacyQuery); err != nil {
+			return err
+		}
+		if err := ownedQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
+			return err
+		}
+		if err := legacyQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
+			return err
+		}
+		if err := deleteShareLinksForRemoteConnection(tx, connection.ID); err != nil {
+			return err
+		}
+		if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteAlias{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteConnectionTagJoin{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(connection).Error
-	})
+	}); err != nil {
+		return err
+	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
+	return nil
+}
+
+func deleteShareLinksForRemoteConnection(tx *gorm.DB, connectionID uint) error {
+	shareLinks := tx.Model(&models.ShareLink{}).Where(
+		"resource_type = ? AND remote_connection_id = ?",
+		models.ShareResourceTypeRemoteConnection, connectionID,
+	)
+	if err := tx.Where("share_link_id IN (?)", shareLinks.Select("id")).Delete(&models.ShareLinkAccessLog{}).Error; err != nil {
+		return err
+	}
+	return shareLinks.Unscoped().Delete(&models.ShareLink{}).Error
 }
 
 func (h *Handler) newRemoteSyncRunner() *remotesync.Runner {

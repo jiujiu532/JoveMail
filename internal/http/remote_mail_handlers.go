@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -40,7 +39,7 @@ func (h *Handler) resolveRemoteConnectionForActor(c *gin.Context, user *models.U
 			fail(c, http.StatusNotFound, "remote connection not found for email/alias")
 			return nil, nil, false
 		}
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return nil, nil, false
 	}
 	return result.Connection, result, true
@@ -78,7 +77,7 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 		Top:     top,
 	})
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
 	ok(c, gin.H{
@@ -135,7 +134,7 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		Top:    10,
 	})
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
 	for _, msg := range result.Messages {
@@ -219,7 +218,7 @@ func (h *Handler) listRemoteLiveAttachments(c *gin.Context) {
 	}
 	items, err := h.newRemoteSyncRunner().ListLiveAttachments(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"))
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
 	ok(c, items)
@@ -234,7 +233,7 @@ func (h *Handler) downloadRemoteLiveAttachment(c *gin.Context) {
 		c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"), c.Param("attachment_id"),
 	)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
 	if contentType == "" {
@@ -243,7 +242,7 @@ func (h *Handler) downloadRemoteLiveAttachment(c *gin.Context) {
 	if filename == "" {
 		filename = "attachment.bin"
 	}
-	c.Header("Content-Disposition", "attachment; filename=\""+filepath.Base(filename)+"\"")
+	setContentDispositionAttachment(c, filename)
 	c.Data(http.StatusOK, contentType, data)
 }
 
@@ -254,10 +253,10 @@ func (h *Handler) downloadRemoteLiveMIME(c *gin.Context) {
 	}
 	data, err := h.newRemoteSyncRunner().DownloadLiveMIME(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"))
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
-	c.Header("Content-Disposition", "attachment; filename=\""+c.Param("provider_message_id")+".eml\"")
+	setContentDispositionAttachment(c, sanitizeDownloadFilename(c.Param("provider_message_id"))+".eml")
 	c.Data(http.StatusOK, "message/rfc822", data)
 }
 
@@ -267,7 +266,7 @@ func (h *Handler) markRemoteLiveMessageRead(c *gin.Context) {
 		return
 	}
 	if err := h.newRemoteSyncRunner().MarkLiveMessageRead(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id")); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
 	ok(c, gin.H{"provider_message_id": c.Param("provider_message_id"), "seen": true})
@@ -306,7 +305,7 @@ func (h *Handler) downloadRemoteMessageAttachmentsZip(c *gin.Context) {
 		if name == "" {
 			name = att.ID + ".bin"
 		}
-		w, err := zw.Create(filepath.Base(name))
+		w, err := zw.Create(sanitizeDownloadFilename(name))
 		if err != nil {
 			continue
 		}
@@ -323,6 +322,6 @@ func (h *Handler) downloadRemoteMessageAttachmentsZip(c *gin.Context) {
 		fail(c, http.StatusNotFound, "attachment content not stored")
 		return
 	}
-	c.Header("Content-Disposition", "attachment; filename=\""+message.ID+"-attachments.zip\"")
+	setContentDispositionAttachment(c, message.ID+"-attachments.zip")
 	c.Data(http.StatusOK, "application/zip", buf.Bytes())
 }

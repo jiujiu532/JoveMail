@@ -1,0 +1,3 @@
+-- Remote safety marker. Base tables/columns are created by GORM AutoMigrate after
+-- SQL markers on a fresh install. Dedup + partial unique indexes are applied in
+-- EnsureRemoteSafetySchema so provider_message_key already exists.

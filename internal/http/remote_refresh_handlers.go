@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 )
@@ -119,9 +120,16 @@ func (h *Handler) runRemoteRefreshJob(jobID, ownerID uint, connectionIDs []uint,
 			}
 			result, err := runner.SyncConnection(ctx, connectionID, ownerID)
 			if err != nil {
-				logRow.Error = err.Error()
-				logRow.Status = "error"
-				logRow.Source = result.Message
+				public, status := remotesync.ClassifyRemoteError(err)
+				if status == "" {
+					status = "error"
+				}
+				logRow.Error = public
+				logRow.Status = status
+				logRow.Source = result.Status
+				if logRow.Source == "" {
+					logRow.Source = "sync"
+				}
 				atomic.AddInt64(&failed, 1)
 			} else {
 				logRow.Status = "success"

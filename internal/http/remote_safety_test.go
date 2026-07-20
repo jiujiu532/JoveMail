@@ -1,0 +1,249 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"jovemail/internal/mailstore"
+	"jovemail/internal/models"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestRemoteDeleteConnectionCleansDependentsAndBlobs(t *testing.T) {
+	handler, user, other := newRemoteHandlerTest(t)
+	if err := handler.DB.AutoMigrate(
+		&models.MessageAttachment{},
+		&models.ExtractionResult{},
+		&models.ShareLink{},
+		&models.ShareLinkAccessLog{},
+		&models.RemoteConnectionTag{},
+		&models.RemoteConnectionTagJoin{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	store, err := mailstore.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.MailStore = store
+
+	mine := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "mine@gmail.com"}
+	theirs := models.RemoteConnection{OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs@gmail.com"}
+	if err := handler.DB.Create(&mine).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&theirs).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := user.ID
+	otherOwner := other.ID
+	rawKey, err := store.StoreEML("remote-msg-1", []byte("raw-eml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attKey, err := store.StoreAttachment("remote-msg-1", 1, "a.bin", []byte("att-bytes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, err := store.StoreEML("remote-msg-other", []byte("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	msg := models.Message{
+		ID: "remote-msg-1", OwnerID: &ownerID, RemoteConnectionID: &mine.ID,
+		Recipient: mine.Address, RecipientLocal: "mine", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+		FromAddress: "s@example.test", Subject: "hi", RawStorageKey: rawKey,
+	}
+	otherMsg := models.Message{
+		ID: "remote-msg-other", OwnerID: &otherOwner, RemoteConnectionID: &theirs.ID,
+		Recipient: theirs.Address, RecipientLocal: "theirs", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+		FromAddress: "s@example.test", Subject: "hi", RawStorageKey: otherKey,
+	}
+	if err := handler.DB.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&otherMsg).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&models.MessageAttachment{ID: "att-1", MessageID: msg.ID, Sequence: 1, Filename: "a.bin", SizeBytes: 1, StorageKey: attKey}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&models.ExtractionResult{MessageID: msg.ID, RuleID: 1, RuleName: "r", Label: "l", SourceField: "subject", Value: "v"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&models.RemoteAlias{OwnerID: user.ID, RemoteConnectionID: mine.ID, NormalizedAddress: "alias@gmail.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	connID := mine.ID
+	if err := handler.DB.Create(&models.ShareLink{OwnerID: user.ID, TokenHash: "th", TokenPrefix: "tp", ResourceType: models.ShareResourceTypeRemoteConnection, RemoteConnectionID: &connID}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := handler.deleteOwnedRemoteConnection(user.ID, &mine); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	var msgCount, attCount, extractCount, aliasCount, shareCount, connCount int64
+	handler.DB.Model(&models.Message{}).Where("id = ?", msg.ID).Count(&msgCount)
+	handler.DB.Model(&models.MessageAttachment{}).Where("message_id = ?", msg.ID).Count(&attCount)
+	handler.DB.Model(&models.ExtractionResult{}).Where("message_id = ?", msg.ID).Count(&extractCount)
+	handler.DB.Model(&models.RemoteAlias{}).Where("remote_connection_id = ?", connID).Count(&aliasCount)
+	handler.DB.Unscoped().Model(&models.ShareLink{}).Where("remote_connection_id = ?", connID).Count(&shareCount)
+	handler.DB.Model(&models.RemoteConnection{}).Where("id = ?", connID).Count(&connCount)
+	if msgCount != 0 || attCount != 0 || extractCount != 0 || aliasCount != 0 || shareCount != 0 || connCount != 0 {
+		t.Fatalf("leftover rows msg=%d att=%d extract=%d alias=%d share=%d conn=%d", msgCount, attCount, extractCount, aliasCount, shareCount, connCount)
+	}
+	var otherMsgCount, otherConn int64
+	handler.DB.Model(&models.Message{}).Where("id = ?", otherMsg.ID).Count(&otherMsgCount)
+	handler.DB.Model(&models.RemoteConnection{}).Where("id = ?", theirs.ID).Count(&otherConn)
+	if otherMsgCount != 1 || otherConn != 1 {
+		t.Fatalf("other owner data affected msg=%d conn=%d", otherMsgCount, otherConn)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rawKey))); !os.IsNotExist(err) {
+		t.Fatalf("raw blob still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(attKey))); !os.IsNotExist(err) {
+		t.Fatalf("att blob still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(otherKey))); err != nil {
+		t.Fatalf("other owner blob missing: %v", err)
+	}
+}
+
+func TestRemoteDeleteMessageCleansDependents(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	if err := handler.DB.AutoMigrate(
+		&models.MessageAttachment{},
+		&models.ExtractionResult{},
+		&models.ShareLink{},
+		&models.ShareLinkAccessLog{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	store, err := mailstore.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.MailStore = store
+	conn := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "a@gmail.com"}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := user.ID
+	rawKey, err := store.StoreEML("m1", []byte("raw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := models.Message{
+		ID: "m1", OwnerID: &ownerID, RemoteConnectionID: &conn.ID,
+		Recipient: conn.Address, RecipientLocal: "a", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+		FromAddress: "s@example.test", Subject: "s", RawStorageKey: rawKey,
+	}
+	if err := handler.DB.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&models.ExtractionResult{MessageID: msg.ID, RuleID: 1, RuleName: "r", Label: "l", SourceField: "subject", Value: "v"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	context, recorder := remoteContext(http.MethodDelete, "/", nil, user)
+	context.Params = gin.Params{
+		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
+		{Key: "message_id", Value: msg.ID},
+	}
+	handler.deleteRemoteMessage(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var msgCount, extractCount int64
+	handler.DB.Unscoped().Model(&models.Message{}).Where("id = ?", msg.ID).Count(&msgCount)
+	handler.DB.Model(&models.ExtractionResult{}).Where("message_id = ?", msg.ID).Count(&extractCount)
+	if msgCount != 0 || extractCount != 0 {
+		t.Fatalf("msg=%d extract=%d", msgCount, extractCount)
+	}
+}
+
+func TestRemoteBatchRejectsOverLimitAndDuplicateAddress(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	items := make([]string, models.RemoteBatchMaxItems+1)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"provider_kind":"gmail_imap","address":"u%d@gmail.com","secret":"x"}`, i)
+	}
+	body := []byte(`{"connections":[` + strings.Join(items, ",") + `]}`)
+	context, recorder := remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.batchImportRemoteConnections(context)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("over limit status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	context, recorder = remoteContext(http.MethodPost, "/", []byte(`{"connections":[{"provider_kind":"gmail_imap","address":"a@gmail.com","secret":"x"}]}`), user)
+	handler.batchImportRemoteConnections(context)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "family") {
+		t.Fatalf("missing family status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	body = []byte(`{"connections":[
+		{"provider_kind":"gmail_imap","address":"dup@gmail.com","secret":"x"},
+		{"provider_kind":"gmail_imap","address":"dup@gmail.com","secret":"y"}
+	]}`)
+	context, recorder = remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.batchImportRemoteConnections(context)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("dup batch status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var envelope struct {
+		Data struct {
+			Results []remoteBatchItemResult `json:"results"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if len(envelope.Data.Results) != 2 || envelope.Data.Results[0].Status != "created" || envelope.Data.Results[1].Status != "invalid" {
+		t.Fatalf("results=%+v", envelope.Data.Results)
+	}
+}
+
+func TestOutlookCreateRequiresClientID(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	context, recorder := remoteContext(http.MethodPost, "/?family=outlook", []byte(`{"provider_kind":"microsoft_graph","address":"x@outlook.com","secret":"rt"}`), user)
+	handler.createRemoteConnection(context)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "client_id") {
+		t.Fatalf("status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestUpdateRemoteCredentialsReturnsDTO(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	conn := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "x@outlook.com",
+		ClientID: "old", SecretCipher: "enc:old", Status: "degraded", LastError: "old",
+	}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	// newRemoteHandlerTest enables DevMode, so sealSecret uses enc: fallback.
+	body := []byte(`{"client_id":"new-client","refresh_token":"refresh-token"}`)
+	context, recorder := remoteContext(http.MethodPut, "/", body, user)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
+	handler.updateRemoteCredentials(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	payload := recorder.Body.String()
+	if strings.Contains(payload, "secret_cipher") || strings.Contains(payload, "refresh-token") {
+		t.Fatalf("leaked secret: %s", payload)
+	}
+	if !strings.Contains(payload, "new-client") {
+		t.Fatalf("missing client_id dto: %s", payload)
+	}
+}

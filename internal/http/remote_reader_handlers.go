@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -198,10 +197,23 @@ func (h *Handler) deleteRemoteMessage(c *gin.Context) {
 	if !authorized {
 		return
 	}
-	if err := h.DB.Delete(message).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	var blobKeys []string
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		messageQuery := tx.Model(&models.Message{}).Where("id = ?", message.ID)
+		keys, err := collectMessageStorageKeys(tx, messageQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = keys
+		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
+			return err
+		}
+		return tx.Unscoped().Delete(message).Error
+	}); err != nil {
+		fail(c, http.StatusInternalServerError, "failed to delete remote message")
 		return
 	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
 	ok(c, gin.H{"ok": true})
 }
 
@@ -223,7 +235,7 @@ func (h *Handler) downloadRemoteMessageRaw(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "failed to read raw eml")
 		return
 	}
-	c.Header("Content-Disposition", "attachment; filename=\""+message.ID+".eml\"")
+	setContentDispositionAttachment(c, message.ID+".eml")
 	c.Data(http.StatusOK, "message/rfc822", data)
 }
 
@@ -258,7 +270,7 @@ func (h *Handler) downloadRemoteMessageAttachment(c *gin.Context) {
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	c.Header("Content-Disposition", "attachment; filename=\""+filepath.Base(filename)+"\"")
+	setContentDispositionAttachment(c, filename)
 	c.Data(http.StatusOK, contentType, data)
 }
 
@@ -355,5 +367,5 @@ func (h *Handler) updateRemoteCredentials(c *gin.Context) {
 		return
 	}
 	connection.SecretCipher = ""
-	ok(c, connection)
+	ok(c, toRemoteConnectionDTO(*connection))
 }

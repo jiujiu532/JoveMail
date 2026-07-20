@@ -285,8 +285,10 @@ type Message struct {
 	Owner              *User             `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
 	MailboxID          *uint             `gorm:"index;index:idx_messages_mailbox_created,priority:1" json:"mailbox_id,omitempty"`
 	Mailbox            *Mailbox          `gorm:"foreignKey:MailboxID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	// Provider-key uniqueness is a partial index from EnsureRemoteSafetySchema.
 	RemoteConnectionID *uint             `gorm:"index" json:"remote_connection_id,omitempty"`
 	RemoteConnection   *RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	ProviderMessageKey string            `gorm:"size:500;index" json:"provider_message_key,omitempty"`
 	FromAddress        string            `gorm:"size:320;not null" json:"from_address"`
 	FromName           string            `gorm:"size:255" json:"from_name,omitempty"`
 	Subject            string            `gorm:"size:500;not null" json:"subject"`
@@ -378,9 +380,9 @@ type ExtractionResult struct {
 // RemoteConnection stores Outlook/Gmail/IMAP connection metadata.
 type RemoteConnection struct {
 	ID           uint                  `gorm:"primaryKey" json:"id"`
-	OwnerID      uint                  `gorm:"index;not null" json:"owner_id"`
+	OwnerID      uint                  `gorm:"uniqueIndex:idx_remote_connection_owner_address,priority:1;index;not null" json:"owner_id"`
 	ProviderKind string                `gorm:"size:40;index;not null" json:"provider_kind"`
-	Address      string                `gorm:"size:320;index;not null" json:"address"`
+	Address      string                `gorm:"uniqueIndex:idx_remote_connection_owner_address,priority:2;size:320;index;not null" json:"address"`
 	DisplayName  string                `gorm:"size:120" json:"display_name"`
 	Note         string                `gorm:"size:1000" json:"note,omitempty"`
 	GroupID      *uint                 `gorm:"index" json:"group_id,omitempty"`

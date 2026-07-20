@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 )
@@ -208,16 +209,13 @@ func (h *Handler) listRemoteConnections(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
-	var rows []models.RemoteConnection
-	query := h.DB.Where("owner_id = ?", user.ID).Preload("Tags")
-	if family := strings.TrimSpace(c.Query("family")); family != "" {
-		kinds := models.ProviderKindsForFamily(family)
-		if len(kinds) == 0 {
-			fail(c, http.StatusBadRequest, "unsupported provider family")
-			return
-		}
-		query = query.Where("provider_kind IN ?", kinds)
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
 	}
+	kinds := models.ProviderKindsForFamily(family)
+	var rows []models.RemoteConnection
+	query := h.DB.Where("owner_id = ? AND provider_kind IN ?", user.ID, kinds).Preload("Tags")
 	if groupID := strings.TrimSpace(c.Query("group_id")); groupID != "" {
 		id, err := strconv.ParseUint(groupID, 10, 64)
 		if err != nil {
@@ -255,12 +253,15 @@ func (h *Handler) createRemoteConnection(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
 	var req remoteConnectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	family := strings.TrimSpace(c.Query("family"))
 	row, err := h.createRemoteConnectionRow(user.ID, family, req)
 	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
@@ -285,7 +286,7 @@ func (h *Handler) deleteRemoteConnection(c *gin.Context) {
 		return
 	}
 	if err := h.deleteOwnedRemoteConnection(user.ID, &connection); err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to delete remote connection")
 		return
 	}
 	ok(c, gin.H{"ok": true})
@@ -304,7 +305,7 @@ func (h *Handler) syncRemoteConnection(c *gin.Context) {
 	runner := h.newRemoteSyncRunner()
 	result, err := runner.SyncConnection(c.Request.Context(), uint(id), user.ID)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
 	ok(c, result)

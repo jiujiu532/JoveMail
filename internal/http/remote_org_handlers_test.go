@@ -94,6 +94,15 @@ func TestRemoteBatchImportPartialAndRedaction(t *testing.T) {
 
 func TestRemoteBulkDeleteFailClosed(t *testing.T) {
 	handler, user, other := newRemoteHandlerTest(t)
+	if err := handler.DB.AutoMigrate(
+		&models.MessageAttachment{},
+		&models.ExtractionResult{},
+		&models.ShareLink{},
+		&models.ShareLinkAccessLog{},
+		&models.RemoteConnectionTagJoin{},
+	); err != nil {
+		t.Fatal(err)
+	}
 	mine := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "mine@gmail.com"}
 	theirs := models.RemoteConnection{OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs@gmail.com"}
 	outlook := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "me@outlook.com"}

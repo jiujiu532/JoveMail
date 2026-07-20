@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"path/filepath"
 	"strings"
 
 	"jovemail/internal/models"
@@ -54,7 +53,7 @@ func (h *Handler) downloadEmailAttachment(c *gin.Context) {
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	c.Header("Content-Disposition", "attachment; filename=\""+filepath.Base(filename)+"\"")
+	setContentDispositionAttachment(c, filename)
 	c.Data(http.StatusOK, contentType, data)
 }
 
@@ -89,6 +88,6 @@ func (h *Handler) downloadEmailRaw(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "failed to read raw eml")
 		return
 	}
-	c.Header("Content-Disposition", "attachment; filename=\""+msg.ID+".eml\"")
+	setContentDispositionAttachment(c, msg.ID+".eml")
 	c.Data(http.StatusOK, "message/rfc822", data)
 }

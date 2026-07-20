@@ -97,8 +97,7 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	case "gmail_imap", "generic_imap":
 		n, err := r.syncIMAP(ctx, &conn, ownerID, plain, extra)
 		if err != nil {
-			_ = r.mark(ctx, &conn, "degraded", err.Error())
-			return Result{ConnectionID: conn.ID, Status: "degraded", Message: err.Error()}, err
+			return r.syncFailure(ctx, &conn, err)
 		}
 		imported = n
 		source = "imap"
@@ -144,11 +143,16 @@ func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, o
 	for _, gm := range list {
 		providerMsgID := fmt.Sprintf("graph:%d:%s", conn.ID, gm.ID)
 		var count int64
+		if err := r.DB.WithContext(ctx).Model(&models.Message{}).
+			Where("remote_connection_id = ? AND provider_message_key = ?", conn.ID, providerMsgID).
+			Count(&count).Error; err == nil && count > 0 {
+			continue
+		}
+		// Legacy headers_json compatibility for rows imported before provider_message_key.
 		if err := r.DB.WithContext(ctx).Model(&models.Message{}).Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ?",
 			conn.Address, gm.Subject, graphFrom(gm), "%"+gm.ID+"%").Count(&count).Error; err == nil && count > 0 {
 			continue
 		}
-		// Prefer stable uniqueness via headers_json embedding provider id
 		fromAddr, fromName := graphFrom(gm), graphFromName(gm)
 		bodyText, bodyHTML := "", ""
 		if gm.Body != nil {
@@ -170,6 +174,7 @@ func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, o
 			RootDomain:         domainPart(conn.Address),
 			OwnerID:            &ownerID,
 			RemoteConnectionID: &conn.ID,
+			ProviderMessageKey: providerMsgID,
 			FromAddress:        fromAddr,
 			FromName:           fromName,
 			Subject:            gm.Subject,
@@ -180,10 +185,12 @@ func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, o
 			ExpiresAt:          now.Add(72 * time.Hour),
 		}
 		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
+			if isUniqueViolation(err) {
+				continue
+			}
 			return imported, err
 		}
 		imported++
-		_ = providerMsgID
 	}
 	return imported, nil
 }
@@ -267,21 +274,32 @@ func (r *Runner) persistRotatedRefreshToken(ctx context.Context, conn *models.Re
 }
 
 func (r *Runner) syncFailure(ctx context.Context, conn *models.RemoteConnection, err error) (Result, error) {
-	status := "degraded"
-	if isReauthorizationError(err) {
-		status = "reauthorization_required"
-	}
-	_ = r.mark(ctx, conn, status, err.Error())
-	return Result{ConnectionID: conn.ID, Status: status, Message: err.Error()}, err
+	public, status := ClassifyRemoteError(err)
+	LogRemoteError("sync", conn.ID, err)
+	_ = r.mark(ctx, conn, status, public)
+	return Result{ConnectionID: conn.ID, Status: status, Message: public}, err
 }
 
 func isReauthorizationError(err error) bool {
+	if err == nil {
+		return false
+	}
 	var tokenError *GraphTokenError
 	if errors.As(err, &tokenError) {
-		code := strings.ToLower(tokenError.Code)
-		return code == "invalid_grant" || strings.HasPrefix(code, "aadsts70000") || strings.HasPrefix(code, "aadsts50173")
+		code := strings.ToLower(strings.TrimSpace(tokenError.Code))
+		desc := strings.ToLower(tokenError.Description)
+		if code == "invalid_grant" || strings.HasPrefix(code, "aadsts") {
+			return true
+		}
+		if strings.Contains(desc, "invalid_grant") || strings.Contains(desc, "aadsts") {
+			return true
+		}
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "revoked")
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "revoked") ||
+		strings.Contains(lower, "invalid_grant") ||
+		strings.Contains(lower, "aadsts") ||
+		strings.Contains(lower, "reauthorization")
 }
 
 func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConnection, ownerID uint, list []IMAPMessage) (int, error) {
@@ -289,6 +307,12 @@ func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConn
 	for _, im := range list {
 		providerMsgID := fmt.Sprintf("imap:%d:%s:%s", conn.ID, im.Date, im.Subject)
 		var count int64
+		if err := r.DB.WithContext(ctx).Model(&models.Message{}).
+			Where("remote_connection_id = ? AND provider_message_key = ?", conn.ID, providerMsgID).
+			Count(&count).Error; err == nil && count > 0 {
+			continue
+		}
+		// Legacy headers_json compatibility for rows imported before provider_message_key.
 		_ = r.DB.WithContext(ctx).Model(&models.Message{}).
 			Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ?", conn.Address, im.Subject, normalizeFrom(im.From), "%"+providerMsgID+"%").
 			Count(&count)
@@ -304,6 +328,7 @@ func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConn
 			RootDomain:         domainPart(conn.Address),
 			OwnerID:            &ownerID,
 			RemoteConnectionID: &conn.ID,
+			ProviderMessageKey: providerMsgID,
 			FromAddress:        normalizeFrom(im.From),
 			Subject:            im.Subject,
 			TextContent:        im.Body,
@@ -311,11 +336,22 @@ func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConn
 			ExpiresAt:          now.Add(72 * time.Hour),
 		}
 		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
+			if isUniqueViolation(err) {
+				continue
+			}
 			return imported, err
 		}
 		imported++
 	}
 	return imported, nil
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
 }
 
 func graphFrom(gm graphMessage) string {

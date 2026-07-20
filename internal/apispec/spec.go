@@ -764,7 +764,7 @@ var registry = []Operation{
 		Description: "网页登录会话端点（cookie/session）。按 family 过滤 Gmail 或 Outlook 远程连接；与本地域名 `/api/emails` 无关。",
 		Auth:        AuthSession,
 		Parameters: []Parameter{
-			queryParam("family", "产品族：gmail 或 outlook。", schemaRef("RemoteFamily"), false, "gmail"),
+			queryParam("family", "产品族：gmail 或 outlook，必填。", schemaRef("RemoteFamily"), true, "gmail"),
 			queryParam("group_id", "按分组 ID 过滤。", integerSchema("uint64"), false, 1),
 			queryParam("tag_id", "按标签 ID 过滤。", integerSchema("uint64"), false, 1),
 			queryParam("q", "搜索地址/显示名/备注。", stringSchema(""), false, "user@"),
@@ -783,7 +783,7 @@ var registry = []Operation{
 		Summary:     "创建远程邮箱连接",
 		Description: "网页登录会话端点。创建 Gmail IMAP / generic IMAP / Microsoft Graph / Microsoft IMAP 连接；secret 加密存储且永不回显。",
 		Auth:        AuthSession,
-		Parameters:  []Parameter{queryParam("family", "产品族，用于校验 provider_kind 归属。", schemaRef("RemoteFamily"), false, "outlook")},
+		Parameters:  []Parameter{queryParam("family", "产品族，必填；用于校验 provider_kind 归属。", schemaRef("RemoteFamily"), true, "outlook")},
 		RequestBody: &RequestBody{
 			Description: "连接创建参数。Gmail 用应用密码；Outlook 用 client_id + refresh_token（secret）。",
 			SchemaName:  "RemoteConnectionCreateRequest",
@@ -1106,7 +1106,7 @@ var registry = []Operation{
 		Summary:     "批量导入远程连接",
 		Description: "网页登录会话端点。最多 50 条，逐条部分成功；响应永不回显 secret。",
 		Auth:        AuthSession,
-		Parameters:  []Parameter{queryParam("family", "产品族，用于校验 provider_kind。", schemaRef("RemoteFamily"), false, "gmail")},
+		Parameters:  []Parameter{queryParam("family", "产品族，必填；用于校验 provider_kind。", schemaRef("RemoteFamily"), true, "gmail")},
 		RequestBody: &RequestBody{
 			Description: "批量连接列表。",
 			SchemaName:  "RemoteBatchImportRequest",
