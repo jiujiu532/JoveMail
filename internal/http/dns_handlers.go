@@ -42,9 +42,12 @@ type dnsChangeSetRequest struct {
 	RecordName string `json:"record_name"`
 	Priority   int    `json:"priority"`
 	// ReplaceMX: when using jovemail_mx, also delete other MX not matching desired.
-	ReplaceMX bool               `json:"replace_mx"`
-	Desired   []dnsDesiredRecord `json:"desired"`
-	Summary   string             `json:"summary"`
+	// Never deletes non-MX records.
+	ReplaceMX bool `json:"replace_mx"`
+	// AllowDeletes: for custom desired sets only; default false means upsert-only.
+	AllowDeletes bool               `json:"allow_deletes"`
+	Desired      []dnsDesiredRecord `json:"desired"`
+	Summary      string             `json:"summary"`
 }
 
 func (h *Handler) listDNSProviders(c *gin.Context) {
@@ -304,7 +307,9 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 		})
 	}
 	preset := strings.ToLower(strings.TrimSpace(req.Preset))
-	if len(desired) == 0 || preset == "jovemail_mx" {
+	// Only auto-fill desired when empty. Non-empty desired must be preserved even for
+	// jovemail_mx/replace_mx so callers can target a specific MX host.
+	if len(desired) == 0 {
 		mxHost := strings.TrimSpace(req.MXTarget)
 		if mxHost == "" {
 			mxHost = "mail." + zoneName
@@ -314,7 +319,16 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 			priority = 10
 		}
 		desired = dnsprovider.JoveMailMXDesired(zoneName, mxHost, priority)
+		if preset == "" {
+			preset = "jovemail_mx"
+		}
 	}
+	// replace_mx implies MX-only policy even without an explicit preset label.
+	if req.ReplaceMX && preset == "" {
+		preset = "jovemail_mx"
+	}
+
+	opts, needsDeleteAuth := buildDNSDiffOptions(preset, req.ReplaceMX, req.AllowDeletes)
 
 	// Load current records for real diff.
 	listZoneKey := zoneID
@@ -323,88 +337,74 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 	}
 	current, listErr := client.ListRecords(ctx, listZoneKey)
 	if listErr != nil {
-		// Still allow preview with empty current (create-only).
+		if needsDeleteAuth {
+			// Cannot safely authorize deletes without a successful list.
+			fail(c, http.StatusBadGateway, "cannot preview deletes: failed to list current DNS records")
+			return
+		}
+		// Upsert-only: treat current as empty → create-only preview.
 		current = nil
 	}
 
-	// For jovemail_mx without replace, only diff against MX identity of desired names.
-	diffCurrent := current
-	if preset == "jovemail_mx" && !req.ReplaceMX {
-		// Only consider existing MX with same name as desired names.
-		names := map[string]struct{}{}
-		for _, d := range desired {
-			names[strings.ToLower(d.Name)] = struct{}{}
-			names["@"] = struct{}{}
-		}
-		filtered := make([]dnsprovider.Record, 0)
-		for _, r := range current {
-			if !strings.EqualFold(r.Type, "MX") {
+	changes := dnsprovider.DiffRecordsWithOptions(current, desired, zoneName, opts)
+	// Defense in depth: never emit deletes without authorization.
+	if !opts.AllowDeletes {
+		filtered := make([]dnsprovider.Change, 0, len(changes))
+		for _, ch := range changes {
+			if ch.Operation == "delete" {
 				continue
 			}
-			filtered = append(filtered, r)
+			filtered = append(filtered, ch)
 		}
-		// Diff MX only: compare desired MX with all current MX (will update/create; won't delete other MX unless ReplaceMX).
-		diffCurrent = filtered
-		if !req.ReplaceMX {
-			// Build changes manually: only create/update, no delete.
-			all := dnsprovider.DiffRecords(filtered, desired, zoneName)
-			kept := make([]dnsprovider.Change, 0)
-			for _, ch := range all {
-				if ch.Operation != "delete" {
-					kept = append(kept, ch)
+		changes = filtered
+	}
+	// replace_mx must never delete non-MX even if caller tampered.
+	if preset == "jovemail_mx" {
+		filtered := make([]dnsprovider.Change, 0, len(changes))
+		for _, ch := range changes {
+			if ch.Operation == "delete" {
+				if ch.Before == nil || !strings.EqualFold(ch.Before.Type, "MX") {
+					continue
 				}
 			}
-			h.persistDNSChangeSet(c, account, zoneName, zoneID, kept, req.Summary, desired, current, listErr)
-			return
+			filtered = append(filtered, ch)
 		}
+		changes = filtered
 	}
 
-	changes := dnsprovider.DiffRecords(diffCurrent, desired, zoneName)
-	h.persistDNSChangeSet(c, account, zoneName, zoneID, changes, req.Summary, desired, current, listErr)
+	h.persistDNSChangeSet(c, user, account, zoneName, zoneID, changes, req, desired, current, listErr, opts)
 }
 
 func (h *Handler) persistDNSChangeSet(
 	c *gin.Context,
+	user *models.User,
 	account models.DNSProviderAccount,
 	zoneName, zoneID string,
 	changes []dnsprovider.Change,
-	summary string,
+	req dnsChangeSetRequest,
 	desired []dnsprovider.Record,
 	current []dnsprovider.Record,
 	listErr error,
+	opts dnsprovider.DiffOptions,
 ) {
-	userID := uint(0)
-	if u, ok := c.Get("user"); ok {
-		if m, ok := u.(*models.User); ok {
-			userID = m.ID
-		}
-	}
-	// Fallback from account path — request user is always required via requireLogin.
-	// Use requested_by from login: re-fetch via load is unnecessary; handlers always called after requireLogin.
-	// We store from c: open secret path already has user.
-	// Actually createDNSChangeSet has user — pass it.
-	// Fix: get user again
-	user, loggedIn := h.requireLogin(c)
-	if !loggedIn {
-		return
-	}
-	userID = user.ID
-	_ = userID
-
-	if strings.TrimSpace(summary) == "" {
+	summary := strings.TrimSpace(req.Summary)
+	if summary == "" {
 		summary = dnsprovider.SummarizeChanges(changes)
 	}
+	listError := ""
+	if listErr != nil {
+		listError = sanitizeDNSProviderError(listErr)
+	}
 	meta, _ := json.Marshal(map[string]any{
-		"zone_id":   zoneID,
-		"zone_name": zoneName,
-		"desired":   desired,
-		"current":   current,
-		"list_error": func() string {
-			if listErr != nil {
-				return listErr.Error()
-			}
-			return ""
-		}(),
+		"zone_id":       zoneID,
+		"zone_name":     zoneName,
+		"desired":       desired,
+		"current_count": len(current),
+		"allow_deletes": opts.AllowDeletes,
+		"replace_mx":    req.ReplaceMX,
+		"preset":        strings.ToLower(strings.TrimSpace(req.Preset)),
+		"list_error":    listError,
+		"delete_count":  dnsprovider.CountDeletes(changes),
 	})
 
 	cs := models.DNSChangeSet{
@@ -429,8 +429,6 @@ func (h *Handler) persistDNSChangeSet(
 		if ch.After != nil {
 			op.RecordType = ch.After.Type
 			op.RecordName = ch.After.Name
-			b, _ := json.Marshal(ch.After)
-			op.AfterJSON = string(b)
 		} else if ch.Before != nil {
 			op.RecordType = ch.Before.Type
 			op.RecordName = ch.Before.Name
@@ -464,16 +462,49 @@ func (h *Handler) persistDNSChangeSet(
 		}
 		_ = h.DB.Create(&op).Error
 		opsOut = append(opsOut, op)
+	} else {
+		// Persist policy meta on a side-car noop so apply can re-validate deletes.
+		// Keep real ops unchanged; store meta as a synthetic op only when needed.
+		// For non-empty change sets, attach meta via a dedicated field on summary path:
+		// write a small meta op after real ops.
+		metaOp := models.DNSChangeOperation{
+			ChangeSetID: cs.ID,
+			Operation:   "meta",
+			RecordType:  "META",
+			RecordName:  zoneName,
+			AfterJSON:   string(meta),
+			Status:      "previewed",
+		}
+		_ = h.DB.Create(&metaOp).Error
 	}
 
 	created(c, gin.H{
-		"change_set": cs,
-		"operations": opsOut,
-		"changes":    changes,
-		"summary":    summary,
-		"zone_id":    zoneID,
-		"meta":       json.RawMessage(meta),
+		"change_set":    cs,
+		"operations":    opsOut,
+		"changes":       changes,
+		"summary":       summary,
+		"zone_id":       zoneID,
+		"allow_deletes": opts.AllowDeletes,
+		"replace_mx":    req.ReplaceMX,
+		"delete_count":  dnsprovider.CountDeletes(changes),
+		"meta":          json.RawMessage(meta),
 	})
+}
+
+func sanitizeDNSProviderError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	// Avoid leaking long provider bodies / tokens in stored meta or API responses.
+	if len(msg) > 200 {
+		msg = msg[:200] + "…"
+	}
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "authorization") || strings.Contains(lower, "api_key") || strings.Contains(lower, "token") {
+		return "provider request failed"
+	}
+	return msg
 }
 
 func (h *Handler) listDNSChangeSets(c *gin.Context) {
@@ -523,18 +554,41 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 
 	zoneID := ""
 	zoneName := cs.ZoneName
+	allowDeletes := false
+	replaceMX := false
+	preset := ""
 	changes := make([]dnsprovider.Change, 0, len(ops))
 	for _, op := range ops {
-		if op.Operation == "noop" {
+		switch op.Operation {
+		case "noop", "meta":
 			var meta struct {
-				ZoneID   string `json:"zone_id"`
-				ZoneName string `json:"zone_name"`
+				ZoneID       string `json:"zone_id"`
+				ZoneName     string `json:"zone_name"`
+				AllowDeletes bool   `json:"allow_deletes"`
+				ReplaceMX    bool   `json:"replace_mx"`
+				Preset       string `json:"preset"`
 			}
 			_ = json.Unmarshal([]byte(op.AfterJSON), &meta)
 			if meta.ZoneID != "" {
 				zoneID = meta.ZoneID
 			}
+			if meta.ZoneName != "" {
+				zoneName = meta.ZoneName
+			}
+			if meta.AllowDeletes {
+				allowDeletes = true
+			}
+			if meta.ReplaceMX {
+				replaceMX = true
+			}
+			if meta.Preset != "" {
+				preset = meta.Preset
+			}
 			continue
+		}
+		if op.Operation != "create" && op.Operation != "update" && op.Operation != "delete" {
+			fail(c, http.StatusBadRequest, "change set contains unsupported operation")
+			return
 		}
 		var wrapped struct {
 			ZoneID   string             `json:"zone_id"`
@@ -557,7 +611,14 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 		}
 		if wrapped.Record.Type != "" {
 			rec := wrapped.Record
-			ch.After = &rec
+			if op.Operation == "delete" {
+				// Prefer before; fall back to wrapped record.
+				if ch.Before == nil {
+					ch.Before = &rec
+				}
+			} else {
+				ch.After = &rec
+			}
 		} else if op.AfterJSON != "" && op.Operation != "delete" {
 			// Legacy single-MX payload
 			var legacy struct {
@@ -585,12 +646,34 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 				}
 			}
 		}
-		if ch.Operation == "delete" && ch.Before == nil && wrapped.Record.Type != "" {
-			rec := wrapped.Record
-			ch.Before = &rec
+		if ch.Operation == "delete" {
+			if ch.Before == nil {
+				fail(c, http.StatusBadRequest, "delete operation missing before record")
+				return
+			}
 		}
 		if ch.Operation != "" {
 			changes = append(changes, ch)
+		}
+	}
+
+	// Re-validate delete authorization from preview meta.
+	deleteCount := dnsprovider.CountDeletes(changes)
+	if deleteCount > 0 {
+		if !allowDeletes && !replaceMX {
+			fail(c, http.StatusForbidden, "change set contains deletes without allow_deletes/replace_mx authorization")
+			return
+		}
+		if replaceMX || preset == "jovemail_mx" {
+			for _, ch := range changes {
+				if ch.Operation != "delete" {
+					continue
+				}
+				if ch.Before == nil || !strings.EqualFold(ch.Before.Type, "MX") {
+					fail(c, http.StatusForbidden, "replace_mx change set cannot delete non-MX records")
+					return
+				}
+			}
 		}
 	}
 
@@ -614,10 +697,13 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 		cs.Status = "failed"
 		_ = h.DB.Save(&cs).Error
 		for i := range ops {
+			if ops[i].Operation == "meta" || ops[i].Operation == "noop" {
+				continue
+			}
 			ops[i].Status = "failed"
 			_ = h.DB.Save(&ops[i]).Error
 		}
-		fail(c, http.StatusBadGateway, err.Error())
+		fail(c, http.StatusBadGateway, sanitizeDNSProviderError(err))
 		return
 	}
 	now := time.Now()
@@ -625,6 +711,9 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 	cs.AppliedAt = &now
 	_ = h.DB.Save(&cs).Error
 	for i := range ops {
+		if ops[i].Operation == "meta" {
+			continue
+		}
 		ops[i].Status = "applied"
 		_ = h.DB.Save(&ops[i]).Error
 	}
@@ -702,4 +791,26 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// buildDNSDiffOptions maps preview request flags to a safe DiffOptions.
+// needsDeleteAuth is true when the preview may emit deletes and therefore
+// requires a successful ListRecords.
+func buildDNSDiffOptions(preset string, replaceMX, allowDeletes bool) (dnsprovider.DiffOptions, bool) {
+	opts := dnsprovider.DiffOptions{}
+	needsDeleteAuth := false
+	// replace_mx always restricts comparison/deletion to MX records.
+	if preset == "jovemail_mx" || replaceMX {
+		opts.RestrictCurrentTypes = []string{"MX"}
+		if replaceMX {
+			opts.AllowDeletes = true
+			needsDeleteAuth = true
+		}
+		return opts, needsDeleteAuth
+	}
+	if allowDeletes {
+		opts.AllowDeletes = true
+		needsDeleteAuth = true
+	}
+	return opts, needsDeleteAuth
 }
