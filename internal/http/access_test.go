@@ -553,6 +553,19 @@ func TestAdminUserAPIKeysEndpointListsSearchesAndReveals(t *testing.T) {
 		t.Fatalf("search by prefix returned wrong keys: %s", searchByPrefix.Body.String())
 	}
 
+	// New keys are hash-only; reveal must report non-recoverable status.
+	hashOnlyReveal := perform(router, http.MethodPost, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys/"+strconv.Itoa(int(deployKey.ID))+"/reveal", map[string]any{}, headers)
+	if hashOnlyReveal.Code != http.StatusConflict {
+		t.Fatalf("admin reveal hash-only api key = %d: %s", hashOnlyReveal.Code, hashOnlyReveal.Body.String())
+	}
+	if !strings.Contains(hashOnlyReveal.Body.String(), "not recoverable") {
+		t.Fatalf("expected non-recoverable reveal error: %s", hashOnlyReveal.Body.String())
+	}
+
+	// Legacy rows with stored plaintext remain revealable for migration window.
+	if err := db.Model(&models.APIKey{}).Where("id = ?", deployKey.ID).Update("key_value", deployPlain).Error; err != nil {
+		t.Fatal(err)
+	}
 	reveal := perform(router, http.MethodPost, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys/"+strconv.Itoa(int(deployKey.ID))+"/reveal", map[string]any{}, headers)
 	if reveal.Code != http.StatusOK {
 		t.Fatalf("admin reveal user api key = %d: %s", reveal.Code, reveal.Body.String())

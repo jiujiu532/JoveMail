@@ -35,8 +35,15 @@ func TestAPIKeyHashVerifyAndQuota(t *testing.T) {
 	if plain == "" || key.KeyHash == plain {
 		t.Fatal("plain key was not generated or hash leaked")
 	}
-	if key.KeyValue != plain {
-		t.Fatal("plain key should be stored for exact lookup and authorized copy actions")
+	if key.KeyValue != "" {
+		t.Fatal("new api keys must not persist plaintext in key_value")
+	}
+	var reloaded models.APIKey
+	if err := db.First(&reloaded, key.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.KeyValue != "" {
+		t.Fatal("persisted api key must keep key_value empty")
 	}
 	authenticated, err := service.Authenticate(plain)
 	if err != nil {
@@ -175,8 +182,10 @@ func TestAPIKeyAuthenticateUsesStoredFullKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Simulate a legacy row: plaintext stored, hash/prefix unusable.
 	key.KeyPrefix = "legacy-prefix-that-does-not-match"
 	key.KeyHash = ""
+	key.KeyValue = plain
 	if err := db.Save(key).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -197,16 +206,35 @@ func TestAPIKeyAuthenticateFallsBackToLegacyHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key.KeyValue = ""
-	if err := db.Save(key).Error; err != nil {
-		t.Fatal(err)
+	// Hash-only rows are the normal post-fix path; authenticate via bcrypt.
+	if key.KeyValue != "" {
+		t.Fatal("expected hash-only create")
 	}
 	authenticated, err := service.Authenticate(plain)
 	if err != nil {
-		t.Fatalf("expected legacy hash fallback to authenticate: %v", err)
+		t.Fatalf("expected hash authentication to succeed: %v", err)
 	}
 	if authenticated.ID != key.ID {
-		t.Fatal("expected legacy fallback to return the original key")
+		t.Fatal("expected hash auth to return the original key")
+	}
+}
+
+func TestAPIKeyRevealValueEmptyForHashOnlyKeys(t *testing.T) {
+	db := authTestDB(t)
+	service := APIKeyService{DB: db}
+	key, plain, err := service.Create("hash-only", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain == "" {
+		t.Fatal("create must still return one-time plaintext")
+	}
+	var stored models.APIKey
+	if err := db.First(&stored, key.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.KeyValue != "" {
+		t.Fatalf("hash-only key must not keep plaintext, got %q", stored.KeyValue)
 	}
 }
 

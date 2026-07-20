@@ -290,11 +290,17 @@ func (h *Handler) yydsDeleteAccount(c *gin.Context) {
 		return
 	}
 	var messagesDeleted int64
+	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := deleteShareLinksForMailboxQuery(tx, mailbox.ID); err != nil {
 			return err
 		}
 		messageQuery := tx.Model(&models.Message{}).Where("mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?)", mailbox.ID, mailbox.OwnerID, mailbox.Email, mailbox.Email)
+		keys, err := collectMessageStorageKeys(tx, messageQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = keys
 		if err := deleteMailboxMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
@@ -308,6 +314,7 @@ func (h *Handler) yydsDeleteAccount(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
 	h.audit("mailbox.delete", h.currentActor(c).name(), mailbox.Email, fmt.Sprintf("yyds_compat=true messages_deleted=%d", messagesDeleted))
 	c.Status(http.StatusNoContent)
 }
@@ -424,8 +431,14 @@ func (h *Handler) yydsDeleteMessage(c *gin.Context) {
 	if !allowed {
 		return
 	}
+	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		messageQuery := tx.Model(&models.Message{}).Where("id = ?", msg.ID)
+		keys, err := collectMessageStorageKeys(tx, messageQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = keys
 		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
@@ -434,6 +447,7 @@ func (h *Handler) yydsDeleteMessage(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
 	c.Status(http.StatusNoContent)
 }
 

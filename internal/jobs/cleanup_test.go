@@ -2,11 +2,13 @@ package jobs
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"jovemail/internal/config"
+	"jovemail/internal/mailstore"
 	"jovemail/internal/models"
 	"jovemail/internal/webhook"
 
@@ -215,6 +217,158 @@ func TestRunCleanupRemovesExpiredMessages(t *testing.T) {
 	}
 }
 
+
+func TestRunExpiredMessageCleanupDeletesBlobsAfterCommit(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.Message{}, &models.MessageAttachment{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := mailstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	rawKey, err := store.StoreEML("expired-blob", []byte("From: a@b\r\n\r\nbody"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attKey, err := store.StoreAttachment("expired-blob", 1, "a.txt", []byte("att"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptKey, err := store.StoreEML("fresh-blob", []byte("From: a@b\r\n\r\nfresh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Message{
+		ID:            "expired-blob",
+		Recipient:     "demo@example.test",
+		RawStorageKey: rawKey,
+		ExpiresAt:     now.Add(-time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.MessageAttachment{
+		ID:         "00000000-0000-0000-0000-000000000501",
+		MessageID:  "expired-blob",
+		Sequence:   1,
+		SizeBytes:  3,
+		SHA256:     strings.Repeat("a", 64),
+		StorageKey: attKey,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Message{
+		ID:            "fresh-blob",
+		Recipient:     "demo@example.test",
+		RawStorageKey: keptKey,
+		ExpiresAt:     now.Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := RunExpiredMessageCleanupWithStore(db, now, store); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Read(rawKey); !os.IsNotExist(err) {
+		t.Fatalf("expired raw blob should be deleted: %v", err)
+	}
+	if _, err := store.Read(attKey); !os.IsNotExist(err) {
+		t.Fatalf("expired attachment blob should be deleted: %v", err)
+	}
+	if _, err := store.Read(keptKey); err != nil {
+		t.Fatalf("fresh blob was deleted: %v", err)
+	}
+}
+
+func TestRunOrphanBlobCleanupKeepsReferencedAndSpoolKeys(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.Message{}, &models.MessageAttachment{}, &models.InboundSpoolItem{}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := mailstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	msgKey, err := store.StoreEML("msg-ref", []byte("msg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoolKey, err := store.StoreEML("spool-ref", []byte("spool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedKey, err := store.StoreEML("failed-ref", []byte("failed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphanKey, err := store.StoreEML("orphan-ref", []byte("orphan"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-2 * time.Hour)
+	objects, err := store.ListObjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, obj := range objects {
+		full := store.Root + string(os.PathSeparator) + strings.ReplaceAll(obj.Key, "/", string(os.PathSeparator))
+		if err := os.Chtimes(full, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&models.Message{
+		ID:            "msg-ref",
+		Recipient:     "demo@example.test",
+		RawStorageKey: msgKey,
+		ExpiresAt:     now.Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.InboundSpoolItem{
+		MessageID:     "spool-ref",
+		Recipient:     "demo@example.test",
+		RawStorageKey: spoolKey,
+		Status:        models.SpoolStatusPending,
+		MaxAttempts:   8,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.InboundSpoolItem{
+		MessageID:     "failed-ref",
+		Recipient:     "demo@example.test",
+		RawStorageKey: failedKey,
+		Status:        models.SpoolStatusFailed,
+		MaxAttempts:   8,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := RunOrphanBlobCleanup(db, store, now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted = %d, want 1", deleted)
+	}
+	if _, err := store.Read(msgKey); err != nil {
+		t.Fatalf("message-referenced blob deleted: %v", err)
+	}
+	if _, err := store.Read(spoolKey); err != nil {
+		t.Fatalf("spool-referenced blob deleted: %v", err)
+	}
+	if _, err := store.Read(failedKey); err != nil {
+		t.Fatalf("failed-spool-referenced blob deleted: %v", err)
+	}
+	if _, err := store.Read(orphanKey); !os.IsNotExist(err) {
+		t.Fatalf("orphan blob should be deleted: %v", err)
+	}
+}
 func TestRunCleanupWithConfigRemovesExpiredRegistrationDataAndKeepsExistingCleanup(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {

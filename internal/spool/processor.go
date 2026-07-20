@@ -66,6 +66,9 @@ func (p *Processor) ProcessOne(ctx context.Context) (bool, error) {
 	if p.DB == nil || p.Store == nil {
 		return false, fmt.Errorf("spool processor not configured")
 	}
+	if p.WorkerID == "" {
+		p.WorkerID = "spool-" + uuid.NewString()[:8]
+	}
 	now := time.Now().UTC()
 	var item models.InboundSpoolItem
 	err := p.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -77,11 +80,27 @@ func (p *Processor) ProcessOne(ctx context.Context) (bool, error) {
 		).Order("id asc").First(&item).Error; err != nil {
 			return err
 		}
-		item.Status = models.SpoolStatusProcessing
-		item.AttemptCount++
-		item.LockedAt = &now
-		item.LockedBy = p.WorkerID
-		return tx.Save(&item).Error
+		// Atomic CAS claim: only one worker may win RowsAffected=1.
+		result := tx.Model(&models.InboundSpoolItem{}).
+			Where("id = ?", item.ID).
+			Where(
+				"(status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) OR (status = ? AND locked_at IS NOT NULL AND locked_at < ?)",
+				models.SpoolStatusPending, now,
+				models.SpoolStatusProcessing, now.Add(-2*time.Minute),
+			).
+			Updates(map[string]interface{}{
+				"status":        models.SpoolStatusProcessing,
+				"attempt_count": gorm.Expr("attempt_count + 1"),
+				"locked_at":     now,
+				"locked_by":     p.WorkerID,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.First(&item, item.ID).Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
@@ -141,7 +160,7 @@ func (p *Processor) materialize(ctx context.Context, item *models.InboundSpoolIt
 		Recipient:       item.Recipient,
 		RecipientLocal:  localPart(item.Recipient),
 		RecipientDomain: domainPart(item.Recipient),
-		RootDomain:      domainPart(item.Recipient),
+		RootDomain:      p.rootDomainFor(item),
 		DomainID:        item.DomainID,
 		OwnerID:         item.OwnerID,
 		MailboxID:       item.MailboxID,
@@ -322,6 +341,21 @@ func domainPart(addr string) string {
 		return ""
 	}
 	return addr[at+1:]
+}
+
+// rootDomainFor prefers the Domain row linked by DomainID so wildcard/subdomain
+// recipients keep the same RootDomain as the sync SMTP path.
+func (p *Processor) rootDomainFor(item *models.InboundSpoolItem) string {
+	if item == nil {
+		return ""
+	}
+	if item.DomainID != nil && p.DB != nil {
+		var d models.Domain
+		if err := p.DB.Select("domain").First(&d, *item.DomainID).Error; err == nil && strings.TrimSpace(d.Domain) != "" {
+			return d.Domain
+		}
+	}
+	return domainPart(item.Recipient)
 }
 
 func maxBytes(v, fallback int64) int64 {

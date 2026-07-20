@@ -2,6 +2,8 @@ package jobs
 
 import (
 	"context"
+	"log/slog"
+	"strings"
 	"time"
 
 	"jovemail/internal/config"
@@ -15,10 +17,21 @@ import (
 const cleanupInterval = 5 * time.Minute
 const defaultAuditLogRetentionDays = 180
 const defaultAuditActivityRetentionDays = 30
+const defaultOrphanBlobMinAge = time.Hour
+
+// BlobStore is the mailstore surface used by retention/orphan cleanup.
+type BlobStore interface {
+	Delete(key string) error
+	DeleteOrphans(now time.Time, minAge time.Duration, referenced map[string]struct{}) (int, error)
+}
 
 func StartCleanup(ctx context.Context, db *gorm.DB, cfg config.Config) {
+	StartCleanupWithStore(ctx, db, cfg, nil)
+}
+
+func StartCleanupWithStore(ctx context.Context, db *gorm.DB, cfg config.Config, store BlobStore) {
 	go scheduler.Every(ctx, "cleanup", cleanupInterval, false, func(context.Context) {
-		_ = RunCleanupWithConfig(db, time.Now(), cfg)
+		_ = RunCleanupWithConfigAndStore(db, time.Now(), cfg, store)
 	})
 }
 
@@ -27,19 +40,31 @@ func RunCleanup(db *gorm.DB, now time.Time) error {
 }
 
 func RunCleanupWithConfig(db *gorm.DB, now time.Time, cfg config.Config) error {
+	return RunCleanupWithConfigAndStore(db, now, cfg, nil)
+}
+
+func RunCleanupWithConfigAndStore(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore) error {
 	if err := RunPendingDomainCleanupWithDataProtection(db, now, !cfg.DisablePendingDomainDataProtection); err != nil {
 		return err
 	}
 	if err := RunExpiredRegistrationCleanup(db, now); err != nil {
 		return err
 	}
-	if err := RunExpiredMessageCleanup(db, now); err != nil {
+	if err := RunExpiredMessageCleanupWithStore(db, now, store); err != nil {
 		return err
 	}
 	if err := RunEmailDeliveryCleanup(db, now); err != nil {
 		return err
 	}
-	return RunAuditLogCleanup(db, now, auditRetentionDays(cfg.AuditLogRetentionDays, defaultAuditLogRetentionDays), auditRetentionDays(cfg.AuditActivityRetentionDays, defaultAuditActivityRetentionDays))
+	if err := RunAuditLogCleanup(db, now, auditRetentionDays(cfg.AuditLogRetentionDays, defaultAuditLogRetentionDays), auditRetentionDays(cfg.AuditActivityRetentionDays, defaultAuditActivityRetentionDays)); err != nil {
+		return err
+	}
+	if store != nil {
+		if _, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge); err != nil {
+			slog.Warn("orphan blob cleanup failed", "error", err)
+		}
+	}
+	return nil
 }
 
 func RunEmailDeliveryCleanup(db *gorm.DB, now time.Time) error {
@@ -79,8 +104,20 @@ func RunExpiredRegistrationCleanup(db *gorm.DB, now time.Time) error {
 }
 
 func RunExpiredMessageCleanup(db *gorm.DB, now time.Time) error {
-	return db.Transaction(func(tx *gorm.DB) error {
+	return RunExpiredMessageCleanupWithStore(db, now, nil)
+}
+
+func RunExpiredMessageCleanupWithStore(db *gorm.DB, now time.Time, store BlobStore) error {
+	var blobKeys []string
+	if err := db.Transaction(func(tx *gorm.DB) error {
 		expiredMessages := tx.Model(&models.Message{}).Where("expires_at < ?", now)
+		if store != nil {
+			keys, err := collectExpiredMessageStorageKeys(tx, expiredMessages)
+			if err != nil {
+				return err
+			}
+			blobKeys = keys
+		}
 		expiredShareLinks := tx.Model(&models.ShareLink{}).Where("resource_type = ? AND message_id IN (?)", models.ShareResourceTypeMessage, expiredMessages.Select("id"))
 		if err := webhook.RedactMessageDeliveriesForQuery(tx, expiredMessages, now, webhook.RedactionReasonMessageExpired); err != nil {
 			return err
@@ -98,7 +135,120 @@ func RunExpiredMessageCleanup(db *gorm.DB, now time.Time) error {
 			return err
 		}
 		return tx.Unscoped().Where("expires_at < ?", now).Delete(&models.Message{}).Error
-	})
+	}); err != nil {
+		return err
+	}
+	bestEffortDeleteBlobs(store, blobKeys)
+	return nil
+}
+
+func collectExpiredMessageStorageKeys(tx *gorm.DB, expiredMessages *gorm.DB) ([]string, error) {
+	seen := make(map[string]struct{})
+	var rawKeys []string
+	if err := tx.Model(&models.Message{}).
+		Where("id IN (?)", expiredMessages.Select("id")).
+		Where("raw_storage_key IS NOT NULL AND raw_storage_key <> ''").
+		Pluck("raw_storage_key", &rawKeys).Error; err != nil {
+		return nil, err
+	}
+	for _, key := range rawKeys {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		seen[key] = struct{}{}
+	}
+	var attKeys []string
+	if err := tx.Model(&models.MessageAttachment{}).
+		Where("message_id IN (?)", expiredMessages.Select("id")).
+		Where("storage_key IS NOT NULL AND storage_key <> ''").
+		Pluck("storage_key", &attKeys).Error; err != nil {
+		return nil, err
+	}
+	for _, key := range attKeys {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		seen[key] = struct{}{}
+	}
+	out := make([]string, 0, len(seen))
+	for key := range seen {
+		out = append(out, key)
+	}
+	return out, nil
+}
+
+func bestEffortDeleteBlobs(store BlobStore, keys []string) {
+	if store == nil || len(keys) == 0 {
+		return
+	}
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		if err := store.Delete(key); err != nil {
+			slog.Warn("mail blob delete failed; left for orphan gc", "key", key, "error", err)
+		}
+	}
+}
+
+// RunOrphanBlobCleanup deletes store objects not referenced by messages,
+// attachments, or any inbound spool item and older than minAge.
+func RunOrphanBlobCleanup(db *gorm.DB, store BlobStore, now time.Time, minAge time.Duration) (int, error) {
+	if store == nil {
+		return 0, nil
+	}
+	referenced, err := loadReferencedBlobKeys(db)
+	if err != nil {
+		return 0, err
+	}
+	return store.DeleteOrphans(now, minAge, referenced)
+}
+
+func loadReferencedBlobKeys(db *gorm.DB) (map[string]struct{}, error) {
+	referenced := make(map[string]struct{})
+	add := func(keys []string) {
+		for _, key := range keys {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			referenced[key] = struct{}{}
+		}
+	}
+	if db.Migrator().HasTable(&models.Message{}) {
+		var keys []string
+		if err := db.Model(&models.Message{}).
+			Where("raw_storage_key IS NOT NULL AND raw_storage_key <> ''").
+			Pluck("raw_storage_key", &keys).Error; err != nil {
+			return nil, err
+		}
+		add(keys)
+	}
+	if db.Migrator().HasTable(&models.MessageAttachment{}) {
+		var keys []string
+		if err := db.Model(&models.MessageAttachment{}).
+			Where("storage_key IS NOT NULL AND storage_key <> ''").
+			Pluck("storage_key", &keys).Error; err != nil {
+			return nil, err
+		}
+		add(keys)
+	}
+	// Protect every spool-held raw EML, including failed rows that still reference
+	// storage. Completed rows usually share keys with Message; including them is
+	// still correct and matches the PRD "any InboundSpoolItem ref" rule.
+	if db.Migrator().HasTable(&models.InboundSpoolItem{}) {
+		var keys []string
+		if err := db.Model(&models.InboundSpoolItem{}).
+			Where("raw_storage_key IS NOT NULL AND raw_storage_key <> ''").
+			Pluck("raw_storage_key", &keys).Error; err != nil {
+			return nil, err
+		}
+		add(keys)
+	}
+	return referenced, nil
 }
 
 func RunPendingDomainCleanup(db *gorm.DB, now time.Time) error {

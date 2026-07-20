@@ -1159,8 +1159,14 @@ func (h *Handler) deleteEmail(c *gin.Context) {
 		fail(c, http.StatusNotFound, "message not found")
 		return
 	}
+	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		messageQuery := tx.Model(&models.Message{}).Where("id = ?", msg.ID)
+		keys, err := collectMessageStorageKeys(tx, messageQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = keys
 		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
@@ -1169,6 +1175,7 @@ func (h *Handler) deleteEmail(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
 	ok(c, gin.H{"deleted": true})
 }
 
@@ -1177,11 +1184,17 @@ func (h *Handler) clearEmails(c *gin.Context) {
 	if !allowed {
 		return
 	}
+	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		messageQuery, err := h.scopeInboxMessages(tx.Model(&models.Message{}), h.currentActor(c), parts.Recipient, d)
 		if err != nil {
 			return err
 		}
+		keys, err := collectMessageStorageKeys(tx, messageQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = keys
 		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
@@ -1190,6 +1203,7 @@ func (h *Handler) clearEmails(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
 	ok(c, gin.H{"cleared": true})
 }
 
@@ -1612,6 +1626,7 @@ func (h *Handler) deleteDomain(c *gin.Context) {
 }
 
 func (h *Handler) deleteDomainWithDependents(d models.Domain) error {
+	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var mailboxIDs []uint
 		if err := tx.Model(&models.Mailbox{}).Where("domain_id = ?", d.ID).Pluck("id", &mailboxIDs).Error; err != nil {
@@ -1631,6 +1646,11 @@ func (h *Handler) deleteDomainWithDependents(d models.Domain) error {
 			"remote_connection_id IS NULL AND (domain_id = ? OR (domain_id IS NULL AND root_domain = ?))",
 			d.ID, d.Domain,
 		)
+		keys, err := collectMessageStorageKeys(tx, messageQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = keys
 		if err := deleteDomainMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
@@ -1654,6 +1674,7 @@ func (h *Handler) deleteDomainWithDependents(d models.Domain) error {
 	}); err != nil {
 		return err
 	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
 	return nil
 }
 
@@ -1812,6 +1833,10 @@ func (h *Handler) revealAPIKey(c *gin.Context) {
 	}
 	if key.OwnerID == nil || *key.OwnerID != user.ID {
 		fail(c, http.StatusForbidden, "api key access denied")
+		return
+	}
+	if strings.TrimSpace(key.KeyValue) == "" {
+		fail(c, http.StatusConflict, "plain key is not recoverable; create a new key")
 		return
 	}
 	h.audit("api_key.reveal", actor(c), key.KeyPrefix, "")
@@ -2547,6 +2572,7 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 		return
 	}
 	var messagesDeleted int64
+	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := deleteShareLinksForMailboxQuery(tx, mailbox.ID); err != nil {
 			return err
@@ -2556,6 +2582,11 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 			"remote_connection_id IS NULL AND (mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?))",
 			mailbox.ID, mailbox.OwnerID, mailbox.Email, mailbox.Email,
 		)
+		keys, err := collectMessageStorageKeys(tx, messageQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = keys
 		if err := deleteMailboxMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
@@ -2569,6 +2600,7 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
 	h.audit("mailbox.delete", actor.name(), mailbox.Email, "")
 	ok(c, gin.H{"deleted": true, "messages_deleted": messagesDeleted})
 }

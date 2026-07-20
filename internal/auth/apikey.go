@@ -90,12 +90,14 @@ func (s APIKeyService) CreateFor(ownerID *uint, name string, dailyLimit, totalLi
 	if err != nil {
 		return nil, "", err
 	}
+	// KeyValue is intentionally left empty for new keys: only prefix + bcrypt hash
+	// are persisted. The plaintext is returned once to the create caller.
 	key := &models.APIKey{
 		OwnerID:    ownerID,
 		Name:       strings.TrimSpace(name),
 		KeyPrefix:  prefix,
 		KeyHash:    hash,
-		KeyValue:   plain,
+		KeyValue:   "",
 		Enabled:    true,
 		DailyLimit: dailyLimit,
 		TotalLimit: totalLimit,
@@ -115,14 +117,6 @@ func (s APIKeyService) Authenticate(plain string) (*models.APIKey, error) {
 	if plain == "" {
 		return nil, ErrAPIKeyMissing
 	}
-	var stored models.APIKey
-	err := s.DB.Where("key_value = ?", plain).First(&stored).Error
-	if err == nil {
-		return validateAPIKey(stored)
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
 
 	prefix := plain
 	if len(prefix) > apiKeyPrefixLength {
@@ -133,9 +127,19 @@ func (s APIKeyService) Authenticate(plain string) (*models.APIKey, error) {
 		return nil, err
 	}
 	for _, candidate := range candidates {
-		if VerifySecret(candidate.KeyHash, plain) {
+		if candidate.KeyHash != "" && VerifySecret(candidate.KeyHash, plain) {
 			return validateAPIKey(candidate)
 		}
+	}
+
+	// Legacy rows may still store the full key in key_value; never write new plaintext.
+	var stored models.APIKey
+	err := s.DB.Where("key_value = ? AND key_value <> ''", plain).First(&stored).Error
+	if err == nil {
+		return validateAPIKey(stored)
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
 	}
 	return nil, ErrAPIKeyInvalid
 }

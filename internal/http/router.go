@@ -62,6 +62,7 @@ type Handler struct {
 	MailStore    interface {
 		StoreEML(messageID string, raw []byte) (string, error)
 		Read(key string) ([]byte, error)
+		Delete(key string) error
 	}
 	Secrets interface {
 		Seal(plain string) (string, error)

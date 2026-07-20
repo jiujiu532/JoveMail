@@ -72,15 +72,15 @@ func Run(ctx context.Context) error {
 	checker := domain.DNSChecker{DB: database, Config: cfg, ProbeRunner: domain.MiekgDNSProbeRunner{}}
 	healthJob := jobs.NewDomainHealthJob(database, checker, hub)
 
-	jobs.StartCleanup(runCtx, database, cfg)
-	jobs.StartDomainHealthMonitor(runCtx, healthJob)
-	jobs.StartMXAutoRetry(runCtx, checker)
-	webhook.Start(runCtx, database, cfg)
-	emaildelivery.Start(runCtx, database, nil, httpapi.EmailDeliverySuccessCallback(cfg))
 	store, storeErr := mailstore.New(cfg.MailStorageRoot)
 	if storeErr != nil {
 		return fmt.Errorf("mail storage init failed: %w", storeErr)
 	}
+	jobs.StartCleanupWithStore(runCtx, database, cfg, store)
+	jobs.StartDomainHealthMonitor(runCtx, healthJob)
+	jobs.StartMXAutoRetry(runCtx, checker)
+	webhook.Start(runCtx, database, cfg)
+	emaildelivery.Start(runCtx, database, nil, httpapi.EmailDeliverySuccessCallback(cfg))
 	var secrets *secret.Cipher
 	if strings.TrimSpace(cfg.SecretEncryptionKey) != "" {
 		secrets, err = secret.New(cfg.SecretEncryptionKey)

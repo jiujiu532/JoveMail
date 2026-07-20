@@ -80,6 +80,8 @@ func deleteExtractionResultsForMessageQuery(tx *gorm.DB, query *gorm.DB) error {
 }
 
 func deleteMessageDependentsForQuery(tx *gorm.DB, query *gorm.DB) error {
+	// Callers that also own blob cleanup should collect storage keys with
+	// collectMessageStorageKeys before invoking this helper.
 	if err := redactWebhookDeliveriesForDeletedMessages(tx, query); err != nil {
 		return err
 	}

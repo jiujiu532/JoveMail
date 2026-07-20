@@ -161,6 +161,10 @@ func (h *Handler) revealUserAPIKey(c *gin.Context) {
 		fail(c, http.StatusNotFound, "api key not found")
 		return
 	}
+	if strings.TrimSpace(key.KeyValue) == "" {
+		fail(c, http.StatusConflict, "plain key is not recoverable; create a new key")
+		return
+	}
 	h.audit("api_key.reveal", actor(c), key.KeyPrefix, "admin user key view")
 	ok(c, gin.H{"plain_key": key.KeyValue})
 }
@@ -401,6 +405,7 @@ func (h *Handler) deleteUser(c *gin.Context) {
 			return
 		}
 	}
+	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		// 私有域归用户所有，可完整清理；公有域是共享资源，禁止因 owner 删除而级联。
 		var privateDomainIDs []uint
@@ -437,6 +442,11 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		if len(privateDomainIDs) > 0 {
 			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND domain_id IN ?", privateDomainIDs)
 		}
+		keys, err := collectMessageStorageKeys(tx, messageQuery)
+		if err != nil {
+			return err
+		}
+		blobKeys = keys
 		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
@@ -488,6 +498,7 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.bestEffortDeleteMailBlobs(blobKeys)
 	h.audit("user.delete", actor(c), user.Email, "")
 	ok(c, gin.H{"deleted": true})
 }
