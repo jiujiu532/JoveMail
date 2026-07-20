@@ -28,6 +28,7 @@ type Props = {
   onSync: (connection: RemoteConnection) => void;
   onOpenAliases: (connection: RemoteConnection) => void;
   onOpenCredentials: (connection: RemoteConnection) => void;
+  onOpenMetadata: (connection: RemoteConnection) => void;
   onDelete: (connection: RemoteConnection) => void;
 };
 
@@ -50,6 +51,7 @@ export function ConnectionRail({
   onSync,
   onOpenAliases,
   onOpenCredentials,
+  onOpenMetadata,
   onDelete
 }: Props) {
   const allSelected = list.length > 0 && list.every((row) => selectedIds.includes(row.id));
@@ -62,7 +64,7 @@ export function ConnectionRail({
             className="input remote-search-input"
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="搜索邮箱、别名、备注、标签"
+            placeholder="搜索邮箱、名称、备注、标签"
           />
         </label>
         <div className="remote-rail-toolbar-row">
@@ -110,6 +112,7 @@ export function ConnectionRail({
               onSync={() => onSync(connection)}
               onOpenAliases={() => onOpenAliases(connection)}
               onOpenCredentials={() => onOpenCredentials(connection)}
+              onOpenMetadata={() => onOpenMetadata(connection)}
               onDelete={() => onDelete(connection)}
             />
           ))
@@ -130,6 +133,7 @@ function ConnectionCard({
   onSync,
   onOpenAliases,
   onOpenCredentials,
+  onOpenMetadata,
   onDelete
 }: {
   connection: RemoteConnection;
@@ -142,6 +146,7 @@ function ConnectionCard({
   onSync: () => void;
   onOpenAliases: () => void;
   onOpenCredentials: () => void;
+  onOpenMetadata: () => void;
   onDelete: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -211,6 +216,9 @@ function ConnectionCard({
           <div className="remote-overflow-menu" role="menu">
             <button type="button" role="menuitem" disabled={syncPending} onClick={() => { setMenuOpen(false); onSync(); }}>
               同步
+            </button>
+            <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onOpenMetadata(); }}>
+              编辑信息
             </button>
             <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onOpenAliases(); }}>
               本地别名

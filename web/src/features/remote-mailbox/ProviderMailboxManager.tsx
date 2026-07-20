@@ -8,9 +8,10 @@ import { useText } from '../../locales';
 import '../../styles/automation.css';
 import { BatchImportDialog } from './BatchImportDialog';
 import { ConnectionCreateDialog } from './ConnectionCreateDialog';
-import { ConnectionDetailDialog } from './ConnectionDetailDialog';
+import { ConnectionDetailDialog, type ConnectionDetailMode } from './ConnectionDetailDialog';
 import { ConnectionMessagePanel, type MobileMailStage } from './ConnectionMessagePanel';
 import { ConnectionRail } from './ConnectionRail';
+import { useDebouncedValue } from './debounce';
 import { filterConnections, type ConnectionStatusFilter } from './filterConnections';
 import {
   bulkDeleteRemoteConnections,
@@ -19,15 +20,15 @@ import {
   createRemoteTag,
   deleteRemoteConnection,
   deleteRemoteGroup,
+  deleteRemoteTag,
   listRemoteConnections,
   listRemoteGroups,
   listRemoteTags,
   remoteMailboxKeys,
   syncRemoteConnection
 } from './remoteMailboxApi';
-import type { FamilyConfig, RemoteConnection } from './types';
+import type { FamilyConfig, RemoteConnection, RemoteConnectionGroup, RemoteConnectionTag } from './types';
 
-type DetailDialog = 'aliases' | 'credentials' | null;
 type MobileView = 'rail' | 'mail';
 
 type Props = {
@@ -40,22 +41,27 @@ export function ProviderMailboxManager({ config }: Props) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search);
   const [statusFilter, setStatusFilter] = useState<ConnectionStatusFilter>('all');
   const [groupFilter, setGroupFilter] = useState<number | null>(null);
   const [tagFilter, setTagFilter] = useState<number | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [detailDialog, setDetailDialog] = useState<DetailDialog>(null);
+  const [detailDialog, setDetailDialog] = useState<ConnectionDetailMode>(null);
   const [pendingDelete, setPendingDelete] = useState<RemoteConnection | null>(null);
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
+  const [pendingGroupDelete, setPendingGroupDelete] = useState<RemoteConnectionGroup | null>(null);
+  const [pendingTagDelete, setPendingTagDelete] = useState<RemoteConnectionTag | null>(null);
   const [mobileView, setMobileView] = useState<MobileView>('rail');
   const [mobileMailStage, setMobileMailStage] = useState<MobileMailStage>('list');
   const [newGroupName, setNewGroupName] = useState('');
   const [newTagName, setNewTagName] = useState('');
 
+  // Free-text search stays client-side so note/tags/status buckets in filterConnections
+  // stay accurate; the list API only scopes by family + group/tag ids.
   const filters = useMemo(
-    () => ({ groupId: groupFilter, tagId: tagFilter, q: search.trim() || undefined }),
-    [groupFilter, search, tagFilter]
+    () => ({ groupId: groupFilter, tagId: tagFilter }),
+    [groupFilter, tagFilter]
   );
 
   const connections = useQuery({
@@ -153,8 +159,9 @@ export function ProviderMailboxManager({ config }: Props) {
   const removeGroup = useMutation({
     mutationFn: (id: number) => deleteRemoteGroup(id),
     onSuccess: async () => {
-      if (groupFilter) setGroupFilter(null);
-      toast.success('分组已删除');
+      if (pendingGroupDelete && groupFilter === pendingGroupDelete.id) setGroupFilter(null);
+      setPendingGroupDelete(null);
+      toast.success('分组已删除（连接保留，仅清空分组）');
       await invalidateAll();
     },
     onError: (err: Error) => toast.error(err.message)
@@ -170,15 +177,29 @@ export function ProviderMailboxManager({ config }: Props) {
     onError: (err: Error) => toast.error(err.message)
   });
 
-  const list = Array.isArray(connections.data) ? connections.data : [];
+  const removeTag = useMutation({
+    mutationFn: (id: number) => deleteRemoteTag(id),
+    onSuccess: async () => {
+      if (pendingTagDelete && tagFilter === pendingTagDelete.id) setTagFilter(null);
+      setPendingTagDelete(null);
+      toast.success('标签已删除');
+      await invalidateAll();
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const list = useMemo(
+    () => (Array.isArray(connections.data) ? connections.data : []),
+    [connections.data]
+  );
   const filtered = useMemo(
-    () => filterConnections(list, search, statusFilter),
-    [list, search, statusFilter]
+    () => filterConnections(list, debouncedSearch, statusFilter),
+    [list, debouncedSearch, statusFilter]
   );
   const selected = filtered.find((row) => row.id === selectedId) || list.find((row) => row.id === selectedId) || null;
   const detailTarget =
     detailDialog && selectedId
-      ? list.find((row) => row.id === selectedId) || null
+      ? list.find((row) => row.id === selectedId) || filtered.find((row) => row.id === selectedId) || null
       : null;
   const groupList = Array.isArray(groups.data) ? groups.data : [];
   const tagList = Array.isArray(tags.data) ? tags.data : [];
@@ -237,7 +258,7 @@ export function ProviderMailboxManager({ config }: Props) {
                   <button
                     type="button"
                     className="remote-group-delete"
-                    onClick={() => removeGroup.mutate(group.id)}
+                    onClick={() => setPendingGroupDelete(group)}
                     aria-label={`删除分组 ${group.name}`}
                   >
                     ×
@@ -279,14 +300,19 @@ export function ProviderMailboxManager({ config }: Props) {
                 <span className="remote-group-item-label">全部标签</span>
               </button>
               {tagList.map((tag) => (
-                <button
-                  key={tag.id}
-                  type="button"
-                  className={`remote-group-item ${tagFilter === tag.id ? 'is-active' : ''}`}
-                  onClick={() => setTagFilter(tag.id)}
-                >
-                  <span className="remote-group-item-label">{tag.name}</span>
-                </button>
+                <div key={tag.id} className={`remote-group-item-row ${tagFilter === tag.id ? 'is-active' : ''}`}>
+                  <button type="button" className="remote-group-item" onClick={() => setTagFilter(tag.id)}>
+                    <span className="remote-group-item-label">{tag.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="remote-group-delete"
+                    onClick={() => setPendingTagDelete(tag)}
+                    aria-label={`删除标签 ${tag.name}`}
+                  >
+                    ×
+                  </button>
+                </div>
               ))}
               <div className="remote-group-create">
                 <input
@@ -335,6 +361,10 @@ export function ProviderMailboxManager({ config }: Props) {
             onOpenCredentials={(connection) => {
               setSelectedId(connection.id);
               setDetailDialog('credentials');
+            }}
+            onOpenMetadata={(connection) => {
+              setSelectedId(connection.id);
+              setDetailDialog('metadata');
             }}
             onDelete={setPendingDelete}
           />
@@ -410,6 +440,40 @@ export function ProviderMailboxManager({ config }: Props) {
         confirmLoading={bulkDelete.isPending}
         onCancel={() => setPendingBulkDelete(false)}
         onConfirm={() => bulkDelete.mutate()}
+      />
+      <ConfirmModal
+        open={Boolean(pendingGroupDelete)}
+        title="删除分组"
+        description={
+          pendingGroupDelete
+            ? `删除分组「${pendingGroupDelete.name}」不会删除连接，仅清空关联分组。`
+            : ''
+        }
+        confirmText="删除分组"
+        cancelText="取消"
+        danger
+        confirmLoading={removeGroup.isPending}
+        onCancel={() => setPendingGroupDelete(null)}
+        onConfirm={() => {
+          if (pendingGroupDelete) removeGroup.mutate(pendingGroupDelete.id);
+        }}
+      />
+      <ConfirmModal
+        open={Boolean(pendingTagDelete)}
+        title="删除标签"
+        description={
+          pendingTagDelete
+            ? `删除标签「${pendingTagDelete.name}」仅移除标签关联，不会删除连接。`
+            : ''
+        }
+        confirmText="删除标签"
+        cancelText="取消"
+        danger
+        confirmLoading={removeTag.isPending}
+        onCancel={() => setPendingTagDelete(null)}
+        onConfirm={() => {
+          if (pendingTagDelete) removeTag.mutate(pendingTagDelete.id);
+        }}
       />
     </div>
   );

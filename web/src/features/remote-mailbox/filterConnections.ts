@@ -31,12 +31,17 @@ export function filterConnections(
       return false;
     }
     if (!normalizedQuery) return true;
+    const tagNames = Array.isArray(connection.tags)
+      ? connection.tags.map((tag) => tag.name || '').join(' ')
+      : '';
     const haystack = [
       connection.address,
       connection.display_name || '',
       connection.provider_kind,
       connection.status,
-      connection.last_error || ''
+      connection.last_error || '',
+      connection.note || '',
+      tagNames
     ]
       .join(' ')
       .toLowerCase();

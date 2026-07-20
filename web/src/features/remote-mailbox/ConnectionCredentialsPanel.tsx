@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { InfoTip } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { defaultScopesFor } from './familyConfig';
-import { remoteMailboxKeys, updateRemoteCredentials } from './remoteMailboxApi';
+import { updateRemoteCredentials } from './remoteMailboxApi';
 import type { RemoteConnection, RemoteFamily } from './types';
 
 type Props = {

@@ -6,7 +6,7 @@ import { DialogShell } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { ConnectionCreateForm } from './ConnectionCreateForm';
 import { defaultScopesFor, isProviderAllowed, secretKindFor } from './familyConfig';
-import { createRemoteConnection, remoteMailboxKeys } from './remoteMailboxApi';
+import { createRemoteConnection } from './remoteMailboxApi';
 import type { FamilyConfig, ProviderKind } from './types';
 
 type Props = {

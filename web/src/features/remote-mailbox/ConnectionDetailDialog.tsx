@@ -3,10 +3,13 @@ import { DialogShell } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { ConnectionAliasPanel } from './ConnectionAliasPanel';
 import { ConnectionCredentialsPanel } from './ConnectionCredentialsPanel';
+import { ConnectionMetaPanel } from './ConnectionMetaPanel';
 import type { FamilyConfig, RemoteConnection } from './types';
 
+export type ConnectionDetailMode = 'aliases' | 'credentials' | 'metadata' | null;
+
 type Props = {
-  mode: 'aliases' | 'credentials' | null;
+  mode: ConnectionDetailMode;
   connection: RemoteConnection | null;
   config: FamilyConfig;
   onClose: () => void;
@@ -15,7 +18,8 @@ type Props = {
 export function ConnectionDetailDialog({ mode, connection, config, onClose }: Props) {
   if (!mode || !connection) return null;
 
-  const title = mode === 'aliases' ? 'JoveMail 本地查询别名' : '更新 / 重新授权凭证';
+  const title =
+    mode === 'aliases' ? 'JoveMail 本地查询别名' : mode === 'credentials' ? '更新 / 重新授权凭证' : '编辑连接信息';
 
   return (
     <DialogShell
@@ -37,8 +41,10 @@ export function ConnectionDetailDialog({ mode, connection, config, onClose }: Pr
 
       {mode === 'aliases' ? (
         <ConnectionAliasPanel connection={connection} onClose={onClose} />
-      ) : (
+      ) : mode === 'credentials' ? (
         <ConnectionCredentialsPanel connection={connection} family={config.family} onClose={onClose} />
+      ) : (
+        <ConnectionMetaPanel connection={connection} config={config} onClose={onClose} />
       )}
     </DialogShell>
   );

@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { ConfirmModal, EmptyState, StatusPill } from '../../components/shared';
+import { ConfirmModal, EmptyState, PaginationControls, StatusPill } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { buildEmailSrcDoc } from '../../lib/emailHtml';
 import { useText } from '../../locales';
-import { resolveRemoteMessageBodyMode } from './messageBodyMode';
+import { useDebouncedValue } from './debounce';
+import { resolveLiveMessageBodyMode, resolveRemoteMessageBodyMode } from './messageBodyMode';
 import {
   deleteRemoteMessage,
   getRemoteMessage,
@@ -20,12 +21,23 @@ import type { RemoteConnection } from './types';
 
 export type MobileMailStage = 'list' | 'detail';
 
+const IMPORTED_PER_PAGE = 20;
+const LIVE_PAGE_SIZE = 25;
+
 type Props = {
   connection: RemoteConnection;
   mobileStage: MobileMailStage;
   onMobileStageChange: (stage: MobileMailStage) => void;
   onBackToAccounts?: () => void;
 };
+
+function isImapProvider(providerKind: string): boolean {
+  return (
+    providerKind === 'gmail_imap' ||
+    providerKind === 'generic_imap' ||
+    providerKind === 'microsoft_imap'
+  );
+}
 
 export function ConnectionMessagePanel({
   connection,
@@ -40,22 +52,62 @@ export function ConnectionMessagePanel({
   const [sourceMode, setSourceMode] = useState<'imported' | 'live'>('imported');
   const [folder, setFolder] = useState('inbox');
   const [searchQ, setSearchQ] = useState('');
+  const debouncedSearch = useDebouncedValue(searchQ);
+  const [page, setPage] = useState(1);
+  const [liveSkip, setLiveSkip] = useState(0);
+
+  useEffect(() => {
+    setPage(1);
+    setLiveSkip(0);
+    setSelectedId(null);
+  }, [debouncedSearch, sourceMode, folder, connection.id]);
 
   const messages = useQuery({
-    queryKey: [...remoteMailboxKeys.messages(connection.id), sourceMode, folder, searchQ] as const,
+    queryKey: [
+      ...remoteMailboxKeys.messages(connection.id),
+      sourceMode,
+      folder,
+      debouncedSearch,
+      page,
+      liveSkip
+    ] as const,
     queryFn: async () => {
       if (sourceMode === 'live') {
         const live = await listRemoteLiveMessages(connection.id, {
           folder,
-          q: searchQ || undefined,
-          top: 50
+          q: debouncedSearch || undefined,
+          skip: liveSkip,
+          top: LIVE_PAGE_SIZE
         });
-        return live.messages;
+        return {
+          kind: 'live' as const,
+          items: live.messages,
+          source: live.source || ''
+        };
       }
       const data = await listRemoteMessages(connection.id, {
-        q: searchQ || undefined
+        q: debouncedSearch || undefined,
+        page,
+        perPage: IMPORTED_PER_PAGE
       });
-      return Array.isArray(data) ? data : data.items;
+      if (Array.isArray(data)) {
+        return {
+          kind: 'imported' as const,
+          items: data,
+          page: 1,
+          perPage: data.length || IMPORTED_PER_PAGE,
+          total: data.length,
+          totalPages: 1
+        };
+      }
+      return {
+        kind: 'imported' as const,
+        items: data.items,
+        page: data.page,
+        perPage: data.per_page,
+        total: data.total,
+        totalPages: data.total_pages
+      };
     }
   });
 
@@ -66,8 +118,8 @@ export function ConnectionMessagePanel({
   });
 
   const selectedLive = useMemo(() => {
-    if (sourceMode !== 'live' || !selectedId || !Array.isArray(messages.data)) return null;
-    return (messages.data as LiveRemoteMessage[]).find((item) => item.provider_message_id === selectedId) || null;
+    if (sourceMode !== 'live' || !messages.data || messages.data.kind !== 'live' || !selectedId) return null;
+    return messages.data.items.find((item) => item.provider_message_id === selectedId) || null;
   }, [messages.data, selectedId, sourceMode]);
 
   const markRead = useMutation({
@@ -95,8 +147,16 @@ export function ConnectionMessagePanel({
     onError: (err: Error) => toast.error(err.message)
   });
 
-  const list = Array.isArray(messages.data) ? messages.data : [];
+  const list = messages.data?.items ?? [];
   const selectedBodyMode = detail.data ? resolveRemoteMessageBodyMode(detail.data) : 'empty';
+  const liveBodyMode = selectedLive ? resolveLiveMessageBodyMode(selectedLive) : 'empty';
+  const liveSource = messages.data?.kind === 'live' ? messages.data.source : '';
+  const liveIsImap = (liveSource || '').toLowerCase() === 'imap' || isImapProvider(connection.provider_kind);
+  const importedTotalPages =
+    messages.data?.kind === 'imported' ? Math.max(1, messages.data.totalPages || 1) : 1;
+  const liveHasMore =
+    sourceMode === 'live' && messages.data?.kind === 'live' && messages.data.items.length >= LIVE_PAGE_SIZE;
+  const liveHasPrev = liveSkip > 0;
 
   return (
     <section
@@ -169,28 +229,61 @@ export function ConnectionMessagePanel({
               const from = item.from_address;
               const seen = isLive ? (item as LiveRemoteMessage).is_read : Boolean((item as { seen?: boolean }).seen);
               return (
-              <li key={id}>
-                <button
-                  type="button"
-                  className={`remote-message-item ${selectedId === id ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setSelectedId(id);
-                    onMobileStageChange('detail');
-                    if (!isLive && !seen) markRead.mutate(id);
-                  }}
-                >
-                  <div className="remote-message-item-top">
-                    <span className="automation-primary-cell">{subject || '(无主题)'}</span>
-                    <StatusPill ok={seen}>{seen ? '已读' : '未读'}</StatusPill>
-                  </div>
-                  <div className="automation-muted-cell">{from}</div>
-                  <div className="automation-muted-cell">{'preview' in item ? item.preview : ''}</div>
-                </button>
-              </li>
+                <li key={id}>
+                  <button
+                    type="button"
+                    className={`remote-message-item ${selectedId === id ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setSelectedId(id);
+                      onMobileStageChange('detail');
+                      // Only imported messages support local mark-read; live Graph has no write API here.
+                      if (!isLive && !seen) markRead.mutate(id);
+                    }}
+                  >
+                    <div className="remote-message-item-top">
+                      <span className="automation-primary-cell">{subject || '(无主题)'}</span>
+                      <StatusPill ok={seen}>{seen ? '已读' : '未读'}</StatusPill>
+                    </div>
+                    <div className="automation-muted-cell">{from}</div>
+                    <div className="automation-muted-cell">{'preview' in item ? item.preview : ''}</div>
+                  </button>
+                </li>
               );
             })}
           </ul>
         )}
+
+        {sourceMode === 'imported' && list.length > 0 ? (
+          <div className="px-3 py-2">
+            <PaginationControls page={page} totalPages={importedTotalPages} onPageChange={setPage} />
+          </div>
+        ) : null}
+
+        {sourceMode === 'live' && (liveHasPrev || liveHasMore || list.length > 0) ? (
+          <div className="remote-live-pager flex flex-wrap items-center gap-2 px-3 py-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!liveHasPrev || messages.isFetching}
+              onClick={() => setLiveSkip((value) => Math.max(0, value - LIVE_PAGE_SIZE))}
+            >
+              上一页
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!liveHasMore || messages.isFetching}
+              onClick={() => setLiveSkip((value) => value + LIVE_PAGE_SIZE)}
+            >
+              下一页
+            </Button>
+            <span className="automation-muted-cell">
+              偏移 {liveSkip}
+              {liveSource ? ` · ${liveSource}` : ''}
+              （实时列表无总数）
+            </span>
+          </div>
+        ) : null}
       </div>
 
       <div className="remote-mail-detail-pane">
@@ -221,12 +314,29 @@ export function ConnectionMessagePanel({
                   <p className="automation-muted-cell">
                     实时 · {selectedLive.folder}
                     {selectedLive.has_attachments ? ' · 含附件元数据' : ''}
+                    {liveIsImap ? ' · IMAP 只读（不可回写已读）' : ' · Graph 实时快照'}
+                  </p>
+                  <p className="automation-hint">
+                    实时列表不写回已读状态；导入邮件点开后可本地标记已读。
                   </p>
                 </div>
               </header>
-              <div className="remote-message-detail-body">
-                <pre className="whitespace-pre-wrap text-sm">{selectedLive.preview || '(无预览)'}</pre>
-              </div>
+              {liveBodyMode === 'html' ? (
+                <iframe
+                  className="remote-message-frame"
+                  title={selectedLive.subject || '实时邮件正文'}
+                  aria-label={selectedLive.subject || '实时邮件正文'}
+                  sandbox="allow-downloads"
+                  referrerPolicy="no-referrer"
+                  srcDoc={buildEmailSrcDoc(selectedLive.body_html || '')}
+                />
+              ) : liveBodyMode === 'text' ? (
+                <pre className="remote-message-body">
+                  {(selectedLive.body_text || selectedLive.preview || '').trim() || '(无正文)'}
+                </pre>
+              ) : (
+                <EmptyState label="无正文内容" />
+              )}
             </article>
           ) : (
             <EmptyState label="实时邮件未找到" />

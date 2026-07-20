@@ -4,88 +4,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DialogShell, SelectDropdown } from '../../components/shared';
 import { Button } from '../../components/ui';
-import { defaultScopesFor, isProviderAllowed, secretKindFor } from './familyConfig';
 import { fileContentToImportText, isSupportedImportFile } from './importFile';
+import { parseImportLines, REMOTE_BATCH_MAX } from './parseImport';
 import { batchImportRemoteConnections, listRemoteGroups, listRemoteTags, remoteMailboxKeys } from './remoteMailboxApi';
-import type { CreateConnectionInput, FamilyConfig, ProviderKind } from './types';
+import type { CreateConnectionInput, FamilyConfig } from './types';
 
 type Props = {
   open: boolean;
   config: FamilyConfig;
   onClose: () => void;
 };
-
-type ParsedLine = {
-  raw: string;
-  input?: CreateConnectionInput;
-  error?: string;
-};
-
-function parseImportLines(text: string, family: FamilyConfig['family'], defaultProvider: ProviderKind): ParsedLine[] {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((raw) => {
-      const parts = raw.split('----').map((part) => part.trim());
-      if (parts.length < 2) {
-        return { raw, error: '格式错误：至少需要 邮箱----凭据' };
-      }
-      const address = parts[0].toLowerCase();
-      if (!address.includes('@')) {
-        return { raw, error: '邮箱地址无效' };
-      }
-      if (family === 'gmail') {
-        const secret = parts[1];
-        if (!secret) return { raw, error: '缺少 App Password' };
-        return {
-          raw,
-          input: {
-            provider_kind: defaultProvider,
-            address,
-            secret,
-            secret_kind: secretKindFor(defaultProvider)
-          }
-        };
-      }
-      // Outlook: email----password----client_id----refresh_token OR email----client_id----refresh_token OR email----refresh_token----client_id
-      let clientId = '';
-      let refreshToken = '';
-      if (parts.length >= 4) {
-        clientId = parts[2];
-        refreshToken = parts[3];
-      } else if (parts.length === 3) {
-        // Heuristic: longer token-like segment is refresh_token
-        if (parts[1].length >= parts[2].length) {
-          refreshToken = parts[1];
-          clientId = parts[2];
-        } else {
-          clientId = parts[1];
-          refreshToken = parts[2];
-        }
-      } else {
-        return { raw, error: 'Outlook 需要 client_id 与 refresh_token' };
-      }
-      if (!clientId || !refreshToken) {
-        return { raw, error: 'Outlook 需要 client_id 与 refresh_token' };
-      }
-      const provider: ProviderKind = 'microsoft_graph';
-      if (!isProviderAllowed(family, provider)) {
-        return { raw, error: 'Provider 不属于当前模块' };
-      }
-      return {
-        raw,
-        input: {
-          provider_kind: provider,
-          address,
-          secret: refreshToken,
-          secret_kind: 'oauth_refresh',
-          client_id: clientId,
-          scopes: defaultScopesFor(provider)
-        }
-      };
-    });
-}
 
 export function BatchImportDialog({ open, config, onClose }: Props) {
   const queryClient = useQueryClient();
@@ -97,6 +25,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
   const [fileName, setFileName] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const [results, setResults] = useState<Array<{ address: string; status: string; error?: string }>>([]);
+  const [limitError, setLimitError] = useState('');
 
   const groups = useQuery({
     queryKey: remoteMailboxKeys.groups(config.family),
@@ -118,6 +47,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
     setFileName('');
     setDragOver(false);
     setResults([]);
+    setLimitError('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [open]);
 
@@ -126,6 +56,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
     [config.defaultProvider, config.family, text]
   );
   const validInputs = parsed.filter((item) => item.input).map((item) => item.input!) as CreateConnectionInput[];
+  const overLimit = validInputs.length > REMOTE_BATCH_MAX;
 
   const loadFile = async (file: File) => {
     if (!isSupportedImportFile(file)) {
@@ -142,6 +73,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
       setText(next);
       setFileName(file.name);
       setResults([]);
+      setLimitError('');
       const lineCount = next.split(/\r?\n/).filter((line) => line.trim()).length;
       toast.success(`已载入 ${file.name}（${lineCount} 行）`);
     } catch {
@@ -152,7 +84,10 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
   const importMutation = useMutation({
     mutationFn: async () => {
       if (validInputs.length === 0) throw new Error('没有可导入的有效行');
-      const payload = validInputs.slice(0, 50).map((item) => ({
+      if (validInputs.length > REMOTE_BATCH_MAX) {
+        throw new Error(`单次最多导入 ${REMOTE_BATCH_MAX} 条，当前 ${validInputs.length} 条有效行`);
+      }
+      const payload = validInputs.map((item) => ({
         ...item,
         note: note.trim() || undefined,
         group_id: groupId === '' ? undefined : Number(groupId),
@@ -161,13 +96,18 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
       return batchImportRemoteConnections(config.family, payload);
     },
     onSuccess: async (data) => {
+      setLimitError('');
       const rows = Array.isArray(data.results) ? data.results : [];
       setResults(rows.map((row) => ({ address: row.address, status: row.status, error: row.error })));
       const created = rows.filter((row) => row.status === 'created').length;
       toast.success(`导入完成：成功 ${created} / ${rows.length}`);
       await queryClient.invalidateQueries({ queryKey: ['remote-connections', config.family] });
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: (err: Error) => {
+      const message = err.message || '导入失败';
+      setLimitError(message);
+      toast.error(message);
+    }
   });
 
   if (!open) return null;
@@ -175,7 +115,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
   const hint =
     config.family === 'gmail'
       ? '账号提取规则：每行 邮箱----AppPassword'
-      : '账号提取规则：每行 邮箱----密码----client_id----refresh_token 或 邮箱----client_id----refresh_token（密码可选，仅保存 client_id/refresh_token）';
+      : '账号提取规则：每行 邮箱----client_id----refresh_token；兼容 邮箱----密码----client_id----refresh_token（密码忽略，取后两段）';
 
   return (
     <DialogShell
@@ -283,6 +223,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
               value={text}
               onChange={(event) => {
                 setText(event.target.value);
+                setLimitError('');
                 if (fileName) setFileName('');
               }}
               placeholder={`${hint}\n\n也可直接粘贴，或拖入 / 选择 .txt / .json 文件`}
@@ -294,8 +235,18 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
             ) : null}
           </div>
           <span className="automation-hint">
-            {hint}。支持粘贴、拖入或选择 .txt / .json 文件（内容按账号格式解析）。最多 50 行；失败行单独返回，不会回显凭据。
+            {hint}。支持粘贴、拖入或选择 .txt / .json 文件。最多 {REMOTE_BATCH_MAX} 行；超过将阻止提交，失败行单独返回，不会回显凭据。
           </span>
+          {overLimit ? (
+            <div className="automation-error-line" role="alert">
+              有效行 {validInputs.length} 条，超过上限 {REMOTE_BATCH_MAX}，请删减后再导入。
+            </div>
+          ) : null}
+          {limitError && !overLimit ? (
+            <div className="automation-error-line" role="alert">
+              {limitError}
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -316,10 +267,10 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
         </Button>
         <Button
           variant="primary"
-          disabled={importMutation.isPending || validInputs.length === 0}
+          disabled={importMutation.isPending || validInputs.length === 0 || overLimit}
           onClick={() => importMutation.mutate()}
         >
-          导入 {validInputs.length > 0 ? `(${Math.min(validInputs.length, 50)})` : ''}
+          导入 {validInputs.length > 0 ? `(${validInputs.length})` : ''}
         </Button>
       </div>
     </DialogShell>

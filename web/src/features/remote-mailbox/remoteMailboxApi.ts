@@ -129,6 +129,10 @@ export type LiveRemoteMessage = {
   is_read: boolean;
   folder: string;
   has_attachments: boolean;
+  body_html?: string;
+  body_text?: string;
+  /** Present on live list responses as graph | imap when available. */
+  source?: string;
 };
 
 export function listRemoteLiveMessages(
