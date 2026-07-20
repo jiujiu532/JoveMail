@@ -184,12 +184,6 @@ type UserDTO struct {
 	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
-type nextEmailMessageDTO struct {
-	models.Message
-	AttachmentCount int64                `json:"attachment_count"`
-	Attachments     []AttachmentMetadata `json:"attachments"`
-}
-
 type messageSummary = MessageSummaryDTO
 type publicMessageDetailDTO = MessageAutomationDetailDTO
 type webMessageDetailDTO = MessageDetailDTO

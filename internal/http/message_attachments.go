@@ -75,11 +75,18 @@ func deleteShareLinksForMessageQuery(tx *gorm.DB, query *gorm.DB) error {
 	return tx.Where("resource_type = ? AND message_id IN (?)", models.ShareResourceTypeMessage, query.Select("id")).Delete(&models.ShareLink{}).Error
 }
 
+func deleteExtractionResultsForMessageQuery(tx *gorm.DB, query *gorm.DB) error {
+	return tx.Where("message_id IN (?)", query.Select("id")).Delete(&models.ExtractionResult{}).Error
+}
+
 func deleteMessageDependentsForQuery(tx *gorm.DB, query *gorm.DB) error {
 	if err := redactWebhookDeliveriesForDeletedMessages(tx, query); err != nil {
 		return err
 	}
 	if err := deleteShareLinksForMessageQuery(tx, query); err != nil {
+		return err
+	}
+	if err := deleteExtractionResultsForMessageQuery(tx, query); err != nil {
 		return err
 	}
 	if err := deleteAttachmentsForMessageQuery(tx, query); err != nil {
@@ -95,6 +102,9 @@ func deleteMailboxMessageDependentsForQuery(tx *gorm.DB, query *gorm.DB) error {
 	if err := deleteShareLinksForMessageQuery(tx, query); err != nil {
 		return err
 	}
+	if err := deleteExtractionResultsForMessageQuery(tx, query); err != nil {
+		return err
+	}
 	return deleteAttachmentsForMessageQuery(tx, query)
 }
 
@@ -103,6 +113,9 @@ func deleteDomainMessageDependentsForQuery(tx *gorm.DB, query *gorm.DB) error {
 		return err
 	}
 	if err := deleteShareLinksForMessageQuery(tx, query); err != nil {
+		return err
+	}
+	if err := deleteExtractionResultsForMessageQuery(tx, query); err != nil {
 		return err
 	}
 	return deleteAttachmentsForMessageQuery(tx, query)

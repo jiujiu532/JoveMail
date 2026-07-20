@@ -1848,14 +1848,22 @@ func TestUserDailyLimitAppliesOnlyToPublicMailboxCreation(t *testing.T) {
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
+	// DailyLimit 仍用于公开邮箱创建；session API 日额度也复用该字段。
+	// 这里用较高 API 额度 + 公开邮箱日额度=1，验证公开邮箱限制不阻断私域创建。
 	owner := models.User{
 		Email:        "owner@example.com",
 		PasswordHash: hash,
 		Role:         models.UserRoleUser,
 		Enabled:      true,
-		DailyLimit:   1,
+		DailyLimit:   1000,
 	}
 	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Save(&models.SystemQuotaSettings{
+		ID:                          1,
+		UserDailyPublicMailboxLimit: 1,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
@@ -3261,6 +3269,7 @@ func TestNextEmailReturnsUnreadMessageAndMarksRead(t *testing.T) {
 		Subject:         "Your code",
 		TextContent:     "Code 654321",
 		HTMLContent:     "<p>Code <strong>654321</strong></p><script>alert(1)</script>",
+		RawStorageKey:   "internal/raw/message-next.eml",
 		CreatedAt:       now,
 		ExpiresAt:       now.Add(time.Hour),
 	}
@@ -3301,6 +3310,20 @@ func TestNextEmailReturnsUnreadMessageAndMarksRead(t *testing.T) {
 	if strings.Contains(firstBody.Data.Message.HTMLContent, "<script>") {
 		t.Fatalf("html content was not sanitized: %s", firstBody.Data.Message.HTMLContent)
 	}
+	var rawEnvelope map[string]any
+	if err := json.Unmarshal(first.Body.Bytes(), &rawEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	dataMap, _ := rawEnvelope["data"].(map[string]any)
+	messageMap, _ := dataMap["message"].(map[string]any)
+	for _, blocked := range []string{"raw_storage_key", "owner_id", "domain_id", "mailbox_id", "root_domain", "recipient_local", "recipient_domain", "remote_connection_id"} {
+		if _, ok := messageMap[blocked]; ok {
+			t.Fatalf("next email leaked internal field %q: %s", blocked, first.Body.String())
+		}
+	}
+	if _, ok := messageMap["attachments"]; !ok {
+		t.Fatalf("next email missing attachments metadata: %s", first.Body.String())
+	}
 	var stored models.Message
 	if err := db.First(&stored, "id = ?", "message-next").Error; err != nil {
 		t.Fatal(err)
@@ -3324,6 +3347,136 @@ func TestNextEmailReturnsUnreadMessageAndMarksRead(t *testing.T) {
 	}
 	if secondBody.Data.HasEmail || secondBody.Data.Message != nil {
 		t.Fatalf("expected no unread message after auto-read: %s", second.Body.String())
+	}
+}
+
+func TestDeleteEmailRemovesExtractionResults(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := models.User{Email: "extract-owner@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, DailyLimit: 1000}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "extract.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	mailbox := models.Mailbox{OwnerID: owner.ID, Email: "demo@extract.test", LocalPart: "demo", Host: "extract.test", DomainID: domain.ID}
+	if err := db.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	message := models.Message{
+		ID: "extract-message", Recipient: mailbox.Email, RecipientLocal: "demo", RecipientDomain: "extract.test",
+		RootDomain: "extract.test", DomainID: &domain.ID, OwnerID: &owner.ID, MailboxID: &mailbox.ID,
+		FromAddress: "sender@example.com", Subject: "code", TextContent: "123456",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	keepMessage := models.Message{
+		ID: "keep-message", Recipient: mailbox.Email, RecipientLocal: "demo", RecipientDomain: "extract.test",
+		RootDomain: "extract.test", DomainID: &domain.ID, OwnerID: &owner.ID, MailboxID: &mailbox.ID,
+		FromAddress: "sender@example.com", Subject: "keep", TextContent: "keep",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := db.Create(&[]models.Message{message, keepMessage}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]models.ExtractionResult{
+		{MessageID: message.ID, RuleID: 1, RuleName: "code", Label: "code", SourceField: "text", Value: "123456"},
+		{MessageID: keepMessage.ID, RuleID: 1, RuleName: "code", Label: "code", SourceField: "text", Value: "keep"},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "extract", 20, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	headers := map[string]string{"X-API-Key": plain}
+	deleted := perform(router, http.MethodDelete, "/api/email/"+message.ID, nil, headers)
+	if deleted.Code != http.StatusOK {
+		t.Fatalf("delete email = %d: %s", deleted.Code, deleted.Body.String())
+	}
+	var deletedCount, keepCount int64
+	db.Model(&models.ExtractionResult{}).Where("message_id = ?", message.ID).Count(&deletedCount)
+	db.Model(&models.ExtractionResult{}).Where("message_id = ?", keepMessage.ID).Count(&keepCount)
+	if deletedCount != 0 {
+		t.Fatalf("extraction results for deleted message remain: %d", deletedCount)
+	}
+	if keepCount != 1 {
+		t.Fatalf("unrelated extraction results = %d, want 1", keepCount)
+	}
+}
+
+func TestSessionUserDailyQuotaIsEnforced(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	admin := models.User{
+		Email:        "quota-admin@example.com",
+		PasswordHash: hash,
+		Role:         models.UserRoleAdmin,
+		Enabled:      true,
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	owner := models.User{
+		Email:        "quota-user@example.com",
+		PasswordHash: hash,
+		Role:         models.UserRoleUser,
+		Enabled:      true,
+		DailyLimit:   1,
+		UsedToday:    1,
+		LastUsedAt:   &now,
+		TotalLimit:   0,
+	}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "quota.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	mailbox := models.Mailbox{OwnerID: owner.ID, Email: "demo@quota.test", LocalPart: "demo", Host: "quota.test", DomainID: domain.ID}
+	if err := db.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	message := models.Message{
+		ID: "quota-message", Recipient: mailbox.Email, RecipientLocal: "demo", RecipientDomain: "quota.test",
+		RootDomain: "quota.test", DomainID: &domain.ID, OwnerID: &owner.ID, MailboxID: &mailbox.ID,
+		FromAddress: "sender@example.com", Subject: "quota", TextContent: "hello",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := db.Create(&message).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "quota-user@example.com", "password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
+	}
+	denied := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota.test", nil, sessionHeaders(login))
+	if denied.Code != http.StatusTooManyRequests {
+		t.Fatalf("daily quota response = %d: %s", denied.Code, denied.Body.String())
+	}
+	if !strings.Contains(denied.Body.String(), "user daily quota exceeded") {
+		t.Fatalf("expected daily quota message, got %s", denied.Body.String())
+	}
+	var refreshed models.User
+	if err := db.First(&refreshed, "id = ?", owner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.UsedToday != 1 || refreshed.TotalUsed != 0 {
+		t.Fatalf("quota counters should stay unchanged on reject: used_today=%d total_used=%d", refreshed.UsedToday, refreshed.TotalUsed)
 	}
 }
 
@@ -3742,6 +3895,9 @@ func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
 	if err := db.Create(&models.MessageAttachment{ID: "victim-attachment", MessageID: message.ID, Sequence: 1, SizeBytes: 1, SHA256: strings.Repeat("a", 64)}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&models.ExtractionResult{MessageID: message.ID, RuleID: 1, RuleName: "code", Label: "code", SourceField: "text", Value: "123456"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	messageShare := models.ShareLink{OwnerID: victim.ID, TokenHash: "message-share-hash", TokenPrefix: "message-share", ResourceType: models.ShareResourceTypeMessage, MessageID: &message.ID}
 	mailboxShare := models.ShareLink{OwnerID: victim.ID, TokenHash: "mailbox-share-hash", TokenPrefix: "mailbox-share", ResourceType: models.ShareResourceTypeMailbox, MailboxID: &mailbox.ID}
 	if err := db.Create(&[]models.ShareLink{messageShare, mailboxShare}).Error; err != nil {
@@ -3789,20 +3945,122 @@ func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("delete user = %d: %s", response.Code, response.Body.String())
 	}
-	var userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, shareCount, shareLogCount, endpointCount, deliveryCount int64
+	var userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount int64
 	db.Model(&models.User{}).Where("id = ?", victim.ID).Count(&userCount)
 	db.Model(&models.APIKey{}).Where("owner_id = ?", victim.ID).Count(&keyCount)
 	db.Model(&models.Mailbox{}).Where("owner_id = ?", victim.ID).Count(&mailboxCount)
 	db.Model(&models.Notification{}).Where("user_id = ?", victim.ID).Count(&notificationCount)
 	db.Model(&models.Domain{}).Where("id = ?", domain.ID).Count(&domainCount)
-	db.Unscoped().Model(&models.Message{}).Where("owner_id = ?", victim.ID).Count(&messageCount)
+	db.Unscoped().Model(&models.Message{}).Where("id = ?", message.ID).Count(&messageCount)
 	db.Model(&models.MessageAttachment{}).Where("message_id = ?", message.ID).Count(&attachmentCount)
+	db.Model(&models.ExtractionResult{}).Where("message_id = ?", message.ID).Count(&extractionCount)
 	db.Model(&models.ShareLink{}).Where("owner_id = ?", victim.ID).Count(&shareCount)
 	db.Model(&models.ShareLinkAccessLog{}).Where("owner_id = ?", victim.ID).Count(&shareLogCount)
 	db.Model(&models.WebhookEndpoint{}).Where("owner_id = ?", victim.ID).Count(&endpointCount)
 	db.Model(&models.WebhookDelivery{}).Where("owner_id = ?", victim.ID).Count(&deliveryCount)
-	if userCount != 0 || keyCount != 0 || mailboxCount != 0 || notificationCount != 0 || domainCount != 0 || messageCount != 0 || attachmentCount != 0 || shareCount != 0 || shareLogCount != 0 || endpointCount != 0 || deliveryCount != 0 {
-		t.Fatalf("expected owned records to be deleted, got users=%d keys=%d mailboxes=%d notifications=%d domains=%d messages=%d attachments=%d shares=%d share_logs=%d endpoints=%d deliveries=%d", userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, shareCount, shareLogCount, endpointCount, deliveryCount)
+	if userCount != 0 || keyCount != 0 || mailboxCount != 0 || notificationCount != 0 || domainCount != 0 || messageCount != 0 || attachmentCount != 0 || extractionCount != 0 || shareCount != 0 || shareLogCount != 0 || endpointCount != 0 || deliveryCount != 0 {
+		t.Fatalf("expected owned records to be deleted, got users=%d keys=%d mailboxes=%d notifications=%d domains=%d messages=%d attachments=%d extractions=%d shares=%d share_logs=%d endpoints=%d deliveries=%d", userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount)
+	}
+}
+
+func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "admin-public@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	victim := models.User{Email: "public-owner@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
+	other := models.User{Email: "other-public@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
+	for _, user := range []*models.User{&admin, &victim, &other} {
+		if err := db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	publicDomain := models.Domain{
+		Domain:     "shared-public.test",
+		Mode:       models.DomainModePublic,
+		OwnerID:    &victim.ID,
+		Active:     true,
+		MXVerified: true,
+	}
+	if err := db.Create(&publicDomain).Error; err != nil {
+		t.Fatal(err)
+	}
+	victimMailbox := models.Mailbox{OwnerID: victim.ID, Email: "victim@shared-public.test", LocalPart: "victim", Host: "shared-public.test", DomainID: publicDomain.ID}
+	otherMailbox := models.Mailbox{OwnerID: other.ID, Email: "other@shared-public.test", LocalPart: "other", Host: "shared-public.test", DomainID: publicDomain.ID}
+	if err := db.Create(&[]models.Mailbox{victimMailbox, otherMailbox}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Reload IDs.
+	if err := db.Where("email = ?", victimMailbox.Email).First(&victimMailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("email = ?", otherMailbox.Email).First(&otherMailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	victimMsg := models.Message{
+		ID: "victim-public-msg", Recipient: victimMailbox.Email, RecipientLocal: "victim", RecipientDomain: publicDomain.Domain,
+		RootDomain: publicDomain.Domain, DomainID: &publicDomain.ID, OwnerID: &victim.ID, MailboxID: &victimMailbox.ID,
+		FromAddress: "sender@example.com", Subject: "victim", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	otherMsg := models.Message{
+		ID: "other-public-msg", Recipient: otherMailbox.Email, RecipientLocal: "other", RecipientDomain: publicDomain.Domain,
+		RootDomain: publicDomain.Domain, DomainID: &publicDomain.ID, OwnerID: &other.ID, MailboxID: &otherMailbox.ID,
+		FromAddress: "sender@example.com", Subject: "other", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	remoteConn := models.RemoteConnection{OwnerID: victim.ID, ProviderKind: "gmail_imap", Address: "remote@example.com", Status: "ready", SecretKind: "app_password"}
+	if err := db.Create(&remoteConn).Error; err != nil {
+		t.Fatal(err)
+	}
+	remoteID := remoteConn.ID
+	remoteMsg := models.Message{
+		ID: "victim-remote-msg", Recipient: "remote@example.com", RecipientLocal: "remote", RecipientDomain: "example.com",
+		RootDomain: "example.com", OwnerID: &victim.ID, RemoteConnectionID: &remoteID,
+		FromAddress: "sender@example.com", Subject: "remote", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := db.Create(&[]models.Message{victimMsg, otherMsg, remoteMsg}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.ExtractionResult{MessageID: otherMsg.ID, RuleID: 1, RuleName: "keep", Label: "keep", SourceField: "text", Value: "keep"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "admin-public@example.com", "password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
+	}
+	deleteResp := perform(router, http.MethodDelete, "/api/admin/users/"+strconv.Itoa(int(victim.ID)), nil, sessionHeaders(login))
+	if deleteResp.Code != http.StatusOK {
+		t.Fatalf("delete user = %d: %s", deleteResp.Code, deleteResp.Body.String())
+	}
+
+	var domain models.Domain
+	if err := db.First(&domain, "id = ?", publicDomain.ID).Error; err != nil {
+		t.Fatalf("public domain should remain: %v", err)
+	}
+	if domain.OwnerID != nil {
+		t.Fatalf("public domain owner should be cleared, got %v", *domain.OwnerID)
+	}
+	var otherMailboxCount, otherMessageCount, otherExtractionCount, victimMailboxCount, victimMessageCount, remoteMessageCount int64
+	db.Model(&models.Mailbox{}).Where("id = ?", otherMailbox.ID).Count(&otherMailboxCount)
+	db.Model(&models.Message{}).Where("id = ?", otherMsg.ID).Count(&otherMessageCount)
+	db.Model(&models.ExtractionResult{}).Where("message_id = ?", otherMsg.ID).Count(&otherExtractionCount)
+	db.Model(&models.Mailbox{}).Where("id = ?", victimMailbox.ID).Count(&victimMailboxCount)
+	db.Unscoped().Model(&models.Message{}).Where("id = ?", victimMsg.ID).Count(&victimMessageCount)
+	db.Unscoped().Model(&models.Message{}).Where("id = ?", remoteMsg.ID).Count(&remoteMessageCount)
+	if otherMailboxCount != 1 || otherMessageCount != 1 || otherExtractionCount != 1 {
+		t.Fatalf("other owner's public-domain data was affected: mailbox=%d message=%d extraction=%d", otherMailboxCount, otherMessageCount, otherExtractionCount)
+	}
+	if victimMailboxCount != 0 || victimMessageCount != 0 {
+		t.Fatalf("victim first-party data not cleaned: mailbox=%d message=%d", victimMailboxCount, victimMessageCount)
+	}
+	if remoteMessageCount != 1 {
+		t.Fatalf("remote-imported message should not be deleted by first-party user cleanup, got %d", remoteMessageCount)
 	}
 }
 
@@ -4427,7 +4685,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&models.User{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{}, &models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{}, &models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{}, &models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{}, &models.AuditLog{}, &models.SystemQuotaSettings{}, &models.APIInterfaceSettings{}, &models.LoginSettings{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{}, &models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{}, &models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{}, &models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{}, &models.AuditLog{}, &models.SystemQuotaSettings{}, &models.APIInterfaceSettings{}, &models.LoginSettings{}, &models.RemoteConnection{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

@@ -1078,11 +1078,8 @@ func (h *Handler) nextEmail(c *gin.Context) {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		ok(c, gin.H{"has_email": true, "message": nextEmailMessageDTO{
-			Message:         msg,
-			AttachmentCount: int64(len(attachments)),
-			Attachments:     attachments,
-		}})
+		// 白名单 DTO，禁止回显 raw_storage_key / owner_id 等内部字段。
+		ok(c, gin.H{"has_email": true, "message": webMessageDetail(msg, attachments)})
 		return
 	}
 	ok(c, gin.H{"has_email": false, "message": nil})

@@ -91,6 +91,9 @@ func RunExpiredMessageCleanup(db *gorm.DB, now time.Time) error {
 		if err := tx.Where("resource_type = ? AND message_id IN (?)", models.ShareResourceTypeMessage, expiredMessages.Select("id")).Delete(&models.ShareLink{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("message_id IN (?)", expiredMessages.Select("id")).Delete(&models.ExtractionResult{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("message_id IN (?)", expiredMessages.Select("id")).Delete(&models.MessageAttachment{}).Error; err != nil {
 			return err
 		}

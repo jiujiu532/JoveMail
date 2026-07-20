@@ -24,6 +24,7 @@ func TestMessageDTOHelpersKeepExistingResponseShape(t *testing.T) {
 		TextContent:     "hello text",
 		HTMLContent:     "<p>hello html</p>",
 		HeadersJSON:     `{"x-test":"yes"}`,
+		RawStorageKey:   "internal/raw/message-dto.eml",
 		CreatedAt:       now,
 		ExpiresAt:       now.Add(time.Hour),
 	}
@@ -53,6 +54,14 @@ func TestMessageDTOHelpersKeepExistingResponseShape(t *testing.T) {
 	}
 	if !hasJSONArray(webDetail, "attachments") || webDetail["attachment_count"] != float64(0) {
 		t.Fatalf("web detail should include empty attachment metadata: %+v", webDetail)
+	}
+	for _, blocked := range []string{"raw_storage_key", "owner_id", "domain_id", "mailbox_id", "root_domain", "recipient_local", "recipient_domain"} {
+		if _, ok := publicDetail[blocked]; ok {
+			t.Fatalf("public detail leaked %s: %+v", blocked, publicDetail)
+		}
+		if _, ok := webDetail[blocked]; ok {
+			t.Fatalf("web detail leaked %s: %+v", blocked, webDetail)
+		}
 	}
 }
 

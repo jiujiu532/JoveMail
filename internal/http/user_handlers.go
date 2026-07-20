@@ -402,8 +402,11 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		}
 	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
-		var domainIDs []uint
-		if err := tx.Model(&models.Domain{}).Where("owner_id = ?", user.ID).Pluck("id", &domainIDs).Error; err != nil {
+		// 私有域归用户所有，可完整清理；公有域是共享资源，禁止因 owner 删除而级联。
+		var privateDomainIDs []uint
+		if err := tx.Model(&models.Domain{}).
+			Where("owner_id = ? AND mode = ?", user.ID, models.DomainModePrivate).
+			Pluck("id", &privateDomainIDs).Error; err != nil {
 			return err
 		}
 		var mailboxIDs []uint
@@ -423,12 +426,16 @@ func (h *Handler) deleteUser(c *gin.Context) {
 				return err
 			}
 		}
-		messageQuery := tx.Model(&models.Message{}).Where("owner_id = ?", user.ID)
-		if len(domainIDs) > 0 {
-			messageQuery = messageQuery.Or("domain_id IN ?", domainIDs)
+		// 第一方消息范围：用户拥有 / 自有 mailbox / 私有域；始终排除远程导入。
+		messageQuery := tx.Model(&models.Message{}).Where("remote_connection_id IS NULL AND owner_id = ?", user.ID)
+		if len(mailboxIDs) > 0 {
+			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND mailbox_id IN ?", mailboxIDs)
 		}
 		if len(mailboxEmails) > 0 {
-			messageQuery = messageQuery.Or("recipient IN ?", mailboxEmails)
+			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND recipient IN ?", mailboxEmails)
+		}
+		if len(privateDomainIDs) > 0 {
+			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND domain_id IN ?", privateDomainIDs)
 		}
 		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
@@ -462,13 +469,19 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		if err := tx.Where("user_id = ?", user.ID).Delete(&models.Notification{}).Error; err != nil {
 			return err
 		}
-		if len(domainIDs) > 0 {
-			if err := tx.Where("domain_id IN ?", domainIDs).Delete(&models.Notification{}).Error; err != nil {
+		if len(privateDomainIDs) > 0 {
+			if err := tx.Where("domain_id IN ?", privateDomainIDs).Delete(&models.Notification{}).Error; err != nil {
 				return err
 			}
-			if err := tx.Where("id IN ?", domainIDs).Delete(&models.Domain{}).Error; err != nil {
+			if err := tx.Where("id IN ?", privateDomainIDs).Delete(&models.Domain{}).Error; err != nil {
 				return err
 			}
+		}
+		// 公有域保留；仅解除已删用户的 owner 引用。
+		if err := tx.Model(&models.Domain{}).
+			Where("owner_id = ? AND mode = ?", user.ID, models.DomainModePublic).
+			Update("owner_id", nil).Error; err != nil {
+			return err
 		}
 		return tx.Delete(&user).Error
 	}); err != nil {

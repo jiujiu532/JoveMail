@@ -20,7 +20,7 @@ func TestRunCleanupRemovesExpiredMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.AuditLog{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.AuditLog{}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -57,6 +57,13 @@ func TestRunCleanupRemovesExpiredMessages(t *testing.T) {
 		{ID: "00000000-0000-0000-0000-000000000302", MessageID: fresh.ID, Sequence: 1, SizeBytes: 5, SHA256: strings.Repeat("e", 64)},
 	}
 	if err := db.Create(&attachments).Error; err != nil {
+		t.Fatal(err)
+	}
+	extractions := []models.ExtractionResult{
+		{MessageID: msg.ID, RuleID: 1, RuleName: "code", Label: "code", SourceField: "text", Value: "expired"},
+		{MessageID: fresh.ID, RuleID: 1, RuleName: "code", Label: "code", SourceField: "text", Value: "fresh"},
+	}
+	if err := db.Create(&extractions).Error; err != nil {
 		t.Fatal(err)
 	}
 	expiredMessageID := msg.ID
@@ -144,6 +151,13 @@ func TestRunCleanupRemovesExpiredMessages(t *testing.T) {
 	if len(remainingAttachments) != 1 || remainingAttachments[0].MessageID != fresh.ID {
 		t.Fatalf("remaining attachments = %+v, want only fresh", remainingAttachments)
 	}
+	var remainingExtractions []models.ExtractionResult
+	if err := db.Order("message_id asc").Find(&remainingExtractions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(remainingExtractions) != 1 || remainingExtractions[0].MessageID != fresh.ID {
+		t.Fatalf("remaining extractions = %+v, want only fresh", remainingExtractions)
+	}
 	var expiredMessageShares int64
 	if err := db.Model(&models.ShareLink{}).Where("resource_type = ? AND message_id = ?", models.ShareResourceTypeMessage, msg.ID).Count(&expiredMessageShares).Error; err != nil {
 		t.Fatal(err)
@@ -212,6 +226,7 @@ func TestRunCleanupWithConfigRemovesExpiredRegistrationDataAndKeepsExistingClean
 		&models.Mailbox{},
 		&models.Message{},
 		&models.MessageAttachment{},
+		&models.ExtractionResult{},
 		&models.ShareLink{},
 		&models.ShareLinkAccessLog{},
 		&models.PendingRegistration{},
@@ -373,7 +388,7 @@ func TestRunExpiredMessageCleanupUsesSetBasedDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.Message{}, &models.MessageAttachment{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Message{}, &models.MessageAttachment{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
