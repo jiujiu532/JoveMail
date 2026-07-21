@@ -4,6 +4,10 @@ import { createPortal } from 'react-dom';
 
 interface InfoTipProps {
   text: string;
+  /** Accessible short name; defaults to first line of text */
+  label?: string;
+  /** Wider multi-line popup for full usage guides */
+  wide?: boolean;
 }
 
 type InfoTipPlacement = 'top' | 'bottom';
@@ -15,8 +19,10 @@ const TOOLTIP_GAP = 8;
 const VIEWPORT_MARGIN = 12;
 const FALLBACK_TOOLTIP_WIDTH = 220;
 const FALLBACK_TOOLTIP_HEIGHT = 36;
+const FALLBACK_WIDE_TOOLTIP_WIDTH = 360;
+const FALLBACK_WIDE_TOOLTIP_HEIGHT = 160;
 
-export function InfoTip({ text }: InfoTipProps) {
+export function InfoTip({ text, label, wide = false }: InfoTipProps) {
   const [visible, setVisible] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [pos, setPos] = useState<InfoTipPosition>({});
@@ -25,13 +31,14 @@ export function InfoTip({ text }: InfoTipProps) {
   const popupRef = useRef<HTMLDivElement | null>(null);
   const hoverRef = useRef(false);
   const tooltipId = useId();
+  const accessibleLabel = label || text.split('\n')[0] || '帮助';
 
   const recalc = useCallback(() => {
     if (!iconRef.current) return;
     const rect = iconRef.current.getBoundingClientRect();
     const popupRect = popupRef.current?.getBoundingClientRect();
-    const popupWidth = popupRect?.width || FALLBACK_TOOLTIP_WIDTH;
-    const popupHeight = popupRect?.height || FALLBACK_TOOLTIP_HEIGHT;
+    const popupWidth = popupRect?.width || (wide ? FALLBACK_WIDE_TOOLTIP_WIDTH : FALLBACK_TOOLTIP_WIDTH);
+    const popupHeight = popupRect?.height || (wide ? FALLBACK_WIDE_TOOLTIP_HEIGHT : FALLBACK_TOOLTIP_HEIGHT);
     const idealLeft = rect.left + rect.width / 2;
     const minLeft = VIEWPORT_MARGIN + popupWidth / 2;
     const maxLeft = window.innerWidth - VIEWPORT_MARGIN - popupWidth / 2;
@@ -52,12 +59,12 @@ export function InfoTip({ text }: InfoTipProps) {
       transform: nextPlacement === 'bottom' ? 'translateX(-50%)' : 'translateX(-50%) translateY(-100%)',
       '--info-tip-arrow-x': `${Math.round(arrowOffset)}px`
     });
-  }, []);
+  }, [wide]);
 
   useLayoutEffect(() => {
     if (!visible && !pinned) return;
     recalc();
-  }, [visible, pinned, recalc, text]);
+  }, [visible, pinned, recalc, text, wide]);
 
   useEffect(() => {
     if (!visible && !pinned) return;
@@ -120,7 +127,7 @@ export function InfoTip({ text }: InfoTipProps) {
       onKeyDown={handleKeyDown}
       role="button"
       tabIndex={0}
-      aria-label={text}
+      aria-label={accessibleLabel}
       aria-describedby={show ? tooltipId : undefined}
       aria-expanded={show}
     >
@@ -130,7 +137,7 @@ export function InfoTip({ text }: InfoTipProps) {
           ref={popupRef}
           id={tooltipId}
           role="tooltip"
-          className={`info-tip-popup ${pinned ? 'info-tip-popup-pinned' : ''}`}
+          className={`info-tip-popup ${wide ? 'info-tip-popup-wide' : ''} ${pinned ? 'info-tip-popup-pinned' : ''}`}
           data-placement={placement}
           style={pos}
         >

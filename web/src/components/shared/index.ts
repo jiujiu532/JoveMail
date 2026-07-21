@@ -26,5 +26,6 @@ export { ConfirmModal } from './ConfirmModal';
 export { DialogShell } from './DialogShell';
 export { QuotaThermometer } from './QuotaThermometer';
 export { InfoTip } from './InfoTip';
+export { HelpPanel, TitleWithHelp } from './HelpPanel';
 export { UserAvatar } from './UserAvatar';
 export { SenderBrandAvatar } from './SenderBrandAvatar';

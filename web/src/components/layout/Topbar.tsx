@@ -22,9 +22,10 @@ import { UserProfileDialog } from '../../pages/UserProfileDialog';
 type TopbarProps = {
   user: User;
   onReplayTutorial?: () => void;
+  onReplayAutomationGuide?: () => void;
 };
 
-export function Topbar({ user, onReplayTutorial }: TopbarProps) {
+export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: TopbarProps) {
   const { toggleSidebar, toggleMobileSidebar, closeMobileSidebar, addMailNotification, resetAwayCounts } = useAppStore(
     useShallow((s) => ({
       toggleSidebar: s.toggleSidebar,
@@ -190,6 +191,17 @@ export function Topbar({ user, onReplayTutorial }: TopbarProps) {
           <NotificationBell />
           {showTutorialReplay && (
             <button className="app-header-tutorial" type="button" title={text.onboarding.replay} aria-label={text.onboarding.replay} onClick={onReplayTutorial}>
+              <CircleHelp size={16} />
+            </button>
+          )}
+          {onReplayAutomationGuide && (
+            <button
+              className="app-header-tutorial"
+              type="button"
+              title="自动化功能引导"
+              aria-label="自动化功能引导"
+              onClick={onReplayAutomationGuide}
+            >
               <CircleHelp size={16} />
             </button>
           )}

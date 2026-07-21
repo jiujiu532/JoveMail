@@ -19,6 +19,8 @@ export type SelectDropdownProps = {
   menuClassName?: string;
   disabled?: boolean;
   align?: 'start' | 'end';
+  /** Compact trigger for toolbars / filters */
+  size?: 'md' | 'sm';
 };
 
 export function SelectDropdown({
@@ -30,7 +32,8 @@ export function SelectDropdown({
   className,
   menuClassName,
   disabled = false,
-  align = 'start'
+  align = 'start',
+  size = 'md'
 }: SelectDropdownProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -155,7 +158,7 @@ export function SelectDropdown({
   };
 
   return (
-    <div className={cn('select-dropdown', className)}>
+    <div className={cn('select-dropdown', size === 'sm' && 'select-dropdown-sm', className)}>
       <button
         ref={triggerRef}
         className="select-dropdown-trigger"

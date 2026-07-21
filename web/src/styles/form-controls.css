@@ -7,6 +7,17 @@
   width: 100%;
 }
 
+.select-dropdown-sm {
+  width: 100%;
+}
+
+.select-dropdown-sm .select-dropdown-trigger {
+  height: 2rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  padding: 0 0.5rem 0 0.6rem;
+}
+
 .select-dropdown-trigger {
   display: inline-flex;
   width: 100%;
@@ -249,6 +260,16 @@
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   pointer-events: none;
   word-break: break-word;
+}
+
+/* Full usage guide on title `?` hover */
+.info-tip-popup-wide {
+  max-width: min(440px, calc(100vw - 2rem));
+  padding: 0.55rem 0.75rem;
+  white-space: pre-line;
+  text-align: left;
+  font-size: 0.76rem;
+  line-height: 1.55;
 }
 
 .info-tip-popup::after {
