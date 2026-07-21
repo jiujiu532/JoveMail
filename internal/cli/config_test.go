@@ -25,11 +25,11 @@ func TestResolveConfigPriority(t *testing.T) {
 		},
 	}
 	env := map[string]string{
-		"HLOOLMAIL_PROFILE":  "work",
-		"HLOOLMAIL_BASE_URL": "https://env.example",
-		"HLOOLMAIL_API_KEY":  "env-key",
-		"HLOOLMAIL_OUTPUT":   "json",
-		"HLOOLMAIL_TIMEOUT":  "9s",
+		"JOVEMAIL_PROFILE":  "work",
+		"JOVEMAIL_BASE_URL": "https://env.example",
+		"JOVEMAIL_API_KEY":  "env-key",
+		"JOVEMAIL_OUTPUT":   "json",
+		"JOVEMAIL_TIMEOUT":  "9s",
 	}
 	flags := globalOverrides{
 		BaseURL:    "https://flag.example",
@@ -72,7 +72,7 @@ func TestResolveConfigUsesEnvSelectedProfile(t *testing.T) {
 		},
 	}
 
-	cfg, err := resolveConfig("config.json", file, map[string]string{"HLOOLMAIL_PROFILE": "work"}, globalOverrides{})
+	cfg, err := resolveConfig("config.json", file, map[string]string{"JOVEMAIL_PROFILE": "work"}, globalOverrides{})
 	if err != nil {
 		t.Fatalf("resolveConfig returned error: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestResolveConfigUsesEnvSelectedProfile(t *testing.T) {
 
 func TestConfigPathAndReadWrite(t *testing.T) {
 	path := defaultConfigPathFromDir(t.TempDir())
-	if filepath.Base(filepath.Dir(path)) != "hloolmail" || filepath.Base(path) != "config.json" {
+	if filepath.Base(filepath.Dir(path)) != "jovemail" || filepath.Base(path) != "config.json" {
 		t.Fatalf("unexpected default config path: %s", path)
 	}
 

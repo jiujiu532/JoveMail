@@ -61,7 +61,7 @@ func defaultConfigPath() (string, error) {
 }
 
 func defaultConfigPathFromDir(dir string) string {
-	return filepath.Join(dir, "hloolmail", "config.json")
+	return filepath.Join(dir, "jovemail", "config.json")
 }
 
 func loadConfigFile(path string) (ConfigFile, error) {
@@ -114,7 +114,7 @@ func resolveConfig(path string, file ConfigFile, env map[string]string, flags gl
 	if profileName == "" {
 		profileName = defaultProfile
 	}
-	if value := strings.TrimSpace(env["HLOOLMAIL_PROFILE"]); value != "" {
+	if value := strings.TrimSpace(env["JOVEMAIL_PROFILE"]); value != "" {
 		profileName = value
 	}
 	if flags.ProfileSet {
@@ -136,16 +136,16 @@ func resolveConfig(path string, file ConfigFile, env map[string]string, flags gl
 			return ResolvedConfig{}, err
 		}
 	}
-	if value := strings.TrimSpace(env["HLOOLMAIL_BASE_URL"]); value != "" {
+	if value := strings.TrimSpace(env["JOVEMAIL_BASE_URL"]); value != "" {
 		resolved.BaseURL = value
 	}
-	if value := strings.TrimSpace(env["HLOOLMAIL_API_KEY"]); value != "" {
+	if value := strings.TrimSpace(env["JOVEMAIL_API_KEY"]); value != "" {
 		resolved.APIKey = value
 	}
-	if value := strings.TrimSpace(env["HLOOLMAIL_OUTPUT"]); value != "" {
+	if value := strings.TrimSpace(env["JOVEMAIL_OUTPUT"]); value != "" {
 		resolved.Output = value
 	}
-	if value := strings.TrimSpace(env["HLOOLMAIL_TIMEOUT"]); value != "" {
+	if value := strings.TrimSpace(env["JOVEMAIL_TIMEOUT"]); value != "" {
 		timeout, err := parseTimeout(value)
 		if err != nil {
 			return ResolvedConfig{}, err
@@ -200,7 +200,7 @@ func applyProfile(resolved *ResolvedConfig, profile Profile) error {
 func selectedProfileName(file ConfigFile, env map[string]string, flags globalOverrides) (string, error) {
 	file = normalizedConfigFile(file)
 	name := strings.TrimSpace(file.CurrentProfile)
-	if value := strings.TrimSpace(env["HLOOLMAIL_PROFILE"]); value != "" {
+	if value := strings.TrimSpace(env["JOVEMAIL_PROFILE"]); value != "" {
 		name = value
 	}
 	if flags.ProfileSet {

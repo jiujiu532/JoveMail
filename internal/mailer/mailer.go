@@ -269,7 +269,7 @@ func renderMessage(from, fromName string, message Message) string {
 		b.WriteString("\r\n")
 	}
 	if strings.TrimSpace(message.HTML) != "" {
-		boundary := fmt.Sprintf("hloolmail-%d", time.Now().UnixNano())
+		boundary := fmt.Sprintf("jovemail-%d", time.Now().UnixNano())
 		b.WriteString("Content-Type: multipart/alternative; boundary=")
 		b.WriteString(boundary)
 		b.WriteString("\r\n\r\n")

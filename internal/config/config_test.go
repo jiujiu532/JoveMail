@@ -80,55 +80,9 @@ func TestLoadDisablesAPIKeyQueryParamByDefault(t *testing.T) {
 	}
 }
 
-func TestLoadDisablesLegacyAdminTokenByDefault(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	temp := t.TempDir()
-	if err := os.Chdir(temp); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chdir(wd); err != nil {
-			t.Fatalf("restore working directory: %v", err)
-		}
-	})
-	t.Setenv("ADMIN_TOKEN", "legacy-token")
-	t.Setenv("ALLOW_LEGACY_ADMIN_TOKEN", "")
 
-	cfg := Load()
-	if cfg.AdminToken != "legacy-token" {
-		t.Fatalf("admin token = %q, want configured token", cfg.AdminToken)
-	}
-	if cfg.AllowLegacyAdminToken {
-		t.Fatal("expected legacy admin token support to be disabled by default")
-	}
-}
 
-func TestLoadCanEnableLegacyAdminToken(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	temp := t.TempDir()
-	if err := os.Chdir(temp); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chdir(wd); err != nil {
-			t.Fatalf("restore working directory: %v", err)
-		}
-	})
-	t.Setenv("ALLOW_LEGACY_ADMIN_TOKEN", "true")
-
-	cfg := Load()
-	if !cfg.AllowLegacyAdminToken {
-		t.Fatal("expected ALLOW_LEGACY_ADMIN_TOKEN=true to enable legacy admin token support")
-	}
-}
-
-func TestLoadDefaultsSQLiteDatabaseURLToHloolMail(t *testing.T) {
+func TestLoadDefaultsSQLiteDatabaseURLToJoveMail(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +451,7 @@ func TestValidatePostgresPoolRejectsIdleAboveOpen(t *testing.T) {
 		SMTPAddr:                   ":2525",
 		PublicBaseURL:              "http://localhost:3000",
 		DatabaseDriver:             "postgres",
-		DatabaseURL:                "postgres://user:pass@localhost:5432/hloolmail?sslmode=disable",
+		DatabaseURL:                "postgres://user:pass@localhost:5432/jovemail?sslmode=disable",
 		DBMaxOpenConns:             2,
 		DBMaxIdleConns:             3,
 		MaxMessageBytes:            1024,

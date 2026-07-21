@@ -66,7 +66,6 @@ export type AdminStats = {
     last_90_days?: AdminGrowthCounts;
   };
   dev_mode?: boolean;
-  admin_token_enabled?: boolean;
   expected_mx?: string;
   message_retention_hours?: number;
 };
@@ -112,12 +111,6 @@ export type DomainCheckSettings = {
   updated_at?: string;
 };
 
-export type APIInterfaceSettings = {
-  id: number;
-  yyds_compatibility_enabled: boolean;
-  created_at?: string;
-  updated_at?: string;
-};
 
 export type DomainCheckResultRecord = {
   id: number;

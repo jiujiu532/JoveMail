@@ -19,8 +19,4 @@ func TestSubdomainLabelForHost(t *testing.T) {
 			t.Fatalf("subdomainLabelForHost(%q, %q)=%q, want %q", tt.host, tt.root, got, tt.want)
 		}
 	}
-	// YYDS wrapper must stay a thin alias of the neutral helper.
-	if got := yydsSubdomainForHost("shop.brand.test", "brand.test"); got != "shop" {
-		t.Fatalf("yydsSubdomainForHost wrapper = %q, want shop", got)
-	}
 }

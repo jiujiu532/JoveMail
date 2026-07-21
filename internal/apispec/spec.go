@@ -17,7 +17,7 @@ type OpenAPI struct {
 	Tags           []Tag               `json:"tags,omitempty" yaml:"tags,omitempty"`
 	Paths          map[string]PathItem `json:"paths" yaml:"paths"`
 	Components     Components          `json:"components" yaml:"components"`
-	XHloolFrontend []FrontendOperation `json:"x-hlool-frontend,omitempty" yaml:"x-hlool-frontend,omitempty"`
+	XJovemailFrontend []FrontendOperation `json:"x-jovemail-frontend,omitempty" yaml:"x-jovemail-frontend,omitempty"`
 }
 
 type Info struct {
@@ -59,7 +59,7 @@ type OpenAPIOperation struct {
 	Parameters  []OpenAPIParameter         `json:"parameters,omitempty" yaml:"parameters,omitempty"`
 	RequestBody *OpenAPIRequestBody        `json:"requestBody,omitempty" yaml:"requestBody,omitempty"`
 	Responses   map[string]OpenAPIResponse `json:"responses" yaml:"responses"`
-	XHloolAuth  string                     `json:"x-hlool-auth,omitempty" yaml:"x-hlool-auth,omitempty"`
+	XJovemailAuth  string                     `json:"x-jovemail-auth,omitempty" yaml:"x-jovemail-auth,omitempty"`
 }
 
 type OpenAPIParameter struct {
@@ -470,15 +470,15 @@ var registry = []Operation{
 		Description: "邮箱分享 token 的公开端点。没有 key 时返回锁定元数据，带 key 时返回邮箱元数据。",
 		Auth:        AuthPublic,
 		Parameters: []Parameter{
-			pathParam("token", "创建分享时一次性返回的分享 token。", stringSchema(""), "share-hloolmail_xxx"),
-			queryParam("key", "邮箱分享访问 key，传入后可解锁邮箱分享。", stringSchema(""), false, "sharekey-hloolmail_xxx"),
+			pathParam("token", "创建分享时一次性返回的分享 token。", stringSchema(""), "share-jovemail_xxx"),
+			queryParam("key", "邮箱分享访问 key，传入后可解锁邮箱分享。", stringSchema(""), false, "sharekey-jovemail_xxx"),
 		},
 		Responses: okResponses("EnvelopePublicShared"),
 		Frontend: &FrontendHints{
 			Title:         "读取分享邮箱",
 			Description:   "打开分享 token；邮箱分享可用 key 解锁。",
-			RequestPath:   "/api/shared/share-hloolmail_xxx",
-			QueryTemplate: "key=sharekey-hloolmail_xxx",
+			RequestPath:   "/api/shared/share-jovemail_xxx",
+			QueryTemplate: "key=sharekey-jovemail_xxx",
 		},
 	},
 	{
@@ -490,8 +490,8 @@ var registry = []Operation{
 		Description: "列出邮箱分享中的邮件。必须在 key 查询参数中提供分享访问 key。",
 		Auth:        AuthPublic,
 		Parameters: []Parameter{
-			pathParam("token", "邮箱分享 token。", stringSchema(""), "share-hloolmail_xxx"),
-			queryParam("key", "邮箱分享访问 key。", stringSchema(""), true, "sharekey-hloolmail_xxx"),
+			pathParam("token", "邮箱分享 token。", stringSchema(""), "share-jovemail_xxx"),
+			queryParam("key", "邮箱分享访问 key。", stringSchema(""), true, "sharekey-jovemail_xxx"),
 			queryParam("page", "分页页码。", integerSchema("int32"), false, 1),
 			queryParam("per_page", "每页数量。", integerSchema("int32"), false, 20),
 		},
@@ -499,8 +499,8 @@ var registry = []Operation{
 		Frontend: &FrontendHints{
 			Title:         "分享邮箱邮件列表",
 			Description:   "列出带 key 的邮箱分享中的邮件。",
-			RequestPath:   "/api/shared/share-hloolmail_xxx/messages",
-			QueryTemplate: "key=sharekey-hloolmail_xxx&page=1&per_page=20",
+			RequestPath:   "/api/shared/share-jovemail_xxx/messages",
+			QueryTemplate: "key=sharekey-jovemail_xxx&page=1&per_page=20",
 		},
 	},
 	{
@@ -512,16 +512,16 @@ var registry = []Operation{
 		Description: "从邮箱分享中读取一封邮件。必须提供分享访问 key，且只返回属于该分享邮箱的邮件。",
 		Auth:        AuthPublic,
 		Parameters: []Parameter{
-			pathParam("token", "邮箱分享 token。", stringSchema(""), "share-hloolmail_xxx"),
+			pathParam("token", "邮箱分享 token。", stringSchema(""), "share-jovemail_xxx"),
 			pathParam("message_id", "分享邮箱内的邮件 ID。", stringSchema(""), "msg-uuid"),
-			queryParam("key", "邮箱分享访问 key。", stringSchema(""), true, "sharekey-hloolmail_xxx"),
+			queryParam("key", "邮箱分享访问 key。", stringSchema(""), true, "sharekey-jovemail_xxx"),
 		},
 		Responses: okResponses("EnvelopePublicSharedMailboxMessage"),
 		Frontend: &FrontendHints{
 			Title:         "读取分享邮箱邮件",
 			Description:   "从带 key 的邮箱分享中读取一封邮件。",
-			RequestPath:   "/api/shared/share-hloolmail_xxx/messages/msg-uuid",
-			QueryTemplate: "key=sharekey-hloolmail_xxx",
+			RequestPath:   "/api/shared/share-jovemail_xxx/messages/msg-uuid",
+			QueryTemplate: "key=sharekey-jovemail_xxx",
 		},
 	},
 	{
@@ -1504,7 +1504,7 @@ func OpenAPIDocument(cfg Config) OpenAPI {
 	doc := OpenAPI{
 		OpenAPI: "3.0.3",
 		Info: Info{
-			Title:       "HLOOL Mail API",
+			Title:       "JoveMail API",
 			Version:     version,
 			Description: "由内部 apispec 注册表生成的机器可读 API 元数据。",
 		},
@@ -1513,7 +1513,7 @@ func OpenAPIDocument(cfg Config) OpenAPI {
 			{Name: TagAutomation, Description: "供 Agent 和脚本使用的稳定 API Key 自动化接口。"},
 			{Name: TagPublicMeta, Description: "公开元数据和文档端点；API Key 请求头不会计入配额。"},
 			{Name: TagPublicShare, Description: "使用不可猜测分享 token 和可选邮箱访问 key 的公开分享端点。"},
-			{Name: TagWebSession, Description: "需要 gptmail_session Cookie/会话的 Web Console 端点，不属于 API Key 自动化接口。"},
+			{Name: TagWebSession, Description: "需要 jovemail_session Cookie/会话的 Web Console 端点，不属于 API Key 自动化接口。"},
 		},
 		Paths: map[string]PathItem{},
 		Components: Components{
@@ -1528,12 +1528,12 @@ func OpenAPIDocument(cfg Config) OpenAPI {
 				"sessionCookie": {
 					Type:        "apiKey",
 					In:          "cookie",
-					Name:        "gptmail_session",
+					Name:        "jovemail_session",
 					Description: "Web Console 会话专用管理端点使用的会话 Cookie。",
 				},
 			},
 		},
-		XHloolFrontend: FrontendProjection(),
+		XJovemailFrontend: FrontendProjection(),
 	}
 	for _, op := range Operations() {
 		item := doc.Paths[op.Path]
@@ -1563,7 +1563,7 @@ func openAPIOperation(op Operation) OpenAPIOperation {
 		Security:    operationSecurity(op.Auth),
 		Parameters:  openAPIParameters(op.Parameters),
 		Responses:   openAPIResponses(op),
-		XHloolAuth:  authLabel(op.Auth),
+		XJovemailAuth:  authLabel(op.Auth),
 	}
 	if op.RequestBody != nil {
 		content := MediaContent{Schema: schemaRef(op.RequestBody.SchemaName)}

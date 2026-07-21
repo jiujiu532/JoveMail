@@ -12,13 +12,13 @@ import (
 
 func (h *Handler) apiDocsMarkdown(c *gin.Context) {
 	docs := apispec.Markdown(h.apiSpecConfig(c))
-	c.Header("Content-Disposition", `inline; filename="hlool-mail-api-docs.md"`)
+	c.Header("Content-Disposition", `inline; filename="jovemail-api-docs.md"`)
 	c.Data(http.StatusOK, "text/markdown; charset=utf-8", []byte(docs))
 }
 
 func (h *Handler) apiSkillMarkdown(c *gin.Context) {
 	skill := apispec.SkillMarkdown(h.apiSpecConfig(c))
-	c.Header("Content-Disposition", `inline; filename="hlool-mail-api-skill.md"`)
+	c.Header("Content-Disposition", `inline; filename="jovemail-api-skill.md"`)
 	c.Data(http.StatusOK, "text/markdown; charset=utf-8", []byte(skill))
 }
 
@@ -28,7 +28,7 @@ func (h *Handler) openAPIJSON(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	c.Header("Content-Disposition", `inline; filename="hlool-mail-openapi.json"`)
+	c.Header("Content-Disposition", `inline; filename="jovemail-openapi.json"`)
 	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
@@ -38,7 +38,7 @@ func (h *Handler) openAPIYAML(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	c.Header("Content-Disposition", `inline; filename="hlool-mail-openapi.yaml"`)
+	c.Header("Content-Disposition", `inline; filename="jovemail-openapi.yaml"`)
 	c.Data(http.StatusOK, "application/yaml; charset=utf-8", data)
 }
 

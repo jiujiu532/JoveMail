@@ -391,7 +391,7 @@ func (h *Handler) webAuthn(c *gin.Context) (*webauthn.WebAuthn, error) {
 	}
 	rpID := parsed.Hostname()
 	return webauthn.New(&webauthn.Config{
-		RPDisplayName: "HLOOL Mail",
+		RPDisplayName: "JoveMail",
 		RPID:          rpID,
 		RPOrigins:     []string{origin},
 	})

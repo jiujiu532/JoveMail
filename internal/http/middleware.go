@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -61,7 +60,7 @@ func requestID(c *gin.Context) string {
 
 func (h *Handler) loadSession() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		cookie, err := c.Cookie("gptmail_session")
+		cookie, err := c.Cookie("jovemail_session")
 		if err != nil || cookie == "" {
 			c.Next()
 			return
@@ -88,7 +87,7 @@ func (h *Handler) optionalAPIKey() gin.HandlerFunc {
 		// These paths are intentionally outside API-key automation. Ignore any
 		// X-API-Key header so public docs/share reads and Web Console session
 		// routes do not consume API-key quota or create APIUsageLog rows.
-		if isPublicDocsPath(c.Request.URL.Path) || isPublicBrandIconPath(c.Request.URL.Path) || isPublicSharedPath(c.Request.URL.Path) || isYYDSCompatibilityPath(c.Request.URL.Path) || isSessionOnlyWebPath(c.Request.URL.Path) || isSessionOnlyManagementPath(c.Request.URL.Path) {
+		if isPublicDocsPath(c.Request.URL.Path) || isPublicBrandIconPath(c.Request.URL.Path) || isPublicSharedPath(c.Request.URL.Path) || isSessionOnlyWebPath(c.Request.URL.Path) || isSessionOnlyManagementPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}
@@ -126,10 +125,6 @@ func isPublicDocsPath(path string) bool {
 
 func isPublicSharedPath(path string) bool {
 	return strings.HasPrefix(path, "/api/shared/")
-}
-
-func isYYDSCompatibilityPath(path string) bool {
-	return path == "/yyds/v1" || strings.HasPrefix(path, "/yyds/v1/")
 }
 
 func isSessionOnlyStreamPath(path string) bool {
@@ -378,20 +373,12 @@ func (h *Handler) cors() gin.HandlerFunc {
 }
 
 func (h *Handler) corsAllowedHeaders() string {
-	headers := "Content-Type, X-API-Key"
-	if h.legacyAdminTokenEnabled() {
-		headers += ", X-Admin-Token"
-	}
-	return headers
+	return "Content-Type, X-API-Key"
 }
 
 func (h *Handler) requireSameOriginSessionWrite() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if isYYDSCompatibilityPath(c.Request.URL.Path) {
-			c.Next()
-			return
-		}
-		if !isUnsafeMethod(c.Request.Method) || currentUser(c) == nil || currentAPIKey(c) != nil || h.isAdminTokenRequest(c) {
+		if !isUnsafeMethod(c.Request.Method) || currentUser(c) == nil || currentAPIKey(c) != nil {
 			c.Next()
 			return
 		}
@@ -514,29 +501,10 @@ func (h *Handler) requireAdmin(c *gin.Context) bool {
 	if user := currentUser(c); user != nil && user.Role == models.UserRoleAdmin {
 		return true
 	}
-	if h.isAdminTokenRequest(c) {
-		return true
-	}
-	fail(c, http.StatusForbidden, "admin token required")
+	fail(c, http.StatusForbidden, "admin session required")
 	return false
 }
 
-func (h *Handler) isAdminTokenRequest(c *gin.Context) bool {
-	if !h.legacyAdminTokenEnabled() {
-		return false
-	}
-	return constantTimeStringEqual(c.GetHeader("X-Admin-Token"), h.Config.AdminToken)
-}
-
-func (h *Handler) legacyAdminTokenEnabled() bool {
-	return h.Config.AllowLegacyAdminToken && h.Config.AdminToken != ""
-}
-
-func constantTimeStringEqual(a, b string) bool {
-	aHash := sha256.Sum256([]byte(a))
-	bHash := sha256.Sum256([]byte(b))
-	return subtle.ConstantTimeCompare(aHash[:], bHash[:]) == 1 && len(a) == len(b)
-}
 
 func (h *Handler) requireSameOriginSessionRead(c *gin.Context) bool {
 	if h.requestHasSameOrigin(c) {

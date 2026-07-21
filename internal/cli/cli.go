@@ -157,7 +157,7 @@ func (r Runner) runVersion(cfg ResolvedConfig) error {
 		"build_time": version.BuildTime,
 	}
 	return writeLocalResult(r.Stdout, cfg, "version", data, nil, version.Version, func(w io.Writer) error {
-		_, err := fmt.Fprintf(w, "hloolmail %s (commit %s, built %s)\n", version.Version, version.Commit, version.BuildTime)
+		_, err := fmt.Fprintf(w, "jovemail %s (commit %s, built %s)\n", version.Version, version.Commit, version.BuildTime)
 		return err
 	})
 }
@@ -186,7 +186,7 @@ func (r Runner) runConfig(cfg ResolvedConfig, overrides globalOverrides, args []
 		})
 	case "set":
 		if len(args) != 3 {
-			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: hloolmail config set KEY VALUE"}
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail config set KEY VALUE"}
 		}
 		if err := setProfileValue(cfg.ConfigPath, envMap(r.Env), overrides, args[1], args[2]); err != nil {
 			return ExitConfig, &ExitError{Code: ExitConfig, Message: err.Error()}
@@ -198,7 +198,7 @@ func (r Runner) runConfig(cfg ResolvedConfig, overrides globalOverrides, args []
 		})
 	case "use":
 		if len(args) != 2 {
-			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: hloolmail config use PROFILE"}
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail config use PROFILE"}
 		}
 		if err := useProfile(cfg.ConfigPath, args[1]); err != nil {
 			return ExitConfig, &ExitError{Code: ExitConfig, Message: err.Error()}
@@ -215,7 +215,7 @@ func (r Runner) runConfig(cfg ResolvedConfig, overrides globalOverrides, args []
 
 func (r Runner) runOpenAPI(cfg ResolvedConfig, args []string) (int, error) {
 	if len(args) != 1 {
-		return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: hloolmail openapi json|yaml|markdown|skill"}
+		return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail openapi json|yaml|markdown|skill"}
 	}
 	specCfg := apispec.Config{
 		BaseURL:    cfg.BaseURL,
@@ -247,7 +247,7 @@ func (r Runner) runOpenAPI(cfg ResolvedConfig, args []string) (int, error) {
 
 func (r Runner) runDomains(ctx context.Context, cfg ResolvedConfig, client APIClient, args []string) (int, error) {
 	if len(args) != 1 || args[0] != "list" {
-		return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: hloolmail domains list"}
+		return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail domains list"}
 	}
 	resp, err := client.Do(ctx, http.MethodGet, "/api/domains/available", nil, nil)
 	if err != nil {
@@ -314,7 +314,7 @@ func (r Runner) runMailbox(ctx context.Context, cfg ResolvedConfig, client APICl
 			return ExitConfig, &ExitError{Code: ExitConfig, Message: err.Error()}
 		}
 		if len(rest) != 1 {
-			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: hloolmail mailbox delete ID --yes"}
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail mailbox delete ID --yes"}
 		}
 		if !*yes {
 			return ExitDangerous, &ExitError{Code: ExitDangerous, Message: "dangerous operation requires --yes"}
@@ -344,7 +344,7 @@ func (r Runner) runMail(ctx context.Context, cfg ResolvedConfig, client APIClien
 			return ExitConfig, &ExitError{Code: ExitConfig, Message: err.Error()}
 		}
 		if len(rest) != 1 {
-			return ExitConfig, &ExitError{Code: ExitConfig, Message: `usage: hloolmail mail next EMAIL --wait 120s --interval 3s --code-regex "\d{6}"`}
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: `usage: jovemail mail next EMAIL --wait 120s --interval 3s --code-regex "\d{6}"`}
 		}
 		wait, err := time.ParseDuration(*waitText)
 		if err != nil || wait < 0 {
@@ -372,7 +372,7 @@ func (r Runner) runMail(ctx context.Context, cfg ResolvedConfig, client APIClien
 			return ExitConfig, &ExitError{Code: ExitConfig, Message: err.Error()}
 		}
 		if len(rest) != 1 {
-			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: hloolmail mail list EMAIL"}
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail mail list EMAIL"}
 		}
 		query := url.Values{"email": []string{rest[0]}}
 		if *page > 0 || *perPage > 0 {
@@ -400,7 +400,7 @@ func (r Runner) runMail(ctx context.Context, cfg ResolvedConfig, client APIClien
 			return ExitConfig, &ExitError{Code: ExitConfig, Message: err.Error()}
 		}
 		if len(rest) != 1 {
-			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: hloolmail mail clear EMAIL --yes"}
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail mail clear EMAIL --yes"}
 		}
 		if !*yes {
 			return ExitDangerous, &ExitError{Code: ExitDangerous, Message: "dangerous operation requires --yes"}
@@ -424,7 +424,7 @@ func (r Runner) runMailIDCommand(ctx context.Context, cfg ResolvedConfig, client
 		return ExitConfig, &ExitError{Code: ExitConfig, Message: err.Error()}
 	}
 	if len(rest) != 1 {
-		return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: hloolmail " + command + " ID"}
+		return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail " + command + " ID"}
 	}
 	if dangerous && !*yes {
 		return ExitDangerous, &ExitError{Code: ExitDangerous, Message: "dangerous operation requires --yes"}
@@ -834,16 +834,16 @@ func exitFromError(err error) (int, error) {
 
 func writeUsage(w io.Writer) error {
 	_, err := fmt.Fprintln(w, `Usage:
-  hloolmail                 Start server
-  hloolmail serve           Start server
-  hloolmail version
-  hloolmail config path|get|set|use
-  hloolmail health
-  hloolmail openapi json|yaml|markdown|skill
-  hloolmail domains list
-  hloolmail mailbox create|list|delete
-  hloolmail mail next|list|read|mark-read|delete|clear
-  hloolmail stats
+  jovemail                 Start server
+  jovemail serve           Start server
+  jovemail version
+  jovemail config path|get|set|use
+  jovemail health
+  jovemail openapi json|yaml|markdown|skill
+  jovemail domains list
+  jovemail mailbox create|list|delete
+  jovemail mail next|list|read|mark-read|delete|clear
+  jovemail stats
 
 Global flags:
   --base-url URL --api-key KEY --profile NAME --output human|json|raw|quiet

@@ -59,10 +59,16 @@ func TestOpenSQLiteConfiguresPragmas(t *testing.T) {
 	}
 }
 
-func TestOpenSQLiteDefaultUsesLegacyDatabaseWhenNewDefaultMissing(t *testing.T) {
+func TestOpenSQLiteMigratesPreviousDefaultWhenOnlyOldExists(t *testing.T) {
 	withTempWorkdir(t)
-	legacy := openSQLiteMarkerDB(t, config.LegacySQLiteDatabaseURL, "legacy")
-	closeGormDB(t, legacy)
+	old := openSQLiteMarkerDB(t, config.PreviousDefaultSQLiteDatabaseURL, "previous")
+	closeGormDB(t, old)
+	if err := os.WriteFile(config.PreviousDefaultSQLiteDatabaseURL+"-wal", []byte("wal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.PreviousDefaultSQLiteDatabaseURL+"-shm", []byte("shm"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	database, err := Open(config.Config{
 		DatabaseDriver: "sqlite",
@@ -73,21 +79,75 @@ func TestOpenSQLiteDefaultUsesLegacyDatabaseWhenNewDefaultMissing(t *testing.T) 
 	}
 	defer closeGormDB(t, database)
 
-	if got := readSQLiteMarker(t, database); got != "legacy" {
-		t.Fatalf("opened marker = %q, want legacy database", got)
+	if got := readSQLiteMarker(t, database); got != "previous" {
+		t.Fatalf("opened marker = %q, want migrated previous database", got)
 	}
-	if sqliteFileExists(config.DefaultSQLiteDatabaseURL) {
-		t.Fatalf("new default database %q should not be created when legacy database exists", config.DefaultSQLiteDatabaseURL)
+	if sqliteFileExists(config.PreviousDefaultSQLiteDatabaseURL) {
+		t.Fatalf("previous default database %q should be renamed away", config.PreviousDefaultSQLiteDatabaseURL)
+	}
+	if !sqliteFileExists(config.DefaultSQLiteDatabaseURL) {
+		t.Fatalf("new default database %q should exist after migration", config.DefaultSQLiteDatabaseURL)
+	}
+	if !sqliteFileExists(config.DefaultSQLiteDatabaseURL+"-wal") || !sqliteFileExists(config.DefaultSQLiteDatabaseURL+"-shm") {
+		t.Fatal("companion -wal/-shm files should migrate with the main database")
+	}
+	if sqliteFileExists(config.PreviousDefaultSQLiteDatabaseURL+"-wal") || sqliteFileExists(config.PreviousDefaultSQLiteDatabaseURL+"-shm") {
+		t.Fatal("previous companion files should be renamed away")
 	}
 }
 
-func TestOpenSQLiteDefaultPrefersNewDefaultWhenItExists(t *testing.T) {
+func TestOpenSQLiteConflictsWhenBothDefaultsExist(t *testing.T) {
 	withTempWorkdir(t)
 	current := openSQLiteMarkerDB(t, config.DefaultSQLiteDatabaseURL, "current")
 	closeGormDB(t, current)
-	legacy := openSQLiteMarkerDB(t, config.LegacySQLiteDatabaseURL, "legacy")
-	closeGormDB(t, legacy)
+	previous := openSQLiteMarkerDB(t, config.PreviousDefaultSQLiteDatabaseURL, "previous")
+	closeGormDB(t, previous)
 
+	_, err := Open(config.Config{
+		DatabaseDriver: "sqlite",
+		DatabaseURL:    config.DefaultSQLiteDatabaseURL,
+	})
+	if err == nil {
+		t.Fatal("expected conflict error when both default databases exist")
+	}
+	if !strings.Contains(err.Error(), "conflict") {
+		t.Fatalf("error = %v, want conflict", err)
+	}
+	if !sqliteFileExists(config.DefaultSQLiteDatabaseURL) || !sqliteFileExists(config.PreviousDefaultSQLiteDatabaseURL) {
+		t.Fatal("conflict path must not delete or merge either database file")
+	}
+}
+
+func TestOpenSQLiteSkipsMigrationForExplicitURL(t *testing.T) {
+	withTempWorkdir(t)
+	previous := openSQLiteMarkerDB(t, config.PreviousDefaultSQLiteDatabaseURL, "previous")
+	closeGormDB(t, previous)
+	explicit := filepath.Join("storage", "custom.db")
+	explicitDB := openSQLiteMarkerDB(t, explicit, "explicit")
+	closeGormDB(t, explicitDB)
+
+	database, err := Open(config.Config{
+		DatabaseDriver: "sqlite",
+		DatabaseURL:    explicit,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeGormDB(t, database)
+
+	if got := readSQLiteMarker(t, database); got != "explicit" {
+		t.Fatalf("opened marker = %q, want explicit", got)
+	}
+	if !sqliteFileExists(config.PreviousDefaultSQLiteDatabaseURL) {
+		t.Fatal("explicit DATABASE_URL must not migrate previous default database")
+	}
+	if sqliteFileExists(config.DefaultSQLiteDatabaseURL) {
+		t.Fatal("explicit DATABASE_URL must not create or rename onto the new default path")
+	}
+}
+
+func TestOpenSQLiteCreatesNewDefaultWhenNoDatabaseExists(t *testing.T) {
+	withTempWorkdir(t)
 	database, err := Open(config.Config{
 		DatabaseDriver: "sqlite",
 		DatabaseURL:    config.DefaultSQLiteDatabaseURL,
@@ -96,9 +156,8 @@ func TestOpenSQLiteDefaultPrefersNewDefaultWhenItExists(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeGormDB(t, database)
-
-	if got := readSQLiteMarker(t, database); got != "current" {
-		t.Fatalf("opened marker = %q, want current database", got)
+	if !sqliteFileExists(config.DefaultSQLiteDatabaseURL) {
+		t.Fatalf("expected new default database at %q", config.DefaultSQLiteDatabaseURL)
 	}
 }
 
@@ -321,7 +380,7 @@ func TestIncrementMessageDailyStatAccumulates(t *testing.T) {
 
 func TestMessageDailyStatUpsertQualifiesCountColumnForPostgres(t *testing.T) {
 	database, err := gorm.Open(postgres.New(postgres.Config{
-		DSN: "postgres://user:pass@127.0.0.1:5432/hloolmail?sslmode=disable",
+		DSN: "postgres://user:pass@127.0.0.1:5432/jovemail?sslmode=disable",
 	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
 	if err != nil {
 		t.Fatal(err)

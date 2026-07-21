@@ -29,7 +29,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const sessionCookieName = "gptmail_session"
+const sessionCookieName = "jovemail_session"
 
 const (
 	registrationVerificationCooldown    = time.Minute
@@ -52,15 +52,6 @@ func (h *Handler) installStatus(c *gin.Context) {
 		"registered_users":     registeredUsers,
 		"hosted_domains":       hostedDomains,
 	}
-	var apiInterfaceSettings models.APIInterfaceSettings
-	yydsCompatibilityEnabled := false
-	if err := h.DB.First(&apiInterfaceSettings, 1).Error; err == nil {
-		yydsCompatibilityEnabled = apiInterfaceSettings.YYDSCompatibilityEnabled
-	}
-	resp["api_interfaces"] = gin.H{
-		"yyds_compatibility_enabled": yydsCompatibilityEnabled,
-	}
-
 	// Public config: always safe to expose (DNS records are public by nature,
 	// public_base_url is the address users already use to reach this service).
 	resp["config"] = gin.H{
@@ -1165,7 +1156,7 @@ func shellQuote(value string) string {
 }
 
 func (h *Handler) installRuntimeConfigLocked() bool {
-	if value := strings.TrimSpace(os.Getenv("HLOOLMAIL_CONFIG_LOCKED")); value != "" {
+	if value := strings.TrimSpace(os.Getenv("JOVEMAIL_CONFIG_LOCKED")); value != "" {
 		return envFlagEnabled(value)
 	}
 	return isContainerRuntime()
@@ -1179,7 +1170,7 @@ func configLockReason(locked bool) string {
 }
 
 func deploymentKind() string {
-	if value := strings.TrimSpace(os.Getenv("HLOOLMAIL_DEPLOYMENT")); value != "" {
+	if value := strings.TrimSpace(os.Getenv("JOVEMAIL_DEPLOYMENT")); value != "" {
 		return strings.ToLower(value)
 	}
 	if isContainerRuntime() {
@@ -1189,10 +1180,10 @@ func deploymentKind() string {
 }
 
 func isContainerRuntime() bool {
-	if value := strings.TrimSpace(os.Getenv("HLOOLMAIL_DEPLOYMENT")); strings.EqualFold(value, "docker") || strings.EqualFold(value, "container") {
+	if value := strings.TrimSpace(os.Getenv("JOVEMAIL_DEPLOYMENT")); strings.EqualFold(value, "docker") || strings.EqualFold(value, "container") {
 		return true
 	}
-	if value := strings.TrimSpace(os.Getenv("HLOOLMAIL_CONTAINER")); envFlagEnabled(value) {
+	if value := strings.TrimSpace(os.Getenv("JOVEMAIL_CONTAINER")); envFlagEnabled(value) {
 		return true
 	}
 	if _, err := os.Stat("/.dockerenv"); err == nil {

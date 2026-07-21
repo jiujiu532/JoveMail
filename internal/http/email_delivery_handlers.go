@@ -112,9 +112,9 @@ func registrationVerificationMessage(email, code string) mailer.Message {
 func loginSettingsTestMessage(recipient string) mailer.Message {
 	return mailer.Message{
 		To:      recipient,
-		Subject: "HloolMail test email",
-		Text:    "This is a test email from HloolMail.",
-		HTML:    "<p>This is a test email from HloolMail.</p>",
+		Subject: "JoveMail test email",
+		Text:    "This is a test email from JoveMail.",
+		HTML:    "<p>This is a test email from JoveMail.</p>",
 	}
 }
 

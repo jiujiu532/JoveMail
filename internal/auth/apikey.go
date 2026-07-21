@@ -53,7 +53,7 @@ func GenerateAPIKey() (plain string, prefix string, err error) {
 	if _, err := rand.Read(random); err != nil {
 		return "", "", err
 	}
-	plain = "key-hloolmail-" + base64.RawURLEncoding.EncodeToString(random)
+	plain = "key-jovemail-" + base64.RawURLEncoding.EncodeToString(random)
 	prefix = plain
 	if len(prefix) > apiKeyPrefixLength {
 		prefix = prefix[:apiKeyPrefixLength]

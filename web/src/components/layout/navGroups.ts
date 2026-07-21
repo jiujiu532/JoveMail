@@ -89,7 +89,6 @@ export function navGroups(user: User, text = currentText()): { title: string; it
           label: text.nav.adminGovernance,
           icon: Network,
           items: [
-            adminSections.apiInterfaces,
             adminSections.shareLinks,
             adminSections.webhooks
           ]

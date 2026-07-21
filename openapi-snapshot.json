@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "HLOOL Mail API",
+    "title": "JoveMail API",
     "version": "0.9.2",
     "description": "由内部 apispec 注册表生成的机器可读 API 元数据。"
   },
@@ -26,7 +26,7 @@
     },
     {
       "name": "网页登录会话 API",
-      "description": "需要 gptmail_session Cookie/会话的 Web Console 端点，不属于 API Key 自动化接口。"
+      "description": "需要 jovemail_session Cookie/会话的 Web Console 端点，不属于 API Key 自动化接口。"
     }
   ],
   "paths": {
@@ -125,7 +125,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/dns-change-sets/{id}/apply": {
@@ -236,7 +236,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/dns-providers": {
@@ -334,7 +334,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "post": {
         "tags": [
@@ -430,7 +430,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/dns-providers/{id}/change-sets": {
@@ -541,7 +541,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/dns-providers/{id}/records": {
@@ -652,7 +652,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/dns-providers/{id}/validate": {
@@ -763,7 +763,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/dns-providers/{id}/zones": {
@@ -874,7 +874,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/docs.md": {
@@ -967,7 +967,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/domains/available": {
@@ -1065,7 +1065,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/email/{id}": {
@@ -1175,7 +1175,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       },
       "get": {
         "tags": [
@@ -1283,7 +1283,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/email/{id}/attachments/{attachment_id}": {
@@ -1404,7 +1404,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/email/{id}/raw": {
@@ -1515,7 +1515,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/email/{id}/read": {
@@ -1625,7 +1625,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/emails": {
@@ -1766,7 +1766,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/emails/clear": {
@@ -1877,7 +1877,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/emails/next": {
@@ -1988,7 +1988,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/extractor-rules": {
@@ -2086,7 +2086,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "post": {
         "tags": [
@@ -2182,7 +2182,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/extractor-rules/{id}": {
@@ -2293,7 +2293,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "patch": {
         "tags": [
@@ -2402,7 +2402,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/generate-email": {
@@ -2526,7 +2526,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/health": {
@@ -2619,7 +2619,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/mailboxes": {
@@ -2748,7 +2748,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/mailboxes/{id}": {
@@ -2859,7 +2859,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/messages/{id}/extractions": {
@@ -2969,7 +2969,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/openapi.json": {
@@ -3063,7 +3063,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/openapi.yaml": {
@@ -3156,7 +3156,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/remote-connection-groups": {
@@ -3266,7 +3266,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "post": {
         "tags": [
@@ -3377,7 +3377,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connection-groups/{id}": {
@@ -3488,7 +3488,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "patch": {
         "tags": [
@@ -3610,7 +3610,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connection-tags": {
@@ -3708,7 +3708,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "post": {
         "tags": [
@@ -3819,7 +3819,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connection-tags/{id}": {
@@ -3930,7 +3930,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections": {
@@ -4069,7 +4069,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "post": {
         "tags": [
@@ -4194,7 +4194,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/batch": {
@@ -4324,7 +4324,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/bulk-delete": {
@@ -4451,7 +4451,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/bulk-sync": {
@@ -4578,7 +4578,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/refresh-jobs": {
@@ -4698,7 +4698,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "post": {
         "tags": [
@@ -4810,7 +4810,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/refresh-jobs/{id}": {
@@ -4931,7 +4931,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/refresh-jobs/{id}/stop": {
@@ -5052,7 +5052,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/refresh-jobs/{id}/stream": {
@@ -5174,7 +5174,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/refresh-logs": {
@@ -5313,7 +5313,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}": {
@@ -5424,7 +5424,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "patch": {
         "tags": [
@@ -5549,7 +5549,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/aliases": {
@@ -5660,7 +5660,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "put": {
         "tags": [
@@ -5785,7 +5785,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/credentials": {
@@ -5911,7 +5911,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/live-messages": {
@@ -6078,7 +6078,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/live-messages/{provider_message_id}/attachments": {
@@ -6199,7 +6199,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/live-messages/{provider_message_id}/attachments/{attachment_id}": {
@@ -6331,7 +6331,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/live-messages/{provider_message_id}/raw": {
@@ -6453,7 +6453,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/live-messages/{provider_message_id}/read": {
@@ -6574,7 +6574,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/messages": {
@@ -6732,7 +6732,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/messages/bulk-read": {
@@ -6859,7 +6859,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/messages/{message_id}": {
@@ -6980,7 +6980,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "get": {
         "tags": [
@@ -7099,7 +7099,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/messages/{message_id}/attachments/download-all": {
@@ -7221,7 +7221,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/messages/{message_id}/attachments/{attachment_id}": {
@@ -7353,7 +7353,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/messages/{message_id}/raw": {
@@ -7475,7 +7475,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/messages/{message_id}/read": {
@@ -7596,7 +7596,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connections/{id}/sync": {
@@ -7707,7 +7707,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-mail": {
@@ -7874,7 +7874,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/remote-mail/accounts": {
@@ -7983,7 +7983,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/remote-mail/messages/{message_id}": {
@@ -8093,7 +8093,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/remote-mail/next": {
@@ -8213,7 +8213,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/share-links": {
@@ -8333,7 +8333,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "post": {
         "tags": [
@@ -8444,7 +8444,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/share-links/{id}": {
@@ -8555,7 +8555,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "get": {
         "tags": [
@@ -8664,7 +8664,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "patch": {
         "tags": [
@@ -8786,7 +8786,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/share-links/{id}/access-logs": {
@@ -8917,7 +8917,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/share-links/{id}/revoke": {
@@ -9028,7 +9028,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/share-links/{id}/rotate-key": {
@@ -9139,7 +9139,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/share-links/{id}/rotate-token": {
@@ -9250,7 +9250,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/shared/{token}": {
@@ -9270,7 +9270,7 @@
             "schema": {
               "type": "string"
             },
-            "example": "share-hloolmail_xxx"
+            "example": "share-jovemail_xxx"
           },
           {
             "name": "key",
@@ -9279,7 +9279,7 @@
             "schema": {
               "type": "string"
             },
-            "example": "sharekey-hloolmail_xxx"
+            "example": "sharekey-jovemail_xxx"
           }
         ],
         "responses": {
@@ -9364,7 +9364,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/shared/{token}/messages": {
@@ -9384,7 +9384,7 @@
             "schema": {
               "type": "string"
             },
-            "example": "share-hloolmail_xxx"
+            "example": "share-jovemail_xxx"
           },
           {
             "name": "key",
@@ -9394,7 +9394,7 @@
             "schema": {
               "type": "string"
             },
-            "example": "sharekey-hloolmail_xxx"
+            "example": "sharekey-jovemail_xxx"
           },
           {
             "name": "page",
@@ -9499,7 +9499,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/shared/{token}/messages/{message_id}": {
@@ -9519,7 +9519,7 @@
             "schema": {
               "type": "string"
             },
-            "example": "share-hloolmail_xxx"
+            "example": "share-jovemail_xxx"
           },
           {
             "name": "message_id",
@@ -9539,7 +9539,7 @@
             "schema": {
               "type": "string"
             },
-            "example": "sharekey-hloolmail_xxx"
+            "example": "sharekey-jovemail_xxx"
           }
         ],
         "responses": {
@@ -9624,7 +9624,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/skill.md": {
@@ -9717,7 +9717,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/stats": {
@@ -9815,7 +9815,7 @@
             }
           }
         },
-        "x-hlool-auth": "X-API-Key"
+        "x-jovemail-auth": "X-API-Key"
       }
     },
     "/api/version": {
@@ -9908,7 +9908,7 @@
             }
           }
         },
-        "x-hlool-auth": "public"
+        "x-jovemail-auth": "public"
       }
     },
     "/api/webhooks": {
@@ -10028,7 +10028,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "post": {
         "tags": [
@@ -10135,7 +10135,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/webhooks/{id}": {
@@ -10246,7 +10246,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       },
       "patch": {
         "tags": [
@@ -10365,7 +10365,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/webhooks/{id}/deliveries": {
@@ -10496,7 +10496,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/webhooks/{id}/rotate-secret": {
@@ -10607,7 +10607,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/webhooks/{id}/test": {
@@ -10718,7 +10718,7 @@
             }
           }
         },
-        "x-hlool-auth": "cookie/session"
+        "x-jovemail-auth": "cookie/session"
       }
     }
   },
@@ -13906,12 +13906,12 @@
       "sessionCookie": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "gptmail_session",
+        "name": "jovemail_session",
         "description": "Web Console 会话专用管理端点使用的会话 Cookie。"
       }
     }
   },
-  "x-hlool-frontend": [
+  "x-jovemail-frontend": [
     {
       "method": "GET",
       "path": "/api/docs.md",
@@ -14303,8 +14303,8 @@
       "method": "GET",
       "path": "/api/shared/:token",
       "auth": "public",
-      "requestPath": "/api/shared/share-hloolmail_xxx",
-      "queryTemplate": "key=sharekey-hloolmail_xxx",
+      "requestPath": "/api/shared/share-jovemail_xxx",
+      "queryTemplate": "key=sharekey-jovemail_xxx",
       "title": "读取分享邮箱",
       "description": "打开分享 token；邮箱分享可用 key 解锁。"
     },
@@ -14312,8 +14312,8 @@
       "method": "GET",
       "path": "/api/shared/:token/messages",
       "auth": "public",
-      "requestPath": "/api/shared/share-hloolmail_xxx/messages",
-      "queryTemplate": "key=sharekey-hloolmail_xxx\u0026page=1\u0026per_page=20",
+      "requestPath": "/api/shared/share-jovemail_xxx/messages",
+      "queryTemplate": "key=sharekey-jovemail_xxx\u0026page=1\u0026per_page=20",
       "title": "分享邮箱邮件列表",
       "description": "列出带 key 的邮箱分享中的邮件。"
     },
@@ -14321,8 +14321,8 @@
       "method": "GET",
       "path": "/api/shared/:token/messages/:message_id",
       "auth": "public",
-      "requestPath": "/api/shared/share-hloolmail_xxx/messages/msg-uuid",
-      "queryTemplate": "key=sharekey-hloolmail_xxx",
+      "requestPath": "/api/shared/share-jovemail_xxx/messages/msg-uuid",
+      "queryTemplate": "key=sharekey-jovemail_xxx",
       "title": "读取分享邮箱邮件",
       "description": "从带 key 的邮箱分享中读取一封邮件。"
     },

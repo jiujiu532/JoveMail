@@ -26,7 +26,6 @@ const enUS: typeof zhCN = {
     'admin-dns': 'DNS Checks',
     'admin-domains': 'Domain Health',
     'admin-quota-alerts': 'Quota Alerts',
-    'admin-api-interfaces': 'API Interfaces',
     'admin-share-links': 'Share Link Governance',
     'admin-webhooks': 'Webhook Governance',
     'admin-audit': 'Audit Logs',
@@ -688,8 +687,6 @@ const enUS: typeof zhCN = {
     authDesc: 'External API automation uses X-API-Key only. Ask the user to add domains, check MX, and create API keys in the web console.',
     responseTitle: 'Response envelope',
     responseDesc: 'JSON APIs return success / data / error. Requests with an API key also include usage.',
-    yydsCompatTitle: 'YYDS compatibility layer',
-    yydsCompatDesc: 'Enabled: YYDS Mail-compatible calls are supported at this interface address.',
     endpointsTitle: 'Common endpoints',
     previewTitle: 'Markdown Preview',
     publicAuth: 'Public',
@@ -853,16 +850,12 @@ const enUS: typeof zhCN = {
       domainHealth: 'Global Domain Check',
       cleanup: 'Cleanup',
       cleanupUnchecked: 'Unchecked',
-      adminToken: 'Admin Token'
     },
     risk: {
       none: 'No apparent config risks',
       mxTarget: 'MX Target',
       devMode: 'Dev mode is on',
       devModeDesc: 'Turn off DEV_MODE in production to prevent auto-verification of test domains.',
-      defaultToken: 'Admin Token uses default value',
-      defaultTokenDesc: 'Replace dev-admin-token or clear ADMIN_TOKEN to rely on login sessions only.',
-      tokenEnabled: 'Admin Token is enabled',
       tokenEnabledDesc: 'Make sure this token is only used on trusted servers and never exposed to browsers or third-party scripts.',
       failedDomains: 'Domains with MX errors',
       failedDomainsDesc: 'Fix unhealthy domains in the global domain check so they are not offered to users.'
@@ -1004,19 +997,7 @@ const enUS: typeof zhCN = {
       disabledToast: 'Webhook disabled',
       deletedToast: 'Webhook deleted'
     },
-    apiInterfaces: {
-      title: 'API Interface Management',
-      desc: 'Control external compatibility interfaces. When disabled, compatibility paths return 404 without consuming API key quota.',
-      save: 'Save',
-      saved: 'API interface settings saved',
-      settingsError: 'Failed to load API interface settings. Refresh and try again.',
-      yydsTitle: 'YYDS Mail Compatibility',
-      yydsPath: 'Base path /yyds/v1',
-      yydsEnabled: 'Enable compatibility layer',
-      yydsEnabledDesc: 'Allow YYDS Mail-compatible calls.',
-      basePathLabel: 'Base path',
-      scopeNote: 'When enabled, this interface can be called at /yyds/v1.'
-    },
+
     quotaAlerts: {
       title: 'Quota Alerts',
       desc: 'Users near public mailbox limits and API keys near API limits appear here',
@@ -1062,7 +1043,6 @@ const enUS: typeof zhCN = {
       targetAPIKey: 'API Key',
       targetMailbox: 'Mailbox',
       targetOAuth: 'OAuth',
-      targetAPIInterface: 'API interface settings',
       colTime: 'Time',
       colAction: 'Action',
       colEvent: 'Event',
@@ -1329,7 +1309,7 @@ const enUS: typeof zhCN = {
     dialogDesc: 'Target URLs should be HTTPS. Deliveries are queued and retried in the background.',
     name: 'Name',
     url: 'URL',
-    urlPlaceholder: 'https://example.com/hlool/webhook',
+    urlPlaceholder: 'https://example.com/jovemail/webhook',
     nameRequired: 'Enter a webhook name',
     urlRequired: 'Enter a target URL',
     urlInvalid: 'Enter a valid URL',

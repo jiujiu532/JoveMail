@@ -24,7 +24,6 @@ const zhCN = {
     'admin-dns': 'DNS 检查',
     'admin-domains': '域名健康',
     'admin-quota-alerts': '额度告警',
-    'admin-api-interfaces': 'API 接口',
     'admin-share-links': '分享链接治理',
     'admin-webhooks': 'Webhook 治理',
     'admin-audit': '审计日志',
@@ -686,8 +685,6 @@ const zhCN = {
     authDesc: '外部 API 自动化只使用 X-API-Key。域名添加、MX 检查和 API key 创建请让用户在 Web 控制台完成。',
     responseTitle: '统一返回',
     responseDesc: 'JSON 接口统一返回 success / data / error，携带 API key 时会附带 usage。',
-    yydsCompatTitle: 'YYDS 兼容层',
-    yydsCompatDesc: '已开启：支持使用 YYDS Mail 兼容方式调用，接口地址如下。',
     endpointsTitle: '常用接口',
     previewTitle: 'Markdown 预览',
     publicAuth: '公开',
@@ -851,16 +848,12 @@ const zhCN = {
       domainHealth: '全局域名检测',
       cleanup: 'Cleanup',
       cleanupUnchecked: '未检查',
-      adminToken: 'Admin Token'
     },
     risk: {
       none: '暂无明显配置风险',
       mxTarget: 'MX 目标',
       devMode: '开发模式开启',
       devModeDesc: '生产环境建议关闭 DEV_MODE，避免测试域名被自动验证。',
-      defaultToken: 'Admin Token 使用默认值',
-      defaultTokenDesc: '请替换 dev-admin-token，或清空 ADMIN_TOKEN 只保留登录态管理。',
-      tokenEnabled: 'Admin Token 已启用',
       tokenEnabledDesc: '确认该 token 只在可信服务端使用，不要暴露给浏览器或第三方脚本。',
       failedDomains: '存在 MX 异常域名',
       failedDomainsDesc: '在全局域名检测中处理异常域名，避免继续对外提供不可收信的域。'
@@ -1002,19 +995,7 @@ const zhCN = {
       disabledToast: 'Webhook 已禁用',
       deletedToast: 'Webhook 已删除'
     },
-    apiInterfaces: {
-      title: 'API 接口管理',
-      desc: '控制对外兼容接口。关闭时兼容路径直接返回 404，且不会消耗 API Key 额度。',
-      save: '保存',
-      saved: 'API 接口设置已保存',
-      settingsError: 'API 接口设置加载失败，请刷新后重试',
-      yydsTitle: 'YYDS Mail 兼容层',
-      yydsPath: '基础路径 /yyds/v1',
-      yydsEnabled: '启用兼容层',
-      yydsEnabledDesc: '开启后支持使用 YYDS Mail 兼容方式调用。',
-      basePathLabel: '基础路径',
-      scopeNote: '开启后支持使用这个接口调用，接口地址为 /yyds/v1。'
-    },
+
     quotaAlerts: {
       title: '额度预警',
       desc: '用户接近公开邮箱额度、API Key 接近 API 额度时会出现在这里',
@@ -1060,7 +1041,6 @@ const zhCN = {
       targetAPIKey: 'API Key',
       targetMailbox: '邮箱',
       targetOAuth: 'OAuth',
-      targetAPIInterface: 'API 接口设置',
       colTime: '时间',
       colAction: '动作',
       colEvent: '事件',
@@ -1327,7 +1307,7 @@ const zhCN = {
     dialogDesc: '目标 URL 默认要求 HTTPS，投递会在后台重试。',
     name: '名称',
     url: 'URL',
-    urlPlaceholder: 'https://example.com/hlool/webhook',
+    urlPlaceholder: 'https://example.com/jovemail/webhook',
     nameRequired: '请输入 Webhook 名称',
     urlRequired: '请输入目标 URL',
     urlInvalid: '请输入有效的 URL',

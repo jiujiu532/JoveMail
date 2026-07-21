@@ -29,7 +29,6 @@ export const queryKeys = {
     domainCheckSettings: ['admin-domain-check-settings'] as const,
     domainCheckRunsRoot: ['admin-domain-check-runs'] as const,
     domainCheckRuns: (page: number, perPage: number) => ['admin-domain-check-runs', page, perPage] as const,
-    apiInterfaceSettings: ['admin-api-interface-settings'] as const,
     auditLogsRoot: ['admin-audit-logs'] as const,
     auditLogs: (filters: object, search: string, page: number, perPage: number) => ['admin-audit-logs', filters, search, page, perPage] as const,
     shareLinksRoot: ['admin-share-links'] as const,

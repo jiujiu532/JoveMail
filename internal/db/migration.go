@@ -35,7 +35,7 @@ func runMigrations(db *gorm.DB, migrationFS fs.FS) error {
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if dialect == "postgres" {
-			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext('hloolmail_schema_migrations'))").Error; err != nil {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext('jovemail_schema_migrations'))").Error; err != nil {
 				return fmt.Errorf("lock schema migrations: %w", err)
 			}
 		}

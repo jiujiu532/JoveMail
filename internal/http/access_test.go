@@ -135,7 +135,7 @@ func TestAPIDocsMarkdownEndpoint(t *testing.T) {
 	if strings.Contains(strings.ToLower(body), "<!doctype html") {
 		t.Fatalf("docs endpoint returned html fallback: %s", body[:min(len(body), 120)])
 	}
-	for _, want := range []string{"HLOOL Mail API 助手指南", "公开 API 边界", "X-API-Key", "/api/generate-email", "/api/mailboxes?page=1&per_page=20", "/api/emails/next?email=", "/api/email/:id/read", "items", "per_page", "total_pages", "messages_deleted"} {
+	for _, want := range []string{"JoveMail API 助手指南", "公开 API 边界", "X-API-Key", "/api/generate-email", "/api/mailboxes?page=1&per_page=20", "/api/emails/next?email=", "/api/email/:id/read", "items", "per_page", "total_pages", "messages_deleted"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("docs body missing %q", want)
 		}
@@ -180,7 +180,7 @@ func TestOpenAPIEndpointsArePublicAndScoped(t *testing.T) {
 		t.Fatalf("expected json content type, got %q", contentType)
 	}
 	body := jsonResponse.Body.String()
-	for _, want := range []string{`"openapi"`, `"/api/openapi.json"`, `"/api/domains/available"`, `"operationId": "generateEmail"`, `"x-hlool-frontend"`} {
+	for _, want := range []string{`"openapi"`, `"/api/openapi.json"`, `"/api/domains/available"`, `"operationId": "generateEmail"`, `"x-jovemail-frontend"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("openapi json missing %q", want)
 		}
@@ -235,7 +235,7 @@ func TestAPISkillMarkdownEndpoint(t *testing.T) {
 		t.Fatalf("expected markdown content type, got %q", contentType)
 	}
 	body := response.Body.String()
-	for _, want := range []string{"name: hlool-mail-api", "HLOOL Mail API Skill", "/api/docs.md", "X-API-Key", "/api/emails/next?email=", "page=1&per_page=20", "items,page,per_page,total,total_pages"} {
+	for _, want := range []string{"name: jovemail-api", "JoveMail API Skill", "/api/docs.md", "X-API-Key", "/api/emails/next?email=", "page=1&per_page=20", "items,page,per_page,total,total_pages"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("skill body missing %q", want)
 		}
@@ -474,9 +474,7 @@ func TestAdminUserAPIKeysEndpointListsSearchesAndReveals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
-		cfg.AdminToken = "test-admin-token"
-	})
+	router := testRouter(t, db)
 	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
 		"email":    "admin@example.com",
 		"password": "password123",
@@ -1549,174 +1547,7 @@ func TestGenerateEmailSubdomainRejectsExactDomainConflict(t *testing.T) {
 	}
 }
 
-func TestYYDSWildcardAccountUsesWildcardOnlyParent(t *testing.T) {
-	db := httpTestDB(t)
-	if err := db.Create(&models.APIInterfaceSettings{ID: 1, YYDSCompatibilityEnabled: true}).Error; err != nil {
-		t.Fatal(err)
-	}
-	hash, err := auth.HashSecret("password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner := models.User{
-		Email:        "yyds-wild@example.com",
-		PasswordHash: hash,
-		Role:         models.UserRoleUser,
-		Enabled:      true,
-		DailyLimit:   1000,
-	}
-	if err := db.Create(&owner).Error; err != nil {
-		t.Fatal(err)
-	}
-	domain := models.Domain{
-		Domain:            "yyds-wild.test",
-		Mode:              models.DomainModePrivate,
-		OwnerID:           &owner.ID,
-		Active:            true,
-		WildcardEnabled:   true,
-		WildcardRequested: true,
-	}
-	if err := db.Create(&domain).Error; err != nil {
-		t.Fatal(err)
-	}
-	router := testRouter(t, db)
-	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "owner-key", 20, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	domainsResponse := perform(router, http.MethodGet, "/yyds/v1/domains", nil, map[string]string{"X-API-Key": plain})
-	if domainsResponse.Code != http.StatusOK {
-		t.Fatalf("yyds domains = %d: %s", domainsResponse.Code, domainsResponse.Body.String())
-	}
-	var domainsBody struct {
-		Data yydsDomainsResponse `json:"data"`
-	}
-	if err := json.Unmarshal(domainsResponse.Body.Bytes(), &domainsBody); err != nil {
-		t.Fatal(err)
-	}
-	if len(domainsBody.Data.PrivateDomains) != 1 ||
-		domainsBody.Data.PrivateDomains[0].Domain != "yyds-wild.test" ||
-		domainsBody.Data.PrivateDomains[0].RootReady ||
-		!domainsBody.Data.PrivateDomains[0].WildcardReady {
-		t.Fatalf("yyds wildcard-only domain listing = %+v", domainsBody.Data.PrivateDomains)
-	}
-
-	starInput := perform(router, http.MethodPost, "/yyds/v1/accounts/wildcard", map[string]any{
-		"localPart": "verify",
-		"domain":    "*.yyds-wild.test",
-		"subdomain": "qa",
-	}, map[string]string{"X-API-Key": plain})
-	if starInput.Code != http.StatusCreated {
-		t.Fatalf("yyds wildcard account with star domain = %d: %s", starInput.Code, starInput.Body.String())
-	}
-	var starBody struct {
-		Data yydsAccountDTO `json:"data"`
-	}
-	if err := json.Unmarshal(starInput.Body.Bytes(), &starBody); err != nil {
-		t.Fatal(err)
-	}
-	if starBody.Data.Address != "verify@qa.yyds-wild.test" ||
-		starBody.Data.Domain != "qa.yyds-wild.test" ||
-		starBody.Data.RootDomain != "yyds-wild.test" ||
-		starBody.Data.Subdomain != "qa" ||
-		starBody.Data.WildcardPattern != "*.yyds-wild.test" ||
-		starBody.Data.Mode != "wildcard" {
-		t.Fatalf("yyds wildcard account response = %+v", starBody.Data)
-	}
-
-	wildcardAddress := perform(router, http.MethodPost, "/yyds/v1/accounts/wildcard", map[string]any{
-		"address": "verify@*.yyds-wild.test",
-	}, map[string]string{"X-API-Key": plain})
-	if wildcardAddress.Code != http.StatusBadRequest {
-		t.Fatalf("yyds wildcard full-address host should be rejected = %d: %s", wildcardAddress.Code, wildcardAddress.Body.String())
-	}
-
-	autoSubdomain := perform(router, http.MethodPost, "/yyds/v1/accounts/wildcard", map[string]any{
-		"localPart": "auto-label",
-		"domain":    "yyds-wild.test",
-	}, map[string]string{"X-API-Key": plain})
-	if autoSubdomain.Code != http.StatusCreated {
-		t.Fatalf("yyds automatic subdomain label = %d: %s", autoSubdomain.Code, autoSubdomain.Body.String())
-	}
-	var autoBody struct {
-		Data yydsAccountDTO `json:"data"`
-	}
-	if err := json.Unmarshal(autoSubdomain.Body.Bytes(), &autoBody); err != nil {
-		t.Fatal(err)
-	}
-	if autoBody.Data.Subdomain == "" ||
-		strings.Contains(autoBody.Data.Domain, "*") ||
-		autoBody.Data.Domain != autoBody.Data.Subdomain+".yyds-wild.test" ||
-		autoBody.Data.Address != "auto-label@"+autoBody.Data.Domain {
-		t.Fatalf("yyds automatic subdomain response = %+v", autoBody.Data)
-	}
-
-	randomParent := perform(router, http.MethodPost, "/yyds/v1/accounts/wildcard", map[string]any{
-		"localPart": "auto",
-		"subdomain": "run",
-	}, map[string]string{"X-API-Key": plain})
-	if randomParent.Code != http.StatusCreated {
-		t.Fatalf("yyds wildcard account random parent = %d: %s", randomParent.Code, randomParent.Body.String())
-	}
-	if !strings.Contains(randomParent.Body.String(), "auto@run.yyds-wild.test") {
-		t.Fatalf("yyds wildcard random parent body = %s", randomParent.Body.String())
-	}
-}
-
-func TestYYDSWildcardAccountRejectsExactDomainConflict(t *testing.T) {
-	db := httpTestDB(t)
-	if err := db.Create(&models.APIInterfaceSettings{ID: 1, YYDSCompatibilityEnabled: true}).Error; err != nil {
-		t.Fatal(err)
-	}
-	hash, err := auth.HashSecret("password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	parentOwner := models.User{Email: "yyds-parent@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, DailyLimit: 1000}
-	childOwner := models.User{Email: "yyds-child@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, DailyLimit: 1000}
-	if err := db.Create(&parentOwner).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&childOwner).Error; err != nil {
-		t.Fatal(err)
-	}
-	parent := models.Domain{
-		Domain:            "yyds-conflict.test",
-		Mode:              models.DomainModePrivate,
-		OwnerID:           &parentOwner.ID,
-		Active:            true,
-		WildcardEnabled:   true,
-		WildcardRequested: true,
-	}
-	child := models.Domain{
-		Domain:     "shop.yyds-conflict.test",
-		Mode:       models.DomainModePrivate,
-		OwnerID:    &childOwner.ID,
-		Active:     true,
-		MXVerified: true,
-	}
-	if err := db.Create(&parent).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&child).Error; err != nil {
-		t.Fatal(err)
-	}
-	router := testRouter(t, db)
-	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&parentOwner.ID, "parent-key", 20, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	response := perform(router, http.MethodPost, "/yyds/v1/accounts/wildcard", map[string]any{
-		"localPart": "verify",
-		"domain":    "yyds-conflict.test",
-		"subdomain": "shop",
-	}, map[string]string{"X-API-Key": plain})
-	if response.Code != http.StatusConflict {
-		t.Fatalf("yyds exact-domain conflict = %d: %s", response.Code, response.Body.String())
-	}
-}
 
 func TestGenerateEmailWithoutDomainKeepsPublicOnlyDefault(t *testing.T) {
 	db := httpTestDB(t)
@@ -3198,9 +3029,7 @@ func TestSessionOnlyRoutesIgnoreAPIKeyQuota(t *testing.T) {
 
 func TestAdminRoutesRejectAdminTokenOnly(t *testing.T) {
 	db := httpTestDB(t)
-	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
-		cfg.AdminToken = "test-admin-token"
-	})
+	router := testRouter(t, db)
 	headers := map[string]string{"X-Admin-Token": "test-admin-token"}
 	routes := []struct {
 		method string
@@ -4196,18 +4025,15 @@ func TestInstallStatusRedactsInstalledAnonymousInternalResponse(t *testing.T) {
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&models.APIInterfaceSettings{ID: 1, YYDSCompatibilityEnabled: true}).Error; err != nil {
-		t.Fatal(err)
-	}
-	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
+		router := testRouterWithConfig(t, db, func(cfg *config.Config) {
 		cfg.HTTPAddr = ":3000"
 		cfg.SMTPAddr = ":2525"
 		cfg.PublicBaseURL = "https://mail.example.com"
 		cfg.MailHostname = "mail.example.com"
 		cfg.ExpectedMX = "mail.example.com"
 		cfg.DatabaseDriver = "postgres"
-		cfg.DatabaseURL = "postgres://user:pass@127.0.0.1:5432/hloolmail?sslmode=disable"
-		cfg.EnvPath = "/opt/hloolmail/.env"
+		cfg.DatabaseURL = "postgres://user:pass@127.0.0.1:5432/jovemail?sslmode=disable"
+		cfg.EnvPath = "/opt/jovemail/.env"
 	})
 
 	status := perform(router, http.MethodGet, "/api/install/status", nil, nil)
@@ -4224,17 +4050,10 @@ func TestInstallStatusRedactsInstalledAnonymousInternalResponse(t *testing.T) {
 	if !anonymous.Success || anonymous.Data["installed"] != true {
 		t.Fatalf("unexpected anonymous status: %s", status.Body.String())
 	}
-	for _, required := range []string{"config", "site_api_calls_today", "registered_users", "hosted_domains", "api_interfaces"} {
+	for _, required := range []string{"config", "site_api_calls_today", "registered_users", "hosted_domains"} {
 		if _, exists := anonymous.Data[required]; !exists {
 			t.Fatalf("anonymous install status missing public %q: %s", required, status.Body.String())
 		}
-	}
-	apiInterfaces, ok := anonymous.Data["api_interfaces"].(map[string]any)
-	if !ok {
-		t.Fatalf("anonymous install status api_interfaces should be an object: %s", status.Body.String())
-	}
-	if apiInterfaces["yyds_compatibility_enabled"] != true {
-		t.Fatalf("anonymous install status should expose enabled YYDS compatibility flag: %s", status.Body.String())
 	}
 	publicConfig, ok := anonymous.Data["config"].(map[string]any)
 	if !ok {
@@ -4292,8 +4111,8 @@ func TestInstallStatusRedactsInstalledAnonymousInternalResponse(t *testing.T) {
 }
 
 func TestInstallStatusReportsContainerConfigLock(t *testing.T) {
-	t.Setenv("HLOOLMAIL_DEPLOYMENT", "docker")
-	t.Setenv("HLOOLMAIL_CONFIG_LOCKED", "true")
+	t.Setenv("JOVEMAIL_DEPLOYMENT", "docker")
+	t.Setenv("JOVEMAIL_CONFIG_LOCKED", "true")
 	db := httpTestDB(t)
 	router := testRouter(t, db)
 
@@ -4324,7 +4143,7 @@ func TestInstallStatusReportsContainerConfigLock(t *testing.T) {
 }
 
 func TestInstallPreservesRuntimeConfigWhenLocked(t *testing.T) {
-	t.Setenv("HLOOLMAIL_CONFIG_LOCKED", "true")
+	t.Setenv("JOVEMAIL_CONFIG_LOCKED", "true")
 	db := httpTestDB(t)
 	envPath := filepath.Join(t.TempDir(), ".env")
 	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
@@ -4334,7 +4153,7 @@ func TestInstallPreservesRuntimeConfigWhenLocked(t *testing.T) {
 		cfg.MailHostname = "mail.example.com"
 		cfg.ExpectedMX = "mail.example.com"
 		cfg.DatabaseDriver = "postgres"
-		cfg.DatabaseURL = "postgres://user:pass@postgres:5432/hloolmail?sslmode=disable"
+		cfg.DatabaseURL = "postgres://user:pass@postgres:5432/jovemail?sslmode=disable"
 		cfg.DevMode = false
 		cfg.PublicIndexing = config.PublicIndexingNone
 		cfg.EnvPath = envPath
@@ -4344,7 +4163,7 @@ func TestInstallPreservesRuntimeConfigWhenLocked(t *testing.T) {
 		"admin_email":     "admin@example.com",
 		"admin_password":  "password123",
 		"database_driver": "sqlite",
-		"database_url":    "postgres://***:***@postgres:5432/hloolmail?sslmode=disable",
+		"database_url":    "postgres://***:***@postgres:5432/jovemail?sslmode=disable",
 		"public_base_url": "https://changed.example.com",
 		"mail_hostname":   "changed.example.com",
 		"expected_mx":     "changed.example.com",
@@ -4376,7 +4195,7 @@ func TestInstallPreservesRuntimeConfigWhenLocked(t *testing.T) {
 		`PUBLIC_BASE_URL="https://mail.example.com"`,
 		`MAIL_HOSTNAME="mail.example.com"`,
 		`DATABASE_DRIVER="postgres"`,
-		`DATABASE_URL="postgres://user:pass@postgres:5432/hloolmail?sslmode=disable"`,
+		`DATABASE_URL="postgres://user:pass@postgres:5432/jovemail?sslmode=disable"`,
 		`DEV_MODE="false"`,
 		`PUBLIC_INDEXING="none"`,
 	} {
@@ -4397,7 +4216,7 @@ func TestInstallBuildsPostgresURLFromParts(t *testing.T) {
 		DatabaseDriver:   "postgres",
 		DatabaseHost:     "db.example.com",
 		DatabasePort:     "5432",
-		DatabaseName:     "hloolmail",
+		DatabaseName:     "jovemail",
 		DatabaseUser:     "mailuser",
 		DatabasePassword: "p@ss word",
 		DatabaseSSLMode:  "require",
@@ -4411,7 +4230,7 @@ func TestInstallBuildsPostgresURLFromParts(t *testing.T) {
 	if err := input.applyDefaults(config.Config{}); err != nil {
 		t.Fatal(err)
 	}
-	want := "postgres://mailuser:p%40ss%20word@db.example.com:5432/hloolmail?sslmode=require"
+	want := "postgres://mailuser:p%40ss%20word@db.example.com:5432/jovemail?sslmode=require"
 	if input.DatabaseURL != want {
 		t.Fatalf("database url = %q, want %q", input.DatabaseURL, want)
 	}
@@ -4441,14 +4260,14 @@ func TestFriendlyDatabaseSetupErrorExplainsPostgresSchemaPermission(t *testing.T
 	message := friendlyDatabaseSetupError(
 		"migrate",
 		errors.New("ERROR: permission denied for schema public (SQLSTATE 42501)"),
-		"postgres://hlooltest:secret@127.0.0.1:5432/hlooltest?sslmode=disable",
+		"postgres://jovemailtest:secret@127.0.0.1:5432/jovemailtest?sslmode=disable",
 	)
 	for _, want := range []string{
 		"数据库迁移失败",
 		"public schema",
 		"建表/改表权限",
-		"/www/server/pgsql/bin/psql -U postgres -d 'hlooltest'",
-		`ALTER DATABASE "hlooltest" OWNER TO "hlooltest"`,
+		"/www/server/pgsql/bin/psql -U postgres -d 'jovemailtest'",
+		`ALTER DATABASE "jovemailtest" OWNER TO "jovemailtest"`,
 		"SQLSTATE 42501",
 	} {
 		if !strings.Contains(message, want) {
@@ -4698,7 +4517,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&models.User{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{}, &models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{}, &models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{}, &models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{}, &models.AuditLog{}, &models.SystemQuotaSettings{}, &models.APIInterfaceSettings{}, &models.LoginSettings{}, &models.RemoteConnection{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{}, &models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{}, &models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{}, &models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{}, &models.AuditLog{}, &models.SystemQuotaSettings{}, &models.LoginSettings{}, &models.RemoteConnection{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

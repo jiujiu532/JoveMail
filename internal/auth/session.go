@@ -21,7 +21,7 @@ var ErrSessionInvalid = errors.New("session invalid")
 const (
 	sessionSecretBytes  = 32
 	sessionTokenIDBytes = 32
-	sessionIssuer       = "gptmail"
+	sessionIssuer       = "jovemail"
 	sessionClockSkew    = 30 * time.Second
 )
 

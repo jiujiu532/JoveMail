@@ -776,7 +776,7 @@ func (h *Handler) filterAvailablePublicDomains(domains []models.Domain, actor *r
 }
 
 // subdomainLabelForHost returns the label(s) under root for a mailbox host.
-// First-party generate-email responses use this neutral helper (not YYDS naming).
+// First-party generate-email responses use this neutral helper.
 func subdomainLabelForHost(host, root string) string {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	root = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(root)), ".")

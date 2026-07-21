@@ -48,21 +48,21 @@ func TestWorkerSignsAndMarksSuccess(t *testing.T) {
 		if string(body) != delivery.PayloadJSON {
 			t.Fatalf("payload = %s, want %s", string(body), delivery.PayloadJSON)
 		}
-		if req.Header.Get("X-Hlool-Event") != models.WebhookEventMessageReceived {
-			t.Fatalf("event header = %q", req.Header.Get("X-Hlool-Event"))
+		if req.Header.Get("X-Jovemail-Event") != models.WebhookEventMessageReceived {
+			t.Fatalf("event header = %q", req.Header.Get("X-Jovemail-Event"))
 		}
-		if req.Header.Get("X-Hlool-Delivery") != delivery.ID {
-			t.Fatalf("delivery header = %q", req.Header.Get("X-Hlool-Delivery"))
+		if req.Header.Get("X-Jovemail-Delivery") != delivery.ID {
+			t.Fatalf("delivery header = %q", req.Header.Get("X-Jovemail-Delivery"))
 		}
-		if req.Header.Get("X-Hlool-Timestamp") != now.Format(time.RFC3339) {
-			t.Fatalf("timestamp header = %q", req.Header.Get("X-Hlool-Timestamp"))
+		if req.Header.Get("X-Jovemail-Timestamp") != now.Format(time.RFC3339) {
+			t.Fatalf("timestamp header = %q", req.Header.Get("X-Jovemail-Timestamp"))
 		}
-		if req.Header.Get("X-Hlool-Attempt") != "1" {
-			t.Fatalf("attempt header = %q", req.Header.Get("X-Hlool-Attempt"))
+		if req.Header.Get("X-Jovemail-Attempt") != "1" {
+			t.Fatalf("attempt header = %q", req.Header.Get("X-Jovemail-Attempt"))
 		}
 		wantSig := "v1=" + Sign(endpoint.Secret, now.Format(time.RFC3339), delivery.ID, []byte(delivery.PayloadJSON))
-		if req.Header.Get("X-Hlool-Signature") != wantSig {
-			t.Fatalf("signature = %q, want %q", req.Header.Get("X-Hlool-Signature"), wantSig)
+		if req.Header.Get("X-Jovemail-Signature") != wantSig {
+			t.Fatalf("signature = %q, want %q", req.Header.Get("X-Jovemail-Signature"), wantSig)
 		}
 		return webhookHTTPResponse(http.StatusAccepted, "accepted"), nil
 	})}

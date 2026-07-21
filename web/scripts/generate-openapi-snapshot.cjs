@@ -21,8 +21,8 @@ const result = spawnSync(
     encoding: 'utf8',
     env: {
       ...process.env,
-      HLOOLMAIL_BASE_URL: 'http://localhost:3000',
-      HLOOLMAIL_OUTPUT: 'raw'
+      JOVEMAIL_BASE_URL: 'http://localhost:3000',
+      JOVEMAIL_OUTPUT: 'raw'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   }

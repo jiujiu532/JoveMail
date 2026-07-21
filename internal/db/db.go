@@ -41,7 +41,10 @@ func Open(cfg config.Config) (*gorm.DB, error) {
 }
 
 func openSQLite(dsn string, gormConfig *gorm.Config) (*gorm.DB, error) {
-	dsn = resolveSQLiteDefaultDSN(dsn)
+	dsn, err := prepareDefaultSQLiteDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Dir(dsn)
 	if err := os.MkdirAll(dir, 0o755); err != nil && dir != "." {
 		return nil, err
@@ -60,20 +63,72 @@ func openSQLite(dsn string, gormConfig *gorm.Config) (*gorm.DB, error) {
 	return db, nil
 }
 
-func resolveSQLiteDefaultDSN(dsn string) string {
-	defaults := []struct {
-		current string
-		legacy  string
+// prepareDefaultSQLiteDSN renames the previous product default SQLite database
+// (and existing -wal/-shm companions) onto the current default path when the
+// configured DSN is exactly one of the built-in defaults. Explicit DATABASE_URL
+// values never migrate. Concurrent old+new main files fail closed.
+func prepareDefaultSQLiteDSN(dsn string) (string, error) {
+	dsn = strings.TrimSpace(dsn)
+	pairs := []struct {
+		current  string
+		previous string
 	}{
-		{current: config.DefaultSQLiteDatabaseURL, legacy: config.LegacySQLiteDatabaseURL},
-		{current: config.DefaultDockerSQLiteDatabaseURL, legacy: config.LegacyDockerSQLiteDatabaseURL},
+		{current: config.DefaultSQLiteDatabaseURL, previous: config.PreviousDefaultSQLiteDatabaseURL},
+		{current: config.DefaultDockerSQLiteDatabaseURL, previous: config.PreviousDefaultDockerSQLiteDatabaseURL},
 	}
-	for _, pair := range defaults {
-		if sameSQLitePath(dsn, pair.current) && sqliteFileExists(pair.legacy) && !sqliteFileExists(pair.current) {
-			return pair.legacy
+	for _, pair := range pairs {
+		if !sameSQLitePath(dsn, pair.current) {
+			continue
+		}
+		if err := maybeMigrateDefaultSQLite(pair.previous, pair.current); err != nil {
+			return "", err
+		}
+		return pair.current, nil
+	}
+	return dsn, nil
+}
+
+func maybeMigrateDefaultSQLite(previousMain, currentMain string) error {
+	previousExists := sqliteFileExists(previousMain)
+	currentExists := sqliteFileExists(currentMain)
+	switch {
+	case previousExists && currentExists:
+		return fmt.Errorf(
+			"sqlite default database conflict: both %q and %q exist; back up both files, keep exactly one main database (plus its -wal/-shm companions if any), then restart; automatic merge/overwrite is refused",
+			previousMain,
+			currentMain,
+		)
+	case !previousExists:
+		return nil
+	}
+
+	// Rename previous main + existing companions only when the current side has
+	// no main/companion files yet (fail closed on partial target presence).
+	companions := []string{"", "-wal", "-shm"}
+	for _, suffix := range companions {
+		if suffix == "" {
+			continue
+		}
+		if sqliteFileExists(currentMain + suffix) {
+			return fmt.Errorf(
+				"sqlite default database migration refused: target companion %q already exists while migrating from %q; resolve manually",
+				currentMain+suffix,
+				previousMain,
+			)
 		}
 	}
-	return dsn
+
+	for _, suffix := range companions {
+		src := previousMain + suffix
+		dst := currentMain + suffix
+		if suffix != "" && !sqliteFileExists(src) {
+			continue
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return fmt.Errorf("sqlite default database migration rename %q -> %q failed: %w; restore from backup and retry", src, dst, err)
+		}
+	}
+	return nil
 }
 
 func sameSQLitePath(a, b string) bool {
@@ -198,7 +253,6 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.DomainCheckResultRecord{},
 		&models.AuditLog{},
 		&models.SystemQuotaSettings{},
-		&models.APIInterfaceSettings{},
 		&models.LoginSettings{},
 	); err != nil {
 		return err
@@ -764,25 +818,6 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		// race: another request may have created it
-		if err2 := db.First(&settings).Error; err2 != nil {
-			return nil, err
-		}
-		return &settings, nil
-	}
-	return &settings, nil
-}
-
-func EnsureAPIInterfaceSettings(db *gorm.DB) (*models.APIInterfaceSettings, error) {
-	var settings models.APIInterfaceSettings
-	err := db.First(&settings).Error
-	if err == nil {
-		return &settings, nil
-	}
-	if err != gorm.ErrRecordNotFound {
-		return nil, err
-	}
-	settings = models.APIInterfaceSettings{ID: 1}
-	if err := db.Create(&settings).Error; err != nil {
 		if err2 := db.First(&settings).Error; err2 != nil {
 			return nil, err
 		}

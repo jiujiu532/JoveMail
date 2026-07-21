@@ -348,8 +348,7 @@ func TestAdminShareLinksGlobalManagement(t *testing.T) {
 	ownerMailbox := createShareTestMailbox(t, db, owner, ownerDomain, "owner@global-owner.test")
 	adminMailbox := createShareTestMailbox(t, db, admin, adminDomain, "admin@global-admin.test")
 	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
-		cfg.AdminToken = "test-admin-token"
-	})
+			})
 	ownerLogin := loginShareTestUser(t, router, owner.Email)
 	adminLogin := loginShareTestUser(t, router, admin.Email)
 

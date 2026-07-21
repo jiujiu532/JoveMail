@@ -2,7 +2,6 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import type { UseMutationOptions } from '@tanstack/react-query';
 import type {
   AdminDomainHealth,
-  APIInterfaceSettings,
   DomainCheckRun,
   DomainCheckSettings
 } from '../../../types';
@@ -13,12 +12,10 @@ import {
   fetchAdminQuotaAlerts,
   fetchAdminStats,
   fetchAdminTimeseries,
-  fetchAPIInterfaceSettings,
   fetchDomainCheckRuns,
   fetchDomainCheckSettings,
   recheckDomain,
   runDomainCheck,
-  saveAPIInterfaceSettings,
   saveDomainCheckSettings,
   updateDomainMode,
   type AdminTimeseriesRangeValue,
@@ -98,21 +95,6 @@ export function useRunDomainCheckMutation(options?: MutationOptions<{ run: Domai
   });
 }
 
-export function useAPIInterfaceSettingsQuery() {
-  return useQuery({
-    queryKey: queryKeys.admin.apiInterfaceSettings,
-    queryFn: fetchAPIInterfaceSettings,
-    retry: false,
-    staleTime: 30_000
-  });
-}
-
-export function useSaveAPIInterfaceSettingsMutation(options?: MutationOptions<APIInterfaceSettings, Pick<APIInterfaceSettings, 'yyds_compatibility_enabled'>>) {
-  return useMutation({
-    mutationFn: saveAPIInterfaceSettings,
-    ...options
-  });
-}
 
 export function useRecheckDomainMutation(options?: MutationOptions<unknown, AdminDomainHealth>) {
   return useMutation({

@@ -94,9 +94,6 @@ export function configRisks(stats?: AdminStats) {
   if (stats.dev_mode) {
     risks.push({ level: 'warning', title: text.admin.risk.devMode, desc: text.admin.risk.devModeDesc });
   }
-  if (stats.admin_token_enabled) {
-    risks.push({ level: 'warning', title: text.admin.risk.tokenEnabled, desc: text.admin.risk.tokenEnabledDesc });
-  }
   if ((stats.failed_domains || 0) > 0) {
     risks.push({ level: 'warning', title: text.admin.risk.failedDomains, desc: text.admin.risk.failedDomainsDesc });
   }

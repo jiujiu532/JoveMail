@@ -64,7 +64,7 @@ Windows local stack (needs `.env`):
 - `start-frontend.bat` → Vite `http://127.0.0.1:5173` (API must already run)
 - `start-dev.bat` → both
 
-Defaults from `.env.example`: HTTP `:3000`, SMTP `:2525`, SQLite `storage/hlool-mail.db`.
+Defaults from `.env.example`: HTTP `:3000`, SMTP `:2525`, SQLite `storage/jovemail.db`.
 
 Lint: `golangci-lint` via `.golangci.yml` (v2). Prefer package-scoped `go test` before full `./...` when iterating.
 
@@ -97,8 +97,8 @@ Lint: `golangci-lint` via `.golangci.yml` (v2). Prefer package-scoped `go test` 
 
 ## Verify before calling done
 
-1. Relevant `go test` packages green  
-2. `go build ./cmd/server ./cmd/worker`  
-3. If routes/schemas changed: `npm run check:api` (or `gen:api` + intentional snapshot commit)  
-4. If UI changed: `cd web && npm run build`  
-5. No secrets in responses, logs, OpenAPI examples, or fixtures  
+1. Relevant `go test` packages green
+2. `go build ./cmd/server ./cmd/worker`
+3. If routes/schemas changed: `npm run check:api` (or `gen:api` + intentional snapshot commit)
+4. If UI changed: `cd web && npm run build`
+5. No secrets in responses, logs, OpenAPI examples, or fixtures

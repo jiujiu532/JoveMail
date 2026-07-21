@@ -29,7 +29,7 @@ func TestAPIKeyHashVerifyAndQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key.KeyPrefix[:14] != "key-hloolmail-" || plain[:14] != "key-hloolmail-" {
+	if key.KeyPrefix[:13] != "key-jovemail-" || plain[:13] != "key-jovemail-" {
 		t.Fatalf("unexpected api key format: plain=%q prefix=%q", plain, key.KeyPrefix)
 	}
 	if plain == "" || key.KeyHash == plain {

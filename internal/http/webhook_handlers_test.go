@@ -236,8 +236,7 @@ func TestAdminWebhookGlobalManagement(t *testing.T) {
 	createShareTestMailbox(t, db, owner, ownerDomain, "owner@global-webhook-owner.test")
 	createShareTestMailbox(t, db, admin, adminDomain, "admin@global-webhook-admin.test")
 	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
-		cfg.AdminToken = "test-admin-token"
-	})
+			})
 	ownerLogin := loginShareTestUser(t, router, owner.Email)
 	regularLogin := loginShareTestUser(t, router, regular.Email)
 	adminLogin := loginShareTestUser(t, router, admin.Email)

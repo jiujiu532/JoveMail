@@ -16,10 +16,13 @@ const InsecureDefaultSecret = "change-this-in-production"
 const minProductionSecretLength = 16
 
 const (
-	DefaultSQLiteDatabaseURL       = "storage/hlool-mail.db"
-	LegacySQLiteDatabaseURL        = "storage/gptmail.db"
-	DefaultDockerSQLiteDatabaseURL = "/app/storage/hlool-mail.db"
-	LegacyDockerSQLiteDatabaseURL  = "/app/storage/gptmail.db"
+	// Default host/container SQLite paths for JoveMail.
+	DefaultSQLiteDatabaseURL       = "storage/jovemail.db"
+	DefaultDockerSQLiteDatabaseURL = "/app/storage/jovemail.db"
+
+	// Previous default product DB (auto-renamed only when using the new default URL).
+	PreviousDefaultSQLiteDatabaseURL       = "storage/hlool-mail.db"
+	PreviousDefaultDockerSQLiteDatabaseURL = "/app/storage/hlool-mail.db"
 )
 
 const (
@@ -43,8 +46,6 @@ type Config struct {
 	MaxMessageBytes                    int64
 	MaxAttachmentBytes                 int64
 	MessageRetention                   time.Duration
-	AdminToken                         string
-	AllowLegacyAdminToken              bool
 	DevMode                            bool
 	AllowedOrigin                      string
 	InboxTokenSecret                   string
@@ -95,8 +96,6 @@ func Load() Config {
 		MaxMessageBytes:                    maxMessageBytes,
 		MaxAttachmentBytes:                 getInt64("MAX_ATTACHMENT_BYTES", maxMessageBytes),
 		MessageRetention:                   time.Duration(retentionHours) * time.Hour,
-		AdminToken:                         getEnv("ADMIN_TOKEN", ""),
-		AllowLegacyAdminToken:              getBool("ALLOW_LEGACY_ADMIN_TOKEN", false),
 		DevMode:                            getBool("DEV_MODE", false),
 		AllowedOrigin:                      getEnv("ALLOWED_ORIGIN", ""),
 		InboxTokenSecret:                   getEnv("INBOX_TOKEN_SECRET", InsecureDefaultSecret),

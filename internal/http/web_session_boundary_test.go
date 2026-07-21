@@ -216,7 +216,7 @@ func TestInvalidAPIKeyAttemptsArePreAuthRateLimited(t *testing.T) {
 }
 
 func TestAPIKeyAttemptFingerprintDoesNotExposeSecret(t *testing.T) {
-	secret := "key-hloolmail-this-is-a-test-secret"
+	secret := "key-jovemail-this-is-a-test-secret"
 	fingerprint := apiKeyAttemptFingerprint(secret)
 	if fingerprint == "" || len(fingerprint) >= len(secret) {
 		t.Fatalf("unexpected fingerprint length %q", fingerprint)

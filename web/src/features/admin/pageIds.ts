@@ -3,7 +3,6 @@ export const adminPageDefinitions = [
   { page: 'admin-dns', legacyTab: 'dns' },
   { page: 'admin-domains', legacyTab: 'domainHealth' },
   { page: 'admin-quota-alerts', legacyTab: 'quotaAlerts' },
-  { page: 'admin-api-interfaces', legacyTab: 'apiInterfaces' },
   { page: 'admin-share-links', legacyTab: 'shareLinks' },
   { page: 'admin-webhooks', legacyTab: 'webhooks' },
   { page: 'admin-audit', legacyTab: 'audit' }

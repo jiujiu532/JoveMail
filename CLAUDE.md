@@ -50,7 +50,7 @@ Node engines: `^20.19.0 || >=22.12.0`.
 
 ### Local Windows stack
 
-Needs a root `.env` (see `.env.example`). Defaults: HTTP `:3000`, SMTP `:2525`, SQLite `storage/hlool-mail.db`.
+Needs a root `.env` (see `.env.example`). Defaults: HTTP `:3000`, SMTP `:2525`, SQLite `storage/jovemail.db`.
 
 - `start-api.bat` → `go run ./cmd/server` (sets a local `SECRET_ENCRYPTION_KEY` if unset)
 - `start-frontend.bat` → Vite `http://127.0.0.1:5173` (API must already run)
@@ -133,8 +133,8 @@ Project agent notes also live in root `AGENTS.md` (kept in sync with this archit
 
 ## Verify before calling done
 
-1. Relevant `go test` packages green  
-2. `go build ./cmd/server ./cmd/worker`  
-3. If routes/schemas changed: `cd web && npm run check:api` (or `gen:api` + intentional snapshot commit)  
-4. If UI changed: `cd web && npm run build` (and `npm test` when touching tested modules)  
-5. No secrets in responses, logs, OpenAPI examples, or fixtures  
+1. Relevant `go test` packages green
+2. `go build ./cmd/server ./cmd/worker`
+3. If routes/schemas changed: `cd web && npm run check:api` (or `gen:api` + intentional snapshot commit)
+4. If UI changed: `cd web && npm run build` (and `npm test` when touching tested modules)
+5. No secrets in responses, logs, OpenAPI examples, or fixtures

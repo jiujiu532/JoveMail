@@ -958,7 +958,7 @@ func (h *Handler) consumeOAuthState(c *gin.Context, provider string) (oauthState
 }
 
 func oauthStateCookieName(provider string) string {
-	return "gptmail_oauth_state_" + provider
+	return "jovemail_oauth_state_" + provider
 }
 
 func setOAuthCookie(c *gin.Context, name, value string, ttl time.Duration) {

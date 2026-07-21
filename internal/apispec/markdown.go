@@ -7,7 +7,7 @@ func Markdown(cfg Config) string {
 	expectedMX := strings.TrimRight(firstNonEmpty(cfg.ExpectedMX, "mail.example.com"), ".")
 
 	lines := []string{
-		"# HLOOL Mail API 助手指南",
+		"# JoveMail API 助手指南",
 		"",
 		"本文档和 OpenAPI 文档来自同一份接口注册表。不要反向猜测服务、隐藏端点或未声明参数；只使用这里描述的公开 API 行为。",
 		"",
@@ -16,7 +16,7 @@ func Markdown(cfg Config) string {
 		"OpenAPI JSON: `" + baseURL + "/api/openapi.json`",
 		"OpenAPI YAML: `" + baseURL + "/api/openapi.yaml`",
 		"主自动化端点使用 `/api/` 前缀。",
-		"HLOOL Mail 是开源且可自部署的项目。复制示例到其他环境时，请把 Base URL 换成用户自己的 HLOOL Mail 实例地址，不要假设存在固定官方 API 域名。",
+		"JoveMail 是开源且可自部署的项目。复制示例到其他环境时，请把 Base URL 换成用户自己的 JoveMail 实例地址，不要假设存在固定官方 API 域名。",
 		"",
 		"## 认证",
 		"",
@@ -198,13 +198,13 @@ func Markdown(cfg Config) string {
 		"",
 		"## Web 会话 API 端点",
 		"",
-		"这些端点需要 Web Console 的 `gptmail_session` cookie/会话，不能通过 API Key 自动化调用。",
+		"这些端点需要 Web Console 的 `jovemail_session` cookie/会话，不能通过 API Key 自动化调用。",
 		"",
 		endpointTable(WebSessionOperations()),
 		"",
 		"## Web 会话 · Gmail / Outlook 远程邮箱管理",
 		"",
-		"远程邮箱管理是 **Web Console 会话 API**，只接受 `gptmail_session` cookie，**不要**发送 `X-API-Key`。",
+		"远程邮箱管理是 **Web Console 会话 API**，只接受 `jovemail_session` cookie，**不要**发送 `X-API-Key`。",
 		"这些接口管理的是外部 Gmail/Outlook 连接与已导入快照，**不是**本地域名收件箱。",
 		"",
 		"### 边界（必读）",

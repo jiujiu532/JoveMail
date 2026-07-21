@@ -3,7 +3,6 @@ import {
   BarChart3,
   Database,
   Globe2,
-  KeyRound,
   ScrollText,
   Share2,
   Shield,
@@ -29,7 +28,6 @@ const AdminOverviewPage = lazy(() => import('./pages/AdminOverviewPage').then((m
 const AdminDnsPage = lazy(() => import('./pages/AdminDnsPage').then((module) => ({ default: module.AdminDnsPage })));
 const AdminDomainsPage = lazy(() => import('./pages/AdminDomainsPage').then((module) => ({ default: module.AdminDomainsPage })));
 const AdminQuotaAlertsPage = lazy(() => import('./pages/AdminQuotaAlertsPage').then((module) => ({ default: module.AdminQuotaAlertsPage })));
-const AdminApiInterfacesPage = lazy(() => import('./pages/AdminApiInterfacesPage').then((module) => ({ default: module.AdminApiInterfacesPage })));
 const AdminShareLinksPage = lazy(() => import('./pages/AdminShareLinksPage').then((module) => ({ default: module.AdminShareLinksPage })));
 const AdminWebhooksPage = lazy(() => import('./pages/AdminWebhooksPage').then((module) => ({ default: module.AdminWebhooksPage })));
 const AdminAuditPage = lazy(() => import('./pages/AdminAuditPage').then((module) => ({ default: module.AdminAuditPage })));
@@ -49,7 +47,6 @@ export const adminSections = [
   { page: 'admin-dns', labelKey: 'admin-dns', icon: Database, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'dns', component: AdminDnsPage },
   { page: 'admin-domains', labelKey: 'admin-domains', icon: Globe2, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'domainHealth', component: AdminDomainsPage },
   { page: 'admin-quota-alerts', labelKey: 'admin-quota-alerts', icon: BarChart3, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'quotaAlerts', component: AdminQuotaAlertsPage },
-  { page: 'admin-api-interfaces', labelKey: 'admin-api-interfaces', icon: KeyRound, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'apiInterfaces', component: AdminApiInterfacesPage },
   { page: 'admin-share-links', labelKey: 'admin-share-links', icon: Share2, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'shareLinks', component: AdminShareLinksPage },
   { page: 'admin-webhooks', labelKey: 'admin-webhooks', icon: Webhook, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'webhooks', component: AdminWebhooksPage },
   { page: 'admin-audit', labelKey: 'admin-audit', icon: ScrollText, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'audit', component: AdminAuditPage }
@@ -75,14 +72,13 @@ export function adminNavItems(text: LocaleText) {
 }
 
 export function adminNavSectionItems(text: LocaleText) {
-  const [overview, dns, domains, quotaAlerts, apiInterfaces, shareLinks, webhooks, audit] = adminNavItems(text);
+  const [overview, dns, domains, quotaAlerts, shareLinks, webhooks, audit] = adminNavItems(text);
 
   return {
     overview,
     dns,
     domains,
     quotaAlerts,
-    apiInterfaces,
     shareLinks,
     webhooks,
     audit

@@ -32,10 +32,10 @@ func (h *Handler) versionCheck(c *gin.Context) {
 	updateAvailable := false
 	releaseURL := ""
 
-	req, err := http.NewRequestWithContext(c.Request.Context(), "GET", "https://api.github.com/repos/hloolx/HloolMail/releases/latest", nil)
+	req, err := http.NewRequestWithContext(c.Request.Context(), "GET", "https://api.github.com/repos/jovemail/jovemail/releases/latest", nil)
 	if err == nil {
 		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("User-Agent", "hloolmail-version-check")
+		req.Header.Set("User-Agent", "jovemail-version-check")
 		resp, fetchErr := http.DefaultClient.Do(req)
 		if fetchErr == nil {
 			defer resp.Body.Close()
@@ -224,7 +224,6 @@ func (h *Handler) adminStats(c *gin.Context) {
 			"last_90_days": h.adminCreatedCountsSince(today.AddDate(0, 0, -89)),
 		},
 		"dev_mode":                h.Config.DevMode,
-		"admin_token_enabled":     h.Config.AdminToken != "",
 		"expected_mx":             h.Config.ExpectedMX,
 		"message_retention_hours": int64(h.Config.MessageRetention / time.Hour),
 	})

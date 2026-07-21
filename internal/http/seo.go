@@ -70,7 +70,6 @@ func apiRobotsLines(publicIndexing string) []string {
 
 func spaRobotsDisallowLines() []string {
 	return []string{
-		"Disallow: /yyds/",
 		"Disallow: /share/",
 		"Disallow: /*?key=",
 		"Disallow: /*?api_key=",

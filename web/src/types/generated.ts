@@ -9926,7 +9926,7 @@ export interface operations {
             query?: {
                 /**
                  * @description 邮箱分享访问 key，传入后可解锁邮箱分享。
-                 * @example sharekey-hloolmail_xxx
+                 * @example sharekey-jovemail_xxx
                  */
                 key?: string;
             };
@@ -9934,7 +9934,7 @@ export interface operations {
             path: {
                 /**
                  * @description 创建分享时一次性返回的分享 token。
-                 * @example share-hloolmail_xxx
+                 * @example share-jovemail_xxx
                  */
                 token: string;
             };
@@ -10021,7 +10021,7 @@ export interface operations {
             query: {
                 /**
                  * @description 邮箱分享访问 key。
-                 * @example sharekey-hloolmail_xxx
+                 * @example sharekey-jovemail_xxx
                  */
                 key: string;
                 /**
@@ -10039,7 +10039,7 @@ export interface operations {
             path: {
                 /**
                  * @description 邮箱分享 token。
-                 * @example share-hloolmail_xxx
+                 * @example share-jovemail_xxx
                  */
                 token: string;
             };
@@ -10126,7 +10126,7 @@ export interface operations {
             query: {
                 /**
                  * @description 邮箱分享访问 key。
-                 * @example sharekey-hloolmail_xxx
+                 * @example sharekey-jovemail_xxx
                  */
                 key: string;
             };
@@ -10134,7 +10134,7 @@ export interface operations {
             path: {
                 /**
                  * @description 邮箱分享 token。
-                 * @example share-hloolmail_xxx
+                 * @example share-jovemail_xxx
                  */
                 token: string;
                 /**

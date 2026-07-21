@@ -3,7 +3,6 @@ import type {
   AdminDomainHealth,
   AdminQuotaAlert,
   AdminStats,
-  APIInterfaceSettings,
   DomainCheckRun,
   DomainCheckRunsPage,
   DomainCheckSettings,
@@ -77,13 +76,6 @@ export function runDomainCheck() {
   return postJSON<{ run: DomainCheckRun; reused: boolean }>('/api/admin/domain-check-runs', {});
 }
 
-export function fetchAPIInterfaceSettings() {
-  return api<APIInterfaceSettings>('/api/admin/api-interface-settings');
-}
-
-export function saveAPIInterfaceSettings(payload: Pick<APIInterfaceSettings, 'yyds_compatibility_enabled'>) {
-  return patchJSON<APIInterfaceSettings>('/api/admin/api-interface-settings', payload);
-}
 
 export function recheckDomain(domain: AdminDomainHealth) {
   return postJSON(`/api/admin/domains/${domain.id}/check-mx`, {});

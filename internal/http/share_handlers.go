@@ -944,7 +944,7 @@ func newShareToken() (plain, prefix, hash string, err error) {
 	if err != nil {
 		return "", "", "", err
 	}
-	plain = "share-hloolmail-" + random
+	plain = "share-jovemail-" + random
 	prefix = shareTokenPrefix(plain)
 	hash, err = auth.HashSecret(plain)
 	if err != nil {
@@ -958,7 +958,7 @@ func newShareAccessKey() (plain, hash string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	plain = "sharekey-hloolmail-" + random
+	plain = "sharekey-jovemail-" + random
 	hash, err = auth.HashSecret(plain)
 	if err != nil {
 		return "", "", err

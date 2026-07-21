@@ -22,20 +22,20 @@ COPY --from=web /app/web/dist ./internal/frontend/dist
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embed_frontend -trimpath -ldflags="-s -w -X gptmail/internal/version.Version=${VERSION} -X gptmail/internal/version.Commit=${COMMIT} -X gptmail/internal/version.BuildTime=${BUILD_TIME}" -o /out/hloolmail ./cmd/server
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embed_frontend -trimpath -ldflags="-s -w -X jovemail/internal/version.Version=${VERSION} -X jovemail/internal/version.Commit=${COMMIT} -X jovemail/internal/version.BuildTime=${BUILD_TIME}" -o /out/jovemail ./cmd/server
 
 FROM alpine:3.21
 RUN adduser -D -u 10001 app
 WORKDIR /app
-COPY --from=api /out/hloolmail /usr/local/bin/hloolmail
+COPY --from=api /out/jovemail /usr/local/bin/jovemail
 RUN mkdir -p /app/storage && chown -R app:app /app
 USER app
 ENV HTTP_ADDR=:3000 \
     SMTP_ADDR=:2525 \
-    HLOOLMAIL_DEPLOYMENT=docker \
+    JOVEMAIL_DEPLOYMENT=docker \
     DATABASE_DRIVER=sqlite \
-    DATABASE_URL=/app/storage/hlool-mail.db
+    DATABASE_URL=/app/storage/jovemail.db
 EXPOSE 3000 2525
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1
-CMD ["hloolmail"]
+CMD ["jovemail"]

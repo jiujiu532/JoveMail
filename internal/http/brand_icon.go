@@ -31,7 +31,7 @@ const (
 	brandIconResolveTimeout = 12 * time.Second
 	brandIconFetchTimeout   = 5 * time.Second
 	brandIconCacheMaxItems  = 512
-	brandIconUserAgent      = "HloolMail Brand Icon Resolver/1.0"
+	brandIconUserAgent      = "JoveMail Brand Icon Resolver/1.0"
 )
 
 type brandIconPayload struct {
@@ -103,7 +103,7 @@ func writeBrandIcon(c *gin.Context, payload brandIconPayload) {
 	c.Header("Cross-Origin-Resource-Policy", "same-origin")
 	c.Header("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
 	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("X-Hloolmail-Brand-Source", payload.source)
+	c.Header("X-Jovemail-Brand-Source", payload.source)
 	c.Data(http.StatusOK, payload.contentType, payload.body)
 }
 

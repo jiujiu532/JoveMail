@@ -44,7 +44,7 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("invalid configuration: %w", errors.Join(validationErrs...))
 	}
 	if strings.Contains(cfg.DatabaseURL, "local-dev-only-change-me") {
-		slog.Warn("DATABASE_URL contains the compose example password; set POSTGRES_PASSWORD or HLOOLMAIL_DATABASE_URL before production use")
+		slog.Warn("DATABASE_URL contains the compose example password; set POSTGRES_PASSWORD or JOVEMAIL_DATABASE_URL before production use")
 	}
 	database, err := db.Open(cfg)
 	if err != nil {

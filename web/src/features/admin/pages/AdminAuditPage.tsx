@@ -7,7 +7,7 @@ import { relativeTime } from '../../../lib/display';
 import { currentText, useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, DataTableViewOptions, InfoTip, PaginationControls } from '../../../components/shared';
+import { DataTable, DataTableViewOptions, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { SeverityPill } from '../components/SeverityPill';
@@ -44,7 +44,7 @@ const auditActionOptions = [
 const AUDIT_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 const AUDIT_CATEGORY_OPTIONS = ['security', 'activity', 'system', 'all'] as const;
 const AUDIT_SEVERITY_OPTIONS = ['all', 'critical', 'warning', 'info'] as const;
-const AUDIT_TARGET_OPTIONS = ['all', 'user', 'domain', 'api_key', 'mailbox', 'oauth_provider', 'api_interface_settings'] as const;
+const AUDIT_TARGET_OPTIONS = ['all', 'user', 'domain', 'api_key', 'mailbox', 'oauth_provider'] as const;
 
 export function AdminAuditPage() {
   const text = useText();
@@ -138,42 +138,67 @@ export function AdminAuditLog() {
         </label>
         <label>
           <span>{text.admin.auditLogs.filterCategory}</span>
-          <select className="input" value={auditFilters.category} onChange={(event) => setAuditFilter('category', event.target.value)}>
-            <option value="security">{text.admin.auditLogs.categorySecurity}</option>
-            <option value="activity">{text.admin.auditLogs.categoryActivity}</option>
-            <option value="system">{text.admin.auditLogs.categorySystem}</option>
-            <option value="all">{text.admin.auditLogs.all}</option>
-          </select>
+          <SelectDropdown
+            className="form-select-dropdown"
+            size="sm"
+            value={auditFilters.category}
+            ariaLabel={text.admin.auditLogs.filterCategory}
+            onChange={(value) => setAuditFilter('category', value)}
+            options={[
+              { value: 'security', label: text.admin.auditLogs.categorySecurity },
+              { value: 'activity', label: text.admin.auditLogs.categoryActivity },
+              { value: 'system', label: text.admin.auditLogs.categorySystem },
+              { value: 'all', label: text.admin.auditLogs.all }
+            ]}
+          />
         </label>
         <label>
           <span>{text.admin.auditLogs.filterSeverity}</span>
-          <select className="input" value={auditFilters.severity} onChange={(event) => setAuditFilter('severity', event.target.value)}>
-            <option value="all">{text.admin.auditLogs.all}</option>
-            <option value="critical">{text.admin.auditLogs.severityCritical}</option>
-            <option value="warning">{text.admin.auditLogs.severityWarning}</option>
-            <option value="info">{text.admin.auditLogs.severityInfo}</option>
-          </select>
+          <SelectDropdown
+            className="form-select-dropdown"
+            size="sm"
+            value={auditFilters.severity}
+            ariaLabel={text.admin.auditLogs.filterSeverity}
+            onChange={(value) => setAuditFilter('severity', value)}
+            options={[
+              { value: 'all', label: text.admin.auditLogs.all },
+              { value: 'critical', label: text.admin.auditLogs.severityCritical },
+              { value: 'warning', label: text.admin.auditLogs.severityWarning },
+              { value: 'info', label: text.admin.auditLogs.severityInfo }
+            ]}
+          />
         </label>
         <label>
           <span>{text.admin.auditLogs.filterAction}</span>
-          <select className="input" value={auditFilters.action} onChange={(event) => setAuditFilter('action', event.target.value)}>
-            <option value="all">{text.admin.auditLogs.all}</option>
-            {auditActionOptions.map((action) => (
-              <option key={action} value={action}>{auditActionLabel(action)}</option>
-            ))}
-          </select>
+          <SelectDropdown
+            className="form-select-dropdown"
+            size="sm"
+            value={auditFilters.action}
+            ariaLabel={text.admin.auditLogs.filterAction}
+            onChange={(value) => setAuditFilter('action', value)}
+            options={[
+              { value: 'all', label: text.admin.auditLogs.all },
+              ...auditActionOptions.map((action) => ({ value: action, label: auditActionLabel(action) }))
+            ]}
+          />
         </label>
         <label>
           <span>{text.admin.auditLogs.filterTarget}</span>
-          <select className="input" value={auditFilters.targetType} onChange={(event) => setAuditFilter('targetType', event.target.value)}>
-            <option value="all">{text.admin.auditLogs.all}</option>
-            <option value="user">{text.admin.auditLogs.targetUser}</option>
-            <option value="domain">{text.admin.auditLogs.targetDomain}</option>
-            <option value="api_key">{text.admin.auditLogs.targetAPIKey}</option>
-            <option value="mailbox">{text.admin.auditLogs.targetMailbox}</option>
-            <option value="oauth_provider">{text.admin.auditLogs.targetOAuth}</option>
-            <option value="api_interface_settings">{text.admin.auditLogs.targetAPIInterface}</option>
-          </select>
+          <SelectDropdown
+            className="form-select-dropdown"
+            size="sm"
+            value={auditFilters.targetType}
+            ariaLabel={text.admin.auditLogs.filterTarget}
+            onChange={(value) => setAuditFilter('targetType', value)}
+            options={[
+              { value: 'all', label: text.admin.auditLogs.all },
+              { value: 'user', label: text.admin.auditLogs.targetUser },
+              { value: 'domain', label: text.admin.auditLogs.targetDomain },
+              { value: 'api_key', label: text.admin.auditLogs.targetAPIKey },
+              { value: 'mailbox', label: text.admin.auditLogs.targetMailbox },
+              { value: 'oauth_provider', label: text.admin.auditLogs.targetOAuth }
+            ]}
+          />
         </label>
       </div>
       <DataTable
