@@ -361,7 +361,8 @@ func TestIncrementMessageDailyStatAccumulates(t *testing.T) {
 	if err := database.AutoMigrate(&models.MessageDailyStat{}); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	// 固定同日本地时刻，避免 wall-clock 23:xx +1h 跨日导致断言不稳定。
+	now := time.Date(2026, 6, 9, 12, 0, 0, 0, time.Local)
 	if err := IncrementMessageDailyStat(database, now, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -375,6 +376,124 @@ func TestIncrementMessageDailyStatAccumulates(t *testing.T) {
 	}
 	if stat.MessageCount != 3 {
 		t.Fatalf("message daily stat = %d, want 3", stat.MessageCount)
+	}
+}
+
+func TestIncrementMessageDailyStatSplitsAcrossLocalDays(t *testing.T) {
+	database := openSQLiteTestDB(t)
+	if err := database.AutoMigrate(&models.MessageDailyStat{}); err != nil {
+		t.Fatal(err)
+	}
+	// 本地 23:30 → +1h 到次日 00:30，应分入两个日桶。
+	day1At := time.Date(2026, 6, 9, 23, 30, 0, 0, time.Local)
+	day2At := day1At.Add(time.Hour)
+	if err := IncrementMessageDailyStat(database, day1At, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := IncrementMessageDailyStat(database, day2At, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	day1 := day1At.Local().Format("2006-01-02")
+	day2 := day2At.Local().Format("2006-01-02")
+	if day1 == day2 {
+		t.Fatalf("fixture did not cross local day: %s", day1)
+	}
+
+	var stats []models.MessageDailyStat
+	if err := database.Order("day asc").Find(&stats).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{day1: 1, day2: 2}
+	if len(stats) != len(want) {
+		t.Fatalf("message daily stats = %+v, want %d days", stats, len(want))
+	}
+	for _, stat := range stats {
+		if stat.MessageCount != want[stat.Day] {
+			t.Fatalf("message daily stat %s = %d, want %d", stat.Day, stat.MessageCount, want[stat.Day])
+		}
+	}
+}
+
+func TestStartOfLocalDayUsesLocalMidnightForNonLocalInput(t *testing.T) {
+	// 显式固定非本地时区，避免 CI 的 time.Local==UTC 时失去对旧 bug 的判别力。
+	source := time.FixedZone("UTC-5", -5*60*60)
+	input := time.Date(2026, 7, 21, 20, 0, 0, 0, source)
+	local := input.Local()
+	y, m, d := local.Date()
+	want := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	// 旧实现会用 t.Location()，得到 source 时区午夜，与本地午夜不相等。
+	wrongLegacy := time.Date(y, m, d, 0, 0, 0, 0, source)
+	if wrongLegacy.Equal(want) {
+		t.Fatalf("fixture must distinguish local midnight from source-zone midnight; local=%v source=%v", want, wrongLegacy)
+	}
+
+	got := startOfLocalDay(input)
+	if !got.Equal(want) {
+		t.Fatalf("startOfLocalDay(%v) = %v, want %v", input, got, want)
+	}
+	if got.Location() != time.Local {
+		t.Fatalf("startOfLocalDay location = %v, want Local", got.Location())
+	}
+}
+
+func TestBackfillUserPublicMailboxTodayUsesLocalDayKey(t *testing.T) {
+	database := openSQLiteTestDB(t)
+	if err := database.AutoMigrate(&models.User{}, &models.Domain{}, &models.Mailbox{}); err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{
+		Email:        "owner-utc@example.com",
+		PasswordHash: "hash",
+		Role:         models.UserRoleUser,
+		Enabled:      true,
+	}
+	if err := database.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	publicDomain := models.Domain{
+		Domain:            "public-utc.test",
+		Mode:              models.DomainModePublic,
+		Active:            true,
+		MXVerified:        true,
+		VerificationToken: "public-utc-token",
+	}
+	if err := database.Create(&publicDomain).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 固定非本地时区入参；日键与 created_at 窗口均按本地日对齐。
+	source := time.FixedZone("UTC-5", -5*60*60)
+	nowRemote := time.Date(2026, 7, 21, 20, 0, 0, 0, source)
+	localDayStart := startOfLocalDay(nowRemote)
+	localDayKey := nowRemote.Local().Format("2006-01-02")
+	remoteDayKey := nowRemote.Format("2006-01-02")
+	mailbox := models.Mailbox{
+		OwnerID:   user.ID,
+		Email:     "today-utc@public-utc.test",
+		LocalPart: "today-utc",
+		Host:      "public-utc.test",
+		DomainID:  publicDomain.ID,
+		CreatedAt: localDayStart.Add(2 * time.Hour),
+	}
+	if err := database.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := backfillUserPublicMailboxToday(database, nowRemote); err != nil {
+		t.Fatal(err)
+	}
+
+	var refreshed models.User
+	if err := database.First(&refreshed, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.PublicMailboxDate != localDayKey {
+		t.Fatalf("public_mailbox_date = %q, want local day %q (source format would be %q)",
+			refreshed.PublicMailboxDate, localDayKey, remoteDayKey)
+	}
+	if refreshed.PublicMailboxToday != 1 {
+		t.Fatalf("public_mailbox_today = %d, want 1", refreshed.PublicMailboxToday)
 	}
 }
 

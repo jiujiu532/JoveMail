@@ -644,7 +644,8 @@ func backfillUserMailboxCounters(db *gorm.DB) error {
 }
 
 func backfillUserPublicMailboxToday(db *gorm.DB, now time.Time) error {
-	today := now.Format("2006-01-02")
+	// 日键与 startOfLocalDay / IncrementMessageDailyStat 统一使用本地日历日。
+	today := now.Local().Format("2006-01-02")
 	start := startOfLocalDay(now)
 	var rows []mailboxCountRow
 	if err := db.Table("mailboxes").
@@ -672,8 +673,9 @@ func backfillUserPublicMailboxToday(db *gorm.DB, now time.Time) error {
 }
 
 func startOfLocalDay(t time.Time) time.Time {
+	// 日期与 location 都取自 time.Local，避免 UTC 入参得到“本地日期 + UTC 午夜”。
 	y, m, d := t.Local().Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
+	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 }
 
 func IncrementMessageDailyStat(tx *gorm.DB, at time.Time, amount int64) error {
