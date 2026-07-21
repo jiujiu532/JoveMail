@@ -672,6 +672,9 @@ func (h *Handler) newRemoteSyncRunner() *remotesync.Runner {
 			runner.Secrets = ciph
 		}
 	}
+	if h.remoteSyncRunnerHook != nil {
+		h.remoteSyncRunnerHook(runner)
+	}
 	return runner
 }
 

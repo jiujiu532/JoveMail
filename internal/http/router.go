@@ -71,6 +71,9 @@ type Handler struct {
 	RemoteRefreshLocks *remotesync.RefreshCoordinator
 
 	rateLimiterOnce sync.Once
+	// remoteSyncRunnerHook is an optional same-package test hook to inject
+	// provider/runner failures without real network I/O.
+	remoteSyncRunnerHook func(*remotesync.Runner)
 }
 
 func NewRouter(h *Handler) *gin.Engine {

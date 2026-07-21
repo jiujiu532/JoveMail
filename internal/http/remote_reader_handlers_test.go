@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -10,6 +12,7 @@ import (
 
 	"jovemail/internal/config"
 	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -129,5 +132,58 @@ func TestReplaceRemoteAliasesRejectsExistingAlias(t *testing.T) {
 	// Then: the unique alias contract remains observable as conflict.
 	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "alias conflicts") {
 		t.Fatalf("status/body = %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestListRemoteLiveMessagesSanitizesProviderErrors(t *testing.T) {
+	// Given: an owned Outlook connection and a runner that fails with sensitive provider text.
+	handler, user, _ := newRemoteHandlerTest(t)
+	conn := models.RemoteConnection{
+		OwnerID:      user.ID,
+		ProviderKind: "microsoft_graph",
+		Address:      "user@outlook.com",
+		Status:       "healthy",
+		// openSecret without Cipher returns the payload as-is (non-v1 plaintext).
+		SecretCipher: "refresh-plain",
+		SecretKind:   "oauth_refresh",
+		ClientID:     "client-id",
+	}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rawProviderErr := fmt.Errorf(
+		"graph list failed: Authorization: bearer abc.def.ghi token=supersecret https://graph.microsoft.com/v1.0/me/messages",
+	)
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
+			return remotesync.TokenRefreshResult{}, rawProviderErr
+		}
+	}
+
+	// When: live messages are requested for that connection.
+	context, recorder := remoteContext(http.MethodGet, "/?folder=inbox&top=10", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
+	handler.listRemoteLiveMessages(context)
+
+	// Then: status stays BadRequest and the body only exposes the public sanitizer message.
+	body := recorder.Body.String()
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body=%s", recorder.Code, body)
+	}
+	wantPublic := remotesync.PublicErrorMessage(rawProviderErr)
+	if wantPublic == "" {
+		t.Fatal("sanitizer returned empty public message")
+	}
+	if !strings.Contains(body, wantPublic) {
+		t.Fatalf("expected public message %q in body %s", wantPublic, body)
+	}
+	for _, leak := range []string{"bearer", "abc.def.ghi", "supersecret", "https://graph.microsoft.com", "token=supersecret"} {
+		if strings.Contains(strings.ToLower(body), strings.ToLower(leak)) {
+			t.Fatalf("response leaked provider fragment %q: %s", leak, body)
+		}
+	}
+	if wantPublic != "remote provider request failed" {
+		t.Fatalf("expected stable sanitizer message, got %q", wantPublic)
 	}
 }

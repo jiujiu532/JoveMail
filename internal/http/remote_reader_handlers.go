@@ -126,7 +126,8 @@ func (h *Handler) listRemoteLiveMessages(c *gin.Context) {
 		Top:     top,
 	})
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		// Provider/runner detail stays off the wire; match remote-mail live paths.
+		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
 	ok(c, result)
