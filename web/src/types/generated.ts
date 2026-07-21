@@ -705,13 +705,13 @@ export interface paths {
         };
         /**
          * 刷新任务列表
-         * @description 最近批量刷新任务。
+         * @description 按 owner+family 过滤后再 limit；family 必填。
          */
         get: operations["listRemoteRefreshJobs"];
         put?: never;
         /**
          * 创建远程批量刷新任务
-         * @description 生产级批量同步：默认并发 20、最大 50，支持 family/only_failed/connection_ids；进度见 refresh-jobs stream。
+         * @description 生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；进度见 refresh-jobs stream。
          */
         post: operations["createRemoteRefreshJob"];
         delete?: never;
@@ -727,7 +727,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 刷新任务详情 */
+        /**
+         * 刷新任务详情
+         * @description owner+family 作用域；family 不匹配视为 not-found。
+         */
         get: operations["getRemoteRefreshJob"];
         put?: never;
         post?: never;
@@ -746,7 +749,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 停止批量刷新 */
+        /**
+         * 停止批量刷新
+         * @description 仅 running 且 owner+family 匹配时可停止。
+         */
         post: operations["stopRemoteRefreshJob"];
         delete?: never;
         options?: never;
@@ -763,7 +769,7 @@ export interface paths {
         };
         /**
          * 刷新进度事件流
-         * @description text/event-stream，event: job|log|done。
+         * @description text/event-stream，event: job|log|done；query family 必填且须与任务一致。
          */
         get: operations["streamRemoteRefreshJob"];
         put?: never;
@@ -783,7 +789,7 @@ export interface paths {
         };
         /**
          * 刷新日志
-         * @description query job_id/status=error。
+         * @description family 必填；job_id 须属同一 family，否则 not-found。
          */
         get: operations["listRemoteRefreshLogs"];
         put?: never;
@@ -2302,6 +2308,13 @@ export interface components {
          * @enum {string}
          */
         RemoteProviderKind: "gmail_imap" | "generic_imap" | "microsoft_graph" | "microsoft_imap";
+        RemoteRefreshJobCreateRequest: {
+            /** Format: int */
+            concurrency?: number;
+            connection_ids?: number[];
+            family: components["schemas"]["RemoteFamily"];
+            only_failed?: boolean;
+        };
         RemoteSyncResult: {
             /** Format: uint64 */
             connection_id: number;
@@ -5726,12 +5739,12 @@ export interface operations {
     };
     listRemoteConnections: {
         parameters: {
-            query?: {
+            query: {
                 /**
-                 * @description 产品族：gmail 或 outlook。
+                 * @description 产品族：gmail 或 outlook，必填。
                  * @example gmail
                  */
-                family?: components["schemas"]["RemoteFamily"];
+                family: components["schemas"]["RemoteFamily"];
                 /**
                  * @description 按分组 ID 过滤。
                  * @example 1
@@ -5830,12 +5843,12 @@ export interface operations {
     };
     createRemoteConnection: {
         parameters: {
-            query?: {
+            query: {
                 /**
-                 * @description 产品族，用于校验 provider_kind 归属。
+                 * @description 产品族，必填；用于校验 provider_kind 归属。
                  * @example outlook
                  */
-                family?: components["schemas"]["RemoteFamily"];
+                family: components["schemas"]["RemoteFamily"];
             };
             header?: never;
             path?: never;
@@ -5932,12 +5945,12 @@ export interface operations {
     };
     batchImportRemoteConnections: {
         parameters: {
-            query?: {
+            query: {
                 /**
-                 * @description 产品族，用于校验 provider_kind。
+                 * @description 产品族，必填；用于校验 provider_kind。
                  * @example gmail
                  */
-                family?: components["schemas"]["RemoteFamily"];
+                family: components["schemas"]["RemoteFamily"];
             };
             header?: never;
             path?: never;
@@ -6241,7 +6254,18 @@ export interface operations {
     };
     listRemoteRefreshJobs: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+                /**
+                 * @description 返回条数，默认 20，最大 100。
+                 * @example 20
+                 */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -6329,7 +6353,19 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description family 必填；可选 only_failed / connection_ids / concurrency。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "concurrency": 20,
+                 *       "family": "gmail",
+                 *       "only_failed": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["RemoteRefreshJobCreateRequest"];
+            };
+        };
         responses: {
             /** @description 已创建 */
             201: {
@@ -6407,7 +6443,13 @@ export interface operations {
     };
     getRemoteRefreshJob: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -6496,7 +6538,13 @@ export interface operations {
     };
     stopRemoteRefreshJob: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -6585,7 +6633,13 @@ export interface operations {
     };
     streamRemoteRefreshJob: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -6676,7 +6730,28 @@ export interface operations {
     };
     listRemoteRefreshLogs: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+                /**
+                 * @description 任务 ID。
+                 * @example 1
+                 */
+                job_id?: number;
+                /**
+                 * @description 日志状态过滤。
+                 * @example error
+                 */
+                status?: string;
+                /**
+                 * @description 返回条数，默认 100，最大 500。
+                 * @example 100
+                 */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;

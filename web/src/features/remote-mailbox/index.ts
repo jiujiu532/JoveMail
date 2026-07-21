@@ -1,3 +1,4 @@
 export { gmailFamilyConfig, outlookFamilyConfig } from './familyConfig';
 export { ProviderMailboxManager } from './ProviderMailboxManager';
-export type { FamilyConfig, RemoteFamily } from './types';
+export { RefreshJobsPanel } from './RefreshJobsPanel';
+export type { FamilyConfig, RemoteFamily, RemoteRefreshJob, RemoteRefreshLog } from './types';

@@ -3950,7 +3950,8 @@
           {
             "name": "family",
             "in": "query",
-            "description": "产品族：gmail 或 outlook。",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填。",
             "schema": {
               "$ref": "#/components/schemas/RemoteFamily"
             },
@@ -4086,7 +4087,8 @@
           {
             "name": "family",
             "in": "query",
-            "description": "产品族，用于校验 provider_kind 归属。",
+            "required": true,
+            "description": "产品族，必填；用于校验 provider_kind 归属。",
             "schema": {
               "$ref": "#/components/schemas/RemoteFamily"
             },
@@ -4212,7 +4214,8 @@
           {
             "name": "family",
             "in": "query",
-            "description": "产品族，用于校验 provider_kind。",
+            "required": true,
+            "description": "产品族，必填；用于校验 provider_kind。",
             "schema": {
               "$ref": "#/components/schemas/RemoteFamily"
             },
@@ -4584,11 +4587,33 @@
           "网页登录会话 API"
         ],
         "summary": "刷新任务列表",
-        "description": "最近批量刷新任务。",
+        "description": "按 owner+family 过滤后再 limit；family 必填。",
         "operationId": "listRemoteRefreshJobs",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "返回条数，默认 20，最大 100。",
+            "schema": {
+              "format": "int",
+              "type": "integer"
+            },
+            "example": 20
           }
         ],
         "responses": {
@@ -4680,13 +4705,29 @@
           "网页登录会话 API"
         ],
         "summary": "创建远程批量刷新任务",
-        "description": "生产级批量同步：默认并发 20、最大 50，支持 family/only_failed/connection_ids；进度见 refresh-jobs stream。",
+        "description": "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；进度见 refresh-jobs stream。",
         "operationId": "createRemoteRefreshJob",
         "security": [
           {
             "sessionCookie": []
           }
         ],
+        "requestBody": {
+          "description": "family 必填；可选 only_failed / connection_ids / concurrency。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteRefreshJobCreateRequest"
+              },
+              "example": {
+                "concurrency": 20,
+                "family": "gmail",
+                "only_failed": false
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "已创建",
@@ -4778,6 +4819,7 @@
           "网页登录会话 API"
         ],
         "summary": "刷新任务详情",
+        "description": "owner+family 作用域；family 不匹配视为 not-found。",
         "operationId": "getRemoteRefreshJob",
         "security": [
           {
@@ -4795,6 +4837,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -4888,6 +4940,7 @@
           "网页登录会话 API"
         ],
         "summary": "停止批量刷新",
+        "description": "仅 running 且 owner+family 匹配时可停止。",
         "operationId": "stopRemoteRefreshJob",
         "security": [
           {
@@ -4905,6 +4958,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -4998,7 +5061,7 @@
           "网页登录会话 API"
         ],
         "summary": "刷新进度事件流",
-        "description": "text/event-stream，event: job|log|done。",
+        "description": "text/event-stream，event: job|log|done；query family 必填且须与任务一致。",
         "operationId": "streamRemoteRefreshJob",
         "security": [
           {
@@ -5016,6 +5079,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -5110,11 +5183,52 @@
           "网页登录会话 API"
         ],
         "summary": "刷新日志",
-        "description": "query job_id/status=error。",
+        "description": "family 必填；job_id 须属同一 family，否则 not-found。",
         "operationId": "listRemoteRefreshLogs",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
+          },
+          {
+            "name": "job_id",
+            "in": "query",
+            "description": "任务 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "日志状态过滤。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "error"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "返回条数，默认 100，最大 500。",
+            "schema": {
+              "format": "int",
+              "type": "integer"
+            },
+            "example": 100
           }
         ],
         "responses": {
@@ -13154,6 +13268,32 @@
           "microsoft_imap"
         ],
         "type": "string"
+      },
+      "RemoteRefreshJobCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "format": "int",
+            "type": "integer"
+          },
+          "connection_ids": {
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "family": {
+            "$ref": "#/components/schemas/RemoteFamily"
+          },
+          "only_failed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "family"
+        ],
+        "type": "object"
       },
       "RemoteSyncResult": {
         "additionalProperties": false,

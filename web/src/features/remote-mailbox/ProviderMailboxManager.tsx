@@ -13,6 +13,7 @@ import { ConnectionMessagePanel, type MobileMailStage } from './ConnectionMessag
 import { ConnectionRail } from './ConnectionRail';
 import { useDebouncedValue } from './debounce';
 import { filterConnections, type ConnectionStatusFilter } from './filterConnections';
+import { RefreshJobsPanel } from './RefreshJobsPanel';
 import {
   bulkDeleteRemoteConnections,
   bulkSyncRemoteConnections,
@@ -67,6 +68,12 @@ export function ProviderMailboxManager({ config }: Props) {
   const connections = useQuery({
     queryKey: remoteMailboxKeys.connections(config.family, filters),
     queryFn: () => listRemoteConnections(config.family, filters)
+  });
+  // Family-wide list (no group/tag filter) so refresh canCreate is not disabled by rail filters.
+  // When filters are empty this shares the same query key as `connections`.
+  const familyConnections = useQuery({
+    queryKey: remoteMailboxKeys.connections(config.family),
+    queryFn: () => listRemoteConnections(config.family)
   });
   const groups = useQuery({
     queryKey: remoteMailboxKeys.groups(config.family),
@@ -192,6 +199,10 @@ export function ProviderMailboxManager({ config }: Props) {
     () => (Array.isArray(connections.data) ? connections.data : []),
     [connections.data]
   );
+  const familyList = useMemo(
+    () => (Array.isArray(familyConnections.data) ? familyConnections.data : []),
+    [familyConnections.data]
+  );
   const filtered = useMemo(
     () => filterConnections(list, debouncedSearch, statusFilter),
     [list, debouncedSearch, statusFilter]
@@ -233,6 +244,13 @@ export function ProviderMailboxManager({ config }: Props) {
               </Button>
             </div>
           }
+        />
+
+        <RefreshJobsPanel
+          key={config.family}
+          family={config.family}
+          selectedConnectionIds={selectedIds}
+          canCreate={familyList.length > 0}
         />
 
         <div className="remote-workspace remote-workspace-with-groups" data-mobile-view={mobileView}>

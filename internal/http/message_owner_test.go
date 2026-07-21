@@ -169,3 +169,85 @@ func TestDeleteMailboxLeavesRemoteImportedMessages(t *testing.T) {
 		t.Fatalf("local message remaining=%d, want 0", localLeft)
 	}
 }
+
+func TestDeleteDomainWithDependentsLeavesRemoteImportedMessages(t *testing.T) {
+	db := httpTestDB(t)
+	if err := db.AutoMigrate(
+		&models.MessageAttachment{},
+		&models.ExtractionResult{},
+		&models.ShareLink{},
+		&models.ShareLinkAccessLog{},
+		&models.WebhookEndpoint{},
+		&models.WebhookDelivery{},
+		&models.Notification{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{Email: "domain-owner@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{
+		Domain: "split-private.test", Mode: models.DomainModePrivate, OwnerID: &user.ID,
+		Active: true, MXVerified: false, VerificationToken: "tok-wait",
+	}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	mailbox := models.Mailbox{
+		OwnerID: user.ID, Email: "box@split-private.test", LocalPart: "box",
+		Host: "split-private.test", DomainID: domain.ID,
+	}
+	if err := db.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	connectionID := uint(11)
+	local := models.Message{
+		ID: "domain-local-message", OwnerID: &user.ID, MailboxID: &mailbox.ID,
+		Recipient: mailbox.Email, DomainID: &domain.ID, RootDomain: domain.Domain,
+	}
+	// Remote import may share the same root_domain label but must not be first-party deleted.
+	remote := models.Message{
+		ID: "domain-remote-message", OwnerID: &user.ID, Recipient: "remote@gmail.com",
+		RemoteConnectionID: &connectionID, RootDomain: domain.Domain,
+	}
+	if err := db.Create(&local).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&remote).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.ExtractionResult{
+		MessageID: local.ID, RuleID: 1, RuleName: "r", Label: "l", SourceField: "subject", Value: "v",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	handler := &Handler{DB: db}
+	if err := handler.deleteDomainWithDependents(domain); err != nil {
+		t.Fatalf("deleteDomainWithDependents: %v", err)
+	}
+
+	var localLeft, remoteLeft, extractLeft, mailboxLeft, domainLeft int64
+	if err := db.Model(&models.Message{}).Where("id = ?", local.ID).Count(&localLeft).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.Message{}).Where("id = ?", remote.ID).Count(&remoteLeft).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.ExtractionResult{}).Where("message_id = ?", local.ID).Count(&extractLeft).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.Mailbox{}).Where("id = ?", mailbox.ID).Count(&mailboxLeft).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.Domain{}).Where("id = ?", domain.ID).Count(&domainLeft).Error; err != nil {
+		t.Fatal(err)
+	}
+	if localLeft != 0 || extractLeft != 0 || mailboxLeft != 0 || domainLeft != 0 {
+		t.Fatalf("first-party leftovers local=%d extract=%d mailbox=%d domain=%d", localLeft, extractLeft, mailboxLeft, domainLeft)
+	}
+	if remoteLeft != 1 {
+		t.Fatalf("remote-imported message remaining=%d, want 1", remoteLeft)
+	}
+}

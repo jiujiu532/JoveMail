@@ -95,5 +95,52 @@ export type CreateConnectionInput = {
 export type RemoteMessageSummary = MessageSummary;
 export type RemoteMessageDetail = MessageDetail;
 
+/** Bulk fleet refresh job (backend RemoteRefreshJob). */
+export type RemoteRefreshJobStatus = 'pending' | 'running' | 'completed' | 'stopped' | 'failed' | string;
+
+export type RemoteRefreshJob = {
+  id: number;
+  owner_id?: number;
+  family?: RemoteFamily | string;
+  status: RemoteRefreshJobStatus;
+  total: number;
+  succeeded: number;
+  failed: number;
+  concurrency: number;
+  stop_requested?: boolean;
+  started_at?: string;
+  finished_at?: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+/** Per-connection attempt inside a refresh job (sanitized public error only). */
+export type RemoteRefreshLog = {
+  id: number;
+  job_id: number;
+  owner_id?: number;
+  connection_id: number;
+  address: string;
+  status: string;
+  imported: number;
+  error?: string;
+  source?: string;
+  created_at?: string;
+};
+
+export type CreateRemoteRefreshJobInput = {
+  family: RemoteFamily;
+  connection_ids?: number[];
+  only_failed?: boolean;
+  concurrency?: number;
+};
+
+export type RemoteRefreshStreamEvent =
+  | { event: 'job'; data: RemoteRefreshJob }
+  | { event: 'log'; data: RemoteRefreshLog }
+  | { event: 'done'; data: RemoteRefreshJob };
+
 export const HEALTHY_STATUSES = new Set(['healthy', 'ok', 'ready', 'synced']);
 export const REAUTH_STATUSES = new Set(['reauthorization_required', 'reauth_required']);
+export const REFRESH_JOB_ACTIVE_STATUSES = new Set(['pending', 'running']);
+export const REFRESH_JOB_STOPPABLE_STATUSES = new Set(['running']);

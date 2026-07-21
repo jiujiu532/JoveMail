@@ -1,12 +1,20 @@
 import { api, postJSON, type MessageDetail, type MessageSummary } from '../../api';
+import { streamRemoteRefreshJob, type StreamRemoteRefreshJobHandlers } from './refreshJobStream';
+import {
+  assertRefreshJobFamily,
+  filterRefreshJobsByFamily
+} from './refreshJobHelpers';
 import type {
   BatchImportResult,
   CreateConnectionInput,
+  CreateRemoteRefreshJobInput,
   RemoteAlias,
   RemoteConnection,
   RemoteConnectionGroup,
   RemoteConnectionTag,
-  RemoteFamily
+  RemoteFamily,
+  RemoteRefreshJob,
+  RemoteRefreshLog
 } from './types';
 
 export const remoteMailboxKeys = {
@@ -17,7 +25,10 @@ export const remoteMailboxKeys = {
   messages: (connectionId: number) => ['remote-connection-messages', connectionId] as const,
   message: (connectionId: number, messageId: string) =>
     ['remote-connection-message', connectionId, messageId] as const,
-  aliases: (connectionId: number) => ['remote-connection-aliases', connectionId] as const
+  aliases: (connectionId: number) => ['remote-connection-aliases', connectionId] as const,
+  refreshJobs: (family: RemoteFamily) => ['remote-refresh-jobs', family] as const,
+  refreshJob: (family: RemoteFamily, jobId: number) => ['remote-refresh-job', family, jobId] as const,
+  refreshLogs: (family: RemoteFamily, jobId: number) => ['remote-refresh-logs', family, jobId] as const
 };
 
 function jsonHeaders(): HeadersInit {
@@ -194,3 +205,95 @@ export function updateRemoteCredentials(
 ) {
   return postJSON<RemoteConnection>(`/api/remote-connections/${connectionId}/credentials`, body);
 }
+
+/** Always send family so the job is scoped to the active Gmail/Outlook console. */
+export function createRemoteRefreshJob(input: CreateRemoteRefreshJobInput) {
+  const body: CreateRemoteRefreshJobInput = {
+    family: input.family,
+    only_failed: Boolean(input.only_failed),
+    concurrency: input.concurrency
+  };
+  if (input.connection_ids && input.connection_ids.length > 0) {
+    body.connection_ids = input.connection_ids;
+  }
+  return postJSON<RemoteRefreshJob>('/api/remote-connections/refresh-jobs', body).then((job) => {
+    const matched = assertRefreshJobFamily(job, input.family);
+    if (!matched) {
+      throw new Error('refresh job family mismatch');
+    }
+    return matched;
+  });
+}
+
+function familyQuery(family: RemoteFamily, extra?: Record<string, string | number | undefined | null>) {
+  const params = new URLSearchParams({ family });
+  if (extra) {
+    for (const [key, value] of Object.entries(extra)) {
+      if (value === undefined || value === null || value === '') continue;
+      params.set(key, String(value));
+    }
+  }
+  return params;
+}
+
+/** List is server-filtered by family before limit; still client-filter for cache safety. */
+export function listRemoteRefreshJobs(family: RemoteFamily, limit = 20) {
+  const params = familyQuery(family, { limit: limit > 0 ? limit : undefined });
+  return api<RemoteRefreshJob[]>(`/api/remote-connections/refresh-jobs?${params.toString()}`).then((rows) =>
+    filterRefreshJobsByFamily(rows, family)
+  );
+}
+
+export function getRemoteRefreshJob(family: RemoteFamily, jobId: number) {
+  const params = familyQuery(family);
+  return api<RemoteRefreshJob>(`/api/remote-connections/refresh-jobs/${jobId}?${params.toString()}`).then(
+    (job) => {
+      const matched = assertRefreshJobFamily(job, family);
+      if (!matched) {
+        throw new Error('refresh job not found');
+      }
+      return matched;
+    }
+  );
+}
+
+export function stopRemoteRefreshJob(family: RemoteFamily, jobId: number) {
+  const params = familyQuery(family);
+  return postJSON<{ ok: boolean; stop_requested: boolean }>(
+    `/api/remote-connections/refresh-jobs/${jobId}/stop?${params.toString()}`,
+    {}
+  );
+}
+
+export function listRemoteRefreshLogs(
+  family: RemoteFamily,
+  filters?: { jobId?: number; status?: string; limit?: number }
+) {
+  const params = familyQuery(family, {
+    job_id: filters?.jobId,
+    status: filters?.status,
+    limit: filters?.limit
+  });
+  return api<RemoteRefreshLog[]>(`/api/remote-connections/refresh-logs?${params.toString()}`);
+}
+
+export function subscribeRemoteRefreshJobStream(
+  family: RemoteFamily,
+  jobId: number,
+  handlers: StreamRemoteRefreshJobHandlers,
+  options?: { signal?: AbortSignal }
+) {
+  return streamRemoteRefreshJob(family, jobId, handlers, options);
+}
+
+export { streamRemoteRefreshJob } from './refreshJobStream';
+export type { StreamRemoteRefreshJobHandlers } from './refreshJobStream';
+export {
+  assertRefreshJobFamily,
+  filterRefreshJobsByFamily,
+  isRefreshJobActive,
+  isRefreshJobStoppable,
+  refreshJobProgress,
+  refreshJobStatusLabel,
+  refreshLogStatusLabel
+} from './refreshJobHelpers';

@@ -1,0 +1,255 @@
+/* Remote fleet refresh jobs (Gmail / Outlook shared manager) */
+.remote-refresh-panel {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0 0 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 42%, var(--panel));
+}
+
+.remote-refresh-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.remote-refresh-panel-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.remote-refresh-panel-desc {
+  margin: 0.2rem 0 0;
+  max-width: 40rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.remote-refresh-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.remote-refresh-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  user-select: none;
+}
+
+.remote-refresh-checkbox input {
+  accent-color: var(--focus);
+}
+
+.remote-refresh-scope-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.remote-refresh-layout {
+  display: grid;
+  grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr);
+  gap: 0.65rem;
+  min-height: 11rem;
+}
+
+.remote-refresh-job-list,
+.remote-refresh-detail {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--panel);
+}
+
+.remote-refresh-job-list {
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+  max-height: 16rem;
+  overflow: auto;
+  padding: 0.35rem;
+}
+
+.remote-refresh-job-item {
+  display: grid;
+  gap: 0.18rem;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  background: transparent;
+  padding: 0.45rem 0.5rem;
+  text-align: left;
+  color: inherit;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.remote-refresh-job-item:hover {
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+}
+
+.remote-refresh-job-item.is-selected {
+  border-color: color-mix(in srgb, var(--focus) 28%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 35%, var(--panel));
+}
+
+.remote-refresh-job-item-top,
+.remote-refresh-detail-header,
+.remote-refresh-log-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.remote-refresh-job-id,
+.remote-refresh-detail-title {
+  color: var(--foreground);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.remote-refresh-detail-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+}
+
+.remote-refresh-job-item-meta,
+.remote-refresh-job-item-flag,
+.remote-refresh-detail-meta,
+.remote-refresh-log-row-meta {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.remote-refresh-job-item-flag {
+  color: var(--warn);
+  font-weight: 650;
+}
+
+.remote-refresh-detail {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 0.45rem;
+  padding: 0.65rem 0.7rem;
+  max-height: 16rem;
+}
+
+.remote-refresh-progress {
+  display: grid;
+  gap: 0.28rem;
+}
+
+.remote-refresh-progress-bar {
+  height: 0.4rem;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 999px;
+  background: var(--soft);
+}
+
+.remote-refresh-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--focus) 80%, var(--primary)), color-mix(in srgb, var(--primary) 70%, var(--focus)));
+  transition: width 0.2s ease;
+}
+
+.remote-refresh-progress-text,
+.remote-refresh-stream-warn,
+.remote-refresh-log-header,
+.remote-refresh-log-address,
+.remote-refresh-log-error,
+.remote-refresh-empty {
+  font-size: 0.72rem;
+}
+
+.remote-refresh-progress-text,
+.remote-refresh-empty {
+  color: var(--muted);
+}
+
+.remote-refresh-stream-warn {
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  padding: 0.35rem 0.5rem;
+  color: var(--warn);
+}
+
+.remote-refresh-log-header {
+  color: var(--foreground);
+  font-weight: 700;
+}
+
+.remote-refresh-log-list {
+  display: grid;
+  align-content: start;
+  gap: 0.3rem;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 0.15rem;
+}
+
+.remote-refresh-log-row {
+  display: grid;
+  gap: 0.12rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  padding: 0.35rem 0.1rem 0.2rem;
+}
+
+.remote-refresh-log-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.remote-refresh-log-address {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-refresh-log-error,
+.remote-refresh-error {
+  color: var(--bad);
+}
+
+.remote-refresh-empty {
+  padding: 0.85rem 0.65rem;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .remote-refresh-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .remote-refresh-job-list {
+    max-height: 9rem;
+  }
+
+  .remote-refresh-detail {
+    max-height: none;
+  }
+}

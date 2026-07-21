@@ -1143,35 +1143,66 @@ var registry = []Operation{
 			BodyTemplate: "{\n  \"connection_ids\": [1, 2]\n}",
 		},
 	},
-	{
-		ID: "createRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
-		Summary: "创建远程批量刷新任务", Description: "生产级批量同步：默认并发 20、最大 50，支持 family/only_failed/connection_ids；进度见 refresh-jobs stream。",
-		Auth: AuthSession, Responses: createdResponses("EnvelopeGeneric"),
-	},
-	{
-		ID: "listRemoteRefreshJobs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
-		Summary: "刷新任务列表", Description: "最近批量刷新任务。", Auth: AuthSession, Responses: okResponses("EnvelopeGeneric"),
-	},
-	{
-		ID: "getRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}", Tags: []string{TagWebSession},
-		Summary: "刷新任务详情", Auth: AuthSession,
-		Parameters: []Parameter{pathParam("id", "任务 ID。", integerSchema("uint64"), 1)}, Responses: okResponses("EnvelopeGeneric"),
-	},
-	{
-		ID: "stopRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs/{id}/stop", Tags: []string{TagWebSession},
-		Summary: "停止批量刷新", Auth: AuthSession,
-		Parameters: []Parameter{pathParam("id", "任务 ID。", integerSchema("uint64"), 1)}, Responses: okResponses("EnvelopeGeneric"),
-	},
-	{
-		ID: "streamRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}/stream", Tags: []string{TagWebSession},
-		Summary: "刷新进度事件流", Description: "text/event-stream，event: job|log|done。", Auth: AuthSession,
-		Parameters: []Parameter{pathParam("id", "任务 ID。", integerSchema("uint64"), 1)},
-		Responses:  []OperationResponse{{Status: http.StatusOK, Description: "text/event-stream"}},
-	},
-	{
-		ID: "listRemoteRefreshLogs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-logs", Tags: []string{TagWebSession},
-		Summary: "刷新日志", Description: "query job_id/status=error。", Auth: AuthSession, Responses: okResponses("EnvelopeGeneric"),
-	},
+		{
+			ID: "createRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
+			Summary: "创建远程批量刷新任务",
+			Description: "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；进度见 refresh-jobs stream。",
+			Auth: AuthSession,
+			RequestBody: &RequestBody{
+				Description: "family 必填；可选 only_failed / connection_ids / concurrency。",
+				SchemaName:  "RemoteRefreshJobCreateRequest",
+				Example:     "{\n  \"family\": \"gmail\",\n  \"only_failed\": false,\n  \"concurrency\": 20\n}",
+				Required:    true,
+			},
+			Responses: createdResponses("EnvelopeGeneric"),
+		},
+		{
+			ID: "listRemoteRefreshJobs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
+			Summary: "刷新任务列表", Description: "按 owner+family 过滤后再 limit；family 必填。", Auth: AuthSession,
+			Parameters: []Parameter{
+				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
+				queryParam("limit", "返回条数，默认 20，最大 100。", integerSchema("int"), false, 20),
+			},
+			Responses: okResponses("EnvelopeGeneric"),
+		},
+		{
+			ID: "getRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}", Tags: []string{TagWebSession},
+			Summary: "刷新任务详情", Description: "owner+family 作用域；family 不匹配视为 not-found。", Auth: AuthSession,
+			Parameters: []Parameter{
+				pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
+				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
+			},
+			Responses: okResponses("EnvelopeGeneric"),
+		},
+		{
+			ID: "stopRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs/{id}/stop", Tags: []string{TagWebSession},
+			Summary: "停止批量刷新", Description: "仅 running 且 owner+family 匹配时可停止。", Auth: AuthSession,
+			Parameters: []Parameter{
+				pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
+				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
+			},
+			Responses: okResponses("EnvelopeGeneric"),
+		},
+		{
+			ID: "streamRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}/stream", Tags: []string{TagWebSession},
+			Summary: "刷新进度事件流", Description: "text/event-stream，event: job|log|done；query family 必填且须与任务一致。", Auth: AuthSession,
+			Parameters: []Parameter{
+				pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
+				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
+			},
+			Responses: []OperationResponse{{Status: http.StatusOK, Description: "text/event-stream"}},
+		},
+		{
+			ID: "listRemoteRefreshLogs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-logs", Tags: []string{TagWebSession},
+			Summary: "刷新日志", Description: "family 必填；job_id 须属同一 family，否则 not-found。", Auth: AuthSession,
+			Parameters: []Parameter{
+				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
+				queryParam("job_id", "任务 ID。", integerSchema("uint64"), false, 1),
+				queryParam("status", "日志状态过滤。", stringSchema(""), false, "error"),
+				queryParam("limit", "返回条数，默认 100，最大 500。", integerSchema("int"), false, 100),
+			},
+			Responses: okResponses("EnvelopeGeneric"),
+		},
 	{
 		ID:          "bulkDeleteRemoteConnections",
 		Method:      http.MethodPost,

@@ -24,8 +24,29 @@ type createRemoteRefreshJobRequest struct {
 	Concurrency   int    `json:"concurrency"`
 }
 
+// loadOwnedRefreshJob returns a job only when both owner and family match.
+// Family mismatch is indistinguishable from missing (not-found).
+func (h *Handler) loadOwnedRefreshJob(ownerID, jobID uint, family string) (*models.RemoteRefreshJob, error) {
+	var job models.RemoteRefreshJob
+	err := h.DB.Where("id = ? AND owner_id = ? AND family = ?", jobID, ownerID, family).First(&job).Error
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
+func parseRefreshJobID(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		fail(c, http.StatusNotFound, "refresh job not found")
+		return 0, false
+	}
+	return uint(id), true
+}
+
 // createRemoteRefreshJob starts a production bulk sync for up to tens of thousands of connections.
-// Concurrency default 20, max 50; progress via SSE stream endpoint.
+// Concurrency default 20, max 50; progress via text/event-stream endpoint.
+// Body.family is required and scopes which connections may be selected.
 func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
@@ -33,6 +54,17 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 	}
 	var req createRemoteRefreshJobRequest
 	_ = c.ShouldBindJSON(&req)
+	family := strings.TrimSpace(req.Family)
+	if !models.IsRemoteFamily(family) {
+		fail(c, http.StatusBadRequest, "family must be gmail or outlook")
+		return
+	}
+	kinds := models.ProviderKindsForFamily(family)
+	if len(kinds) == 0 {
+		fail(c, http.StatusBadRequest, "unsupported provider family")
+		return
+	}
+
 	concurrency := req.Concurrency
 	if concurrency <= 0 {
 		concurrency = 20
@@ -41,15 +73,7 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 		concurrency = 50
 	}
 
-	query := h.DB.Where("owner_id = ?", user.ID)
-	if family := strings.TrimSpace(req.Family); family != "" {
-		kinds := models.ProviderKindsForFamily(family)
-		if len(kinds) == 0 {
-			fail(c, http.StatusBadRequest, "unsupported provider family")
-			return
-		}
-		query = query.Where("provider_kind IN ?", kinds)
-	}
+	query := h.DB.Where("owner_id = ? AND provider_kind IN ?", user.ID, kinds)
 	if len(req.ConnectionIDs) > 0 {
 		ids := uniqueUints(req.ConnectionIDs, 0)
 		query = query.Where("id IN ?", ids)
@@ -70,7 +94,7 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 	now := time.Now()
 	job := models.RemoteRefreshJob{
 		OwnerID:     user.ID,
-		Family:      strings.TrimSpace(req.Family),
+		Family:      family,
 		Status:      "running",
 		Total:       len(connections),
 		Concurrency: concurrency,
@@ -164,9 +188,16 @@ func (h *Handler) getRemoteRefreshJob(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
-	var job models.RemoteRefreshJob
-	if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&job).Error; err != nil {
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
+	id, okID := parseRefreshJobID(c)
+	if !okID {
+		return
+	}
+	job, err := h.loadOwnedRefreshJob(user.ID, id, family)
+	if err != nil {
 		fail(c, http.StatusNotFound, "refresh job not found")
 		return
 	}
@@ -178,8 +209,16 @@ func (h *Handler) stopRemoteRefreshJob(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
-	res := h.DB.Model(&models.RemoteRefreshJob{}).Where("id = ? AND owner_id = ? AND status = ?", id, user.ID, "running").
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
+	id, okID := parseRefreshJobID(c)
+	if !okID {
+		return
+	}
+	res := h.DB.Model(&models.RemoteRefreshJob{}).
+		Where("id = ? AND owner_id = ? AND family = ? AND status = ?", id, user.ID, family, "running").
 		Updates(map[string]any{"stop_requested": true})
 	if res.Error != nil {
 		fail(c, http.StatusInternalServerError, res.Error.Error())
@@ -197,9 +236,16 @@ func (h *Handler) streamRemoteRefreshJob(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
-	var job models.RemoteRefreshJob
-	if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&job).Error; err != nil {
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
+	id, okID := parseRefreshJobID(c)
+	if !okID {
+		return
+	}
+	job, err := h.loadOwnedRefreshJob(user.ID, id, family)
+	if err != nil {
 		fail(c, http.StatusNotFound, "refresh job not found")
 		return
 	}
@@ -219,9 +265,12 @@ func (h *Handler) streamRemoteRefreshJob(c *gin.Context) {
 		case <-c.Request.Context().Done():
 			return
 		case <-ticker.C:
-			if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&job).Error; err != nil {
+			// Re-load with owner+family so a cross-family ID cannot keep streaming.
+			fresh, loadErr := h.loadOwnedRefreshJob(user.ID, id, family)
+			if loadErr != nil {
 				return
 			}
+			job = fresh
 			payload, _ := json.Marshal(job)
 			fmt.Fprintf(c.Writer, "event: job\ndata: %s\n\n", payload)
 			var logs []models.RemoteRefreshLog
@@ -247,9 +296,17 @@ func (h *Handler) listRemoteRefreshJobs(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
 	limit := parseLimit(c.Query("limit"), 20, 100)
+	// Filter by family before limit so other-family jobs cannot push this panel out of the window.
 	var jobs []models.RemoteRefreshJob
-	if err := h.DB.Where("owner_id = ?", user.ID).Order("id desc").Limit(limit).Find(&jobs).Error; err != nil {
+	if err := h.DB.Where("owner_id = ? AND family = ?", user.ID, family).
+		Order("id desc").
+		Limit(limit).
+		Find(&jobs).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -261,9 +318,29 @@ func (h *Handler) listRemoteRefreshLogs(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
 	query := h.DB.Where("owner_id = ?", user.ID)
-	if jobID := strings.TrimSpace(c.Query("job_id")); jobID != "" {
+	if jobIDRaw := strings.TrimSpace(c.Query("job_id")); jobIDRaw != "" {
+		jobID, err := strconv.ParseUint(jobIDRaw, 10, 64)
+		if err != nil || jobID == 0 {
+			fail(c, http.StatusNotFound, "refresh job not found")
+			return
+		}
+		if _, err := h.loadOwnedRefreshJob(user.ID, uint(jobID), family); err != nil {
+			// Owner-scoped but wrong family must look like not-found.
+			fail(c, http.StatusNotFound, "refresh job not found")
+			return
+		}
 		query = query.Where("job_id = ?", jobID)
+	} else {
+		// Restrict to jobs of the requested family when listing without job_id.
+		sub := h.DB.Model(&models.RemoteRefreshJob{}).
+			Select("id").
+			Where("owner_id = ? AND family = ?", user.ID, family)
+		query = query.Where("job_id IN (?)", sub)
 	}
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		query = query.Where("status = ?", status)

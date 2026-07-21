@@ -758,12 +758,7 @@ func yydsSubdomainForMailbox(mailbox models.Mailbox, d *models.Domain) string {
 }
 
 func yydsSubdomainForHost(host, root string) string {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	root = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(root)), ".")
-	if host == root || root == "" || !strings.HasSuffix(host, "."+root) {
-		return ""
-	}
-	return strings.TrimSuffix(host[:len(host)-len(root)], ".")
+	return subdomainLabelForHost(host, root)
 }
 
 func sanitizeSubdomain(value string) string {

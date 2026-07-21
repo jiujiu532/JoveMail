@@ -56,6 +56,19 @@ func TestOpenAPISpecMatchesRoutes(t *testing.T) {
 	}
 }
 
+// TestAllowlistExactEntriesDoNotDuplicateRegisteredRoutes keeps allowUndocumentedAPIRoute
+// exact map entries as a true non-public boundary: anything already in apispec must not
+// also appear as an exact exemption (prefix/suffix policy may still match).
+func TestAllowlistExactEntriesDoNotDuplicateRegisteredRoutes(t *testing.T) {
+	exactAllowlist := undocumentedExactAllowlistEntries()
+	for _, route := range apispec.RegisteredRoutes() {
+		key := routeKey{method: route.Method, path: route.Path}
+		if exactAllowlist[key] {
+			t.Errorf("exact allowlist still lists registered OpenAPI route %s %s (%s)", key.method, key.path, route.ID)
+		}
+	}
+}
+
 func normalizeGinRoutePath(routePath string) string {
 	parts := strings.Split(routePath, "/")
 	for i, part := range parts {
@@ -69,7 +82,12 @@ func normalizeGinRoutePath(routePath string) string {
 	return strings.Join(parts, "/")
 }
 
+// allowUndocumentedAPIRoute marks Gin /api/* routes that intentionally stay
+// outside apispec.RegisteredRoutes (session/admin console, install bootstrap,
+// internal helpers). Prefer real apispec ops for stable public contracts.
+// Exact map entries must NOT duplicate paths already returned by RegisteredRoutes.
 func allowUndocumentedAPIRoute(key routeKey) bool {
+	// Session / internal management surfaces — not public automation docs.
 	if strings.HasPrefix(key.path, "/api/admin/") {
 		return true
 	}
@@ -82,20 +100,28 @@ func allowUndocumentedAPIRoute(key routeKey) bool {
 	if strings.HasPrefix(key.path, "/api/user/") {
 		return true
 	}
+	// API key CRUD is session console management, not Key-first automation core.
 	if strings.HasPrefix(key.path, "/api/api-keys") {
 		return true
 	}
+	// text/event-stream endpoints stay out of the published OpenAPI body.
 	if strings.HasSuffix(key.path, "-stream") {
 		return true
 	}
 
-	allowed := map[routeKey]bool{
+	// Exact exemptions: install/bootstrap and session console helpers that are
+	// not part of the automation/skill registry. Do not re-add routes already
+	// covered by apispec (extractor/remote/dns/raw/etc.).
+	return undocumentedExactAllowlistEntries()[key]
+}
+
+func undocumentedExactAllowlistEntries() map[routeKey]bool {
+	return map[routeKey]bool{
 		{method: http.MethodGet, path: "/api/version/check"}:               true,
 		{method: http.MethodGet, path: "/api/install/status"}:              true,
 		{method: http.MethodPost, path: "/api/install"}:                    true,
 		{method: http.MethodPost, path: "/api/install/dns-check"}:          true,
 		{method: http.MethodGet, path: "/api/email-deliveries/{id}"}:       true,
-		{method: http.MethodGet, path: "/api/oauth/providers"}:             true,
 		{method: http.MethodGet, path: "/api/brand-icon"}:                  true,
 		{method: http.MethodGet, path: "/api/stats/timeseries"}:            true,
 		{method: http.MethodGet, path: "/api/mailboxes/stats"}:             true,
@@ -114,23 +140,5 @@ func allowUndocumentedAPIRoute(key routeKey) bool {
 		{method: http.MethodGet, path: "/api/announcements"}:               true,
 		{method: http.MethodGet, path: "/api/announcements/unread-count"}:  true,
 		{method: http.MethodPatch, path: "/api/announcements/{id}/read"}:   true,
-		// Extended capabilities (extractor / remote / dns / raw attachments)
-		{method: http.MethodGet, path: "/api/extractor-rules"}:                         true,
-		{method: http.MethodPost, path: "/api/extractor-rules"}:                        true,
-		{method: http.MethodPatch, path: "/api/extractor-rules/{id}"}:                  true,
-		{method: http.MethodDelete, path: "/api/extractor-rules/{id}"}:                 true,
-		{method: http.MethodGet, path: "/api/messages/{id}/extractions"}:                true,
-		{method: http.MethodGet, path: "/api/remote-connections"}:                      true,
-		{method: http.MethodPost, path: "/api/remote-connections"}:                     true,
-		{method: http.MethodDelete, path: "/api/remote-connections/{id}"}:              true,
-		{method: http.MethodPost, path: "/api/remote-connections/{id}/sync"}:           true,
-		{method: http.MethodGet, path: "/api/dns-providers"}:                           true,
-		{method: http.MethodPost, path: "/api/dns-providers"}:                          true,
-		{method: http.MethodPost, path: "/api/dns-providers/{id}/change-sets"}:         true,
-		{method: http.MethodGet, path: "/api/dns-change-sets"}:                         true,
-		{method: http.MethodPost, path: "/api/dns-change-sets/{id}/apply"}:             true,
-		{method: http.MethodGet, path: "/api/email/{id}/raw"}:                          true,
-		{method: http.MethodGet, path: "/api/email/{id}/attachments/{attachment_id}"}: true,
 	}
-	return allowed[key]
 }

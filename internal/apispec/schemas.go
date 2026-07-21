@@ -371,6 +371,12 @@ func Schemas() map[string]Schema {
 			"enum":        []any{"gmail", "outlook"},
 			"description": "产品族：gmail 或 outlook。",
 		},
+		"RemoteRefreshJobCreateRequest": objectSchema([]string{"family"}, map[string]any{
+			"family":         schemaRef("RemoteFamily"),
+			"connection_ids": arraySchema(integerSchema("uint64")),
+			"only_failed":    boolSchema(),
+			"concurrency":    integerSchema("int"),
+		}),
 		"RemoteProviderKind": Schema{
 			"type":        "string",
 			"enum":        []any{"gmail_imap", "generic_imap", "microsoft_graph", "microsoft_imap"},
