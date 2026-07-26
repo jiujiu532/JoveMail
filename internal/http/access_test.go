@@ -3322,6 +3322,189 @@ func TestSessionUserDailyQuotaIsEnforced(t *testing.T) {
 	}
 }
 
+// httpFakeLocalOffsetForTargetClock 反解出一个 FixedZone 偏移量（秒，取整分钟),使得
+// base 在该偏移量下折算出的本地钟面时间落在 targetSeconds（自本地零点起算的秒数)附近。
+// 不依赖运行机器的实际时区与测试执行时的真实日期,写法与 internal/auth 的同名工具一致。
+func httpFakeLocalOffsetForTargetClock(base time.Time, targetSeconds int) int {
+	secOfDayUTC := base.UTC().Hour()*3600 + base.UTC().Minute()*60 + base.UTC().Second()
+	offset := ((targetSeconds-secOfDayUTC)%86400 + 86400) % 86400
+	if offset > 43200 {
+		offset -= 86400
+	}
+	return (offset / 60) * 60
+}
+
+// TestSessionUserDailyQuotaResetsAcrossLocalMidnight 复现 PRD 场景：last_used_at 落在
+// 本地 D 日 23:xx,请求发生时(consumeUserQuota 内部调用 time.Now())落在本地 D+1 日
+// 00:xx(跨本地日、未必跨 UTC 日),断言请求放行且额度已重置。
+func TestSessionUserDailyQuotaResetsAcrossLocalMidnight(t *testing.T) {
+	orig := time.Local
+	defer func() { time.Local = orig }()
+
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Now()
+	offset := httpFakeLocalOffsetForTargetClock(base, 5*60) // 目标本地钟面 ~00:05
+	time.Local = time.FixedZone("test-local-cross", offset)
+
+	// .In(time.Local) 让种子行使用切换后的伪造时区偏移量编码,与生产环境里
+	// time.Local 全程不变、所有历史行共享同一套偏移量编码的前提保持一致。
+	lastUsedAt := base.Add(-45 * time.Minute).In(time.Local) // 伪造本地钟面约前一日 23:20
+
+	admin := models.User{
+		Email:        "quota-cross-admin@example.com",
+		PasswordHash: hash,
+		Role:         models.UserRoleAdmin,
+		Enabled:      true,
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	owner := models.User{
+		Email:        "quota-cross-user@example.com",
+		PasswordHash: hash,
+		Role:         models.UserRoleUser,
+		Enabled:      true,
+		DailyLimit:   1,
+		UsedToday:    1,
+		LastUsedAt:   &lastUsedAt,
+		TotalLimit:   0,
+	}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "quota-cross.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	mailbox := models.Mailbox{OwnerID: owner.ID, Email: "demo@quota-cross.test", LocalPart: "demo", Host: "quota-cross.test", DomainID: domain.ID}
+	if err := db.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	message := models.Message{
+		ID: "quota-cross-message", Recipient: mailbox.Email, RecipientLocal: "demo", RecipientDomain: "quota-cross.test",
+		RootDomain: "quota-cross.test", DomainID: &domain.ID, OwnerID: &owner.ID, MailboxID: &mailbox.ID,
+		FromAddress: "sender@example.com", Subject: "quota", TextContent: "hello",
+		CreatedAt: base, ExpiresAt: base.Add(time.Hour),
+	}
+	if err := db.Create(&message).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "quota-cross-user@example.com", "password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
+	}
+	allowed := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota-cross.test", nil, sessionHeaders(login))
+	if allowed.Code != http.StatusOK {
+		t.Fatalf("expected quota reset across local midnight to allow request, got %d: %s", allowed.Code, allowed.Body.String())
+	}
+	var refreshed models.User
+	if err := db.First(&refreshed, "id = ?", owner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.UsedToday != 1 {
+		t.Fatalf("used_today after reset = %d, want 1", refreshed.UsedToday)
+	}
+}
+
+// TestSessionUserDailyQuotaDoesNotResetEarlyUnderNegativeOffset 负偏移场景(UTC-5 风格):
+// 构造 last_used_at 恰好在最近一次 UTC 零点之前(与请求发生时的 UTC 日历日不同),但选取
+// 足够大的负偏移量使两者折算出的本地日历日相同,断言不会提前重置额度、请求仍被拒绝。
+func TestSessionUserDailyQuotaDoesNotResetEarlyUnderNegativeOffset(t *testing.T) {
+	orig := time.Local
+	defer func() { time.Local = orig }()
+
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Now()
+	secOfDayUTC := base.UTC().Hour()*3600 + base.UTC().Minute()*60 + base.UTC().Second()
+	const margin = 120
+	raw := -(secOfDayUTC + margin)
+	offset := raw - ((raw%60+60)%60)
+	if offset < -86340 {
+		offset = -86340
+	}
+	time.Local = time.FixedZone("test-local-negative", offset)
+
+	// last_used_at 固定在“最近一次 UTC 零点”之前 60 秒,确保其 UTC 日历日比请求发生时早
+	// 一天；.In(time.Local) 让种子行与切换后的伪造时区共享同一套偏移量编码。
+	lastUsedAt := base.Add(-time.Duration(secOfDayUTC+60) * time.Second).In(time.Local)
+
+	admin := models.User{
+		Email:        "quota-negative-admin@example.com",
+		PasswordHash: hash,
+		Role:         models.UserRoleAdmin,
+		Enabled:      true,
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	owner := models.User{
+		Email:        "quota-negative-user@example.com",
+		PasswordHash: hash,
+		Role:         models.UserRoleUser,
+		Enabled:      true,
+		DailyLimit:   1,
+		UsedToday:    1,
+		LastUsedAt:   &lastUsedAt,
+		TotalLimit:   0,
+	}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "quota-negative.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	mailbox := models.Mailbox{OwnerID: owner.ID, Email: "demo@quota-negative.test", LocalPart: "demo", Host: "quota-negative.test", DomainID: domain.ID}
+	if err := db.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	message := models.Message{
+		ID: "quota-negative-message", Recipient: mailbox.Email, RecipientLocal: "demo", RecipientDomain: "quota-negative.test",
+		RootDomain: "quota-negative.test", DomainID: &domain.ID, OwnerID: &owner.ID, MailboxID: &mailbox.ID,
+		FromAddress: "sender@example.com", Subject: "quota", TextContent: "hello",
+		CreatedAt: base, ExpiresAt: base.Add(time.Hour),
+	}
+	if err := db.Create(&message).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "quota-negative-user@example.com", "password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
+	}
+	denied := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota-negative.test", nil, sessionHeaders(login))
+	if denied.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected daily quota still enforced under negative offset, got %d: %s", denied.Code, denied.Body.String())
+	}
+	if !strings.Contains(denied.Body.String(), "user daily quota exceeded") {
+		t.Fatalf("expected daily quota message, got %s", denied.Body.String())
+	}
+	var refreshed models.User
+	if err := db.First(&refreshed, "id = ?", owner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.UsedToday != 1 {
+		t.Fatalf("used_today should stay unchanged on reject: got %d", refreshed.UsedToday)
+	}
+}
+
 func TestListDomainsShowsOnlyOwnedDomains(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")

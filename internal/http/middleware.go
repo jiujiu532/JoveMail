@@ -13,6 +13,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/observability"
 	"jovemail/internal/ratelimit"
@@ -558,12 +559,15 @@ func (h *Handler) consumeUserQuota(c *gin.Context) bool {
 	}
 	now := time.Now()
 	// 日额度语义与 API Key 对齐：0=无限；同日 used_today >= daily_limit 拒绝；跨日重置。
+	// 跨天判据改为 Go 侧预算好的本地日午夜时刻，SQL 只做纯时间戳比较，
+	// 避免 SQLite/Postgres 的 DATE() 按各自方言（偏移量换算/会话时区）切日导致口径矛盾。
+	todayStart := localday.StartOf(now)
 	result := h.DB.Model(&models.User{}).
 		Where("id = ? AND enabled = ?", user.ID, true).
-		Where("(daily_limit = 0 OR last_used_at IS NULL OR DATE(last_used_at) != DATE(?) OR used_today < daily_limit)", now).
+		Where("(daily_limit = 0 OR last_used_at IS NULL OR last_used_at < ? OR used_today < daily_limit)", todayStart).
 		Where("(total_limit = 0 OR total_used < total_limit)").
 		Updates(map[string]interface{}{
-			"used_today":   gorm.Expr("CASE WHEN last_used_at IS NULL OR DATE(last_used_at) != DATE(?) THEN 1 ELSE used_today + 1 END", now),
+			"used_today":   gorm.Expr("CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN 1 ELSE used_today + 1 END", todayStart),
 			"total_used":   gorm.Expr("total_used + 1"),
 			"last_used_at": now,
 		})
@@ -582,7 +586,7 @@ func (h *Handler) consumeUserQuota(c *gin.Context) bool {
 				fail(c, http.StatusTooManyRequests, "user total quota exceeded")
 				return false
 			}
-			if fresh.DailyLimit > 0 && fresh.UsedToday >= fresh.DailyLimit && fresh.LastUsedAt != nil && auth.SameLocalDay(*fresh.LastUsedAt, now) {
+			if fresh.DailyLimit > 0 && fresh.UsedToday >= fresh.DailyLimit && fresh.LastUsedAt != nil && localday.Same(*fresh.LastUsedAt, now) {
 				fail(c, http.StatusTooManyRequests, "user daily quota exceeded")
 				return false
 			}

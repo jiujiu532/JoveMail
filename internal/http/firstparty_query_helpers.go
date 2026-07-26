@@ -13,6 +13,7 @@ import (
 
 	"jovemail/internal/db"
 	domaindb "jovemail/internal/domain"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -713,8 +714,7 @@ func stripTags(value string) string {
 }
 
 func startOfDay(t time.Time) time.Time {
-	y, m, d := t.Local().Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
+	return localday.StartOf(t)
 }
 
 type httpStatusError struct {

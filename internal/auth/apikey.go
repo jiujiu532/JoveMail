@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 
 	"golang.org/x/crypto/bcrypt"
@@ -160,13 +161,16 @@ func (s APIKeyService) Consume(key *models.APIKey) error {
 		return ErrAPIKeyMissing
 	}
 	now := time.Now()
+	// 跨天判据改为 Go 侧预算好的本地日午夜时刻，SQL 只做纯时间戳比较，
+	// 避免 SQLite/Postgres 的 DATE() 按各自方言（偏移量换算/会话时区）切日导致口径矛盾。
+	todayStart := localday.StartOf(now)
 	result := s.DB.Model(&models.APIKey{}).
 		Where("id = ? AND enabled = ?", key.ID, true).
-		Where("(daily_limit = 0 OR last_used_at IS NULL OR DATE(last_used_at) != DATE(?) OR used_today < daily_limit)", now).
+		Where("(daily_limit = 0 OR last_used_at IS NULL OR last_used_at < ? OR used_today < daily_limit)", todayStart).
 		Where("(total_limit = 0 OR total_used < total_limit)").
 		Where("(expires_at IS NULL OR expires_at > ?)", now).
 		Updates(map[string]interface{}{
-			"used_today":   gorm.Expr("CASE WHEN last_used_at IS NULL OR DATE(last_used_at) != DATE(?) THEN 1 ELSE used_today + 1 END", now),
+			"used_today":   gorm.Expr("CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN 1 ELSE used_today + 1 END", todayStart),
 			"total_used":   gorm.Expr("total_used + 1"),
 			"last_used_at": now,
 		})
@@ -196,7 +200,7 @@ func (s APIKeyService) consumeFailure(keyID uint, now time.Time) error {
 	if fresh.TotalLimit > 0 && fresh.TotalUsed >= fresh.TotalLimit {
 		return ErrAPITotalQuota
 	}
-	if fresh.DailyLimit > 0 && fresh.UsedToday >= fresh.DailyLimit && fresh.LastUsedAt != nil && SameLocalDay(*fresh.LastUsedAt, now) {
+	if fresh.DailyLimit > 0 && fresh.UsedToday >= fresh.DailyLimit && fresh.LastUsedAt != nil && localday.Same(*fresh.LastUsedAt, now) {
 		return ErrAPIDailyQuota
 	}
 	return ErrAPIQuota
@@ -229,10 +233,4 @@ func remainingQuota(limit, used int64) (string, bool) {
 		remaining = 0
 	}
 	return strconv.FormatInt(remaining, 10), false
-}
-
-func SameLocalDay(a, b time.Time) bool {
-	ay, am, ad := a.Local().Date()
-	by, bm, bd := b.Local().Date()
-	return ay == by && am == bm && ad == bd
 }
