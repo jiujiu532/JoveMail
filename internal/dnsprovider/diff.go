@@ -19,7 +19,8 @@ type DiffOptions struct {
 
 // DiffRecords compares current provider records with desired records and
 // returns create/update operations. Deletes are omitted unless opts.AllowDeletes.
-// Identity key = type + normalized name.
+// Bucket key = type + normalized name; same-bucket records are matched by
+// content (see DiffRecordsWithOptions for the full matching algorithm).
 func DiffRecords(current []Record, desired []Record, zoneName string) []Change {
 	return DiffRecordsWithOptions(current, desired, zoneName, DiffOptions{})
 }
@@ -43,20 +44,25 @@ func DiffRecordsWithOptions(current []Record, desired []Record, zoneName string,
 	cur := normalizeList(current, zoneName)
 	des := normalizeList(desired, zoneName)
 
-	curMap := map[string]Record{}
-	desMap := map[string]Record{}
+	// 按 Type|normalizeName(Name) 分桶：同一个桶内可能存在多条 current/desired 记录
+	// （例如 Google Workspace/腾讯企业邮箱的双 MX 冗余配置），不能再坍缩成单值 map，
+	// 否则同名多值记录会互相覆盖、静默丢失（历史 bug）。
+	curBuckets := map[string][]Record{}
+	desBuckets := map[string][]Record{}
 	for _, r := range cur {
-		curMap[identityKey(r)] = r
+		k := bucketKey(r)
+		curBuckets[k] = append(curBuckets[k], r)
 	}
 	for _, r := range des {
-		desMap[identityKey(r)] = r
+		k := bucketKey(r)
+		desBuckets[k] = append(desBuckets[k], r)
 	}
 
-	keys := make(map[string]struct{}, len(curMap)+len(desMap))
-	for k := range curMap {
+	keys := make(map[string]struct{}, len(curBuckets)+len(desBuckets))
+	for k := range curBuckets {
 		keys[k] = struct{}{}
 	}
-	for k := range desMap {
+	for k := range desBuckets {
 		keys[k] = struct{}{}
 	}
 	ordered := make([]string, 0, len(keys))
@@ -67,30 +73,130 @@ func DiffRecordsWithOptions(current []Record, desired []Record, zoneName string,
 
 	changes := make([]Change, 0)
 	for _, key := range ordered {
-		before, hasBefore := curMap[key]
-		after, hasAfter := desMap[key]
+		curList := curBuckets[key]
+		desList := desBuckets[key]
+		a, b := len(curList), len(desList)
 		switch {
-		case hasBefore && hasAfter:
+		case a == 0 && b >= 1:
+			// 桶内只有 desired，current 缺失：全部产出 create。
+			for _, after := range desList {
+				af := after
+				changes = append(changes, Change{Operation: "create", After: &af})
+			}
+		case a >= 1 && b == 0:
+			// 桶内只有 current，desired 缺失：全部产出受 AllowDeletes 门控的 delete。
+			if !opts.AllowDeletes {
+				continue
+			}
+			for _, before := range curList {
+				bf := before
+				changes = append(changes, Change{Operation: "delete", Before: &bf})
+			}
+		case a == 1 && b == 1:
+			// 单值对单值：原样复用历史直接配对逻辑,不引入二级匹配,零回归。
+			before, after := curList[0], desList[0]
 			if recordsEqual(before, after) {
 				continue
 			}
 			// Preserve provider ID for updates.
 			after.ID = before.ID
-			b := before
-			a := after
-			changes = append(changes, Change{Operation: "update", Before: &b, After: &a})
-		case !hasBefore && hasAfter:
-			a := after
-			changes = append(changes, Change{Operation: "create", After: &a})
-		case hasBefore && !hasAfter:
-			if !opts.AllowDeletes {
-				continue
-			}
-			b := before
-			changes = append(changes, Change{Operation: "delete", Before: &b})
+			bf := before
+			af := after
+			changes = append(changes, Change{Operation: "update", Before: &bf, After: &af})
+		default:
+			// 多值桶（a>1 或 b>1，且两侧均 >=1）：二级匹配三段流程。
+			changes = append(changes, matchBucket(curList, desList, opts.AllowDeletes)...)
 		}
 	}
 	return changes
+}
+
+// matchBucket 对同一个 bucketKey 桶内的多条 current/desired 记录做二级匹配。
+// 分三段:
+//  1. 精确匹配消费——复用 recordsEqual（已含 MX priority 0→10 折叠）,内容完全相同
+//     的一对 current/desired 直接判为无变化,双方都标记为已消费,不产出 Change；
+//  2. 剩余记录按 (Content 小写字典序, Priority, ID) 显式排序,得到确定性顺序——
+//     绝不能依赖 map 遍历顺序（随机化）,否则同样的输入会产出不可复现的 Change 顺序；
+//  3. 按排序后的下标位置配对产出 update；current 一侧多出的记录产出受 AllowDeletes
+//     门控的 delete；desired 一侧多出的记录产出 create。
+func matchBucket(curList []Record, desList []Record, allowDeletes bool) []Change {
+	curConsumed := make([]bool, len(curList))
+	desConsumed := make([]bool, len(desList))
+
+	// 第 1 步:精确匹配消费。
+	for i, c := range curList {
+		if curConsumed[i] {
+			continue
+		}
+		for j, d := range desList {
+			if desConsumed[j] {
+				continue
+			}
+			if recordsEqual(c, d) {
+				curConsumed[i] = true
+				desConsumed[j] = true
+				break
+			}
+		}
+	}
+
+	// 第 2 步:剩余记录显式排序（Content 小写字典序 → Priority → ID),保证确定性。
+	var leftoverCur, leftoverDes []Record
+	for i, c := range curList {
+		if !curConsumed[i] {
+			leftoverCur = append(leftoverCur, c)
+		}
+	}
+	for j, d := range desList {
+		if !desConsumed[j] {
+			leftoverDes = append(leftoverDes, d)
+		}
+	}
+	sortRecordsForMatching(leftoverCur)
+	sortRecordsForMatching(leftoverDes)
+
+	// 第 3 步:按排序后的下标位置配对。
+	changes := make([]Change, 0)
+	n := len(leftoverCur)
+	if len(leftoverDes) < n {
+		n = len(leftoverDes)
+	}
+	for i := 0; i < n; i++ {
+		before, after := leftoverCur[i], leftoverDes[i]
+		after.ID = before.ID
+		bf := before
+		af := after
+		changes = append(changes, Change{Operation: "update", Before: &bf, After: &af})
+	}
+	if allowDeletes {
+		for i := n; i < len(leftoverCur); i++ {
+			bf := leftoverCur[i]
+			changes = append(changes, Change{Operation: "delete", Before: &bf})
+		}
+	}
+	for i := n; i < len(leftoverDes); i++ {
+		af := leftoverDes[i]
+		changes = append(changes, Change{Operation: "create", After: &af})
+	}
+	return changes
+}
+
+// sortRecordsForMatching 按 (Content 小写字典序, Priority, ID) 升序排序,为桶内二级
+// 匹配的剩余记录提供确定性顺序。这里必须显式排序,不能依赖 map 遍历顺序（Go map 遍历
+// 顺序是随机化的),否则相同输入会产出不可复现的 Change 顺序，对 MX 一键替换这类高风险
+// 操作而言是不可接受的。
+func sortRecordsForMatching(records []Record) {
+	sort.Slice(records, func(i, j int) bool {
+		ci := strings.ToLower(records[i].Content)
+		cj := strings.ToLower(records[j].Content)
+		if ci != cj {
+			return ci < cj
+		}
+		if records[i].Priority != records[j].Priority {
+			return records[i].Priority < records[j].Priority
+		}
+		return records[i].ID < records[j].ID
+	})
 }
 
 func SummarizeChanges(changes []Change) string {
@@ -121,7 +227,11 @@ func CountDeletes(changes []Change) int {
 	return n
 }
 
-func identityKey(r Record) string {
+// bucketKey groups records by type + normalized name. Multiple current/desired
+// records can share a bucket key (e.g. redundant MX records); DiffRecordsWithOptions
+// performs a secondary content-based match within each bucket, so this is a
+// grouping key, not a full identity key.
+func bucketKey(r Record) string {
 	return strings.ToUpper(r.Type) + "|" + normalizeName(r.Name)
 }
 
