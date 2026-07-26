@@ -12,6 +12,8 @@ export type ScenarioStep = {
   endpoint?: DocEndpoint;
   note?: string;
   sessionOnly?: boolean;
+  /** 覆盖 endpoint 默认 body 模板（例如分享场景 share=true） */
+  bodyTemplateOverride?: string;
 };
 
 export type ScenarioSectionProps = {
@@ -112,7 +114,12 @@ export function ScenarioSection({
                   {step.endpoint!.method} {step.endpoint!.path}
                 </code>
               </div>
-              <ScenarioCodeBlocks endpoint={step.endpoint!} apiBase={apiBase} language={language} />
+              <ScenarioCodeBlocks
+                endpoint={step.endpoint!}
+                apiBase={apiBase}
+                language={language}
+                bodyTemplateOverride={step.bodyTemplateOverride}
+              />
             </div>
           ))
         )}
@@ -127,6 +134,7 @@ export function ScenarioSection({
             {paramSteps.map((step) => {
               const endpoint = step.endpoint!;
               const defaults = explorerDefaults(endpoint);
+              const body = step.bodyTemplateOverride ?? defaults.body;
               return (
                 <div key={`params-${step.id}`} className="api-docs-param-card">
                   <div className="api-docs-param-card-head">
@@ -141,15 +149,15 @@ export function ScenarioSection({
                       <code>{defaults.query}</code>
                     </div>
                   )}
-                  {defaults.body && (
+                  {body && (
                     <div className="api-docs-param-kv">
                       <span>Body</span>
                       <pre>
-                        <code>{defaults.body}</code>
+                        <code>{body}</code>
                       </pre>
                     </div>
                   )}
-                  {!defaults.query && !defaults.body && (
+                  {!defaults.query && !body && (
                     <div className="api-docs-param-kv">
                       <span>Path</span>
                       <code>{defaults.path}</code>
@@ -208,14 +216,19 @@ export function ScenarioTryButton({
 function ScenarioCodeBlocks({
   endpoint,
   apiBase,
-  language
+  language,
+  bodyTemplateOverride
 }: {
   endpoint: DocEndpoint;
   apiBase: string;
   language: Language;
+  bodyTemplateOverride?: string;
 }) {
   const [lang, setLang] = useState<CodeGenLang>('curl');
-  const request = useMemo(() => buildScenarioCodeRequest(endpoint, apiBase), [endpoint, apiBase]);
+  const request = useMemo(
+    () => buildScenarioCodeRequest(endpoint, apiBase, bodyTemplateOverride),
+    [endpoint, apiBase, bodyTemplateOverride]
+  );
   const code = generateCode(request, lang);
 
   return (
@@ -241,8 +254,13 @@ function ScenarioCodeBlocks({
   );
 }
 
-function buildScenarioCodeRequest(endpoint: DocEndpoint, apiBase: string): CodeGenRequest {
+function buildScenarioCodeRequest(
+  endpoint: DocEndpoint,
+  apiBase: string,
+  bodyTemplateOverride?: string
+): CodeGenRequest {
   const defaults = explorerDefaults(endpoint);
+  const body = (bodyTemplateOverride ?? defaults.body).trim();
   const base = (apiBase || 'https://YOUR_INSTANCE').replace(/\/$/, '');
   const path = defaults.path.startsWith('/') ? defaults.path : `/${defaults.path}`;
   const query = defaults.query.trim().replace(/^\?/, '');
@@ -253,13 +271,13 @@ function buildScenarioCodeRequest(endpoint: DocEndpoint, apiBase: string): CodeG
   if (endpoint.auth === 'apiKey') {
     headers['X-API-Key'] = 'YOUR_KEY';
   }
-  if (defaults.body.trim() && endpoint.method !== 'GET') {
+  if (body && endpoint.method !== 'GET') {
     headers['Content-Type'] = 'application/json';
   }
   return {
     method: endpoint.method,
     url,
     headers,
-    body: defaults.body.trim() || undefined
+    body: body || undefined
   };
 }

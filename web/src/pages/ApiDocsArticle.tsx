@@ -151,7 +151,13 @@ export function ApiDocsArticle({
       id: 'scenario-share-generate',
       title: '生成邮箱并开启分享',
       description: 'API Key 调用 POST /api/generate-email 时设 share=true，同响应返回分享 URL（完整 token/key 通常只出现一次）。',
-      endpoint: generate
+      endpoint: generate,
+      bodyTemplateOverride: `{
+  "prefix": "verify",
+  "domain": "example.com",
+  "address_type": "root",
+  "share": true
+}`
     },
     {
       id: 'scenario-share-manage',
