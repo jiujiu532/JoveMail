@@ -24,6 +24,9 @@ storage/
 参考库/
 legacy-first-slice/
 
+# local Windows helpers (not published)
+start-*.bat
+
 # OS / IDE
 .DS_Store
 .idea/

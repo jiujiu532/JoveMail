@@ -155,16 +155,6 @@ npm run dev
 # 浏览器打开 Vite 地址（常见 http://127.0.0.1:5173）
 ```
 
-### Windows 一键脚本
-
-仓库根目录：
-
-| 脚本 | 作用 |
-| --- | --- |
-| `start-api.bat` | `go run ./cmd/server`（缺省时设置本地 `SECRET_ENCRYPTION_KEY`） |
-| `start-frontend.bat` | Vite `127.0.0.1:5173` |
-| `start-dev.bat` | 新窗口起 API + 本窗口起前端 |
-
 ### 4. 生产构建要点
 
 ```bash
@@ -272,8 +262,6 @@ go run ./cmd/server
 
 cd web && npm install && npm run dev
 ```
-
-Windows helpers: `start-api.bat`, `start-frontend.bat`, `start-dev.bat`.
 
 ### Docs
 
