@@ -1,28 +1,6 @@
-<!-- TRELLIS:START -->
-# Trellis Instructions
-
-These instructions are for AI assistants working in this project.
-
-This project is managed by Trellis. The working knowledge you need lives under `.trellis/`:
-
-- `.trellis/workflow.md` — development phases, when to create tasks, skill routing
-- `.trellis/spec/` — package- and layer-scoped coding guidelines (read before writing code in a given layer)
-- `.trellis/workspace/` — per-developer journals and session traces
-- `.trellis/tasks/` — active and archived tasks (PRDs, research, jsonl context)
-
-If a Trellis command is available on your platform (e.g. `/trellis:finish-work`, `/trellis:continue`), prefer it over manual steps. Not every platform exposes every command.
-
-If you're using Codex or another agent-capable tool, additional project-scoped helpers may live in:
-- `.agents/skills/` — reusable Trellis skills
-- `.codex/agents/` — optional custom subagents
-
-Managed by Trellis. Edits outside this block are preserved; edits inside may be overwritten by a future `trellis update`.
-
-<!-- TRELLIS:END -->
-
 # JoveMail agent notes
 
-Single Go module `jovemail` (Go 1.25) + Vite console in `web/`. Product is HloolMail-derived console (branded JoveMail) with **two mail planes that must not be mixed**. Product UI is `web/`, not `legacy-first-slice/`.
+Single Go module `jovemail` (Go 1.25) + Vite console in `web/`. **Two mail planes must not be mixed.** Product UI is `web/` only.
 
 ## Architecture (miss this → wrong APIs)
 
@@ -62,13 +40,17 @@ npm run gen:api        # openapi-snapshot.json → web/src/types/generated.ts
 npm run check:api      # gen:api + fail if snapshot/types dirty
 ```
 
-Windows local stack (needs `.env`):
+Local stack (needs root `.env` from `.env.example`):
 
-- `start-api.bat` → `go run ./cmd/server` (sets `SECRET_ENCRYPTION_KEY` if missing; uses `.env`)
-- `start-frontend.bat` → Vite `http://127.0.0.1:5173` (API must already run)
-- `start-dev.bat` → both
+```bash
+go run ./cmd/server
+# http://127.0.0.1:3000/api/health
 
-Defaults from `.env.example`: HTTP `:3000`, SMTP `:2525`, SQLite `storage/jovemail.db`.
+cd web && npm install && npm run dev
+# Vite proxies /api → :3000
+```
+
+Defaults: HTTP `:3000`, SMTP `:2525`, SQLite `storage/jovemail.db`.
 
 Lint: `golangci-lint` via `.golangci.yml` (v2). Prefer package-scoped `go test` before full `./...` when iterating.
 
@@ -78,14 +60,14 @@ Lint: `golangci-lint` via `.golangci.yml` (v2). Prefer package-scoped `go test` 
 - After route/schema changes: `cd web && npm run gen:api` and commit `openapi-snapshot.json` + `web/src/types/generated.ts` (never hand-edit `generated.ts`).
 - OpenAPI/docs strings must **not** contain the substring `SSE` (hard-fail in `internal/apispec/spec_test.go`). Say `text/event-stream` / `stream` instead.
 - Do not put session-only remote management into `AutomationOperations()` / skill core table. `/api/remote-mail*` is the API-Key automation surface for remote fetch.
-- Docs generators live in `internal/apispec/{markdown,skill,spec}.go`; brand strings may still say HLOOL in places—prefer JoveMail in new copy.
+- Docs generators live in `internal/apispec/{markdown,skill,spec}.go`; prefer JoveMail in new user-facing copy.
 
 ## Data / migrations
 
 - Dual track: versioned SQL under `internal/db/migrations/{sqlite,postgres}/` via `RunMigrations` **plus** GORM `AutoMigrate` in `internal/db/db.go`.
 - New models → add to `AutoMigrate` list; remote fleet uses `RemoteRefreshJob` / `RemoteRefreshLog`.
 - Partial unique on remote `provider_message_key` via ensurer — never full-table unique.
-- Default SQLite `storage/jovemail.db`; optional rename from `storage/hlool-mail.db` only when solely old main exists; both defaults → fail-closed. Explicit `DATABASE_URL` skips rename.
+- Default SQLite `storage/jovemail.db`. Explicit `DATABASE_URL` skips any default-path rename logic.
 - Local day keys / `startOfLocalDay`: always `time.Local` (not `t.Location()` after `Local().Date()`).
 - Production bulk sync: `POST /api/remote-connections/refresh-jobs` (concurrency default 20, max 50) + `.../stream` for progress.
 
@@ -94,15 +76,12 @@ Lint: `golangci-lint` via `.golangci.yml` (v2). Prefer package-scoped `go test` 
 - No password-driven Microsoft token extraction / auto-auth queues (security reject).
 - No provider-side Gmail sendAs / MS proxyAddresses creation via API.
 - No folding remote mail into first-party webhook/share as if it were MX mail (remote share uses `resource_type=remote_connection`).
-- Do not treat `参考库/`, `legacy-first-slice/`, or gitignored `.trellis/` as deployable product code; references only.
-- Global tooling policy for this workspace: do not install Docker or run local Docker builds for verification when alternatives exist.
+- Do not commit secrets, local AI/workspace dirs, or non-product reference trees.
 
-## Spec pointers
+## Related docs
 
-- Before coding mail/spool/remote: `.trellis/spec/jovemail/` (if present locally; `.trellis/` is often gitignored).
-- Layer guidelines: `.trellis/spec/backend/`, `.trellis/spec/frontend/`.
-- Product UI grammar: root `DESIGN.md` (Hlool console tokens; remote modules under mail nav).
-- Full agent guide for Claude Code: root `CLAUDE.md` (keep in sync with this file).
+- Product UI grammar: root `DESIGN.md` and `web/src/styles/`.
+- Longer agent guide: root `CLAUDE.md` (keep architecture notes in sync).
 
 ## Verify before calling done
 

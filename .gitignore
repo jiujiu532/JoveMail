@@ -27,6 +27,11 @@ legacy-first-slice/
 # local Windows helpers (not published)
 start-*.bat
 
+# ad-hoc screenshots / captures (not product assets)
+web/screenshot.png
+*.png
+!web/public/**/*.png
+
 # OS / IDE
 .DS_Store
 .idea/

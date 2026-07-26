@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-JoveMail is a disposable / operations mail console: Go module `jovemail` (Go 1.25) + Vite React console in `web/`. It is a JoveMail-branded fork of the HloolMail console model. **Product UI source is `web/`**, not `legacy-first-slice/` (historical mock only).
+JoveMail is a disposable / operations mail console: Go module `jovemail` (Go 1.25) + Vite React console in `web/`. **Product UI source is `web/` only.**
 
 Two mail planes must never be mixed:
 
@@ -49,15 +49,16 @@ npm run check:api        # gen:api + fail if snapshot/types dirty
 
 Node engines: `^20.19.0 || >=22.12.0`.
 
-### Local Windows stack
+### Local development
 
 Needs a root `.env` (see `.env.example`). Defaults: HTTP `:3000`, SMTP `:2525`, SQLite `storage/jovemail.db`.
 
-- `start-api.bat` → `go run ./cmd/server` (sets a local `SECRET_ENCRYPTION_KEY` if unset)
-- `start-frontend.bat` → Vite `http://127.0.0.1:5173` (API must already run)
-- `start-dev.bat` → both
+```bash
+go run ./cmd/server
+# health: http://127.0.0.1:3000/api/health
 
-Health: `http://127.0.0.1:3000/api/health`.
+cd web && npm run dev
+```
 
 ### OpenAPI pipeline
 
@@ -94,7 +95,7 @@ Do not put session-only remote management into `AutomationOperations()` / skill 
 - `internal/events` — in-process hub for inbox/notification streams (`text/event-stream`).
 - `internal/frontend` — optional embed (`embed_frontend` build tag) of `web/dist`; otherwise `FRONTEND_DIST`.
 
-Release image build (see `Dockerfile`) compiles frontend then Go with `-tags embed_frontend`. Local verification should use `go build` / `npm run build`, not local Docker (workspace policy: do not install Docker or run local Docker builds when non-Docker checks exist). Compose defaults to Postgres; local `.env` defaults to SQLite.
+Release image build (see `Dockerfile`) compiles frontend then Go with `-tags embed_frontend`. Local verification should use `go build` / `npm run build`. Compose defaults to Postgres; local `.env` defaults to SQLite.
 
 ### First-party mail path
 
@@ -122,7 +123,7 @@ Delete/TTL: collect blob keys in-tx → delete dependents → **commit** → the
 
 ### Brand / identity
 
-Product brand is JoveMail. Session cookie `jovemail_session`; API key plaintext prefix `key-jovemail-`; legacy `X-Admin-Token` removed. Older strings may still say Hlool/HLOOL in env names (`HLOOLMAIL_*`), image history, or docs generators—prefer JoveMail in new user-facing copy.
+Product brand is JoveMail. Session cookie `jovemail_session`; API key plaintext prefix `key-jovemail-`. Prefer JoveMail in new user-facing copy.
 
 ## Data / migrations
 
@@ -132,7 +133,7 @@ Dual track is required:
 2. GORM `AutoMigrate` model list in `internal/db/db.go` (after SQL).
 3. Post-ensurers for partial indexes when pre-AutoMigrate SQL is unsafe (e.g. remote safety / `provider_message_key` **partial** unique only — never full-table unique on empty first-party keys).
 
-Default SQLite path is `storage/jovemail.db`. On default DSN only, may rename from previous default `storage/hlool-mail.db` when solely the old main DB exists. **Both defaults present → fail-closed** (no merge/overwrite). Explicit `DATABASE_URL` skips rename. Old `gptmail.db` is not auto-migrated.
+Default SQLite path is `storage/jovemail.db`. Explicit `DATABASE_URL` skips default-path rename logic.
 
 Local calendar day for stats/public-mailbox quota: day key and `startOfLocalDay` both use `time.Local` (do not build midnight with `t.Location()` after taking `t.Local().Date()`).
 
@@ -141,11 +142,11 @@ Local calendar day for stats/public-mailbox quota: day key and `startOfLocalDay`
 - No password-driven Microsoft token extraction / auto-auth queues.
 - No provider-side Gmail sendAs / MS proxyAddresses creation via API.
 - No folding remote mail into first-party webhook/share as if it were MX mail.
-- Do not treat `参考库/`, `legacy-first-slice/`, or gitignored `.trellis/` as deployable product code.
+- Do not commit secrets, build artifacts, or local-only workspace directories.
 
-## Agent / Trellis notes
+## Related notes
 
-Project agent notes also live in root `AGENTS.md` (kept in sync with this architecture). Trellis workflow/specs under `.trellis/` when present (often gitignored): read `.trellis/spec/jovemail/` before mail/spool/remote changes; backend/frontend layer specs under `.trellis/spec/{backend,frontend}/`. Use Trellis skills for task planning when the session is under Trellis.
+Project agent notes also live in root `AGENTS.md` (keep architecture in sync).
 
 ## Verify before calling done
 
