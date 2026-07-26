@@ -37,6 +37,7 @@
 
 .app-inset {
   min-height: calc(100vh - var(--app-header-height) - var(--app-inset-gap));
+  height: calc(100vh - var(--app-header-height) - var(--app-inset-gap));
   margin: 0 var(--app-inset-gap) var(--app-inset-gap) 0;
   overflow: hidden;
   border-radius: var(--app-inset-radius);
@@ -44,10 +45,32 @@
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--border) 66%, transparent),
     0 18px 45px rgba(15, 15, 15, 0.03);
+  display: flex;
+  flex-direction: column;
 }
 
 .app-inset-content {
-  min-height: calc(100vh - var(--app-header-height) - var(--app-inset-gap));
+  min-height: 0;
+  flex: 1 1 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+/* Fill-height chain for Gmail/Outlook workspace pages only */
+.app-inset-content:has(.remote-workspace-page) {
+  overflow: hidden;
+}
+
+.app-inset-content:has(.remote-workspace-page) > *,
+.app-inset-content:has(.remote-workspace-page) .page-transition-wrapper,
+.app-inset-content:has(.remote-workspace-page) .page-transition-wrapper > * {
+  min-height: 0;
+  flex: 1 1 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 .onboarding-guide-scrim {

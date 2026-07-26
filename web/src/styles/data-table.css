@@ -953,23 +953,14 @@
   white-space: nowrap;
 }
 
-.pagination-page-size select {
-  height: 2.05rem;
-  min-width: 4.25rem;
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
-  background: var(--panel);
-  color: var(--foreground);
-  padding: 0 1.8rem 0 0.6rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.pagination-page-size-select {
+  width: 4.75rem;
+  min-width: 4.75rem;
 }
 
-.pagination-page-size select:focus-visible {
-  outline: 0;
-  border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--focus-soft);
+.pagination-page-size-select .select-dropdown-trigger {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .pagination-controls {

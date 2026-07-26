@@ -11,7 +11,7 @@ import { boolBadge, formatAPIKeyExpiry, relativeTime } from '../lib/display';
 import { copy as copyText } from '../lib/clipboard';
 import { displayName, displaySubtitle } from '../lib/userDisplay';
 import { useTableUrlState } from '../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, IconButton, InfoTip, PaginationControls, QuotaThermometer } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, IconButton, InfoTip, PaginationControls, QuotaThermometer, SelectDropdown } from '../components/shared';
 import type { DataTableColumn } from '../components/shared';
 import { CreateUserDialog } from './CreateUserDialog';
 import { EditUserDialog } from './EditUserDialog';
@@ -277,16 +277,28 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
             )}
             filters={(
               <div className="users-filters">
-                <select className="input" value={roleFilter} onChange={(event) => setFilter('role', event.target.value as UserTableFilters['role'])}>
-                  <option value="all">{text.users.allRoles}</option>
-                  <option value="admin">{text.role.admin}</option>
-                  <option value="user">{text.role.user}</option>
-                </select>
-                <select className="input" value={statusFilter} onChange={(event) => setFilter('status', event.target.value as UserTableFilters['status'])}>
-                  <option value="all">{text.users.allStatuses}</option>
-                  <option value="enabled">{text.common.enabled}</option>
-                  <option value="disabled">{text.common.disabled}</option>
-                </select>
+                <SelectDropdown
+                  size="sm"
+                  value={roleFilter}
+                  ariaLabel={text.users.allRoles}
+                  onChange={(value) => setFilter('role', value as UserTableFilters['role'])}
+                  options={[
+                    { value: 'all', label: text.users.allRoles },
+                    { value: 'admin', label: text.role.admin },
+                    { value: 'user', label: text.role.user }
+                  ]}
+                />
+                <SelectDropdown
+                  size="sm"
+                  value={statusFilter}
+                  ariaLabel={text.users.allStatuses}
+                  onChange={(value) => setFilter('status', value as UserTableFilters['status'])}
+                  options={[
+                    { value: 'all', label: text.users.allStatuses },
+                    { value: 'enabled', label: text.common.enabled },
+                    { value: 'disabled', label: text.common.disabled }
+                  ]}
+                />
               </div>
             )}
             viewOptions={(

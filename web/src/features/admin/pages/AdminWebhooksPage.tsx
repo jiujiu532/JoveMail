@@ -13,7 +13,7 @@ import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Badge } from '../../../components/ui';
 import { AdminPageFrame } from '../components/AdminPageFrame';
@@ -131,17 +131,29 @@ export function AdminWebhooksPanel() {
         )}
         filters={(
           <div className="admin-domain-health-filters">
-            <select className="input" value={filters.status} aria-label={text.admin.webhooks.filterStatus} onChange={(event) => webhookUrlState.setFilter('status', event.target.value as AdminWebhookFilters['status'])}>
-              <option value="all">{text.admin.webhooks.filterStatusAll}</option>
-              <option value="enabled">{text.common.enabled}</option>
-              <option value="disabled">{text.common.disabled}</option>
-            </select>
-            <select className="input" value={filters.scope} aria-label={text.admin.webhooks.filterScope} onChange={(event) => webhookUrlState.setFilter('scope', event.target.value as AdminWebhookFilters['scope'])}>
-              <option value="any">{text.admin.webhooks.filterScopeAll}</option>
-              <option value="all">{text.webhooks.scopeAll}</option>
-              <option value="domain">{text.webhooks.scopeDomain}</option>
-              <option value="mailbox">{text.webhooks.scopeMailbox}</option>
-            </select>
+            <SelectDropdown
+              size="sm"
+              value={filters.status}
+              ariaLabel={text.admin.webhooks.filterStatus}
+              onChange={(value) => webhookUrlState.setFilter('status', value as AdminWebhookFilters['status'])}
+              options={[
+                { value: 'all', label: text.admin.webhooks.filterStatusAll },
+                { value: 'enabled', label: text.common.enabled },
+                { value: 'disabled', label: text.common.disabled }
+              ]}
+            />
+            <SelectDropdown
+              size="sm"
+              value={filters.scope}
+              ariaLabel={text.admin.webhooks.filterScope}
+              onChange={(value) => webhookUrlState.setFilter('scope', value as AdminWebhookFilters['scope'])}
+              options={[
+                { value: 'any', label: text.admin.webhooks.filterScopeAll },
+                { value: 'all', label: text.webhooks.scopeAll },
+                { value: 'domain', label: text.webhooks.scopeDomain },
+                { value: 'mailbox', label: text.webhooks.scopeMailbox }
+              ]}
+            />
           </div>
         )}
         state={<span className="admin-domain-health-count">{resultCount}</span>}

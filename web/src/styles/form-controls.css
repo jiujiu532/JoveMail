@@ -1,6 +1,7 @@
 .select-dropdown {
   display: inline-flex;
   min-width: 0;
+  position: relative;
 }
 
 .form-select-dropdown {
@@ -11,13 +12,6 @@
   width: 100%;
 }
 
-.select-dropdown-sm .select-dropdown-trigger {
-  height: 2rem;
-  font-size: 0.8rem;
-  font-weight: 500;
-  padding: 0 0.5rem 0 0.6rem;
-}
-
 .select-dropdown-trigger {
   display: inline-flex;
   width: 100%;
@@ -25,22 +19,37 @@
   min-width: 0;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.45rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: 0.55rem;
   background: var(--panel);
   color: var(--foreground);
-  padding: 0 0.65rem;
+  padding: 0 0.6rem 0 0.7rem;
+  font: inherit;
   font-size: 0.82rem;
-  font-weight: 650;
-  box-shadow: 0 1px 1px color-mix(in srgb, var(--foreground) 4%, transparent);
-  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  font-weight: 550;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.select-dropdown-trigger:hover:not(:disabled),
+.select-dropdown-sm .select-dropdown-trigger {
+  height: 2rem;
+  border-radius: 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  padding: 0 0.5rem 0 0.6rem;
+}
+
+.select-dropdown-trigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--foreground) 14%, var(--border));
+  background: color-mix(in srgb, var(--soft) 70%, var(--panel));
+}
+
 .select-dropdown-trigger[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--foreground) 18%, var(--border));
-  background: var(--soft);
+  border-color: color-mix(in srgb, var(--focus) 45%, var(--border));
+  background: var(--panel);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-soft) 75%, transparent);
 }
 
 .select-dropdown-trigger:focus-visible {
@@ -59,6 +68,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
 }
 
 .select-dropdown-trigger svg {
@@ -75,12 +85,14 @@
   display: grid;
   max-height: min(17rem, calc(100vh - 6rem));
   overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 0.55rem;
-  background: color-mix(in srgb, var(--panel) 98%, transparent);
-  box-shadow: 0 18px 48px color-mix(in srgb, var(--foreground) 16%, transparent);
-  padding: 0.25rem;
-  animation: popover-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  border: 1px solid color-mix(in srgb, var(--border) 92%, var(--foreground));
+  border-radius: 0.65rem;
+  background: var(--panel);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--foreground) 3%, transparent),
+    0 12px 32px color-mix(in srgb, var(--foreground) 12%, transparent);
+  padding: 0.28rem;
+  animation: popover-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .select-dropdown-option {
@@ -90,28 +102,42 @@
   gap: 0.5rem;
   min-height: 2rem;
   border: 0;
-  border-radius: 0.42rem;
+  border-radius: 0.45rem;
   background: transparent;
   color: var(--foreground);
-  padding: 0.34rem 0.45rem;
+  padding: 0.38rem 0.5rem;
+  font: inherit;
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
 }
 
 .select-dropdown-option:hover:not(:disabled),
+.select-dropdown-option[data-active="true"]:not(:disabled) {
+  background: color-mix(in srgb, var(--soft) 88%, var(--panel));
+}
+
 .select-dropdown-option[aria-selected="true"] {
-  background: var(--soft);
+  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.select-dropdown-option[aria-selected="true"][data-active="true"]:not(:disabled),
+.select-dropdown-option[aria-selected="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--focus-soft) 72%, var(--panel));
 }
 
 .select-dropdown-option:focus-visible {
   outline: 0;
-  box-shadow: 0 0 0 3px var(--focus-soft);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus) 35%, transparent);
 }
 
 .select-dropdown-option:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 .select-dropdown-option span {
@@ -119,6 +145,26 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.select-dropdown-option svg {
+  color: var(--focus);
+  opacity: 0.9;
+}
+
+/* Native select fallback (API explorer and residual cases) */
+select.input:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 14px) calc(50% - 2px),
+    calc(100% - 9px) calc(50% - 2px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 1.75rem;
 }
 
 .segmented-tabs {

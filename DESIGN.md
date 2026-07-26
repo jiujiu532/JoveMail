@@ -23,10 +23,12 @@
 - API Docs explorer
 - Dashboard / Users / Admin panels (audit, DNS, domains, quotas, OAuth, announcements)
 
-## Extension points for unified mail (next)
+## Extension points for unified mail
 
-- Provider badge / filter for `local_smtp | microsoft_graph | microsoft_imap | gmail_imap | generic_imap`
-- Connected-account setup and reauthorization (outlookEmail behaviour)
+- Console modules: `gmail-mailboxes` and `outlook-mailboxes` (legacy `#/remote-connections` is handoff only)
+- Family-scoped connections via `/api/remote-connections?family=gmail|outlook`
+- Connection-scoped imported message reader and JoveMail-local query aliases
+- Outlook credential update / reauthorization (`client_id` + refresh token)
 - Capability-gated actions (do not show local-only actions on remote mailboxes)
 
 ## Tokens

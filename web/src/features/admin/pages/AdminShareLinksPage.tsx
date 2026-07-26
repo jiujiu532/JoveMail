@@ -8,7 +8,7 @@ import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { queryErrorMessage } from '../utils/adminFormatting';
@@ -127,12 +127,18 @@ export function AdminShareLinksPanel() {
         )}
         filters={(
           <div className="admin-domain-health-filters">
-            <select className="input" value={filters.status} aria-label={text.admin.shareLinks.filterStatus} onChange={(event) => shareUrlState.setFilter('status', event.target.value as AdminShareFilters['status'])}>
-              <option value="all">{text.admin.shareLinks.filterStatusAll}</option>
-              <option value="active">{text.shareLinks.active}</option>
-              <option value="revoked">{text.shareLinks.revoked}</option>
-              <option value="expired">{text.shareLinks.expired}</option>
-            </select>
+            <SelectDropdown
+              size="sm"
+              value={filters.status}
+              ariaLabel={text.admin.shareLinks.filterStatus}
+              onChange={(value) => shareUrlState.setFilter('status', value as AdminShareFilters['status'])}
+              options={[
+                { value: 'all', label: text.admin.shareLinks.filterStatusAll },
+                { value: 'active', label: text.shareLinks.active },
+                { value: 'revoked', label: text.shareLinks.revoked },
+                { value: 'expired', label: text.shareLinks.expired }
+              ]}
+            />
           </div>
         )}
         state={<span className="admin-domain-health-count">{resultCount}</span>}

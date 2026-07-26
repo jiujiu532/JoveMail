@@ -8,7 +8,7 @@ import { notifySuccess } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, PaginationControls } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import type { AdminDomainHealth } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
@@ -179,30 +179,54 @@ export function AdminDomainsPage() {
           )}
           filters={(
             <div className="admin-domain-health-filters">
-              <select className="input" value={domainHealthUrlState.filters.mode} aria-label={text.admin.domainHealth.filterMode} onChange={(event) => domainHealthUrlState.setFilter('mode', event.target.value)}>
-                <option value="all">{text.admin.domainHealth.filterModeAll}</option>
-                <option value="public">{text.domains.modePublic}</option>
-                <option value="private">{text.domains.modePrivate}</option>
-              </select>
-              <select className="input" value={domainHealthUrlState.filters.status} aria-label={text.admin.domainHealth.filterStatus} onChange={(event) => domainHealthUrlState.setFilter('status', event.target.value)}>
-                <option value="all">{text.admin.domainHealth.filterStatusAll}</option>
-                <option value="active">{text.domains.enabled}</option>
-                <option value="inactive">{text.domains.inactive}</option>
-              </select>
-              <select className="input" value={domainHealthUrlState.filters.mx} aria-label={text.admin.domainHealth.filterMx} onChange={(event) => domainHealthUrlState.setFilter('mx', event.target.value)}>
-                <option value="all">{text.admin.domainHealth.filterMxAll}</option>
-                <option value="verified">{text.admin.domainHealth.mxVerified}</option>
-                <option value="failed">{text.admin.domainHealth.mxFailed}</option>
-                <option value="wildcard_failed">{text.admin.domainHealth.mxWildcardFailed}</option>
-                <option value="unchecked">{text.admin.domainHealth.mxUnchecked}</option>
-                <option value="stale">{text.admin.domainHealth.mxStale}</option>
-              </select>
-              <select className="input" value={domainHealthUrlState.filters.severity} aria-label={text.admin.domainHealth.filterSeverity} onChange={(event) => domainHealthUrlState.setFilter('severity', event.target.value)}>
-                <option value="all">{text.admin.domainHealth.filterSeverityAll}</option>
-                <option value="critical">{text.admin.domainHealth.severityCritical}</option>
-                <option value="warning">{text.admin.domainHealth.severityWarning}</option>
-                <option value="ok">{text.admin.domainHealth.severityOk}</option>
-              </select>
+              <SelectDropdown
+                size="sm"
+                value={domainHealthUrlState.filters.mode}
+                ariaLabel={text.admin.domainHealth.filterMode}
+                onChange={(value) => domainHealthUrlState.setFilter('mode', value)}
+                options={[
+                  { value: 'all', label: text.admin.domainHealth.filterModeAll },
+                  { value: 'public', label: text.domains.modePublic },
+                  { value: 'private', label: text.domains.modePrivate }
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                value={domainHealthUrlState.filters.status}
+                ariaLabel={text.admin.domainHealth.filterStatus}
+                onChange={(value) => domainHealthUrlState.setFilter('status', value)}
+                options={[
+                  { value: 'all', label: text.admin.domainHealth.filterStatusAll },
+                  { value: 'active', label: text.domains.enabled },
+                  { value: 'inactive', label: text.domains.inactive }
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                value={domainHealthUrlState.filters.mx}
+                ariaLabel={text.admin.domainHealth.filterMx}
+                onChange={(value) => domainHealthUrlState.setFilter('mx', value)}
+                options={[
+                  { value: 'all', label: text.admin.domainHealth.filterMxAll },
+                  { value: 'verified', label: text.admin.domainHealth.mxVerified },
+                  { value: 'failed', label: text.admin.domainHealth.mxFailed },
+                  { value: 'wildcard_failed', label: text.admin.domainHealth.mxWildcardFailed },
+                  { value: 'unchecked', label: text.admin.domainHealth.mxUnchecked },
+                  { value: 'stale', label: text.admin.domainHealth.mxStale }
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                value={domainHealthUrlState.filters.severity}
+                ariaLabel={text.admin.domainHealth.filterSeverity}
+                onChange={(value) => domainHealthUrlState.setFilter('severity', value)}
+                options={[
+                  { value: 'all', label: text.admin.domainHealth.filterSeverityAll },
+                  { value: 'critical', label: text.admin.domainHealth.severityCritical },
+                  { value: 'warning', label: text.admin.domainHealth.severityWarning },
+                  { value: 'ok', label: text.admin.domainHealth.severityOk }
+                ]}
+              />
             </div>
           )}
           state={<span className="admin-domain-health-count">{resultCount}</span>}

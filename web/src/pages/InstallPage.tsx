@@ -7,7 +7,7 @@ import type { InstallDNSCheckResult, InstallResult, InstallStatus, User } from '
 import { postJSON } from '../api';
 import { useText } from '../locales';
 import { notifySuccess } from '../lib/feedback';
-import { AppLogo, CodeBlock, Field, LoadingIndicator, StatusPill } from '../components/shared';
+import { AppLogo, CodeBlock, Field, LoadingIndicator, SelectDropdown, StatusPill } from '../components/shared';
 import { StepIndicator } from './InstallStepIndicator';
 import { DNSCheckDetails } from './InstallDNSVerify';
 import { installDNSMessage } from './installDNSMessage';
@@ -321,10 +321,17 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
           <div className="grid gap-3 md:grid-cols-2 items-start">
             <label className="grid gap-1 text-sm">
               <span className="text-[var(--muted)]">{text.install.databaseType}</span>
-              <select className="input" value={form.database_driver} disabled={runtimeConfigLocked} onChange={(event) => set({ database_driver: event.target.value })}>
-                <option value="sqlite">SQLite</option>
-                <option value="postgres">PostgreSQL</option>
-              </select>
+              <SelectDropdown
+                className="form-select-dropdown"
+                value={form.database_driver}
+                ariaLabel={text.install.databaseType}
+                disabled={runtimeConfigLocked}
+                onChange={(value) => set({ database_driver: value })}
+                options={[
+                  { value: 'sqlite', label: 'SQLite' },
+                  { value: 'postgres', label: 'PostgreSQL' }
+                ]}
+              />
               {runtimeConfigLocked && <span className="text-xs leading-5 text-[var(--muted)]">{text.install.dockerManagedFieldHint}</span>}
             </label>
             <span className="install-db-type-hint">{text.install.dbTypeHint}</span>

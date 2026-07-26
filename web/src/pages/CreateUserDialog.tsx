@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { X } from 'lucide-react';
 import type { User } from '../api';
 import { useText } from '../locales';
-import { DialogShell, IconButton, InfoTip, LoadingIndicator } from '../components/shared';
+import { DialogShell, IconButton, InfoTip, LoadingIndicator, SelectDropdown } from '../components/shared';
 import { type UserForm, emptyCreateForm, validateEmail } from './userFormHelpers';
 
 export function CreateUserDialog({
@@ -65,10 +65,16 @@ export function CreateUserDialog({
           </label>
           <label className="user-form-field">
             <span>{text.users.role}</span>
-            <select className="input" value={form.role} onChange={(event) => set('role', event.target.value as User['role'])}>
-              <option value="user">{text.role.user}</option>
-              <option value="admin">{text.role.admin}</option>
-            </select>
+            <SelectDropdown
+              className="form-select-dropdown"
+              value={form.role}
+              ariaLabel={text.users.role}
+              onChange={(value) => set('role', value as User['role'])}
+              options={[
+                { value: 'user', label: text.role.user },
+                { value: 'admin', label: text.role.admin }
+              ]}
+            />
           </label>
           <div className="user-limit-grid">
             <label className="user-form-field">

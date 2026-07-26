@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useText } from '../../locales';
+import { SelectDropdown } from './SelectDropdown';
 
 export interface PaginationControlsProps {
   page: number;
@@ -72,15 +73,14 @@ export function PaginationControls({
         <div className="pagination-meta">
           <label className="pagination-page-size">
             <span>{resolvedRowsPerPageLabel}</span>
-            <select
-              value={safeRowsPerPage}
-              aria-label={typeof resolvedRowsPerPageLabel === 'string' ? resolvedRowsPerPageLabel : text.common.rowsPerPage}
-              onChange={(event) => changeRowsPerPage(Number(event.currentTarget.value))}
-            >
-              {pageSizeOptions.map((option) => (
-                <option key={option} value={option}>{option}</option>
-              ))}
-            </select>
+            <SelectDropdown
+              className="pagination-page-size-select"
+              size="sm"
+              value={String(safeRowsPerPage)}
+              ariaLabel={typeof resolvedRowsPerPageLabel === 'string' ? resolvedRowsPerPageLabel : text.common.rowsPerPage}
+              onChange={(value) => changeRowsPerPage(Number(value))}
+              options={pageSizeOptions.map((option) => ({ value: String(option), label: String(option) }))}
+            />
           </label>
           <span className="pagination-info">
             {pageLabel(safePage)}

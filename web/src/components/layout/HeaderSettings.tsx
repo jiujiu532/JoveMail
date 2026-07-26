@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, ChevronDown, ExternalLink, Monitor, Moon, RefreshCw, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, Monitor, Moon, RefreshCw, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
 import type { User } from '../../api';
 import { api } from '../../api';
 import { useText } from '../../locales';
@@ -8,6 +8,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { Language, ThemeMode } from '../../store';
 import { animateThemeSwitch } from '../../lib/theme';
 import { getVersionInfo } from '../../lib/openapiClient';
+import { SelectDropdown } from '../shared';
 
 type UpdateInfo = {
   currentVersion: string;
@@ -113,13 +114,18 @@ export function HeaderSettings({ user }: { user?: User }) {
             </div>
             <label className="settings-row">
               <span className="settings-label">{text.settings.language}</span>
-              <span className="settings-select-shell">
-                <select className="settings-select" value={language} aria-label={text.settings.language} onChange={(event) => setLanguage(event.target.value as Language)}>
-                  <option value="zh-CN">{text.settings.zhCN}</option>
-                  <option value="en-US">{text.settings.enUS}</option>
-                </select>
-                <ChevronDown className="settings-select-icon" size={15} aria-hidden />
-              </span>
+              <SelectDropdown
+                className="settings-language-dropdown"
+                size="sm"
+                value={language}
+                ariaLabel={text.settings.language}
+                align="end"
+                onChange={(value) => setLanguage(value as Language)}
+                options={[
+                  { value: 'zh-CN', label: text.settings.zhCN },
+                  { value: 'en-US', label: text.settings.enUS }
+                ]}
+              />
             </label>
             {isAdmin && (
               <>

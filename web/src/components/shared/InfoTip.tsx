@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useCallback, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Info } from 'lucide-react';
+import { CircleHelp } from 'lucide-react';
 import { createPortal } from 'react-dom';
 
 interface InfoTipProps {
@@ -131,7 +131,7 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
       aria-describedby={show ? tooltipId : undefined}
       aria-expanded={show}
     >
-      <Info size={14} />
+      <CircleHelp size={14} strokeWidth={2} />
       {show && createPortal(
         <div
           ref={popupRef}
