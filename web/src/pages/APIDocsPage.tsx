@@ -15,6 +15,7 @@ import {
   API_DOC_ENDPOINTS_FALLBACK,
   API_DOCS_MD_PATH,
   API_SKILL_MD_PATH,
+  allDocEndpointsFromOpenAPI,
   apiDocMarkdown,
   apiSkillPrompt,
   docEndpointsFromOpenAPI,
@@ -25,14 +26,18 @@ import {
   type DocEndpoint
 } from '../lib/apiDocs';
 import { useRequestHistory } from '../hooks/useRequestHistory';
+import { useScrollSpy } from '../hooks/useScrollSpy';
 import { generateCode, codeGenLabel, type CodeGenLang } from '../lib/codegen';
 import { ParamBuilder } from '../components/api-explorer/ParamBuilder';
 import { ResponsePanel, type ExplorerResult } from '../components/api-explorer/ResponsePanel';
 import { ApiKeySelector, type ApiKeySelectorStatus } from '../components/api-explorer/ApiKeySelector';
 import { InfoTip, ConfirmModal } from '../components/shared';
+import { ApiDocsArticle } from './ApiDocsArticle';
 import { ApiDocsHero } from './ApiDocsHero';
 import { ApiDocsHistory } from './ApiDocsHistory';
 import { ApiDocsMarkdownPreview } from './ApiDocsMarkdownPreview';
+import { ApiDocsReference } from './ApiDocsReference';
+import { ApiDocsToc, type ApiDocsTocItem } from './ApiDocsToc';
 import '../styles/api-docs.css';
 
 function endpointKey(endpoint: DocEndpoint) {
@@ -89,6 +94,39 @@ const DEFAULT_API_KEY_STATUS: ApiKeySelectorStatus = {
   hasSavedSelection: false
 };
 
+/** 与 section-contract.md 章节标题一致；try-it 为文档流内试调挂载点 */
+const TOC_ITEMS: ApiDocsTocItem[] = [
+  { id: 'quickstart', title: '快速开始' },
+  { id: 'concepts', title: '核心概念' },
+  { id: 'try-it', title: '试调工作台' },
+  {
+    id: 'scenario-verification-code',
+    title: '场景：接收注册验证码',
+    children: [
+      { id: 'scenario-verification-code-domains', title: '查域名' },
+      { id: 'scenario-verification-code-generate', title: '生成邮箱' },
+      { id: 'scenario-verification-code-poll', title: '轮询未读' }
+    ]
+  },
+  { id: 'scenario-bulk-mailbox', title: '场景：批量创建测试邮箱' },
+  { id: 'scenario-remote-mailbox', title: '场景：接入已有 Gmail/Outlook' },
+  { id: 'scenario-share', title: '场景：把邮箱分享给同事' },
+  { id: 'reference', title: '接口速查' },
+  { id: 'errors', title: '错误码与排查' }
+];
+
+const SPY_IDS = [
+  'quickstart',
+  'concepts',
+  'try-it',
+  'scenario-verification-code',
+  'scenario-bulk-mailbox',
+  'scenario-remote-mailbox',
+  'scenario-share',
+  'reference',
+  'errors'
+];
+
 export function APIDocsPage() {
   const text = useText();
   const language = useAppStore((state) => state.language);
@@ -103,7 +141,10 @@ export function APIDocsPage() {
     queryFn: fetchOpenAPIDocument,
     retry: false
   });
+  // 试调：故意不含 session
   const endpoints = useMemo(() => docEndpointsFromOpenAPI(openapi.data), [openapi.data]);
+  // 接口速查：含 session
+  const allEndpoints = useMemo(() => allDocEndpointsFromOpenAPI(openapi.data), [openapi.data]);
   const docs = useQuery({
     queryKey: ['api-docs-md', configuredBaseURL],
     queryFn: async () => {
@@ -141,8 +182,16 @@ export function APIDocsPage() {
   const [codeGenLang, setCodeGenLang] = useState<CodeGenLang>('curl');
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [endpointMenuOpen, setEndpointMenuOpen] = useState(false);
+  const [tocMobileOpen, setTocMobileOpen] = useState(false);
   const endpointSelectRef = useRef<HTMLDivElement>(null);
+  const articleRef = useRef<HTMLDivElement>(null);
   const { history, addEntry, removeEntry, restoreEntry, clearHistory, storageError } = useRequestHistory();
+
+  const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setScrollRoot(document.querySelector('.app-inset-content') as HTMLElement | null);
+  }, []);
+  const activeId = useScrollSpy(SPY_IDS, scrollRoot);
 
   useEffect(() => {
     setApiBase((current) => (current === browserBaseURL ? configuredBaseURL : current));
@@ -230,6 +279,11 @@ export function APIDocsPage() {
     setRequestBody(next.body);
     setDangerConfirmed(false);
     clearResult();
+  }
+
+  function openInTryIt(endpoint: DocEndpoint) {
+    applyEndpoint(endpoint);
+    document.getElementById('try-it')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function chooseEndpoint(endpoint: DocEndpoint) {
@@ -372,14 +426,17 @@ export function APIDocsPage() {
   const sendDisabled = isCalling || (selectedEndpoint.auth === 'apiKey' && apiKeyStatus.revealLoading);
   const sendLabel = apiKeyStatus.revealLoading ? text.apiDocs.apiKeyRevealing : isCalling ? text.apiDocs.sending : text.apiDocs.send;
 
-  return (
-    <div className="api-docs-page">
-      <ApiDocsHero markdownURL={markdownURL} skillURL={skillURL} prompt={prompt} markdown={markdown} />
-
-      <section className="api-docs-workspace">
+  const tryItSlot = (
+    <section id="try-it" className="api-docs-chapter api-docs-tryit-chapter">
+      <h2>{text.apiDocs.workspaceTitle}</h2>
+      <p className="api-docs-chapter-lead">{text.apiDocs.workspaceDesc}</p>
+      <div className="api-docs-workspace">
         <div className="panel-header api-docs-workspace-header" data-onboarding-target="api-docs-explorer">
           <div>
-            <h2>{text.apiDocs.workspaceTitle}<InfoTip text={text.apiDocs.workspaceDesc} /></h2>
+            <h2>
+              {text.apiDocs.workspaceTitle}
+              <InfoTip text={text.apiDocs.workspaceDesc} />
+            </h2>
           </div>
           <div className="api-docs-explorer-badges">
             <span className={`method-badge method-${selectedEndpoint.method.toLowerCase()}`}>{selectedEndpoint.method}</span>
@@ -571,9 +628,41 @@ export function APIDocsPage() {
             />
           </div>
         </div>
-      </section>
+      </div>
+    </section>
+  );
 
-      <ApiDocsMarkdownPreview markdown={markdown} isError={docs.isError} markdownURL={markdownURL} />
+  return (
+    <div className="api-docs-page">
+      <ApiDocsHero markdownURL={markdownURL} skillURL={skillURL} prompt={prompt} markdown={markdown} />
+
+      <div className="api-docs-doc-layout">
+        <ApiDocsToc
+          items={TOC_ITEMS}
+          activeId={activeId}
+          mobileOpen={tocMobileOpen}
+          onToggleMobile={() => setTocMobileOpen((value) => !value)}
+        />
+        <div className="api-docs-article" ref={articleRef}>
+          <ApiDocsArticle
+            language={language}
+            apiBase={apiBase}
+            tryEndpoints={endpoints}
+            onTryEndpoint={openInTryIt}
+            tryItSlot={tryItSlot}
+            referenceSlot={
+              <ApiDocsReference
+                endpoints={allEndpoints}
+                language={language}
+                onTryEndpoint={openInTryIt}
+              />
+            }
+            markdownPreviewSlot={
+              <ApiDocsMarkdownPreview markdown={markdown} isError={docs.isError} markdownURL={markdownURL} />
+            }
+          />
+        </div>
+      </div>
 
       <ConfirmModal
         open={confirmModalOpen}

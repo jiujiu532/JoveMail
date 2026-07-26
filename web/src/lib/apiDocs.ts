@@ -8,7 +8,7 @@ export const API_OPENAPI_JSON_PATH = '/api/openapi.json';
 export const API_OPENAPI_YAML_PATH = '/api/openapi.yaml';
 
 export type DocAuth = 'public' | 'apiKey' | 'session';
-export type DocMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type DocMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export type DocEndpoint = {
   method: DocMethod;
   path: string;
@@ -22,6 +22,40 @@ export type DocEndpoint = {
   enTitle: string;
   enDesc: string;
 };
+
+/** 接口速查展示分组（纯 UI，不改后端契约） */
+export type DocResourceGroup =
+  | 'domains'
+  | 'mailboxes'
+  | 'emails'
+  | 'remote-mail'
+  | 'remote-connections'
+  | 'share'
+  | 'webhooks'
+  | 'api-keys'
+  | 'extractor'
+  | 'dns'
+  | 'auth'
+  | 'admin'
+  | 'meta'
+  | 'other';
+
+export const DOC_RESOURCE_GROUP_ORDER: DocResourceGroup[] = [
+  'emails',
+  'mailboxes',
+  'domains',
+  'remote-mail',
+  'remote-connections',
+  'share',
+  'webhooks',
+  'api-keys',
+  'extractor',
+  'dns',
+  'auth',
+  'admin',
+  'meta',
+  'other'
+];
 
 type OpenAPIFrontendOperation = {
   method?: string;
@@ -47,8 +81,10 @@ type OpenAPIOperation = {
   'x-jovemail-auth'?: string;
 };
 
+export type OpenAPIPathItem = Partial<Record<string, OpenAPIOperation>>;
+
 export type OpenAPIDocument = {
-  paths?: Record<string, Partial<Record<Lowercase<DocMethod>, OpenAPIOperation>>>;
+  paths?: Record<string, OpenAPIPathItem>;
   'x-jovemail-frontend'?: OpenAPIFrontendOperation[];
 };
 
@@ -77,7 +113,9 @@ const GENERATED_FRONTEND_PROJECTION: OpenAPIFrontendOperation[] = [
   { method: 'GET', path: '/api/version', auth: 'public', requestPath: '/api/version', title: '版本信息', description: '读取服务版本元数据。' }
 ];
 
-export const API_DOC_ENDPOINTS_FALLBACK = endpointsFromProjection(GENERATED_FRONTEND_PROJECTION);
+export const API_DOC_ENDPOINTS_FALLBACK = endpointsFromProjection(GENERATED_FRONTEND_PROJECTION, {
+  includeSession: false
+});
 
 export async function fetchOpenAPIDocument(): Promise<OpenAPIDocument> {
   const response = await fetch(API_OPENAPI_JSON_PATH, {
@@ -92,21 +130,136 @@ export async function fetchOpenAPIDocument(): Promise<OpenAPIDocument> {
   return response.json();
 }
 
+/**
+ * 试调工作台专用端点列表：故意过滤 session。
+ * 防止「仅网页会话」接口出现在可发起真实 X-API-Key 请求的下拉框里。
+ */
 export function docEndpointsFromOpenAPI(spec?: OpenAPIDocument | null): DocEndpoint[] {
-  const projection = endpointsFromProjection(spec?.['x-jovemail-frontend'] || []);
+  const projection = endpointsFromProjection(spec?.['x-jovemail-frontend'] || [], { includeSession: false });
   if (projection.length > 0) return projection;
-  const derived = deriveEndpointsFromPaths(spec);
+  const derived = deriveEndpointsFromPaths(spec, { includeSession: false });
   if (derived.length > 0) return derived;
   return API_DOC_ENDPOINTS_FALLBACK;
 }
 
-function endpointsFromProjection(items: OpenAPIFrontendOperation[]): DocEndpoint[] {
+/**
+ * 接口速查专用：包含公开 / API Key / session 全部端点。
+ * 与 `docEndpointsFromOpenAPI` 刻意分离，避免给试调台加开关造成误用回归。
+ */
+export function allDocEndpointsFromOpenAPI(spec?: OpenAPIDocument | null): DocEndpoint[] {
+  const projection = endpointsFromProjection(spec?.['x-jovemail-frontend'] || [], { includeSession: true });
+  const derived = deriveEndpointsFromPaths(spec, { includeSession: true });
+  const merged = mergeDocEndpoints(projection, derived);
+  if (merged.length > 0) return merged;
+  return endpointsFromProjection(GENERATED_FRONTEND_PROJECTION, { includeSession: true });
+}
+
+export function resourceGroup(path: string): DocResourceGroup {
+  const normalized = normalizePathTemplate(path);
+  if (
+    normalized.startsWith('/api/docs') ||
+    normalized.startsWith('/api/skill') ||
+    normalized.startsWith('/api/openapi') ||
+    normalized === '/api/health' ||
+    normalized === '/api/version' ||
+    normalized === '/api/stats'
+  ) {
+    return 'meta';
+  }
+  if (normalized.startsWith('/api/admin')) return 'admin';
+  if (
+    normalized.startsWith('/api/auth') ||
+    normalized.startsWith('/api/passkeys') ||
+    normalized.startsWith('/api/oauth') ||
+    normalized.startsWith('/api/user/') ||
+    normalized === '/api/me'
+  ) {
+    return 'auth';
+  }
+  if (normalized.startsWith('/api/dns')) return 'dns';
+  if (normalized.startsWith('/api/api-keys') || normalized.startsWith('/api/api_keys')) return 'api-keys';
+  if (normalized.startsWith('/api/webhooks')) return 'webhooks';
+  if (normalized.startsWith('/api/extractor-rules') || normalized.startsWith('/api/messages/')) return 'extractor';
+  if (normalized.startsWith('/api/share-links') || normalized.startsWith('/api/shared/')) return 'share';
+  if (normalized.startsWith('/api/remote-mail')) return 'remote-mail';
+  if (
+    normalized.startsWith('/api/remote-connections') ||
+    normalized.startsWith('/api/remote-connection-groups') ||
+    normalized.startsWith('/api/remote-connection-tags')
+  ) {
+    return 'remote-connections';
+  }
+  if (normalized.startsWith('/api/domains') || normalized.startsWith('/api/domain')) return 'domains';
+  if (normalized.startsWith('/api/mailboxes') || normalized === '/api/generate-email') return 'mailboxes';
+  if (
+    normalized.startsWith('/api/emails') ||
+    normalized.startsWith('/api/email/') ||
+    normalized === '/api/email'
+  ) {
+    return 'emails';
+  }
+  return 'other';
+}
+
+export function resourceGroupLabel(group: DocResourceGroup, language: Language = 'zh-CN') {
+  const zh: Record<DocResourceGroup, string> = {
+    emails: '邮件',
+    mailboxes: '邮箱',
+    domains: '域名',
+    'remote-mail': '远程邮件自动化',
+    'remote-connections': '远程连接管理',
+    share: '分享',
+    webhooks: 'Webhook',
+    'api-keys': 'API Key',
+    extractor: '提取规则',
+    dns: 'DNS',
+    auth: '登录与会话',
+    admin: '管理员',
+    meta: '公开元数据',
+    other: '其他'
+  };
+  const en: Record<DocResourceGroup, string> = {
+    emails: 'Emails',
+    mailboxes: 'Mailboxes',
+    domains: 'Domains',
+    'remote-mail': 'Remote mail automation',
+    'remote-connections': 'Remote connection management',
+    share: 'Sharing',
+    webhooks: 'Webhooks',
+    'api-keys': 'API keys',
+    extractor: 'Extractor rules',
+    dns: 'DNS',
+    auth: 'Auth & session',
+    admin: 'Admin',
+    meta: 'Public metadata',
+    other: 'Other'
+  };
+  return language === 'zh-CN' ? zh[group] : en[group];
+}
+
+export function findDocEndpoint(
+  endpoints: DocEndpoint[],
+  method: string,
+  path: string
+): DocEndpoint | undefined {
+  const targetMethod = method.toUpperCase();
+  const targetPath = normalizePathTemplate(path);
+  return endpoints.find(
+    (endpoint) => endpoint.method === targetMethod && normalizePathTemplate(endpoint.path) === targetPath
+  );
+}
+
+function endpointsFromProjection(
+  items: OpenAPIFrontendOperation[],
+  options: { includeSession: boolean }
+): DocEndpoint[] {
   const endpoints: DocEndpoint[] = [];
   for (const item of items) {
     const method = normalizeMethod(item.method);
     const path = normalizePathTemplate(item.path || item.requestPath || '');
     const auth = normalizeAuth(item.auth);
-    if (!method || !path || auth === 'session' || !path.startsWith('/api/')) continue;
+    if (!method || !path || !path.startsWith('/api/')) continue;
+    if (!options.includeSession && auth === 'session') continue;
     const title = item.title || fallbackTitle(method, path);
     const description = item.description || title;
     endpoints.push({
@@ -126,15 +279,18 @@ function endpointsFromProjection(items: OpenAPIFrontendOperation[]): DocEndpoint
   return endpoints;
 }
 
-function deriveEndpointsFromPaths(spec?: OpenAPIDocument | null): DocEndpoint[] {
+function deriveEndpointsFromPaths(
+  spec: OpenAPIDocument | null | undefined,
+  options: { includeSession: boolean }
+): DocEndpoint[] {
   if (!spec?.paths) return [];
   const endpoints: DocEndpoint[] = [];
   for (const [rawPath, item] of Object.entries(spec.paths)) {
-    for (const method of ['get', 'post', 'patch', 'delete'] as const) {
+    for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
       const operation = item?.[method];
       if (!operation) continue;
       const auth = normalizeAuth(operation['x-jovemail-auth']);
-      if (auth === 'session') continue;
+      if (!options.includeSession && auth === 'session') continue;
       const typedMethod = method.toUpperCase() as DocMethod;
       const path = normalizePathTemplate(rawPath);
       if (!path.startsWith('/api/')) continue;
@@ -154,9 +310,31 @@ function deriveEndpointsFromPaths(spec?: OpenAPIDocument | null): DocEndpoint[] 
   return endpoints.sort((a, b) => `${a.path} ${a.method}`.localeCompare(`${b.path} ${b.method}`));
 }
 
+function mergeDocEndpoints(primary: DocEndpoint[], secondary: DocEndpoint[]): DocEndpoint[] {
+  const map = new Map<string, DocEndpoint>();
+  for (const endpoint of secondary) {
+    map.set(endpointKey(endpoint), endpoint);
+  }
+  // projection 优先：通常带有更友好的 title / 模板
+  for (const endpoint of primary) {
+    map.set(endpointKey(endpoint), endpoint);
+  }
+  return Array.from(map.values()).sort((a, b) => `${a.path} ${a.method}`.localeCompare(`${b.path} ${b.method}`));
+}
+
+function endpointKey(endpoint: DocEndpoint) {
+  return `${endpoint.method} ${normalizePathTemplate(endpoint.path)}`;
+}
+
 function normalizeMethod(value?: string): DocMethod | null {
   const method = (value || '').toUpperCase();
-  return method === 'GET' || method === 'POST' || method === 'PATCH' || method === 'DELETE' ? method : null;
+  return method === 'GET' ||
+    method === 'POST' ||
+    method === 'PUT' ||
+    method === 'PATCH' ||
+    method === 'DELETE'
+    ? method
+    : null;
 }
 
 function normalizeAuth(value?: string): DocAuth {
