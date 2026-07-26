@@ -2,8 +2,8 @@ package version
 
 import "testing"
 
-func TestDefaultVersionIsDev(t *testing.T) {
-	if Version != "dev" {
-		t.Fatalf("default version = %q, want dev", Version)
+func TestDefaultVersionIsRelease(t *testing.T) {
+	if Version != "1.0.0" {
+		t.Fatalf("default version = %q, want 1.0.0", Version)
 	}
 }

@@ -18,6 +18,11 @@ storage/
 .opencode/
 .playwright-mcp/
 .trellis/
+.claude/
+
+# reference / historical mocks (local only)
+参考库/
+legacy-first-slice/
 
 # OS / IDE
 .DS_Store
