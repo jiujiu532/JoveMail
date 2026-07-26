@@ -48,12 +48,8 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	if err := r.DB.WithContext(ctx).Where("id = ? AND owner_id = ?", connectionID, ownerID).First(&conn).Error; err != nil {
 		return Result{}, err
 	}
-	plain, err := openSecret(r.Secrets, conn.SecretCipher)
-	if err != nil || strings.TrimSpace(plain) == "" {
-		_ = r.mark(ctx, &conn, "reauthorization_required", "secret missing or undecryptable")
-		return Result{ConnectionID: conn.ID, Status: "reauthorization_required", Message: "secret missing"}, fmt.Errorf("secret unavailable")
-	}
 
+	// 与密文无关的前置校验（provider_kind/scope）不涉及并发轮换,维持在加锁之前执行。
 	if conn.ProviderKind == "microsoft_imap" {
 		if conn.SecretKind != "oauth_refresh" {
 			_ = r.mark(ctx, &conn, "reauthorization_required", "imap requires oauth_refresh")
@@ -72,9 +68,27 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	if extra.ClientID == "" {
 		extra.ClientID = conn.ClientID
 	}
-	if (conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap") && r.RefreshLocks != nil {
+
+	// Microsoft 系连接会做 refresh token 轮换,必须在持锁状态下重新读取最新
+	// secret_cipher 再解密,避免用锁外查出的陈旧快照去换取已被并发请求消费掉的
+	// 旧 token（见 decryptLatestSecret 注释）。gmail_imap/generic_imap 不做轮换,
+	// 维持原有的锁外解密,不新增查询、不加锁。
+	isMicrosoft := conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap"
+	if isMicrosoft && r.RefreshLocks != nil {
 		release := r.RefreshLocks.Lock(conn.ID)
 		defer release()
+	}
+
+	var plain string
+	var err error
+	if isMicrosoft {
+		plain, err = r.decryptLatestSecret(ctx, &conn)
+	} else {
+		plain, err = openSecret(r.Secrets, conn.SecretCipher)
+	}
+	if err != nil || strings.TrimSpace(plain) == "" {
+		_ = r.mark(ctx, &conn, "reauthorization_required", "secret missing or undecryptable")
+		return Result{ConnectionID: conn.ID, Status: "reauthorization_required", Message: "secret missing"}, fmt.Errorf("secret unavailable")
 	}
 
 	imported := 0
@@ -405,6 +419,25 @@ func openSecret(c *secret.Cipher, payload string) (string, error) {
 		return "", fmt.Errorf("cipher required for v1 secrets")
 	}
 	return payload, nil
+}
+
+// decryptLatestSecret 在调用方已持有 RefreshLocks 锁的前提下,针对该连接重新查询
+// 一次最新的 secret_cipher 列并解密,回填到 conn.SecretCipher。
+//
+// 背景:conn 本身是锁外 First(&conn) 查出的快照,即使把 openSecret 调用挪到 Lock()
+// 之后,它解密的仍是这份旧密文——必须重新读一次 DB 才能拿到其它并发请求可能已经
+// 轮换过的最新密文,否则锁只是"序列化了用旧 token 犯错的顺序",起不到防护作用。
+// 只对 microsoft_graph/microsoft_imap 调用:这两种 provider 会在换取新 access
+// token 时轮换并回写 refresh token（persistRotatedRefreshToken),secret_cipher
+// 才可能在两次并发请求之间发生变化。
+func (r *Runner) decryptLatestSecret(ctx context.Context, conn *models.RemoteConnection) (string, error) {
+	var latest models.RemoteConnection
+	if err := r.DB.WithContext(ctx).Select("id", "secret_cipher").
+		First(&latest, "id = ?", conn.ID).Error; err != nil {
+		return "", err
+	}
+	conn.SecretCipher = latest.SecretCipher
+	return openSecret(r.Secrets, conn.SecretCipher)
 }
 
 func localPart(addr string) string {

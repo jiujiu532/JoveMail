@@ -27,7 +27,10 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
     setNote(connection.note || '');
     setGroupId(connection.group_id ?? '');
     setTagIds(Array.isArray(connection.tags) ? connection.tags.map((tag) => tag.id) : []);
-  }, [connection]);
+    // 仅在切换到不同连接（id 变化）时才用 props 重置表单；同一连接在后台
+    // 刷新（列表 refetch 换了对象引用但 id 不变）时不应覆盖用户尚未保存的编辑。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connection.id]);
 
   const groups = useQuery({
     queryKey: remoteMailboxKeys.groups(config.family),

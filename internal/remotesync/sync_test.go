@@ -2,7 +2,10 @@ package remotesync
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -178,3 +181,126 @@ func TestGraphSyncPersistsRotatedRefreshToken(t *testing.T) {
 		t.Fatalf("stored refresh token = %q", plain)
 	}
 }
+
+// TestSyncConnectionUsesRotatedRefreshTokenUnderConcurrency 复现缺陷 #5:
+// refresh token 若在 RefreshLocks.Lock 之前就被读出解密,并发的第二个请求会拿着
+// 已被第一个请求消费掉的陈旧 token 去换取新 access token,被 Microsoft 判定为
+// invalid_grant,连接被误标 reauthorization_required。
+//
+// 用一个共享的启动屏障让两个 goroutine 尽量同时调用 SyncConnection,并在
+// GraphTokenFunc 的第一次调用里注入短暂 sleep 模拟真实网络往返,从而确定性地把
+// "第二个请求的查库+解密"动作推到"第一个请求已完成轮换并写库"之前发生的竞态窗口
+// 里——RefreshLocks 本身仍然会序列化两次 GraphTokenFunc 调用（同一 connection ID
+// 不会并发调用 Microsoft),这里断言的是第二次调用收到的 refreshToken 参数是否为
+// 第一次轮换后的最新值,而不是并发读取时的陈旧快照。
+func TestSyncConnectionUsesRotatedRefreshTokenUnderConcurrency(t *testing.T) {
+	// Given: 一个 microsoft_graph 连接,SecretCipher 初始 seal 为 "RT1"。
+	// DB 名带唯一后缀,避免 -count=N 重跑时命中同一个共享内存库残留的旧行。
+	dbName := fmt.Sprintf("file:remotesync-concurrent-refresh-%d?mode=memory&cache=shared", time.Now().UnixNano())
+	db, err := gorm.Open(sqlite.Open(dbName), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secret.New("unit-test-secret-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedRT1, err := cipher.Seal("RT1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := models.RemoteConnection{
+		OwnerID: 9, ProviderKind: "microsoft_graph", Address: "concurrent@outlook.com",
+		ClientID: "client-id", SecretCipher: sealedRT1, SecretKind: "oauth_refresh",
+	}
+	if err := db.Create(&connection).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var callCount int32
+	var mu sync.Mutex
+	receivedTokens := make([]string, 0, 2)
+	var staleSecondCallToken string
+
+	runner := &Runner{
+		DB:           db,
+		Secrets:      cipher,
+		RefreshLocks: NewRefreshCoordinator(),
+		GraphTokenFunc: func(_ context.Context, _, refreshToken, _ string) (TokenRefreshResult, error) {
+			n := atomic.AddInt32(&callCount, 1)
+			mu.Lock()
+			receivedTokens = append(receivedTokens, refreshToken)
+			mu.Unlock()
+			if n == 1 {
+				// 模拟真实网络往返延迟,扩大"锁外读取陈旧 secret"缺陷的竞态窗口。
+				time.Sleep(80 * time.Millisecond)
+				return TokenRefreshResult{AccessToken: "access-1", RefreshToken: "RT2"}, nil
+			}
+			if refreshToken != "RT2" {
+				mu.Lock()
+				staleSecondCallToken = refreshToken
+				mu.Unlock()
+			}
+			return TokenRefreshResult{AccessToken: "access-2", RefreshToken: "RT3"}, nil
+		},
+		GraphListFunc: func(context.Context, string, int) ([]graphMessage, error) { return nil, nil },
+	}
+
+	// When: two goroutines call SyncConnection for the same connection at nearly the same time.
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]Result, 2)
+	errs := make([]error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			results[idx], errs[idx] = runner.SyncConnection(context.Background(), connection.ID, connection.OwnerID)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	// Then: neither call fails or gets misclassified as reauthorization_required.
+	for i, callErr := range errs {
+		if callErr != nil {
+			t.Fatalf("goroutine %d: unexpected error: %v", i, callErr)
+		}
+		if results[i].Status == "reauthorization_required" {
+			t.Fatalf("goroutine %d: unexpected reauthorization_required, message=%q", i, results[i].Message)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(receivedTokens) != 2 {
+		t.Fatalf("expected 2 GraphTokenFunc calls, got %d (%v)", len(receivedTokens), receivedTokens)
+	}
+	if receivedTokens[0] != "RT1" {
+		t.Fatalf("first call token = %q, want RT1", receivedTokens[0])
+	}
+	if staleSecondCallToken != "" {
+		t.Fatalf("second call received stale token %q, want RT2 (rotated by the first call)", staleSecondCallToken)
+	}
+	if receivedTokens[1] != "RT2" {
+		t.Fatalf("second call token = %q, want RT2 (rotated by the first call)", receivedTokens[1])
+	}
+
+	// And: the persisted secret reflects the last rotation ("RT3"), not an intermediate value.
+	var stored models.RemoteConnection
+	if err := db.First(&stored, connection.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	plain, err := cipher.Open(stored.SecretCipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain != "RT3" {
+		t.Fatalf("stored refresh token = %q, want RT3", plain)
+	}
+}
+

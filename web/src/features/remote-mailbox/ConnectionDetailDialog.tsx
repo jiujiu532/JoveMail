@@ -44,7 +44,7 @@ export function ConnectionDetailDialog({ mode, connection, config, onClose }: Pr
       ) : mode === 'credentials' ? (
         <ConnectionCredentialsPanel connection={connection} family={config.family} onClose={onClose} />
       ) : (
-        <ConnectionMetaPanel connection={connection} config={config} onClose={onClose} />
+        <ConnectionMetaPanel key={connection.id} connection={connection} config={config} onClose={onClose} />
       )}
     </DialogShell>
   );

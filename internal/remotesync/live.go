@@ -69,10 +69,6 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	if err := r.DB.WithContext(ctx).Where("id = ? AND owner_id = ?", connectionID, ownerID).First(&conn).Error; err != nil {
 		return LiveResult{}, err
 	}
-	plain, err := openSecret(r.Secrets, conn.SecretCipher)
-	if err != nil || strings.TrimSpace(plain) == "" {
-		return LiveResult{}, fmt.Errorf("secret unavailable")
-	}
 	var extra extraConfig
 	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
@@ -84,9 +80,24 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	query.Top = clampLiveTop(query.Top)
 	query.Skip = clampLiveSkip(query.Skip)
 
-	if (conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap") && r.RefreshLocks != nil {
+	// 同 SyncConnection:Microsoft 系连接在锁内重新读取最新 secret_cipher 再解密,
+	// 避免用到并发请求已轮换作废的旧 refresh token；gmail_imap/generic_imap 维持
+	// 原有的锁外解密,不新增查询。
+	isMicrosoft := conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap"
+	if isMicrosoft && r.RefreshLocks != nil {
 		release := r.RefreshLocks.Lock(conn.ID)
 		defer release()
+	}
+
+	var plain string
+	var err error
+	if isMicrosoft {
+		plain, err = r.decryptLatestSecret(ctx, &conn)
+	} else {
+		plain, err = openSecret(r.Secrets, conn.SecretCipher)
+	}
+	if err != nil || strings.TrimSpace(plain) == "" {
+		return LiveResult{}, fmt.Errorf("secret unavailable")
 	}
 
 	switch conn.ProviderKind {
@@ -138,14 +149,13 @@ func (r *Runner) graphAccess(ctx context.Context, conn *models.RemoteConnection,
 	return client, token.AccessToken, nil
 }
 
-func (r *Runner) loadConnectionSecret(ctx context.Context, connectionID, ownerID uint) (*models.RemoteConnection, string, extraConfig, error) {
+// loadConnectionSecret 只查连接与解析 extra 配置,不做解密。解密动作交给调用方
+// 在（视 provider 而定的）加锁之后再调用 decryptLatestSecret,避免锁外读取到即将
+// 被并发请求轮换作废的旧 refresh token 快照。
+func (r *Runner) loadConnectionSecret(ctx context.Context, connectionID, ownerID uint) (*models.RemoteConnection, extraConfig, error) {
 	var conn models.RemoteConnection
 	if err := r.DB.WithContext(ctx).Where("id = ? AND owner_id = ?", connectionID, ownerID).First(&conn).Error; err != nil {
-		return nil, "", extraConfig{}, err
-	}
-	plain, err := openSecret(r.Secrets, conn.SecretCipher)
-	if err != nil || strings.TrimSpace(plain) == "" {
-		return nil, "", extraConfig{}, fmt.Errorf("secret unavailable")
+		return nil, extraConfig{}, err
 	}
 	var extra extraConfig
 	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
@@ -154,10 +164,7 @@ func (r *Runner) loadConnectionSecret(ctx context.Context, connectionID, ownerID
 	if extra.ClientID == "" {
 		extra.ClientID = conn.ClientID
 	}
-	if (conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap") && r.RefreshLocks != nil {
-		// caller should hold lock for multi-step ops; single refresh is still serialized here if Lock used by outer
-	}
-	return &conn, plain, extra, nil
+	return &conn, extra, nil
 }
 
 func (r *Runner) liveGraph(ctx context.Context, conn *models.RemoteConnection, refreshToken string, extra extraConfig, query LiveQuery) ([]LiveMessage, error) {
@@ -219,7 +226,7 @@ func sortLiveByReceivedDesc(messages []LiveMessage) {
 
 // ListLiveAttachments lists Graph attachments for a live provider message id.
 func (r *Runner) ListLiveAttachments(ctx context.Context, connectionID, ownerID uint, providerMessageID string) ([]GraphAttachment, error) {
-	conn, plain, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
+	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -230,6 +237,10 @@ func (r *Runner) ListLiveAttachments(ctx context.Context, connectionID, ownerID 
 		release := r.RefreshLocks.Lock(conn.ID)
 		defer release()
 	}
+	plain, err := r.decryptLatestSecret(ctx, conn)
+	if err != nil || strings.TrimSpace(plain) == "" {
+		return nil, fmt.Errorf("secret unavailable")
+	}
 	client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
 	if err != nil {
 		return nil, err
@@ -239,7 +250,7 @@ func (r *Runner) ListLiveAttachments(ctx context.Context, connectionID, ownerID 
 
 // DownloadLiveAttachment downloads one Graph attachment by provider ids.
 func (r *Runner) DownloadLiveAttachment(ctx context.Context, connectionID, ownerID uint, providerMessageID, attachmentID string) ([]byte, string, string, error) {
-	conn, plain, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
+	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -250,6 +261,10 @@ func (r *Runner) DownloadLiveAttachment(ctx context.Context, connectionID, owner
 		release := r.RefreshLocks.Lock(conn.ID)
 		defer release()
 	}
+	plain, err := r.decryptLatestSecret(ctx, conn)
+	if err != nil || strings.TrimSpace(plain) == "" {
+		return nil, "", "", fmt.Errorf("secret unavailable")
+	}
 	client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
 	if err != nil {
 		return nil, "", "", err
@@ -259,7 +274,7 @@ func (r *Runner) DownloadLiveAttachment(ctx context.Context, connectionID, owner
 
 // DownloadLiveMIME downloads Graph message MIME (.eml).
 func (r *Runner) DownloadLiveMIME(ctx context.Context, connectionID, ownerID uint, providerMessageID string) ([]byte, error) {
-	conn, plain, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
+	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +285,10 @@ func (r *Runner) DownloadLiveMIME(ctx context.Context, connectionID, ownerID uin
 		release := r.RefreshLocks.Lock(conn.ID)
 		defer release()
 	}
+	plain, err := r.decryptLatestSecret(ctx, conn)
+	if err != nil || strings.TrimSpace(plain) == "" {
+		return nil, fmt.Errorf("secret unavailable")
+	}
 	client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
 	if err != nil {
 		return nil, err
@@ -279,7 +298,7 @@ func (r *Runner) DownloadLiveMIME(ctx context.Context, connectionID, ownerID uin
 
 // MarkLiveMessageRead marks a Graph live message as read.
 func (r *Runner) MarkLiveMessageRead(ctx context.Context, connectionID, ownerID uint, providerMessageID string) error {
-	conn, plain, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
+	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
 	if err != nil {
 		return err
 	}
@@ -289,6 +308,10 @@ func (r *Runner) MarkLiveMessageRead(ctx context.Context, connectionID, ownerID 
 	if r.RefreshLocks != nil {
 		release := r.RefreshLocks.Lock(conn.ID)
 		defer release()
+	}
+	plain, err := r.decryptLatestSecret(ctx, conn)
+	if err != nil || strings.TrimSpace(plain) == "" {
+		return fmt.Errorf("secret unavailable")
 	}
 	client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
 	if err != nil {
