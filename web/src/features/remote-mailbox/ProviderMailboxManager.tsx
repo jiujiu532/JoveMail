@@ -412,12 +412,13 @@ export function ProviderMailboxManager({ config }: Props) {
                 onMobileStageChange={setMobileMailStage}
                 onBackToAccounts={() => setMobileView('rail')}
               />
-            ) : (
+            ) : list.length > 0 ? (
+              // 仅在「有连接但尚未选中」时给引导；零连接时让中列的空状态独自说话。
               <div className="remote-pane-empty remote-pane-empty-main" role="status">
                 <p className="remote-pane-empty-title">未选择连接</p>
                 <p className="remote-pane-empty-text">在中间列表点选一个邮箱，即可查看导入邮件。</p>
               </div>
-            )}
+            ) : null}
           </div>
         </div>
       </Panel>

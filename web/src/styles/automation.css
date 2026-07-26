@@ -839,7 +839,9 @@
   min-height: 0;
   height: 100%;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  /* 页头 / 批量刷新工具条 / 工作区。工具条按内容占高，剩余空间全部给工作区；
+     若这里漏掉一行，多出的子元素会落进被拉伸的隐式行，撑出大片空白。 */
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 0.75rem;
   padding-bottom: 0.85rem;
   align-content: stretch;

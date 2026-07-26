@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Square } from 'lucide-react';
+import { ChevronDown, RefreshCw, Square } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import '../../styles/remote-refresh-jobs.css';
@@ -51,6 +51,8 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
   const [onlyFailed, setOnlyFailed] = useState(false);
   const [liveLogs, setLiveLogs] = useState<RemoteRefreshLog[]>([]);
   const [streamError, setStreamError] = useState<string | null>(null);
+  // 用户手动开合意图；null 表示交给「有任务在跑就展开」的默认规则。
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
 
   const jobsQuery = useQuery({
     queryKey: remoteMailboxKeys.refreshJobs(family),
@@ -78,6 +80,7 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
     setSelectedJobId(null);
     setLiveLogs([]);
     setStreamError(null);
+    setManualOpen(null);
   }, [family]);
 
   const selectedJobFromList = jobs.find((job) => job.id === selectedJobId) || null;
@@ -198,19 +201,59 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
     selectedConnectionIds.length > 0
       ? `已选 ${selectedConnectionIds.length} 个连接`
       : onlyFailed
-        ? '当前 family 下失败/需重授权连接'
-        : '当前 family 全部连接';
+        ? '失败或需重新授权的连接'
+        : '全部连接';
+
+  const runningJob = jobs.find((job) => isRefreshJobActive(job.status)) || null;
+  // 有任务在跑时强制展开，避免进度被折叠隐藏；其余情况尊重用户的手动开合。
+  const expanded = runningJob ? true : manualOpen ?? false;
+  const hasJobs = jobs.length > 0;
+  const runningProgress = runningJob ? refreshJobProgress(runningJob) : null;
 
   return (
     <section className="remote-refresh-panel" aria-label="批量刷新任务">
-      <div className="remote-refresh-panel-header">
-        <div className="remote-refresh-panel-title-block">
-          <h3 className="remote-refresh-panel-title">批量刷新</h3>
-          <p className="remote-refresh-panel-desc">
-            生产级并发同步（默认 20，最大 50）。进度与日志已脱敏；不会展示凭据。
-          </p>
-        </div>
-        <div className="remote-refresh-panel-actions">
+      <div className="remote-refresh-bar">
+        <button
+          type="button"
+          className="remote-refresh-bar-toggle"
+          onClick={() => setManualOpen(!expanded)}
+          disabled={Boolean(runningJob)}
+          aria-expanded={expanded}
+          aria-controls="remote-refresh-body"
+        >
+          <ChevronDown
+            size={14}
+            className={`remote-refresh-caret ${expanded ? 'is-open' : ''}`}
+            aria-hidden
+          />
+          <span className="remote-refresh-bar-title">批量刷新</span>
+        </button>
+
+        {runningJob && runningProgress ? (
+          <div className="remote-refresh-bar-live">
+            <span className="remote-refresh-bar-jobid">#{runningJob.id}</span>
+            <div
+              className="remote-refresh-bar-progress"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={runningProgress.total > 0 ? runningProgress.total : 100}
+              aria-valuenow={runningProgress.done}
+              aria-label="当前刷新进度"
+            >
+              <div
+                className="remote-refresh-bar-progress-fill"
+                style={{ width: `${runningProgress.percent}%` }}
+              />
+            </div>
+            <span className="remote-refresh-bar-count">
+              {runningProgress.done}/{runningProgress.total}
+            </span>
+          </div>
+        ) : (
+          <span className="remote-refresh-bar-scope">范围：{scopeHint}</span>
+        )}
+
+        <div className="remote-refresh-bar-actions">
           <label className="remote-refresh-checkbox">
             <input
               type="checkbox"
@@ -232,140 +275,144 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
         </div>
       </div>
 
-      <p className="remote-refresh-scope-hint">范围：{scopeHint}</p>
-
-      <div className="remote-refresh-layout">
-        <div className="remote-refresh-job-list" role="tablist" aria-label="刷新任务列表">
-          {jobsQuery.isLoading ? (
-            <div className="remote-refresh-empty">加载任务…</div>
-          ) : jobsQuery.isError ? (
-            <div className="remote-refresh-empty remote-refresh-error">{jobsQuery.error.message}</div>
-          ) : jobs.length === 0 ? (
-            <div className="remote-refresh-empty">暂无本 family 的刷新任务</div>
+      {expanded ? (
+        <div className="remote-refresh-body" id="remote-refresh-body">
+          {!hasJobs ? (
+            <p className="remote-refresh-hint">
+              {jobsQuery.isLoading
+                ? '加载任务…'
+                : jobsQuery.isError
+                  ? jobsQuery.error.message
+                  : '还没有刷新记录。点「开始刷新」后，进度与脱敏日志会显示在这里。'}
+            </p>
           ) : (
-            jobs.map((job) => {
-              const p = refreshJobProgress(job);
-              const selected = job.id === selectedJobId;
-              return (
-                <button
-                  key={job.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  tabIndex={selected ? 0 : -1}
-                  className={`remote-refresh-job-item ${selected ? 'is-selected' : ''}`}
-                  onClick={() => setSelectedJobId(job.id)}
-                >
-                  <div className="remote-refresh-job-item-top">
-                    <span className="remote-refresh-job-id">#{job.id}</span>
-                    <Badge size="sm" variant={statusBadgeVariant(job.status)}>
-                      {refreshJobStatusLabel(job.status)}
-                    </Badge>
-                  </div>
-                  <div className="remote-refresh-job-item-meta">
-                    {p.done}/{p.total} · 成功 {job.succeeded} · 失败 {job.failed}
-                  </div>
-                  {job.stop_requested ? (
-                    <div className="remote-refresh-job-item-flag">停止请求中</div>
-                  ) : null}
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        <div className="remote-refresh-detail" role="tabpanel" aria-label="刷新任务详情">
-          {!activeJob ? (
-            <div className="remote-refresh-empty">选择或创建一个刷新任务</div>
-          ) : (
-            <>
-              <div className="remote-refresh-detail-header">
-                <div>
-                  <div className="remote-refresh-detail-title">
-                    任务 #{activeJob.id}
-                    <Badge size="sm" variant={statusBadgeVariant(activeJob.status)}>
-                      {refreshJobStatusLabel(activeJob.status)}
-                    </Badge>
-                  </div>
-                  <div className="remote-refresh-detail-meta">
-                    并发 {activeJob.concurrency}
-                    {activeJob.started_at ? ` · 开始 ${formatTime(activeJob.started_at)}` : ''}
-                    {activeJob.finished_at ? ` · 结束 ${formatTime(activeJob.finished_at)}` : ''}
-                  </div>
-                </div>
-                {isRefreshJobStoppable(activeJob.status) ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leadingIcon={<Square size={14} />}
-                    disabled={stopJob.isPending || Boolean(activeJob.stop_requested)}
-                    onClick={() => stopJob.mutate(activeJob.id)}
-                    aria-label="停止刷新任务"
-                  >
-                    {activeJob.stop_requested ? '停止中…' : '停止'}
-                  </Button>
-                ) : null}
-              </div>
-
-              {progress ? (
-                <div className="remote-refresh-progress">
-                  <div
-                    className="remote-refresh-progress-bar"
-                    role="progressbar"
-                    aria-valuemin={0}
-                    aria-valuemax={progress.total > 0 ? progress.total : 100}
-                    aria-valuenow={progress.done}
-                    aria-label="任务进度"
-                  >
-                    <div
-                      className="remote-refresh-progress-fill"
-                      style={{ width: `${progress.percent}%` }}
-                    />
-                  </div>
-                  <div className="remote-refresh-progress-text">
-                    {progress.done}/{progress.total}（{progress.percent}%）· 成功 {activeJob.succeeded} · 失败{' '}
-                    {activeJob.failed}
-                  </div>
-                </div>
-              ) : null}
-
-              {streamError ? (
-                <div className="remote-refresh-stream-warn" role="status">
-                  进度流中断：{streamError}。已回退为轮询任务状态。
-                </div>
-              ) : null}
-
-              <div className="remote-refresh-log-header">连接日志（脱敏）</div>
-              <div className="remote-refresh-log-list" role="log" aria-live="polite">
-                {logsQuery.isLoading && mergedLogs.length === 0 ? (
-                  <div className="remote-refresh-empty">加载日志…</div>
-                ) : mergedLogs.length === 0 ? (
-                  <div className="remote-refresh-empty">
-                    {isRefreshJobActive(activeJob.status) ? '等待首条日志…' : '无日志'}
-                  </div>
-                ) : (
-                  mergedLogs.map((row) => (
-                    <div key={row.id} className="remote-refresh-log-row">
-                      <div className="remote-refresh-log-row-top">
-                        <span className="remote-refresh-log-address">{row.address || `连接 #${row.connection_id}`}</span>
-                        <Badge size="sm" variant={statusBadgeVariant(row.status)}>
-                          {refreshLogStatusLabel(row.status)}
+            <div className="remote-refresh-layout">
+              <div className="remote-refresh-job-list" role="tablist" aria-label="刷新任务列表">
+                {jobs.map((job) => {
+                  const p = refreshJobProgress(job);
+                  const selected = job.id === selectedJobId;
+                  return (
+                    <button
+                      key={job.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      tabIndex={selected ? 0 : -1}
+                      className={`remote-refresh-job-item ${selected ? 'is-selected' : ''}`}
+                      onClick={() => setSelectedJobId(job.id)}
+                    >
+                      <div className="remote-refresh-job-item-top">
+                        <span className="remote-refresh-job-id">#{job.id}</span>
+                        <Badge size="sm" variant={statusBadgeVariant(job.status)}>
+                          {refreshJobStatusLabel(job.status)}
                         </Badge>
                       </div>
-                      <div className="remote-refresh-log-row-meta">
-                        {row.imported ? `导入 ${row.imported}` : null}
-                        {row.source ? `${row.imported ? ' · ' : ''}${row.source}` : null}
-                        {row.created_at ? `${row.imported || row.source ? ' · ' : ''}${formatTime(row.created_at)}` : null}
+                      <div className="remote-refresh-job-item-meta">
+                        {p.done}/{p.total} · 成功 {job.succeeded} · 失败 {job.failed}
                       </div>
-                      {row.error ? <div className="remote-refresh-log-error">{row.error}</div> : null}
+                      {job.stop_requested ? (
+                        <div className="remote-refresh-job-item-flag">停止请求中</div>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="remote-refresh-detail" role="tabpanel" aria-label="刷新任务详情">
+                {!activeJob ? (
+                  <p className="remote-refresh-hint">在左侧选择一个任务查看进度与日志。</p>
+                ) : (
+                  <>
+                    <div className="remote-refresh-detail-header">
+                      <div>
+                        <div className="remote-refresh-detail-title">
+                          任务 #{activeJob.id}
+                          <Badge size="sm" variant={statusBadgeVariant(activeJob.status)}>
+                            {refreshJobStatusLabel(activeJob.status)}
+                          </Badge>
+                        </div>
+                        <div className="remote-refresh-detail-meta">
+                          并发 {activeJob.concurrency}
+                          {activeJob.started_at ? ` · 开始 ${formatTime(activeJob.started_at)}` : ''}
+                          {activeJob.finished_at ? ` · 结束 ${formatTime(activeJob.finished_at)}` : ''}
+                        </div>
+                      </div>
+                      {isRefreshJobStoppable(activeJob.status) ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leadingIcon={<Square size={14} />}
+                          disabled={stopJob.isPending || Boolean(activeJob.stop_requested)}
+                          onClick={() => stopJob.mutate(activeJob.id)}
+                          aria-label="停止刷新任务"
+                        >
+                          {activeJob.stop_requested ? '停止中…' : '停止'}
+                        </Button>
+                      ) : null}
                     </div>
-                  ))
+
+                    {progress ? (
+                      <div className="remote-refresh-progress">
+                        <div
+                          className="remote-refresh-progress-bar"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={progress.total > 0 ? progress.total : 100}
+                          aria-valuenow={progress.done}
+                          aria-label="任务进度"
+                        >
+                          <div
+                            className="remote-refresh-progress-fill"
+                            style={{ width: `${progress.percent}%` }}
+                          />
+                        </div>
+                        <div className="remote-refresh-progress-text">
+                          {progress.done}/{progress.total}（{progress.percent}%）· 成功 {activeJob.succeeded} · 失败{' '}
+                          {activeJob.failed}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {streamError ? (
+                      <div className="remote-refresh-stream-warn" role="status">
+                        进度流中断：{streamError}。已回退为轮询任务状态。
+                      </div>
+                    ) : null}
+
+                    <div className="remote-refresh-log-header">连接日志（脱敏）</div>
+                    <div className="remote-refresh-log-list" role="log" aria-live="polite">
+                      {logsQuery.isLoading && mergedLogs.length === 0 ? (
+                        <p className="remote-refresh-hint">加载日志…</p>
+                      ) : mergedLogs.length === 0 ? (
+                        <p className="remote-refresh-hint">
+                          {isRefreshJobActive(activeJob.status) ? '等待首条日志…' : '无日志'}
+                        </p>
+                      ) : (
+                        mergedLogs.map((row) => (
+                          <div key={row.id} className="remote-refresh-log-row">
+                            <div className="remote-refresh-log-row-top">
+                              <span className="remote-refresh-log-address">{row.address || `连接 #${row.connection_id}`}</span>
+                              <Badge size="sm" variant={statusBadgeVariant(row.status)}>
+                                {refreshLogStatusLabel(row.status)}
+                              </Badge>
+                            </div>
+                            <div className="remote-refresh-log-row-meta">
+                              {row.imported ? `导入 ${row.imported}` : null}
+                              {row.source ? `${row.imported ? ' · ' : ''}${row.source}` : null}
+                              {row.created_at ? `${row.imported || row.source ? ' · ' : ''}${formatTime(row.created_at)}` : null}
+                            </div>
+                            {row.error ? <div className="remote-refresh-log-error">{row.error}</div> : null}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
-            </>
+            </div>
           )}
         </div>
-      </div>
+      ) : null}
     </section>
   );
 }
