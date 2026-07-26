@@ -56,6 +56,7 @@ type Config struct {
 	AllowAPIKeyQueryParam              bool
 	AuditLogRetentionDays              int
 	AuditActivityRetentionDays         int
+	InboundSpoolRetentionDays          int
 	WebhooksEnabled                    bool
 	MetricsEnabled                     bool
 	DisablePendingDomainDataProtection bool
@@ -106,6 +107,7 @@ func Load() Config {
 		AllowAPIKeyQueryParam:              getBool("ALLOW_API_KEY_QUERY_PARAM", false),
 		AuditLogRetentionDays:              getInt("AUDIT_LOG_RETENTION_DAYS", 180),
 		AuditActivityRetentionDays:         getInt("AUDIT_ACTIVITY_RETENTION_DAYS", 30),
+		InboundSpoolRetentionDays:          getInt("INBOUND_SPOOL_RETENTION_DAYS", 30),
 		WebhooksEnabled:                    getBool("WEBHOOKS_ENABLED", true),
 		MetricsEnabled:                     getBool("METRICS_ENABLED", false),
 		DisablePendingDomainDataProtection: getBool("DISABLE_PENDING_DOMAIN_DATA_PROTECTION", false),
@@ -173,6 +175,9 @@ func (c Config) Validate() []error {
 	}
 	if c.AuditActivityRetentionDays <= 0 {
 		errs = append(errs, fmt.Errorf("AUDIT_ACTIVITY_RETENTION_DAYS must be greater than 0"))
+	}
+	if c.InboundSpoolRetentionDays <= 0 {
+		errs = append(errs, fmt.Errorf("INBOUND_SPOOL_RETENTION_DAYS must be greater than 0"))
 	}
 	return errs
 }

@@ -80,8 +80,6 @@ func TestLoadDisablesAPIKeyQueryParamByDefault(t *testing.T) {
 	}
 }
 
-
-
 func TestLoadDefaultsSQLiteDatabaseURLToJoveMail(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -149,6 +147,50 @@ func TestLoadCanEnableAPIKeyQueryParam(t *testing.T) {
 	cfg := Load()
 	if !cfg.AllowAPIKeyQueryParam {
 		t.Fatal("expected ALLOW_API_KEY_QUERY_PARAM=true to enable query parameter support")
+	}
+}
+
+func TestLoadDefaultsInboundSpoolRetentionDaysTo30(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp := t.TempDir()
+	if err := os.Chdir(temp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(wd); err != nil {
+			t.Fatalf("restore working directory: %v", err)
+		}
+	})
+	t.Setenv("INBOUND_SPOOL_RETENTION_DAYS", "")
+
+	cfg := Load()
+	if cfg.InboundSpoolRetentionDays != 30 {
+		t.Fatalf("InboundSpoolRetentionDays = %d, want 30", cfg.InboundSpoolRetentionDays)
+	}
+}
+
+func TestLoadReadsInboundSpoolRetentionDays(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp := t.TempDir()
+	if err := os.Chdir(temp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(wd); err != nil {
+			t.Fatalf("restore working directory: %v", err)
+		}
+	})
+	t.Setenv("INBOUND_SPOOL_RETENTION_DAYS", "14")
+
+	cfg := Load()
+	if cfg.InboundSpoolRetentionDays != 14 {
+		t.Fatalf("InboundSpoolRetentionDays = %d, want 14", cfg.InboundSpoolRetentionDays)
 	}
 }
 
@@ -415,6 +457,7 @@ func TestValidateReportsConfigurationErrors(t *testing.T) {
 		APIKeyDefaultDailyCap:      -1,
 		AuditLogRetentionDays:      0,
 		AuditActivityRetentionDays: -1,
+		InboundSpoolRetentionDays:  0,
 	}
 
 	errs := cfg.Validate()
@@ -438,6 +481,7 @@ func TestValidateReportsConfigurationErrors(t *testing.T) {
 		"API_KEY_DEFAULT_DAILY_LIMIT",
 		"AUDIT_LOG_RETENTION_DAYS",
 		"AUDIT_ACTIVITY_RETENTION_DAYS",
+		"INBOUND_SPOOL_RETENTION_DAYS",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("Validate() errors missing %s in:\n%s", want, got)
@@ -460,6 +504,7 @@ func TestValidatePostgresPoolRejectsIdleAboveOpen(t *testing.T) {
 		APIKeyDefaultDailyCap:      1,
 		AuditLogRetentionDays:      1,
 		AuditActivityRetentionDays: 1,
+		InboundSpoolRetentionDays:  1,
 	}
 	errs := cfg.Validate()
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "DB_MAX_IDLE_CONNS") {

@@ -199,6 +199,59 @@ func (s *Store) write(key string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
+// PruneStaleTempFiles removes crash-orphaned *.tmp write artifacts older than
+// minAge. ListObjects intentionally skips *.tmp files (they may be in-flight
+// writes), so this is the only reclamation path for a write() call that
+// finished os.WriteFile(tmp, ...) but was killed before os.Rename(tmp, path)
+// completed. The age window (not "is this file open") is what keeps this safe
+// for genuinely in-flight writes: minAge should stay well above the time it
+// takes write() to flush MAX_MESSAGE_BYTES/MAX_ATTACHMENT_BYTES worth of data.
+func (s *Store) PruneStaleTempFiles(now time.Time, minAge time.Duration) (int, error) {
+	if s == nil {
+		return 0, fmt.Errorf("mailstore nil")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	deleted := 0
+	err := filepath.WalkDir(s.Root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if os.IsNotExist(walkErr) {
+				return nil
+			}
+			return walkErr
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".tmp") {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		if minAge > 0 && now.Sub(info.ModTime().UTC()) < minAge {
+			return nil
+		}
+		if err := os.Remove(path); err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		deleted++
+		return nil
+	})
+	if err != nil && !os.IsNotExist(err) {
+		return deleted, err
+	}
+	return deleted, nil
+}
+
 func (s *Store) resolve(key string) (string, error) {
 	slashKey := filepath.ToSlash(strings.TrimSpace(key))
 	slashKey = strings.TrimPrefix(slashKey, "/")

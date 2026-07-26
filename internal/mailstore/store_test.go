@@ -61,6 +61,90 @@ func TestDeleteIsIdempotentAndRejectsEscape(t *testing.T) {
 	}
 }
 
+func TestPruneStaleTempFilesRemovesOldTmp(t *testing.T) {
+	dir := t.TempDir()
+	store, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	minAge := time.Hour
+	tmpPath := filepath.Join(store.Root, "eml", "crash-orphan.eml.tmp")
+	if err := os.MkdirAll(filepath.Dir(tmpPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmpPath, []byte("half-written"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-2 * time.Hour)
+	if err := os.Chtimes(tmpPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before reclamation: prove the existing GC surfaces cannot see this file.
+	objects, err := store.ListObjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, obj := range objects {
+		if obj.Key == "eml/crash-orphan.eml.tmp" {
+			t.Fatalf("ListObjects should skip .tmp files, found %+v", obj)
+		}
+	}
+	deletedByOrphanGC, err := store.DeleteOrphans(now, minAge, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deletedByOrphanGC != 0 {
+		t.Fatalf("DeleteOrphans should not touch .tmp files, deleted = %d", deletedByOrphanGC)
+	}
+	if _, err := os.Stat(tmpPath); err != nil {
+		t.Fatalf("tmp file should still exist before PruneStaleTempFiles: %v", err)
+	}
+
+	deleted, err := store.PruneStaleTempFiles(now, minAge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted = %d, want 1", deleted)
+	}
+	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
+		t.Fatalf("expected tmp file to be removed, stat err = %v", err)
+	}
+}
+
+func TestPruneStaleTempFilesKeepsFreshTmp(t *testing.T) {
+	dir := t.TempDir()
+	store, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	tmpPath := filepath.Join(store.Root, "eml", "in-flight.eml.tmp")
+	if err := os.MkdirAll(filepath.Dir(tmpPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmpPath, []byte("still writing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fresh := now.Add(-time.Minute)
+	if err := os.Chtimes(tmpPath, fresh, fresh); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted, err := store.PruneStaleTempFiles(now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 0 {
+		t.Fatalf("deleted = %d, want 0 for fresh tmp file", deleted)
+	}
+	if _, err := os.Stat(tmpPath); err != nil {
+		t.Fatalf("fresh tmp file should still exist: %v", err)
+	}
+}
+
 func TestDeleteOrphansKeepsReferencedAndYoungObjects(t *testing.T) {
 	dir := t.TempDir()
 	store, err := New(dir)

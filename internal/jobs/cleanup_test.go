@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -217,7 +218,6 @@ func TestRunCleanupRemovesExpiredMessages(t *testing.T) {
 	}
 }
 
-
 func TestRunExpiredMessageCleanupDeletesBlobsAfterCommit(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -369,6 +369,264 @@ func TestRunOrphanBlobCleanupKeepsReferencedAndSpoolKeys(t *testing.T) {
 		t.Fatalf("orphan blob should be deleted: %v", err)
 	}
 }
+func TestRunInboundSpoolCleanupDeletesOldTerminalRows(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.InboundSpoolItem{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	retentionDays := 30
+	cutoff := now.AddDate(0, 0, -retentionDays)
+	old := cutoff.Add(-time.Hour)
+	fresh := cutoff.Add(time.Hour)
+
+	oldCompleted := models.InboundSpoolItem{MessageID: "old-completed", Recipient: "a@example.test", RawStorageKey: "eml/old-completed.eml", Status: models.SpoolStatusCompleted, MaxAttempts: 8}
+	oldFailed := models.InboundSpoolItem{MessageID: "old-failed", Recipient: "a@example.test", RawStorageKey: "eml/old-failed.eml", Status: models.SpoolStatusFailed, MaxAttempts: 8}
+	oldPending := models.InboundSpoolItem{MessageID: "old-pending", Recipient: "a@example.test", RawStorageKey: "eml/old-pending.eml", Status: models.SpoolStatusPending, MaxAttempts: 8}
+	freshCompleted := models.InboundSpoolItem{MessageID: "fresh-completed", Recipient: "a@example.test", RawStorageKey: "eml/fresh-completed.eml", Status: models.SpoolStatusCompleted, MaxAttempts: 8}
+	rows := []models.InboundSpoolItem{oldCompleted, oldFailed, oldPending, freshCompleted}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	// CreatedAt has a default in GORM hooks; force the backdated created_at with a direct update
+	// after insert so retention comparisons use the intended timestamps.
+	if err := db.Model(&models.InboundSpoolItem{}).Where("message_id IN ?", []string{"old-completed", "old-failed", "old-pending"}).Update("created_at", old).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.InboundSpoolItem{}).Where("message_id = ?", "fresh-completed").Update("created_at", fresh).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RunInboundSpoolCleanup(db, now, retentionDays); err != nil {
+		t.Fatal(err)
+	}
+
+	assertSpoolCount := func(messageID string, want int64) {
+		t.Helper()
+		var count int64
+		if err := db.Model(&models.InboundSpoolItem{}).Where("message_id = ?", messageID).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != want {
+			t.Fatalf("spool row %q count = %d, want %d", messageID, count, want)
+		}
+	}
+	assertSpoolCount("old-completed", 0)
+	assertSpoolCount("old-failed", 0)
+	assertSpoolCount("old-pending", 1)
+	assertSpoolCount("fresh-completed", 1)
+}
+
+func TestRunInboundSpoolCleanupDisabledWhenRetentionDaysNotPositive(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.InboundSpoolItem{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	old := now.AddDate(0, 0, -365)
+	if err := db.Create(&models.InboundSpoolItem{MessageID: "ancient", Recipient: "a@example.test", RawStorageKey: "eml/ancient.eml", Status: models.SpoolStatusCompleted, MaxAttempts: 8}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.InboundSpoolItem{}).Where("message_id = ?", "ancient").Update("created_at", old).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	for _, retentionDays := range []int{0, -1} {
+		if err := RunInboundSpoolCleanup(db, now, retentionDays); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var count int64
+	if err := db.Model(&models.InboundSpoolItem{}).Where("message_id = ?", "ancient").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("count = %d, want 1 (cleanup disabled)", count)
+	}
+}
+
+func TestRunInboundSpoolCleanupHandlesMultipleBatches(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.InboundSpoolItem{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	retentionDays := 30
+	old := now.AddDate(0, 0, -retentionDays-1)
+	total := inboundSpoolCleanupBatchSize*2 + 1
+	rows := make([]models.InboundSpoolItem, 0, total)
+	for i := 0; i < total; i++ {
+		rows = append(rows, models.InboundSpoolItem{
+			MessageID:     "batch-" + strconv.Itoa(i),
+			Recipient:     "a@example.test",
+			RawStorageKey: "eml/batch-" + strconv.Itoa(i) + ".eml",
+			Status:        models.SpoolStatusCompleted,
+			MaxAttempts:   8,
+		})
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.InboundSpoolItem{}).Where("1 = 1").Update("created_at", old).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RunInboundSpoolCleanup(db, now, retentionDays); err != nil {
+		t.Fatal(err)
+	}
+
+	var count int64
+	if err := db.Model(&models.InboundSpoolItem{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("remaining spool rows = %d, want 0 after multi-batch cleanup", count)
+	}
+}
+
+func TestRunInboundSpoolCleanupDoesNotOrphanReferencedBlob(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.Message{}, &models.MessageAttachment{}, &models.InboundSpoolItem{}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := mailstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	retentionDays := 30
+	old := now.AddDate(0, 0, -retentionDays-1)
+
+	sharedKey, err := store.StoreEML("shared", []byte("shared body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Message{
+		ID:            "shared",
+		Recipient:     "demo@example.test",
+		RawStorageKey: sharedKey,
+		ExpiresAt:     now.Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.InboundSpoolItem{
+		MessageID:     "shared",
+		Recipient:     "demo@example.test",
+		RawStorageKey: sharedKey,
+		Status:        models.SpoolStatusCompleted,
+		MaxAttempts:   8,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.InboundSpoolItem{}).Where("message_id = ?", "shared").Update("created_at", old).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Age the blob file itself so it would be eligible under the orphan minAge window too.
+	full := store.Root + string(os.PathSeparator) + strings.ReplaceAll(sharedKey, "/", string(os.PathSeparator))
+	if err := os.Chtimes(full, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RunInboundSpoolCleanup(db, now, retentionDays); err != nil {
+		t.Fatal(err)
+	}
+	var spoolCount int64
+	if err := db.Model(&models.InboundSpoolItem{}).Where("message_id = ?", "shared").Count(&spoolCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if spoolCount != 0 {
+		t.Fatalf("spool row should be deleted, count = %d", spoolCount)
+	}
+	if _, err := RunOrphanBlobCleanup(db, store, now, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Read(sharedKey); err != nil {
+		t.Fatalf("blob still referenced by Message should not be deleted: %v", err)
+	}
+}
+
+func TestRunCleanupWithConfigAndStoreTriggersSpoolAndTmpPruning(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(
+		&models.User{},
+		&models.Domain{},
+		&models.Mailbox{},
+		&models.Message{},
+		&models.MessageAttachment{},
+		&models.ExtractionResult{},
+		&models.ShareLink{},
+		&models.ShareLinkAccessLog{},
+		&models.PendingRegistration{},
+		&models.RegistrationCaptcha{},
+		&models.AuditLog{},
+		&models.EmailDelivery{},
+		&models.InboundSpoolItem{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	store, err := mailstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	oldSpoolCreatedAt := now.AddDate(0, 0, -70)
+	if err := db.Create(&models.InboundSpoolItem{
+		MessageID:     "wired-old",
+		Recipient:     "a@example.test",
+		RawStorageKey: "eml/wired-old.eml",
+		Status:        models.SpoolStatusCompleted,
+		MaxAttempts:   8,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.InboundSpoolItem{}).Where("message_id = ?", "wired-old").Update("created_at", oldSpoolCreatedAt).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	tmpPath := store.Root + string(os.PathSeparator) + "eml" + string(os.PathSeparator) + "wired-crash.eml.tmp"
+	if err := os.MkdirAll(store.Root+string(os.PathSeparator)+"eml", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmpPath, []byte("half"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-2 * time.Hour)
+	if err := os.Chtimes(tmpPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RunCleanupWithConfigAndStore(db, now, config.Config{InboundSpoolRetentionDays: 30}, store); err != nil {
+		t.Fatal(err)
+	}
+
+	var spoolCount int64
+	if err := db.Model(&models.InboundSpoolItem{}).Where("message_id = ?", "wired-old").Count(&spoolCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if spoolCount != 0 {
+		t.Fatalf("spool row should have been pruned by the wired pipeline, count = %d", spoolCount)
+	}
+	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
+		t.Fatalf("stale tmp file should have been pruned by the wired pipeline, stat err = %v", err)
+	}
+}
+
 func TestRunCleanupWithConfigRemovesExpiredRegistrationDataAndKeepsExistingCleanup(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {

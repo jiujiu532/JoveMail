@@ -17,12 +17,19 @@ import (
 const cleanupInterval = 5 * time.Minute
 const defaultAuditLogRetentionDays = 180
 const defaultAuditActivityRetentionDays = 30
+const defaultInboundSpoolRetentionDays = 30
 const defaultOrphanBlobMinAge = time.Hour
+
+// inboundSpoolCleanupBatchSize bounds a single delete statement so a first-run
+// backlog (this table historically had no cleanup path) does not hold a
+// long-running lock/transaction against SQLite/Postgres.
+const inboundSpoolCleanupBatchSize = 500
 
 // BlobStore is the mailstore surface used by retention/orphan cleanup.
 type BlobStore interface {
 	Delete(key string) error
 	DeleteOrphans(now time.Time, minAge time.Duration, referenced map[string]struct{}) (int, error)
+	PruneStaleTempFiles(now time.Time, minAge time.Duration) (int, error)
 }
 
 func StartCleanup(ctx context.Context, db *gorm.DB, cfg config.Config) {
@@ -59,9 +66,15 @@ func RunCleanupWithConfigAndStore(db *gorm.DB, now time.Time, cfg config.Config,
 	if err := RunAuditLogCleanup(db, now, auditRetentionDays(cfg.AuditLogRetentionDays, defaultAuditLogRetentionDays), auditRetentionDays(cfg.AuditActivityRetentionDays, defaultAuditActivityRetentionDays)); err != nil {
 		return err
 	}
+	if err := RunInboundSpoolCleanup(db, now, auditRetentionDays(cfg.InboundSpoolRetentionDays, defaultInboundSpoolRetentionDays)); err != nil {
+		return err
+	}
 	if store != nil {
 		if _, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge); err != nil {
 			slog.Warn("orphan blob cleanup failed", "error", err)
+		}
+		if _, err := store.PruneStaleTempFiles(now, defaultOrphanBlobMinAge); err != nil {
+			slog.Warn("stale tmp file cleanup failed", "error", err)
 		}
 	}
 	return nil
@@ -335,6 +348,44 @@ func RunAuditLogCleanup(db *gorm.DB, now time.Time, securityRetentionDays, activ
 		return db.Where("(category <> ? OR category = '' OR category IS NULL) AND created_at < ?", "activity", cutoff).Delete(&models.AuditLog{}).Error
 	}
 	return nil
+}
+
+// RunInboundSpoolCleanup deletes inbound_spool_items rows that have reached a
+// terminal state (completed/failed) and are older than retentionDays. It
+// never touches pending/processing rows (still queued/locked by a worker) and
+// deliberately does not delete any blob: blob reclamation stays the sole
+// responsibility of RunOrphanBlobCleanup + loadReferencedBlobKeys, which keeps
+// pinning any InboundSpoolItem row that still exists (see the "iron law" test
+// TestRunOrphanBlobCleanupKeepsReferencedAndSpoolKeys). retentionDays <= 0
+// disables this cleanup.
+func RunInboundSpoolCleanup(db *gorm.DB, now time.Time, retentionDays int) error {
+	if retentionDays <= 0 {
+		return nil
+	}
+	if !db.Migrator().HasTable(&models.InboundSpoolItem{}) {
+		return nil
+	}
+	cutoff := now.AddDate(0, 0, -retentionDays)
+	terminalStatuses := []string{models.SpoolStatusCompleted, models.SpoolStatusFailed}
+	for {
+		var ids []uint
+		if err := db.Model(&models.InboundSpoolItem{}).
+			Where("status IN ? AND created_at < ?", terminalStatuses, cutoff).
+			Order("id asc").
+			Limit(inboundSpoolCleanupBatchSize).
+			Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		if err := db.Where("id IN ?", ids).Delete(&models.InboundSpoolItem{}).Error; err != nil {
+			return err
+		}
+		if len(ids) < inboundSpoolCleanupBatchSize {
+			return nil
+		}
+	}
 }
 
 func auditRetentionDays(value, fallback int) int {
