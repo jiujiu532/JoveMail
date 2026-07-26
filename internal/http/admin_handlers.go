@@ -543,8 +543,11 @@ func (h *Handler) adminQuotaAlerts(c *gin.Context) {
 
 	total := int64(len(alerts))
 	start := (page - 1) * perPage
-	if start >= len(alerts) {
-		start = 0
+	// 越界时钳位到切片长度而不是回绕到 0，让 alerts[start:end] 天然得到空切片，
+	// 与同包其它分页端点（GORM .Offset().Limit() 越界返回空结果）保持一致；
+	// page 字段本身继续诚实回显请求值，不受这里影响。
+	if start > len(alerts) {
+		start = len(alerts)
 	}
 	end := start + perPage
 	if end > len(alerts) {

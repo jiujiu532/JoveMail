@@ -15,6 +15,11 @@ import (
 	"gorm.io/gorm"
 )
 
+// domainBatchMaxItems 是域名批量申请接口的单次上限。与 models.RemoteBatchMaxItems 数值相同，
+// 但域名批量（首方平面）与远程连接批量（远程平面）是两个独立资源域，刻意不复用同一常量，
+// 避免未来各自调整上限时互相牵连。
+const domainBatchMaxItems = 50
+
 func (h *Handler) requestDomain(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
@@ -70,8 +75,9 @@ func (h *Handler) batchRequestDomain(c *gin.Context) {
 	if mode != models.DomainModePublic && mode != models.DomainModePrivate {
 		mode = models.DomainModePrivate
 	}
-	if len(input.Domains) > 50 {
-		input.Domains = input.Domains[:50]
+	if len(input.Domains) > domainBatchMaxItems {
+		fail(c, http.StatusBadRequest, fmt.Sprintf("domains 数组超过批量上限 %d 项", domainBatchMaxItems))
+		return
 	}
 	type batchDomainItemResult struct {
 		Raw          string                    `json:"raw"`
