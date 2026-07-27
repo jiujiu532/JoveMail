@@ -15,9 +15,10 @@
 </p>
 
 <p align="center">
+  <strong>中文</strong> ·
+  <a href="README.en.md">English</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#api-与文档">API 文档</a> ·
-  <a href="#english">English</a> ·
   <a href="https://github.com/jiujiu532/JoveMail/issues">Issues</a>
 </p>
 
@@ -236,47 +237,10 @@ npm test
 npm run build
 ```
 
----
+CI（GitHub Actions）在 push / PR 到 `main` 时会跑：Go 测试与构建、Web 测试与构建、OpenAPI 契约检查（`check:api`）。
 
-## English
-
-**JoveMail** is a self-hosted disposable / operations mail console: **first-party local MX mail** and **remote Gmail/Outlook connections** as two separate planes (do not mix models, auth, or share semantics).
-
-### Features
-
-- Local SMTP → durable spool → stored messages and console/API access
-- Mailbox generation, retention, webhooks, share links
-- API Key automation (`X-API-Key`, `key-jovemail-` prefix, hash-only storage)
-- Gmail/Outlook remote pool: encrypted credentials, refresh jobs, `/api/remote-mail*` fetch
-- Human docs: 8-chapter task scenarios on `/api/docs.md` and the console API page
-- OpenAPI snapshot → TypeScript types for the Vite console
-
-### Quick start
-
-```bash
-cp .env.example .env
-# set SESSION_SECRET, INBOX_TOKEN_SECRET, SECRET_ENCRYPTION_KEY, PUBLIC_BASE_URL, MX fields
-
-go run ./cmd/server
-# http://127.0.0.1:3000/api/health
-
-cd web && npm install && npm run dev
-```
-
-### Docs
-
-| URL | Purpose |
-| --- | --- |
-| `/api/docs.md` | Markdown guide |
-| `/api/openapi.json` | OpenAPI |
-| `/api/version` | Version payload |
-
-Default version for this release: **1.0.0**.
-
-### Layout
-
-Product code lives under `cmd/`, `internal/`, and `web/`. Reference trees (`参考库/`, `legacy-first-slice/`) are gitignored and not part of the public tree.
-
-### License
+## 许可证
 
 [MIT](LICENSE)
+
+English documentation: [README.en.md](README.en.md)
