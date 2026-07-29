@@ -459,6 +459,61 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		if err := messageQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
 			return err
 		}
+		// 远程平面：同一 user tx 内级联清理连接及其消息/别名，blob 与第一方一并在 commit 后删。
+		var remoteConns []models.RemoteConnection
+		if err := tx.Where("owner_id = ?", user.ID).Find(&remoteConns).Error; err != nil {
+			return err
+		}
+		for i := range remoteConns {
+			remoteKeys, err := h.deleteOwnedRemoteConnectionInTx(tx, user.ID, &remoteConns[i])
+			if err != nil {
+				return err
+			}
+			blobKeys = append(blobKeys, remoteKeys...)
+		}
+		// owner 级远程/DNS/抽取规则（连接级 join 已随连接清理）。
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteRefreshLog{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteRefreshJob{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteAutoAuthItem{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteAutoAuthJob{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteConnectionTag{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteConnectionGroup{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.ExtractorRule{}).Error; err != nil {
+			return err
+		}
+		var dnsAccountIDs []uint
+		if err := tx.Model(&models.DNSProviderAccount{}).Where("owner_id = ?", user.ID).Pluck("id", &dnsAccountIDs).Error; err != nil {
+			return err
+		}
+		if len(dnsAccountIDs) > 0 {
+			var changeSetIDs []uint
+			if err := tx.Model(&models.DNSChangeSet{}).Where("provider_account_id IN ?", dnsAccountIDs).Pluck("id", &changeSetIDs).Error; err != nil {
+				return err
+			}
+			if len(changeSetIDs) > 0 {
+				if err := tx.Where("change_set_id IN ?", changeSetIDs).Delete(&models.DNSChangeOperation{}).Error; err != nil {
+					return err
+				}
+				if err := tx.Where("id IN ?", changeSetIDs).Delete(&models.DNSChangeSet{}).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("id IN ?", dnsAccountIDs).Delete(&models.DNSProviderAccount{}).Error; err != nil {
+				return err
+			}
+		}
 		userShareLinks := tx.Model(&models.ShareLink{}).Where("owner_id = ?", user.ID)
 		if err := tx.Where("share_link_id IN (?)", userShareLinks.Select("id")).Delete(&models.ShareLinkAccessLog{}).Error; err != nil {
 			return err

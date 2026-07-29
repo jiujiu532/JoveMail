@@ -378,11 +378,12 @@ type ExtractionResult struct {
 }
 
 // RemoteConnection stores Outlook/Gmail/IMAP connection metadata.
+// owner+address 唯一约束由 EnsureRemoteSafetySchema 在去重后创建（与 provider_message_key 同模式）。
 type RemoteConnection struct {
 	ID           uint                   `gorm:"primaryKey" json:"id"`
-	OwnerID      uint                   `gorm:"uniqueIndex:idx_remote_connection_owner_address,priority:1;index;not null" json:"owner_id"`
+	OwnerID      uint                   `gorm:"index:idx_remote_connection_owner_address,priority:1;index;not null" json:"owner_id"`
 	ProviderKind string                 `gorm:"size:40;index;not null" json:"provider_kind"`
-	Address      string                 `gorm:"uniqueIndex:idx_remote_connection_owner_address,priority:2;size:320;index;not null" json:"address"`
+	Address      string                 `gorm:"index:idx_remote_connection_owner_address,priority:2;size:320;index;not null" json:"address"`
 	DisplayName  string                 `gorm:"size:120" json:"display_name"`
 	Note         string                 `gorm:"size:1000" json:"note,omitempty"`
 	GroupID      *uint                  `gorm:"index" json:"group_id,omitempty"`
@@ -432,12 +433,13 @@ type RemoteConnectionTagJoin struct {
 }
 
 // RemoteAlias is a JoveMail-local lookup alias. It never creates a provider alias.
+// 唯一性按 owner 复合约束（跨 owner 允许同别名）；旧全局 idx_remote_alias_normalized 由 versioned SQL DROP。
 type RemoteAlias struct {
 	ID                 uint             `gorm:"primaryKey" json:"id"`
-	RemoteConnectionID uint             `gorm:"uniqueIndex:idx_remote_alias_connection_normalized;index;not null" json:"remote_connection_id"`
+	RemoteConnectionID uint             `gorm:"uniqueIndex:idx_remote_alias_connection_normalized,priority:1;index;not null" json:"remote_connection_id"`
 	RemoteConnection   RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
-	OwnerID            uint             `gorm:"index;not null" json:"owner_id"`
-	NormalizedAddress  string           `gorm:"uniqueIndex:idx_remote_alias_normalized;uniqueIndex:idx_remote_alias_connection_normalized;size:320;not null" json:"normalized_address"`
+	OwnerID            uint             `gorm:"uniqueIndex:idx_remote_alias_owner_normalized,priority:1;index;not null" json:"owner_id"`
+	NormalizedAddress  string           `gorm:"uniqueIndex:idx_remote_alias_owner_normalized,priority:2;uniqueIndex:idx_remote_alias_connection_normalized,priority:2;size:320;not null" json:"normalized_address"`
 	CreatedAt          time.Time        `json:"created_at"`
 	UpdatedAt          time.Time        `json:"updated_at"`
 }

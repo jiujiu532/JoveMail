@@ -3951,6 +3951,61 @@ func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
 	if err := db.Create(&models.Notification{UserID: &victim.ID, DomainID: &domain.ID, Type: "MX_FAILED", Message: "failed"}).Error; err != nil {
 		t.Fatal(err)
 	}
+	// remote / DNS / autoauth 平面也必须随用户硬删除，避免 sealed secret 与 blob 孤儿。
+	remoteConn := models.RemoteConnection{
+		OwnerID: victim.ID, ProviderKind: "gmail_imap", Address: "victim-remote@example.com",
+		Status: "ready", SecretKind: "app_password", SecretCipher: "sealed-should-not-leak",
+	}
+	if err := db.Create(&remoteConn).Error; err != nil {
+		t.Fatal(err)
+	}
+	remoteID := remoteConn.ID
+	if err := db.Create(&models.RemoteAlias{OwnerID: victim.ID, RemoteConnectionID: remoteID, NormalizedAddress: "victim-alias@example.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteConnectionTag{OwnerID: victim.ID, Name: "victim-tag"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteConnectionGroup{OwnerID: victim.ID, Family: "gmail", Name: "victim-group"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	refreshJob := models.RemoteRefreshJob{OwnerID: victim.ID, Family: "gmail", Status: "completed", Total: 1}
+	if err := db.Create(&refreshJob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteRefreshLog{JobID: refreshJob.ID, OwnerID: victim.ID, ConnectionID: remoteID, Address: remoteConn.Address, Status: "success"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	autoJob := models.RemoteAutoAuthJob{OwnerID: victim.ID, Family: "outlook", Status: "completed", Total: 1}
+	if err := db.Create(&autoJob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteAutoAuthItem{JobID: autoJob.ID, OwnerID: victim.ID, Email: "auto@example.com", PasswordCipher: "sealed-password", Status: "succeeded", RemoteConnectionID: &remoteID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.ExtractorRule{OwnerID: &victim.ID, Name: "victim-rule", Pattern: `\d+`, Enabled: true, ResultMode: "first_match"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	dnsAccount := models.DNSProviderAccount{OwnerID: &victim.ID, Provider: "cloudflare", DisplayName: "victim-dns", SecretCipher: "sealed-dns", Enabled: true}
+	if err := db.Create(&dnsAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	changeSet := models.DNSChangeSet{ProviderAccountID: dnsAccount.ID, ZoneName: "victim.test", Status: "draft", RequestedByUserID: victim.ID}
+	if err := db.Create(&changeSet).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.DNSChangeOperation{ChangeSetID: changeSet.ID, Operation: "create", RecordType: "MX", RecordName: "@", Status: "pending"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	remoteMsg := models.Message{
+		ID: "victim-remote-hard-delete", Recipient: remoteConn.Address, RecipientLocal: "victim-remote", RecipientDomain: "example.com",
+		RootDomain: "example.com", OwnerID: &victim.ID, RemoteConnectionID: &remoteID,
+		FromAddress: "sender@example.com", Subject: "remote cleanup", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		RawStorageKey: "remote/victim-blob.eml",
+	}
+	if err := db.Create(&remoteMsg).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	router := testRouter(t, db)
 	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
@@ -3971,6 +4026,7 @@ func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
 		t.Fatalf("delete user = %d: %s", response.Code, response.Body.String())
 	}
 	var userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount int64
+	var remoteConnCount, remoteMsgCount, aliasCount, tagCount, groupCount, refreshJobCount, refreshLogCount, autoJobCount, autoItemCount, ruleCount, dnsCount, changeSetCount, opCount int64
 	db.Model(&models.User{}).Where("id = ?", victim.ID).Count(&userCount)
 	db.Model(&models.APIKey{}).Where("owner_id = ?", victim.ID).Count(&keyCount)
 	db.Model(&models.Mailbox{}).Where("owner_id = ?", victim.ID).Count(&mailboxCount)
@@ -3983,8 +4039,24 @@ func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
 	db.Model(&models.ShareLinkAccessLog{}).Where("owner_id = ?", victim.ID).Count(&shareLogCount)
 	db.Model(&models.WebhookEndpoint{}).Where("owner_id = ?", victim.ID).Count(&endpointCount)
 	db.Model(&models.WebhookDelivery{}).Where("owner_id = ?", victim.ID).Count(&deliveryCount)
+	db.Model(&models.RemoteConnection{}).Where("owner_id = ?", victim.ID).Count(&remoteConnCount)
+	db.Unscoped().Model(&models.Message{}).Where("id = ?", remoteMsg.ID).Count(&remoteMsgCount)
+	db.Model(&models.RemoteAlias{}).Where("owner_id = ?", victim.ID).Count(&aliasCount)
+	db.Model(&models.RemoteConnectionTag{}).Where("owner_id = ?", victim.ID).Count(&tagCount)
+	db.Model(&models.RemoteConnectionGroup{}).Where("owner_id = ?", victim.ID).Count(&groupCount)
+	db.Model(&models.RemoteRefreshJob{}).Where("owner_id = ?", victim.ID).Count(&refreshJobCount)
+	db.Model(&models.RemoteRefreshLog{}).Where("owner_id = ?", victim.ID).Count(&refreshLogCount)
+	db.Model(&models.RemoteAutoAuthJob{}).Where("owner_id = ?", victim.ID).Count(&autoJobCount)
+	db.Model(&models.RemoteAutoAuthItem{}).Where("owner_id = ?", victim.ID).Count(&autoItemCount)
+	db.Model(&models.ExtractorRule{}).Where("owner_id = ?", victim.ID).Count(&ruleCount)
+	db.Model(&models.DNSProviderAccount{}).Where("owner_id = ?", victim.ID).Count(&dnsCount)
+	db.Model(&models.DNSChangeSet{}).Where("provider_account_id = ?", dnsAccount.ID).Count(&changeSetCount)
+	db.Model(&models.DNSChangeOperation{}).Where("change_set_id = ?", changeSet.ID).Count(&opCount)
 	if userCount != 0 || keyCount != 0 || mailboxCount != 0 || notificationCount != 0 || domainCount != 0 || messageCount != 0 || attachmentCount != 0 || extractionCount != 0 || shareCount != 0 || shareLogCount != 0 || endpointCount != 0 || deliveryCount != 0 {
 		t.Fatalf("expected owned records to be deleted, got users=%d keys=%d mailboxes=%d notifications=%d domains=%d messages=%d attachments=%d extractions=%d shares=%d share_logs=%d endpoints=%d deliveries=%d", userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount)
+	}
+	if remoteConnCount != 0 || remoteMsgCount != 0 || aliasCount != 0 || tagCount != 0 || groupCount != 0 || refreshJobCount != 0 || refreshLogCount != 0 || autoJobCount != 0 || autoItemCount != 0 || ruleCount != 0 || dnsCount != 0 || changeSetCount != 0 || opCount != 0 {
+		t.Fatalf("expected remote/DNS owned records deleted, got conn=%d remoteMsg=%d alias=%d tag=%d group=%d refreshJob=%d refreshLog=%d autoJob=%d autoItem=%d rule=%d dns=%d changeSet=%d op=%d", remoteConnCount, remoteMsgCount, aliasCount, tagCount, groupCount, refreshJobCount, refreshLogCount, autoJobCount, autoItemCount, ruleCount, dnsCount, changeSetCount, opCount)
 	}
 }
 
@@ -4035,11 +4107,29 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 		RootDomain: publicDomain.Domain, DomainID: &publicDomain.ID, OwnerID: &other.ID, MailboxID: &otherMailbox.ID,
 		FromAddress: "sender@example.com", Subject: "other", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}
-	remoteConn := models.RemoteConnection{OwnerID: victim.ID, ProviderKind: "gmail_imap", Address: "remote@example.com", Status: "ready", SecretKind: "app_password"}
+	remoteConn := models.RemoteConnection{OwnerID: victim.ID, ProviderKind: "gmail_imap", Address: "remote@example.com", Status: "ready", SecretKind: "app_password", SecretCipher: "sealed-remote"}
 	if err := db.Create(&remoteConn).Error; err != nil {
 		t.Fatal(err)
 	}
 	remoteID := remoteConn.ID
+	otherRemote := models.RemoteConnection{OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "other-remote@example.com", Status: "ready", SecretKind: "app_password"}
+	if err := db.Create(&otherRemote).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteAlias{OwnerID: victim.ID, RemoteConnectionID: remoteID, NormalizedAddress: "remote-alias@example.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	dnsAccount := models.DNSProviderAccount{OwnerID: &victim.ID, Provider: "cloudflare", DisplayName: "victim-dns", SecretCipher: "sealed-dns", Enabled: true}
+	if err := db.Create(&dnsAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	autoJob := models.RemoteAutoAuthJob{OwnerID: victim.ID, Family: "outlook", Status: "completed", Total: 1}
+	if err := db.Create(&autoJob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteAutoAuthItem{JobID: autoJob.ID, OwnerID: victim.ID, Email: "auto@example.com", PasswordCipher: "sealed-password", Status: "succeeded"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	remoteMsg := models.Message{
 		ID: "victim-remote-msg", Recipient: "remote@example.com", RecipientLocal: "remote", RecipientDomain: "example.com",
 		RootDomain: "example.com", OwnerID: &victim.ID, RemoteConnectionID: &remoteID,
@@ -4071,21 +4161,28 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 	if domain.OwnerID != nil {
 		t.Fatalf("public domain owner should be cleared, got %v", *domain.OwnerID)
 	}
-	var otherMailboxCount, otherMessageCount, otherExtractionCount, victimMailboxCount, victimMessageCount, remoteMessageCount int64
+	var otherMailboxCount, otherMessageCount, otherExtractionCount, victimMailboxCount, victimMessageCount int64
+	var remoteConnCount, remoteMessageCount, aliasCount, dnsCount, autoJobCount, autoItemCount, otherRemoteCount int64
 	db.Model(&models.Mailbox{}).Where("id = ?", otherMailbox.ID).Count(&otherMailboxCount)
 	db.Model(&models.Message{}).Where("id = ?", otherMsg.ID).Count(&otherMessageCount)
 	db.Model(&models.ExtractionResult{}).Where("message_id = ?", otherMsg.ID).Count(&otherExtractionCount)
 	db.Model(&models.Mailbox{}).Where("id = ?", victimMailbox.ID).Count(&victimMailboxCount)
 	db.Unscoped().Model(&models.Message{}).Where("id = ?", victimMsg.ID).Count(&victimMessageCount)
+	db.Model(&models.RemoteConnection{}).Where("id = ?", remoteID).Count(&remoteConnCount)
 	db.Unscoped().Model(&models.Message{}).Where("id = ?", remoteMsg.ID).Count(&remoteMessageCount)
-	if otherMailboxCount != 1 || otherMessageCount != 1 || otherExtractionCount != 1 {
-		t.Fatalf("other owner's public-domain data was affected: mailbox=%d message=%d extraction=%d", otherMailboxCount, otherMessageCount, otherExtractionCount)
+	db.Model(&models.RemoteAlias{}).Where("owner_id = ?", victim.ID).Count(&aliasCount)
+	db.Model(&models.DNSProviderAccount{}).Where("owner_id = ?", victim.ID).Count(&dnsCount)
+	db.Model(&models.RemoteAutoAuthJob{}).Where("owner_id = ?", victim.ID).Count(&autoJobCount)
+	db.Model(&models.RemoteAutoAuthItem{}).Where("owner_id = ?", victim.ID).Count(&autoItemCount)
+	db.Model(&models.RemoteConnection{}).Where("id = ?", otherRemote.ID).Count(&otherRemoteCount)
+	if otherMailboxCount != 1 || otherMessageCount != 1 || otherExtractionCount != 1 || otherRemoteCount != 1 {
+		t.Fatalf("other owner's data was affected: mailbox=%d message=%d extraction=%d remote=%d", otherMailboxCount, otherMessageCount, otherExtractionCount, otherRemoteCount)
 	}
 	if victimMailboxCount != 0 || victimMessageCount != 0 {
 		t.Fatalf("victim first-party data not cleaned: mailbox=%d message=%d", victimMailboxCount, victimMessageCount)
 	}
-	if remoteMessageCount != 1 {
-		t.Fatalf("remote-imported message should not be deleted by first-party user cleanup, got %d", remoteMessageCount)
+	if remoteConnCount != 0 || remoteMessageCount != 0 || aliasCount != 0 || dnsCount != 0 || autoJobCount != 0 || autoItemCount != 0 {
+		t.Fatalf("victim remote/DNS/autoauth should be fully cleaned, got conn=%d msg=%d alias=%d dns=%d autoJob=%d autoItem=%d", remoteConnCount, remoteMessageCount, aliasCount, dnsCount, autoJobCount, autoItemCount)
 	}
 }
 
@@ -4700,7 +4797,22 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&models.User{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{}, &models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{}, &models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{}, &models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{}, &models.AuditLog{}, &models.SystemQuotaSettings{}, &models.LoginSettings{}, &models.RemoteConnection{}); err != nil {
+	if err := db.AutoMigrate(
+		&models.User{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{},
+		&models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{},
+		&models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{},
+		&models.ExtractorRule{}, &models.ExtractionResult{},
+		&models.ShareLink{}, &models.ShareLinkAccessLog{},
+		&models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{},
+		&models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{},
+		&models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{},
+		&models.AuditLog{}, &models.SystemQuotaSettings{}, &models.LoginSettings{},
+		&models.RemoteConnection{}, &models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{},
+		&models.RemoteConnectionTagJoin{}, &models.RemoteAlias{},
+		&models.RemoteRefreshJob{}, &models.RemoteRefreshLog{},
+		&models.RemoteAutoAuthJob{}, &models.RemoteAutoAuthItem{},
+		&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
+	); err != nil {
 		t.Fatal(err)
 	}
 	return db

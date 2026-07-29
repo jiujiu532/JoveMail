@@ -136,6 +136,62 @@ func TestReplaceRemoteAliasesRejectsExistingAlias(t *testing.T) {
 	}
 }
 
+func TestReplaceRemoteAliasesAllowsSameAliasAcrossOwners(t *testing.T) {
+	// Given: owner A already uses an alias that owner B wants to claim.
+	handler, firstUser, secondUser := newRemoteHandlerTest(t)
+	firstConn := models.RemoteConnection{OwnerID: firstUser.ID, ProviderKind: "gmail_imap", Address: "owner-a@example.test"}
+	secondConn := models.RemoteConnection{OwnerID: secondUser.ID, ProviderKind: "gmail_imap", Address: "owner-b@example.test"}
+	if err := handler.DB.Create(&firstConn).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&secondConn).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&models.RemoteAlias{OwnerID: firstUser.ID, RemoteConnectionID: firstConn.ID, NormalizedAddress: "shared-alias@example.test"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// When: owner B replaces aliases with the same normalized address.
+	context, recorder := remoteContext(http.MethodPut, "/", []byte(`{"aliases":["shared-alias@example.test"]}`), secondUser)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(secondConn.ID), 10)}}
+	handler.replaceRemoteAliases(context)
+
+	// Then: cross-owner reuse succeeds under owner-scoped uniqueness.
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status/body = %d %s", recorder.Code, recorder.Body.String())
+	}
+	var count int64
+	if err := handler.DB.Model(&models.RemoteAlias{}).Where("normalized_address = ?", "shared-alias@example.test").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("alias rows = %d, want 2 (one per owner)", count)
+	}
+}
+
+func TestReplaceRemoteAliasesRejectsPrimaryAddressOfSameOwner(t *testing.T) {
+	// Given: two same-owner connections; second tries to alias the first primary.
+	handler, user, _ := newRemoteHandlerTest(t)
+	first := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "primary-a@example.test"}
+	second := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "primary-b@example.test"}
+	if err := handler.DB.Create(&first).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&second).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// When: second connection claims the first primary as alias.
+	context, recorder := remoteContext(http.MethodPut, "/", []byte(`{"aliases":["primary-a@example.test"]}`), user)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(second.ID), 10)}}
+	handler.replaceRemoteAliases(context)
+
+	// Then: same-owner primary conflict stays 409.
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "alias conflicts") {
+		t.Fatalf("status/body = %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestListRemoteLiveMessagesSanitizesProviderErrors(t *testing.T) {
 	// Given: an owned Outlook connection and a runner that fails with sensitive provider text.
 	handler, user, _ := newRemoteHandlerTest(t)

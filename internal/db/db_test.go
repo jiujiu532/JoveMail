@@ -249,6 +249,65 @@ func TestRunMigrationsAppliesPendingSQLInVersionOrder(t *testing.T) {
 	}
 }
 
+func TestEnsureRemoteSafetySchemaDedupesOwnerAddressBeforeUniqueIndex(t *testing.T) {
+	// Given: legacy duplicate owner+address rows exist before unique index install.
+	database := openSQLiteTestDB(t)
+	if err := database.AutoMigrate(&models.User{}, &models.RemoteConnection{}, &models.Message{}); err != nil {
+		t.Fatal(err)
+	}
+	// 强制去掉可能由旧 tag 创建的唯一索引，模拟「仅有重复数据、尚无 UNIQUE」的升级库。
+	_ = database.Exec(`DROP INDEX IF EXISTS idx_remote_connection_owner_address`).Error
+	owner := models.User{Email: "dup-owner@example.test", PasswordHash: "hash", Role: models.UserRoleUser, Enabled: true}
+	if err := database.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 直接插重复行（绕过 GORM 模型层约束）。
+	if err := database.Exec(
+		`INSERT INTO remote_connections (owner_id, provider_kind, address, status, secret_kind, created_at, updated_at)
+		 VALUES (?, 'gmail_imap', 'dup@example.test', 'ready', 'app_password', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		owner.ID,
+	).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(
+		`INSERT INTO remote_connections (owner_id, provider_kind, address, status, secret_kind, created_at, updated_at)
+		 VALUES (?, 'gmail_imap', 'dup@example.test', 'ready', 'app_password', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		owner.ID,
+	).Error; err != nil {
+		t.Fatal(err)
+	}
+	var before int64
+	if err := database.Model(&models.RemoteConnection{}).Where("owner_id = ? AND address = ?", owner.ID, "dup@example.test").Count(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	if before != 2 {
+		t.Fatalf("fixture duplicate count = %d, want 2", before)
+	}
+
+	// When: full AutoMigrate + EnsureRemoteSafetySchema path runs.
+	if err := AutoMigrate(database); err != nil {
+		t.Fatalf("AutoMigrate with duplicate owner+address must succeed after index demotion: %v", err)
+	}
+
+	// Then: duplicates collapsed and UNIQUE index present.
+	var after int64
+	if err := database.Model(&models.RemoteConnection{}).Where("owner_id = ? AND address = ?", owner.ID, "dup@example.test").Count(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after != 1 {
+		t.Fatalf("deduped count = %d, want 1", after)
+	}
+	assertIndex(t, database, "remote_connections", "idx_remote_connection_owner_address")
+	// UNIQUE 生效：再插重复应失败。
+	if err := database.Exec(
+		`INSERT INTO remote_connections (owner_id, provider_kind, address, status, secret_kind, created_at, updated_at)
+		 VALUES (?, 'gmail_imap', 'dup@example.test', 'ready', 'app_password', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		owner.ID,
+	).Error; err == nil {
+		t.Fatal("expected unique index to reject duplicate owner+address")
+	}
+}
+
 func TestAutoMigrateCreatesIntegrityConstraints(t *testing.T) {
 	database, err := Open(config.Config{
 		DatabaseDriver: "sqlite",

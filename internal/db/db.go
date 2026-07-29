@@ -340,6 +340,8 @@ WHERE id IN (
 				return fmt.Errorf("dedupe remote messages: %w", err)
 			}
 		}
+		// AutoMigrate 可能先建同名非唯一索引；去重后必须 DROP 再装 UNIQUE。
+		_ = db.Exec(`DROP INDEX IF EXISTS idx_remote_connection_owner_address`).Error
 		if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_connection_owner_address ON remote_connections(owner_id, address)`).Error; err != nil {
 			return fmt.Errorf("create remote connection unique index: %w", err)
 		}
@@ -387,6 +389,8 @@ WHERE m.remote_connection_id IS NOT NULL
 				return fmt.Errorf("dedupe remote messages: %w", err)
 			}
 		}
+		// AutoMigrate 可能先建同名非唯一索引；去重后必须 DROP 再装 UNIQUE。
+		_ = db.Exec(`DROP INDEX IF EXISTS idx_remote_connection_owner_address`).Error
 		if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_connection_owner_address ON remote_connections(owner_id, address)`).Error; err != nil {
 			return fmt.Errorf("create remote connection unique index: %w", err)
 		}

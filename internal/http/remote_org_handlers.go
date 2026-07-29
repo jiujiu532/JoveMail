@@ -646,50 +646,64 @@ func (h *Handler) replaceConnectionTags(tx *gorm.DB, ownerID, connectionID uint,
 	return tx.Create(&joins).Error
 }
 
+// deleteOwnedRemoteConnectionInTx 在调用方事务内清理单个远程连接及其消息/别名/标签关联，
+// 返回待物理删除的 blob keys；不 commit、不删磁盘。
+func (h *Handler) deleteOwnedRemoteConnectionInTx(tx *gorm.DB, ownerID uint, connection *models.RemoteConnection) ([]string, error) {
+	// 该连接归属的远程导入消息。
+	ownedQuery := tx.Model(&models.Message{}).Where("owner_id = ? AND remote_connection_id = ?", ownerID, connection.ID)
+	// 兼容 remote_connection_id 落地前按 headers 中 provider id 标记的遗留导入。
+	legacyGraph := fmt.Sprintf("%%graph:%d:%%", connection.ID)
+	legacyIMAP := fmt.Sprintf("%%imap:%d:%%", connection.ID)
+	legacyQuery := tx.Model(&models.Message{}).Where(
+		"owner_id = ? AND recipient = ? AND remote_connection_id IS NULL AND (headers_json LIKE ? OR headers_json LIKE ?)",
+		ownerID, connection.Address, legacyGraph, legacyIMAP,
+	)
+	// 硬约束：先收集 blob key，再删 dependents / message 行；物理删必须在 commit 之后。
+	ownedKeys, err := collectMessageStorageKeys(tx, ownedQuery)
+	if err != nil {
+		return nil, err
+	}
+	legacyKeys, err := collectMessageStorageKeys(tx, legacyQuery)
+	if err != nil {
+		return nil, err
+	}
+	blobKeys := append(ownedKeys, legacyKeys...)
+	if err := deleteMessageDependentsForQuery(tx, ownedQuery); err != nil {
+		return nil, err
+	}
+	if err := deleteMessageDependentsForQuery(tx, legacyQuery); err != nil {
+		return nil, err
+	}
+	if err := ownedQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
+		return nil, err
+	}
+	if err := legacyQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
+		return nil, err
+	}
+	if err := deleteShareLinksForRemoteConnection(tx, connection.ID); err != nil {
+		return nil, err
+	}
+	if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteAlias{}).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteConnectionTagJoin{}).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Delete(connection).Error; err != nil {
+		return nil, err
+	}
+	return blobKeys, nil
+}
+
 func (h *Handler) deleteOwnedRemoteConnection(ownerID uint, connection *models.RemoteConnection) error {
 	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
-		// Owned remote imports for this connection.
-		ownedQuery := tx.Model(&models.Message{}).Where("owner_id = ? AND remote_connection_id = ?", ownerID, connection.ID)
-		// Legacy imports matched by embedded provider id before remote_connection_id existed.
-		legacyGraph := fmt.Sprintf("%%graph:%d:%%", connection.ID)
-		legacyIMAP := fmt.Sprintf("%%imap:%d:%%", connection.ID)
-		legacyQuery := tx.Model(&models.Message{}).Where(
-			"owner_id = ? AND recipient = ? AND remote_connection_id IS NULL AND (headers_json LIKE ? OR headers_json LIKE ?)",
-			ownerID, connection.Address, legacyGraph, legacyIMAP,
-		)
-		// Collect keys for both message sets before deleting rows.
-		ownedKeys, err := collectMessageStorageKeys(tx, ownedQuery)
+		keys, err := h.deleteOwnedRemoteConnectionInTx(tx, ownerID, connection)
 		if err != nil {
 			return err
 		}
-		legacyKeys, err := collectMessageStorageKeys(tx, legacyQuery)
-		if err != nil {
-			return err
-		}
-		blobKeys = append(ownedKeys, legacyKeys...)
-		if err := deleteMessageDependentsForQuery(tx, ownedQuery); err != nil {
-			return err
-		}
-		if err := deleteMessageDependentsForQuery(tx, legacyQuery); err != nil {
-			return err
-		}
-		if err := ownedQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
-			return err
-		}
-		if err := legacyQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
-			return err
-		}
-		if err := deleteShareLinksForRemoteConnection(tx, connection.ID); err != nil {
-			return err
-		}
-		if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteAlias{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteConnectionTagJoin{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(connection).Error
+		blobKeys = keys
+		return nil
 	}); err != nil {
 		return err
 	}

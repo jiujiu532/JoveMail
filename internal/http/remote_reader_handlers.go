@@ -346,7 +346,8 @@ func (h *Handler) replaceRemoteAliases(c *gin.Context) {
 	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var primaryCount int64
-		if err := tx.Model(&models.RemoteConnection{}).Where("address IN ? AND id <> ?", normalizedAddresses, connection.ID).Count(&primaryCount).Error; err != nil || primaryCount > 0 {
+		// primary 冲突仅在同一 owner 内判定，与 owner 复合唯一一致。
+		if err := tx.Model(&models.RemoteConnection{}).Where("owner_id = ? AND address IN ? AND id <> ?", connection.OwnerID, normalizedAddresses, connection.ID).Count(&primaryCount).Error; err != nil || primaryCount > 0 {
 			return gorm.ErrDuplicatedKey
 		}
 		if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteAlias{}).Error; err != nil {
