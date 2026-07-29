@@ -69,6 +69,9 @@ func RunCleanupWithConfigAndStore(db *gorm.DB, now time.Time, cfg config.Config,
 	if err := RunInboundSpoolCleanup(db, now, auditRetentionDays(cfg.InboundSpoolRetentionDays, defaultInboundSpoolRetentionDays)); err != nil {
 		return err
 	}
+	if err := RunExpiredRemoteLiveMailClaimCleanup(db, now); err != nil {
+		return err
+	}
 	if store != nil {
 		if _, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge); err != nil {
 			slog.Warn("orphan blob cleanup failed", "error", err)
@@ -348,6 +351,14 @@ func RunAuditLogCleanup(db *gorm.DB, now time.Time, securityRetentionDays, activ
 		return db.Where("(category <> ? OR category = '' OR category IS NULL) AND created_at < ?", "activity", cutoff).Delete(&models.AuditLog{}).Error
 	}
 	return nil
+}
+
+// RunExpiredRemoteLiveMailClaimCleanup 删除已过期的 live 取信 claim，允许同一封重新交付。
+func RunExpiredRemoteLiveMailClaimCleanup(db *gorm.DB, now time.Time) error {
+	if db == nil || !db.Migrator().HasTable(&models.RemoteLiveMailClaim{}) {
+		return nil
+	}
+	return db.Where("expires_at < ?", now).Delete(&models.RemoteLiveMailClaim{}).Error
 }
 
 // RunInboundSpoolCleanup deletes inbound_spool_items rows that have reached a

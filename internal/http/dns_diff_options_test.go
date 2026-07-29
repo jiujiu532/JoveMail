@@ -56,6 +56,28 @@ func TestSanitizeDNSProviderError(t *testing.T) {
 	}
 }
 
+func TestSanitizeDNSProviderErrorExtraKeywords(t *testing.T) {
+	cases := []string{
+		"upstream body api-key=sk-abc123",
+		"Bearer xyz leaked",
+		"client secret=super",
+	}
+	for _, raw := range cases {
+		got := sanitizeDNSProviderError(errString(raw))
+		if got != "provider request failed" {
+			t.Fatalf("sanitize(%q)=%q", raw, got)
+		}
+		if got == raw {
+			t.Fatalf("upstream raw leaked: %q", got)
+		}
+	}
+	// 非敏感短文案可保留
+	got := sanitizeDNSProviderError(errString("zone not found"))
+	if got != "zone not found" {
+		t.Fatalf("benign error mutated: %q", got)
+	}
+}
+
 type errString string
 
 func (e errString) Error() string { return string(e) }

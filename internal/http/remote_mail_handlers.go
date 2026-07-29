@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"jovemail/internal/models"
 	"jovemail/internal/remotesync"
@@ -149,7 +150,8 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		return
 	}
 
-	result, err := h.newRemoteSyncRunner().ListLiveMessages(c.Request.Context(), connection.ID, user.ID, remotesync.LiveQuery{
+	runner := h.newRemoteSyncRunner()
+	result, err := runner.ListLiveMessages(c.Request.Context(), connection.ID, user.ID, remotesync.LiveQuery{
 		Folder: c.Query("folder"),
 		Top:    10,
 	})
@@ -157,18 +159,106 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
+	// live 分支：对每条未读尝试本地 claim（唯一插入 CAS）；冲突/未过期则试下一封。
+	now := time.Now()
 	for _, msg := range result.Messages {
-		if !msg.IsRead {
-			meta["has_email"] = true
-			meta["source"] = "live"
-			meta["message"] = msg
-			ok(c, meta)
-			return
+		if msg.IsRead {
+			continue
 		}
+		pid := strings.TrimSpace(msg.ProviderMessageID)
+		if pid == "" {
+			continue
+		}
+		if okClaim, claimErr := h.tryClaimRemoteLiveMail(connection.ID, user.ID, pid, now); claimErr != nil {
+			fail(c, http.StatusInternalServerError, "failed to claim live message")
+			return
+		} else if !okClaim {
+			continue
+		}
+		// Graph 可选 best-effort mark-read；失败不回滚 claim。
+		if connection.ProviderKind == "microsoft_graph" {
+			if markErr := runner.MarkLiveMessageRead(c.Request.Context(), connection.ID, user.ID, pid); markErr != nil {
+				remotesync.LogRemoteError("live_mark_read", connection.ID, markErr)
+			}
+		}
+		meta["has_email"] = true
+		meta["source"] = "live"
+		meta["message"] = msg
+		ok(c, meta)
+		return
 	}
 	meta["has_email"] = false
 	meta["message"] = nil
 	ok(c, meta)
+}
+
+// remoteLiveMailClaimTTL 控制 live claim 持有时长；过期后可重新交付。
+const remoteLiveMailClaimTTL = 24 * time.Hour
+
+// tryClaimRemoteLiveMail 用 (connection_id, provider_message_id) 唯一插入做 CAS。
+// 已存在未过期 claim → false；过期 claim 删除后重试插入。
+func (h *Handler) tryClaimRemoteLiveMail(connectionID, ownerID uint, providerMessageID string, now time.Time) (bool, error) {
+	if h.DB == nil || strings.TrimSpace(providerMessageID) == "" {
+		return false, nil
+	}
+	claim := models.RemoteLiveMailClaim{
+		RemoteConnectionID: connectionID,
+		ProviderMessageID:  providerMessageID,
+		OwnerID:            ownerID,
+		ClaimedAt:          now,
+		ExpiresAt:          now.Add(remoteLiveMailClaimTTL),
+	}
+	err := h.DB.Create(&claim).Error
+	if err == nil {
+		return true, nil
+	}
+	if !isUniqueViolation(err) {
+		return false, err
+	}
+	// 唯一冲突：若已过期则删除后重试；未过期则跳过。
+	var existing models.RemoteLiveMailClaim
+	findErr := h.DB.Where("remote_connection_id = ? AND provider_message_id = ?", connectionID, providerMessageID).
+		First(&existing).Error
+	if findErr != nil {
+		if errors.Is(findErr, gorm.ErrRecordNotFound) {
+			// 竞态下原行已消失，再试一次插入。
+			retry := models.RemoteLiveMailClaim{
+				RemoteConnectionID: connectionID,
+				ProviderMessageID:  providerMessageID,
+				OwnerID:            ownerID,
+				ClaimedAt:          now,
+				ExpiresAt:          now.Add(remoteLiveMailClaimTTL),
+			}
+			if err2 := h.DB.Create(&retry).Error; err2 == nil {
+				return true, nil
+			} else if isUniqueViolation(err2) {
+				return false, nil
+			} else {
+				return false, err2
+			}
+		}
+		return false, findErr
+	}
+	if !existing.ExpiresAt.Before(now) {
+		return false, nil
+	}
+	if delErr := h.DB.Where("id = ? AND expires_at < ?", existing.ID, now).Delete(&models.RemoteLiveMailClaim{}).Error; delErr != nil {
+		return false, delErr
+	}
+	retry := models.RemoteLiveMailClaim{
+		RemoteConnectionID: connectionID,
+		ProviderMessageID:  providerMessageID,
+		OwnerID:            ownerID,
+		ClaimedAt:          now,
+		ExpiresAt:          now.Add(remoteLiveMailClaimTTL),
+	}
+	if err2 := h.DB.Create(&retry).Error; err2 == nil {
+		return true, nil
+	} else if isUniqueViolation(err2) {
+		return false, nil
+	} else {
+		return false, err2
+	}
 }
 
 // getRemoteMailMessage returns an imported remote message owned by the actor.

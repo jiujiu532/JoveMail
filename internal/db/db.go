@@ -240,6 +240,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.RemoteRefreshLog{},
 		&models.RemoteAutoAuthJob{},
 		&models.RemoteAutoAuthItem{},
+		&models.RemoteLiveMailClaim{},
 		&models.DNSProviderAccount{},
 		&models.DNSChangeSet{},
 		&models.DNSChangeOperation{},
@@ -708,6 +709,14 @@ func BackfillMessageDailyStats(db *gorm.DB) error {
 		return err
 	}
 	if !db.Migrator().HasTable(&models.MessageDailyStat{}) {
+		return nil
+	}
+	// 已有日统计则跳过全表扫；空库/被清后仍会扫一次，运行时增量由 IncrementMessageDailyStat 维持。
+	var existing int64
+	if err := db.Model(&models.MessageDailyStat{}).Limit(1).Count(&existing).Error; err != nil {
+		return err
+	}
+	if existing > 0 {
 		return nil
 	}
 	rows, err := db.Unscoped().Model(&models.Message{}).Select("created_at").Rows()

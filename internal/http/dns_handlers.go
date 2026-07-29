@@ -150,10 +150,10 @@ func (h *Handler) createDNSProvider(c *gin.Context) {
 	// Optional validate on create
 	if client, err := h.dnsAdapter(row); err == nil {
 		if _, err := client.Validate(c.Request.Context()); err != nil {
-			// Keep account but report warning via field
+			// Keep account but report warning via field（上游错误须消毒）
 			created(c, gin.H{
 				"id": row.ID, "provider": row.Provider, "display_name": row.DisplayName,
-				"enabled": row.Enabled, "auth_type": authType, "validation_error": err.Error(),
+				"enabled": row.Enabled, "auth_type": authType, "validation_error": sanitizeDNSProviderError(err),
 			})
 			return
 		}
@@ -175,12 +175,12 @@ func (h *Handler) validateDNSProvider(c *gin.Context) {
 	}
 	client, err := h.dnsAdapter(account)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, sanitizeDNSProviderError(err))
 		return
 	}
 	status, err := client.Validate(c.Request.Context())
 	if err != nil {
-		fail(c, http.StatusBadGateway, err.Error())
+		fail(c, http.StatusBadGateway, sanitizeDNSProviderError(err))
 		return
 	}
 	ok(c, gin.H{"status": status})
@@ -197,12 +197,12 @@ func (h *Handler) listDNSProviderZones(c *gin.Context) {
 	}
 	client, err := h.dnsAdapter(account)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, sanitizeDNSProviderError(err))
 		return
 	}
 	zones, err := client.ListZones(c.Request.Context())
 	if err != nil {
-		fail(c, http.StatusBadGateway, err.Error())
+		fail(c, http.StatusBadGateway, sanitizeDNSProviderError(err))
 		return
 	}
 	ok(c, zones)
@@ -228,7 +228,7 @@ func (h *Handler) listDNSProviderRecords(c *gin.Context) {
 	}
 	client, err := h.dnsAdapter(account)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, sanitizeDNSProviderError(err))
 		return
 	}
 	// Cloudflare needs zone id; if name given, resolve.
@@ -245,7 +245,7 @@ func (h *Handler) listDNSProviderRecords(c *gin.Context) {
 	}
 	recs, err := client.ListRecords(c.Request.Context(), zoneID)
 	if err != nil {
-		fail(c, http.StatusBadGateway, err.Error())
+		fail(c, http.StatusBadGateway, sanitizeDNSProviderError(err))
 		return
 	}
 	ok(c, recs)
@@ -501,7 +501,13 @@ func sanitizeDNSProviderError(err error) string {
 		msg = msg[:200] + "…"
 	}
 	lower := strings.ToLower(msg)
-	if strings.Contains(lower, "authorization") || strings.Contains(lower, "api_key") || strings.Contains(lower, "token") {
+	// 过滤常见凭证关键词，防止上游 body / header 原文进 JSON。
+	if strings.Contains(lower, "authorization") ||
+		strings.Contains(lower, "api_key") ||
+		strings.Contains(lower, "api-key") ||
+		strings.Contains(lower, "token") ||
+		strings.Contains(lower, "bearer") ||
+		strings.Contains(lower, "secret") {
 		return "provider request failed"
 	}
 	return msg

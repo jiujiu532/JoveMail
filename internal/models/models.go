@@ -578,6 +578,18 @@ type RemoteAutoAuthItem struct {
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
+// RemoteLiveMailClaim 本地 live 取信 claim，(connection_id, provider_message_id) 唯一做 CAS。
+// 键用 live.provider_message_id 原值，不复用 import 的 provider_message_key 格式。
+// 过期后可重新交付；TTL GC 由 jobs cleanup 删除过期行。
+type RemoteLiveMailClaim struct {
+	ID                 uint      `gorm:"primaryKey" json:"id"`
+	RemoteConnectionID uint      `gorm:"uniqueIndex:idx_remote_live_claim_conn_pid,priority:1;index;not null" json:"remote_connection_id"`
+	ProviderMessageID  string    `gorm:"uniqueIndex:idx_remote_live_claim_conn_pid,priority:2;size:512;not null" json:"provider_message_id"`
+	OwnerID            uint      `gorm:"index;not null" json:"owner_id"`
+	ClaimedAt          time.Time `gorm:"not null" json:"claimed_at"`
+	ExpiresAt          time.Time `gorm:"index;not null" json:"expires_at"`
+}
+
 type ShareLinkAccessLog struct {
 	ID            uint      `gorm:"primaryKey" json:"id"`
 	ShareLinkID   uint      `gorm:"index;not null" json:"share_link_id"`
