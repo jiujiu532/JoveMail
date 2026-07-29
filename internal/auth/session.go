@@ -34,6 +34,9 @@ type SessionTokenStore interface {
 	Register(jti string, userID uint, expiresAt time.Time) error
 	Accept(jti string, userID uint, now time.Time) error
 	Revoke(jti string) error
+	// RevokeAllForUser invalidates every active session token for the user.
+	// Used by ops password reset so existing cookies stop working immediately.
+	RevokeAllForUser(userID uint) error
 }
 
 type SessionClaims struct {
@@ -156,6 +159,14 @@ func (s SessionService) Revoke(token string) error {
 	return s.sessionStore().Revoke(claims.ID)
 }
 
+// RevokeAllForUser drops every registered session for the user (ops password reset).
+func (s SessionService) RevokeAllForUser(userID uint) error {
+	if userID == 0 {
+		return ErrSessionInvalid
+	}
+	return s.sessionStore().RevokeAllForUser(userID)
+}
+
 func (s SessionService) sessionStore() SessionTokenStore {
 	if s.Store != nil {
 		return s.Store
@@ -186,6 +197,10 @@ func (invalidSessionTokenStore) Accept(string, uint, time.Time) error {
 }
 
 func (invalidSessionTokenStore) Revoke(string) error {
+	return ErrSessionInvalid
+}
+
+func (invalidSessionTokenStore) RevokeAllForUser(uint) error {
 	return ErrSessionInvalid
 }
 
@@ -229,6 +244,20 @@ func (s *memorySessionTokenStore) Revoke(jti string) error {
 		return ErrSessionInvalid
 	}
 	delete(s.tokens, jti)
+	return nil
+}
+
+func (s *memorySessionTokenStore) RevokeAllForUser(userID uint) error {
+	if userID == 0 {
+		return ErrSessionInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for jti, token := range s.tokens {
+		if token.userID == userID {
+			delete(s.tokens, jti)
+		}
+	}
 	return nil
 }
 
@@ -292,6 +321,14 @@ func (s dbSessionTokenStore) Revoke(jti string) error {
 		return ErrSessionInvalid
 	}
 	return nil
+}
+
+func (s dbSessionTokenStore) RevokeAllForUser(userID uint) error {
+	if s.DB == nil || userID == 0 {
+		return ErrSessionInvalid
+	}
+	// Hard-delete all rows for the user so old cookies cannot be accepted again.
+	return s.DB.Where("user_id = ?", userID).Delete(&models.SessionToken{}).Error
 }
 
 func ParseUintID(value string) (uint, error) {

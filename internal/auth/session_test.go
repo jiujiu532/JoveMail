@@ -6,7 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"jovemail/internal/models"
+
+	"github.com/glebarez/sqlite"
 	"github.com/golang-jwt/jwt/v5"
+	"gorm.io/gorm"
 )
 
 func TestNewSessionServiceDoesNotUseKnownDefault(t *testing.T) {
@@ -124,5 +128,90 @@ func TestSessionServiceHonorsExpirationLeeway(t *testing.T) {
 	}
 	if _, err := service.Verify(token); err != nil {
 		t.Fatalf("expected token inside clock skew window to verify: %v", err)
+	}
+}
+
+func TestSessionServiceRevokeAllForUserInvalidatesTokens(t *testing.T) {
+	service := NewSessionService("configured-secret")
+	tokenA, err := service.Create(11, "user", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenB, err := service.Create(11, "user", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenOther, err := service.Create(22, "admin", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := service.RevokeAllForUser(11); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Verify(tokenA); !errors.Is(err, ErrSessionInvalid) {
+		t.Fatalf("expected token A revoked, got %v", err)
+	}
+	if _, err := service.Verify(tokenB); !errors.Is(err, ErrSessionInvalid) {
+		t.Fatalf("expected token B revoked, got %v", err)
+	}
+	if _, err := service.Verify(tokenOther); err != nil {
+		t.Fatalf("expected other user token to remain valid: %v", err)
+	}
+}
+
+func TestDBSessionTokenStoreRevokeAllForUser(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AutoMigrate(&models.User{}, &models.SessionToken{}); err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{
+		Email:        "ops@example.com",
+		PasswordHash: "x",
+		Role:         models.UserRoleUser,
+		Enabled:      true,
+	}
+	if err := database.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	other := models.User{
+		Email:        "other@example.com",
+		PasswordHash: "x",
+		Role:         models.UserRoleUser,
+		Enabled:      true,
+	}
+	if err := database.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	service := NewSessionService("configured-secret", database)
+	tokenKeep, err := service.Create(other.ID, other.Role, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenDrop, err := service.Create(user.ID, user.Role, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := service.RevokeAllForUser(user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Verify(tokenDrop); !errors.Is(err, ErrSessionInvalid) {
+		t.Fatalf("expected revoked user token invalid, got %v", err)
+	}
+	if _, err := service.Verify(tokenKeep); err != nil {
+		t.Fatalf("expected other user token valid: %v", err)
+	}
+
+	var remaining int64
+	if err := database.Model(&models.SessionToken{}).Where("user_id = ?", user.ID).Count(&remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("session_tokens for target user = %d, want 0", remaining)
 	}
 }

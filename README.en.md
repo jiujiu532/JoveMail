@@ -225,6 +225,18 @@ npm run check:api    # regenerate and require a clean git tree
 - Remote provider errors must be sanitized; batch endpoints cap at 50 items (over limit → 400).
 - Default SQLite path is `storage/jovemail.db`; co-existence with a legacy default DB path fails closed to avoid silent overwrite.
 
+### Forgot Web login password (ops)
+
+The source of truth for the login password is the database column `users.password_hash`, **not** placeholder values in `.env`. When you have host/DB access, reset it with the interactive CLI (TTY required; no `--password` on argv / pipes):
+
+```bash
+go run ./cmd/server reset-password --email admin@example.com
+# or with a built binary:
+# jovemail reset-password --id 1
+```
+
+On success the command updates the password hash, revokes every login session for that user, and writes an audit row (never including the plaintext password).
+
 ## Development & tests
 
 ```bash

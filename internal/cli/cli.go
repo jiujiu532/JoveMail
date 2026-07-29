@@ -129,6 +129,9 @@ func (r Runner) run(ctx context.Context, args []string) (int, error) {
 		return r.runMail(ctx, cfg, client, cleanArgs[1:])
 	case "stats":
 		return r.runSimpleGet(ctx, cfg, client, "stats", "/api/stats", printMapHuman)
+	case "reset-password":
+		// Host/DB trust boundary ops command; does not use API Key client.
+		return r.runResetPassword(cleanArgs[1:])
 	default:
 		return ExitConfig, &ExitError{Code: ExitConfig, Message: "unknown command: " + cleanArgs[0]}
 	}
@@ -844,9 +847,14 @@ func writeUsage(w io.Writer) error {
   jovemail mailbox create|list|delete
   jovemail mail next|list|read|mark-read|delete|clear
   jovemail stats
+  jovemail reset-password --email ADDR | --id ID
 
 Global flags:
   --base-url URL --api-key KEY --profile NAME --output human|json|raw|quiet
-  --json --raw --quiet --timeout 30s`)
+  --json --raw --quiet --timeout 30s
+
+Ops notes:
+  reset-password requires an interactive TTY (no --password / pipes); updates
+  users.password_hash, revokes all sessions for that user, and writes an audit row.`)
 	return err
 }

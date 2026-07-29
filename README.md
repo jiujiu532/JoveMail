@@ -225,6 +225,18 @@ npm run check:api    # 生成后要求工作区干净
 - 远程 provider 错误必须脱敏；批量接口上限 50，超限 400。
 - 默认 SQLite 路径 `storage/jovemail.db`；若与历史默认库并存会 fail-closed，避免静默覆盖。
 
+### 忘记 Web 登录密码（运维）
+
+登录密码的真相源是数据库 `users.password_hash`，**不是** `.env` 里的占位项。主机/数据库可访问时，用交互式 CLI 重置（强制 TTY，禁止 `--password` 进 argv / 管道）：
+
+```bash
+go run ./cmd/server reset-password --email admin@example.com
+# 或已编译二进制：
+# jovemail reset-password --id 1
+```
+
+成功后会：更新密码哈希、吊销该用户全部登录会话、写入审计（不含密码明文）。
+
 ## 开发与测试
 
 ```bash
