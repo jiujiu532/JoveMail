@@ -19,7 +19,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . ./
 COPY --from=web /app/web/dist ./internal/frontend/dist
-ARG VERSION=1.0.0
+ARG VERSION=1.1.0
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embed_frontend -trimpath -ldflags="-s -w -X jovemail/internal/version.Version=${VERSION} -X jovemail/internal/version.Commit=${COMMIT} -X jovemail/internal/version.BuildTime=${BUILD_TIME}" -o /out/jovemail ./cmd/server
