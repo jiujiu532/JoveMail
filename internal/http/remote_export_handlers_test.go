@@ -246,3 +246,41 @@ func TestFormatRemoteCredentialExportLine(t *testing.T) {
 		t.Fatalf("unknown=%q", got)
 	}
 }
+
+func TestRemoteExportDoesNotConsumeTokenWhenNoRows(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	handler.ExportTokens = auth.NewExportTokenStore()
+	token, _, err := handler.ExportTokens.Issue(user.ID, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 不存在的 id：无可导出集合，不应消耗 token。
+	body := []byte(fmt.Sprintf(`{"ids":[999999],"verify_token":%q}`, token))
+	ctx, rec := remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.exportSelectedRemoteConnections(ctx)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no exportable") {
+		t.Fatalf("empty export status/body=%d %s", rec.Code, rec.Body.String())
+	}
+	// 同 token 在补齐可导出连接后应仍可用。
+	appCipher := "enc:app-password-plain"
+	appPass := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "g@gmail.com",
+		Status: "ready", SecretKind: "app_password", SecretCipher: appCipher,
+	}
+	if err := handler.DB.Create(&appPass).Error; err != nil {
+		t.Fatal(err)
+	}
+	body = []byte(fmt.Sprintf(`{"ids":[%d],"verify_token":%q}`, appPass.ID, token))
+	ctx, rec = remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.exportSelectedRemoteConnections(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("retry export after empty should succeed status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// 成功后 token 一次性耗尽。
+	ctx, rec = remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.exportSelectedRemoteConnections(ctx)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("token should be consumed after success status=%d", rec.Code)
+	}
+}
+

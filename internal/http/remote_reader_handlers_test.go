@@ -68,7 +68,7 @@ func TestRemoteReaderRejectsWrongConnectionMessage(t *testing.T) {
 	}
 
 	// When: the owner asks for it through the other connection.
-	context, recorder := remoteContext(http.MethodGet, "/", nil, user)
+	context, recorder := remoteContext(http.MethodGet, "/?family=gmail", nil, user)
 	context.Params = gin.Params{{Key: "id", Value: "2"}, {Key: "message_id", Value: message.ID}}
 	context.Params[0].Value = "" + strconv.FormatUint(uint64(second.ID), 10)
 	handler.getRemoteMessage(context)
@@ -126,7 +126,7 @@ func TestReplaceRemoteAliasesRejectsExistingAlias(t *testing.T) {
 	}
 
 	// When: the second connection attempts to replace aliases with that value.
-	context, recorder := remoteContext(http.MethodPut, "/", []byte(`{"aliases":["duplicate@example.test"]}`), user)
+	context, recorder := remoteContext(http.MethodPut, "/?family=gmail", []byte(`{"aliases":["duplicate@example.test"]}`), user)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(second.ID), 10)}}
 	handler.replaceRemoteAliases(context)
 
@@ -152,7 +152,7 @@ func TestReplaceRemoteAliasesAllowsSameAliasAcrossOwners(t *testing.T) {
 	}
 
 	// When: owner B replaces aliases with the same normalized address.
-	context, recorder := remoteContext(http.MethodPut, "/", []byte(`{"aliases":["shared-alias@example.test"]}`), secondUser)
+	context, recorder := remoteContext(http.MethodPut, "/?family=gmail", []byte(`{"aliases":["shared-alias@example.test"]}`), secondUser)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(secondConn.ID), 10)}}
 	handler.replaceRemoteAliases(context)
 
@@ -182,7 +182,7 @@ func TestReplaceRemoteAliasesRejectsPrimaryAddressOfSameOwner(t *testing.T) {
 	}
 
 	// When: second connection claims the first primary as alias.
-	context, recorder := remoteContext(http.MethodPut, "/", []byte(`{"aliases":["primary-a@example.test"]}`), user)
+	context, recorder := remoteContext(http.MethodPut, "/?family=gmail", []byte(`{"aliases":["primary-a@example.test"]}`), user)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(second.ID), 10)}}
 	handler.replaceRemoteAliases(context)
 
@@ -219,7 +219,7 @@ func TestListRemoteLiveMessagesSanitizesProviderErrors(t *testing.T) {
 	}
 
 	// When: live messages are requested for that connection.
-	context, recorder := remoteContext(http.MethodGet, "/?folder=inbox&top=10", nil, user)
+	context, recorder := remoteContext(http.MethodGet, "/?family=outlook&folder=inbox&top=10", nil, user)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
 	handler.listRemoteLiveMessages(context)
 
@@ -242,5 +242,79 @@ func TestListRemoteLiveMessagesSanitizesProviderErrors(t *testing.T) {
 	}
 	if wantPublic != "remote provider request failed" {
 		t.Fatalf("expected stable sanitizer message, got %q", wantPublic)
+	}
+}
+
+func TestOwnedRemoteConnectionFamilyIsolation(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	gmail := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "g@example.test"}
+	if err := handler.DB.Create(&gmail).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatUint(uint64(gmail.ID), 10)
+
+	// 缺 family → 400
+	context, recorder := remoteContext(http.MethodGet, "/", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.listRemoteMessages(context)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "family") {
+		t.Fatalf("missing family status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	// 错 family + 有效 id → 404
+	context, recorder = remoteContext(http.MethodGet, "/?family=outlook", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.listRemoteMessages(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("wrong family status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	// delete/sync 同样隔离
+	context, recorder = remoteContext(http.MethodDelete, "/?family=outlook", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.deleteRemoteConnection(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("delete wrong family status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	context, recorder = remoteContext(http.MethodPost, "/?family=outlook", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.syncRemoteConnection(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("sync wrong family status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	// 正确 family 可列
+	context, recorder = remoteContext(http.MethodGet, "/?family=gmail", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.listRemoteMessages(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("right family status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestReplaceRemoteAliasesDBFailureReturns500(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	conn := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "first@example.test"}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 保留 connection 查询可用，但破坏 aliases 表，使事务内 Delete/Create 失败。
+	if err := handler.DB.Migrator().DropTable(&models.RemoteAlias{}); err != nil {
+		t.Fatal(err)
+	}
+
+	context, recorder := remoteContext(http.MethodPut, "/?family=gmail", []byte(`{"aliases":["alias@example.test"]}`), user)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
+	handler.replaceRemoteAliases(context)
+	// 5xx 经 fail()/中间件可能脱敏为 Internal Server Error；关键是 500 非 409 且不泄漏 SQL。
+	if recorder.Code == http.StatusConflict {
+		t.Fatalf("DB failure must not masquerade as 409: %s", recorder.Body.String())
+	}
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on alias table failure, got %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body := strings.ToLower(recorder.Body.String())
+	if strings.Contains(body, "sql") || strings.Contains(body, "no such table") || strings.Contains(body, "sqlite") {
+		t.Fatalf("must not leak SQL error: %s", recorder.Body.String())
 	}
 }

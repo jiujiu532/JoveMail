@@ -6,10 +6,11 @@ import { EmptyState, InfoTip } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { useText } from '../../locales';
 import { listRemoteAliases, remoteMailboxKeys, replaceRemoteAliases } from './remoteMailboxApi';
-import type { RemoteConnection } from './types';
+import type { RemoteConnection, RemoteFamily } from './types';
 
 type Props = {
   connection: RemoteConnection;
+  family: RemoteFamily;
   onClose: () => void;
 };
 
@@ -27,7 +28,7 @@ export function buildPlusAlias(primary: string, tag: string): string | null {
   return `${local}+${cleanTag}@${domain}`;
 }
 
-export function ConnectionAliasPanel({ connection, onClose }: Props) {
+export function ConnectionAliasPanel({ connection, family, onClose }: Props) {
   const text = useText();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
@@ -37,7 +38,7 @@ export function ConnectionAliasPanel({ connection, onClose }: Props) {
 
   const aliases = useQuery({
     queryKey: remoteMailboxKeys.aliases(connection.id),
-    queryFn: () => listRemoteAliases(connection.id)
+    queryFn: () => listRemoteAliases(family, connection.id)
   });
 
   // 切换连接时重置 draft/dirty（对齐 ConnectionMetaPanel 仅依赖 connection.id）
@@ -64,7 +65,7 @@ export function ConnectionAliasPanel({ connection, onClose }: Props) {
         .split(/[\n,;]+/)
         .map((value) => value.trim())
         .filter(Boolean);
-      return replaceRemoteAliases(connection.id, next);
+      return replaceRemoteAliases(family, connection.id, next);
     },
     onSuccess: async () => {
       toast.success('本地查询别名已更新');

@@ -23,7 +23,7 @@ export function ConnectionCredentialsPanel({ connection, family, onClose }: Prop
 
   const updateCredentials = useMutation({
     mutationFn: () =>
-      updateRemoteCredentials(connection.id, {
+      updateRemoteCredentials(family, connection.id, {
         client_id: clientId.trim(),
         refresh_token: refreshToken.trim(),
         scopes: scopes.trim() || undefined,

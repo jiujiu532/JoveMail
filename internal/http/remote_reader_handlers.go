@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -30,9 +31,25 @@ type remoteBulkReadRequest struct {
 	MessageIDs []string `json:"message_ids"`
 }
 
+// loadOwnedRemoteConnectionByFamily 按 owner + family 加载单连接；
+// 错 family + 有效 id 返回 ErrRecordNotFound（上层统一 404，不泄露跨 family 存在性）。
+func (h *Handler) loadOwnedRemoteConnectionByFamily(ownerID, id uint, family string) (*models.RemoteConnection, error) {
+	kinds := models.ProviderKindsForFamily(family)
+	var connection models.RemoteConnection
+	if err := h.DB.Where("id = ? AND owner_id = ? AND provider_kind IN ?", id, ownerID, kinds).First(&connection).Error; err != nil {
+		return nil, err
+	}
+	return &connection, nil
+}
+
 func (h *Handler) ownedRemoteConnection(c *gin.Context) (*models.RemoteConnection, bool) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
+		return nil, false
+	}
+	// family 内聚：messages/live/aliases/credentials/patch 等调用方零改动受益。
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
 		return nil, false
 	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
@@ -40,12 +57,12 @@ func (h *Handler) ownedRemoteConnection(c *gin.Context) (*models.RemoteConnectio
 		fail(c, http.StatusBadRequest, "invalid connection id")
 		return nil, false
 	}
-	var connection models.RemoteConnection
-	if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&connection).Error; err != nil {
+	connection, err := h.loadOwnedRemoteConnectionByFamily(user.ID, uint(id), family)
+	if err != nil {
 		fail(c, http.StatusNotFound, "connection not found")
 		return nil, false
 	}
-	return &connection, true
+	return connection, true
 }
 
 func (h *Handler) ownedRemoteMessage(c *gin.Context) (*models.RemoteConnection, *models.Message, bool) {
@@ -345,10 +362,18 @@ func (h *Handler) replaceRemoteAliases(c *gin.Context) {
 		aliases = append(aliases, models.RemoteAlias{RemoteConnectionID: connection.ID, OwnerID: connection.OwnerID, NormalizedAddress: normalized})
 	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
-		var primaryCount int64
-		// primary 冲突仅在同一 owner 内判定，与 owner 复合唯一一致。
-		if err := tx.Model(&models.RemoteConnection{}).Where("owner_id = ? AND address IN ? AND id <> ?", connection.OwnerID, normalizedAddresses, connection.ID).Count(&primaryCount).Error; err != nil || primaryCount > 0 {
-			return gorm.ErrDuplicatedKey
+		// 空 aliases 清空场景跳过 IN Count，避免无意义查询。
+		if len(normalizedAddresses) > 0 {
+			var primaryCount int64
+			// primary 冲突仅在同一 owner 内判定，与 owner 复合唯一一致。
+			if err := tx.Model(&models.RemoteConnection{}).
+				Where("owner_id = ? AND address IN ? AND id <> ?", connection.OwnerID, normalizedAddresses, connection.ID).
+				Count(&primaryCount).Error; err != nil {
+				return err
+			}
+			if primaryCount > 0 {
+				return gorm.ErrDuplicatedKey
+			}
 		}
 		if err := tx.Where("remote_connection_id = ?", connection.ID).Delete(&models.RemoteAlias{}).Error; err != nil {
 			return err
@@ -358,7 +383,12 @@ func (h *Handler) replaceRemoteAliases(c *gin.Context) {
 		}
 		return tx.Create(&aliases).Error
 	}); err != nil {
-		fail(c, http.StatusConflict, "alias conflicts with an existing remote identity")
+		// 冲突 → 409；其它 DB 故障 → 500（不回传 DB 原文）。
+		if errors.Is(err, gorm.ErrDuplicatedKey) || isUniqueViolation(err) {
+			fail(c, http.StatusConflict, "alias conflicts with an existing remote identity")
+			return
+		}
+		fail(c, http.StatusInternalServerError, "failed to update aliases")
 		return
 	}
 	created(c, aliases)

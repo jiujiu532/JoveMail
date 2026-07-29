@@ -7640,7 +7640,13 @@ export interface operations {
     };
     deleteRemoteConnection: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -7831,7 +7837,13 @@ export interface operations {
     };
     listRemoteAliases: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -7920,7 +7932,13 @@ export interface operations {
     };
     replaceRemoteAliases: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -8021,7 +8039,13 @@ export interface operations {
     };
     updateRemoteCredentials: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -8121,7 +8145,12 @@ export interface operations {
     };
     listRemoteLiveMessages: {
         parameters: {
-            query?: {
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
                 /**
                  * @description 文件夹：inbox/junk/deleted/all。
                  * @example inbox
@@ -8241,7 +8270,13 @@ export interface operations {
     };
     listRemoteLiveAttachments: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -8335,7 +8370,13 @@ export interface operations {
     };
     downloadRemoteLiveAttachment: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -8436,7 +8477,13 @@ export interface operations {
     };
     downloadRemoteLiveMIME: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -8532,7 +8579,13 @@ export interface operations {
     };
     markRemoteLiveMessageRead: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -8626,7 +8679,12 @@ export interface operations {
     };
     listRemoteMessages: {
         parameters: {
-            query?: {
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
                 /**
                  * @description 关键词（主题/发件人/正文）。
                  * @example code
@@ -8741,7 +8799,13 @@ export interface operations {
     };
     bulkMarkRemoteMessagesRead: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -8842,7 +8906,13 @@ export interface operations {
     };
     getRemoteMessage: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -8936,7 +9006,13 @@ export interface operations {
     };
     deleteRemoteMessage: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -9030,7 +9106,13 @@ export interface operations {
     };
     downloadRemoteMessageAttachmentsZip: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -9126,7 +9208,13 @@ export interface operations {
     };
     downloadRemoteMessageAttachment: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -9227,7 +9315,13 @@ export interface operations {
     };
     downloadRemoteMessageRaw: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -9323,7 +9417,13 @@ export interface operations {
     };
     markRemoteMessageRead: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**
@@ -9417,7 +9517,13 @@ export interface operations {
     };
     syncRemoteConnection: {
         parameters: {
-            query?: never;
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example gmail
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
             header?: never;
             path: {
                 /**

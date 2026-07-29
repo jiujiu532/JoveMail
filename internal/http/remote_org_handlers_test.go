@@ -189,7 +189,7 @@ func TestRemoteConnectionProxyURLSealedAndMasked(t *testing.T) {
 
 	// Patch clear proxy.
 	patchBody := []byte(`{"clear_proxy":true}`)
-	context, recorder = remoteContext(http.MethodPatch, "/", patchBody, user)
+	context, recorder = remoteContext(http.MethodPatch, "/?family=gmail", patchBody, user)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(stored.ID), 10)}}
 	handler.patchRemoteConnectionMeta(context)
 	if recorder.Code != http.StatusOK {

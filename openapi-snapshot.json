@@ -6073,6 +6073,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -6309,6 +6319,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -6418,6 +6438,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "requestBody": {
@@ -6545,6 +6575,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "requestBody": {
@@ -6671,6 +6711,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           },
           {
             "name": "folder",
@@ -6848,6 +6898,16 @@
               "type": "string"
             },
             "example": "AAMk..."
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -6979,6 +7039,16 @@
               "type": "string"
             },
             "example": "att"
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -7101,6 +7171,16 @@
               "type": "string"
             },
             "example": "AAMk..."
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -7223,6 +7303,16 @@
               "type": "string"
             },
             "example": "AAMk..."
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -7334,6 +7424,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           },
           {
             "name": "q",
@@ -7492,6 +7592,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "requestBody": {
@@ -7629,6 +7739,16 @@
               "type": "string"
             },
             "example": "msg-uuid"
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -7748,6 +7868,16 @@
               "type": "string"
             },
             "example": "msg-uuid"
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -7869,6 +7999,16 @@
               "type": "string"
             },
             "example": "msg-uuid"
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -8001,6 +8141,16 @@
               "type": "string"
             },
             "example": "att-uuid"
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -8123,6 +8273,16 @@
               "type": "string"
             },
             "example": "msg-uuid"
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -8245,6 +8405,16 @@
               "type": "string"
             },
             "example": "msg-uuid"
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {
@@ -8356,6 +8526,16 @@
               "type": "integer"
             },
             "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "gmail"
           }
         ],
         "responses": {

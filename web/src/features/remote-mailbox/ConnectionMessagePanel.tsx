@@ -17,7 +17,7 @@ import {
   remoteMailboxKeys,
   type LiveRemoteMessage
 } from './remoteMailboxApi';
-import type { RemoteConnection } from './types';
+import type { RemoteConnection, RemoteFamily } from './types';
 
 export type MobileMailStage = 'list' | 'detail';
 
@@ -26,6 +26,7 @@ const LIVE_PAGE_SIZE = 25;
 
 type Props = {
   connection: RemoteConnection;
+  family: RemoteFamily;
   mobileStage: MobileMailStage;
   onMobileStageChange: (stage: MobileMailStage) => void;
   onBackToAccounts?: () => void;
@@ -41,6 +42,7 @@ function isImapProvider(providerKind: string): boolean {
 
 export function ConnectionMessagePanel({
   connection,
+  family,
   mobileStage,
   onMobileStageChange,
   onBackToAccounts
@@ -73,7 +75,7 @@ export function ConnectionMessagePanel({
     ] as const,
     queryFn: async () => {
       if (sourceMode === 'live') {
-        const live = await listRemoteLiveMessages(connection.id, {
+        const live = await listRemoteLiveMessages(family, connection.id, {
           folder,
           q: debouncedSearch || undefined,
           skip: liveSkip,
@@ -85,7 +87,7 @@ export function ConnectionMessagePanel({
           source: live.source || ''
         };
       }
-      const data = await listRemoteMessages(connection.id, {
+      const data = await listRemoteMessages(family, connection.id, {
         q: debouncedSearch || undefined,
         page,
         perPage: IMPORTED_PER_PAGE
@@ -113,7 +115,7 @@ export function ConnectionMessagePanel({
 
   const detail = useQuery({
     queryKey: remoteMailboxKeys.message(connection.id, selectedId || ''),
-    queryFn: () => getRemoteMessage(connection.id, selectedId || ''),
+    queryFn: () => getRemoteMessage(family, connection.id, selectedId || ''),
     enabled: Boolean(selectedId) && sourceMode === 'imported'
   });
 
@@ -123,7 +125,7 @@ export function ConnectionMessagePanel({
   }, [messages.data, selectedId, sourceMode]);
 
   const markRead = useMutation({
-    mutationFn: (messageId: string) => markRemoteMessageRead(connection.id, messageId),
+    mutationFn: (messageId: string) => markRemoteMessageRead(family, connection.id, messageId),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
       if (selectedId) {
@@ -136,7 +138,7 @@ export function ConnectionMessagePanel({
   });
 
   const removeMessage = useMutation({
-    mutationFn: (messageId: string) => deleteRemoteMessage(connection.id, messageId),
+    mutationFn: (messageId: string) => deleteRemoteMessage(family, connection.id, messageId),
     onSuccess: async () => {
       toast.success('已删除服务商侧邮件与本地导入记录');
       setPendingDeleteId(null);

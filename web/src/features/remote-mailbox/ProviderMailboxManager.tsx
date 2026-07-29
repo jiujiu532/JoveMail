@@ -94,7 +94,7 @@ export function ProviderMailboxManager({ config }: Props) {
   };
 
   const syncConnection = useMutation({
-    mutationFn: (id: number) => syncRemoteConnection(id),
+    mutationFn: (id: number) => syncRemoteConnection(config.family, id),
     onSuccess: async (_, connectionId) => {
       toast.success('同步完成');
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connectionId) });
@@ -104,7 +104,7 @@ export function ProviderMailboxManager({ config }: Props) {
   });
 
   const removeConnection = useMutation({
-    mutationFn: (id: number) => deleteRemoteConnection(id),
+    mutationFn: (id: number) => deleteRemoteConnection(config.family, id),
     // 一律用 mutation variables，避免请求中取消 modal 把 pendingDelete 置 null 后漏清选中态
     onSuccess: async (_, connectionId) => {
       toast.success('已删除连接及其导入邮件');
@@ -429,6 +429,7 @@ export function ProviderMailboxManager({ config }: Props) {
             ) : null}
             {selected ? (
               <ConnectionMessagePanel
+                family={config.family}
                 key={selected.id}
                 connection={selected}
                 mobileStage={mobileMailStage}

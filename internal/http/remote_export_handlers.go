@@ -104,11 +104,8 @@ func (h *Handler) exportSelectedRemoteConnections(c *gin.Context) {
 		fail(c, http.StatusBadRequest, fmt.Sprintf("ids exceed max bulk size of %d", models.RemoteBulkMaxItems))
 		return
 	}
-	if !h.exportTokenStore().Consume(strings.TrimSpace(req.VerifyToken), user.ID) {
-		fail(c, http.StatusUnauthorized, "need_verify")
-		return
-	}
 
+	// 先校验可导出集合，成功后再 Consume，避免空集合/DB 失败白烧一次性 token。
 	ids := uniqueUints(req.IDs, 0)
 	if len(ids) == 0 {
 		fail(c, http.StatusBadRequest, "ids required")
@@ -144,6 +141,11 @@ func (h *Handler) exportSelectedRemoteConnections(c *gin.Context) {
 	}
 	if len(lines) == 0 {
 		fail(c, http.StatusBadRequest, "no exportable connections")
+		return
+	}
+
+	if !h.exportTokenStore().Consume(strings.TrimSpace(req.VerifyToken), user.ID) {
+		fail(c, http.StatusUnauthorized, "need_verify")
 		return
 	}
 

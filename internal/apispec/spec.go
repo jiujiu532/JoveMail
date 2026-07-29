@@ -805,7 +805,7 @@ var registry = []Operation{
 		Summary:     "删除远程邮箱连接",
 		Description: "网页登录会话端点。删除当前用户拥有的远程连接及其导入邮件。",
 		Auth:        AuthSession,
-		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1)},
+		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail")},
 		Responses:   okResponses("EnvelopeOk"),
 		Frontend:    &FrontendHints{Title: "删除远程连接", Description: "Web 会话。删除连接。", RequestPath: "/api/remote-connections/1", Dangerous: true},
 	},
@@ -817,7 +817,7 @@ var registry = []Operation{
 		Summary:     "同步远程邮箱",
 		Description: "网页登录会话端点。触发 Graph/IMAP 同步并把近期邮件导入连接作用域快照（默认 INBOX，非实时全量搜索）。",
 		Auth:        AuthSession,
-		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1)},
+		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail")},
 		Responses:   okResponses("EnvelopeRemoteSyncResult"),
 		Frontend:    &FrontendHints{Title: "同步远程连接", Description: "Web 会话。导入连接邮件快照。", RequestPath: "/api/remote-connections/1/sync"},
 	},
@@ -831,6 +831,7 @@ var registry = []Operation{
 		Auth:        AuthSession,
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 			queryParam("q", "关键词（主题/发件人/正文）。", stringSchema(""), false, "code"),
 			queryParam("from", "发件人过滤。", stringSchema(""), false, "noreply@"),
 			queryParam("subject", "主题过滤。", stringSchema(""), false, "verify"),
@@ -850,6 +851,7 @@ var registry = []Operation{
 		Auth:        AuthSession,
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 			queryParam("folder", "文件夹：inbox/junk/deleted/all。", stringSchema(""), false, "inbox"),
 			queryParam("q", "关键词搜索。", stringSchema(""), false, "code"),
 			queryParam("from", "发件人过滤。", stringSchema(""), false, "noreply@"),
@@ -871,6 +873,7 @@ var registry = []Operation{
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("provider_message_id", "Graph message id。", stringSchema(""), "AAMk..."),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: okResponses("EnvelopeGeneric"),
 	},
@@ -886,6 +889,7 @@ var registry = []Operation{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("provider_message_id", "Graph message id。", stringSchema(""), "AAMk..."),
 			pathParam("attachment_id", "附件 ID。", stringSchema(""), "att"),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: []OperationResponse{{Status: http.StatusOK, Description: "附件二进制"}},
 	},
@@ -900,6 +904,7 @@ var registry = []Operation{
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("provider_message_id", "Graph message id。", stringSchema(""), "AAMk..."),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: []OperationResponse{{Status: http.StatusOK, Description: "EML"}},
 	},
@@ -914,6 +919,7 @@ var registry = []Operation{
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("provider_message_id", "Graph message id。", stringSchema(""), "AAMk..."),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: okResponses("EnvelopeGeneric"),
 	},
@@ -928,6 +934,7 @@ var registry = []Operation{
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("message_id", "邮件 ID。", stringSchema(""), "msg-uuid"),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: []OperationResponse{{Status: http.StatusOK, Description: "ZIP"}},
 	},
@@ -939,7 +946,7 @@ var registry = []Operation{
 		Summary:     "批量标记远程导入邮件已读",
 		Description: "网页登录会话端点。显式 message_ids（≤50），仅连接作用域导入邮件。",
 		Auth:        AuthSession,
-		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1)},
+		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail")},
 		RequestBody: &RequestBody{Description: "消息 ID 列表。", SchemaName: "RemoteBulkReadRequest", Example: "{\n  \"message_ids\": [\"msg-uuid\"]\n}", Required: true},
 		Responses:   okResponses("EnvelopeRemoteBulkRead"),
 		Frontend:    &FrontendHints{Title: "批量已读", Description: "导入邮件批量已读。", RequestPath: "/api/remote-connections/1/messages/bulk-read", BodyTemplate: "{\n  \"message_ids\": [\"msg-uuid\"]\n}"},
@@ -955,6 +962,7 @@ var registry = []Operation{
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("message_id", "邮件 ID。", stringSchema(""), "msg-uuid"),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: okResponses("EnvelopeMessageDetail"),
 		Frontend:  &FrontendHints{Title: "远程邮件详情", Description: "连接作用域邮件详情。", RequestPath: "/api/remote-connections/1/messages/msg-uuid"},
@@ -970,6 +978,7 @@ var registry = []Operation{
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("message_id", "邮件 ID。", stringSchema(""), "msg-uuid"),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: okResponses("EnvelopeMarkRead"),
 		Frontend:  &FrontendHints{Title: "标记远程邮件已读", Description: "Web 会话。", RequestPath: "/api/remote-connections/1/messages/msg-uuid/read"},
@@ -985,6 +994,7 @@ var registry = []Operation{
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("message_id", "邮件 ID。", stringSchema(""), "msg-uuid"),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: okResponses("EnvelopeOk"),
 		Frontend:  &FrontendHints{Title: "删除远程邮件", Description: "Web 会话；Graph 服务商侧删除。", RequestPath: "/api/remote-connections/1/messages/msg-uuid", Dangerous: true},
@@ -1000,6 +1010,7 @@ var registry = []Operation{
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("message_id", "邮件 ID。", stringSchema(""), "msg-uuid"),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: []OperationResponse{{Status: http.StatusOK, Description: "EML 内容"}},
 		Frontend:  &FrontendHints{Title: "远程 EML", Description: "连接作用域 raw。", RequestPath: "/api/remote-connections/1/messages/msg-uuid/raw"},
@@ -1016,6 +1027,7 @@ var registry = []Operation{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("message_id", "邮件 ID。", stringSchema(""), "msg-uuid"),
 			pathParam("attachment_id", "附件 ID。", stringSchema(""), "att-uuid"),
+			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: []OperationResponse{{Status: http.StatusOK, Description: "附件内容"}},
 		Frontend:  &FrontendHints{Title: "远程附件", Description: "连接作用域附件。", RequestPath: "/api/remote-connections/1/messages/msg-uuid/attachments/att-uuid"},
@@ -1028,7 +1040,7 @@ var registry = []Operation{
 		Summary:     "列出本地查询别名",
 		Description: "网页登录会话端点。返回 JoveMail 本地查询别名；不会创建 Gmail sendAs 或 Microsoft 代理地址。",
 		Auth:        AuthSession,
-		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1)},
+		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail")},
 		Responses:   okResponses("EnvelopeRemoteAliases"),
 		Frontend:    &FrontendHints{Title: "本地别名列表", Description: "JoveMail 本地查询别名。", RequestPath: "/api/remote-connections/1/aliases"},
 	},
@@ -1040,7 +1052,7 @@ var registry = []Operation{
 		Summary:     "替换本地查询别名",
 		Description: "网页登录会话端点。整体替换 JoveMail 本地查询别名；不得等于主地址，冲突返回 409。",
 		Auth:        AuthSession,
-		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1)},
+		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail")},
 		RequestBody: &RequestBody{
 			Description: "本地别名列表。",
 			SchemaName:  "RemoteAliasReplaceRequest",
@@ -1062,7 +1074,7 @@ var registry = []Operation{
 		Summary:     "更新 Outlook 凭据",
 		Description: "网页登录会话端点。仅 Outlook family；安全更新 client_id 与 refresh_token，响应永不包含 secret/refresh_token。",
 		Auth:        AuthSession,
-		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1)},
+		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail")},
 		RequestBody: &RequestBody{
 			Description: "Outlook 重绑凭据。",
 			SchemaName:  "RemoteCredentialUpdateRequest",

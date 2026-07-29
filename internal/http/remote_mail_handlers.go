@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -117,11 +118,30 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		"matched_via":     resolved.MatchedVia,
 	}
 
-	// Prefer local imported unread first (cheap); fall back to live inbox.
-	var imported models.Message
-	if err := h.DB.Where("owner_id = ? AND remote_connection_id = ? AND seen = ?", user.ID, connection.ID, false).
-		Order("created_at desc").First(&imported).Error; err == nil {
-		_ = h.DB.Model(&imported).Update("seen", true)
+	// 优先 claim 本地已导入未读（CAS，对齐 first-party nextEmail）；失败再走 live。
+	for attempt := 0; attempt < 5; attempt++ {
+		var imported models.Message
+		err := h.DB.Where("owner_id = ? AND remote_connection_id = ? AND seen = ?", user.ID, connection.ID, false).
+			Order("created_at desc").First(&imported).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			break
+		}
+		if err != nil {
+			fail(c, http.StatusInternalServerError, "failed to load imported message")
+			return
+		}
+		result := h.DB.Model(&models.Message{}).
+			Where("id = ? AND seen = ?", imported.ID, false).
+			Update("seen", true)
+		if result.Error != nil {
+			fail(c, http.StatusInternalServerError, "failed to claim imported message")
+			return
+		}
+		if result.RowsAffected == 0 {
+			// 并发下已被其它请求 claim，重试取下一封未读。
+			continue
+		}
+		imported.Seen = true
 		meta["has_email"] = true
 		meta["source"] = "imported"
 		meta["message"] = webMessageDetail(imported)

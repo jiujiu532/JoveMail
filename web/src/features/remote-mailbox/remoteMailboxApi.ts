@@ -138,6 +138,7 @@ export function deleteRemoteTag(id: number) {
 }
 
 export function patchRemoteConnectionMeta(
+  family: RemoteFamily,
   id: number,
   body: {
     display_name?: string;
@@ -149,34 +150,36 @@ export function patchRemoteConnectionMeta(
     clear_proxy?: boolean;
   }
 ) {
-  return api<RemoteConnection>(`/api/remote-connections/${id}`, {
+  return api<RemoteConnection>(`/api/remote-connections/${id}?family=${encodeURIComponent(family)}`, {
     method: 'PATCH',
     headers: jsonHeaders(),
     body: JSON.stringify(body)
   });
 }
 
-export function deleteRemoteConnection(id: number) {
-  return api<{ ok: boolean }>(`/api/remote-connections/${id}`, { method: 'DELETE' });
+export function deleteRemoteConnection(family: RemoteFamily, id: number) {
+  return api<{ ok: boolean }>(`/api/remote-connections/${id}?family=${encodeURIComponent(family)}`, {
+    method: 'DELETE'
+  });
 }
 
-export function syncRemoteConnection(id: number) {
-  return postJSON(`/api/remote-connections/${id}/sync`, {});
+export function syncRemoteConnection(family: RemoteFamily, id: number) {
+  return postJSON(`/api/remote-connections/${id}/sync?family=${encodeURIComponent(family)}`, {});
 }
 
 export function listRemoteMessages(
+  family: RemoteFamily,
   connectionId: number,
   filters?: { q?: string; from?: string; subject?: string; page?: number; perPage?: number }
 ) {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ family });
   if (filters?.q) params.set('q', filters.q);
   if (filters?.from) params.set('from', filters.from);
   if (filters?.subject) params.set('subject', filters.subject);
   if (filters?.page) params.set('page', String(filters.page));
   if (filters?.perPage) params.set('per_page', String(filters.perPage));
-  const qs = params.toString();
   return api<MessageSummary[] | { items: MessageSummary[]; page: number; per_page: number; total: number; total_pages: number }>(
-    `/api/remote-connections/${connectionId}/messages${qs ? `?${qs}` : ''}`
+    `/api/remote-connections/${connectionId}/messages?${params.toString()}`
   );
 }
 
@@ -197,63 +200,75 @@ export type LiveRemoteMessage = {
 };
 
 export function listRemoteLiveMessages(
+  family: RemoteFamily,
   connectionId: number,
   filters?: { folder?: string; q?: string; from?: string; subject?: string; skip?: number; top?: number }
 ) {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ family });
   if (filters?.folder) params.set('folder', filters.folder);
   if (filters?.q) params.set('q', filters.q);
   if (filters?.from) params.set('from', filters.from);
   if (filters?.subject) params.set('subject', filters.subject);
   if (filters?.skip != null) params.set('skip', String(filters.skip));
   if (filters?.top != null) params.set('top', String(filters.top));
-  const qs = params.toString();
   return api<{ connection_id: number; folder: string; source: string; messages: LiveRemoteMessage[] }>(
-    `/api/remote-connections/${connectionId}/live-messages${qs ? `?${qs}` : ''}`
+    `/api/remote-connections/${connectionId}/live-messages?${params.toString()}`
   );
 }
 
-export function bulkMarkRemoteMessagesRead(connectionId: number, messageIds: string[]) {
-  return postJSON<{ updated: number }>(`/api/remote-connections/${connectionId}/messages/bulk-read`, {
-    message_ids: messageIds
-  });
+export function bulkMarkRemoteMessagesRead(family: RemoteFamily, connectionId: number, messageIds: string[]) {
+  return postJSON<{ updated: number }>(
+    `/api/remote-connections/${connectionId}/messages/bulk-read?family=${encodeURIComponent(family)}`,
+    { message_ids: messageIds }
+  );
 }
 
-export function getRemoteMessage(connectionId: number, messageId: string) {
-  return api<MessageDetail>(`/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}`);
+export function getRemoteMessage(family: RemoteFamily, connectionId: number, messageId: string) {
+  return api<MessageDetail>(
+    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}?family=${encodeURIComponent(family)}`
+  );
 }
 
-export function markRemoteMessageRead(connectionId: number, messageId: string) {
+export function markRemoteMessageRead(family: RemoteFamily, connectionId: number, messageId: string) {
   return postJSON<{ id: string; seen: boolean }>(
-    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}/read`,
+    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}/read?family=${encodeURIComponent(family)}`,
     {}
   );
 }
 
-export function deleteRemoteMessage(connectionId: number, messageId: string) {
+export function deleteRemoteMessage(family: RemoteFamily, connectionId: number, messageId: string) {
   return api<{ ok: boolean }>(
-    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}`,
+    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}?family=${encodeURIComponent(family)}`,
     { method: 'DELETE' }
   );
 }
 
-export function listRemoteAliases(connectionId: number) {
-  return api<RemoteAlias[]>(`/api/remote-connections/${connectionId}/aliases`);
+export function listRemoteAliases(family: RemoteFamily, connectionId: number) {
+  return api<RemoteAlias[]>(
+    `/api/remote-connections/${connectionId}/aliases?family=${encodeURIComponent(family)}`
+  );
 }
 
-export function replaceRemoteAliases(connectionId: number, aliases: string[]) {
-  return api<RemoteAlias[]>(`/api/remote-connections/${connectionId}/aliases`, {
-    method: 'PUT',
-    headers: jsonHeaders(),
-    body: JSON.stringify({ aliases })
-  });
+export function replaceRemoteAliases(family: RemoteFamily, connectionId: number, aliases: string[]) {
+  return api<RemoteAlias[]>(
+    `/api/remote-connections/${connectionId}/aliases?family=${encodeURIComponent(family)}`,
+    {
+      method: 'PUT',
+      headers: jsonHeaders(),
+      body: JSON.stringify({ aliases })
+    }
+  );
 }
 
 export function updateRemoteCredentials(
+  family: RemoteFamily,
   connectionId: number,
   body: { client_id: string; refresh_token: string; scopes?: string; resource?: string }
 ) {
-  return postJSON<RemoteConnection>(`/api/remote-connections/${connectionId}/credentials`, body);
+  return postJSON<RemoteConnection>(
+    `/api/remote-connections/${connectionId}/credentials?family=${encodeURIComponent(family)}`,
+    body
+  );
 }
 
 /** Always send family so the job is scoped to the active Gmail/Outlook console. */

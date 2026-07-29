@@ -6,7 +6,7 @@ import { Button } from '../../components/ui';
 import { providerLabel } from './familyConfig';
 import { type ConnectionStatusFilter, parseConnectionStatusFilter } from './filterConnections';
 import { listRemoteAliases, remoteMailboxKeys } from './remoteMailboxApi';
-import type { FamilyConfig, RemoteConnection } from './types';
+import type { FamilyConfig, RemoteConnection, RemoteFamily } from './types';
 import { HEALTHY_STATUSES, REAUTH_STATUSES } from './types';
 
 type Props = {
@@ -103,6 +103,7 @@ export function ConnectionRail({
             <ConnectionCard
               key={connection.id}
               connection={connection}
+              family={config.family}
               selected={selectedId === connection.id}
               checked={selectedIds.includes(connection.id)}
               supportsCredentials={config.supportsCredentialsUpdate}
@@ -124,6 +125,7 @@ export function ConnectionRail({
 
 function ConnectionCard({
   connection,
+  family,
   selected,
   checked,
   supportsCredentials,
@@ -137,6 +139,7 @@ function ConnectionCard({
   onDelete
 }: {
   connection: RemoteConnection;
+  family: RemoteFamily;
   selected: boolean;
   checked: boolean;
   supportsCredentials: boolean;
@@ -156,7 +159,7 @@ function ConnectionCard({
 
   const aliases = useQuery({
     queryKey: remoteMailboxKeys.aliases(connection.id),
-    queryFn: () => listRemoteAliases(connection.id),
+    queryFn: () => listRemoteAliases(family, connection.id),
     enabled: selected
   });
   const aliasSummary = Array.isArray(aliases.data)

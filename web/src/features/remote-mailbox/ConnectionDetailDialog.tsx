@@ -40,7 +40,7 @@ export function ConnectionDetailDialog({ mode, connection, config, onClose }: Pr
       </div>
 
       {mode === 'aliases' ? (
-        <ConnectionAliasPanel connection={connection} onClose={onClose} />
+        <ConnectionAliasPanel connection={connection} family={config.family} onClose={onClose} />
       ) : mode === 'credentials' ? (
         <ConnectionCredentialsPanel connection={connection} family={config.family} onClose={onClose} />
       ) : (

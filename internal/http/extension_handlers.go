@@ -278,17 +278,21 @@ func (h *Handler) deleteRemoteConnection(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid id")
 		return
 	}
-	var connection models.RemoteConnection
-	if err := h.DB.Where("id = ? AND owner_id = ?", id, user.ID).First(&connection).Error; err != nil {
+	connection, err := h.loadOwnedRemoteConnectionByFamily(user.ID, uint(id), family)
+	if err != nil {
 		fail(c, http.StatusNotFound, "connection not found")
 		return
 	}
-	if err := h.deleteOwnedRemoteConnection(user.ID, &connection); err != nil {
+	if err := h.deleteOwnedRemoteConnection(user.ID, connection); err != nil {
 		fail(c, http.StatusInternalServerError, "failed to delete remote connection")
 		return
 	}
@@ -300,9 +304,18 @@ func (h *Handler) syncRemoteConnection(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+	// 先按 family 校验所有权，再同步；错 family + 有效 id → 404。
+	if _, err := h.loadOwnedRemoteConnectionByFamily(user.ID, uint(id), family); err != nil {
+		fail(c, http.StatusNotFound, "connection not found")
 		return
 	}
 	runner := h.newRemoteSyncRunner()

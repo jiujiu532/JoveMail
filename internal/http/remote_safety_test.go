@@ -172,7 +172,7 @@ func TestRemoteDeleteMessageCleansDependents(t *testing.T) {
 			return nil
 		}
 	}
-	context, recorder := remoteContext(http.MethodDelete, "/", nil, user)
+	context, recorder := remoteContext(http.MethodDelete, "/?family=outlook", nil, user)
 	context.Params = gin.Params{
 		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
 		{Key: "message_id", Value: msg.ID},
@@ -207,7 +207,7 @@ func TestRemoteDeleteMessageIMAPUnsupported(t *testing.T) {
 	if err := handler.DB.Create(&msg).Error; err != nil {
 		t.Fatal(err)
 	}
-	context, recorder := remoteContext(http.MethodDelete, "/", nil, user)
+	context, recorder := remoteContext(http.MethodDelete, "/?family=gmail", nil, user)
 	context.Params = gin.Params{
 		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
 		{Key: "message_id", Value: msg.ID},
@@ -257,7 +257,7 @@ func TestRemoteDeleteMessageWritePermissionPublicError(t *testing.T) {
 			}
 		}
 	}
-	context, recorder := remoteContext(http.MethodDelete, "/", nil, user)
+	context, recorder := remoteContext(http.MethodDelete, "/?family=outlook", nil, user)
 	context.Params = gin.Params{
 		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
 		{Key: "message_id", Value: msg.ID},
@@ -344,7 +344,7 @@ func TestUpdateRemoteCredentialsReturnsDTO(t *testing.T) {
 	}
 	// newRemoteHandlerTest enables DevMode, so sealSecret uses enc: fallback.
 	body := []byte(`{"client_id":"new-client","refresh_token":"refresh-token"}`)
-	context, recorder := remoteContext(http.MethodPut, "/", body, user)
+	context, recorder := remoteContext(http.MethodPut, "/?family=outlook", body, user)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
 	handler.updateRemoteCredentials(context)
 	if recorder.Code != http.StatusOK {

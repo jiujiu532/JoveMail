@@ -48,7 +48,7 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
   const save = useMutation({
     mutationFn: () => {
       const clearGroup = groupId === '';
-      return patchRemoteConnectionMeta(connection.id, {
+      return patchRemoteConnectionMeta(config.family, connection.id, {
         display_name: displayName.trim(),
         note: note.trim(),
         ...(clearGroup ? { clear_group: true } : { group_id: Number(groupId) }),
