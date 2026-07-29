@@ -44,9 +44,18 @@ export function ExportCredentialsDialog({ open, config, connectionIds, onClose }
     try {
       const verified = await verifyRemoteExportPassword(password);
       const text = await exportSelectedRemoteConnections(config.family, connectionIds, verified.verify_token);
+      const exported = text.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
+      if (exported === 0) {
+        toast.error('没有可导出的连接（可能已删除或无权访问）');
+        return;
+      }
       const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
       downloadTextFile(`remote_connections_${config.family}_${stamp}.txt`, text);
-      toast.success(`已导出 ${connectionIds.length} 个连接凭据`);
+      toast.success(
+        exported === connectionIds.length
+          ? `已导出 ${exported} 个连接凭据`
+          : `已导出 ${exported}/${connectionIds.length} 个连接凭据`
+      );
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '导出失败');

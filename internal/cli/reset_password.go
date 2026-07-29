@@ -215,7 +215,12 @@ func findResetPasswordUser(database *gorm.DB, email string, userID uint) (models
 // mid-flight failure cannot leave a new hash with still-valid cookies (or the reverse).
 // SessionService.RevokeAllForUser is still called after commit so memory/custom stores stay
 // consistent; the DB store path is idempotent after the in-tx delete.
-func ResetLoginPassword(database *gorm.DB, sessions auth.SessionService, user models.User, password string) error {
+// ExportTokenRevoker invalidates outstanding export tokens (optional; nil-safe).
+type ExportTokenRevoker interface {
+	RevokeAllForUser(userID uint)
+}
+
+func ResetLoginPassword(database *gorm.DB, sessions auth.SessionService, user models.User, password string, exportTokens ...ExportTokenRevoker) error {
 	if database == nil {
 		return fmt.Errorf("database is required")
 	}
@@ -246,6 +251,11 @@ func ResetLoginPassword(database *gorm.DB, sessions auth.SessionService, user mo
 	}
 	if err := sessions.RevokeAllForUser(user.ID); err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
+	}
+	for _, revoker := range exportTokens {
+		if revoker != nil {
+			revoker.RevokeAllForUser(user.ID)
+		}
 	}
 	return nil
 }

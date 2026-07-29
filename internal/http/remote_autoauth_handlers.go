@@ -209,6 +209,7 @@ func (h *Handler) createRemoteAutoAuthJob(c *gin.Context) {
 	}
 
 	items := make([]models.RemoteAutoAuthItem, 0, len(req.Items))
+	seenEmail := make(map[string]struct{}, len(req.Items))
 	for _, in := range req.Items {
 		email := strings.ToLower(strings.TrimSpace(in.Email))
 		password := strings.TrimSpace(in.MailboxPassword)
@@ -223,6 +224,11 @@ func (h *Handler) createRemoteAutoAuthJob(c *gin.Context) {
 			fail(c, http.StatusBadRequest, "each item requires email and mailbox_password")
 			return
 		}
+		if _, dup := seenEmail[email]; dup {
+			fail(c, http.StatusBadRequest, "duplicate email in batch")
+			return
+		}
+		seenEmail[email] = struct{}{}
 		passCipher, err := h.sealSecret(password)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, "failed to seal credentials")
@@ -413,7 +419,7 @@ func (h *Handler) runRemoteAutoAuthJob(jobID, ownerID uint, concurrency int) {
 	}).Error
 }
 
-func (h *Handler) processRemoteAutoAuthItem(ctx context.Context, jobID, ownerID, itemID uint) autoAuthItemOutcome {
+func (h *Handler) processRemoteAutoAuthItem(ctx context.Context, jobID, ownerID, itemID uint) (outcome autoAuthItemOutcome) {
 	// Claim item.
 	res := h.DB.Model(&models.RemoteAutoAuthItem{}).
 		Where("id = ? AND job_id = ? AND owner_id = ? AND status = ?", itemID, jobID, ownerID, "pending").
@@ -421,6 +427,19 @@ func (h *Handler) processRemoteAutoAuthItem(ctx context.Context, jobID, ownerID,
 	if res.Error != nil || res.RowsAffected == 0 {
 		return autoAuthItemSkipped
 	}
+
+	// Always clear sealed secrets on terminal failure/panic so queue rows never retain ciphers.
+	defer func() {
+		if rec := recover(); rec != nil {
+			_ = h.DB.Model(&models.RemoteAutoAuthItem{}).Where("id = ?", itemID).Updates(map[string]any{
+				"status":           "failed",
+				"public_error":     "auto-auth failed",
+				"password_cipher":  "",
+				"proxy_url_cipher": "",
+			}).Error
+			outcome = autoAuthItemFailed
+		}
+	}()
 
 	var item models.RemoteAutoAuthItem
 	if err := h.DB.First(&item, "id = ?", itemID).Error; err != nil {
@@ -447,11 +466,16 @@ func (h *Handler) processRemoteAutoAuthItem(ctx context.Context, jobID, ownerID,
 
 	password := h.openSecret(item.PasswordCipher)
 	if password == "" {
-		return failItem(remotesync.ClassifyAutoAuthError(fmt.Errorf("cannot open sealed password")))
+		// Sealed-password open failure is operational, not "wrong mailbox password".
+		return failItem(remotesync.NewAutoAuthError("internal", "secret unavailable"))
 	}
 	proxyTemplate := ""
 	if strings.TrimSpace(item.ProxyURLCipher) != "" {
 		proxyTemplate = h.openSecret(item.ProxyURLCipher)
+		// Fail closed: configured proxy must be usable; never silently direct-connect.
+		if strings.TrimSpace(proxyTemplate) == "" {
+			return failItem(remotesync.NewAutoAuthError("network", "proxy secret unavailable"))
+		}
 	}
 	proxyURL, err := remotesync.ExpandProxyURL(proxyTemplate, item.Email)
 	if err != nil {
@@ -523,6 +547,7 @@ func (h *Handler) processRemoteAutoAuthItem(ctx context.Context, jobID, ownerID,
 // upsertAutoAuthConnection seals refresh and creates/updates microsoft_graph connection.
 // Mailbox password is intentionally NOT stored on the connection.
 // Empty proxyURLCipher must not wipe an existing connection's proxy.
+// Never rewrite a non-Graph connection that already owns the same address.
 func (h *Handler) upsertAutoAuthConnection(ownerID uint, email, clientID, refreshToken, proxyURLCipher string) (uint, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	secretCipher, err := h.sealSecret(refreshToken)
@@ -532,7 +557,13 @@ func (h *Handler) upsertAutoAuthConnection(ownerID uint, email, clientID, refres
 	var existing models.RemoteConnection
 	err = h.DB.Where("owner_id = ? AND address = ?", ownerID, email).First(&existing).Error
 	if err == nil {
-		// Update credentials; keep group/tags/note. Only set proxy when item supplied one.
+		if existing.ProviderKind != "microsoft_graph" {
+			return 0, remotesync.NewAutoAuthError(
+				"conflict",
+				"a non-Graph remote connection already uses this address",
+			)
+		}
+		// Update Graph credentials; keep group/tags/note. Only set proxy when item supplied one.
 		updates := map[string]any{
 			"provider_kind": "microsoft_graph",
 			"secret_cipher": secretCipher,

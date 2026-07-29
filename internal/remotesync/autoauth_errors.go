@@ -34,8 +34,11 @@ func ClassifyAutoAuthError(err error) *AutoAuthError {
 	case strings.Contains(lower, "mfa") || strings.Contains(lower, "two-factor") ||
 		strings.Contains(lower, "interactive") || strings.Contains(lower, "proofs"):
 		return newAutoAuthError("mfa_required", "interactive verification or MFA is required")
-	case strings.Contains(lower, "password") || strings.Contains(lower, "credential") ||
-		strings.Contains(lower, "invalid_grant"):
+	case strings.Contains(lower, "sealed password") || strings.Contains(lower, "secret unavailable") ||
+		strings.Contains(lower, "cipher"):
+		return newAutoAuthError("internal", "secret unavailable")
+	case strings.Contains(lower, "incorrect") || strings.Contains(lower, "invalid_grant") ||
+		strings.Contains(lower, "credential") || strings.Contains(lower, "passwd"):
 		return newAutoAuthError("invalid_password", "password incorrect or account not found")
 	case strings.Contains(lower, "consent"):
 		return newAutoAuthError("consent_failed", "consent page could not be completed")
@@ -77,6 +80,8 @@ func defaultAutoAuthPublic(code string) string {
 	switch code {
 	case "invalid_password":
 		return "password incorrect or account not found"
+	case "conflict":
+		return "a remote connection already uses this address"
 	case "mfa_required":
 		return "interactive verification or MFA is required"
 	case "risk_block":

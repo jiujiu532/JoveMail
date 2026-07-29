@@ -60,6 +60,11 @@ func newAutoAuthError(code, public string) *AutoAuthError {
 	return &AutoAuthError{Code: code, Public: strings.TrimSpace(public)}
 }
 
+// NewAutoAuthError builds a public auto-auth error for HTTP/job callers.
+func NewAutoAuthError(code, public string) *AutoAuthError {
+	return newAutoAuthError(code, public)
+}
+
 var (
 	rePPFTName     = regexp.MustCompile(`(?is)name=["']PPFT["'][^>]*value=["']([^"']+)["']`)
 	rePPFTValue    = regexp.MustCompile(`(?is)value=["']([^"']+)["'][^>]*name=["']PPFT["']`)
@@ -436,9 +441,9 @@ func extractURLPost(html string) string {
 	if len(m) != 2 {
 		return ""
 	}
-	// Microsoft embeds & inside JSON string literals in the login page.
+	// Microsoft embeds & as \u0026 (sometimes double-escaped) inside login page JSON.
 	out := htmlUnescape(m[1])
-	out = strings.ReplaceAll(out, `&`, "&")
+	out = strings.ReplaceAll(out, `\u0026`, "&")
 	out = strings.ReplaceAll(out, `\\u0026`, "&")
 	return out
 }

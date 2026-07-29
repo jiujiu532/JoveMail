@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -157,12 +158,14 @@ func (h *Handler) bulkMarkRemoteMessagesRead(c *gin.Context) {
 		}
 		seen[id] = struct{}{}
 		ids = append(ids, id)
-		if len(ids) >= 50 {
-			break
-		}
 	}
 	if len(ids) == 0 {
 		fail(c, http.StatusBadRequest, "message_ids required")
+		return
+	}
+	// Match remote bulk max: never silent-truncate (callers must page).
+	if len(ids) > models.RemoteBulkMaxItems {
+		fail(c, http.StatusBadRequest, fmt.Sprintf("message_ids exceed max bulk size of %d", models.RemoteBulkMaxItems))
 		return
 	}
 	result := h.DB.Model(&models.Message{}).

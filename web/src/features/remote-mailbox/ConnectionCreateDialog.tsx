@@ -28,7 +28,12 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
   const [proxyUrl, setProxyUrl] = useState('');
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setSecret('');
+      setProxyUrl('');
+      setClientId('');
+      return;
+    }
     setProviderKind(config.defaultProvider);
     setShowAdvanced(false);
     setAddress('');
@@ -49,7 +54,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
         provider_kind: providerKind,
         address: address.trim(),
         display_name: displayName.trim() || undefined,
-        secret,
+        secret: secret.trim(),
         secret_kind: secretKindFor(providerKind),
         scopes: scopes.trim() || defaultScopesFor(providerKind) || undefined,
         client_id: clientId.trim() || undefined,

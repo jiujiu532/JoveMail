@@ -137,8 +137,6 @@ func (r *Runner) DeleteProviderMessage(ctx context.Context, connectionID, ownerI
 		if !ok || graphID == "" {
 			return fmt.Errorf("graph provider message id missing")
 		}
-		isMicrosoft := true
-		_ = isMicrosoft
 		if r.RefreshLocks != nil {
 			release := r.RefreshLocks.Lock(conn.ID)
 			defer release()

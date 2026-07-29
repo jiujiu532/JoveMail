@@ -53,21 +53,24 @@ func isWritePermissionError(err error) bool {
 	}
 	var apiErr *GraphAPIError
 	if errors.As(err, &apiErr) {
-		if apiErr.StatusCode == http.StatusForbidden || apiErr.StatusCode == http.StatusUnauthorized {
-			return true
+		// 401 is usually token/session, not missing Mail.ReadWrite consent.
+		if apiErr.StatusCode == http.StatusUnauthorized {
+			return false
 		}
 		lower := strings.ToLower(apiErr.Body)
-		if strings.Contains(lower, "accessdenied") ||
+		// Only treat explicit privilege/scope denials as write reauth; bare 403 is too broad.
+		if strings.Contains(lower, "mail.readwrite") ||
 			strings.Contains(lower, "insufficientprivileges") ||
-			strings.Contains(lower, "mail.readwrite") ||
-			strings.Contains(lower, "erroraccessdenied") {
+			strings.Contains(lower, "erroraccessdenied") ||
+			(apiErr.StatusCode == http.StatusForbidden && strings.Contains(lower, "accessdenied") &&
+				(strings.Contains(lower, "write") || strings.Contains(lower, "delete") || strings.Contains(lower, "mailbox"))) {
 			return true
 		}
+		return false
 	}
 	lower := strings.ToLower(err.Error())
-	return strings.Contains(lower, "accessdenied") ||
-		strings.Contains(lower, "insufficientprivileges") ||
-		strings.Contains(lower, "erroraccessdenied")
+	return strings.Contains(lower, "mail.readwrite") ||
+		strings.Contains(lower, "insufficientprivileges")
 }
 
 func isTransientNetworkError(err error) bool {

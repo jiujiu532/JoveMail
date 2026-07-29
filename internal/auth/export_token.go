@@ -84,3 +84,17 @@ func (s *ExportTokenStore) purgeExpiredLocked(now time.Time) {
 		}
 	}
 }
+
+// RevokeAllForUser invalidates outstanding export tokens for the user (e.g. after password reset).
+func (s *ExportTokenStore) RevokeAllForUser(userID uint) {
+	if s == nil || userID == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for token, rec := range s.tokens {
+		if rec.UserID == userID {
+			delete(s.tokens, token)
+		}
+	}
+}

@@ -48,3 +48,22 @@ func TestExportTokenRejectsWrongUserAndExpired(t *testing.T) {
 		t.Fatal("expired token must fail")
 	}
 }
+
+func TestExportTokenRevokeAllForUser(t *testing.T) {
+	store := NewExportTokenStore()
+	tokenA, _, err := store.Issue(1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenB, _, err := store.Issue(2, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.RevokeAllForUser(1)
+	if store.Consume(tokenA, 1) {
+		t.Fatal("revoked token must not consume")
+	}
+	if !store.Consume(tokenB, 2) {
+		t.Fatal("other user token must remain valid")
+	}
+}

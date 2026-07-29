@@ -20,9 +20,8 @@ type Props = {
   family: RemoteFamily;
 };
 
-const LINE_SEP = /----|\t|,/;
-
-/** Parse multi-line `email----password----client_id?----proxy?` rows. */
+/** Parse multi-line `email----password----client_id?----proxy?` rows.
+ * Only `----` or tab are separators — never comma (passwords/proxies may contain `,`). */
 export function parseAutoAuthLines(text: string): {
   items: CreateRemoteAutoAuthItemInput[];
   errors: string[];
@@ -33,7 +32,7 @@ export function parseAutoAuthLines(text: string): {
   lines.forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
-    const parts = line.split(LINE_SEP).map((p) => p.trim());
+    const parts = (line.includes('----') ? line.split('----') : line.split('\t')).map((p) => p.trim());
     if (parts.length < 2) {
       errors.push(`第 ${index + 1} 行：需要 email----password`);
       return;
@@ -101,6 +100,15 @@ export function AutoAuthJobsPanel({ family }: Props) {
   const selectedJob: RemoteAutoAuthJob | null =
     detailQuery.data || jobs.find((j) => j.id === selectedJobId) || null;
 
+  // Worker upserts connections after enqueue; refresh list when a job leaves active state
+  // or succeeded count grows.
+  useEffect(() => {
+    if (!enabled || !selectedJob) return;
+    if (!isRefreshJobActive(selectedJob.status) || selectedJob.succeeded > 0) {
+      void queryClient.invalidateQueries({ queryKey: ['remote-connections', 'outlook'] });
+    }
+  }, [enabled, queryClient, selectedJob?.id, selectedJob?.status, selectedJob?.succeeded]);
+
   const createMutation = useMutation({
     mutationFn: createRemoteAutoAuthJob,
     onSuccess: async (job) => {
@@ -109,7 +117,6 @@ export function AutoAuthJobsPanel({ family }: Props) {
       setParseErrors([]);
       setSelectedJobId(job.id);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.autoAuthJobs('outlook') });
-      await queryClient.invalidateQueries({ queryKey: ['remote-connections', 'outlook'] });
     },
     onError: (err: Error) => toast.error(err.message)
   });
@@ -124,6 +131,7 @@ export function AutoAuthJobsPanel({ family }: Props) {
           queryKey: remoteMailboxKeys.autoAuthJob('outlook', selectedJobId)
         });
       }
+      await queryClient.invalidateQueries({ queryKey: ['remote-connections', 'outlook'] });
     },
     onError: (err: Error) => toast.error(err.message)
   });
@@ -150,11 +158,14 @@ export function AutoAuthJobsPanel({ family }: Props) {
     createMutation.mutate({ items, concurrency: 5 });
   };
 
+  const skippedCount =
+    selectedJob?.items?.filter((item) => item.status === 'skipped').length ??
+    Math.max(0, (selectedJob?.total ?? 0) - (selectedJob?.succeeded ?? 0) - (selectedJob?.failed ?? 0));
   const progress = selectedJob
     ? refreshJobProgress({
         total: selectedJob.total,
         succeeded: selectedJob.succeeded,
-        failed: selectedJob.failed
+        failed: selectedJob.failed + (isRefreshJobActive(selectedJob.status) ? 0 : skippedCount)
       }).percent
     : 0;
 

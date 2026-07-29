@@ -330,6 +330,7 @@ func (h *Handler) patchUser(c *gin.Context) {
 		}
 		user.TotalLimit = *input.TotalLimit
 	}
+	passwordChanged := false
 	if input.Password != "" {
 		if len(input.Password) < 8 {
 			fail(c, http.StatusBadRequest, "password must be at least 8 characters")
@@ -341,10 +342,15 @@ func (h *Handler) patchUser(c *gin.Context) {
 			return
 		}
 		user.PasswordHash = hash
+		passwordChanged = true
 	}
 	if err := h.DB.Save(&user).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if passwordChanged {
+		// Password re-verify export tokens must not survive a password change.
+		h.exportTokenStore().RevokeAllForUser(user.ID)
 	}
 	h.audit("user.patch", actor(c), user.Email, "")
 	ok(c, userDTO(user))
