@@ -12,7 +12,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { api, postJSON } from '../api';
-import { ConfirmModal, EmptyState, InfoTip, SelectDropdown, StatusPill, TitleWithHelp } from '../components/shared';
+import { ConfirmModal, EmptyState, SelectDropdown, StatusPill, TitleWithHelp } from '../components/shared';
 import { Button, PageHeader, Panel } from '../components/ui';
 import { dnsHelp } from '../lib/automationHelp';
 import { useText } from '../locales';

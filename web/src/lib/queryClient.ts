@@ -9,45 +9,22 @@ import { captureException } from './monitoring';
 const SESSION_EXPIRED_MESSAGE = 'Session expired. Please sign in again.';
 const DEFAULT_ERROR_MESSAGE = 'Request failed. Please try again.';
 const AUTH_PROBE_QUERY_KEY = ['me'] as const;
-const USER_QUERY_ROOTS = new Set([
-  'admin-announcements',
-  'admin-audit-logs',
-  'admin-domain-check-runs',
-  'admin-domain-check-settings',
-  'admin-domain-health',
-  'admin-login-settings',
-  'admin-oauth-providers',
-  'admin-quota-alerts',
-  'admin-quota-settings',
-  'admin-share-link-access-logs',
-  'admin-share-links',
-  'admin-stats',
-  'admin-stats-timeseries',
-  'admin-webhook-deliveries',
-  'admin-webhooks',
-  'announcements',
-  'announcements-unread-count',
-  'api-keys',
-  'domains-all',
-  'domains-available',
-  'email-detail',
-  'emails',
-  'mailbox-stats',
-  'mailboxes',
+
+/**
+ * 登出/会话过期时默认清空全部 query cache，仅保留下列公共/匿名面。
+ * 用「默认全清 + 显式保留」避免白名单漏维护导致换账号串读用户数据。
+ */
+const PUBLIC_QUERY_ROOTS = new Set([
   'me',
-  'notifications',
-  'notifications-dashboard',
-  'notifications-unread-count',
-  'share-link-access-logs',
-  'share-links',
-  'stats',
-  'stats-timeseries',
-  'user-onboarding',
-  'user-oauth-identities',
-  'user-passkeys',
-  'users',
-  'webhook-deliveries',
-  'webhooks'
+  'install-status',
+  'login-settings',
+  'register-captcha',
+  'oauth-providers',
+  'shared-resource',
+  'shared-mailbox-messages',
+  'shared-mailbox-message',
+  'api-openapi-json',
+  'api-docs-md'
 ]);
 
 let sessionExpiredNotified = false;
@@ -130,9 +107,14 @@ export function clearUserSession(queryClient: QueryClient) {
 export function clearUserQueryCache(queryClient: QueryClient, options: { keepAuthProbe?: boolean } = {}) {
   queryClient.removeQueries({
     predicate: (query) => {
-      if (options.keepAuthProbe && isAuthProbeQueryKey(query.queryKey)) return false;
+      // me 虽在公共面列表，但会话过期须清掉已登录用户；主动登出由 keepAuthProbe 保留后再写匿名 probe
+      if (isAuthProbeQueryKey(query.queryKey)) {
+        return !options.keepAuthProbe;
+      }
       const [root] = query.queryKey;
-      return typeof root === 'string' && USER_QUERY_ROOTS.has(root);
+      // 非字符串 root 一律清；公共 root 白名单保留，其余默认清
+      if (typeof root !== 'string') return true;
+      return !PUBLIC_QUERY_ROOTS.has(root);
     }
   });
 }

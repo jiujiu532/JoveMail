@@ -32,16 +32,26 @@ export function ConnectionAliasPanel({ connection, onClose }: Props) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
   const [plusTag, setPlusTag] = useState('');
+  // dirty=true 表示用户已本地编辑；refetch 不得覆盖未保存 draft
+  const [dirty, setDirty] = useState(false);
 
   const aliases = useQuery({
     queryKey: remoteMailboxKeys.aliases(connection.id),
     queryFn: () => listRemoteAliases(connection.id)
   });
 
+  // 切换连接时重置 draft/dirty（对齐 ConnectionMetaPanel 仅依赖 connection.id）
   useEffect(() => {
-    if (!aliases.data) return;
+    setDraft('');
+    setPlusTag('');
+    setDirty(false);
+  }, [connection.id]);
+
+  // 仅在未编辑时用服务器数据灌 draft；编辑中的 refetch/invalidate 不覆盖
+  useEffect(() => {
+    if (dirty || !aliases.data) return;
     setDraft(aliases.data.map((item) => item.normalized_address).join('\n'));
-  }, [aliases.data]);
+  }, [aliases.data, dirty]);
 
   const previewPlus = useMemo(
     () => buildPlusAlias(connection.address, plusTag),
@@ -58,6 +68,8 @@ export function ConnectionAliasPanel({ connection, onClose }: Props) {
     },
     onSuccess: async () => {
       toast.success('本地查询别名已更新');
+      // 先清 dirty，再 invalidate，让后续 aliases.data 回流覆盖 draft
+      setDirty(false);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.aliases(connection.id) });
     },
     onError: (err: Error) => toast.error(err.message)
@@ -77,6 +89,7 @@ export function ConnectionAliasPanel({ connection, onClose }: Props) {
       return;
     }
     setDraft(lines.length ? `${lines.join('\n')}\n${previewPlus}` : previewPlus);
+    setDirty(true);
     setPlusTag('');
     toast.success(`已加入 ${previewPlus}（保存后生效；取信时未保存也会按主号 plus 回退）`);
   };
@@ -143,7 +156,10 @@ export function ConnectionAliasPanel({ connection, onClose }: Props) {
             className="input mono-input remote-alias-textarea"
             rows={6}
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setDirty(true);
+            }}
             placeholder={'123+shop1@outlook.com\n123+siteA@outlook.com'}
           />
         </label>
