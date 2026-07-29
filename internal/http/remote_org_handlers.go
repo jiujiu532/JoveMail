@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -455,7 +454,7 @@ func (h *Handler) bulkSyncRemoteConnections(c *gin.Context) {
 				results[index] = item
 				return
 			}
-			syncResult, err := runner.SyncConnection(context.Background(), connection.ID, user.ID)
+			syncResult, err := runner.SyncConnection(c.Request.Context(), connection.ID, user.ID)
 			if err != nil {
 				item.Status = syncResult.Status
 				if item.Status == "" {

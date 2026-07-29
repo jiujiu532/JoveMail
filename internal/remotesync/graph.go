@@ -214,7 +214,7 @@ func (c *GraphClient) ListMessagesQuery(ctx context.Context, accessToken string,
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("graph list status %d: %s", resp.StatusCode, string(raw))
+		return nil, &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph list"}
 	}
 	var list graphMessageList
 	if err := json.Unmarshal(raw, &list); err != nil {
@@ -256,7 +256,7 @@ func (c *GraphClient) ListMessageAttachments(ctx context.Context, accessToken, m
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("graph attachments status %d: %s", resp.StatusCode, string(raw))
+		return nil, &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph attachments"}
 	}
 	var list graphAttachmentList
 	if err := json.Unmarshal(raw, &list); err != nil {
@@ -280,7 +280,7 @@ func (c *GraphClient) GetMessageAttachmentBytes(ctx context.Context, accessToken
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode >= 300 {
-		return nil, "", "", fmt.Errorf("graph attachment status %d: %s", resp.StatusCode, string(raw))
+		return nil, "", "", &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph attachment"}
 	}
 	contentType := resp.Header.Get("Content-Type")
 	filename := resp.Header.Get("Content-Disposition")
@@ -352,7 +352,7 @@ func (c *GraphClient) GetMessageMIME(ctx context.Context, accessToken, messageID
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 12<<20))
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("graph mime status %d: %s", resp.StatusCode, string(raw))
+		return nil, &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph mime"}
 	}
 	return raw, nil
 }

@@ -475,16 +475,22 @@ func extractHiddenInputs(html string) url.Values {
 
 func detectLoginFormFailure(html string) (public, code string, ok bool) {
 	lower := strings.ToLower(html)
+	// 顺序：risk → MFA → 收窄后的 invalid，避免 "invalid session" 等风控页被误判为密码错。
 	switch {
-	case strings.Contains(lower, "incorrect") || strings.Contains(lower, "invalid") || strings.Contains(lower, "wrong password") ||
-		strings.Contains(lower, "doesn't exist") || strings.Contains(lower, "account not found"):
-		return "password incorrect or account not found", "invalid_password", true
 	case strings.Contains(lower, "suspicious") || strings.Contains(lower, "unusual") || strings.Contains(lower, "blocked") ||
 		strings.Contains(lower, "locked") || strings.Contains(lower, "disabled"):
 		return "account locked or risk control blocked login", "risk_block", true
 	case strings.Contains(lower, "verify") || strings.Contains(lower, "verification") || strings.Contains(lower, "two-step") ||
 		strings.Contains(lower, "two step") || strings.Contains(lower, "mfa") || strings.Contains(lower, "authenticator"):
 		return "interactive verification or MFA is required", "mfa_required", true
+	case strings.Contains(lower, "wrong password") ||
+		strings.Contains(lower, "doesn't exist") || strings.Contains(lower, "account not found") ||
+		// "password is incorrect" 等：incorrect/invalid 须与 password/credential/account/email/username 共现。
+		((strings.Contains(lower, "incorrect") || strings.Contains(lower, "invalid")) &&
+			(strings.Contains(lower, "password") || strings.Contains(lower, "credential") ||
+				strings.Contains(lower, "account") || strings.Contains(lower, "email") ||
+				strings.Contains(lower, "username"))):
+		return "password incorrect or account not found", "invalid_password", true
 	}
 	if rePasswdField.MatchString(html) {
 		return "login credentials were rejected", "invalid_password", true

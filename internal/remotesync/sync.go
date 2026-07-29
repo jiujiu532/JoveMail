@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"jovemail/internal/models"
@@ -30,6 +32,13 @@ type Runner struct {
 	GraphListFunc   func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
 	GraphTokenFunc  func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error)
 	GraphDeleteFunc func(ctx context.Context, accessToken, messageID string) error
+	// PersistUpdateFunc 若设置则替代 DB Update 写 secret_cipher（测试注入失败）。
+	PersistUpdateFunc func(ctx context.Context, conn *models.RemoteConnection, ciphertext string) error
+
+	// pendingRotated 存已 Seal 的轮换 RT 密文：DB 持久化重试仍失败时兜底，
+	// 下次 decrypt 优先使用；读写须在 connection 的 RefreshLocks 持锁期间进行。
+	pendingMu       sync.Mutex
+	pendingRotated  map[uint]string
 }
 
 type Result struct {
@@ -229,7 +238,7 @@ func (r *Runner) syncIMAP(ctx context.Context, conn *models.RemoteConnection, ow
 			return 0, dialErr
 		}
 		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, Pass: password, DialTLS: dialTLS}
-		list, err = fetcher.FetchRecent(20)
+		list, err = fetcher.FetchRecent(ctx, 20)
 	}
 	if err != nil {
 		return 0, err
@@ -276,7 +285,7 @@ func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 			return 0, dialErr
 		}
 		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, AccessToken: token.AccessToken, DialTLS: dialTLS}
-		list, err = fetcher.FetchRecent(20)
+		list, err = fetcher.FetchRecent(ctx, 20)
 	}
 	if err != nil {
 		return 0, err
@@ -284,6 +293,9 @@ func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 	return r.importIMAPMessages(ctx, conn, ownerID, list)
 }
 
+// persistRotatedRefreshToken 将 IdP 轮换后的 refresh token 密封并写库。
+// Seal 成功后对 DB Update 做短退避重试；全部失败则写入进程内 pending（密文），
+// 打 critical 日志（仅 connection id，禁止 token 明文/密文），仍 fail-closed。
 func (r *Runner) persistRotatedRefreshToken(ctx context.Context, conn *models.RemoteConnection, replacement string) error {
 	if strings.TrimSpace(replacement) == "" {
 		return nil
@@ -295,8 +307,70 @@ func (r *Runner) persistRotatedRefreshToken(ctx context.Context, conn *models.Re
 	if err != nil {
 		return fmt.Errorf("encrypt rotated refresh token: %w", err)
 	}
-	conn.SecretCipher = ciphertext
-	return r.DB.WithContext(ctx).Model(conn).Update("secret_cipher", ciphertext).Error
+	// 仅在 DB 成功后再回写 conn.SecretCipher，避免 syncFailure/mark 把未落库的密文 Save 进去。
+
+	backoffs := []time.Duration{0, 100 * time.Millisecond, 300 * time.Millisecond}
+	var lastErr error
+	for i, wait := range backoffs {
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				lastErr = ctx.Err()
+				r.storePendingRotated(conn.ID, ciphertext)
+				slog.Error("critical: failed to persist rotated refresh token after retries",
+					"connection_id", conn.ID, "error", lastErr, "attempts", i)
+				return lastErr
+			case <-timer.C:
+			}
+		}
+		if r.PersistUpdateFunc != nil {
+			lastErr = r.PersistUpdateFunc(ctx, conn, ciphertext)
+		} else {
+			lastErr = r.DB.WithContext(ctx).Model(conn).Update("secret_cipher", ciphertext).Error
+		}
+		if lastErr == nil {
+			conn.SecretCipher = ciphertext
+			r.clearPendingRotated(conn.ID)
+			return nil
+		}
+	}
+	// 进程内兜底：已 Seal 密文，供下次 decryptLatestSecret 优先使用。
+	r.storePendingRotated(conn.ID, ciphertext)
+	slog.Error("critical: failed to persist rotated refresh token after retries",
+		"connection_id", conn.ID, "error", lastErr, "attempts", len(backoffs))
+	return lastErr
+}
+
+func (r *Runner) storePendingRotated(connectionID uint, ciphertext string) {
+	if connectionID == 0 || strings.TrimSpace(ciphertext) == "" {
+		return
+	}
+	r.pendingMu.Lock()
+	defer r.pendingMu.Unlock()
+	if r.pendingRotated == nil {
+		r.pendingRotated = make(map[uint]string)
+	}
+	r.pendingRotated[connectionID] = ciphertext
+}
+
+func (r *Runner) clearPendingRotated(connectionID uint) {
+	r.pendingMu.Lock()
+	defer r.pendingMu.Unlock()
+	if r.pendingRotated == nil {
+		return
+	}
+	delete(r.pendingRotated, connectionID)
+}
+
+func (r *Runner) getPendingRotated(connectionID uint) string {
+	r.pendingMu.Lock()
+	defer r.pendingMu.Unlock()
+	if r.pendingRotated == nil {
+		return ""
+	}
+	return r.pendingRotated[connectionID]
 }
 
 func (r *Runner) syncFailure(ctx context.Context, conn *models.RemoteConnection, err error) (Result, error) {
@@ -320,6 +394,20 @@ func isReauthorizationError(err error) bool {
 		if strings.Contains(desc, "invalid_grant") || strings.Contains(desc, "aadsts") {
 			return true
 		}
+	}
+	// Graph 业务读路径 401 / 明确 token 失效码 → 需重授权；裸 403 不算。
+	var apiErr *GraphAPIError
+	if errors.As(err, &apiErr) {
+		if apiErr.StatusCode == http.StatusUnauthorized {
+			return true
+		}
+		body := strings.ToLower(apiErr.Body)
+		if strings.Contains(body, "invalidauthenticationtoken") ||
+			strings.Contains(body, "lifetimevalidation") ||
+			strings.Contains(body, "expiredtoken") {
+			return true
+		}
+		return false
 	}
 	lower := strings.ToLower(err.Error())
 	return strings.Contains(lower, "revoked") ||
@@ -442,7 +530,13 @@ func openSecret(c *secret.Cipher, payload string) (string, error) {
 // 只对 microsoft_graph/microsoft_imap 调用:这两种 provider 会在换取新 access
 // token 时轮换并回写 refresh token（persistRotatedRefreshToken),secret_cipher
 // 才可能在两次并发请求之间发生变化。
+//
+// 若 persist 重试仍失败留下了 pending 密文，优先使用 pending（IdP 已作废旧 RT）。
 func (r *Runner) decryptLatestSecret(ctx context.Context, conn *models.RemoteConnection) (string, error) {
+	if pending := r.getPendingRotated(conn.ID); pending != "" {
+		conn.SecretCipher = pending
+		return openSecret(r.Secrets, pending)
+	}
 	var latest models.RemoteConnection
 	if err := r.DB.WithContext(ctx).Select("id", "secret_cipher").
 		First(&latest, "id = ?", conn.ID).Error; err != nil {

@@ -2,6 +2,7 @@ package remotesync
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
@@ -40,9 +41,15 @@ type IMAPMessage struct {
 	Body    string
 }
 
-func (f *IMAPFetch) FetchRecent(limit int) ([]IMAPMessage, error) {
+func (f *IMAPFetch) FetchRecent(ctx context.Context, limit int) ([]IMAPMessage, error) {
 	if limit <= 0 {
 		limit = 20
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	host := f.Host
 	if host == "" {
@@ -56,20 +63,31 @@ func (f *IMAPFetch) FetchRecent(limit int) ([]IMAPMessage, error) {
 	if timeout <= 0 {
 		timeout = 25 * time.Second
 	}
+	// deadline 取 ctx 与固定 timeout 的较小者
+	deadline := time.Now().Add(timeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	var conn net.Conn
 	var err error
 	if f.DialTLS != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		conn, err = f.DialTLS("tcp", addr)
 	} else {
-		dialer := &net.Dialer{Timeout: timeout}
+		dialer := &net.Dialer{Timeout: time.Until(deadline)}
+		if dialer.Timeout <= 0 {
+			return nil, context.DeadlineExceeded
+		}
 		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	_ = conn.SetDeadline(deadline)
 	r := bufio.NewReader(conn)
 	if _, err := readLine(r); err != nil { // greeting
 		return nil, err

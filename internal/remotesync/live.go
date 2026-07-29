@@ -241,16 +241,19 @@ func (r *Runner) liveGraph(ctx context.Context, conn *models.RemoteConnection, r
 	if err != nil {
 		return nil, err
 	}
-	// folder=all: merge inbox + junk like outlookEmail external/emails.
+	// folder=all: merge inbox + junk；任一文件夹失败则 fail-closed（避免半结果当成功）。
 	if query.Folder == "all" {
 		inbox, err1 := client.ListMessagesQuery(ctx, accessToken, GraphListQuery{
 			Folder: "inbox", Q: query.Q, From: query.From, Subject: query.Subject, Skip: query.Skip, Top: query.Top,
 		})
+		if err1 != nil {
+			return nil, err1
+		}
 		junk, err2 := client.ListMessagesQuery(ctx, accessToken, GraphListQuery{
 			Folder: "junk", Q: query.Q, From: query.From, Subject: query.Subject, Skip: query.Skip, Top: query.Top,
 		})
-		if err1 != nil && err2 != nil {
-			return nil, err1
+		if err2 != nil {
+			return nil, err2
 		}
 		out := make([]LiveMessage, 0, len(inbox)+len(junk))
 		for _, gm := range inbox {
@@ -416,11 +419,10 @@ func (r *Runner) liveMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 	if host == "" {
 		host = "outlook.office365.com"
 	}
-	return r.fetchIMAPLive(conn, host, extra.IMAPPort, conn.Address, "", token.AccessToken, query)
+	return r.fetchIMAPLive(ctx, conn, host, extra.IMAPPort, conn.Address, "", token.AccessToken, query)
 }
 
 func (r *Runner) livePasswordIMAP(ctx context.Context, conn *models.RemoteConnection, password string, extra extraConfig, query LiveQuery) ([]LiveMessage, error) {
-	_ = ctx
 	host := extra.IMAPHost
 	if host == "" {
 		host = defaultIMAPHost(conn.ProviderKind, conn.Address)
@@ -437,11 +439,11 @@ func (r *Runner) livePasswordIMAP(ctx context.Context, conn *models.RemoteConnec
 		}
 		return out, nil
 	}
-	return r.fetchIMAPLive(conn, host, extra.IMAPPort, conn.Address, password, "", query)
+	return r.fetchIMAPLive(ctx, conn, host, extra.IMAPPort, conn.Address, password, "", query)
 }
 
-func (r *Runner) fetchIMAPLive(conn *models.RemoteConnection, host string, port int, user, pass, accessToken string, query LiveQuery) ([]LiveMessage, error) {
-	// folder=all: merge inbox + junk candidates (best-effort).
+func (r *Runner) fetchIMAPLive(ctx context.Context, conn *models.RemoteConnection, host string, port int, user, pass, accessToken string, query LiveQuery) ([]LiveMessage, error) {
+	// folder=all: 合并 inbox + junk；任一逻辑文件夹失败则 fail-closed（可忽略明确 folder-not-found）。
 	folders := []string{query.Folder}
 	if models.NormalizeRemoteFolder(query.Folder) == "all" {
 		folders = []string{"inbox", "junk"}
@@ -451,8 +453,11 @@ func (r *Runner) fetchIMAPLive(conn *models.RemoteConnection, host string, port 
 		return nil, dialErr
 	}
 	var merged []LiveMessage
-	var lastErr error
+	var firstErr error
 	for _, folder := range folders {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var list []IMAPMessage
 		var err error
 		for _, name := range imapFolderCandidates(folder) {
@@ -461,22 +466,35 @@ func (r *Runner) fetchIMAPLive(conn *models.RemoteConnection, host string, port 
 				Folder: name, Subject: query.Subject, From: query.From, Keyword: query.Q,
 				DialTLS: dialTLS,
 			}
-			list, err = fetcher.FetchRecent(query.Top + query.Skip)
+			list, err = fetcher.FetchRecent(ctx, query.Top+query.Skip)
 			if err == nil {
-				lastErr = nil
 				break
 			}
-			lastErr = err
+			// 候选文件夹名不存在时继续试下一个；其它错误（鉴权/网络）立即 fail-closed。
+			if isIgnorableIMAPFolderError(err) {
+				continue
+			}
+			break
 		}
-		if lastErr != nil {
-			continue
+		if err != nil {
+			if isIgnorableIMAPFolderError(err) {
+				// 该逻辑文件夹所有候选均不存在：folder=all 时忽略此侧，单 folder 仍返回错误。
+				if models.NormalizeRemoteFolder(query.Folder) == "all" {
+					continue
+				}
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			// folder=all 任一非可忽略失败 → 立即返回
+			return nil, err
 		}
 		for _, im := range list {
 			merged = append(merged, liveFromIMAP(im, models.NormalizeRemoteFolder(folder)))
 		}
 	}
-	if len(merged) == 0 && lastErr != nil {
-		return nil, lastErr
+	if firstErr != nil && len(merged) == 0 {
+		return nil, firstErr
 	}
 	sortLiveByReceivedDesc(merged)
 	if query.Skip > 0 && query.Skip < len(merged) {
@@ -488,6 +506,26 @@ func (r *Runner) fetchIMAPLive(conn *models.RemoteConnection, host string, port 
 		merged = merged[:query.Top]
 	}
 	return merged, nil
+}
+
+// isIgnorableIMAPFolderError 仅放行明确的 folder-not-found；401/reauth/网络必须 fail-closed。
+func isIgnorableIMAPFolderError(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	// 鉴权/网络类绝不可忽略
+	for _, needle := range []string{"auth", "login", "xoauth", "invalid_grant", "reauthorization", "timeout", "connection refused", "connection reset", "tls", "i/o timeout", "401", "unauthorized"} {
+		if strings.Contains(lower, needle) {
+			return false
+		}
+	}
+	return strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "doesn't exist") ||
+		strings.Contains(lower, "does not exist") ||
+		strings.Contains(lower, "unknown mailbox") ||
+		strings.Contains(lower, "no such mailbox") ||
+		strings.Contains(lower, "nonexistent")
 }
 
 func liveFromGraph(gm graphMessage, folder string) LiveMessage {
