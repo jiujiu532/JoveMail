@@ -11,9 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"jovemail/internal/config"
 	"jovemail/internal/mailstore"
-	"jovemail/internal/remotesync"
 	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 )
@@ -315,12 +316,20 @@ func TestRemoteBatchRejectsOverLimitAndDuplicateAddress(t *testing.T) {
 	}
 }
 
-func TestOutlookCreateRequiresClientID(t *testing.T) {
+func TestOutlookCreateFillsDefaultClientID(t *testing.T) {
 	handler, user, _ := newRemoteHandlerTest(t)
+	// Empty client_id must fill config/default App ID; existing connections are never rewritten here.
 	context, recorder := remoteContext(http.MethodPost, "/?family=outlook", []byte(`{"provider_kind":"microsoft_graph","address":"x@outlook.com","secret":"rt"}`), user)
 	handler.createRemoteConnection(context)
-	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "client_id") {
+	if recorder.Code != http.StatusCreated {
 		t.Fatalf("status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, config.DefaultMicrosoftOAuthClientID) {
+		t.Fatalf("expected default client_id in body: %s", body)
+	}
+	if strings.Contains(body, `"rt"`) {
+		t.Fatalf("leaked secret: %s", body)
 	}
 }
 

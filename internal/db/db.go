@@ -238,6 +238,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.RemoteAlias{},
 		&models.RemoteRefreshJob{},
 		&models.RemoteRefreshLog{},
+		&models.RemoteAutoAuthJob{},
+		&models.RemoteAutoAuthItem{},
 		&models.DNSProviderAccount{},
 		&models.DNSChangeSet{},
 		&models.DNSChangeOperation{},

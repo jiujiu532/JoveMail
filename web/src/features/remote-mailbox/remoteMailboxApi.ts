@@ -7,8 +7,10 @@ import {
 import type {
   BatchImportResult,
   CreateConnectionInput,
+  CreateRemoteAutoAuthJobInput,
   CreateRemoteRefreshJobInput,
   RemoteAlias,
+  RemoteAutoAuthJob,
   RemoteConnection,
   RemoteConnectionGroup,
   RemoteConnectionTag,
@@ -28,7 +30,9 @@ export const remoteMailboxKeys = {
   aliases: (connectionId: number) => ['remote-connection-aliases', connectionId] as const,
   refreshJobs: (family: RemoteFamily) => ['remote-refresh-jobs', family] as const,
   refreshJob: (family: RemoteFamily, jobId: number) => ['remote-refresh-job', family, jobId] as const,
-  refreshLogs: (family: RemoteFamily, jobId: number) => ['remote-refresh-logs', family, jobId] as const
+  refreshLogs: (family: RemoteFamily, jobId: number) => ['remote-refresh-logs', family, jobId] as const,
+  autoAuthJobs: (family: RemoteFamily) => ['remote-auto-auth-jobs', family] as const,
+  autoAuthJob: (family: RemoteFamily, jobId: number) => ['remote-auto-auth-job', family, jobId] as const
 };
 
 function jsonHeaders(): HeadersInit {
@@ -330,6 +334,36 @@ export function subscribeRemoteRefreshJobStream(
   options?: { signal?: AbortSignal }
 ) {
   return streamRemoteRefreshJob(family, jobId, handlers, options);
+}
+
+
+
+/** Outlook-only password auto-auth queue (session management). */
+export function createRemoteAutoAuthJob(input: CreateRemoteAutoAuthJobInput) {
+  return postJSON<RemoteAutoAuthJob>(
+    '/api/remote-connections/auto-auth-jobs?family=outlook',
+    input
+  );
+}
+
+export function listRemoteAutoAuthJobs(limit = 20) {
+  const params = familyQuery('outlook', { limit: limit > 0 ? limit : undefined });
+  return api<RemoteAutoAuthJob[]>(`/api/remote-connections/auto-auth-jobs?${params.toString()}`);
+}
+
+export function getRemoteAutoAuthJob(jobId: number) {
+  const params = familyQuery('outlook');
+  return api<RemoteAutoAuthJob>(
+    `/api/remote-connections/auto-auth-jobs/${jobId}?${params.toString()}`
+  );
+}
+
+export function stopRemoteAutoAuthJob(jobId: number) {
+  const params = familyQuery('outlook');
+  return postJSON<{ ok: boolean; stop_requested: boolean }>(
+    `/api/remote-connections/auto-auth-jobs/${jobId}/stop?${params.toString()}`,
+    {}
+  );
 }
 
 export { streamRemoteRefreshJob } from './refreshJobStream';

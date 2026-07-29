@@ -537,9 +537,12 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 	if family != "" && models.RemoteProviderFamily(kind) != family {
 		return nil, fmt.Errorf("provider_kind does not belong to requested family")
 	}
+	clientID := strings.TrimSpace(req.ClientID)
 	if kind == "microsoft_graph" || kind == "microsoft_imap" {
-		if strings.TrimSpace(req.ClientID) == "" {
-			return nil, fmt.Errorf("client_id is required for Outlook connections")
+		// Empty client_id on new Outlook connections uses the configured default App ID.
+		// Existing RemoteConnection.ClientID is never rewritten by this path.
+		if clientID == "" {
+			clientID = h.defaultMicrosoftOAuthClientID()
 		}
 	}
 	secretKind := strings.TrimSpace(req.SecretKind)
@@ -568,7 +571,7 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 		SecretCipher:   secretCipher,
 		SecretKind:     secretKind,
 		ScopesJSON:     strings.TrimSpace(req.Scopes),
-		ClientID:       strings.TrimSpace(req.ClientID),
+		ClientID:       clientID,
 		Resource:       strings.TrimSpace(req.Resource),
 		ProxyURLCipher: proxyCipher,
 	}

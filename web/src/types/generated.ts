@@ -636,6 +636,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-connections/auto-auth-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 自动授权任务列表
+         * @description owner+family=outlook；不返回密文。
+         */
+        get: operations["listRemoteAutoAuthJobs"];
+        put?: never;
+        /**
+         * 创建 Outlook 密码自动授权任务
+         * @description Session 管理面。query family 必须为 outlook；批量 items 最大 50；邮箱登录密码仅用于换 refresh_token，响应不回传密文/token。
+         */
+        post: operations["createRemoteAutoAuthJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/auto-auth-jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 自动授权任务详情
+         * @description 含 items 状态与公开错误；无 secret/token。
+         */
+        get: operations["getRemoteAutoAuthJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/auto-auth-jobs/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 停止自动授权任务
+         * @description 仅 running 且 owner+family 匹配。
+         */
+        post: operations["stopRemoteAutoAuthJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-connections/batch": {
         parameters: {
             query?: never;
@@ -1802,6 +1866,27 @@ export interface components {
             success: boolean;
             usage?: components["schemas"]["Usage"];
         };
+        EnvelopeRemoteAutoAuthJob: {
+            data: components["schemas"]["RemoteAutoAuthJob"];
+            error: string | null;
+            success: boolean;
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRemoteAutoAuthJobList: {
+            data: components["schemas"]["RemoteAutoAuthJob"][];
+            error: string | null;
+            success: boolean;
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRemoteAutoAuthStop: {
+            data: {
+                ok: boolean;
+                stop_requested: boolean;
+            };
+            error: string | null;
+            success: boolean;
+            usage?: components["schemas"]["Usage"];
+        };
         EnvelopeRemoteBatchImport: {
             data: components["schemas"]["RemoteBatchImportData"];
             error: string | null;
@@ -2174,6 +2259,64 @@ export interface components {
         RemoteAliasReplaceRequest: {
             /** @description JoveMail 本地查询别名整体替换；不是 Gmail sendAs / Microsoft proxyAddresses。 */
             aliases: string[];
+        };
+        RemoteAutoAuthItem: {
+            client_id?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: email */
+            email: string;
+            /** Format: uint64 */
+            id: number;
+            /** Format: uint64 */
+            job_id: number;
+            /** Format: uint64 */
+            owner_id?: number;
+            proxy_url_set?: boolean;
+            public_error?: string;
+            /** Format: uint64 */
+            remote_connection_id?: number;
+            status: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        RemoteAutoAuthItemInput: {
+            client_id?: string;
+            /** Format: email */
+            email: string;
+            mailbox_password: string;
+            proxy_url?: string;
+        };
+        RemoteAutoAuthJob: {
+            /** Format: int */
+            concurrency: number;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: int */
+            failed: number;
+            family: components["schemas"]["RemoteFamily"];
+            /** Format: date-time */
+            finished_at?: string;
+            /** Format: uint64 */
+            id: number;
+            items?: components["schemas"]["RemoteAutoAuthItem"][];
+            /** Format: uint64 */
+            owner_id: number;
+            /** Format: date-time */
+            started_at?: string;
+            status: string;
+            stop_requested?: boolean;
+            /** Format: int */
+            succeeded: number;
+            /** Format: int */
+            total: number;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        RemoteAutoAuthJobCreateRequest: {
+            /** Format: int */
+            concurrency?: number;
+            items: components["schemas"]["RemoteAutoAuthItemInput"][];
         };
         RemoteBatchImportData: {
             results: components["schemas"]["RemoteBatchImportItem"][];
@@ -5950,6 +6093,397 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeRemoteConnection"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listRemoteAutoAuthJobs: {
+        parameters: {
+            query: {
+                /**
+                 * @description 必须为 outlook。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+                /**
+                 * @description 返回条数，默认 20，最大 100。
+                 * @example 20
+                 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteAutoAuthJobList"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createRemoteAutoAuthJob: {
+        parameters: {
+            query: {
+                /**
+                 * @description 必须为 outlook。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 邮箱+mailbox_password 列表；client_id/proxy_url 可选。示例不含真实 secret。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "concurrency": 5,
+                 *       "items": [
+                 *         {
+                 *           "client_id": "",
+                 *           "email": "user@outlook.com",
+                 *           "mailbox_password": "<redacted>",
+                 *           "proxy_url": ""
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["RemoteAutoAuthJobCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteAutoAuthJob"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getRemoteAutoAuthJob: {
+        parameters: {
+            query: {
+                /**
+                 * @description 必须为 outlook。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 任务 ID。
+                 * @example 1
+                 */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteAutoAuthJob"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    stopRemoteAutoAuthJob: {
+        parameters: {
+            query: {
+                /**
+                 * @description 必须为 outlook。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 任务 ID。
+                 * @example 1
+                 */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteAutoAuthStop"];
                 };
             };
             /** @description 请求参数错误 */

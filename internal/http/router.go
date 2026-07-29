@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"io/fs"
 	"net/http"
 	"os"
@@ -47,12 +48,12 @@ func (nfs noDirFS) Open(name string) (http.File, error) {
 }
 
 type Handler struct {
-	Config       config.Config
-	DB           *gorm.DB
-	Resolver     domain.Resolver
-	DNSChecker   domain.DNSChecker
-	APIKeys      auth.APIKeyService
-	Sessions     auth.SessionService
+	Config     config.Config
+	DB         *gorm.DB
+	Resolver   domain.Resolver
+	DNSChecker domain.DNSChecker
+	APIKeys    auth.APIKeyService
+	Sessions   auth.SessionService
 	// ExportTokens issues one-time session export tokens after password re-verify.
 	ExportTokens *auth.ExportTokenStore
 	Hub          *events.Hub
@@ -76,6 +77,10 @@ type Handler struct {
 	// remoteSyncRunnerHook is an optional same-package test hook to inject
 	// provider/runner failures without real network I/O.
 	remoteSyncRunnerHook func(*remotesync.Runner)
+	// autoAuthExtractHook overrides ExtractGraphRefreshToken in tests.
+	autoAuthExtractHook func(ctx context.Context, email, password string, opts remotesync.ExtractGraphOptions) (remotesync.ExtractGraphTokenResult, error)
+	// autoAuthSkipRefreshTest skips post-extract RefreshAccessToken validation (unit tests).
+	autoAuthSkipRefreshTest bool
 }
 
 func NewRouter(h *Handler) *gin.Engine {
@@ -217,6 +222,10 @@ func NewRouter(h *Handler) *gin.Engine {
 	extGroup.POST("/remote-connections/refresh-jobs/:id/stop", h.stopRemoteRefreshJob)
 	extGroup.GET("/remote-connections/refresh-jobs/:id/stream", h.streamRemoteRefreshJob)
 	extGroup.GET("/remote-connections/refresh-logs", h.listRemoteRefreshLogs)
+	extGroup.POST("/remote-connections/auto-auth-jobs", h.createRemoteAutoAuthJob)
+	extGroup.GET("/remote-connections/auto-auth-jobs", h.listRemoteAutoAuthJobs)
+	extGroup.GET("/remote-connections/auto-auth-jobs/:id", h.getRemoteAutoAuthJob)
+	extGroup.POST("/remote-connections/auto-auth-jobs/:id/stop", h.stopRemoteAutoAuthJob)
 	extGroup.PATCH("/remote-connections/:id", h.patchRemoteConnectionMeta)
 	extGroup.DELETE("/remote-connections/:id", h.deleteRemoteConnection)
 	extGroup.POST("/remote-connections/:id/sync", h.syncRemoteConnection)
@@ -303,7 +312,6 @@ func NewRouter(h *Handler) *gin.Engine {
 	adminGroup.GET("/admin/announcements", h.adminListAnnouncements)
 	adminGroup.POST("/admin/announcements", h.adminCreateAnnouncement)
 	adminGroup.DELETE("/admin/announcements/:id", h.adminDeleteAnnouncement)
-
 
 	embeddedFrontend, hasEmbeddedFrontend := frontend.Embedded()
 	mountFrontend(router, h.Config.FrontendDist, embeddedFrontend, hasEmbeddedFrontend)

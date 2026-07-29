@@ -6,6 +6,7 @@ import { ConfirmModal, TitleWithHelp } from '../../components/shared';
 import { Button, PageHeader, Panel } from '../../components/ui';
 import { useText } from '../../locales';
 import '../../styles/automation.css';
+import { AutoAuthJobsPanel } from './AutoAuthJobsPanel';
 import { BatchImportDialog } from './BatchImportDialog';
 import { ConnectionCreateDialog } from './ConnectionCreateDialog';
 import { ConnectionDetailDialog, type ConnectionDetailMode } from './ConnectionDetailDialog';
@@ -254,6 +255,8 @@ export function ProviderMailboxManager({ config }: Props) {
           selectedConnectionIds={selectedIds}
           canCreate={familyList.length > 0}
         />
+
+        {config.family === 'outlook' ? <AutoAuthJobsPanel family={config.family} /> : null}
 
         <div className="remote-workspace remote-workspace-with-groups" data-mobile-view={mobileView}>
           <aside className="remote-group-rail" aria-label="连接分组">

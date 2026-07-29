@@ -541,6 +541,41 @@ type RemoteRefreshLog struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+// RemoteAutoAuthJob tracks a bulk Outlook password→refresh_token auto-auth run.
+// Session management only; never returns secrets in JSON.
+type RemoteAutoAuthJob struct {
+	ID            uint       `gorm:"primaryKey" json:"id"`
+	OwnerID       uint       `gorm:"index;not null" json:"owner_id"`
+	Family        string     `gorm:"size:20;index;not null;default:outlook" json:"family"`
+	Status        string     `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|running|completed|stopped|failed
+	Total         int        `gorm:"not null;default:0" json:"total"`
+	Succeeded     int        `gorm:"not null;default:0" json:"succeeded"`
+	Failed        int        `gorm:"not null;default:0" json:"failed"`
+	Concurrency   int        `gorm:"not null;default:5" json:"concurrency"`
+	StopRequested bool       `gorm:"not null;default:false" json:"stop_requested"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+// RemoteAutoAuthItem is one mailbox password auth attempt inside a job.
+// PasswordCipher / ProxyURLCipher are never serialized to API responses.
+type RemoteAutoAuthItem struct {
+	ID                 uint      `gorm:"primaryKey" json:"id"`
+	JobID              uint      `gorm:"index;not null" json:"job_id"`
+	OwnerID            uint      `gorm:"index;not null" json:"owner_id"`
+	Email              string    `gorm:"size:320;not null" json:"email"`
+	PasswordCipher     string    `gorm:"type:text" json:"-"`
+	ClientID           string    `gorm:"type:text" json:"client_id,omitempty"`
+	ProxyURLCipher     string    `gorm:"type:text" json:"-"`
+	Status             string    `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|running|succeeded|failed|skipped
+	PublicError        string    `gorm:"type:text" json:"public_error,omitempty"`
+	RemoteConnectionID *uint     `gorm:"index" json:"remote_connection_id,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
 type ShareLinkAccessLog struct {
 	ID            uint      `gorm:"primaryKey" json:"id"`
 	ShareLinkID   uint      `gorm:"index;not null" json:"share_link_id"`

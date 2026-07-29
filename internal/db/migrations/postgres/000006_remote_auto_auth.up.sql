@@ -1,0 +1,3 @@
+-- Additive RemoteAutoAuthJob / RemoteAutoAuthItem tables are applied by GORM
+-- AutoMigrate after this version marker. Marker keeps a stable rollout boundary
+-- for Outlook password auto-auth queues.

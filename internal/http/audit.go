@@ -183,7 +183,7 @@ func classifyAuditAction(action string) auditProfile {
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "login_settings"}
 	case "api_key.reveal", "api_key.delete":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "api_key"}
-	case "remote.export":
+	case "remote.export", "remote.auto_auth":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "remote"}
 	case "api_key.create", "api_key.patch":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityInfo, targetType: "api_key"}

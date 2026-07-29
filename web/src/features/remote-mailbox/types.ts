@@ -148,3 +148,50 @@ export const HEALTHY_STATUSES = new Set(['healthy', 'ok', 'ready', 'synced']);
 export const REAUTH_STATUSES = new Set(['reauthorization_required', 'reauth_required']);
 export const REFRESH_JOB_ACTIVE_STATUSES = new Set(['pending', 'running']);
 export const REFRESH_JOB_STOPPABLE_STATUSES = new Set(['running']);
+
+
+/** Outlook password auto-auth bulk job (session management only). */
+export type RemoteAutoAuthJobStatus = 'pending' | 'running' | 'completed' | 'stopped' | 'failed' | string;
+
+export type RemoteAutoAuthItem = {
+  id: number;
+  job_id: number;
+  owner_id?: number;
+  email: string;
+  client_id?: string;
+  status: string;
+  public_error?: string;
+  remote_connection_id?: number | null;
+  proxy_url_set?: boolean;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type RemoteAutoAuthJob = {
+  id: number;
+  owner_id?: number;
+  family?: RemoteFamily | string;
+  status: RemoteAutoAuthJobStatus;
+  total: number;
+  succeeded: number;
+  failed: number;
+  concurrency: number;
+  stop_requested?: boolean;
+  started_at?: string;
+  finished_at?: string;
+  created_at?: string;
+  updated_at?: string;
+  items?: RemoteAutoAuthItem[];
+};
+
+export type CreateRemoteAutoAuthItemInput = {
+  email: string;
+  mailbox_password: string;
+  client_id?: string;
+  proxy_url?: string;
+};
+
+export type CreateRemoteAutoAuthJobInput = {
+  items: CreateRemoteAutoAuthItemInput[];
+  concurrency?: number;
+};

@@ -11,12 +11,12 @@ import (
 )
 
 type OpenAPI struct {
-	OpenAPI        string              `json:"openapi" yaml:"openapi"`
-	Info           Info                `json:"info" yaml:"info"`
-	Servers        []Server            `json:"servers,omitempty" yaml:"servers,omitempty"`
-	Tags           []Tag               `json:"tags,omitempty" yaml:"tags,omitempty"`
-	Paths          map[string]PathItem `json:"paths" yaml:"paths"`
-	Components     Components          `json:"components" yaml:"components"`
+	OpenAPI           string              `json:"openapi" yaml:"openapi"`
+	Info              Info                `json:"info" yaml:"info"`
+	Servers           []Server            `json:"servers,omitempty" yaml:"servers,omitempty"`
+	Tags              []Tag               `json:"tags,omitempty" yaml:"tags,omitempty"`
+	Paths             map[string]PathItem `json:"paths" yaml:"paths"`
+	Components        Components          `json:"components" yaml:"components"`
 	XJovemailFrontend []FrontendOperation `json:"x-jovemail-frontend,omitempty" yaml:"x-jovemail-frontend,omitempty"`
 }
 
@@ -51,15 +51,15 @@ type SecurityScheme struct {
 type PathItem map[string]OpenAPIOperation
 
 type OpenAPIOperation struct {
-	Tags        []string                   `json:"tags,omitempty" yaml:"tags,omitempty"`
-	Summary     string                     `json:"summary,omitempty" yaml:"summary,omitempty"`
-	Description string                     `json:"description,omitempty" yaml:"description,omitempty"`
-	OperationID string                     `json:"operationId" yaml:"operationId"`
-	Security    []map[string][]string      `json:"security,omitempty" yaml:"security,omitempty"`
-	Parameters  []OpenAPIParameter         `json:"parameters,omitempty" yaml:"parameters,omitempty"`
-	RequestBody *OpenAPIRequestBody        `json:"requestBody,omitempty" yaml:"requestBody,omitempty"`
-	Responses   map[string]OpenAPIResponse `json:"responses" yaml:"responses"`
-	XJovemailAuth  string                     `json:"x-jovemail-auth,omitempty" yaml:"x-jovemail-auth,omitempty"`
+	Tags          []string                   `json:"tags,omitempty" yaml:"tags,omitempty"`
+	Summary       string                     `json:"summary,omitempty" yaml:"summary,omitempty"`
+	Description   string                     `json:"description,omitempty" yaml:"description,omitempty"`
+	OperationID   string                     `json:"operationId" yaml:"operationId"`
+	Security      []map[string][]string      `json:"security,omitempty" yaml:"security,omitempty"`
+	Parameters    []OpenAPIParameter         `json:"parameters,omitempty" yaml:"parameters,omitempty"`
+	RequestBody   *OpenAPIRequestBody        `json:"requestBody,omitempty" yaml:"requestBody,omitempty"`
+	Responses     map[string]OpenAPIResponse `json:"responses" yaml:"responses"`
+	XJovemailAuth string                     `json:"x-jovemail-auth,omitempty" yaml:"x-jovemail-auth,omitempty"`
 }
 
 type OpenAPIParameter struct {
@@ -1050,7 +1050,7 @@ var registry = []Operation{
 		Responses: createdResponses("EnvelopeRemoteAliases"),
 		Frontend: &FrontendHints{
 			Title: "替换本地别名", Description: "不是提供商侧别名。",
-			RequestPath: "/api/remote-connections/1/aliases",
+			RequestPath:  "/api/remote-connections/1/aliases",
 			BodyTemplate: "{\n  \"aliases\": [\"alias@example.com\"]\n}",
 		},
 	},
@@ -1116,9 +1116,9 @@ var registry = []Operation{
 		Responses: createdResponses("EnvelopeRemoteBatchImport"),
 		Frontend: &FrontendHints{
 			Title: "批量导入远程连接", Description: "≤50，部分成功。",
-			RequestPath:  "/api/remote-connections/batch",
+			RequestPath:   "/api/remote-connections/batch",
 			QueryTemplate: "family=gmail",
-			BodyTemplate: "{\n  \"connections\": [{\n    \"provider_kind\": \"gmail_imap\",\n    \"address\": \"user@gmail.com\",\n    \"secret\": \"APP_PASSWORD\"\n  }]\n}",
+			BodyTemplate:  "{\n  \"connections\": [{\n    \"provider_kind\": \"gmail_imap\",\n    \"address\": \"user@gmail.com\",\n    \"secret\": \"APP_PASSWORD\"\n  }]\n}",
 		},
 	},
 	{
@@ -1143,66 +1143,107 @@ var registry = []Operation{
 			BodyTemplate: "{\n  \"connection_ids\": [1, 2]\n}",
 		},
 	},
-		{
-			ID: "createRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
-			Summary: "创建远程批量刷新任务",
-			Description: "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；进度见 refresh-jobs stream。",
-			Auth: AuthSession,
-			RequestBody: &RequestBody{
-				Description: "family 必填；可选 only_failed / connection_ids / concurrency。",
-				SchemaName:  "RemoteRefreshJobCreateRequest",
-				Example:     "{\n  \"family\": \"gmail\",\n  \"only_failed\": false,\n  \"concurrency\": 20\n}",
-				Required:    true,
-			},
-			Responses: createdResponses("EnvelopeGeneric"),
+	{
+		ID: "createRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
+		Summary:     "创建远程批量刷新任务",
+		Description: "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；进度见 refresh-jobs stream。",
+		Auth:        AuthSession,
+		RequestBody: &RequestBody{
+			Description: "family 必填；可选 only_failed / connection_ids / concurrency。",
+			SchemaName:  "RemoteRefreshJobCreateRequest",
+			Example:     "{\n  \"family\": \"gmail\",\n  \"only_failed\": false,\n  \"concurrency\": 20\n}",
+			Required:    true,
 		},
-		{
-			ID: "listRemoteRefreshJobs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
-			Summary: "刷新任务列表", Description: "按 owner+family 过滤后再 limit；family 必填。", Auth: AuthSession,
-			Parameters: []Parameter{
-				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
-				queryParam("limit", "返回条数，默认 20，最大 100。", integerSchema("int"), false, 20),
-			},
-			Responses: okResponses("EnvelopeGeneric"),
+		Responses: createdResponses("EnvelopeGeneric"),
+	},
+	{
+		ID: "listRemoteRefreshJobs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
+		Summary: "刷新任务列表", Description: "按 owner+family 过滤后再 limit；family 必填。", Auth: AuthSession,
+		Parameters: []Parameter{
+			queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
+			queryParam("limit", "返回条数，默认 20，最大 100。", integerSchema("int"), false, 20),
 		},
-		{
-			ID: "getRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}", Tags: []string{TagWebSession},
-			Summary: "刷新任务详情", Description: "owner+family 作用域；family 不匹配视为 not-found。", Auth: AuthSession,
-			Parameters: []Parameter{
-				pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
-				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
-			},
-			Responses: okResponses("EnvelopeGeneric"),
+		Responses: okResponses("EnvelopeGeneric"),
+	},
+	{
+		ID: "getRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}", Tags: []string{TagWebSession},
+		Summary: "刷新任务详情", Description: "owner+family 作用域；family 不匹配视为 not-found。", Auth: AuthSession,
+		Parameters: []Parameter{
+			pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
+			queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
-		{
-			ID: "stopRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs/{id}/stop", Tags: []string{TagWebSession},
-			Summary: "停止批量刷新", Description: "仅 running 且 owner+family 匹配时可停止。", Auth: AuthSession,
-			Parameters: []Parameter{
-				pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
-				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
-			},
-			Responses: okResponses("EnvelopeGeneric"),
+		Responses: okResponses("EnvelopeGeneric"),
+	},
+	{
+		ID: "stopRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs/{id}/stop", Tags: []string{TagWebSession},
+		Summary: "停止批量刷新", Description: "仅 running 且 owner+family 匹配时可停止。", Auth: AuthSession,
+		Parameters: []Parameter{
+			pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
+			queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
-		{
-			ID: "streamRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}/stream", Tags: []string{TagWebSession},
-			Summary: "刷新进度事件流", Description: "text/event-stream，event: job|log|done；query family 必填且须与任务一致。", Auth: AuthSession,
-			Parameters: []Parameter{
-				pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
-				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
-			},
-			Responses: []OperationResponse{{Status: http.StatusOK, Description: "text/event-stream"}},
+		Responses: okResponses("EnvelopeGeneric"),
+	},
+	{
+		ID: "streamRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}/stream", Tags: []string{TagWebSession},
+		Summary: "刷新进度事件流", Description: "text/event-stream，event: job|log|done；query family 必填且须与任务一致。", Auth: AuthSession,
+		Parameters: []Parameter{
+			pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
+			queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
-		{
-			ID: "listRemoteRefreshLogs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-logs", Tags: []string{TagWebSession},
-			Summary: "刷新日志", Description: "family 必填；job_id 须属同一 family，否则 not-found。", Auth: AuthSession,
-			Parameters: []Parameter{
-				queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
-				queryParam("job_id", "任务 ID。", integerSchema("uint64"), false, 1),
-				queryParam("status", "日志状态过滤。", stringSchema(""), false, "error"),
-				queryParam("limit", "返回条数，默认 100，最大 500。", integerSchema("int"), false, 100),
-			},
-			Responses: okResponses("EnvelopeGeneric"),
+		Responses: []OperationResponse{{Status: http.StatusOK, Description: "text/event-stream"}},
+	},
+	{
+		ID: "listRemoteRefreshLogs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-logs", Tags: []string{TagWebSession},
+		Summary: "刷新日志", Description: "family 必填；job_id 须属同一 family，否则 not-found。", Auth: AuthSession,
+		Parameters: []Parameter{
+			queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
+			queryParam("job_id", "任务 ID。", integerSchema("uint64"), false, 1),
+			queryParam("status", "日志状态过滤。", stringSchema(""), false, "error"),
+			queryParam("limit", "返回条数，默认 100，最大 500。", integerSchema("int"), false, 100),
 		},
+		Responses: okResponses("EnvelopeGeneric"),
+	},
+	{
+		ID: "createRemoteAutoAuthJob", Method: http.MethodPost, Path: "/api/remote-connections/auto-auth-jobs", Tags: []string{TagWebSession},
+		Summary:     "创建 Outlook 密码自动授权任务",
+		Description: "Session 管理面。query family 必须为 outlook；批量 items 最大 50；邮箱登录密码仅用于换 refresh_token，响应不回传密文/token。",
+		Auth:        AuthSession,
+		Parameters:  []Parameter{queryParam("family", "必须为 outlook。", schemaRef("RemoteFamily"), true, "outlook")},
+		RequestBody: &RequestBody{
+			Description: "邮箱+mailbox_password 列表；client_id/proxy_url 可选。示例不含真实 secret。",
+			SchemaName:  "RemoteAutoAuthJobCreateRequest",
+			Example:     "{\n  \"items\": [{\n    \"email\": \"user@outlook.com\",\n    \"mailbox_password\": \"<redacted>\",\n    \"client_id\": \"\",\n    \"proxy_url\": \"\"\n  }],\n  \"concurrency\": 5\n}",
+			Required:    true,
+		},
+		Responses: createdResponses("EnvelopeRemoteAutoAuthJob"),
+	},
+	{
+		ID: "listRemoteAutoAuthJobs", Method: http.MethodGet, Path: "/api/remote-connections/auto-auth-jobs", Tags: []string{TagWebSession},
+		Summary: "自动授权任务列表", Description: "owner+family=outlook；不返回密文。", Auth: AuthSession,
+		Parameters: []Parameter{
+			queryParam("family", "必须为 outlook。", schemaRef("RemoteFamily"), true, "outlook"),
+			queryParam("limit", "返回条数，默认 20，最大 100。", integerSchema("int"), false, 20),
+		},
+		Responses: okResponses("EnvelopeRemoteAutoAuthJobList"),
+	},
+	{
+		ID: "getRemoteAutoAuthJob", Method: http.MethodGet, Path: "/api/remote-connections/auto-auth-jobs/{id}", Tags: []string{TagWebSession},
+		Summary: "自动授权任务详情", Description: "含 items 状态与公开错误；无 secret/token。", Auth: AuthSession,
+		Parameters: []Parameter{
+			pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
+			queryParam("family", "必须为 outlook。", schemaRef("RemoteFamily"), true, "outlook"),
+		},
+		Responses: okResponses("EnvelopeRemoteAutoAuthJob"),
+	},
+	{
+		ID: "stopRemoteAutoAuthJob", Method: http.MethodPost, Path: "/api/remote-connections/auto-auth-jobs/{id}/stop", Tags: []string{TagWebSession},
+		Summary: "停止自动授权任务", Description: "仅 running 且 owner+family 匹配。", Auth: AuthSession,
+		Parameters: []Parameter{
+			pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
+			queryParam("family", "必须为 outlook。", schemaRef("RemoteFamily"), true, "outlook"),
+		},
+		Responses: okResponses("EnvelopeRemoteAutoAuthStop"),
+	},
 	{
 		ID:          "bulkDeleteRemoteConnections",
 		Method:      http.MethodPost,
@@ -1225,7 +1266,7 @@ var registry = []Operation{
 			BodyTemplate: "{\n  \"connection_ids\": [1, 2]\n}", Dangerous: true,
 		},
 	},
-		{
+	{
 		ID:          "verifyRemoteExportPassword",
 		Method:      http.MethodPost,
 		Path:        "/api/remote-connections/export/verify",
@@ -1247,7 +1288,7 @@ var registry = []Operation{
 			Dangerous:    true,
 		},
 	},
-		{
+	{
 		ID:          "exportSelectedRemoteConnections",
 		Method:      http.MethodPost,
 		Path:        "/api/remote-connections/export-selected",
@@ -1267,10 +1308,10 @@ var registry = []Operation{
 		},
 		Frontend: &FrontendHints{
 			Title: "导出选中连接", Description: "二次验证后下载 TXT。",
-			RequestPath:  "/api/remote-connections/export-selected",
+			RequestPath:   "/api/remote-connections/export-selected",
 			QueryTemplate: "family=outlook",
-			BodyTemplate: "{\n  \"ids\": [1, 2],\n  \"verify_token\": \"ONE_TIME_EXPORT_TOKEN\"\n}",
-			Dangerous:    true,
+			BodyTemplate:  "{\n  \"ids\": [1, 2],\n  \"verify_token\": \"ONE_TIME_EXPORT_TOKEN\"\n}",
+			Dangerous:     true,
 		},
 	},
 	{
@@ -1604,14 +1645,14 @@ func YAML(cfg Config) ([]byte, error) {
 
 func openAPIOperation(op Operation) OpenAPIOperation {
 	out := OpenAPIOperation{
-		Tags:        op.Tags,
-		Summary:     op.Summary,
-		Description: op.Description,
-		OperationID: op.ID,
-		Security:    operationSecurity(op.Auth),
-		Parameters:  openAPIParameters(op.Parameters),
-		Responses:   openAPIResponses(op),
-		XJovemailAuth:  authLabel(op.Auth),
+		Tags:          op.Tags,
+		Summary:       op.Summary,
+		Description:   op.Description,
+		OperationID:   op.ID,
+		Security:      operationSecurity(op.Auth),
+		Parameters:    openAPIParameters(op.Parameters),
+		Responses:     openAPIResponses(op),
+		XJovemailAuth: authLabel(op.Auth),
 	}
 	if op.RequestBody != nil {
 		content := MediaContent{Schema: schemaRef(op.RequestBody.SchemaName)}

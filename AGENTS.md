@@ -73,7 +73,7 @@ Lint: `golangci-lint` via `.golangci.yml` (v2). Prefer package-scoped `go test` 
 
 ## What not to do
 
-- No password-driven Microsoft token extraction / auto-auth queues (security reject).
+- Ops may use the Outlook password auto-auth queue (session management) to exchange mailbox passwords for sealed Graph refresh tokens; failures (MFA/risk/tenant policy) are expected and public. Still ban provider-side Gmail sendAs / MS proxyAddresses creation and folding remote into first-party webhook/share.
 - No provider-side Gmail sendAs / MS proxyAddresses creation via API.
 - No folding remote mail into first-party webhook/share as if it were MX mail (remote share uses `resource_type=remote_connection`).
 - Do not commit secrets, local AI/workspace dirs, or non-product reference trees.
