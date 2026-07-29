@@ -138,7 +138,7 @@ export function ConnectionMessagePanel({
   const removeMessage = useMutation({
     mutationFn: (messageId: string) => deleteRemoteMessage(connection.id, messageId),
     onSuccess: async () => {
-      toast.success('已删除导入邮件');
+      toast.success('已删除服务商侧邮件与本地导入记录');
       setPendingDeleteId(null);
       setSelectedId(null);
       onMobileStageChange('list');
@@ -357,15 +357,17 @@ export function ConnectionMessagePanel({
                 </p>
                 <p className="automation-muted-cell">收件：{detail.data.recipient}</p>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                leadingIcon={<Trash2 size={14} />}
-                disabled={removeMessage.isPending}
-                onClick={() => setPendingDeleteId(detail.data.id)}
-              >
-                删除
-              </Button>
+              {connection.provider_kind === 'microsoft_graph' ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leadingIcon={<Trash2 size={14} />}
+                  disabled={removeMessage.isPending}
+                  onClick={() => setPendingDeleteId(detail.data.id)}
+                >
+                  删除
+                </Button>
+              ) : null}
             </header>
             {selectedBodyMode === 'html' ? (
               <iframe
@@ -387,8 +389,8 @@ export function ConnectionMessagePanel({
 
       <ConfirmModal
         open={Boolean(pendingDeleteId)}
-        title="删除导入邮件"
-        description="将删除该连接下的导入邮件记录。此操作不可撤销。"
+        title="删除远程邮件"
+        description="将从 Microsoft 邮箱删除该邮件，并清理本连接的导入记录。此操作不可撤销，需要 Mail.ReadWrite 授权。"
         confirmText="删除"
         cancelText="取消"
         danger

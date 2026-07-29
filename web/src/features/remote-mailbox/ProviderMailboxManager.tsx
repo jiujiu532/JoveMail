@@ -11,6 +11,7 @@ import { ConnectionCreateDialog } from './ConnectionCreateDialog';
 import { ConnectionDetailDialog, type ConnectionDetailMode } from './ConnectionDetailDialog';
 import { ConnectionMessagePanel, type MobileMailStage } from './ConnectionMessagePanel';
 import { ConnectionRail } from './ConnectionRail';
+import { ExportCredentialsDialog } from './ExportCredentialsDialog';
 import { useDebouncedValue } from './debounce';
 import { filterConnections, type ConnectionStatusFilter } from './filterConnections';
 import { RefreshJobsPanel } from './RefreshJobsPanel';
@@ -51,6 +52,7 @@ export function ProviderMailboxManager({ config }: Props) {
   const [detailDialog, setDetailDialog] = useState<ConnectionDetailMode>(null);
   const [pendingDelete, setPendingDelete] = useState<RemoteConnection | null>(null);
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [pendingGroupDelete, setPendingGroupDelete] = useState<RemoteConnectionGroup | null>(null);
   const [pendingTagDelete, setPendingTagDelete] = useState<RemoteConnectionTag | null>(null);
   const [mobileView, setMobileView] = useState<MobileView>('rail');
@@ -395,6 +397,9 @@ export function ProviderMailboxManager({ config }: Props) {
                   <Button variant="secondary" size="sm" disabled={bulkSync.isPending} onClick={() => bulkSync.mutate()}>
                     批量同步
                   </Button>
+                  <Button variant="secondary" size="sm" onClick={() => setExportOpen(true)}>
+                    导出凭据
+                  </Button>
                   <Button variant="ghost" size="sm" onClick={() => setPendingBulkDelete(true)}>
                     批量删除
                   </Button>
@@ -425,6 +430,12 @@ export function ProviderMailboxManager({ config }: Props) {
 
       <ConnectionCreateDialog open={createOpen} config={config} onClose={() => setCreateOpen(false)} />
       <BatchImportDialog open={importOpen} config={config} onClose={() => setImportOpen(false)} />
+      <ExportCredentialsDialog
+        open={exportOpen}
+        config={config}
+        connectionIds={selectedIds}
+        onClose={() => setExportOpen(false)}
+      />
       <ConnectionDetailDialog
         mode={detailDialog}
         connection={detailTarget}

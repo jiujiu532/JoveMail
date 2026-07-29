@@ -17,10 +17,12 @@ type remoteAliasRequest struct {
 }
 
 type remoteCredentialRequest struct {
-	ClientID     string `json:"client_id"`
-	RefreshToken string `json:"refresh_token"`
-	Scopes       string `json:"scopes"`
-	Resource     string `json:"resource"`
+	ClientID     string  `json:"client_id"`
+	RefreshToken string  `json:"refresh_token"`
+	Scopes       string  `json:"scopes"`
+	Resource     string  `json:"resource"`
+	ProxyURL     *string `json:"proxy_url"`
+	ClearProxy   bool    `json:"clear_proxy"`
 }
 
 type remoteBulkReadRequest struct {
@@ -194,13 +196,37 @@ func (h *Handler) markRemoteMessageRead(c *gin.Context) {
 }
 
 func (h *Handler) deleteRemoteMessage(c *gin.Context) {
-	_, message, authorized := h.ownedRemoteMessage(c)
+	connection, message, authorized := h.ownedRemoteMessage(c)
 	if !authorized {
+		return
+	}
+	// Provider-side delete first (Graph). IMAP returns a clear unsupported error.
+	// Local cache is only removed after the provider call succeeds (or is a no-op 404).
+	if err := h.newRemoteSyncRunner().DeleteProviderMessage(
+		c.Request.Context(), connection.ID, connection.OwnerID, message.ProviderMessageKey,
+	); err != nil {
+		remotesync.LogRemoteError("delete_message", connection.ID, err)
+		public, status := remotesync.ClassifyRemoteError(err)
+		// Unsupported provider kinds are client errors, not reauth.
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "not supported") || strings.Contains(lower, "unsupported provider") {
+			fail(c, http.StatusBadRequest, "provider-side delete is not supported for this connection kind")
+			return
+		}
+		if strings.Contains(lower, "provider message id missing") {
+			fail(c, http.StatusBadRequest, "remote provider message id is missing; re-sync and try again")
+			return
+		}
+		code := http.StatusBadRequest
+		if status == "reauthorization_required" {
+			code = http.StatusForbidden
+		}
+		fail(c, code, public)
 		return
 	}
 	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
-		messageQuery := tx.Model(&models.Message{}).Where("id = ?", message.ID)
+		messageQuery := tx.Model(&models.Message{}).Where("id = ? AND remote_connection_id = ?", message.ID, connection.ID)
 		keys, err := collectMessageStorageKeys(tx, messageQuery)
 		if err != nil {
 			return err
@@ -209,7 +235,7 @@ func (h *Handler) deleteRemoteMessage(c *gin.Context) {
 		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
-		return tx.Unscoped().Delete(message).Error
+		return tx.Unscoped().Where("id = ? AND remote_connection_id = ?", message.ID, connection.ID).Delete(&models.Message{}).Error
 	}); err != nil {
 		fail(c, http.StatusInternalServerError, "failed to delete remote message")
 		return
@@ -363,10 +389,20 @@ func (h *Handler) updateRemoteCredentials(c *gin.Context) {
 	connection.Resource = strings.TrimSpace(req.Resource)
 	connection.Status = "initial"
 	connection.LastError = ""
+	if req.ClearProxy {
+		connection.ProxyURLCipher = ""
+	} else if req.ProxyURL != nil {
+		sealedProxy, err := h.sealProxyURL(*req.ProxyURL)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		connection.ProxyURLCipher = sealedProxy
+	}
 	if err := h.DB.Save(connection).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	connection.SecretCipher = ""
-	ok(c, toRemoteConnectionDTO(*connection))
+	ok(c, h.toRemoteConnectionDTO(*connection))
 }

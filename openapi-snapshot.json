@@ -4581,6 +4581,247 @@
         "x-jovemail-auth": "cookie/session"
       }
     },
+    "/api/remote-connections/export-selected": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "批量导出远程连接凭据",
+        "description": "网页登录会话端点。消费一次性 verify_token，按 owner+family 导出选中连接为 text/plain 附件；每行 email----password----client_id----refresh_token。列表 JSON 仍脱敏；OpenAPI 示例不含真实 secret。",
+        "operationId": "exportSelectedRemoteConnections",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          }
+        ],
+        "requestBody": {
+          "description": "连接 ID 列表与二次验证 token。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteExportSelectedRequest"
+              },
+              "example": {
+                "ids": [
+                  1,
+                  2
+                ],
+                "verify_token": "ONE_TIME_EXPORT_TOKEN"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "text/plain 凭据导出附件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/export/verify": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "远程凭据导出二次验证",
+        "description": "网页登录会话端点。校验当前用户登录口令后签发一次性 verify_token（默认 300 秒），用于随后的明文凭据导出。失败返回 need_verify。",
+        "operationId": "verifyRemoteExportPassword",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "登录口令二次验证。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteExportVerifyRequest"
+              },
+              "example": {
+                "login_password": "YOUR_LOGIN_PASSWORD"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRemoteExportVerify"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
     "/api/remote-connections/refresh-jobs": {
       "get": {
         "tags": [
@@ -6868,7 +7109,7 @@
           "网页登录会话 API"
         ],
         "summary": "删除远程连接邮件",
-        "description": "网页登录会话端点。删除连接作用域内的已导入邮件快照。",
+        "description": "网页登录会话端点。对 microsoft_graph 先调用服务商侧删除，成功后再清理本地导入快照与附件 blob；IMAP 类连接返回明确不支持。需要 Mail.ReadWrite 写权限。",
         "operationId": "deleteRemoteMessage",
         "security": [
           {
@@ -11544,6 +11785,30 @@
         ],
         "type": "object"
       },
+      "EnvelopeRemoteExportVerify": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RemoteExportVerifyData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeRemoteGroup": {
         "additionalProperties": false,
         "properties": {
@@ -12884,6 +13149,12 @@
           "provider_kind": {
             "$ref": "#/components/schemas/RemoteProviderKind"
           },
+          "proxy_url_display": {
+            "type": "string"
+          },
+          "proxy_url_set": {
+            "type": "boolean"
+          },
           "resource": {
             "type": "string"
           },
@@ -12939,6 +13210,11 @@
           },
           "provider_kind": {
             "$ref": "#/components/schemas/RemoteProviderKind"
+          },
+          "proxy_url": {
+            "description": "可选出站代理 URL 模板（http/https/socks5，可含 {mail}）。含密码时仅写入不回读；响应仅 proxy_url_set 与脱敏 proxy_url_display。",
+            "type": "string",
+            "writeOnly": true
           },
           "resource": {
             "type": "string"
@@ -13014,6 +13290,9 @@
           "clear_group": {
             "type": "boolean"
           },
+          "clear_proxy": {
+            "type": "boolean"
+          },
           "display_name": {
             "type": "string"
           },
@@ -13023,6 +13302,11 @@
           },
           "note": {
             "type": "string"
+          },
+          "proxy_url": {
+            "description": "更新出站代理 URL 模板；空字符串等同清除。",
+            "type": "string",
+            "writeOnly": true
           },
           "tag_ids": {
             "items": {
@@ -13070,8 +13354,16 @@
       "RemoteCredentialUpdateRequest": {
         "additionalProperties": false,
         "properties": {
+          "clear_proxy": {
+            "type": "boolean"
+          },
           "client_id": {
             "type": "string"
+          },
+          "proxy_url": {
+            "description": "可选出站代理 URL 模板；空字符串等同清除。",
+            "type": "string",
+            "writeOnly": true
           },
           "refresh_token": {
             "description": "仅 Outlook 连接可用。写入 refresh_token，响应永不回显。",
@@ -13088,6 +13380,66 @@
         "required": [
           "client_id",
           "refresh_token"
+        ],
+        "type": "object"
+      },
+      "RemoteExportSelectedRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "description": "待导出的远程连接 ID（owner+family 过滤）。",
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "verify_token": {
+            "description": "export/verify 签发的一次性 token。示例使用占位符 ONE_TIME_EXPORT_TOKEN。",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "ids",
+          "verify_token"
+        ],
+        "type": "object"
+      },
+      "RemoteExportVerifyData": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_in": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "verify_token": {
+            "description": "一次性导出 token（短时有效）。示例使用占位符。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verify_token",
+          "expires_in"
+        ],
+        "type": "object"
+      },
+      "RemoteExportVerifyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "login_password": {
+            "description": "当前用户登录口令（二次验证）。示例仅占位，禁止真实 secret。",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "login_password"
         ],
         "type": "object"
       },
@@ -14145,6 +14497,27 @@
       "description": "显式 ID + family。"
     },
     {
+      "method": "POST",
+      "path": "/api/remote-connections/export-selected",
+      "auth": "session",
+      "requestPath": "/api/remote-connections/export-selected",
+      "queryTemplate": "family=outlook",
+      "bodyTemplate": "{\n  \"ids\": [1, 2],\n  \"verify_token\": \"ONE_TIME_EXPORT_TOKEN\"\n}",
+      "dangerous": true,
+      "title": "导出选中连接",
+      "description": "二次验证后下载 TXT。"
+    },
+    {
+      "method": "POST",
+      "path": "/api/remote-connections/export/verify",
+      "auth": "session",
+      "requestPath": "/api/remote-connections/export/verify",
+      "bodyTemplate": "{\n  \"login_password\": \"YOUR_LOGIN_PASSWORD\"\n}",
+      "dangerous": true,
+      "title": "导出二次验证",
+      "description": "输入登录口令换取一次性导出 token。"
+    },
+    {
       "method": "PATCH",
       "path": "/api/remote-connections/:id",
       "auth": "session",
@@ -14230,7 +14603,7 @@
       "requestPath": "/api/remote-connections/1/messages/msg-uuid",
       "dangerous": true,
       "title": "删除远程邮件",
-      "description": "Web 会话。"
+      "description": "Web 会话；Graph 服务商侧删除。"
     },
     {
       "method": "GET",

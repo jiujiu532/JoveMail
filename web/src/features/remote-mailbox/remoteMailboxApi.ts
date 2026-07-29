@@ -71,6 +71,44 @@ export function bulkDeleteRemoteConnections(family: RemoteFamily, connectionIds:
   );
 }
 
+export function verifyRemoteExportPassword(password: string) {
+  return postJSON<{ verify_token: string; expires_in: number; expires_at?: string }>(
+    '/api/remote-connections/export/verify',
+    { login_password: password }
+  );
+}
+
+/** Session-only plaintext credential export. Returns raw text/plain body (not JSON envelope). */
+export async function exportSelectedRemoteConnections(
+  family: RemoteFamily,
+  ids: number[],
+  verifyToken: string
+): Promise<string> {
+  const response = await fetch(
+    `/api/remote-connections/export-selected?family=${encodeURIComponent(family)}`,
+    {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, verify_token: verifyToken })
+    }
+  );
+  const raw = await response.text();
+  if (!response.ok) {
+    let message = `导出失败 (HTTP ${response.status})`;
+    try {
+      const envelope = JSON.parse(raw) as { error?: unknown; success?: boolean };
+      if (envelope && envelope.error != null) {
+        message = String(envelope.error);
+      }
+    } catch {
+      // non-JSON error body
+    }
+    throw new Error(message);
+  }
+  return raw;
+}
+
 export function listRemoteGroups(family: RemoteFamily) {
   return api<RemoteConnectionGroup[]>(`/api/remote-connection-groups?family=${encodeURIComponent(family)}`);
 }
@@ -97,7 +135,15 @@ export function deleteRemoteTag(id: number) {
 
 export function patchRemoteConnectionMeta(
   id: number,
-  body: { display_name?: string; note?: string; group_id?: number; clear_group?: boolean; tag_ids?: number[] }
+  body: {
+    display_name?: string;
+    note?: string;
+    group_id?: number;
+    clear_group?: boolean;
+    tag_ids?: number[];
+    proxy_url?: string;
+    clear_proxy?: boolean;
+  }
 ) {
   return api<RemoteConnection>(`/api/remote-connections/${id}`, {
     method: 'PATCH',

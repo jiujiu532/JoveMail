@@ -12,14 +12,14 @@ const gmailProviders = [
 ] satisfies FamilyConfig['providers'];
 
 const outlookProviders = [
-  { value: 'microsoft_graph' as const, label: 'Microsoft Graph', hint: 'client_id + refresh_token，scope 含 Mail.Read' },
+  { value: 'microsoft_graph' as const, label: 'Microsoft Graph', hint: 'client_id + refresh_token，scope 含 Mail.ReadWrite' },
   { value: 'microsoft_imap' as const, label: 'Microsoft IMAP', hint: 'client_id + refresh_token，scope 含 IMAP.AccessAsUser.All' }
 ] satisfies FamilyConfig['providers'];
 
 export function defaultScopesFor(providerKind: string): string {
   switch (providerKind) {
     case 'microsoft_graph':
-      return 'Mail.Read offline_access';
+      return 'https://graph.microsoft.com/Mail.ReadWrite offline_access';
     case 'microsoft_imap':
       return 'IMAP.AccessAsUser.All offline_access';
     default:

@@ -1,0 +1,3 @@
+-- Additive RemoteConnection.proxy_url_cipher is applied by GORM AutoMigrate
+-- after this version marker. Marker keeps a stable rollout boundary for
+-- per-connection outbound proxy configuration.

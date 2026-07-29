@@ -11,6 +11,28 @@ import (
 	"time"
 )
 
+// DefaultGraphScope is used when a connection has no explicit Graph scope.
+// Mail.ReadWrite is required for provider-side message delete.
+const DefaultGraphScope = "https://graph.microsoft.com/Mail.ReadWrite offline_access"
+
+// GraphAPIError is a non-token Graph HTTP failure (list/delete/etc.).
+type GraphAPIError struct {
+	StatusCode int
+	Body       string
+	Op         string
+}
+
+func (e *GraphAPIError) Error() string {
+	op := e.Op
+	if op == "" {
+		op = "graph"
+	}
+	if e.StatusCode > 0 {
+		return fmt.Sprintf("%s status %d: %s", op, e.StatusCode, e.Body)
+	}
+	return fmt.Sprintf("%s failed: %s", op, e.Body)
+}
+
 type GraphClient struct {
 	HTTPClient *http.Client
 	TokenURL   string
@@ -93,7 +115,7 @@ func (c *GraphClient) RefreshAccessToken(ctx context.Context, clientID, refreshT
 		return TokenRefreshResult{}, fmt.Errorf("microsoft client_id is required")
 	}
 	if scope == "" {
-		scope = "https://graph.microsoft.com/Mail.Read offline_access"
+		scope = DefaultGraphScope
 	}
 	form := url.Values{}
 	form.Set("client_id", clientID)
@@ -282,7 +304,35 @@ func (c *GraphClient) MarkMessageRead(ctx context.Context, accessToken, messageI
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("graph mark-read status %d: %s", resp.StatusCode, string(raw))
+		return &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph mark-read"}
+	}
+	return nil
+}
+
+// DeleteMessage permanently deletes a message via Microsoft Graph.
+// HTTP 404 is treated as success (already gone on the provider).
+func (c *GraphClient) DeleteMessage(ctx context.Context, accessToken, messageID string) error {
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return fmt.Errorf("graph message id is required")
+	}
+	endpoint := fmt.Sprintf("https://graph.microsoft.com/v1.0/me/messages/%s", url.PathEscape(messageID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if resp.StatusCode >= 300 {
+		return &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph delete"}
 	}
 	return nil
 }

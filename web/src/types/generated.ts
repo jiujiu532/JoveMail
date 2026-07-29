@@ -696,6 +696,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-connections/export-selected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量导出远程连接凭据
+         * @description 网页登录会话端点。消费一次性 verify_token，按 owner+family 导出选中连接为 text/plain 附件；每行 email----password----client_id----refresh_token。列表 JSON 仍脱敏；OpenAPI 示例不含真实 secret。
+         */
+        post: operations["exportSelectedRemoteConnections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/export/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 远程凭据导出二次验证
+         * @description 网页登录会话端点。校验当前用户登录口令后签发一次性 verify_token（默认 300 秒），用于随后的明文凭据导出。失败返回 need_verify。
+         */
+        post: operations["verifyRemoteExportPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-connections/refresh-jobs": {
         parameters: {
             query?: never;
@@ -1024,7 +1064,7 @@ export interface paths {
         post?: never;
         /**
          * 删除远程连接邮件
-         * @description 网页登录会话端点。删除连接作用域内的已导入邮件快照。
+         * @description 网页登录会话端点。对 microsoft_graph 先调用服务商侧删除，成功后再清理本地导入快照与附件 blob；IMAP 类连接返回明确不支持。需要 Mail.ReadWrite 写权限。
          */
         delete: operations["deleteRemoteMessage"];
         options?: never;
@@ -1792,6 +1832,12 @@ export interface components {
             success: boolean;
             usage?: components["schemas"]["Usage"];
         };
+        EnvelopeRemoteExportVerify: {
+            data: components["schemas"]["RemoteExportVerifyData"];
+            error: string | null;
+            success: boolean;
+            usage?: components["schemas"]["Usage"];
+        };
         EnvelopeRemoteGroup: {
             data: components["schemas"]["RemoteConnectionGroup"];
             error: string | null;
@@ -2187,6 +2233,8 @@ export interface components {
             /** Format: uint64 */
             owner_id: number;
             provider_kind: components["schemas"]["RemoteProviderKind"];
+            proxy_url_display?: string;
+            proxy_url_set?: boolean;
             resource?: string;
             scopes_json?: string;
             secret_kind?: string;
@@ -2204,6 +2252,8 @@ export interface components {
             group_id?: number;
             note?: string;
             provider_kind: components["schemas"]["RemoteProviderKind"];
+            /** @description 可选出站代理 URL 模板（http/https/socks5，可含 {mail}）。含密码时仅写入不回读；响应仅 proxy_url_set 与脱敏 proxy_url_display。 */
+            proxy_url?: string;
             resource?: string;
             scopes?: string;
             /** @description 写入凭据（Gmail 应用密码 / Outlook refresh_token / IMAP 密码）。响应永不回显。 */
@@ -2227,10 +2277,13 @@ export interface components {
         };
         RemoteConnectionMetaRequest: {
             clear_group?: boolean;
+            clear_proxy?: boolean;
             display_name?: string;
             /** Format: uint64 */
             group_id?: number;
             note?: string;
+            /** @description 更新出站代理 URL 模板；空字符串等同清除。 */
+            proxy_url?: string;
             tag_ids?: number[];
         };
         RemoteConnectionTag: {
@@ -2246,11 +2299,32 @@ export interface components {
             updated_at?: string;
         };
         RemoteCredentialUpdateRequest: {
+            clear_proxy?: boolean;
             client_id: string;
+            /** @description 可选出站代理 URL 模板；空字符串等同清除。 */
+            proxy_url?: string;
             /** @description 仅 Outlook 连接可用。写入 refresh_token，响应永不回显。 */
             refresh_token: string;
             resource?: string;
             scopes?: string;
+        };
+        RemoteExportSelectedRequest: {
+            /** @description 待导出的远程连接 ID（owner+family 过滤）。 */
+            ids: number[];
+            /** @description export/verify 签发的一次性 token。示例使用占位符 ONE_TIME_EXPORT_TOKEN。 */
+            verify_token: string;
+        };
+        RemoteExportVerifyData: {
+            /** Format: date-time */
+            expires_at?: string;
+            /** Format: int32 */
+            expires_in: number;
+            /** @description 一次性导出 token（短时有效）。示例使用占位符。 */
+            verify_token: string;
+        };
+        RemoteExportVerifyRequest: {
+            /** @description 当前用户登录口令（二次验证）。示例仅占位，禁止真实 secret。 */
+            login_password: string;
         };
         /**
          * @description 产品族：gmail 或 outlook。
@@ -6185,6 +6259,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeRemoteBulkResults"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    exportSelectedRemoteConnections: {
+        parameters: {
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 连接 ID 列表与二次验证 token。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "ids": [
+                 *         1,
+                 *         2
+                 *       ],
+                 *       "verify_token": "ONE_TIME_EXPORT_TOKEN"
+                 *     }
+                 */
+                "application/json": components["schemas"]["RemoteExportSelectedRequest"];
+            };
+        };
+        responses: {
+            /** @description text/plain 凭据导出附件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    verifyRemoteExportPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 登录口令二次验证。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "login_password": "YOUR_LOGIN_PASSWORD"
+                 *     }
+                 */
+                "application/json": components["schemas"]["RemoteExportVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteExportVerify"];
                 };
             };
             /** @description 请求参数错误 */

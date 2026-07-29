@@ -33,6 +33,10 @@ type remoteConnectionMetaRequest struct {
 	GroupID     *uint   `json:"group_id"`
 	ClearGroup  bool    `json:"clear_group"`
 	TagIDs      []uint  `json:"tag_ids"`
+	// ProxyURL sets or replaces the outbound proxy URL template (may include {mail}).
+	// Empty string or ClearProxy removes the proxy (direct egress).
+	ProxyURL   *string `json:"proxy_url"`
+	ClearProxy bool    `json:"clear_proxy"`
 }
 
 type remoteBatchImportRequest struct {
@@ -44,24 +48,26 @@ type remoteBulkIDsRequest struct {
 }
 
 type remoteConnectionDTO struct {
-	ID           uint                         `json:"id"`
-	OwnerID      uint                         `json:"owner_id"`
-	ProviderKind string                       `json:"provider_kind"`
-	Address      string                       `json:"address"`
-	DisplayName  string                       `json:"display_name"`
-	Note         string                       `json:"note,omitempty"`
-	GroupID      *uint                        `json:"group_id,omitempty"`
-	Status       string                       `json:"status"`
-	SecretKind   string                       `json:"secret_kind,omitempty"`
-	ScopesJSON   string                       `json:"scopes_json,omitempty"`
-	ClientID     string                       `json:"client_id,omitempty"`
-	Resource     string                       `json:"resource,omitempty"`
-	LastSyncAt   any                          `json:"last_sync_at,omitempty"`
-	LastError    string                       `json:"last_error,omitempty"`
-	Tags         []models.RemoteConnectionTag `json:"tags,omitempty"`
-	CreatedAt    any                          `json:"created_at"`
-	UpdatedAt    any                          `json:"updated_at"`
-	HasSecret    bool                         `json:"has_secret"`
+	ID              uint                         `json:"id"`
+	OwnerID         uint                         `json:"owner_id"`
+	ProviderKind    string                       `json:"provider_kind"`
+	Address         string                       `json:"address"`
+	DisplayName     string                       `json:"display_name"`
+	Note            string                       `json:"note,omitempty"`
+	GroupID         *uint                        `json:"group_id,omitempty"`
+	Status          string                       `json:"status"`
+	SecretKind      string                       `json:"secret_kind,omitempty"`
+	ScopesJSON      string                       `json:"scopes_json,omitempty"`
+	ClientID        string                       `json:"client_id,omitempty"`
+	Resource        string                       `json:"resource,omitempty"`
+	LastSyncAt      any                          `json:"last_sync_at,omitempty"`
+	LastError       string                       `json:"last_error,omitempty"`
+	Tags            []models.RemoteConnectionTag `json:"tags,omitempty"`
+	CreatedAt       any                          `json:"created_at"`
+	UpdatedAt       any                          `json:"updated_at"`
+	HasSecret       bool                         `json:"has_secret"`
+	ProxyURLSet     bool                         `json:"proxy_url_set"`
+	ProxyURLDisplay string                       `json:"proxy_url_display,omitempty"`
 }
 
 type remoteBatchItemResult struct {
@@ -79,8 +85,8 @@ type remoteBulkItemResult struct {
 	Imported     int    `json:"imported,omitempty"`
 }
 
-func toRemoteConnectionDTO(row models.RemoteConnection) remoteConnectionDTO {
-	return remoteConnectionDTO{
+func (h *Handler) toRemoteConnectionDTO(row models.RemoteConnection) remoteConnectionDTO {
+	dto := remoteConnectionDTO{
 		ID:           row.ID,
 		OwnerID:      row.OwnerID,
 		ProviderKind: row.ProviderKind,
@@ -99,7 +105,13 @@ func toRemoteConnectionDTO(row models.RemoteConnection) remoteConnectionDTO {
 		CreatedAt:    row.CreatedAt,
 		UpdatedAt:    row.UpdatedAt,
 		HasSecret:    strings.TrimSpace(row.SecretCipher) != "",
+		ProxyURLSet:  strings.TrimSpace(row.ProxyURLCipher) != "",
 	}
+	if dto.ProxyURLSet {
+		// Display is host-safe only; never return password or sealed cipher.
+		dto.ProxyURLDisplay = remotesync.MaskProxyURL(h.openSecret(row.ProxyURLCipher))
+	}
+	return dto
 }
 
 func requireRemoteFamilyQuery(c *gin.Context) (string, bool) {
@@ -321,6 +333,16 @@ func (h *Handler) patchRemoteConnectionMeta(c *gin.Context) {
 		}
 		connection.GroupID = req.GroupID
 	}
+	if req.ClearProxy {
+		connection.ProxyURLCipher = ""
+	} else if req.ProxyURL != nil {
+		sealed, err := h.sealProxyURL(*req.ProxyURL)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		connection.ProxyURLCipher = sealed
+	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(connection).Error; err != nil {
 			return err
@@ -334,7 +356,7 @@ func (h *Handler) patchRemoteConnectionMeta(c *gin.Context) {
 		return
 	}
 	_ = h.DB.Preload("Tags").First(connection, connection.ID)
-	ok(c, toRemoteConnectionDTO(*connection))
+	ok(c, h.toRemoteConnectionDTO(*connection))
 }
 
 func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
@@ -380,7 +402,7 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 			continue
 		}
 		result.Status = "created"
-		dto := toRemoteConnectionDTO(*row)
+		dto := h.toRemoteConnectionDTO(*row)
 		result.Connection = &dto
 		results = append(results, result)
 	}
@@ -532,18 +554,23 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 	if err != nil {
 		return nil, err
 	}
+	proxyCipher, err := h.sealProxyURL(req.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
 	row := models.RemoteConnection{
-		OwnerID:      ownerID,
-		ProviderKind: kind,
-		Address:      address,
-		DisplayName:  strings.TrimSpace(req.DisplayName),
-		Note:         models.ClampRemoteNote(req.Note),
-		Status:       "initial",
-		SecretCipher: secretCipher,
-		SecretKind:   secretKind,
-		ScopesJSON:   strings.TrimSpace(req.Scopes),
-		ClientID:     strings.TrimSpace(req.ClientID),
-		Resource:     strings.TrimSpace(req.Resource),
+		OwnerID:        ownerID,
+		ProviderKind:   kind,
+		Address:        address,
+		DisplayName:    strings.TrimSpace(req.DisplayName),
+		Note:           models.ClampRemoteNote(req.Note),
+		Status:         "initial",
+		SecretCipher:   secretCipher,
+		SecretKind:     secretKind,
+		ScopesJSON:     strings.TrimSpace(req.Scopes),
+		ClientID:       strings.TrimSpace(req.ClientID),
+		Resource:       strings.TrimSpace(req.Resource),
+		ProxyURLCipher: proxyCipher,
 	}
 	if req.GroupID != nil {
 		if err := h.validateConnectionGroup(ownerID, *req.GroupID, kind); err != nil {
@@ -568,6 +595,20 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 	_ = h.DB.Preload("Tags").First(&row, row.ID)
 	row.SecretCipher = ""
 	return &row, nil
+}
+
+// sealProxyURL validates and seals an outbound proxy URL template.
+// Empty input clears the proxy (returns empty cipher).
+func (h *Handler) sealProxyURL(plain string) (string, error) {
+	plain = strings.TrimSpace(plain)
+	if plain == "" {
+		return "", nil
+	}
+	// Validate template with a placeholder address so {mail} is accepted.
+	if _, err := remotesync.ExpandProxyURL(plain, "user@example.com"); err != nil {
+		return "", fmt.Errorf("invalid proxy_url")
+	}
+	return h.sealSecret(plain)
 }
 
 func (h *Handler) validateConnectionGroup(ownerID, groupID uint, providerKind string) error {

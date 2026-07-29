@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 )
 
@@ -24,6 +25,9 @@ func ClassifyRemoteError(err error) (public string, status string) {
 	if err == nil {
 		return "", ""
 	}
+	if isWritePermissionError(err) {
+		return "reauthorization required for write access", "reauthorization_required"
+	}
 	if isReauthorizationError(err) {
 		return "reauthorization required", "reauthorization_required"
 	}
@@ -41,6 +45,29 @@ func ClassifyRemoteError(err error) (public string, status string) {
 	}
 	// Still prefer generic message over provider prose for external surfaces.
 	return "remote provider request failed", "degraded"
+}
+
+func isWritePermissionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *GraphAPIError
+	if errors.As(err, &apiErr) {
+		if apiErr.StatusCode == http.StatusForbidden || apiErr.StatusCode == http.StatusUnauthorized {
+			return true
+		}
+		lower := strings.ToLower(apiErr.Body)
+		if strings.Contains(lower, "accessdenied") ||
+			strings.Contains(lower, "insufficientprivileges") ||
+			strings.Contains(lower, "mail.readwrite") ||
+			strings.Contains(lower, "erroraccessdenied") {
+			return true
+		}
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "accessdenied") ||
+		strings.Contains(lower, "insufficientprivileges") ||
+		strings.Contains(lower, "erroraccessdenied")
 }
 
 func isTransientNetworkError(err error) bool {

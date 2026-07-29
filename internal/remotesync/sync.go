@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"strings"
 	"time"
 
@@ -24,9 +26,10 @@ type Runner struct {
 	IMAPDialTLS  func(network, addr string) (interface { /* set via IMAPFetch.DialTLS */
 	}, error)
 	// For tests
-	IMAPFetchFunc  func(host, user, pass string, limit int) ([]IMAPMessage, error)
-	GraphListFunc  func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
-	GraphTokenFunc func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error)
+	IMAPFetchFunc   func(host, user, pass string, limit int) ([]IMAPMessage, error)
+	GraphListFunc   func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
+	GraphTokenFunc  func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error)
+	GraphDeleteFunc func(ctx context.Context, accessToken, messageID string) error
 }
 
 type Result struct {
@@ -123,16 +126,18 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 }
 
 func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, ownerID uint, refreshToken string, extra extraConfig) (int, error) {
-	client := r.Graph
-	if client == nil {
-		client = &GraphClient{}
+	client, err := r.graphClientFor(conn)
+	if err != nil {
+		return 0, err
 	}
 	scope := extra.GraphScope
 	if scope == "" && conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		scope = conn.ScopesJSON
 	}
+	if strings.TrimSpace(scope) == "" {
+		scope = DefaultGraphScope
+	}
 	var token TokenRefreshResult
-	var err error
 	if r.GraphTokenFunc != nil {
 		token, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
 	} else {
@@ -219,7 +224,11 @@ func (r *Runner) syncIMAP(ctx context.Context, conn *models.RemoteConnection, ow
 	if r.IMAPFetchFunc != nil {
 		list, err = r.IMAPFetchFunc(host, conn.Address, password, 20)
 	} else {
-		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, Pass: password}
+		dialTLS, dialErr := r.imapDialTLSFor(conn)
+		if dialErr != nil {
+			return 0, dialErr
+		}
+		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, Pass: password, DialTLS: dialTLS}
 		list, err = fetcher.FetchRecent(20)
 	}
 	if err != nil {
@@ -229,9 +238,9 @@ func (r *Runner) syncIMAP(ctx context.Context, conn *models.RemoteConnection, ow
 }
 
 func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConnection, ownerID uint, refreshToken string, extra extraConfig) (int, error) {
-	client := r.Graph
-	if client == nil {
-		client = &GraphClient{}
+	client, err := r.graphClientFor(conn)
+	if err != nil {
+		return 0, err
 	}
 	// Exchange refresh token for access token with IMAP scope.
 	scope := "https://outlook.office.com/IMAP.AccessAsUser.All offline_access"
@@ -241,7 +250,6 @@ func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 		scope = conn.ScopesJSON
 	}
 	var token TokenRefreshResult
-	var err error
 	if r.GraphTokenFunc != nil {
 		token, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
 	} else {
@@ -263,7 +271,11 @@ func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 		// test hook still uses password path; encode access as pass for tests
 		list, err = r.IMAPFetchFunc(host, conn.Address, token.AccessToken, 20)
 	} else {
-		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, AccessToken: token.AccessToken}
+		dialTLS, dialErr := r.imapDialTLSFor(conn)
+		if dialErr != nil {
+			return 0, dialErr
+		}
+		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, AccessToken: token.AccessToken, DialTLS: dialTLS}
 		list, err = fetcher.FetchRecent(20)
 	}
 	if err != nil {
@@ -454,4 +466,46 @@ func domainPart(addr string) string {
 		return "localhost"
 	}
 	return addr[at+1:]
+}
+
+// graphClientFor returns a GraphClient that uses the connection's outbound proxy
+// for token refresh and Graph HTTP. Test hooks keep r.Graph when set.
+func (r *Runner) graphClientFor(conn *models.RemoteConnection) (*GraphClient, error) {
+	if r.Graph != nil {
+		return r.Graph, nil
+	}
+	client := &GraphClient{}
+	httpClient, err := r.httpClientForConnection(conn)
+	if err != nil {
+		return nil, err
+	}
+	client.HTTPClient = httpClient
+	return client, nil
+}
+
+func (r *Runner) httpClientForConnection(conn *models.RemoteConnection) (*http.Client, error) {
+	expanded, err := r.expandedProxyURL(conn)
+	if err != nil {
+		return nil, err
+	}
+	return HTTPClientForProxy(expanded, 30*time.Second)
+}
+
+func (r *Runner) imapDialTLSFor(conn *models.RemoteConnection) (func(network, addr string) (net.Conn, error), error) {
+	expanded, err := r.expandedProxyURL(conn)
+	if err != nil {
+		return nil, err
+	}
+	return DialTLSForProxy(expanded, 25*time.Second)
+}
+
+func (r *Runner) expandedProxyURL(conn *models.RemoteConnection) (string, error) {
+	if conn == nil || strings.TrimSpace(conn.ProxyURLCipher) == "" {
+		return "", nil
+	}
+	raw, err := OpenProxyURL(r.Secrets, conn.ProxyURLCipher)
+	if err != nil {
+		return "", fmt.Errorf("proxy secret unavailable")
+	}
+	return ExpandProxyURL(raw, conn.Address)
 }

@@ -53,6 +53,8 @@ type Handler struct {
 	DNSChecker   domain.DNSChecker
 	APIKeys      auth.APIKeyService
 	Sessions     auth.SessionService
+	// ExportTokens issues one-time session export tokens after password re-verify.
+	ExportTokens *auth.ExportTokenStore
 	Hub          *events.Hub
 	DomainHealth *jobs.DomainHealthJob
 	RateLimiter  *ratelimit.Limiter
@@ -207,6 +209,8 @@ func NewRouter(h *Handler) *gin.Engine {
 	extGroup.POST("/remote-connections/batch", h.batchImportRemoteConnections)
 	extGroup.POST("/remote-connections/bulk-sync", h.bulkSyncRemoteConnections)
 	extGroup.POST("/remote-connections/bulk-delete", h.bulkDeleteRemoteConnections)
+	extGroup.POST("/remote-connections/export/verify", h.verifyRemoteExportPassword)
+	extGroup.POST("/remote-connections/export-selected", h.exportSelectedRemoteConnections)
 	extGroup.POST("/remote-connections/refresh-jobs", h.createRemoteRefreshJob)
 	extGroup.GET("/remote-connections/refresh-jobs", h.listRemoteRefreshJobs)
 	extGroup.GET("/remote-connections/refresh-jobs/:id", h.getRemoteRefreshJob)

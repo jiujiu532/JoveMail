@@ -13,6 +13,7 @@ type Props = {
   clientId: string;
   scopes: string;
   resource: string;
+  proxyUrl: string;
   onProviderKindChange: (value: ProviderKind) => void;
   onShowAdvancedChange: (value: boolean) => void;
   onAddressChange: (value: string) => void;
@@ -21,6 +22,7 @@ type Props = {
   onClientIdChange: (value: string) => void;
   onScopesChange: (value: string) => void;
   onResourceChange: (value: string) => void;
+  onProxyUrlChange: (value: string) => void;
 };
 
 export function ConnectionCreateForm({
@@ -33,6 +35,7 @@ export function ConnectionCreateForm({
   clientId,
   scopes,
   resource,
+  proxyUrl,
   onProviderKindChange,
   onShowAdvancedChange,
   onAddressChange,
@@ -40,7 +43,8 @@ export function ConnectionCreateForm({
   onDisplayNameChange,
   onClientIdChange,
   onScopesChange,
-  onResourceChange
+  onResourceChange,
+  onProxyUrlChange
 }: Props) {
   const visibleProviders = config.providers.filter((item) => showAdvanced || !item.advanced);
   const providerMeta = config.providers.find((item) => item.value === providerKind);
@@ -164,6 +168,20 @@ export function ConnectionCreateForm({
             </label>
           </>
         ) : null}
+
+        <label className="api-key-field">
+          <span className="field-label-with-tip">
+            出站代理（可选）
+            <InfoTip text="Token 刷新与 Graph/IMAP 取信走同一代理。支持 http/https/socks5；可用 {mail} 代入邮箱地址。含密码时仅写入，列表只显示脱敏 host。" />
+          </span>
+          <input
+            className="input mono-input"
+            value={proxyUrl}
+            onChange={(event) => onProxyUrlChange(event.target.value)}
+            placeholder="socks5://user:pass@host:1080 或 http://{mail}:pass@host:8080"
+            autoComplete="off"
+          />
+        </label>
       </div>
       <p className="automation-hint">{providerMeta?.hint}</p>
     </section>

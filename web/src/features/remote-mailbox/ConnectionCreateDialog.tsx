@@ -25,6 +25,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
   const [clientId, setClientId] = useState('');
   const [scopes, setScopes] = useState(defaultScopesFor(config.defaultProvider));
   const [resource, setResource] = useState('');
+  const [proxyUrl, setProxyUrl] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -36,6 +37,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
     setClientId('');
     setScopes(defaultScopesFor(config.defaultProvider));
     setResource('');
+    setProxyUrl('');
   }, [config.defaultProvider, open]);
 
   const createConnection = useMutation({
@@ -51,7 +53,8 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
         secret_kind: secretKindFor(providerKind),
         scopes: scopes.trim() || defaultScopesFor(providerKind) || undefined,
         client_id: clientId.trim() || undefined,
-        resource: resource.trim() || undefined
+        resource: resource.trim() || undefined,
+        proxy_url: proxyUrl.trim() || undefined
       });
     },
     onSuccess: async () => {
@@ -98,6 +101,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
         clientId={clientId}
         scopes={scopes}
         resource={resource}
+        proxyUrl={proxyUrl}
         onProviderKindChange={setProviderKind}
         onShowAdvancedChange={setShowAdvanced}
         onAddressChange={setAddress}
@@ -106,6 +110,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
         onClientIdChange={setClientId}
         onScopesChange={setScopes}
         onResourceChange={setResource}
+        onProxyUrlChange={setProxyUrl}
       />
 
       <div className="remote-dialog-footer">

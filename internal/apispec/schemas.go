@@ -417,7 +417,37 @@ func Schemas() map[string]Schema {
 			"tags":          arraySchema(schemaRef("RemoteConnectionTag")),
 			"created_at":    stringSchema("date-time"),
 			"updated_at":    stringSchema("date-time"),
-			"has_secret":    boolSchema(),
+			"has_secret":        boolSchema(),
+			"proxy_url_set":     boolSchema(),
+			"proxy_url_display": stringSchema(""),
+		}),
+		"RemoteExportVerifyRequest": objectSchema([]string{"login_password"}, map[string]any{
+			"login_password": Schema{
+				"type":        "string",
+				"writeOnly":   true,
+				"description": "当前用户登录口令（二次验证）。示例仅占位，禁止真实 secret。",
+			},
+		}),
+		"RemoteExportVerifyData": objectSchema([]string{"verify_token", "expires_in"}, map[string]any{
+			"verify_token": Schema{
+				"type":        "string",
+				"description": "一次性导出 token（短时有效）。示例使用占位符。",
+			},
+			"expires_in": integerSchema("int32"),
+			"expires_at": stringSchema("date-time"),
+		}),
+		"RemoteExportSelectedRequest": objectSchema([]string{"ids", "verify_token"}, map[string]any{
+			"ids": Schema{
+				"type":        "array",
+				"maxItems":    50,
+				"items":       integerSchema("uint64"),
+				"description": "待导出的远程连接 ID（owner+family 过滤）。",
+			},
+			"verify_token": Schema{
+				"type":        "string",
+				"writeOnly":   true,
+				"description": "export/verify 签发的一次性 token。示例使用占位符 ONE_TIME_EXPORT_TOKEN。",
+			},
 		}),
 		"RemoteConnectionCreateRequest": objectSchema([]string{"provider_kind", "address", "secret"}, map[string]any{
 			"provider_kind": schemaRef("RemoteProviderKind"),
@@ -435,6 +465,11 @@ func Schemas() map[string]Schema {
 			"scopes":      stringSchema(""),
 			"client_id":   stringSchema(""),
 			"resource":    stringSchema(""),
+			"proxy_url": Schema{
+				"type":        "string",
+				"writeOnly":   true,
+				"description": "可选出站代理 URL 模板（http/https/socks5，可含 {mail}）。含密码时仅写入不回读；响应仅 proxy_url_set 与脱敏 proxy_url_display。",
+			},
 		}),
 		"RemoteConnectionMetaRequest": objectSchema(nil, map[string]any{
 			"display_name": stringSchema(""),
@@ -442,6 +477,12 @@ func Schemas() map[string]Schema {
 			"group_id":     integerSchema("uint64"),
 			"clear_group":  boolSchema(),
 			"tag_ids":      arraySchema(integerSchema("uint64")),
+			"proxy_url": Schema{
+				"type":        "string",
+				"writeOnly":   true,
+				"description": "更新出站代理 URL 模板；空字符串等同清除。",
+			},
+			"clear_proxy": boolSchema(),
 		}),
 		"RemoteBatchImportRequest": objectSchema([]string{"connections"}, map[string]any{
 			"connections": Schema{
@@ -549,6 +590,12 @@ func Schemas() map[string]Schema {
 			},
 			"scopes":   stringSchema(""),
 			"resource": stringSchema(""),
+			"proxy_url": Schema{
+				"type":        "string",
+				"writeOnly":   true,
+				"description": "可选出站代理 URL 模板；空字符串等同清除。",
+			},
+			"clear_proxy": boolSchema(),
 		}),
 		"RemoteGroupCreateRequest": objectSchema([]string{"name", "family"}, map[string]any{
 			"name":       stringSchema(""),
@@ -595,6 +642,7 @@ func EnvelopeSchemas() map[string]Schema {
 		"EnvelopeWebhookDeliveries":   "WebhookDeliveryPage",
 		"EnvelopeDeleted":           "DeletedData",
 		"EnvelopeOk":                "OkData",
+		"EnvelopeRemoteExportVerify": "RemoteExportVerifyData",
 		"EnvelopeRemoteConnection":   "RemoteConnection",
 		"EnvelopeRemoteSyncResult":   "RemoteSyncResult",
 		"EnvelopeRemoteBatchImport":  "RemoteBatchImportData",

@@ -21,12 +21,16 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
   const [tagIds, setTagIds] = useState<number[]>(
     Array.isArray(connection.tags) ? connection.tags.map((tag) => tag.id) : []
   );
+  const [proxyUrl, setProxyUrl] = useState('');
+  const [clearProxy, setClearProxy] = useState(false);
 
   useEffect(() => {
     setDisplayName(connection.display_name || '');
     setNote(connection.note || '');
     setGroupId(connection.group_id ?? '');
     setTagIds(Array.isArray(connection.tags) ? connection.tags.map((tag) => tag.id) : []);
+    setProxyUrl('');
+    setClearProxy(false);
     // 仅在切换到不同连接（id 变化）时才用 props 重置表单；同一连接在后台
     // 刷新（列表 refetch 换了对象引用但 id 不变）时不应覆盖用户尚未保存的编辑。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -48,7 +52,8 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
         display_name: displayName.trim(),
         note: note.trim(),
         ...(clearGroup ? { clear_group: true } : { group_id: Number(groupId) }),
-        tag_ids: tagIds
+        tag_ids: tagIds,
+        ...(clearProxy ? { clear_proxy: true } : proxyUrl.trim() ? { proxy_url: proxyUrl.trim() } : {})
       });
     },
     onSuccess: async () => {
@@ -129,6 +134,38 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
             )}
           </div>
         </div>
+        <label className="api-key-field">
+          <span className="field-label-with-tip">
+            出站代理
+          </span>
+          <div className="automation-muted-cell" style={{ marginBottom: 6 }}>
+            {connection.proxy_url_set
+              ? `已配置：${connection.proxy_url_display || '（脱敏显示）'}`
+              : '未配置（直连）'}
+          </div>
+          <input
+            className="input mono-input"
+            value={proxyUrl}
+            onChange={(event) => {
+              setProxyUrl(event.target.value);
+              if (event.target.value.trim()) setClearProxy(false);
+            }}
+            placeholder="留空表示不修改；填写则覆盖。支持 {mail}"
+            autoComplete="off"
+            disabled={clearProxy}
+          />
+          <label className="remote-checkbox-row" style={{ marginTop: 8 }}>
+            <input
+              type="checkbox"
+              checked={clearProxy}
+              onChange={(event) => {
+                setClearProxy(event.target.checked);
+                if (event.target.checked) setProxyUrl('');
+              }}
+            />
+            <span>清除代理（改为直连）</span>
+          </label>
+        </label>
       </div>
     </section>
   );

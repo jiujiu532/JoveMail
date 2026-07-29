@@ -23,7 +23,7 @@ describe('remote mailbox family config', () => {
   });
 
   it('maps Microsoft scopes and secret kinds', () => {
-    expect(defaultScopesFor('microsoft_graph')).toContain('Mail.Read');
+    expect(defaultScopesFor('microsoft_graph')).toContain('Mail.ReadWrite');
     expect(defaultScopesFor('microsoft_imap')).toContain('IMAP.AccessAsUser.All');
     expect(secretKindFor('microsoft_graph')).toBe('oauth_refresh');
     expect(secretKindFor('gmail_imap')).toBe('app_password');

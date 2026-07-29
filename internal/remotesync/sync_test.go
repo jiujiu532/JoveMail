@@ -3,6 +3,7 @@ package remotesync
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -301,6 +302,75 @@ func TestSyncConnectionUsesRotatedRefreshTokenUnderConcurrency(t *testing.T) {
 	}
 	if plain != "RT3" {
 		t.Fatalf("stored refresh token = %q, want RT3", plain)
+	}
+}
+
+func TestGraphClientUsesConnectionProxy(t *testing.T) {
+	// Given: sealed proxy URL on connection; no test Graph hook so graphClientFor builds HTTP client.
+	db, err := gorm.Open(sqlite.Open("file:remotesync-proxy?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+		t.Fatal(err)
+	}
+	ciph, err := secret.New("unit-test-secret-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyCipher, err := ciph.Seal("http://user:pass@proxy.example:8080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretCipher, _ := ciph.Seal("refresh")
+	conn := models.RemoteConnection{
+		OwnerID: 9, ProviderKind: "microsoft_graph", Address: "u@outlook.com",
+		SecretCipher: secretCipher, SecretKind: "oauth_refresh", ClientID: "cid",
+		ProxyURLCipher: proxyCipher,
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	runner := &Runner{DB: db, Secrets: ciph}
+	client, err := runner.graphClientFor(&conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.HTTPClient == nil {
+		t.Fatal("expected proxied HTTP client")
+	}
+	transport, ok := client.HTTPClient.Transport.(*http.Transport)
+	if !ok || transport.Proxy == nil {
+		t.Fatal("expected http.Transport with Proxy")
+	}
+	req, _ := http.NewRequest(http.MethodGet, "https://graph.microsoft.com", nil)
+	proxyURL, err := transport.Proxy(req)
+	if err != nil || proxyURL == nil {
+		t.Fatalf("proxy resolve err=%v url=%v", err, proxyURL)
+	}
+	if proxyURL.Host != "proxy.example:8080" {
+		t.Fatalf("proxy host = %q", proxyURL.Host)
+	}
+	// password must be present for actual dial (not leaked via MaskProxyURL path)
+	if pass, ok := proxyURL.User.Password(); !ok || pass != "pass" {
+		t.Fatalf("proxy password missing")
+	}
+}
+
+func TestExpandedProxyURLSubstitutesMail(t *testing.T) {
+	ciph, err := secret.New("unit-test-secret-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, _ := ciph.Seal("socks5://{mail}:pw@127.0.0.1:1080")
+	runner := &Runner{Secrets: ciph}
+	conn := &models.RemoteConnection{Address: "a@b.com", ProxyURLCipher: sealed}
+	got, err := runner.expandedProxyURL(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "socks5://a%40b.com:pw@127.0.0.1:1080" {
+		t.Fatalf("got %q", got)
 	}
 }
 

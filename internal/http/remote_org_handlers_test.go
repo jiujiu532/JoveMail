@@ -148,3 +148,66 @@ func TestRemoteBulkDeleteFailClosed(t *testing.T) {
 		t.Fatalf("foreign connection deleted")
 	}
 }
+
+func TestRemoteConnectionProxyURLSealedAndMasked(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+
+	// Create with proxy URL containing password + {mail}.
+	body := []byte(`{"provider_kind":"gmail_imap","address":"ops@gmail.com","secret":"app-pass","proxy_url":"http://{mail}:s3cret@proxy.example:8080"}`)
+	context, recorder := remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.createRemoteConnection(context)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	payload := recorder.Body.String()
+	if strings.Contains(payload, "s3cret") || strings.Contains(payload, "proxy_url_cipher") {
+		t.Fatalf("create response leaked proxy secret: %s", payload)
+	}
+	var createEnvelope struct {
+		Data remoteConnectionDTO `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &createEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if !createEnvelope.Data.ProxyURLSet {
+		t.Fatalf("proxy_url_set = false")
+	}
+	if createEnvelope.Data.ProxyURLDisplay == "" || strings.Contains(createEnvelope.Data.ProxyURLDisplay, "s3cret") {
+		t.Fatalf("proxy_url_display = %q", createEnvelope.Data.ProxyURLDisplay)
+	}
+
+	var stored models.RemoteConnection
+	if err := handler.DB.First(&stored, createEnvelope.Data.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(stored.ProxyURLCipher) == "" {
+		t.Fatal("proxy cipher not stored")
+	}
+	if strings.Contains(stored.ProxyURLCipher, "s3cret") && !strings.HasPrefix(stored.ProxyURLCipher, "enc:") && !strings.HasPrefix(stored.ProxyURLCipher, "v1:") {
+		t.Fatalf("proxy stored as plaintext without seal prefix: %q", stored.ProxyURLCipher)
+	}
+
+	// Patch clear proxy.
+	patchBody := []byte(`{"clear_proxy":true}`)
+	context, recorder = remoteContext(http.MethodPatch, "/", patchBody, user)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(stored.ID), 10)}}
+	handler.patchRemoteConnectionMeta(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("patch status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if err := handler.DB.First(&stored, stored.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(stored.ProxyURLCipher) != "" {
+		t.Fatalf("proxy not cleared: %q", stored.ProxyURLCipher)
+	}
+
+	// Invalid proxy rejected.
+	bad := []byte(`{"provider_kind":"gmail_imap","address":"bad@gmail.com","secret":"x","proxy_url":"ftp://proxy.example"}`)
+	context, recorder = remoteContext(http.MethodPost, "/?family=gmail", bad, user)
+	handler.createRemoteConnection(context)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("invalid proxy status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+

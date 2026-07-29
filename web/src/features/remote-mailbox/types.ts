@@ -36,6 +36,8 @@ export type RemoteConnection = {
   last_sync_at?: string;
   last_error?: string;
   has_secret?: boolean;
+  proxy_url_set?: boolean;
+  proxy_url_display?: string;
   tags?: RemoteConnectionTag[];
   created_at?: string;
   updated_at?: string;
@@ -90,6 +92,8 @@ export type CreateConnectionInput = {
   scopes?: string;
   client_id?: string;
   resource?: string;
+  /** Write-only outbound proxy URL template; may include {mail}. */
+  proxy_url?: string;
 };
 
 export type RemoteMessageSummary = MessageSummary;

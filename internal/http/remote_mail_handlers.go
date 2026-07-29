@@ -81,16 +81,16 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{
-		"connection_id":          connection.ID,
-		"address":                connection.Address,
-		"provider_kind":          connection.ProviderKind,
-		"requested_email":        resolved.RequestedEmail,
-		"resolved_email":         resolved.ResolvedEmail,
-		"fallback_used":          resolved.FallbackUsed,
-		"matched_via":            resolved.MatchedVia,
-		"folder":                 result.Folder,
-		"source":                 result.Source,
-		"messages":               result.Messages,
+		"connection_id":   connection.ID,
+		"address":         connection.Address,
+		"provider_kind":   connection.ProviderKind,
+		"requested_email": resolved.RequestedEmail,
+		"resolved_email":  resolved.ResolvedEmail,
+		"fallback_used":   resolved.FallbackUsed,
+		"matched_via":     resolved.MatchedVia,
+		"folder":          result.Folder,
+		"source":          result.Source,
+		"messages":        result.Messages,
 	})
 }
 
@@ -195,7 +195,7 @@ func (h *Handler) listRemoteMailAccounts(c *gin.Context) {
 	}
 	out := make([]remoteConnectionDTO, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toRemoteConnectionDTO(row))
+		out = append(out, h.toRemoteConnectionDTO(row))
 	}
 	ok(c, gin.H{"accounts": out, "total": len(out)})
 }

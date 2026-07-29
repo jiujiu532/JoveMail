@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"jovemail/internal/mailstore"
+	"jovemail/internal/remotesync"
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -135,7 +137,10 @@ func TestRemoteDeleteMessageCleansDependents(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler.MailStore = store
-	conn := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "a@gmail.com"}
+	conn := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "a@outlook.com",
+		SecretKind: "oauth_refresh", SecretCipher: "enc:refresh", ClientID: "client",
+	}
 	if err := handler.DB.Create(&conn).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -144,16 +149,27 @@ func TestRemoteDeleteMessageCleansDependents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	providerKey := "graph:" + strconv.FormatUint(uint64(conn.ID), 10) + ":graph-msg-1"
 	msg := models.Message{
 		ID: "m1", OwnerID: &ownerID, RemoteConnectionID: &conn.ID,
-		Recipient: conn.Address, RecipientLocal: "a", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
-		FromAddress: "s@example.test", Subject: "s", RawStorageKey: rawKey,
+		Recipient: conn.Address, RecipientLocal: "a", RecipientDomain: "outlook.com", RootDomain: "outlook.com",
+		FromAddress: "s@example.test", Subject: "s", RawStorageKey: rawKey, ProviderMessageKey: providerKey,
 	}
 	if err := handler.DB.Create(&msg).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := handler.DB.Create(&models.ExtractionResult{MessageID: msg.ID, RuleID: 1, RuleName: "r", Label: "l", SourceField: "subject", Value: "v"}).Error; err != nil {
 		t.Fatal(err)
+	}
+	var deletedID string
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
+			return remotesync.TokenRefreshResult{AccessToken: "access"}, nil
+		}
+		runner.GraphDeleteFunc = func(ctx context.Context, accessToken, messageID string) error {
+			deletedID = messageID
+			return nil
+		}
 	}
 	context, recorder := remoteContext(http.MethodDelete, "/", nil, user)
 	context.Params = gin.Params{
@@ -164,11 +180,97 @@ func TestRemoteDeleteMessageCleansDependents(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
+	if deletedID != "graph-msg-1" {
+		t.Fatalf("provider delete id=%q", deletedID)
+	}
 	var msgCount, extractCount int64
 	handler.DB.Unscoped().Model(&models.Message{}).Where("id = ?", msg.ID).Count(&msgCount)
 	handler.DB.Model(&models.ExtractionResult{}).Where("message_id = ?", msg.ID).Count(&extractCount)
 	if msgCount != 0 || extractCount != 0 {
 		t.Fatalf("msg=%d extract=%d", msgCount, extractCount)
+	}
+}
+
+func TestRemoteDeleteMessageIMAPUnsupported(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	conn := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "a@gmail.com"}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := user.ID
+	msg := models.Message{
+		ID: "m-imap", OwnerID: &ownerID, RemoteConnectionID: &conn.ID,
+		Recipient: conn.Address, RecipientLocal: "a", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+		FromAddress: "s@example.test", Subject: "s", ProviderMessageKey: "imap:1:d:s",
+	}
+	if err := handler.DB.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	context, recorder := remoteContext(http.MethodDelete, "/", nil, user)
+	context.Params = gin.Params{
+		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
+		{Key: "message_id", Value: msg.ID},
+	}
+	handler.deleteRemoteMessage(context)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "not supported") {
+		t.Fatalf("body=%s", recorder.Body.String())
+	}
+	var msgCount int64
+	handler.DB.Model(&models.Message{}).Where("id = ?", msg.ID).Count(&msgCount)
+	if msgCount != 1 {
+		t.Fatalf("local message should remain, count=%d", msgCount)
+	}
+}
+
+func TestRemoteDeleteMessageWritePermissionPublicError(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	conn := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "a@outlook.com",
+		SecretKind: "oauth_refresh", SecretCipher: "enc:refresh", ClientID: "client",
+	}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := user.ID
+	providerKey := "graph:" + strconv.FormatUint(uint64(conn.ID), 10) + ":g1"
+	msg := models.Message{
+		ID: "m-write", OwnerID: &ownerID, RemoteConnectionID: &conn.ID,
+		Recipient: conn.Address, RecipientLocal: "a", RecipientDomain: "outlook.com", RootDomain: "outlook.com",
+		FromAddress: "s@example.test", Subject: "s", ProviderMessageKey: providerKey,
+	}
+	if err := handler.DB.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
+			return remotesync.TokenRefreshResult{AccessToken: "access"}, nil
+		}
+		runner.GraphDeleteFunc = func(ctx context.Context, accessToken, messageID string) error {
+			return &remotesync.GraphAPIError{
+				StatusCode: http.StatusForbidden,
+				Body:       `{"error":{"code":"ErrorAccessDenied","message":"Access is denied. Check credentials and try again."}}`,
+				Op:         "graph delete",
+			}
+		}
+	}
+	context, recorder := remoteContext(http.MethodDelete, "/", nil, user)
+	context.Params = gin.Params{
+		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
+		{Key: "message_id", Value: msg.ID},
+	}
+	handler.deleteRemoteMessage(context)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "reauthorization required for write access") {
+		t.Fatalf("body=%s", body)
+	}
+	if strings.Contains(strings.ToLower(body), "access is denied") || strings.Contains(body, "ErrorAccessDenied") {
+		t.Fatalf("leaked provider detail: %s", body)
 	}
 }
 

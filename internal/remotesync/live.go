@@ -124,17 +124,88 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	}
 }
 
+// DeleteProviderMessage deletes a message on the remote provider when supported.
+// microsoft_graph: Graph DELETE. IMAP providers return a clear unsupported error.
+func (r *Runner) DeleteProviderMessage(ctx context.Context, connectionID, ownerID uint, providerMessageKey string) error {
+	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
+	if err != nil {
+		return err
+	}
+	switch conn.ProviderKind {
+	case "microsoft_graph":
+		graphID, ok := parseGraphProviderMessageID(providerMessageKey, conn.ID)
+		if !ok || graphID == "" {
+			return fmt.Errorf("graph provider message id missing")
+		}
+		isMicrosoft := true
+		_ = isMicrosoft
+		if r.RefreshLocks != nil {
+			release := r.RefreshLocks.Lock(conn.ID)
+			defer release()
+		}
+		plain, err := r.decryptLatestSecret(ctx, conn)
+		if err != nil || strings.TrimSpace(plain) == "" {
+			return fmt.Errorf("secret unavailable")
+		}
+		client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
+		if err != nil {
+			return err
+		}
+		if r.GraphDeleteFunc != nil {
+			return r.GraphDeleteFunc(ctx, accessToken, graphID)
+		}
+		return client.DeleteMessage(ctx, accessToken, graphID)
+	case "microsoft_imap", "gmail_imap", "generic_imap":
+		return fmt.Errorf("provider-side delete is not supported for %s", conn.ProviderKind)
+	default:
+		return fmt.Errorf("unsupported provider %s", conn.ProviderKind)
+	}
+}
+
+// parseGraphProviderMessageID extracts the Graph message id from stored keys.
+// Canonical form: graph:{connectionID}:{graphMessageID}
+// Also accepts a bare Graph id when no colon-prefixed scheme is present.
+func parseGraphProviderMessageID(key string, connectionID uint) (string, bool) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", false
+	}
+	lower := strings.ToLower(key)
+	prefix := fmt.Sprintf("graph:%d:", connectionID)
+	if strings.HasPrefix(lower, strings.ToLower(prefix)) {
+		// Preserve original id casing after the known prefix length.
+		return strings.TrimSpace(key[len(prefix):]), true
+	}
+	if strings.HasPrefix(lower, "graph:") {
+		// graph:{id} without connection id, or mismatched connection — take last segment.
+		parts := strings.SplitN(key, ":", 3)
+		if len(parts) == 3 {
+			return strings.TrimSpace(parts[2]), true
+		}
+		if len(parts) == 2 {
+			return strings.TrimSpace(parts[1]), true
+		}
+	}
+	if strings.HasPrefix(lower, "imap:") {
+		return "", false
+	}
+	// Bare provider id from live list / headers.
+	return key, true
+}
+
 func (r *Runner) graphAccess(ctx context.Context, conn *models.RemoteConnection, refreshToken string, extra extraConfig) (*GraphClient, string, error) {
-	client := r.Graph
-	if client == nil {
-		client = &GraphClient{}
+	client, err := r.graphClientFor(conn)
+	if err != nil {
+		return nil, "", err
 	}
 	scope := extra.GraphScope
 	if scope == "" && conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		scope = conn.ScopesJSON
 	}
+	if strings.TrimSpace(scope) == "" {
+		scope = DefaultGraphScope
+	}
 	var token TokenRefreshResult
-	var err error
 	if r.GraphTokenFunc != nil {
 		token, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
 	} else {
@@ -321,9 +392,9 @@ func (r *Runner) MarkLiveMessageRead(ctx context.Context, connectionID, ownerID 
 }
 
 func (r *Runner) liveMicrosoftIMAP(ctx context.Context, conn *models.RemoteConnection, refreshToken string, extra extraConfig, query LiveQuery) ([]LiveMessage, error) {
-	client := r.Graph
-	if client == nil {
-		client = &GraphClient{}
+	client, err := r.graphClientFor(conn)
+	if err != nil {
+		return nil, err
 	}
 	scope := "https://outlook.office.com/IMAP.AccessAsUser.All offline_access"
 	if extra.GraphScope != "" {
@@ -332,7 +403,6 @@ func (r *Runner) liveMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 		scope = conn.ScopesJSON
 	}
 	var token TokenRefreshResult
-	var err error
 	if r.GraphTokenFunc != nil {
 		token, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
 	} else {
@@ -348,7 +418,7 @@ func (r *Runner) liveMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 	if host == "" {
 		host = "outlook.office365.com"
 	}
-	return r.fetchIMAPLive(host, extra.IMAPPort, conn.Address, "", token.AccessToken, query)
+	return r.fetchIMAPLive(conn, host, extra.IMAPPort, conn.Address, "", token.AccessToken, query)
 }
 
 func (r *Runner) livePasswordIMAP(ctx context.Context, conn *models.RemoteConnection, password string, extra extraConfig, query LiveQuery) ([]LiveMessage, error) {
@@ -369,14 +439,18 @@ func (r *Runner) livePasswordIMAP(ctx context.Context, conn *models.RemoteConnec
 		}
 		return out, nil
 	}
-	return r.fetchIMAPLive(host, extra.IMAPPort, conn.Address, password, "", query)
+	return r.fetchIMAPLive(conn, host, extra.IMAPPort, conn.Address, password, "", query)
 }
 
-func (r *Runner) fetchIMAPLive(host string, port int, user, pass, accessToken string, query LiveQuery) ([]LiveMessage, error) {
+func (r *Runner) fetchIMAPLive(conn *models.RemoteConnection, host string, port int, user, pass, accessToken string, query LiveQuery) ([]LiveMessage, error) {
 	// folder=all: merge inbox + junk candidates (best-effort).
 	folders := []string{query.Folder}
 	if models.NormalizeRemoteFolder(query.Folder) == "all" {
 		folders = []string{"inbox", "junk"}
+	}
+	dialTLS, dialErr := r.imapDialTLSFor(conn)
+	if dialErr != nil {
+		return nil, dialErr
 	}
 	var merged []LiveMessage
 	var lastErr error
@@ -387,6 +461,7 @@ func (r *Runner) fetchIMAPLive(host string, port int, user, pass, accessToken st
 			fetcher := &IMAPFetch{
 				Host: host, Port: port, User: user, Pass: pass, AccessToken: accessToken,
 				Folder: name, Subject: query.Subject, From: query.From, Keyword: query.Q,
+				DialTLS: dialTLS,
 			}
 			list, err = fetcher.FetchRecent(query.Top + query.Skip)
 			if err == nil {

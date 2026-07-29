@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"jovemail/internal/auth"
 	"jovemail/internal/config"
 	"jovemail/internal/models"
 	"jovemail/internal/remotesync"
@@ -25,7 +26,7 @@ func newRemoteHandlerTest(t *testing.T) (*Handler, *models.User, *models.User) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.RemoteConnection{}, &models.RemoteAlias{}, &models.Message{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.RemoteConnection{}, &models.RemoteAlias{}, &models.Message{}, &models.AuditLog{}); err != nil {
 		t.Fatal(err)
 	}
 	first := &models.User{Email: "first@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
@@ -36,7 +37,7 @@ func newRemoteHandlerTest(t *testing.T) (*Handler, *models.User, *models.User) {
 	if err := db.Create(second).Error; err != nil {
 		t.Fatal(err)
 	}
-	return &Handler{Config: config.Config{DevMode: true}, DB: db}, first, second
+	return &Handler{Config: config.Config{DevMode: true}, DB: db, ExportTokens: auth.NewExportTokenStore()}, first, second
 }
 
 func remoteContext(method, path string, body []byte, user *models.User) (*gin.Context, *httptest.ResponseRecorder) {

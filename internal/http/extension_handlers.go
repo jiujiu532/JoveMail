@@ -202,6 +202,9 @@ type remoteConnectionRequest struct {
 	Scopes       string `json:"scopes"`
 	ClientID     string `json:"client_id"`
 	Resource     string `json:"resource"`
+	// ProxyURL is an optional outbound proxy template (http/https/socks5), may contain {mail}.
+	// Write-only; responses expose proxy_url_set + proxy_url_display only.
+	ProxyURL string `json:"proxy_url"`
 }
 
 func (h *Handler) listRemoteConnections(c *gin.Context) {
@@ -243,7 +246,7 @@ func (h *Handler) listRemoteConnections(c *gin.Context) {
 	}
 	out := make([]remoteConnectionDTO, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toRemoteConnectionDTO(row))
+		out = append(out, h.toRemoteConnectionDTO(row))
 	}
 	ok(c, out)
 }
@@ -267,7 +270,7 @@ func (h *Handler) createRemoteConnection(c *gin.Context) {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	created(c, toRemoteConnectionDTO(*row))
+	created(c, h.toRemoteConnectionDTO(*row))
 }
 
 func (h *Handler) deleteRemoteConnection(c *gin.Context) {

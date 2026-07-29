@@ -123,6 +123,7 @@ func Run(ctx context.Context) error {
 		AuditLogger:  auditLogger,
 		MailStore:    store,
 		Secrets:      secrets,
+		ExportTokens: auth.NewExportTokenStore(),
 	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
