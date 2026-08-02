@@ -13,6 +13,9 @@ import (
 // Content-Disposition and zip entry names cannot inject headers or traversal.
 func sanitizeDownloadFilename(name string) string {
 	name = strings.TrimSpace(name)
+	// Client/provider filenames may use Windows separators; normalize so Base
+	// works the same on Linux CI and Windows hosts.
+	name = strings.ReplaceAll(name, "\\", "/")
 	name = filepath.Base(name)
 	if name == "." || name == ".." || name == string(filepath.Separator) || name == "" {
 		return "attachment.bin"
