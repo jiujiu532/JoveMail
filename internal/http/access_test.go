@@ -3053,6 +3053,14 @@ func TestAdminRoutesRejectAdminTokenOnly(t *testing.T) {
 		{method: http.MethodGet, path: "/api/admin/audit-logs"},
 		{method: http.MethodGet, path: "/api/admin/share-links"},
 		{method: http.MethodGet, path: "/api/admin/webhooks"},
+		{method: http.MethodGet, path: "/api/admin/remote-pools"},
+		{method: http.MethodPost, path: "/api/admin/remote-pools", body: map[string]any{"family": "gmail", "name": "pool"}},
+		{method: http.MethodGet, path: "/api/admin/remote-inventory"},
+		{method: http.MethodPost, path: "/api/admin/remote-inventory", body: map[string]any{"pool_id": 1, "provider_kind": "gmail_imap", "address": "x@gmail.com", "secret": "x"}},
+		{method: http.MethodPost, path: "/api/admin/remote-inventory/1/assign", body: map[string]any{"user_id": 1}},
+		{method: http.MethodPost, path: "/api/admin/remote-inventory/1/return"},
+		{method: http.MethodPost, path: "/api/admin/remote-inventory/1/revoke"},
+		{method: http.MethodPost, path: "/api/admin/remote-inventory/1/release"},
 	}
 	for _, route := range routes {
 		response := perform(router, route.method, route.path, route.body, headers)
@@ -4808,7 +4816,8 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{},
 		&models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{},
 		&models.AuditLog{}, &models.SystemQuotaSettings{}, &models.LoginSettings{},
-		&models.RemoteConnection{}, &models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{},
+		&models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{},
+		&models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{},
 		&models.RemoteConnectionTagJoin{}, &models.RemoteAlias{},
 		&models.RemoteRefreshJob{}, &models.RemoteRefreshLog{},
 		&models.RemoteAutoAuthJob{}, &models.RemoteAutoAuthItem{},
