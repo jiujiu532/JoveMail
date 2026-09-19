@@ -65,10 +65,11 @@ func clampLiveSkip(skip int) int {
 
 // ListLiveMessages fetches messages live from the provider (not only local imports).
 func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uint, query LiveQuery) (LiveResult, error) {
-	var conn models.RemoteConnection
-	if err := r.DB.WithContext(ctx).Where("id = ? AND owner_id = ?", connectionID, ownerID).First(&conn).Error; err != nil {
+	access, err := r.accessContext(ctx, connectionID, ownerID)
+	if err != nil {
 		return LiveResult{}, err
 	}
+	conn := *access.Connection
 	var extra extraConfig
 	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
@@ -80,6 +81,11 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	query.Top = clampLiveTop(query.Top)
 	query.Skip = clampLiveSkip(query.Skip)
 
+	capability, known := models.RemoteProviderCapabilityByKind(conn.ProviderKind)
+	if !known || !capability.LiveImplemented {
+		return LiveResult{}, UnsupportedProviderError(conn.ProviderKind)
+	}
+
 	// 同 SyncConnection:Microsoft 系连接在锁内重新读取最新 secret_cipher 再解密,
 	// 避免用到并发请求已轮换作废的旧 refresh token；gmail_imap/generic_imap 维持
 	// 原有的锁外解密,不新增查询。
@@ -90,7 +96,6 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	}
 
 	var plain string
-	var err error
 	if isMicrosoft {
 		plain, err = r.decryptLatestSecret(ctx, &conn)
 	} else {
@@ -120,7 +125,7 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 		}
 		return LiveResult{ConnectionID: conn.ID, Folder: query.Folder, Messages: msgs, Source: "imap"}, nil
 	default:
-		return LiveResult{}, fmt.Errorf("unsupported provider %s", conn.ProviderKind)
+		return LiveResult{}, UnsupportedProviderError(conn.ProviderKind)
 	}
 }
 
@@ -156,7 +161,10 @@ func (r *Runner) DeleteProviderMessage(ctx context.Context, connectionID, ownerI
 	case "microsoft_imap", "gmail_imap", "generic_imap":
 		return fmt.Errorf("provider-side delete is not supported for %s", conn.ProviderKind)
 	default:
-		return fmt.Errorf("unsupported provider %s", conn.ProviderKind)
+		if capability, ok := models.RemoteProviderCapabilityByKind(conn.ProviderKind); ok && capability.Transport == models.RemoteTransportIMAP {
+			return fmt.Errorf("provider-side delete is not supported for %s", conn.ProviderKind)
+		}
+		return UnsupportedProviderError(conn.ProviderKind)
 	}
 }
 
@@ -222,10 +230,11 @@ func (r *Runner) graphAccess(ctx context.Context, conn *models.RemoteConnection,
 // 在（视 provider 而定的）加锁之后再调用 decryptLatestSecret,避免锁外读取到即将
 // 被并发请求轮换作废的旧 refresh token 快照。
 func (r *Runner) loadConnectionSecret(ctx context.Context, connectionID, ownerID uint) (*models.RemoteConnection, extraConfig, error) {
-	var conn models.RemoteConnection
-	if err := r.DB.WithContext(ctx).Where("id = ? AND owner_id = ?", connectionID, ownerID).First(&conn).Error; err != nil {
+	access, err := r.accessContext(ctx, connectionID, ownerID)
+	if err != nil {
 		return nil, extraConfig{}, err
 	}
+	conn := access.Connection
 	var extra extraConfig
 	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
@@ -233,7 +242,7 @@ func (r *Runner) loadConnectionSecret(ctx context.Context, connectionID, ownerID
 	if extra.ClientID == "" {
 		extra.ClientID = conn.ClientID
 	}
-	return &conn, extra, nil
+	return conn, extra, nil
 }
 
 func (r *Runner) liveGraph(ctx context.Context, conn *models.RemoteConnection, refreshToken string, extra extraConfig, query LiveQuery) ([]LiveMessage, error) {

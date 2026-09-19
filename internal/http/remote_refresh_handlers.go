@@ -55,7 +55,7 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 	var req createRemoteRefreshJobRequest
 	_ = c.ShouldBindJSON(&req)
 	family := strings.TrimSpace(req.Family)
-	if !models.IsRemoteFamily(family) {
+	if !models.IsManagedRemoteFamily(family) {
 		fail(c, http.StatusBadRequest, "family must be gmail or outlook")
 		return
 	}
@@ -73,7 +73,9 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 		concurrency = 50
 	}
 
-	query := h.DB.Where("owner_id = ? AND provider_kind IN ?", user.ID, kinds)
+	query := models.ScopeAccessibleRemoteConnections(h.DB, user.ID, family).
+		Where("provider_kind IN ?", kinds).
+		Where("access_mode = ? OR access_mode = '' OR access_mode IS NULL", models.RemoteAccessModeSelfBound)
 	if len(req.ConnectionIDs) > 0 {
 		ids := uniqueUints(req.ConnectionIDs, 0)
 		query = query.Where("id IN ?", ids)
@@ -112,11 +114,11 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 		ids = append(ids, conn.ID)
 		addrByID[conn.ID] = conn.Address
 	}
-	go h.runRemoteRefreshJob(job.ID, user.ID, ids, addrByID, concurrency)
+	go h.runRemoteRefreshJob(job.ID, user.ID, family, ids, addrByID, concurrency)
 	created(c, job)
 }
 
-func (h *Handler) runRemoteRefreshJob(jobID, ownerID uint, connectionIDs []uint, addrByID map[uint]string, concurrency int) {
+func (h *Handler) runRemoteRefreshJob(jobID, ownerID uint, family string, connectionIDs []uint, addrByID map[uint]string, concurrency int) {
 	ctx := context.Background()
 	runner := h.newRemoteSyncRunner()
 	sem := make(chan struct{}, concurrency)
@@ -142,7 +144,19 @@ func (h *Handler) runRemoteRefreshJob(jobID, ownerID uint, connectionIDs []uint,
 				Status:       "error",
 				CreatedAt:    time.Now(),
 			}
-			result, err := runner.SyncConnection(ctx, connectionID, ownerID)
+			access, accessErr := models.LookupManagedRemoteConnection(h.DB, ownerID, connectionID, family)
+			if accessErr != nil {
+				logRow.Status = "not_found"
+				logRow.Error = "connection no longer available"
+				atomic.AddInt64(&failed, 1)
+				_ = h.DB.Create(&logRow).Error
+				_ = h.DB.Model(&models.RemoteRefreshJob{}).Where("id = ?", jobID).Updates(map[string]any{
+					"succeeded": atomic.LoadInt64(&succeeded),
+					"failed":    atomic.LoadInt64(&failed),
+				}).Error
+				return
+			}
+			result, err := runner.SyncConnection(ctx, access.Connection.ID, ownerID)
 			if err != nil {
 				public, status := remotesync.ClassifyRemoteError(err)
 				if status == "" {

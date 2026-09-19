@@ -58,6 +58,12 @@ func TestCreateRemoteRefreshJobRequiresFamily(t *testing.T) {
 	if recorder2.Code != http.StatusCreated {
 		t.Fatalf("create status=%d body=%s", recorder2.Code, recorder2.Body.String())
 	}
+
+	context3, recorder3 := remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs", []byte(`{"family":"icloud"}`), user)
+	handler.createRemoteRefreshJob(context3)
+	if recorder3.Code != http.StatusBadRequest {
+		t.Fatalf("icloud family status=%d body=%s", recorder3.Code, recorder3.Body.String())
+	}
 }
 
 func TestListRemoteRefreshJobsFiltersFamilyBeforeLimit(t *testing.T) {

@@ -26,7 +26,16 @@ func newRemoteHandlerTest(t *testing.T) (*Handler, *models.User, *models.User) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.RemoteConnection{}, &models.RemoteAlias{}, &models.Message{}, &models.AuditLog{}); err != nil {
+	if err := db.AutoMigrate(
+		&models.User{},
+		&models.RemotePool{},
+		&models.RemoteConnection{},
+		&models.RemotePoolAssignment{},
+		&models.RemoteAlias{},
+		&models.Message{},
+		&models.RemoteLiveMailClaim{},
+		&models.AuditLog{},
+	); err != nil {
 		t.Fatal(err)
 	}
 	first := &models.User{Email: "first@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}

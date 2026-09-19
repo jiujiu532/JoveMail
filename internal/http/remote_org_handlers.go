@@ -48,7 +48,8 @@ type remoteBulkIDsRequest struct {
 
 type remoteConnectionDTO struct {
 	ID              uint                         `json:"id"`
-	OwnerID         uint                         `json:"owner_id"`
+	OwnerID         uint                         `json:"owner_id,omitempty"`
+	AccessMode      string                       `json:"access_mode"`
 	ProviderKind    string                       `json:"provider_kind"`
 	Address         string                       `json:"address"`
 	DisplayName     string                       `json:"display_name"`
@@ -64,8 +65,8 @@ type remoteConnectionDTO struct {
 	Tags            []models.RemoteConnectionTag `json:"tags,omitempty"`
 	CreatedAt       any                          `json:"created_at"`
 	UpdatedAt       any                          `json:"updated_at"`
-	HasSecret       bool                         `json:"has_secret"`
-	ProxyURLSet     bool                         `json:"proxy_url_set"`
+	HasSecret       bool                         `json:"has_secret,omitempty"`
+	ProxyURLSet     bool                         `json:"proxy_url_set,omitempty"`
 	ProxyURLDisplay string                       `json:"proxy_url_display,omitempty"`
 }
 
@@ -85,37 +86,43 @@ type remoteBulkItemResult struct {
 }
 
 func (h *Handler) toRemoteConnectionDTO(row models.RemoteConnection) remoteConnectionDTO {
+	accessMode := row.NormalizedAccessMode()
 	dto := remoteConnectionDTO{
 		ID:           row.ID,
-		OwnerID:      row.OwnerID,
+		AccessMode:   accessMode,
 		ProviderKind: row.ProviderKind,
 		Address:      row.Address,
 		DisplayName:  row.DisplayName,
-		Note:         row.Note,
-		GroupID:      row.GroupID,
 		Status:       row.Status,
-		SecretKind:   row.SecretKind,
-		ScopesJSON:   row.ScopesJSON,
-		ClientID:     row.ClientID,
-		Resource:     row.Resource,
 		LastSyncAt:   row.LastSyncAt,
-		LastError:    row.LastError,
-		Tags:         row.Tags,
 		CreatedAt:    row.CreatedAt,
 		UpdatedAt:    row.UpdatedAt,
-		HasSecret:    strings.TrimSpace(row.SecretCipher) != "",
-		ProxyURLSet:  strings.TrimSpace(row.ProxyURLCipher) != "",
 	}
-	if dto.ProxyURLSet {
-		// Display is host-safe only; never return password or sealed cipher.
-		dto.ProxyURLDisplay = remotesync.MaskProxyURL(h.openSecret(row.ProxyURLCipher))
+	// Pool assignees need mailbox metadata only. Never expose the inventory
+	// owner or credential-related fields through an assigned connection DTO.
+	if row.IsSelfBoundAccess() {
+		dto.OwnerID = row.OwnerID
+		dto.Note = row.Note
+		dto.LastError = row.LastError
+		dto.GroupID = row.GroupID
+		dto.SecretKind = row.SecretKind
+		dto.ScopesJSON = row.ScopesJSON
+		dto.ClientID = row.ClientID
+		dto.Resource = row.Resource
+		dto.Tags = row.Tags
+		dto.HasSecret = strings.TrimSpace(row.SecretCipher) != ""
+		dto.ProxyURLSet = strings.TrimSpace(row.ProxyURLCipher) != ""
+		if dto.ProxyURLSet {
+			// Display is host-safe only; never return password or sealed cipher.
+			dto.ProxyURLDisplay = remotesync.MaskProxyURL(h.openSecret(row.ProxyURLCipher))
+		}
 	}
 	return dto
 }
 
 func requireRemoteFamilyQuery(c *gin.Context) (string, bool) {
 	family := strings.TrimSpace(c.Query("family"))
-	if !models.IsRemoteFamily(family) {
+	if !models.IsManagedRemoteFamily(family) {
 		fail(c, http.StatusBadRequest, "family must be gmail or outlook")
 		return "", false
 	}
@@ -153,7 +160,7 @@ func (h *Handler) createRemoteGroup(c *gin.Context) {
 	if family == "" {
 		family = strings.TrimSpace(c.Query("family"))
 	}
-	if !models.IsRemoteFamily(family) {
+	if !models.IsManagedRemoteFamily(family) {
 		fail(c, http.StatusBadRequest, "family must be gmail or outlook")
 		return
 	}
@@ -308,7 +315,7 @@ func (h *Handler) patchRemoteConnectionMeta(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
-	connection, authorized := h.ownedRemoteConnection(c)
+	connection, authorized := h.managedRemoteConnection(c)
 	if !authorized {
 		return
 	}
@@ -435,7 +442,6 @@ func (h *Handler) bulkSyncRemoteConnections(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "connection_ids required")
 		return
 	}
-	kinds := models.ProviderKindsForFamily(family)
 	runner := h.newRemoteSyncRunner()
 	sem := make(chan struct{}, models.RemoteBulkSyncConcurrency)
 	var wait sync.WaitGroup
@@ -447,14 +453,14 @@ func (h *Handler) bulkSyncRemoteConnections(c *gin.Context) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			item := remoteBulkItemResult{ConnectionID: connectionID}
-			var connection models.RemoteConnection
-			if err := h.DB.Where("id = ? AND owner_id = ? AND provider_kind IN ?", connectionID, user.ID, kinds).First(&connection).Error; err != nil {
+			access, err := models.LookupManagedRemoteConnection(h.DB, user.ID, connectionID, family)
+			if err != nil {
 				item.Status = "not_found"
 				item.Error = "connection not found for owner and family"
 				results[index] = item
 				return
 			}
-			syncResult, err := runner.SyncConnection(c.Request.Context(), connection.ID, user.ID)
+			syncResult, err := runner.SyncConnection(c.Request.Context(), access.Connection.ID, user.ID)
 			if err != nil {
 				item.Status = syncResult.Status
 				if item.Status == "" {
@@ -500,18 +506,17 @@ func (h *Handler) bulkDeleteRemoteConnections(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "connection_ids required")
 		return
 	}
-	kinds := models.ProviderKindsForFamily(family)
 	results := make([]remoteBulkItemResult, 0, len(ids))
 	for _, id := range ids {
 		item := remoteBulkItemResult{ConnectionID: id}
-		var connection models.RemoteConnection
-		if err := h.DB.Where("id = ? AND owner_id = ? AND provider_kind IN ?", id, user.ID, kinds).First(&connection).Error; err != nil {
+		access, err := models.LookupManagedRemoteConnection(h.DB, user.ID, id, family)
+		if err != nil {
 			item.Status = "not_found"
 			item.Error = "connection not found for owner and family"
 			results = append(results, item)
 			continue
 		}
-		if err := h.deleteOwnedRemoteConnection(user.ID, &connection); err != nil {
+		if err := h.deleteOwnedRemoteConnection(user.ID, access.Connection); err != nil {
 			item.Status = "error"
 			item.Error = "failed to delete connection"
 			results = append(results, item)
@@ -562,6 +567,7 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 	}
 	row := models.RemoteConnection{
 		OwnerID:        ownerID,
+		AccessMode:     models.RemoteAccessModeSelfBound,
 		ProviderKind:   kind,
 		Address:        address,
 		DisplayName:    strings.TrimSpace(req.DisplayName),

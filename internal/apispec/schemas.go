@@ -444,9 +444,10 @@ func Schemas() map[string]Schema {
 			"created_at": stringSchema("date-time"),
 			"updated_at": stringSchema("date-time"),
 		}),
-		"RemoteConnection": objectSchema([]string{"id", "owner_id", "provider_kind", "address", "status", "has_secret"}, map[string]any{
+		"RemoteConnection": objectSchema([]string{"id", "access_mode", "provider_kind", "address", "status"}, map[string]any{
 			"id":                integerSchema("uint64"),
 			"owner_id":          integerSchema("uint64"),
+			"access_mode":       stringSchema(""),
 			"provider_kind":     schemaRef("RemoteProviderKind"),
 			"address":           stringSchema("email"),
 			"display_name":      stringSchema(""),

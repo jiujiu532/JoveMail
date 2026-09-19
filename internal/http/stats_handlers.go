@@ -162,7 +162,10 @@ func (h *Handler) adminStats(c *gin.Context) {
 	var totalMessages, mailboxes, publicMailboxes, privateMailboxes, activeDomains, failedDomains, pendingDomains, totalDomains, usageToday int64
 	var publicDomains, privateDomains, inactiveDomains, verifiedDomains, expiringDomains, expiredDomains int64
 	var users, adminUsers, regularUsers, enabledUsers, disabledUsers, apiKeys, activeAPIKeys, disabledAPIKeys, staleDomains int64
-	h.DB.Model(&models.Message{}).Count(&totalMessages)
+	var remoteMessages, remoteConnections, remoteHealthy, remoteDegraded, remoteReauth, remoteInitial int64
+	firstPartyMessageScope(h.DB).Count(&totalMessages)
+	remoteMessageScope(h.DB).Count(&remoteMessages)
+	remoteConnections, remoteHealthy, remoteDegraded, remoteReauth, remoteInitial = h.adminRemoteConnectionStatusCounts()
 	h.DB.Model(&models.Mailbox{}).Count(&mailboxes)
 	h.DB.Model(&models.Mailbox{}).
 		Joins("JOIN domains ON domains.id = mailboxes.domain_id").
@@ -193,30 +196,37 @@ func (h *Handler) adminStats(c *gin.Context) {
 	h.DB.Model(&models.APIKey{}).Where("enabled = ?", false).Count(&disabledAPIKeys)
 	h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ?", today).Count(&usageToday)
 	ok(c, gin.H{
-		"messages":          totalMessages,
-		"mailboxes":         mailboxes,
-		"public_mailboxes":  publicMailboxes,
-		"private_mailboxes": privateMailboxes,
-		"total_domains":     totalDomains,
-		"public_domains":    publicDomains,
-		"private_domains":   privateDomains,
-		"active_domains":    activeDomains,
-		"inactive_domains":  inactiveDomains,
-		"verified_domains":  verifiedDomains,
-		"failed_domains":    failedDomains,
-		"pending_domains":   pendingDomains,
-		"stale_domains":     staleDomains,
-		"expiring_domains":  expiringDomains,
-		"expired_domains":   expiredDomains,
-		"users":             users,
-		"admin_users":       adminUsers,
-		"regular_users":     regularUsers,
-		"enabled_users":     enabledUsers,
-		"disabled_users":    disabledUsers,
-		"api_keys":          apiKeys,
-		"active_api_keys":   activeAPIKeys,
-		"disabled_api_keys": disabledAPIKeys,
-		"api_usage_today":   usageToday,
+		"messages":                                    totalMessages,
+		"first_party_messages":                        totalMessages,
+		"remote_messages":                             remoteMessages,
+		"remote_connections":                          remoteConnections,
+		"remote_connections_healthy":                  remoteHealthy,
+		"remote_connections_degraded":                 remoteDegraded,
+		"remote_connections_reauthorization_required": remoteReauth,
+		"remote_connections_initial":                  remoteInitial,
+		"mailboxes":                                   mailboxes,
+		"public_mailboxes":                            publicMailboxes,
+		"private_mailboxes":                           privateMailboxes,
+		"total_domains":                               totalDomains,
+		"public_domains":                              publicDomains,
+		"private_domains":                             privateDomains,
+		"active_domains":                              activeDomains,
+		"inactive_domains":                            inactiveDomains,
+		"verified_domains":                            verifiedDomains,
+		"failed_domains":                              failedDomains,
+		"pending_domains":                             pendingDomains,
+		"stale_domains":                               staleDomains,
+		"expiring_domains":                            expiringDomains,
+		"expired_domains":                             expiredDomains,
+		"users":                                       users,
+		"admin_users":                                 adminUsers,
+		"regular_users":                               regularUsers,
+		"enabled_users":                               enabledUsers,
+		"disabled_users":                              disabledUsers,
+		"api_keys":                                    apiKeys,
+		"active_api_keys":                             activeAPIKeys,
+		"disabled_api_keys":                           disabledAPIKeys,
+		"api_usage_today":                             usageToday,
 		"growth": gin.H{
 			"today":        h.adminCreatedCountsSince(today),
 			"last_7_days":  h.adminCreatedCountsSince(today.AddDate(0, 0, -6)),
@@ -344,7 +354,7 @@ func (h *Handler) adminMessageCountBefore(cutoff time.Time) int64 {
 			Scan(&statTotal)
 	}
 	var liveTotal int64
-	h.DB.Unscoped().Model(&models.Message{}).Where("created_at < ?", cutoff).Count(&liveTotal)
+	h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND created_at < ?", cutoff).Count(&liveTotal)
 	if liveTotal > statTotal {
 		return liveTotal
 	}
@@ -379,10 +389,46 @@ func (h *Handler) adminMessageCountsByDay(earliest time.Time, days int) []int64 
 		dayStart := earliest.AddDate(0, 0, i)
 		dayEnd := dayStart.AddDate(0, 0, 1)
 		var liveCount int64
-		h.DB.Unscoped().Model(&models.Message{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&liveCount)
+		h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&liveCount)
 		if liveCount > counts[i] {
 			counts[i] = liveCount
 		}
 	}
 	return counts
+}
+
+func firstPartyMessageScope(db *gorm.DB) *gorm.DB {
+	return db.Model(&models.Message{}).Where("remote_connection_id IS NULL")
+}
+
+func remoteMessageScope(db *gorm.DB) *gorm.DB {
+	return db.Model(&models.Message{}).Where("remote_connection_id IS NOT NULL")
+}
+
+func (h *Handler) adminRemoteConnectionStatusCounts() (total, healthy, degraded, reauth, initial int64) {
+	type statusCount struct {
+		Status string
+		Count  int64
+	}
+	var rows []statusCount
+	if err := h.DB.Model(&models.RemoteConnection{}).
+		Select("status, COUNT(*) AS count").
+		Group("status").
+		Scan(&rows).Error; err != nil {
+		return 0, 0, 0, 0, 0
+	}
+	for _, row := range rows {
+		total += row.Count
+		switch row.Status {
+		case "healthy":
+			healthy = row.Count
+		case "degraded":
+			degraded = row.Count
+		case "reauthorization_required":
+			reauth = row.Count
+		case "initial":
+			initial = row.Count
+		}
+	}
+	return
 }

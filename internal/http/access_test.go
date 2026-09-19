@@ -807,24 +807,27 @@ func TestAdminRegularStatsAreOwnerScopedAndAdminStatsStayGlobal(t *testing.T) {
 		t.Fatalf("admin global stats = %d: %s", globalStats.Code, globalStats.Body.String())
 	}
 	assertStatsCounts(t, globalStats.Body.Bytes(), map[string]int64{
-		"messages":          2,
-		"mailboxes":         2,
-		"public_mailboxes":  2,
-		"private_mailboxes": 0,
-		"total_domains":     2,
-		"public_domains":    2,
-		"private_domains":   0,
-		"active_domains":    2,
-		"inactive_domains":  0,
-		"verified_domains":  2,
-		"failed_domains":    0,
-		"users":             2,
-		"admin_users":       1,
-		"regular_users":     1,
-		"enabled_users":     2,
-		"disabled_users":    0,
-		"api_keys":          2,
-		"api_usage_today":   2,
+		"messages":             2,
+		"first_party_messages": 2,
+		"remote_messages":      0,
+		"remote_connections":   0,
+		"mailboxes":            2,
+		"public_mailboxes":     2,
+		"private_mailboxes":    0,
+		"total_domains":        2,
+		"public_domains":       2,
+		"private_domains":      0,
+		"active_domains":       2,
+		"inactive_domains":     0,
+		"verified_domains":     2,
+		"failed_domains":       0,
+		"users":                2,
+		"admin_users":          1,
+		"regular_users":        1,
+		"enabled_users":        2,
+		"disabled_users":       0,
+		"api_keys":             2,
+		"api_usage_today":      2,
 	})
 
 	globalSeries := perform(router, http.MethodGet, "/api/admin/stats/timeseries?days=2", nil, headers)
@@ -1546,8 +1549,6 @@ func TestGenerateEmailSubdomainRejectsExactDomainConflict(t *testing.T) {
 		t.Fatalf("subdomain inactive exact-domain conflict = %d: %s", inactiveResponse.Code, inactiveResponse.Body.String())
 	}
 }
-
-
 
 func TestGenerateEmailWithoutDomainKeepsPublicOnlyDefault(t *testing.T) {
 	db := httpTestDB(t)
@@ -3432,7 +3433,7 @@ func TestSessionUserDailyQuotaDoesNotResetEarlyUnderNegativeOffset(t *testing.T)
 	secOfDayUTC := base.UTC().Hour()*3600 + base.UTC().Minute()*60 + base.UTC().Second()
 	const margin = 120
 	raw := -(secOfDayUTC + margin)
-	offset := raw - ((raw%60+60)%60)
+	offset := raw - ((raw%60 + 60) % 60)
 	if offset < -86340 {
 		offset = -86340
 	}
@@ -4305,7 +4306,7 @@ func TestInstallStatusRedactsInstalledAnonymousInternalResponse(t *testing.T) {
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
-		router := testRouterWithConfig(t, db, func(cfg *config.Config) {
+	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
 		cfg.HTTPAddr = ":3000"
 		cfg.SMTPAddr = ":2525"
 		cfg.PublicBaseURL = "https://mail.example.com"

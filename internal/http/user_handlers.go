@@ -9,6 +9,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/remotepool"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -344,7 +345,18 @@ func (h *Handler) patchUser(c *gin.Context) {
 		user.PasswordHash = hash
 		passwordChanged = true
 	}
-	if err := h.DB.Save(&user).Error; err != nil {
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if input.Enabled != nil && !*input.Enabled {
+			if _, err := remotepool.NewService(tx).RevokeForUser(user.ID, "user_disabled"); err != nil {
+				fail(c, http.StatusInternalServerError, "failed to revoke pool assignments")
+				return err
+			}
+		}
+		return tx.Save(&user).Error
+	}); err != nil {
+		if c.IsAborted() {
+			return
+		}
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -459,9 +471,12 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		if err := messageQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
 			return err
 		}
-		// 远程平面：同一 user tx 内级联清理连接及其消息/别名，blob 与第一方一并在 commit 后删。
+		if _, err := remotepool.NewService(tx).RevokeForUser(user.ID, "user_deleted"); err != nil {
+			return err
+		}
+		// 远程自绑连接归用户所有；号池库存由 pool/assignment 管理，不能因用户删除而物理删除。
 		var remoteConns []models.RemoteConnection
-		if err := tx.Where("owner_id = ?", user.ID).Find(&remoteConns).Error; err != nil {
+		if err := tx.Where("owner_id = ? AND (access_mode = ? OR access_mode = '' OR access_mode IS NULL)", user.ID, models.RemoteAccessModeSelfBound).Find(&remoteConns).Error; err != nil {
 			return err
 		}
 		for i := range remoteConns {

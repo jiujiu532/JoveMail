@@ -35,7 +35,7 @@ func (h *Handler) resolveRemoteConnectionForActor(c *gin.Context, user *models.U
 		fail(c, http.StatusBadRequest, "email is required")
 		return nil, nil, false
 	}
-	result, err := models.ResolveOwnedRemoteConnectionDetailed(h.DB, user.ID, email)
+	result, access, err := models.ResolveAccessibleRemoteConnectionDetailed(h.DB, user.ID, email)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			fail(c, http.StatusNotFound, "remote connection not found for email/alias")
@@ -44,7 +44,24 @@ func (h *Handler) resolveRemoteConnectionForActor(c *gin.Context, user *models.U
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return nil, nil, false
 	}
+	c.Set("remote_access_ctx", access)
 	return result.Connection, result, true
+}
+
+func remoteAccessFromContext(c *gin.Context) *models.RemoteAccessContext {
+	if v, ok := c.Get("remote_access_ctx"); ok {
+		if access, ok := v.(*models.RemoteAccessContext); ok {
+			return access
+		}
+	}
+	return nil
+}
+
+func liveClaimGeneration(c *gin.Context) uint {
+	if access := remoteAccessFromContext(c); access != nil {
+		return access.LiveClaimGeneration()
+	}
+	return 0
 }
 
 // listRemoteMail is API-Key/session automation for live remote mail by email or local alias.
@@ -122,7 +139,8 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 	// 优先 claim 本地已导入未读（CAS，对齐 first-party nextEmail）；失败再走 live。
 	for attempt := 0; attempt < 5; attempt++ {
 		var imported models.Message
-		err := h.DB.Where("owner_id = ? AND remote_connection_id = ? AND seen = ?", user.ID, connection.ID, false).
+		err := models.ScopeAccessibleRemoteMessages(h.DB, remoteAccessFromContext(c)).
+			Where("seen = ?", false).
 			Order("created_at desc").First(&imported).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			break
@@ -169,7 +187,7 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		if pid == "" {
 			continue
 		}
-		if okClaim, claimErr := h.tryClaimRemoteLiveMail(connection.ID, user.ID, pid, now); claimErr != nil {
+		if okClaim, claimErr := h.tryClaimRemoteLiveMail(connection.ID, user.ID, pid, now, liveClaimGeneration(c)); claimErr != nil {
 			fail(c, http.StatusInternalServerError, "failed to claim live message")
 			return
 		} else if !okClaim {
@@ -195,9 +213,9 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 // remoteLiveMailClaimTTL 控制 live claim 持有时长；过期后可重新交付。
 const remoteLiveMailClaimTTL = 24 * time.Hour
 
-// tryClaimRemoteLiveMail 用 (connection_id, provider_message_id) 唯一插入做 CAS。
+// tryClaimRemoteLiveMail 用 (connection_id, provider_message_id, access_generation) 唯一插入做 CAS。
 // 已存在未过期 claim → false；过期 claim 删除后重试插入。
-func (h *Handler) tryClaimRemoteLiveMail(connectionID, ownerID uint, providerMessageID string, now time.Time) (bool, error) {
+func (h *Handler) tryClaimRemoteLiveMail(connectionID, ownerID uint, providerMessageID string, now time.Time, generation uint) (bool, error) {
 	if h.DB == nil || strings.TrimSpace(providerMessageID) == "" {
 		return false, nil
 	}
@@ -205,6 +223,7 @@ func (h *Handler) tryClaimRemoteLiveMail(connectionID, ownerID uint, providerMes
 		RemoteConnectionID: connectionID,
 		ProviderMessageID:  providerMessageID,
 		OwnerID:            ownerID,
+		AccessGeneration:   generation,
 		ClaimedAt:          now,
 		ExpiresAt:          now.Add(remoteLiveMailClaimTTL),
 	}
@@ -217,7 +236,7 @@ func (h *Handler) tryClaimRemoteLiveMail(connectionID, ownerID uint, providerMes
 	}
 	// 唯一冲突：若已过期则删除后重试；未过期则跳过。
 	var existing models.RemoteLiveMailClaim
-	findErr := h.DB.Where("remote_connection_id = ? AND provider_message_id = ?", connectionID, providerMessageID).
+	findErr := h.DB.Where("remote_connection_id = ? AND provider_message_id = ? AND access_generation = ?", connectionID, providerMessageID, generation).
 		First(&existing).Error
 	if findErr != nil {
 		if errors.Is(findErr, gorm.ErrRecordNotFound) {
@@ -226,6 +245,7 @@ func (h *Handler) tryClaimRemoteLiveMail(connectionID, ownerID uint, providerMes
 				RemoteConnectionID: connectionID,
 				ProviderMessageID:  providerMessageID,
 				OwnerID:            ownerID,
+				AccessGeneration:   generation,
 				ClaimedAt:          now,
 				ExpiresAt:          now.Add(remoteLiveMailClaimTTL),
 			}
@@ -249,6 +269,7 @@ func (h *Handler) tryClaimRemoteLiveMail(connectionID, ownerID uint, providerMes
 		RemoteConnectionID: connectionID,
 		ProviderMessageID:  providerMessageID,
 		OwnerID:            ownerID,
+		AccessGeneration:   generation,
 		ClaimedAt:          now,
 		ExpiresAt:          now.Add(remoteLiveMailClaimTTL),
 	}
@@ -271,8 +292,22 @@ func (h *Handler) getRemoteMailMessage(c *gin.Context) {
 		return
 	}
 	var message models.Message
-	if err := h.DB.Where("id = ? AND owner_id = ? AND remote_connection_id IS NOT NULL", c.Param("message_id"), user.ID).
+	if err := h.DB.Where("id = ? AND remote_connection_id IS NOT NULL", c.Param("message_id")).
 		First(&message).Error; err != nil {
+		fail(c, http.StatusNotFound, "remote message not found")
+		return
+	}
+	if message.RemoteConnectionID == nil {
+		fail(c, http.StatusNotFound, "remote message not found")
+		return
+	}
+	var conn models.RemoteConnection
+	if err := h.DB.Where("id = ?", *message.RemoteConnectionID).First(&conn).Error; err != nil {
+		fail(c, http.StatusNotFound, "remote message not found")
+		return
+	}
+	access, err := models.AccessContextForConnection(h.DB, user.ID, &conn)
+	if err != nil || !access.MessageVisible(message) {
 		fail(c, http.StatusNotFound, "remote message not found")
 		return
 	}
@@ -289,7 +324,7 @@ func (h *Handler) listRemoteMailAccounts(c *gin.Context) {
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
-	query := h.DB.Where("owner_id = ?", user.ID).Preload("Tags")
+	query := models.ScopeAllAccessibleRemoteConnections(h.DB, user.ID).Preload("Tags")
 	if family := strings.TrimSpace(c.Query("family")); family != "" {
 		kinds := models.ProviderKindsForFamily(family)
 		if len(kinds) == 0 {
@@ -326,7 +361,7 @@ func (h *Handler) listRemoteLiveAttachments(c *gin.Context) {
 	if !authorized {
 		return
 	}
-	items, err := h.newRemoteSyncRunner().ListLiveAttachments(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"))
+	items, err := h.newRemoteSyncRunner().ListLiveAttachments(c.Request.Context(), connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id"))
 	if err != nil {
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
@@ -340,7 +375,7 @@ func (h *Handler) downloadRemoteLiveAttachment(c *gin.Context) {
 		return
 	}
 	data, contentType, filename, err := h.newRemoteSyncRunner().DownloadLiveAttachment(
-		c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"), c.Param("attachment_id"),
+		c.Request.Context(), connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id"), c.Param("attachment_id"),
 	)
 	if err != nil {
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
@@ -361,7 +396,7 @@ func (h *Handler) downloadRemoteLiveMIME(c *gin.Context) {
 	if !authorized {
 		return
 	}
-	data, err := h.newRemoteSyncRunner().DownloadLiveMIME(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id"))
+	data, err := h.newRemoteSyncRunner().DownloadLiveMIME(c.Request.Context(), connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id"))
 	if err != nil {
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
@@ -375,7 +410,7 @@ func (h *Handler) markRemoteLiveMessageRead(c *gin.Context) {
 	if !authorized {
 		return
 	}
-	if err := h.newRemoteSyncRunner().MarkLiveMessageRead(c.Request.Context(), connection.ID, connection.OwnerID, c.Param("provider_message_id")); err != nil {
+	if err := h.newRemoteSyncRunner().MarkLiveMessageRead(c.Request.Context(), connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id")); err != nil {
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}

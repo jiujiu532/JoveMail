@@ -84,6 +84,13 @@ func TestRemoteBatchImportPartialAndRedaction(t *testing.T) {
 	if envelope.Data.Results[0].Status != "created" {
 		t.Fatalf("first = %+v", envelope.Data.Results[0])
 	}
+	var created models.RemoteConnection
+	if err := handler.DB.Where("address = ?", "ok@gmail.com").First(&created).Error; err != nil {
+		t.Fatal(err)
+	}
+	if created.AccessMode != models.RemoteAccessModeSelfBound {
+		t.Fatalf("created access_mode = %q, want %q", created.AccessMode, models.RemoteAccessModeSelfBound)
+	}
 	if envelope.Data.Results[1].Status != "invalid" {
 		t.Fatalf("second should reject cross-family: %+v", envelope.Data.Results[1])
 	}
@@ -172,6 +179,9 @@ func TestRemoteConnectionProxyURLSealedAndMasked(t *testing.T) {
 	if !createEnvelope.Data.ProxyURLSet {
 		t.Fatalf("proxy_url_set = false")
 	}
+	if createEnvelope.Data.AccessMode != models.RemoteAccessModeSelfBound {
+		t.Fatalf("access_mode = %q, want %q", createEnvelope.Data.AccessMode, models.RemoteAccessModeSelfBound)
+	}
 	if createEnvelope.Data.ProxyURLDisplay == "" || strings.Contains(createEnvelope.Data.ProxyURLDisplay, "s3cret") {
 		t.Fatalf("proxy_url_display = %q", createEnvelope.Data.ProxyURLDisplay)
 	}
@@ -211,3 +221,43 @@ func TestRemoteConnectionProxyURLSealedAndMasked(t *testing.T) {
 	}
 }
 
+func TestManagedRemoteFamilyQueryRejectsRegisteredPresets(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+
+	context, recorder := remoteContext(http.MethodGet, "/?family=icloud", nil, user)
+	handler.listRemoteConnections(context)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("icloud list status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "family must be gmail or outlook") {
+		t.Fatalf("list body=%s", recorder.Body.String())
+	}
+
+	body := []byte(`{"provider_kind":"icloud_imap","address":"user@icloud.com","secret":"app-pass"}`)
+	context, recorder = remoteContext(http.MethodPost, "/?family=icloud", body, user)
+	handler.createRemoteConnection(context)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("icloud create status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	var count int64
+	if err := handler.DB.Model(&models.RemoteConnection{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("unexpected connections created: %d", count)
+	}
+}
+
+func TestCreateRemoteConnectionRejectsCrossFamilyPreset(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	body := []byte(`{"provider_kind":"icloud_imap","address":"user@icloud.com","secret":"app-pass"}`)
+	context, recorder := remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.createRemoteConnection(context)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "provider_kind does not belong to requested family") {
+		t.Fatalf("body=%s", recorder.Body.String())
+	}
+}

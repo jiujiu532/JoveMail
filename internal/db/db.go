@@ -231,7 +231,9 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.InboundSpoolItem{},
 		&models.ExtractorRule{},
 		&models.ExtractionResult{},
+		&models.RemotePool{},
 		&models.RemoteConnection{},
+		&models.RemotePoolAssignment{},
 		&models.RemoteConnectionGroup{},
 		&models.RemoteConnectionTag{},
 		&models.RemoteConnectionTagJoin{},
@@ -265,6 +267,9 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	if err := EnsureRemoteSafetySchema(db); err != nil {
+		return err
+	}
+	if err := EnsureRemotePoolSchema(db); err != nil {
 		return err
 	}
 	if err := BackfillExistingUsersEmailVerified(db, hadPendingRegistrationTable); err != nil {

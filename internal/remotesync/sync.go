@@ -37,8 +37,8 @@ type Runner struct {
 
 	// pendingRotated 存已 Seal 的轮换 RT 密文：DB 持久化重试仍失败时兜底，
 	// 下次 decrypt 优先使用；读写须在 connection 的 RefreshLocks 持锁期间进行。
-	pendingMu       sync.Mutex
-	pendingRotated  map[uint]string
+	pendingMu      sync.Mutex
+	pendingRotated map[uint]string
 }
 
 type Result struct {
@@ -56,10 +56,12 @@ type extraConfig struct {
 }
 
 func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID uint) (Result, error) {
-	var conn models.RemoteConnection
-	if err := r.DB.WithContext(ctx).Where("id = ? AND owner_id = ?", connectionID, ownerID).First(&conn).Error; err != nil {
+	access, err := r.accessContext(ctx, connectionID, ownerID)
+	if err != nil {
 		return Result{}, err
 	}
+	conn := *access.Connection
+	access.Connection = &conn
 
 	// 与密文无关的前置校验（provider_kind/scope）不涉及并发轮换,维持在加锁之前执行。
 	if conn.ProviderKind == "microsoft_imap" {
@@ -81,6 +83,12 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 		extra.ClientID = conn.ClientID
 	}
 
+	capability, known := models.RemoteProviderCapabilityByKind(conn.ProviderKind)
+	if !known || !capability.SyncImplemented {
+		err := UnsupportedProviderError(conn.ProviderKind)
+		return r.syncFailure(ctx, &conn, err)
+	}
+
 	// Microsoft 系连接会做 refresh token 轮换,必须在持锁状态下重新读取最新
 	// secret_cipher 再解密,避免用锁外查出的陈旧快照去换取已被并发请求消费掉的
 	// 旧 token（见 decryptLatestSecret 注释）。gmail_imap/generic_imap 不做轮换,
@@ -92,7 +100,6 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	}
 
 	var plain string
-	var err error
 	if isMicrosoft {
 		plain, err = r.decryptLatestSecret(ctx, &conn)
 	} else {
@@ -107,34 +114,59 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	source := conn.ProviderKind
 	switch conn.ProviderKind {
 	case "microsoft_graph":
-		n, err := r.syncGraph(ctx, &conn, ownerID, plain, extra)
+		n, err := r.syncGraph(ctx, access, plain, extra)
 		if err != nil {
 			return r.syncFailure(ctx, &conn, err)
 		}
 		imported = n
 		source = "graph"
 	case "microsoft_imap":
-		n, err := r.syncMicrosoftIMAP(ctx, &conn, ownerID, plain, extra)
+		n, err := r.syncMicrosoftIMAP(ctx, access, plain, extra)
 		if err != nil {
 			return r.syncFailure(ctx, &conn, err)
 		}
 		imported = n
 		source = "imap"
 	case "gmail_imap", "generic_imap":
-		n, err := r.syncIMAP(ctx, &conn, ownerID, plain, extra)
+		n, err := r.syncIMAP(ctx, access, plain, extra)
 		if err != nil {
 			return r.syncFailure(ctx, &conn, err)
 		}
 		imported = n
 		source = "imap"
 	default:
-		return Result{}, fmt.Errorf("unsupported provider %s", conn.ProviderKind)
+		err := UnsupportedProviderError(conn.ProviderKind)
+		return r.syncFailure(ctx, &conn, err)
 	}
 	_ = r.mark(ctx, &conn, "healthy", "")
 	return Result{ConnectionID: conn.ID, Status: "healthy", Imported: imported, Message: fmt.Sprintf("imported %d messages via %s", imported, source)}, nil
 }
 
-func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, ownerID uint, refreshToken string, extra extraConfig) (int, error) {
+func remoteMessageGrant(access *models.RemoteAccessContext) (ownerID uint, assignmentID *uint, generation uint) {
+	if access == nil || access.Connection == nil {
+		return 0, nil, 0
+	}
+	ownerID = access.ActorID
+	if access.Connection.IsPoolAccess() {
+		assignmentID = access.AssignmentID
+		generation = access.Generation
+	}
+	return
+}
+
+func (r *Runner) accessContext(ctx context.Context, connectionID, actorID uint) (*models.RemoteAccessContext, error) {
+	if r == nil || r.DB == nil || connectionID == 0 || actorID == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var conn models.RemoteConnection
+	if err := r.DB.WithContext(ctx).Where("id = ?", connectionID).First(&conn).Error; err != nil {
+		return nil, err
+	}
+	return models.AccessContextForConnection(r.DB.WithContext(ctx), actorID, &conn)
+}
+
+func (r *Runner) syncGraph(ctx context.Context, access *models.RemoteAccessContext, refreshToken string, extra extraConfig) (int, error) {
+	conn := access.Connection
 	client, err := r.graphClientFor(conn)
 	if err != nil {
 		return 0, err
@@ -194,6 +226,7 @@ func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, o
 			bodyText = gm.BodyPreview
 		}
 		now := time.Now()
+		ownerID, assignmentID, generation := remoteMessageGrant(access)
 		msg := models.Message{
 			ID:                 uuid.NewString(),
 			Recipient:          conn.Address,
@@ -202,6 +235,8 @@ func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, o
 			RootDomain:         domainPart(conn.Address),
 			OwnerID:            &ownerID,
 			RemoteConnectionID: &conn.ID,
+			RemoteAssignmentID: assignmentID,
+			AccessGeneration:   generation,
 			ProviderMessageKey: providerMsgID,
 			FromAddress:        fromAddr,
 			FromName:           fromName,
@@ -223,7 +258,8 @@ func (r *Runner) syncGraph(ctx context.Context, conn *models.RemoteConnection, o
 	return imported, nil
 }
 
-func (r *Runner) syncIMAP(ctx context.Context, conn *models.RemoteConnection, ownerID uint, password string, extra extraConfig) (int, error) {
+func (r *Runner) syncIMAP(ctx context.Context, access *models.RemoteAccessContext, password string, extra extraConfig) (int, error) {
+	conn := access.Connection
 	host := extra.IMAPHost
 	if host == "" {
 		host = defaultIMAPHost(conn.ProviderKind, conn.Address)
@@ -243,10 +279,11 @@ func (r *Runner) syncIMAP(ctx context.Context, conn *models.RemoteConnection, ow
 	if err != nil {
 		return 0, err
 	}
-	return r.importIMAPMessages(ctx, conn, ownerID, list)
+	return r.importIMAPMessages(ctx, access, list)
 }
 
-func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConnection, ownerID uint, refreshToken string, extra extraConfig) (int, error) {
+func (r *Runner) syncMicrosoftIMAP(ctx context.Context, access *models.RemoteAccessContext, refreshToken string, extra extraConfig) (int, error) {
+	conn := access.Connection
 	client, err := r.graphClientFor(conn)
 	if err != nil {
 		return 0, err
@@ -290,7 +327,7 @@ func (r *Runner) syncMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 	if err != nil {
 		return 0, err
 	}
-	return r.importIMAPMessages(ctx, conn, ownerID, list)
+	return r.importIMAPMessages(ctx, access, list)
 }
 
 // persistRotatedRefreshToken 将 IdP 轮换后的 refresh token 密封并写库。
@@ -416,7 +453,8 @@ func isReauthorizationError(err error) bool {
 		strings.Contains(lower, "reauthorization")
 }
 
-func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConnection, ownerID uint, list []IMAPMessage) (int, error) {
+func (r *Runner) importIMAPMessages(ctx context.Context, access *models.RemoteAccessContext, list []IMAPMessage) (int, error) {
+	conn := access.Connection
 	imported := 0
 	for _, im := range list {
 		providerMsgID := fmt.Sprintf("imap:%d:%s:%s", conn.ID, im.Date, im.Subject)
@@ -434,6 +472,7 @@ func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConn
 			continue
 		}
 		now := time.Now()
+		ownerID, assignmentID, generation := remoteMessageGrant(access)
 		msg := models.Message{
 			ID:                 uuid.NewString(),
 			Recipient:          conn.Address,
@@ -442,6 +481,8 @@ func (r *Runner) importIMAPMessages(ctx context.Context, conn *models.RemoteConn
 			RootDomain:         domainPart(conn.Address),
 			OwnerID:            &ownerID,
 			RemoteConnectionID: &conn.ID,
+			RemoteAssignmentID: assignmentID,
+			AccessGeneration:   generation,
 			ProviderMessageKey: providerMsgID,
 			FromAddress:        normalizeFrom(im.From),
 			Subject:            im.Subject,

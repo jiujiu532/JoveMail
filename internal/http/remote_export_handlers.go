@@ -113,7 +113,13 @@ func (h *Handler) exportSelectedRemoteConnections(c *gin.Context) {
 	}
 	kinds := models.ProviderKindsForFamily(family)
 	var rows []models.RemoteConnection
-	if err := h.DB.Where("owner_id = ? AND provider_kind IN ? AND id IN ?", user.ID, kinds, ids).
+	if err := h.DB.Where(
+		"owner_id = ? AND provider_kind IN ? AND id IN ? AND (access_mode IS NULL OR access_mode = '' OR access_mode = ?)",
+		user.ID,
+		kinds,
+		ids,
+		models.RemoteAccessModeSelfBound,
+	).
 		Order("id asc").
 		Find(&rows).Error; err != nil {
 		fail(c, http.StatusInternalServerError, "failed to load connections")

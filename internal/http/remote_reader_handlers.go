@@ -31,23 +31,20 @@ type remoteBulkReadRequest struct {
 	MessageIDs []string `json:"message_ids"`
 }
 
-// loadOwnedRemoteConnectionByFamily 按 owner + family 加载单连接；
-// 错 family + 有效 id 返回 ErrRecordNotFound（上层统一 404，不泄露跨 family 存在性）。
+// loadOwnedRemoteConnectionByFamily 仅加载自绑 owner 可管理的连接。
 func (h *Handler) loadOwnedRemoteConnectionByFamily(ownerID, id uint, family string) (*models.RemoteConnection, error) {
-	kinds := models.ProviderKindsForFamily(family)
-	var connection models.RemoteConnection
-	if err := h.DB.Where("id = ? AND owner_id = ? AND provider_kind IN ?", id, ownerID, kinds).First(&connection).Error; err != nil {
+	access, err := models.LookupManagedRemoteConnection(h.DB, ownerID, id, family)
+	if err != nil {
 		return nil, err
 	}
-	return &connection, nil
+	return access.Connection, nil
 }
 
-func (h *Handler) ownedRemoteConnection(c *gin.Context) (*models.RemoteConnection, bool) {
+func (h *Handler) lookupAccessibleRemoteAccess(c *gin.Context) (*models.RemoteAccessContext, bool) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
 		return nil, false
 	}
-	// family 内聚：messages/live/aliases/credentials/patch 等调用方零改动受益。
 	family, okFamily := requireRemoteFamilyQuery(c)
 	if !okFamily {
 		return nil, false
@@ -57,33 +54,60 @@ func (h *Handler) ownedRemoteConnection(c *gin.Context) (*models.RemoteConnectio
 		fail(c, http.StatusBadRequest, "invalid connection id")
 		return nil, false
 	}
-	connection, err := h.loadOwnedRemoteConnectionByFamily(user.ID, uint(id), family)
+	access, err := models.LookupAccessibleRemoteConnection(h.DB, user.ID, uint(id), family)
 	if err != nil {
 		fail(c, http.StatusNotFound, "connection not found")
 		return nil, false
 	}
-	return connection, true
+	return access, true
+}
+
+func (h *Handler) ownedRemoteConnection(c *gin.Context) (*models.RemoteConnection, bool) {
+	access, ok := h.lookupAccessibleRemoteAccess(c)
+	if !ok {
+		return nil, false
+	}
+	return access.Connection, true
+}
+
+func (h *Handler) managedRemoteConnection(c *gin.Context) (*models.RemoteConnection, bool) {
+	access, ok := h.lookupAccessibleRemoteAccess(c)
+	if !ok {
+		return nil, false
+	}
+	if !access.CanManage() {
+		fail(c, http.StatusNotFound, "connection not found")
+		return nil, false
+	}
+	return access.Connection, true
+}
+
+func (h *Handler) currentRemoteActorID(c *gin.Context) uint {
+	if user := currentUser(c); user != nil {
+		return user.ID
+	}
+	return 0
 }
 
 func (h *Handler) ownedRemoteMessage(c *gin.Context) (*models.RemoteConnection, *models.Message, bool) {
-	connection, authorized := h.ownedRemoteConnection(c)
-	if !authorized {
+	access, ok := h.lookupAccessibleRemoteAccess(c)
+	if !ok {
 		return nil, nil, false
 	}
 	var message models.Message
-	if err := h.DB.Where("id = ? AND owner_id = ? AND remote_connection_id = ?", c.Param("message_id"), connection.OwnerID, connection.ID).First(&message).Error; err != nil {
+	if err := models.ScopeAccessibleRemoteMessages(h.DB, access).Where("id = ?", c.Param("message_id")).First(&message).Error; err != nil {
 		fail(c, http.StatusNotFound, "remote message not found")
 		return nil, nil, false
 	}
-	return connection, &message, true
+	return access.Connection, &message, true
 }
 
 func (h *Handler) listRemoteMessages(c *gin.Context) {
-	connection, authorized := h.ownedRemoteConnection(c)
+	access, authorized := h.lookupAccessibleRemoteAccess(c)
 	if !authorized {
 		return
 	}
-	query := h.DB.Where("owner_id = ? AND remote_connection_id = ?", connection.OwnerID, connection.ID)
+	query := models.ScopeAccessibleRemoteMessages(h.DB, access)
 	if q := strings.TrimSpace(c.Query("q")); q != "" {
 		like := "%" + strings.ToLower(q) + "%"
 		query = query.Where("LOWER(subject) LIKE ? OR LOWER(from_address) LIKE ? OR LOWER(text_content) LIKE ?", like, like, like)
@@ -137,7 +161,7 @@ func (h *Handler) listRemoteLiveMessages(c *gin.Context) {
 	}
 	top, _ := strconv.Atoi(c.Query("top"))
 	skip, _ := strconv.Atoi(c.Query("skip"))
-	result, err := h.newRemoteSyncRunner().ListLiveMessages(c.Request.Context(), connection.ID, connection.OwnerID, remotesync.LiveQuery{
+	result, err := h.newRemoteSyncRunner().ListLiveMessages(c.Request.Context(), connection.ID, h.currentRemoteActorID(c), remotesync.LiveQuery{
 		Folder:  c.Query("folder"),
 		Q:       c.Query("q"),
 		From:    c.Query("from"),
@@ -154,7 +178,7 @@ func (h *Handler) listRemoteLiveMessages(c *gin.Context) {
 }
 
 func (h *Handler) bulkMarkRemoteMessagesRead(c *gin.Context) {
-	connection, authorized := h.ownedRemoteConnection(c)
+	access, authorized := h.lookupAccessibleRemoteAccess(c)
 	if !authorized {
 		return
 	}
@@ -185,8 +209,8 @@ func (h *Handler) bulkMarkRemoteMessagesRead(c *gin.Context) {
 		fail(c, http.StatusBadRequest, fmt.Sprintf("message_ids exceed max bulk size of %d", models.RemoteBulkMaxItems))
 		return
 	}
-	result := h.DB.Model(&models.Message{}).
-		Where("owner_id = ? AND remote_connection_id = ? AND id IN ?", connection.OwnerID, connection.ID, ids).
+	result := models.ScopeAccessibleRemoteMessages(h.DB, access).
+		Where("id IN ?", ids).
 		Update("seen", true)
 	if result.Error != nil {
 		fail(c, http.StatusInternalServerError, result.Error.Error())
@@ -223,7 +247,7 @@ func (h *Handler) deleteRemoteMessage(c *gin.Context) {
 	// Provider-side delete first (Graph). IMAP returns a clear unsupported error.
 	// Local cache is only removed after the provider call succeeds (or is a no-op 404).
 	if err := h.newRemoteSyncRunner().DeleteProviderMessage(
-		c.Request.Context(), connection.ID, connection.OwnerID, message.ProviderMessageKey,
+		c.Request.Context(), connection.ID, h.currentRemoteActorID(c), message.ProviderMessageKey,
 	); err != nil {
 		remotesync.LogRemoteError("delete_message", connection.ID, err)
 		public, status := remotesync.ClassifyRemoteError(err)
@@ -335,7 +359,7 @@ func (h *Handler) listRemoteAliases(c *gin.Context) {
 }
 
 func (h *Handler) replaceRemoteAliases(c *gin.Context) {
-	connection, authorized := h.ownedRemoteConnection(c)
+	connection, authorized := h.managedRemoteConnection(c)
 	if !authorized {
 		return
 	}
@@ -395,7 +419,7 @@ func (h *Handler) replaceRemoteAliases(c *gin.Context) {
 }
 
 func (h *Handler) updateRemoteCredentials(c *gin.Context) {
-	connection, authorized := h.ownedRemoteConnection(c)
+	connection, authorized := h.managedRemoteConnection(c)
 	if !authorized {
 		return
 	}

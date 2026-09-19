@@ -1,0 +1,5 @@
+-- Remote pool / assignment marker. Base tables and additive columns
+-- (access_mode, pool_id, assignment/generation refs) are created by GORM
+-- AutoMigrate after this version. Active-assignment partial unique and live
+-- claim generation uniqueness are applied in EnsureRemotePoolSchema so the
+-- new columns already exist. SQL must not reference those columns here.

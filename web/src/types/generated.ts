@@ -2358,6 +2358,7 @@ export interface components {
             results: components["schemas"]["RemoteBulkItemResult"][];
         };
         RemoteConnection: {
+            access_mode: string;
             /** Format: email */
             address: string;
             client_id?: string;
@@ -2366,7 +2367,7 @@ export interface components {
             display_name?: string;
             /** Format: uint64 */
             group_id?: number | null;
-            has_secret: boolean;
+            has_secret?: boolean;
             /** Format: uint64 */
             id: number;
             last_error?: string;
@@ -2374,7 +2375,7 @@ export interface components {
             last_sync_at?: string;
             note?: string;
             /** Format: uint64 */
-            owner_id: number;
+            owner_id?: number;
             provider_kind: components["schemas"]["RemoteProviderKind"];
             proxy_url_display?: string;
             proxy_url_set?: boolean;

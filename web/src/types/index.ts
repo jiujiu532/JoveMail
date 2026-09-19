@@ -36,6 +36,13 @@ export type AdminGrowthCounts = {
 
 export type AdminStats = {
   messages: number;
+  first_party_messages?: number;
+  remote_messages?: number;
+  remote_connections?: number;
+  remote_connections_healthy?: number;
+  remote_connections_degraded?: number;
+  remote_connections_reauthorization_required?: number;
+  remote_connections_initial?: number;
   mailboxes?: number;
   public_mailboxes?: number;
   private_mailboxes?: number;

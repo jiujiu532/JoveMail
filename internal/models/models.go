@@ -289,17 +289,21 @@ type Message struct {
 	RemoteConnectionID *uint             `gorm:"index" json:"remote_connection_id,omitempty"`
 	RemoteConnection   *RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 	ProviderMessageKey string            `gorm:"size:500;index" json:"provider_message_key,omitempty"`
-	FromAddress        string            `gorm:"size:320;not null" json:"from_address"`
-	FromName           string            `gorm:"size:255" json:"from_name,omitempty"`
-	Subject            string            `gorm:"size:500;not null" json:"subject"`
-	Seen               bool              `gorm:"index;not null;default:false" json:"seen"`
-	TextContent        string            `gorm:"type:text" json:"text_content,omitempty"`
-	HTMLContent        string            `gorm:"type:text" json:"html_content,omitempty"`
-	HeadersJSON        string            `gorm:"type:text" json:"headers_json,omitempty"`
-	RawStorageKey      string            `gorm:"size:500" json:"raw_storage_key,omitempty"`
-	CreatedAt          time.Time         `gorm:"index:idx_messages_recipient_created,priority:2;index:idx_messages_mailbox_created,priority:2" json:"created_at"`
-	ExpiresAt          time.Time         `gorm:"index;not null" json:"expires_at"`
-	DeletedAt          gorm.DeletedAt    `gorm:"index" json:"-"`
+	// 号池消息按 assignment/generation 隔离；自绑行保持 NULL/0。
+	RemoteAssignmentID *uint                 `gorm:"index" json:"remote_assignment_id,omitempty"`
+	RemoteAssignment   *RemotePoolAssignment `gorm:"foreignKey:RemoteAssignmentID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	AccessGeneration   uint                  `gorm:"not null;default:0" json:"access_generation,omitempty"`
+	FromAddress        string                `gorm:"size:320;not null" json:"from_address"`
+	FromName           string                `gorm:"size:255" json:"from_name,omitempty"`
+	Subject            string                `gorm:"size:500;not null" json:"subject"`
+	Seen               bool                  `gorm:"index;not null;default:false" json:"seen"`
+	TextContent        string                `gorm:"type:text" json:"text_content,omitempty"`
+	HTMLContent        string                `gorm:"type:text" json:"html_content,omitempty"`
+	HeadersJSON        string                `gorm:"type:text" json:"headers_json,omitempty"`
+	RawStorageKey      string                `gorm:"size:500" json:"raw_storage_key,omitempty"`
+	CreatedAt          time.Time             `gorm:"index:idx_messages_recipient_created,priority:2;index:idx_messages_mailbox_created,priority:2" json:"created_at"`
+	ExpiresAt          time.Time             `gorm:"index;not null" json:"expires_at"`
+	DeletedAt          gorm.DeletedAt        `gorm:"index" json:"-"`
 }
 
 type MessageAttachment struct {
@@ -401,8 +405,42 @@ type RemoteConnection struct {
 	LastError      string                `gorm:"type:text" json:"last_error,omitempty"`
 	Cursor         string                `gorm:"type:text" json:"-"`
 	Tags           []RemoteConnectionTag `gorm:"many2many:remote_connection_tag_joins;" json:"tags,omitempty"`
-	CreatedAt      time.Time             `json:"created_at"`
-	UpdatedAt      time.Time             `json:"updated_at"`
+	// AccessMode 区分自绑与号池。空值/旧行由 BackfillRemoteAccessMode 写成 self_bound。
+	AccessMode       string      `gorm:"size:20;index;not null;default:self_bound" json:"access_mode"`
+	PoolID           *uint       `gorm:"index" json:"pool_id,omitempty"`
+	Pool             *RemotePool `gorm:"foreignKey:PoolID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	InventoryStatus  string      `gorm:"size:20;index;not null;default:''" json:"inventory_status,omitempty"`
+	AccessGeneration uint        `gorm:"not null;default:0" json:"access_generation"`
+	CreatedAt        time.Time   `json:"created_at"`
+	UpdatedAt        time.Time   `json:"updated_at"`
+}
+
+// RemotePool 是站点级高级邮箱库存容器，不等于管理员私人 mailbox。
+type RemotePool struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Family    string    `gorm:"size:20;index;not null" json:"family"`
+	Name      string    `gorm:"size:120;not null" json:"name"`
+	Enabled   bool      `gorm:"index;not null;default:true" json:"enabled"`
+	Note      string    `gorm:"size:1000" json:"note,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// RemotePoolAssignment 记录号池连接的领用/回收历史；当前 assignee 只来自唯一 active 行。
+type RemotePoolAssignment struct {
+	ID                 uint             `gorm:"primaryKey" json:"id"`
+	PoolID             uint             `gorm:"index;not null" json:"pool_id"`
+	Pool               RemotePool       `gorm:"foreignKey:PoolID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
+	RemoteConnectionID uint             `gorm:"index;not null" json:"remote_connection_id"`
+	RemoteConnection   RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
+	UserID             uint             `gorm:"index;not null" json:"user_id"`
+	Status             string           `gorm:"size:20;index;not null" json:"status"`
+	Generation         uint             `gorm:"not null;default:1" json:"generation"`
+	AssignedAt         time.Time        `gorm:"not null" json:"assigned_at"`
+	ReturnedAt         *time.Time       `json:"returned_at,omitempty"`
+	RevokeReason       string           `gorm:"size:120" json:"revoke_reason,omitempty"`
+	CreatedAt          time.Time        `json:"created_at"`
+	UpdatedAt          time.Time        `json:"updated_at"`
 }
 
 // RemoteConnectionGroup organizes connections within one owner + provider family.
@@ -578,14 +616,17 @@ type RemoteAutoAuthItem struct {
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
-// RemoteLiveMailClaim 本地 live 取信 claim，(connection_id, provider_message_id) 唯一做 CAS。
+// RemoteLiveMailClaim 本地 live 取信 claim。
+// 自绑：unique (connection_id, provider_message_id) 其中 access_generation=0。
+// 号池：unique (connection_id, provider_message_id, access_generation) 隔离换人后的 claim。
 // 键用 live.provider_message_id 原值，不复用 import 的 provider_message_key 格式。
 // 过期后可重新交付；TTL GC 由 jobs cleanup 删除过期行。
 type RemoteLiveMailClaim struct {
 	ID                 uint      `gorm:"primaryKey" json:"id"`
-	RemoteConnectionID uint      `gorm:"uniqueIndex:idx_remote_live_claim_conn_pid,priority:1;index;not null" json:"remote_connection_id"`
-	ProviderMessageID  string    `gorm:"uniqueIndex:idx_remote_live_claim_conn_pid,priority:2;size:512;not null" json:"provider_message_id"`
+	RemoteConnectionID uint      `gorm:"index;uniqueIndex:idx_remote_live_claim_conn_pid_gen,priority:1;not null" json:"remote_connection_id"`
+	ProviderMessageID  string    `gorm:"size:512;uniqueIndex:idx_remote_live_claim_conn_pid_gen,priority:2;not null" json:"provider_message_id"`
 	OwnerID            uint      `gorm:"index;not null" json:"owner_id"`
+	AccessGeneration   uint      `gorm:"uniqueIndex:idx_remote_live_claim_conn_pid_gen,priority:3;not null;default:0" json:"access_generation"`
 	ClaimedAt          time.Time `gorm:"not null" json:"claimed_at"`
 	ExpiresAt          time.Time `gorm:"index;not null" json:"expires_at"`
 }

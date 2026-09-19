@@ -14033,6 +14033,9 @@
       "RemoteConnection": {
         "additionalProperties": false,
         "properties": {
+          "access_mode": {
+            "type": "string"
+          },
           "address": {
             "format": "email",
             "type": "string"
@@ -14107,11 +14110,10 @@
         },
         "required": [
           "id",
-          "owner_id",
+          "access_mode",
           "provider_kind",
           "address",
-          "status",
-          "has_secret"
+          "status"
         ],
         "type": "object"
       },

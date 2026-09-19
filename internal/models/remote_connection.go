@@ -6,33 +6,24 @@ import (
 )
 
 const (
-	RemoteFamilyGmail   = "gmail"
-	RemoteFamilyOutlook = "outlook"
-	RemoteNoteMaxLen    = 1000
-	RemoteBatchMaxItems = 50
-	RemoteBulkMaxItems  = 50
+	RemoteNoteMaxLen          = 1000
+	RemoteBatchMaxItems       = 50
+	RemoteBulkMaxItems        = 50
 	RemoteBulkSyncConcurrency = 3
+
+	RemoteAccessModeSelfBound = "self_bound"
+	RemoteAccessModePool      = "pool"
+
+	RemotePoolInventoryAvailable  = "available"
+	RemotePoolInventoryAssigned   = "assigned"
+	RemotePoolInventoryQuarantine = "quarantine"
+	RemotePoolInventoryExpired    = "expired"
+	RemotePoolInventoryRetired    = "retired"
+
+	RemoteAssignmentStatusActive   = "active"
+	RemoteAssignmentStatusReturned = "returned"
+	RemoteAssignmentStatusRevoked  = "revoked"
 )
-
-func IsRemoteFamily(family string) bool {
-	switch family {
-	case RemoteFamilyGmail, RemoteFamilyOutlook:
-		return true
-	default:
-		return false
-	}
-}
-
-func ProviderKindsForFamily(family string) []string {
-	switch family {
-	case RemoteFamilyGmail:
-		return []string{"gmail_imap", "generic_imap"}
-	case RemoteFamilyOutlook:
-		return []string{"microsoft_graph", "microsoft_imap"}
-	default:
-		return nil
-	}
-}
 
 func NormalizeRemoteGroupName(name string) string {
 	return strings.TrimSpace(name)
@@ -48,26 +39,6 @@ func ClampRemoteNote(note string) string {
 		return note[:RemoteNoteMaxLen]
 	}
 	return note
-}
-
-func IsRemoteProviderKind(kind string) bool {
-	switch kind {
-	case "gmail_imap", "generic_imap", "microsoft_graph", "microsoft_imap":
-		return true
-	default:
-		return false
-	}
-}
-
-func RemoteProviderFamily(kind string) string {
-	switch kind {
-	case "gmail_imap", "generic_imap":
-		return RemoteFamilyGmail
-	case "microsoft_graph", "microsoft_imap":
-		return RemoteFamilyOutlook
-	default:
-		return ""
-	}
 }
 
 func NormalizeRemoteAlias(address string) (string, error) {

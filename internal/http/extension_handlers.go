@@ -216,9 +216,8 @@ func (h *Handler) listRemoteConnections(c *gin.Context) {
 	if !okFamily {
 		return
 	}
-	kinds := models.ProviderKindsForFamily(family)
 	var rows []models.RemoteConnection
-	query := h.DB.Where("owner_id = ? AND provider_kind IN ?", user.ID, kinds).Preload("Tags")
+	query := models.ScopeAccessibleRemoteConnections(h.DB, user.ID, family).Preload("Tags")
 	if groupID := strings.TrimSpace(c.Query("group_id")); groupID != "" {
 		id, err := strconv.ParseUint(groupID, 10, 64)
 		if err != nil {
@@ -238,7 +237,7 @@ func (h *Handler) listRemoteConnections(c *gin.Context) {
 	}
 	if q := strings.TrimSpace(c.Query("q")); q != "" {
 		like := "%" + strings.ToLower(q) + "%"
-		query = query.Where("LOWER(address) LIKE ? OR LOWER(display_name) LIKE ? OR LOWER(note) LIKE ?", like, like, like)
+		query = query.Where("LOWER(address) LIKE ? OR LOWER(display_name) LIKE ? OR (access_mode <> ? AND LOWER(note) LIKE ?)", like, like, models.RemoteAccessModePool, like)
 	}
 	if err := query.Order("id desc").Find(&rows).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -313,13 +312,13 @@ func (h *Handler) syncRemoteConnection(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid id")
 		return
 	}
-	// 先按 family 校验所有权，再同步；错 family + 有效 id → 404。
-	if _, err := h.loadOwnedRemoteConnectionByFamily(user.ID, uint(id), family); err != nil {
+	access, err := models.LookupManagedRemoteConnection(h.DB, user.ID, uint(id), family)
+	if err != nil {
 		fail(c, http.StatusNotFound, "connection not found")
 		return
 	}
 	runner := h.newRemoteSyncRunner()
-	result, err := runner.SyncConnection(c.Request.Context(), uint(id), user.ID)
+	result, err := runner.SyncConnection(c.Request.Context(), access.Connection.ID, user.ID)
 	if err != nil {
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return

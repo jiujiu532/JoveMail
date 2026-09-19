@@ -2,11 +2,23 @@ package remotesync
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 )
+
+// ErrUnsupportedProvider is returned when a registered or unknown provider has no runtime client.
+var ErrUnsupportedProvider = errors.New("provider is not supported")
+
+func UnsupportedProviderError(kind string) error {
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		return ErrUnsupportedProvider
+	}
+	return fmt.Errorf("%w: %s", ErrUnsupportedProvider, kind)
+}
 
 // PublicErrorMessage returns a short, non-sensitive message suitable for HTTP
 // responses, LastError persistence, and refresh logs. Full provider detail stays
@@ -24,6 +36,9 @@ func PublicErrorMessage(err error) string {
 func ClassifyRemoteError(err error) (public string, status string) {
 	if err == nil {
 		return "", ""
+	}
+	if errors.Is(err, ErrUnsupportedProvider) {
+		return "provider is not supported", "error"
 	}
 	if isWritePermissionError(err) {
 		return "reauthorization required for write access", "reauthorization_required"

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"jovemail/internal/models"
 )
 
 func encodeBase64Std(s string) string {
@@ -282,17 +284,13 @@ func buildXOAUTH2(user, accessToken string) string {
 }
 
 func defaultIMAPHost(providerKind, address string) string {
-	switch providerKind {
-	case "gmail_imap":
-		return "imap.gmail.com"
-	case "microsoft_imap":
-		return "outlook.office365.com"
-	default:
-		// best-effort for generic
-		domain := domainPart(address)
-		if domain == "outlook.com" || domain == "hotmail.com" || domain == "live.com" {
-			return "outlook.office365.com"
-		}
-		return "imap." + domain
+	if capability, ok := models.RemoteProviderCapabilityByKind(providerKind); ok && capability.DefaultIMAPHost != "" {
+		return capability.DefaultIMAPHost
 	}
+	// generic_imap and unknown kinds: best-effort host from address domain.
+	domain := domainPart(address)
+	if domain == "outlook.com" || domain == "hotmail.com" || domain == "live.com" {
+		return "outlook.office365.com"
+	}
+	return "imap." + domain
 }

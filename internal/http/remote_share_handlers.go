@@ -21,12 +21,21 @@ func (h *Handler) createRemoteConnectionShareLink(c *gin.Context, user *models.U
 		return
 	}
 	var conn models.RemoteConnection
-	if err := h.DB.Where("id = ? AND owner_id = ?", *input.RemoteConnectionID, user.ID).First(&conn).Error; err != nil {
+	if err := h.DB.Where("id = ?", *input.RemoteConnectionID).First(&conn).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			fail(c, http.StatusNotFound, "remote connection not found")
 			return
 		}
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to load remote connection")
+		return
+	}
+	access, err := models.AccessContextForConnection(h.DB, user.ID, &conn)
+	if err != nil || !access.CanManage() {
+		fail(c, http.StatusNotFound, "remote connection not found")
+		return
+	}
+	if conn.IsPoolAccess() {
+		fail(c, http.StatusForbidden, "pool connections cannot be shared")
 		return
 	}
 	link, token, accessKey, err := h.createRemoteConnectionShare(conn, expiresAt)
@@ -96,13 +105,13 @@ func (h *Handler) writeSharedRemoteConnectionMetadata(c *gin.Context, link *mode
 		"locked":        false,
 		"expires_at":    link.ExpiresAt,
 		"connection": gin.H{
-			"id":             conn.ID,
-			"address":        conn.Address,
-			"provider_kind":  conn.ProviderKind,
-			"display_name":   conn.DisplayName,
-			"message_count":  count,
-			"status":         conn.Status,
-			"last_sync_at":   conn.LastSyncAt,
+			"id":            conn.ID,
+			"address":       conn.Address,
+			"provider_kind": conn.ProviderKind,
+			"display_name":  conn.DisplayName,
+			"message_count": count,
+			"status":        conn.Status,
+			"last_sync_at":  conn.LastSyncAt,
 		},
 	})
 }

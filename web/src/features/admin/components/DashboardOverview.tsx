@@ -1,6 +1,7 @@
 import {
   Activity,
   BarChart3,
+  Cloud,
   Database,
   Globe2,
   Inbox,
@@ -85,6 +86,19 @@ export function DashboardOverview({
     { label: text.admin.dashboard.breakdownPublicMailboxes, value: stats?.public_mailboxes ?? 0, tone: 'focus' as const },
     { label: text.admin.dashboard.breakdownPrivateMailboxes, value: stats?.private_mailboxes ?? 0, tone: 'neutral' as const }
   ];
+  const firstPartyMessages = stats?.first_party_messages ?? stats?.messages ?? 0;
+  const remoteMessages = stats?.remote_messages ?? 0;
+  const remoteConnections = stats?.remote_connections ?? 0;
+  const messageBreakdown = [
+    { label: text.admin.dashboard.breakdownFirstPartyMessages, value: firstPartyMessages, tone: 'focus' as const },
+    { label: text.admin.dashboard.breakdownRemoteMessages, value: remoteMessages, tone: 'neutral' as const }
+  ];
+  const remoteBreakdown = [
+    { label: text.admin.dashboard.breakdownRemoteHealthy, value: stats?.remote_connections_healthy ?? 0, tone: 'good' as const },
+    { label: text.admin.dashboard.breakdownRemoteDegraded, value: stats?.remote_connections_degraded ?? 0, tone: 'bad' as const },
+    { label: text.admin.dashboard.breakdownRemoteReauth, value: stats?.remote_connections_reauthorization_required ?? 0, tone: 'bad' as const },
+    { label: text.admin.dashboard.breakdownRemoteInitial, value: stats?.remote_connections_initial ?? 0, tone: 'neutral' as const }
+  ];
 
   return (
     <section className="admin-dashboard-overview" aria-labelledby="admin-dashboard-title">
@@ -120,8 +134,16 @@ export function DashboardOverview({
         <SummaryMetric
           icon={MailPlus}
           label={text.admin.dashboard.metricMessages}
-          value={stats?.messages ?? 0}
+          value={firstPartyMessages}
           growth={growth.messages}
+          growthLabel={rangeLabel}
+          loading={statsLoading}
+        />
+        <SummaryMetric
+          icon={Cloud}
+          label={text.admin.dashboard.metricRemoteMessages}
+          value={remoteMessages}
+          growth={0}
           growthLabel={rangeLabel}
           loading={statsLoading}
         />
@@ -231,6 +253,8 @@ export function DashboardOverview({
         <BreakdownPanel title={text.admin.dashboard.domainBreakdownTitle} total={domainsTotal} items={domainBreakdown} />
         <BreakdownPanel title={text.admin.dashboard.userBreakdownTitle} total={usersTotal} items={userBreakdown} />
         <BreakdownPanel title={text.admin.dashboard.mailboxBreakdownTitle} total={stats?.mailboxes ?? 0} items={mailboxBreakdown} />
+        <BreakdownPanel title={text.admin.dashboard.messageBreakdownTitle} total={firstPartyMessages + remoteMessages} items={messageBreakdown} />
+        <BreakdownPanel title={text.admin.dashboard.remoteBreakdownTitle} total={remoteConnections} items={remoteBreakdown} />
       </div>
     </section>
   );
