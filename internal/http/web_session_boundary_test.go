@@ -101,6 +101,61 @@ func TestWebSessionOnlyRoutesRejectAPIKeyAndDoNotConsumeQuota(t *testing.T) {
 	}
 }
 
+func TestRemoteConnectionManagementRejectsAPIKeyAndDoesNotConsumeQuota(t *testing.T) {
+	db := httpTestDB(t)
+	owner := createShareTestUser(t, db, "remote-mgmt-owner@example.test")
+	key, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "remote-mgmt-key", 10, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+
+	for _, request := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodPost, "/api/remote-connections/1/sync?family=gmail", nil},
+		{http.MethodPost, "/api/remote-connections/bulk-sync?family=gmail", map[string]any{"connection_ids": []uint{1}}},
+		{http.MethodPost, "/api/remote-connections/refresh-jobs", map[string]any{"family": "gmail"}},
+	} {
+		response := perform(router, request.method, request.path, request.body, map[string]string{"X-API-Key": plain})
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s with API key only = %d, want 401: %s", request.method, request.path, response.Code, response.Body.String())
+		}
+		if !strings.Contains(response.Body.String(), "login required") {
+			t.Fatalf("%s %s response did not require login: %s", request.method, request.path, response.Body.String())
+		}
+	}
+
+	var refreshed models.APIKey
+	if err := db.First(&refreshed, key.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.UsedToday != 0 || refreshed.TotalUsed != 0 || refreshed.LastUsedAt != nil {
+		t.Fatalf("remote-connection management consumed API key quota: used_today=%d total_used=%d last_used_at=%v", refreshed.UsedToday, refreshed.TotalUsed, refreshed.LastUsedAt)
+	}
+	var usageLogs int64
+	if err := db.Model(&models.APIUsageLog{}).Where("api_key_id = ?", key.ID).Count(&usageLogs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if usageLogs != 0 {
+		t.Fatalf("remote-connection management wrote %d APIUsageLog rows", usageLogs)
+	}
+
+	// Automation fetch stays on /api/remote-mail and must still authenticate + consume quota.
+	mail := perform(router, http.MethodGet, "/api/remote-mail?email=demo@gmail.com", nil, map[string]string{"X-API-Key": plain})
+	if mail.Code == http.StatusUnauthorized && strings.Contains(mail.Body.String(), "login required") {
+		t.Fatalf("remote-mail should remain API-key accessible, got %d: %s", mail.Code, mail.Body.String())
+	}
+	if err := db.First(&refreshed, key.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.UsedToday != 1 || refreshed.TotalUsed != 1 || refreshed.LastUsedAt == nil {
+		t.Fatalf("remote-mail should consume API key quota: used_today=%d total_used=%d last_used_at=%v", refreshed.UsedToday, refreshed.TotalUsed, refreshed.LastUsedAt)
+	}
+}
+
 func TestSessionCookieWritesRequireSameOriginWhenBrowserSendsOrigin(t *testing.T) {
 	db := httpTestDB(t)
 	owner := createShareTestUser(t, db, "csrf-owner@example.test")

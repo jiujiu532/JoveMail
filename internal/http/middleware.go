@@ -176,6 +176,9 @@ func isSessionOnlyManagementPath(path string) bool {
 		"/api/share-links",
 		"/api/api-keys",
 		"/api/admin",
+		// Remote connection management is console-session only. Automation fetch
+		// stays on /api/remote-mail and must still consume API-key quota.
+		"/api/remote-connections",
 		// Legacy user-management paths no longer route, but stale clients should
 		// not burn API-key quota before receiving 404.
 		"/api/users",
@@ -505,7 +508,6 @@ func (h *Handler) requireAdmin(c *gin.Context) bool {
 	fail(c, http.StatusForbidden, "admin session required")
 	return false
 }
-
 
 func (h *Handler) requireSameOriginSessionRead(c *gin.Context) bool {
 	if h.requestHasSameOrigin(c) {
