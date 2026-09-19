@@ -1,0 +1,416 @@
+package remotepool
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"jovemail/internal/models"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+)
+
+func openPoolServiceTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.User{}, &models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{}); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func createPoolUser(t *testing.T, db *gorm.DB, email string) models.User {
+	t.Helper()
+	user := models.User{Email: email, PasswordHash: "hash", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	return user
+}
+
+func createRemotePool(t *testing.T, db *gorm.DB, family, name string, enabled bool) models.RemotePool {
+	t.Helper()
+	pool := models.RemotePool{Family: family, Name: name, Enabled: enabled}
+	if err := db.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+func createPoolConnection(t *testing.T, db *gorm.DB, ownerID uint, pool models.RemotePool, kind, address, inventory string, generation uint) models.RemoteConnection {
+	t.Helper()
+	poolID := pool.ID
+	conn := models.RemoteConnection{
+		OwnerID:          ownerID,
+		ProviderKind:     kind,
+		Address:          address,
+		AccessMode:       models.RemoteAccessModePool,
+		PoolID:           &poolID,
+		InventoryStatus:  inventory,
+		AccessGeneration: generation,
+		Status:           "ready",
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func loadPoolConnection(t *testing.T, db *gorm.DB, id uint) models.RemoteConnection {
+	t.Helper()
+	var conn models.RemoteConnection
+	if err := db.First(&conn, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func loadAssignment(t *testing.T, db *gorm.DB, id uint) models.RemotePoolAssignment {
+	t.Helper()
+	var assignment models.RemotePoolAssignment
+	if err := db.First(&assignment, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	return assignment
+}
+
+func countConnectionAssignments(t *testing.T, db *gorm.DB, connectionID uint) int64 {
+	t.Helper()
+	var n int64
+	if err := db.Model(&models.RemotePoolAssignment{}).Where("remote_connection_id = ?", connectionID).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestAssignAllocatesGenerationAndClaimsAvailableConnection(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	user := createPoolUser(t, db, "assignee@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	conn := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "idle@gmail.com", models.RemotePoolInventoryAvailable, 0)
+
+	assignment, err := svc.Assign(pool.ID, conn.ID, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assignment == nil || assignment.ID == 0 {
+		t.Fatal("expected persisted assignment")
+	}
+	if assignment.PoolID != pool.ID || assignment.RemoteConnectionID != conn.ID || assignment.UserID != user.ID {
+		t.Fatalf("assignment refs = %+v", assignment)
+	}
+	if assignment.Status != models.RemoteAssignmentStatusActive {
+		t.Fatalf("status = %q, want active", assignment.Status)
+	}
+	if assignment.Generation != 1 {
+		t.Fatalf("generation = %d, want 1", assignment.Generation)
+	}
+	if assignment.AssignedAt.IsZero() || assignment.ReturnedAt != nil {
+		t.Fatalf("timestamps = assigned_at=%v returned_at=%v", assignment.AssignedAt, assignment.ReturnedAt)
+	}
+
+	reloaded := loadPoolConnection(t, db, conn.ID)
+	if reloaded.InventoryStatus != models.RemotePoolInventoryAssigned {
+		t.Fatalf("inventory = %q, want assigned", reloaded.InventoryStatus)
+	}
+	if reloaded.AccessGeneration != 1 {
+		t.Fatalf("access_generation = %d, want 1", reloaded.AccessGeneration)
+	}
+}
+
+func TestAssignRejectsDisabledFamilyMismatchAndBusy(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	user := createPoolUser(t, db, "assignee@example.test")
+
+	disabled := createRemotePool(t, db, models.RemoteFamilyGmail, "disabled-pool", true)
+	if err := db.Model(&disabled).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	disabledConn := createPoolConnection(t, db, owner.ID, disabled, "gmail_imap", "disabled@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	if _, err := svc.Assign(disabled.ID, disabledConn.ID, user.ID); !errors.Is(err, ErrPoolUnavailable) {
+		t.Fatalf("disabled pool err=%v, want ErrPoolUnavailable", err)
+	}
+
+	gmailPool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	outlookConn := createPoolConnection(t, db, owner.ID, gmailPool, "microsoft_graph", "mismatch@outlook.com", models.RemotePoolInventoryAvailable, 0)
+	if _, err := svc.Assign(gmailPool.ID, outlookConn.ID, user.ID); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("family mismatch err=%v, want ErrInvalidAssignment", err)
+	}
+
+	busyPool := createRemotePool(t, db, models.RemoteFamilyGmail, "busy-pool", true)
+	busyConn := createPoolConnection(t, db, owner.ID, busyPool, "gmail_imap", "busy@gmail.com", models.RemotePoolInventoryAvailable, 1)
+	now := time.Now()
+	if err := db.Create(&models.RemotePoolAssignment{
+		PoolID: busyPool.ID, RemoteConnectionID: busyConn.ID, UserID: user.ID,
+		Status: models.RemoteAssignmentStatusActive, Generation: 1, AssignedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Assign(busyPool.ID, busyConn.ID, user.ID); !errors.Is(err, ErrConnectionBusy) {
+		t.Fatalf("busy connection err=%v, want ErrConnectionBusy", err)
+	}
+
+	claimed := createPoolConnection(t, db, owner.ID, gmailPool, "gmail_imap", "claimed@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	if _, err := svc.Assign(gmailPool.ID, claimed.ID, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Assign(gmailPool.ID, claimed.ID, user.ID); !errors.Is(err, ErrPoolUnavailable) {
+		t.Fatalf("second assign err=%v, want ErrPoolUnavailable", err)
+	}
+}
+
+func TestAssignRejectsSelfBoundWrongPoolAndInvalidArgs(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	user := createPoolUser(t, db, "assignee@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	other := createRemotePool(t, db, models.RemoteFamilyGmail, "other-pool", true)
+
+	self := models.RemoteConnection{
+		OwnerID: owner.ID, ProviderKind: "gmail_imap", Address: "self@gmail.com",
+		AccessMode: models.RemoteAccessModeSelfBound, InventoryStatus: models.RemotePoolInventoryAvailable,
+	}
+	if err := db.Create(&self).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Assign(pool.ID, self.ID, user.ID); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("self-bound err=%v, want ErrInvalidAssignment", err)
+	}
+
+	conn := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "wrong-pool@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	if _, err := svc.Assign(other.ID, conn.ID, user.ID); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("wrong pool err=%v, want ErrInvalidAssignment", err)
+	}
+
+	if _, err := svc.Assign(0, conn.ID, user.ID); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("zero pool id err=%v", err)
+	}
+	if _, err := (*Service)(nil).Assign(pool.ID, conn.ID, user.ID); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("nil service err=%v", err)
+	}
+}
+
+func TestReturnAndRevokeQuarantineKeepHistory(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	user := createPoolUser(t, db, "assignee@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	returnedConn := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "return@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	revokedConn := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "revoke@gmail.com", models.RemotePoolInventoryAvailable, 2)
+
+	returned, err := svc.Assign(pool.ID, returnedConn.ID, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Return(returned.ID); err != nil {
+		t.Fatal(err)
+	}
+	gotReturn := loadAssignment(t, db, returned.ID)
+	if gotReturn.Status != models.RemoteAssignmentStatusReturned {
+		t.Fatalf("return status = %q", gotReturn.Status)
+	}
+	if gotReturn.ReturnedAt == nil || gotReturn.RevokeReason != "" {
+		t.Fatalf("return fields = returned_at=%v revoke_reason=%q", gotReturn.ReturnedAt, gotReturn.RevokeReason)
+	}
+	if loadPoolConnection(t, db, returnedConn.ID).InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("returned inventory = %q, want quarantine", loadPoolConnection(t, db, returnedConn.ID).InventoryStatus)
+	}
+	if err := svc.Return(returned.ID); !errors.Is(err, ErrAssignmentNotFound) {
+		t.Fatalf("second return err=%v, want ErrAssignmentNotFound", err)
+	}
+
+	revoked, err := svc.Assign(pool.ID, revokedConn.ID, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revoked.Generation != 3 {
+		t.Fatalf("revoke-path generation = %d, want 3", revoked.Generation)
+	}
+	if err := svc.Revoke(revoked.ID, "  "); err != nil {
+		t.Fatal(err)
+	}
+	gotRevoke := loadAssignment(t, db, revoked.ID)
+	if gotRevoke.Status != models.RemoteAssignmentStatusRevoked {
+		t.Fatalf("revoke status = %q", gotRevoke.Status)
+	}
+	if gotRevoke.RevokeReason != "revoked" || gotRevoke.ReturnedAt == nil {
+		t.Fatalf("revoke fields = reason=%q returned_at=%v", gotRevoke.RevokeReason, gotRevoke.ReturnedAt)
+	}
+	if loadPoolConnection(t, db, revokedConn.ID).InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("revoked inventory = %q, want quarantine", loadPoolConnection(t, db, revokedConn.ID).InventoryStatus)
+	}
+
+	if countConnectionAssignments(t, db, returnedConn.ID) != 1 {
+		t.Fatalf("returned history rows = %d, want 1", countConnectionAssignments(t, db, returnedConn.ID))
+	}
+	if countConnectionAssignments(t, db, revokedConn.ID) != 1 {
+		t.Fatalf("revoked history rows = %d, want 1", countConnectionAssignments(t, db, revokedConn.ID))
+	}
+}
+
+func TestRevokeForUserRevokesActiveAssignmentsAndKeepsHistory(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	userA := createPoolUser(t, db, "user-a@example.test")
+	userB := createPoolUser(t, db, "user-b@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	connA1 := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "a1@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	connA2 := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "a2@gmail.com", models.RemotePoolInventoryAvailable, 4)
+	connB := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "b@gmail.com", models.RemotePoolInventoryAvailable, 0)
+
+	first, err := svc.Assign(pool.ID, connA1.ID, userA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.Assign(pool.ID, connA2.ID, userA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := svc.Assign(pool.ID, connB.ID, userB.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	count, err := svc.RevokeForUser(userA.ID, "user_disabled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("revoked count = %d, want 2", count)
+	}
+
+	gotFirst := loadAssignment(t, db, first.ID)
+	gotSecond := loadAssignment(t, db, second.ID)
+	gotOther := loadAssignment(t, db, other.ID)
+	if gotFirst.Status != models.RemoteAssignmentStatusRevoked || gotFirst.RevokeReason != "user_disabled" || gotFirst.ReturnedAt == nil {
+		t.Fatalf("first after revoke-for-user = %+v", gotFirst)
+	}
+	if gotSecond.Status != models.RemoteAssignmentStatusRevoked || gotSecond.RevokeReason != "user_disabled" {
+		t.Fatalf("second after revoke-for-user = %+v", gotSecond)
+	}
+	if gotOther.Status != models.RemoteAssignmentStatusActive || gotOther.ReturnedAt != nil {
+		t.Fatalf("other user assignment mutated: %+v", gotOther)
+	}
+	if loadPoolConnection(t, db, connA1.ID).InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("connA1 inventory = %q", loadPoolConnection(t, db, connA1.ID).InventoryStatus)
+	}
+	if loadPoolConnection(t, db, connA2.ID).InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("connA2 inventory = %q", loadPoolConnection(t, db, connA2.ID).InventoryStatus)
+	}
+	if loadPoolConnection(t, db, connB.ID).InventoryStatus != models.RemotePoolInventoryAssigned {
+		t.Fatalf("connB inventory = %q, want assigned", loadPoolConnection(t, db, connB.ID).InventoryStatus)
+	}
+	if countConnectionAssignments(t, db, connA1.ID) != 1 || countConnectionAssignments(t, db, connA2.ID) != 1 {
+		t.Fatal("RevokeForUser must keep assignment history rows")
+	}
+
+	again, err := svc.RevokeForUser(userA.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != 0 {
+		t.Fatalf("second revoke-for-user count = %d, want 0", again)
+	}
+	if _, err := svc.RevokeForUser(0, "x"); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("zero user err=%v", err)
+	}
+}
+
+func TestReleaseQuarantineThenReassignIncrementsGenerationAndKeepsHistory(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	userA := createPoolUser(t, db, "user-a@example.test")
+	userB := createPoolUser(t, db, "user-b@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	conn := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "cycle@gmail.com", models.RemotePoolInventoryAvailable, 0)
+
+	first, err := svc.Assign(pool.ID, conn.ID, userA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Revoke(first.ID, "ops_revoke"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Assign(pool.ID, conn.ID, userB.ID); !errors.Is(err, ErrPoolUnavailable) {
+		t.Fatalf("assign while quarantined err=%v, want ErrPoolUnavailable", err)
+	}
+
+	if err := svc.ReleaseQuarantine(conn.ID); err != nil {
+		t.Fatal(err)
+	}
+	released := loadPoolConnection(t, db, conn.ID)
+	if released.InventoryStatus != models.RemotePoolInventoryAvailable {
+		t.Fatalf("released inventory = %q", released.InventoryStatus)
+	}
+	if released.AccessGeneration != first.Generation {
+		t.Fatalf("generation must stay %d until next assign, got %d", first.Generation, released.AccessGeneration)
+	}
+
+	second, err := svc.Assign(pool.ID, conn.ID, userB.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Generation != first.Generation+1 {
+		t.Fatalf("reassign generation = %d, want %d", second.Generation, first.Generation+1)
+	}
+	if second.UserID != userB.ID || second.Status != models.RemoteAssignmentStatusActive {
+		t.Fatalf("second assignment = %+v", second)
+	}
+
+	history := loadAssignment(t, db, first.ID)
+	if history.Status != models.RemoteAssignmentStatusRevoked || history.UserID != userA.ID || history.Generation != first.Generation {
+		t.Fatalf("old assignment mutated: %+v", history)
+	}
+	if countConnectionAssignments(t, db, conn.ID) != 2 {
+		t.Fatalf("history rows = %d, want 2", countConnectionAssignments(t, db, conn.ID))
+	}
+	if loadPoolConnection(t, db, conn.ID).AccessGeneration != second.Generation {
+		t.Fatalf("connection generation = %d, want %d", loadPoolConnection(t, db, conn.ID).AccessGeneration, second.Generation)
+	}
+}
+
+func TestReleaseQuarantineRejectsNonQuarantineAndActiveAssignment(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	user := createPoolUser(t, db, "assignee@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	available := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "available@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	if err := svc.ReleaseQuarantine(available.ID); !errors.Is(err, ErrPoolUnavailable) {
+		t.Fatalf("available release err=%v, want ErrPoolUnavailable", err)
+	}
+
+	assigned := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "assigned@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	if _, err := svc.Assign(pool.ID, assigned.ID, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.RemoteConnection{}).Where("id = ?", assigned.ID).
+		Update("inventory_status", models.RemotePoolInventoryQuarantine).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReleaseQuarantine(assigned.ID); !errors.Is(err, ErrConnectionBusy) {
+		t.Fatalf("active assignment release err=%v, want ErrConnectionBusy", err)
+	}
+
+	if err := svc.ReleaseQuarantine(0); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("zero connection err=%v", err)
+	}
+	if err := svc.Return(0); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("zero return err=%v", err)
+	}
+	if err := svc.Revoke(0, "x"); !errors.Is(err, ErrInvalidAssignment) {
+		t.Fatalf("zero revoke err=%v", err)
+	}
+}
