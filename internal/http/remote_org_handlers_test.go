@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 )

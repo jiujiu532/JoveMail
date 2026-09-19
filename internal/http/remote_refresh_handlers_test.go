@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 )
@@ -216,4 +218,89 @@ func decodeRefreshJobs(t *testing.T, body []byte) []models.RemoteRefreshJob {
 
 func itoa(id uint) string {
 	return strconv.FormatUint(uint64(id), 10)
+}
+
+func TestCreateRemoteRefreshJobIgnoresForeignAndWrongFamilyIDs(t *testing.T) {
+	handler, user, other := newRemoteRefreshHandlerTest(t)
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.IMAPFetchFunc = func(host, userName, pass string, limit int) ([]remotesync.IMAPMessage, error) {
+			return nil, nil
+		}
+	}
+	mine := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "mine@gmail.com",
+		Status: "healthy", SecretKind: "app_password", SecretCipher: "app-pass",
+	}
+	theirs := models.RemoteConnection{
+		OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs@gmail.com",
+		Status: "healthy", SecretKind: "app_password", SecretCipher: "app-pass",
+	}
+	outlook := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "me@outlook.com",
+		Status: "healthy", SecretKind: "oauth_refresh", SecretCipher: "refresh-plain", ClientID: "cid",
+	}
+	if err := handler.DB.Create(&mine).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&theirs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&outlook).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	body := []byte(`{"family":"gmail","connection_ids":[` +
+		itoa(mine.ID) + `,` + itoa(theirs.ID) + `,` + itoa(outlook.ID) + `]}`)
+	context, recorder := remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs", body, user)
+	handler.createRemoteRefreshJob(context)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var envelope struct {
+		Data models.RemoteRefreshJob `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Data.Family != "gmail" || envelope.Data.Total != 1 || envelope.Data.OwnerID != user.ID {
+		t.Fatalf("job=%+v", envelope.Data)
+	}
+
+	foreignOnly := []byte(`{"family":"gmail","connection_ids":[` + itoa(theirs.ID) + `,` + itoa(outlook.ID) + `]}`)
+	context, recorder = remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs", foreignOnly, user)
+	handler.createRemoteRefreshJob(context)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "no connections matched") {
+		t.Fatalf("foreign-only status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestListRemoteRefreshJobsOwnerAndFamilyNoMatch(t *testing.T) {
+	handler, user, other := newRemoteRefreshHandlerTest(t)
+	mine := seedRefreshJob(t, handler, user.ID, "gmail", "completed")
+	_ = seedRefreshJob(t, handler, other.ID, "gmail", "running")
+	_ = seedRefreshJob(t, handler, user.ID, "outlook", "running")
+
+	context, recorder := remoteContext(http.MethodGet, "/api/remote-connections/refresh-jobs?family=gmail&limit=20", nil, user)
+	handler.listRemoteRefreshJobs(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	jobs := decodeRefreshJobs(t, recorder.Body.Bytes())
+	if len(jobs) != 1 || jobs[0].ID != mine.ID || jobs[0].OwnerID != user.ID {
+		t.Fatalf("jobs=%#v want only id=%d", jobs, mine.ID)
+	}
+
+	context, recorder = remoteContext(http.MethodGet, "/api/remote-connections/refresh-jobs/"+itoa(mine.ID)+"?family=gmail", nil, other)
+	context.Params = gin.Params{{Key: "id", Value: itoa(mine.ID)}}
+	handler.getRemoteRefreshJob(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("other owner get status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	context, recorder = remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs/"+itoa(mine.ID)+"/stop?family=gmail", nil, other)
+	context.Params = gin.Params{{Key: "id", Value: itoa(mine.ID)}}
+	handler.stopRemoteRefreshJob(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("other owner stop status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
 }
