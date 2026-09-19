@@ -2,7 +2,10 @@ package remotesync
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"jovemail/internal/models"
 	"jovemail/internal/secret"
@@ -82,5 +85,139 @@ func TestGraphFolderPath(t *testing.T) {
 	}
 	if graphFolderPath("all") != "/me/messages" {
 		t.Fatalf("all path: %s", graphFolderPath("all"))
+	}
+}
+
+func openProviderWriteTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open("file:live-write-"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.RemotePool{}, &models.RemotePoolAssignment{}); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func TestProviderWriteOpsSelfBoundExecutesPoolAssigneeBlocked(t *testing.T) {
+	db := openProviderWriteTestDB(t)
+	self := models.RemoteConnection{
+		OwnerID: 7, ProviderKind: "microsoft_graph", Address: "self@outlook.com",
+		Status: "healthy", SecretCipher: "enc:refresh", SecretKind: "oauth_refresh", ClientID: "client",
+		AccessMode: models.RemoteAccessModeSelfBound,
+	}
+	if err := db.Create(&self).Error; err != nil {
+		t.Fatal(err)
+	}
+	pool := models.RemotePool{Family: models.RemoteFamilyOutlook, Name: "pool-" + t.Name(), Enabled: true}
+	if err := db.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	assigned := models.RemoteConnection{
+		OwnerID: 1, ProviderKind: "microsoft_graph", Address: "pool@outlook.com",
+		Status: "healthy", SecretCipher: "enc:refresh", SecretKind: "oauth_refresh", ClientID: "client",
+		AccessMode: models.RemoteAccessModePool, PoolID: &pool.ID, InventoryStatus: models.RemotePoolInventoryAssigned, AccessGeneration: 2,
+	}
+	if err := db.Create(&assigned).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemotePoolAssignment{
+		PoolID: pool.ID, RemoteConnectionID: assigned.ID, UserID: 9, Status: models.RemoteAssignmentStatusActive,
+		Generation: 2, AssignedAt: time.Now(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var deleteCalls, markCalls int
+	runner := &Runner{
+		DB: db,
+		GraphTokenFunc: func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error) {
+			return TokenRefreshResult{AccessToken: "access"}, nil
+		},
+		GraphDeleteFunc: func(ctx context.Context, accessToken, messageID string) error {
+			deleteCalls++
+			return nil
+		},
+		GraphMarkReadFunc: func(ctx context.Context, accessToken, messageID string) error {
+			markCalls++
+			return nil
+		},
+	}
+
+	if err := runner.DeleteProviderMessage(context.Background(), self.ID, 7, "graph-msg-1"); err != nil {
+		t.Fatalf("self-bound delete: %v", err)
+	}
+	if err := runner.MarkLiveMessageRead(context.Background(), self.ID, 7, "graph-msg-1"); err != nil {
+		t.Fatalf("self-bound mark-read: %v", err)
+	}
+	if deleteCalls != 1 || markCalls != 1 {
+		t.Fatalf("self-bound provider calls delete=%d mark=%d", deleteCalls, markCalls)
+	}
+
+	err := runner.DeleteProviderMessage(context.Background(), assigned.ID, 9, "graph-msg-2")
+	if !errors.Is(err, ErrProviderWriteForbidden) {
+		t.Fatalf("pool delete err=%v", err)
+	}
+	err = runner.MarkLiveMessageRead(context.Background(), assigned.ID, 9, "graph-msg-2")
+	if !errors.Is(err, ErrProviderWriteForbidden) {
+		t.Fatalf("pool mark-read err=%v", err)
+	}
+	if deleteCalls != 1 || markCalls != 1 {
+		t.Fatalf("pool assignee must not hit provider delete=%d mark=%d", deleteCalls, markCalls)
+	}
+	if public := PublicErrorMessage(err); public != "provider-side write is not allowed" {
+		t.Fatalf("public=%q", public)
+	}
+}
+
+func TestListLiveMessagesRejectsGraphOnlyMicrosoftIMAP(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:live-graphonly-"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.RemoteConnection{}); err != nil {
+		t.Fatal(err)
+	}
+	ciph, err := secret.New("unit-test-secret-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := ciph.Seal("refresh-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := models.RemoteConnection{
+		OwnerID: 4, ProviderKind: "microsoft_imap", Address: "b@outlook.com",
+		Status: "healthy", SecretCipher: sealed, SecretKind: "oauth_refresh",
+		ScopesJSON: "Mail.Read offline_access",
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	imapCalls, liveCalls := 0, 0
+	runner := &Runner{
+		DB: db, Secrets: ciph,
+		IMAPFetchFunc: func(host, user, pass string, limit int) ([]IMAPMessage, error) {
+			imapCalls++
+			t.Fatalf("graph-only scopes must not open IMAP host=%s", host)
+			return nil, nil
+		},
+		LiveListFunc: func(ctx context.Context, liveConn *models.RemoteConnection, query LiveQuery) ([]LiveMessage, error) {
+			liveCalls++
+			t.Fatal("LiveListFunc must not run after graph-only reject")
+			return nil, nil
+		},
+	}
+	_, liveErr := runner.ListLiveMessages(context.Background(), conn.ID, conn.OwnerID, LiveQuery{Top: 10})
+	if liveErr == nil {
+		t.Fatal("expected graph-only live rejection")
+	}
+	if !strings.Contains(liveErr.Error(), "graph-only scopes cannot fallback to imap") {
+		t.Fatalf("err=%v", liveErr)
+	}
+	if imapCalls != 0 || liveCalls != 0 {
+		t.Fatalf("imapCalls=%d liveCalls=%d", imapCalls, liveCalls)
 	}
 }

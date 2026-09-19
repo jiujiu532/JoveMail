@@ -240,8 +240,19 @@ func (h *Handler) markRemoteMessageRead(c *gin.Context) {
 }
 
 func (h *Handler) deleteRemoteMessage(c *gin.Context) {
-	connection, message, authorized := h.ownedRemoteMessage(c)
+	access, authorized := h.lookupAccessibleRemoteAccess(c)
 	if !authorized {
+		return
+	}
+	var message models.Message
+	if err := models.ScopeAccessibleRemoteMessages(h.DB, access).Where("id = ?", c.Param("message_id")).First(&message).Error; err != nil {
+		fail(c, http.StatusNotFound, "remote message not found")
+		return
+	}
+	connection := access.Connection
+	// Pool assignees may read imported mail but must not trigger provider-side delete.
+	if !access.CanManage() {
+		fail(c, http.StatusForbidden, remotesync.PublicErrorMessage(remotesync.ErrProviderWriteForbidden))
 		return
 	}
 	// Provider-side delete first (Graph). IMAP returns a clear unsupported error.
@@ -250,6 +261,10 @@ func (h *Handler) deleteRemoteMessage(c *gin.Context) {
 		c.Request.Context(), connection.ID, h.currentRemoteActorID(c), message.ProviderMessageKey,
 	); err != nil {
 		remotesync.LogRemoteError("delete_message", connection.ID, err)
+		if errors.Is(err, remotesync.ErrProviderWriteForbidden) {
+			fail(c, http.StatusForbidden, remotesync.PublicErrorMessage(err))
+			return
+		}
 		public, status := remotesync.ClassifyRemoteError(err)
 		// Unsupported provider kinds are client errors, not reauth.
 		lower := strings.ToLower(err.Error())

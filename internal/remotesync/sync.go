@@ -28,10 +28,13 @@ type Runner struct {
 	IMAPDialTLS  func(network, addr string) (interface { /* set via IMAPFetch.DialTLS */
 	}, error)
 	// For tests
-	IMAPFetchFunc   func(host, user, pass string, limit int) ([]IMAPMessage, error)
-	GraphListFunc   func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
-	GraphTokenFunc  func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error)
-	GraphDeleteFunc func(ctx context.Context, accessToken, messageID string) error
+	IMAPFetchFunc     func(host, user, pass string, limit int) ([]IMAPMessage, error)
+	GraphListFunc     func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
+	GraphTokenFunc    func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error)
+	GraphDeleteFunc   func(ctx context.Context, accessToken, messageID string) error
+	GraphMarkReadFunc func(ctx context.Context, accessToken, messageID string) error
+	// LiveListFunc 在 access/capability 检查之后短路 live HTTP，供 handler 测试注入。
+	LiveListFunc func(ctx context.Context, conn *models.RemoteConnection, query LiveQuery) ([]LiveMessage, error)
 	// PersistUpdateFunc 若设置则替代 DB Update 写 secret_cipher（测试注入失败）。
 	PersistUpdateFunc func(ctx context.Context, conn *models.RemoteConnection, ciphertext string) error
 
@@ -260,12 +263,11 @@ func (r *Runner) syncGraph(ctx context.Context, access *models.RemoteAccessConte
 
 func (r *Runner) syncIMAP(ctx context.Context, access *models.RemoteAccessContext, password string, extra extraConfig) (int, error) {
 	conn := access.Connection
-	host := extra.IMAPHost
-	if host == "" {
-		host = defaultIMAPHost(conn.ProviderKind, conn.Address)
+	host, err := resolveIMAPHost(conn.ProviderKind, conn.Address, extra.IMAPHost)
+	if err != nil {
+		return 0, err
 	}
 	var list []IMAPMessage
-	var err error
 	if r.IMAPFetchFunc != nil {
 		list, err = r.IMAPFetchFunc(host, conn.Address, password, 20)
 	} else {
@@ -308,9 +310,9 @@ func (r *Runner) syncMicrosoftIMAP(ctx context.Context, access *models.RemoteAcc
 	if err := r.persistRotatedRefreshToken(ctx, conn, token.RefreshToken); err != nil {
 		return 0, err
 	}
-	host := extra.IMAPHost
-	if host == "" {
-		host = "outlook.office365.com"
+	host, hostErr := resolveIMAPHost(conn.ProviderKind, conn.Address, extra.IMAPHost)
+	if hostErr != nil {
+		return 0, hostErr
 	}
 	var list []IMAPMessage
 	if r.IMAPFetchFunc != nil {

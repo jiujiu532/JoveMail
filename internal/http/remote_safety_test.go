@@ -358,3 +358,138 @@ func TestUpdateRemoteCredentialsReturnsDTO(t *testing.T) {
 		t.Fatalf("missing client_id dto: %s", payload)
 	}
 }
+
+func assertNoSecretLeak(t *testing.T, body string) {
+	t.Helper()
+	lower := strings.ToLower(body)
+	if strings.Contains(body, "enc:refresh") || strings.Contains(lower, "secret_cipher") || strings.Contains(lower, "refresh-token") || strings.Contains(body, "enc:") {
+		t.Fatalf("leaked secret: %s", body)
+	}
+}
+
+func TestPoolAssigneeDeleteRemoteMessageDoesNotCallGraph(t *testing.T) {
+	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
+	conn, assignment := seedAssignedPoolConnection(t, handler, inventoryOwner, assignee, models.RemoteConnection{
+		ProviderKind: "microsoft_graph",
+		Address:      "pool@outlook.com",
+		SecretKind:   "oauth_refresh",
+		SecretCipher: "enc:refresh",
+		ClientID:     "client",
+	}, 1)
+	assigneeID := assignee.ID
+	assignmentID := assignment.ID
+	providerKey := "graph:" + strconv.FormatUint(uint64(conn.ID), 10) + ":graph-msg-1"
+	msg := models.Message{
+		ID: "pool-del-1", OwnerID: &assigneeID, RemoteConnectionID: &conn.ID,
+		RemoteAssignmentID: &assignmentID, AccessGeneration: assignment.Generation,
+		Recipient: conn.Address, RecipientLocal: "pool", RecipientDomain: "outlook.com", RootDomain: "outlook.com",
+		FromAddress: "s@example.test", Subject: "s", ProviderMessageKey: providerKey,
+	}
+	if err := handler.DB.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	deleteCalls := 0
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
+			return remotesync.TokenRefreshResult{AccessToken: "access"}, nil
+		}
+		runner.GraphDeleteFunc = func(ctx context.Context, accessToken, messageID string) error {
+			deleteCalls++
+			return nil
+		}
+	}
+	context, recorder := remoteContext(http.MethodDelete, "/?family=outlook", nil, assignee)
+	context.Params = gin.Params{
+		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
+		{Key: "message_id", Value: msg.ID},
+	}
+	handler.deleteRemoteMessage(context)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "provider-side write is not allowed") {
+		t.Fatalf("body=%s", body)
+	}
+	assertNoSecretLeak(t, body)
+	if deleteCalls != 0 {
+		t.Fatalf("GraphDeleteFunc calls=%d", deleteCalls)
+	}
+	var msgCount int64
+	handler.DB.Model(&models.Message{}).Where("id = ?", msg.ID).Count(&msgCount)
+	if msgCount != 1 {
+		t.Fatalf("local message should remain, count=%d", msgCount)
+	}
+}
+
+func TestPoolAssigneeMarkRemoteLiveMessageReadForbidden(t *testing.T) {
+	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
+	conn, _ := seedAssignedPoolConnection(t, handler, inventoryOwner, assignee, models.RemoteConnection{
+		ProviderKind: "microsoft_graph",
+		Address:      "pool-mark@outlook.com",
+		SecretKind:   "oauth_refresh",
+		SecretCipher: "enc:refresh",
+		ClientID:     "client",
+	}, 1)
+	markCalls := 0
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
+			return remotesync.TokenRefreshResult{AccessToken: "access"}, nil
+		}
+		runner.GraphMarkReadFunc = func(ctx context.Context, accessToken, messageID string) error {
+			markCalls++
+			return nil
+		}
+	}
+	context, recorder := remoteContext(http.MethodPost, "/?family=outlook", nil, assignee)
+	context.Params = gin.Params{
+		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
+		{Key: "provider_message_id", Value: "live-1"},
+	}
+	handler.markRemoteLiveMessageRead(context)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "provider-side write is not allowed") {
+		t.Fatalf("body=%s", body)
+	}
+	assertNoSecretLeak(t, body)
+	if markCalls != 0 {
+		t.Fatalf("GraphMarkReadFunc calls=%d", markCalls)
+	}
+}
+
+func TestSelfBoundMarkRemoteLiveMessageReadCallsGraph(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	conn := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "self-mark@outlook.com",
+		SecretKind: "oauth_refresh", SecretCipher: "enc:refresh", ClientID: "client",
+	}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	markCalls := 0
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
+			return remotesync.TokenRefreshResult{AccessToken: "access"}, nil
+		}
+		runner.GraphMarkReadFunc = func(ctx context.Context, accessToken, messageID string) error {
+			markCalls++
+			return nil
+		}
+	}
+	context, recorder := remoteContext(http.MethodPost, "/?family=outlook", nil, user)
+	context.Params = gin.Params{
+		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
+		{Key: "provider_message_id", Value: "live-self"},
+	}
+	handler.markRemoteLiveMessageRead(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	assertNoSecretLeak(t, recorder.Body.String())
+	if markCalls != 1 {
+		t.Fatalf("GraphMarkReadFunc calls=%d", markCalls)
+	}
+}

@@ -2,11 +2,12 @@ package httpapi
 
 import (
 	"context"
-	"fmt"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -134,11 +135,11 @@ func TestNextRemoteMailImportedCASNoDuplicate(t *testing.T) {
 	}
 
 	var (
-		wg      sync.WaitGroup
-		mu      sync.Mutex
+		wg       sync.WaitGroup
+		mu       sync.Mutex
 		hasTrue  int
 		hasFalse int
-		codes   []int
+		codes    []int
 	)
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
@@ -150,12 +151,12 @@ func TestNextRemoteMailImportedCASNoDuplicate(t *testing.T) {
 			defer mu.Unlock()
 			codes = append(codes, recorder.Code)
 			var env struct {
-					Data struct {
-						HasEmail bool   `json:"has_email"`
-						Source   string `json:"source"`
-					} `json:"data"`
-				}
-				_ = json.Unmarshal(recorder.Body.Bytes(), &env)
+				Data struct {
+					HasEmail bool   `json:"has_email"`
+					Source   string `json:"source"`
+				} `json:"data"`
+			}
+			_ = json.Unmarshal(recorder.Body.Bytes(), &env)
 			if env.Data.HasEmail {
 				hasTrue++
 				if env.Data.Source != "imported" {
@@ -173,5 +174,125 @@ func TestNextRemoteMailImportedCASNoDuplicate(t *testing.T) {
 	var refreshed models.Message
 	if err := handler.DB.First(&refreshed, "id = ?", msg.ID).Error; err != nil || !refreshed.Seen {
 		t.Fatalf("message should be claimed seen: %#v %v", refreshed, err)
+	}
+}
+
+func TestNextRemoteMailPoolAssigneeClaimsWithoutMarkRead(t *testing.T) {
+	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
+	conn, assignment := seedAssignedPoolConnection(t, handler, inventoryOwner, assignee, models.RemoteConnection{
+		ProviderKind: "microsoft_graph",
+		Address:      "pool-next@outlook.com",
+		SecretKind:   "oauth_refresh",
+		SecretCipher: "enc:refresh",
+		ClientID:     "client",
+		Status:       "healthy",
+	}, 2)
+	markCalls := 0
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.LiveListFunc = func(ctx context.Context, liveConn *models.RemoteConnection, query remotesync.LiveQuery) ([]remotesync.LiveMessage, error) {
+			return []remotesync.LiveMessage{{
+				ProviderMessageID: "live-1",
+				Subject:           "unread",
+				FromAddress:       "a@b.c",
+				IsRead:            false,
+			}}, nil
+		}
+		runner.GraphMarkReadFunc = func(ctx context.Context, accessToken, messageID string) error {
+			markCalls++
+			return nil
+		}
+		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
+			return remotesync.TokenRefreshResult{AccessToken: "access"}, nil
+		}
+	}
+	context, recorder := remoteContext(http.MethodGet, "/api/remote-mail/next?email=pool-next@outlook.com", nil, assignee)
+	handler.nextRemoteMail(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if strings.Contains(body, "enc:refresh") || strings.Contains(strings.ToLower(body), "secret_cipher") {
+		t.Fatalf("leaked secret: %s", body)
+	}
+	var env struct {
+		Data struct {
+			HasEmail bool   `json:"has_email"`
+			Source   string `json:"source"`
+			Message  struct {
+				ProviderMessageID string `json:"provider_message_id"`
+			} `json:"message"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.Data.HasEmail || env.Data.Source != "live" || env.Data.Message.ProviderMessageID != "live-1" {
+		t.Fatalf("unexpected next payload: %#v body=%s", env.Data, body)
+	}
+	if markCalls != 0 {
+		t.Fatalf("GraphMarkReadFunc calls=%d", markCalls)
+	}
+	var claimCount int64
+	handler.DB.Model(&models.RemoteLiveMailClaim{}).
+		Where("remote_connection_id = ? AND provider_message_id = ? AND access_generation = ?", conn.ID, "live-1", assignment.Generation).
+		Count(&claimCount)
+	if claimCount != 1 {
+		t.Fatalf("expected live claim for generation %d, count=%d", assignment.Generation, claimCount)
+	}
+}
+
+func TestNextRemoteMailSelfBoundStillMarkReads(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	conn := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "self-next@outlook.com",
+		SecretKind: "oauth_refresh", SecretCipher: "enc:refresh", ClientID: "client", Status: "healthy",
+	}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	markCalls := 0
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.LiveListFunc = func(ctx context.Context, liveConn *models.RemoteConnection, query remotesync.LiveQuery) ([]remotesync.LiveMessage, error) {
+			return []remotesync.LiveMessage{{
+				ProviderMessageID: "live-self",
+				Subject:           "unread",
+				FromAddress:       "a@b.c",
+				IsRead:            false,
+			}}, nil
+		}
+		runner.GraphMarkReadFunc = func(ctx context.Context, accessToken, messageID string) error {
+			markCalls++
+			return nil
+		}
+		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
+			return remotesync.TokenRefreshResult{AccessToken: "access"}, nil
+		}
+	}
+	context, recorder := remoteContext(http.MethodGet, "/api/remote-mail/next?email=self-next@outlook.com", nil, user)
+	handler.nextRemoteMail(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if strings.Contains(body, "enc:refresh") || strings.Contains(strings.ToLower(body), "secret_cipher") {
+		t.Fatalf("leaked secret: %s", body)
+	}
+	var env struct {
+		Data struct {
+			HasEmail bool   `json:"has_email"`
+			Source   string `json:"source"`
+			Message  struct {
+				ProviderMessageID string `json:"provider_message_id"`
+			} `json:"message"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.Data.HasEmail || env.Data.Source != "live" || env.Data.Message.ProviderMessageID != "live-self" {
+		t.Fatalf("unexpected next payload: %#v body=%s", env.Data, body)
+	}
+	if markCalls != 1 {
+		t.Fatalf("GraphMarkReadFunc calls=%d", markCalls)
 	}
 }

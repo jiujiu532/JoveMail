@@ -12,6 +12,10 @@ import (
 // ErrUnsupportedProvider is returned when a registered or unknown provider has no runtime client.
 var ErrUnsupportedProvider = errors.New("provider is not supported")
 
+// ErrProviderWriteForbidden is returned when an actor can read a remote connection
+// (for example a pool assignee) but must not change provider-side state.
+var ErrProviderWriteForbidden = errors.New("provider-side write is not allowed")
+
 func UnsupportedProviderError(kind string) error {
 	kind = strings.TrimSpace(kind)
 	if kind == "" {
@@ -39,6 +43,9 @@ func ClassifyRemoteError(err error) (public string, status string) {
 	}
 	if errors.Is(err, ErrUnsupportedProvider) {
 		return "provider is not supported", "error"
+	}
+	if errors.Is(err, ErrProviderWriteForbidden) {
+		return "provider-side write is not allowed", "error"
 	}
 	if isWritePermissionError(err) {
 		return "reauthorization required for write access", "reauthorization_required"

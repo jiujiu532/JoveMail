@@ -443,6 +443,9 @@ func TestDeleteUserRevokesPoolAssignmentsWithoutDeletingInventory(t *testing.T) 
 	if inventory.InventoryStatus != models.RemotePoolInventoryQuarantine {
 		t.Fatalf("inventory status = %q, want quarantine", inventory.InventoryStatus)
 	}
+	if inventory.OwnerID != conn.OwnerID || inventory.OwnerID == user.ID {
+		t.Fatalf("inventory OwnerID=%d, want unchanged inventory owner %d, not assignee %d", inventory.OwnerID, conn.OwnerID, user.ID)
+	}
 	assertAssignmentRevoked(t, db, conn.ID, user.ID, "user_deleted")
 }
 

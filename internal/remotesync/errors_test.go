@@ -29,6 +29,10 @@ func TestPublicErrorMessageSanitizesSecretsAndMapsReauth(t *testing.T) {
 	if PublicErrorMessage(nil) != "" {
 		t.Fatal("nil should be empty")
 	}
+	public, status = ClassifyRemoteError(ErrProviderWriteForbidden)
+	if public != "provider-side write is not allowed" || status != "error" {
+		t.Fatalf("write-forbidden public=%q status=%s", public, status)
+	}
 	if !isReauthorizationError(errors.New("token revoked by user")) {
 		t.Fatal("revoked should reauth")
 	}

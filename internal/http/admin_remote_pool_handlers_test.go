@@ -375,3 +375,62 @@ func TestAdminRemoteInventoryReleaseRejectsLeftoverMessages(t *testing.T) {
 		t.Fatalf("released status = %q", released.Data.InventoryStatus)
 	}
 }
+
+func TestAdminRemoteInventoryRejectsDuplicateAddress(t *testing.T) {
+	db := httpTestDB(t)
+	_ = db.Exec(`DROP INDEX IF EXISTS idx_remote_connection_owner_address`).Error
+	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_connection_owner_address ON remote_connections(owner_id, address)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "dup-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": admin.Email, "password": "password123"}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("admin login = %d %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+	createPool := perform(router, http.MethodPost, "/api/admin/remote-pools", map[string]any{
+		"family": "gmail", "name": "dup-pool",
+	}, headers)
+	if createPool.Code != http.StatusCreated {
+		t.Fatalf("create pool = %d %s", createPool.Code, createPool.Body.String())
+	}
+	var createdPool struct {
+		Data adminRemotePoolDTO `json:"data"`
+	}
+	if err := json.Unmarshal(createPool.Body.Bytes(), &createdPool); err != nil {
+		t.Fatal(err)
+	}
+	secret := "app-pass-secret"
+	payload := map[string]any{
+		"pool_id": createdPool.Data.ID, "provider_kind": "gmail_imap",
+		"address": "dup-idle@gmail.com", "secret": secret,
+	}
+	first := perform(router, http.MethodPost, "/api/admin/remote-inventory", payload, headers)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first import = %d %s", first.Code, first.Body.String())
+	}
+	assertNoSecretMaterial(t, first.Body.String(), secret)
+	second := perform(router, http.MethodPost, "/api/admin/remote-inventory", payload, headers)
+	if second.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate import = %d %s", second.Code, second.Body.String())
+	}
+	if !strings.Contains(second.Body.String(), "connection address already exists") {
+		t.Fatalf("duplicate body = %s", second.Body.String())
+	}
+	assertNoSecretMaterial(t, second.Body.String(), secret)
+	var count int64
+	if err := db.Model(&models.RemoteConnection{}).Where("address = ?", "dup-idle@gmail.com").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("inventory rows for address = %d, want 1", count)
+	}
+}

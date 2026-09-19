@@ -283,14 +283,40 @@ func buildXOAUTH2(user, accessToken string) string {
 	return encodeBase64Std(raw)
 }
 
-func defaultIMAPHost(providerKind, address string) string {
-	if capability, ok := models.RemoteProviderCapabilityByKind(providerKind); ok && capability.DefaultIMAPHost != "" {
-		return capability.DefaultIMAPHost
+func imapRuntimeReady(capability models.RemoteProviderCapability, known bool) bool {
+	return known && (capability.SyncImplemented || capability.LiveImplemented)
+}
+
+// defaultIMAPHost 只给已实现的 IMAP provider 解析默认主机。
+// unknown / 未实现 kind 必须 fail-closed，不得生成 imap.<domain>。
+func defaultIMAPHost(providerKind, address string) (string, error) {
+	capability, known := models.RemoteProviderCapabilityByKind(providerKind)
+	if !imapRuntimeReady(capability, known) {
+		return "", UnsupportedProviderError(providerKind)
 	}
-	// generic_imap and unknown kinds: best-effort host from address domain.
+	if capability.DefaultIMAPHost != "" {
+		return capability.DefaultIMAPHost, nil
+	}
+	if capability.Kind != "generic_imap" {
+		return "", UnsupportedProviderError(providerKind)
+	}
 	domain := domainPart(address)
-	if domain == "outlook.com" || domain == "hotmail.com" || domain == "live.com" {
-		return "outlook.office365.com"
+	switch domain {
+	case "outlook.com", "hotmail.com", "live.com":
+		return "outlook.office365.com", nil
+	default:
+		return "imap." + domain, nil
 	}
-	return "imap." + domain
+}
+
+func resolveIMAPHost(kind, address, extraHost string) (string, error) {
+	capability, known := models.RemoteProviderCapabilityByKind(kind)
+	if !imapRuntimeReady(capability, known) {
+		return "", UnsupportedProviderError(kind)
+	}
+	extraHost = strings.TrimSpace(extraHost)
+	if extraHost != "" {
+		return extraHost, nil
+	}
+	return defaultIMAPHost(kind, address)
 }

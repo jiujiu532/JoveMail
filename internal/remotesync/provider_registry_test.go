@@ -3,6 +3,7 @@ package remotesync
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,23 +28,106 @@ func TestClassifyUnsupportedProviderUsesPublicError(t *testing.T) {
 }
 
 func TestDefaultIMAPHostUsesRegisteredPresetsNotGenericImap(t *testing.T) {
-	if got := defaultIMAPHost("gmail_imap", "a@gmail.com"); got != "imap.gmail.com" {
-		t.Fatalf("gmail host=%s", got)
+	got, err := defaultIMAPHost("gmail_imap", "a@gmail.com")
+	if err != nil || got != "imap.gmail.com" {
+		t.Fatalf("gmail host=%s err=%v", got, err)
 	}
-	if got := defaultIMAPHost("microsoft_imap", "a@outlook.com"); got != "outlook.office365.com" {
-		t.Fatalf("microsoft host=%s", got)
+	got, err = defaultIMAPHost("microsoft_imap", "a@outlook.com")
+	if err != nil || got != "outlook.office365.com" {
+		t.Fatalf("microsoft host=%s err=%v", got, err)
 	}
-	if got := defaultIMAPHost("generic_imap", "user@example.com"); got != "imap.example.com" {
-		t.Fatalf("generic host=%s", got)
+	got, err = defaultIMAPHost("generic_imap", "user@example.com")
+	if err != nil || got != "imap.example.com" {
+		t.Fatalf("generic host=%s err=%v", got, err)
 	}
-	if got := defaultIMAPHost("icloud_imap", "user@icloud.com"); got != "imap.mail.me.com" {
-		t.Fatalf("icloud host=%s, must not use imap.icloud.com", got)
+
+	for _, tc := range []struct {
+		kind    string
+		address string
+	}{
+		{"icloud_imap", "user@icloud.com"},
+		{"linuxdo_imap", "member@linux.do"},
+		{"aliyun_imap", "user@aliyun.com"},
+	} {
+		got, err = defaultIMAPHost(tc.kind, tc.address)
+		if got != "" {
+			t.Fatalf("%s host=%q, unimplemented must fail closed not return DefaultIMAPHost", tc.kind, got)
+		}
+		if !errors.Is(err, ErrUnsupportedProvider) {
+			t.Fatalf("%s err=%v", tc.kind, err)
+		}
 	}
-	if got := defaultIMAPHost("linuxdo_imap", "member@linux.do"); got != "mail.linux.do" {
-		t.Fatalf("linuxdo host=%s", got)
+}
+
+func TestDefaultIMAPHostFailClosedForUnknownAndUnimplemented(t *testing.T) {
+	host, err := defaultIMAPHost("not_a_provider", "user@example.com")
+	if host != "" {
+		t.Fatalf("unknown host=%q", host)
 	}
-	if got := defaultIMAPHost("aliyun_imap", "user@aliyun.com"); got != "imap.aliyun.com" {
-		t.Fatalf("aliyun host=%s", got)
+	if err == nil {
+		t.Fatal("unknown kind must fail closed")
+	}
+	if !errors.Is(err, ErrUnsupportedProvider) {
+		t.Fatalf("unknown err=%v", err)
+	}
+	if strings.Contains(host, "imap.example.com") || strings.Contains(err.Error(), "imap.example.com") {
+		t.Fatalf("unknown kind synthesized generic host: host=%q err=%v", host, err)
+	}
+
+	const extra = "imap.custom.test"
+	for _, cap := range models.RemoteProviderCatalog() {
+		if cap.SyncImplemented || cap.LiveImplemented {
+			continue
+		}
+		t.Run(cap.Kind, func(t *testing.T) {
+			host, err := defaultIMAPHost(cap.Kind, "user@example.com")
+			if host != "" {
+				t.Fatalf("host=%q, want empty", host)
+			}
+			if !errors.Is(err, ErrUnsupportedProvider) {
+				t.Fatalf("err=%v", err)
+			}
+			host, err = resolveIMAPHost(cap.Kind, "user@example.com", extra)
+			if host != "" {
+				t.Fatalf("extra host bypass host=%q", host)
+			}
+			if !errors.Is(err, ErrUnsupportedProvider) {
+				t.Fatalf("extra host err=%v", err)
+			}
+			if host == extra {
+				t.Fatal("extra host must not bypass unimplemented kind")
+			}
+		})
+	}
+}
+
+func TestDefaultIMAPHostPreservesImplementedIMAP(t *testing.T) {
+	cases := []struct {
+		kind, address, want string
+	}{
+		{"gmail_imap", "a@gmail.com", "imap.gmail.com"},
+		{"microsoft_imap", "a@outlook.com", "outlook.office365.com"},
+		{"generic_imap", "ops@corp.example", "imap.corp.example"},
+		{"generic_imap", "user@outlook.com", "outlook.office365.com"},
+		{"generic_imap", "user@hotmail.com", "outlook.office365.com"},
+		{"generic_imap", "user@live.com", "outlook.office365.com"},
+	}
+	for _, tc := range cases {
+		got, err := defaultIMAPHost(tc.kind, tc.address)
+		if err != nil {
+			t.Fatalf("%s %s err=%v", tc.kind, tc.address, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%s %s host=%s want=%s", tc.kind, tc.address, got, tc.want)
+		}
+	}
+
+	got, err := resolveIMAPHost("generic_imap", "ops@corp.example", "imap.custom.test")
+	if err != nil {
+		t.Fatalf("generic extra host err=%v", err)
+	}
+	if got != "imap.custom.test" {
+		t.Fatalf("generic extra host=%s", got)
 	}
 }
 

@@ -85,6 +85,23 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	if !known || !capability.LiveImplemented {
 		return LiveResult{}, UnsupportedProviderError(conn.ProviderKind)
 	}
+	if conn.ProviderKind == "microsoft_imap" &&
+		conn.ScopesJSON != "" &&
+		!strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") &&
+		!strings.Contains(strings.ToLower(conn.ScopesJSON), "imap") {
+		return LiveResult{}, fmt.Errorf("graph-only scopes cannot fallback to imap")
+	}
+	if r.LiveListFunc != nil {
+		msgs, liveErr := r.LiveListFunc(ctx, &conn, query)
+		if liveErr != nil {
+			return LiveResult{}, liveErr
+		}
+		source := "imap"
+		if conn.ProviderKind == "microsoft_graph" {
+			source = "graph"
+		}
+		return LiveResult{ConnectionID: conn.ID, Folder: query.Folder, Messages: msgs, Source: source}, nil
+	}
 
 	// 同 SyncConnection:Microsoft 系连接在锁内重新读取最新 secret_cipher 再解密,
 	// 避免用到并发请求已轮换作废的旧 refresh token；gmail_imap/generic_imap 维持
@@ -129,10 +146,22 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	}
 }
 
+func (r *Runner) requireManagedConnectionSecret(ctx context.Context, connectionID, actorID uint) (*models.RemoteConnection, extraConfig, error) {
+	access, err := r.accessContext(ctx, connectionID, actorID)
+	if err != nil {
+		return nil, extraConfig{}, err
+	}
+	if !access.CanManage() {
+		return nil, extraConfig{}, ErrProviderWriteForbidden
+	}
+	return r.loadConnectionSecret(ctx, connectionID, actorID)
+}
+
 // DeleteProviderMessage deletes a message on the remote provider when supported.
 // microsoft_graph: Graph DELETE. IMAP providers return a clear unsupported error.
+// Pool assignees can read mail but must not mutate provider-side state.
 func (r *Runner) DeleteProviderMessage(ctx context.Context, connectionID, ownerID uint, providerMessageKey string) error {
-	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
+	conn, extra, err := r.requireManagedConnectionSecret(ctx, connectionID, ownerID)
 	if err != nil {
 		return err
 	}
@@ -378,8 +407,9 @@ func (r *Runner) DownloadLiveMIME(ctx context.Context, connectionID, ownerID uin
 }
 
 // MarkLiveMessageRead marks a Graph live message as read.
+// Pool assignees can claim/read live mail but must not change provider read state.
 func (r *Runner) MarkLiveMessageRead(ctx context.Context, connectionID, ownerID uint, providerMessageID string) error {
-	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
+	conn, extra, err := r.requireManagedConnectionSecret(ctx, connectionID, ownerID)
 	if err != nil {
 		return err
 	}
@@ -397,6 +427,9 @@ func (r *Runner) MarkLiveMessageRead(ctx context.Context, connectionID, ownerID 
 	client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
 	if err != nil {
 		return err
+	}
+	if r.GraphMarkReadFunc != nil {
+		return r.GraphMarkReadFunc(ctx, accessToken, providerMessageID)
 	}
 	return client.MarkMessageRead(ctx, accessToken, providerMessageID)
 }
@@ -424,17 +457,17 @@ func (r *Runner) liveMicrosoftIMAP(ctx context.Context, conn *models.RemoteConne
 	if err := r.persistRotatedRefreshToken(ctx, conn, token.RefreshToken); err != nil {
 		return nil, err
 	}
-	host := extra.IMAPHost
-	if host == "" {
-		host = "outlook.office365.com"
+	host, hostErr := resolveIMAPHost(conn.ProviderKind, conn.Address, extra.IMAPHost)
+	if hostErr != nil {
+		return nil, hostErr
 	}
 	return r.fetchIMAPLive(ctx, conn, host, extra.IMAPPort, conn.Address, "", token.AccessToken, query)
 }
 
 func (r *Runner) livePasswordIMAP(ctx context.Context, conn *models.RemoteConnection, password string, extra extraConfig, query LiveQuery) ([]LiveMessage, error) {
-	host := extra.IMAPHost
-	if host == "" {
-		host = defaultIMAPHost(conn.ProviderKind, conn.Address)
+	host, err := resolveIMAPHost(conn.ProviderKind, conn.Address, extra.IMAPHost)
+	if err != nil {
+		return nil, err
 	}
 	if r.IMAPFetchFunc != nil {
 		// test hook: only recent inbox, ignore advanced filters

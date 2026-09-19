@@ -221,7 +221,6 @@ func TestStopRemoteAutoAuthJobOwnerAndFamily(t *testing.T) {
 	}
 }
 
-
 func TestUpsertAutoAuthConnectionPreservesExistingProxy(t *testing.T) {
 	handler, user, _ := newAutoAuthHandlerTest(t)
 	existingProxy, err := handler.sealProxyURL("socks5://keep.example:1080")
@@ -257,6 +256,60 @@ func TestUpsertAutoAuthConnectionPreservesExistingProxy(t *testing.T) {
 	}
 	if got.ClientID != "new-client" || got.SecretCipher == "" || got.SecretCipher == "enc:old" {
 		t.Fatalf("credentials not updated: %+v", got)
+	}
+}
+
+func TestUpsertAutoAuthConnectionRejectsPoolInventory(t *testing.T) {
+	handler, inventoryOwner, assignee := newAutoAuthHandlerTest(t)
+	conn, _ := seedAssignedPoolConnection(t, handler, inventoryOwner, assignee, models.RemoteConnection{
+		ProviderKind: "microsoft_graph",
+		Address:      "pool-keep@outlook.com",
+		Status:       "ready",
+		SecretCipher: "enc:pool-inventory-secret",
+		SecretKind:   "oauth_refresh",
+		ClientID:     "inventory-client",
+	}, 2)
+	id, err := handler.upsertAutoAuthConnection(inventoryOwner.ID, "pool-keep@outlook.com", "hijack-client", "hijack-refresh", "")
+	if err == nil {
+		t.Fatal("expected pool inventory conflict")
+	}
+	if id != 0 {
+		t.Fatalf("id=%d, want 0", id)
+	}
+	aa, ok := err.(*remotesync.AutoAuthError)
+	if !ok || aa.Code != "conflict" {
+		t.Fatalf("err=%v type=%T", err, err)
+	}
+	if !strings.Contains(err.Error(), "pool inventory") {
+		t.Fatalf("err=%v", err)
+	}
+	var got models.RemoteConnection
+	if dbErr := handler.DB.First(&got, conn.ID).Error; dbErr != nil {
+		t.Fatal(dbErr)
+	}
+	if got.SecretCipher != "enc:pool-inventory-secret" {
+		t.Fatalf("pool secret overwritten: %q", got.SecretCipher)
+	}
+	if got.ClientID != "inventory-client" || got.AccessMode != models.RemoteAccessModePool {
+		t.Fatalf("pool row mutated: %+v", got)
+	}
+}
+
+func TestUpsertAutoAuthConnectionCreatesSelfBound(t *testing.T) {
+	handler, user, _ := newAutoAuthHandlerTest(t)
+	id, err := handler.upsertAutoAuthConnection(user.ID, "fresh@outlook.com", "client", "refresh-token", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got models.RemoteConnection
+	if err := handler.DB.First(&got, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.AccessMode != models.RemoteAccessModeSelfBound || got.ProviderKind != "microsoft_graph" {
+		t.Fatalf("created row = %+v", got)
+	}
+	if got.SecretCipher == "" || got.SecretCipher == "refresh-token" {
+		t.Fatalf("secret not sealed: %q", got.SecretCipher)
 	}
 }
 

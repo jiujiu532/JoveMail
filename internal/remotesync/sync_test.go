@@ -50,18 +50,59 @@ func TestSyncGmailUsesIMAPFetchFunc(t *testing.T) {
 }
 
 func TestMicrosoftIMAPRejectsGraphOnlyScopes(t *testing.T) {
-	db, _ := gorm.Open(sqlite.Open("file:remotesync3?mode=memory&cache=shared"), &gorm.Config{})
-	_ = db.AutoMigrate(&models.RemoteConnection{}, &models.Message{})
-	ciph, _ := secret.New("unit-test-secret-key")
-	sealed, _ := ciph.Seal("token")
+	db, err := gorm.Open(sqlite.Open("file:remotesync3?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+		t.Fatal(err)
+	}
+	ciph, err := secret.New("unit-test-secret-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := ciph.Seal("token")
+	if err != nil {
+		t.Fatal(err)
+	}
 	conn := models.RemoteConnection{
 		OwnerID: 1, ProviderKind: "microsoft_imap", Address: "b@outlook.com",
 		SecretCipher: sealed, SecretKind: "oauth_refresh", ScopesJSON: "Mail.Read offline_access",
 	}
-	_ = db.Create(&conn).Error
-	runner := &Runner{DB: db, Secrets: ciph}
-	if _, err := runner.SyncConnection(context.Background(), conn.ID, 1); err == nil {
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	imapCalls := 0
+	runner := &Runner{
+		DB: db, Secrets: ciph,
+		IMAPFetchFunc: func(host, user, pass string, limit int) ([]IMAPMessage, error) {
+			imapCalls++
+			t.Fatalf("graph-only scopes must not open IMAP host=%s", host)
+			return nil, nil
+		},
+	}
+	res, err := runner.SyncConnection(context.Background(), conn.ID, 1)
+	if err == nil {
 		t.Fatal("expected rejection")
+	}
+	if !strings.Contains(err.Error(), "graph-only scopes") {
+		t.Fatalf("err=%v", err)
+	}
+	if res.Status != "reauthorization_required" {
+		t.Fatalf("status=%s", res.Status)
+	}
+	if imapCalls != 0 {
+		t.Fatalf("IMAPFetchFunc calls=%d", imapCalls)
+	}
+	var stored models.RemoteConnection
+	if err := db.First(&stored, conn.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != "reauthorization_required" {
+		t.Fatalf("persisted status=%s last_error=%q", stored.Status, stored.LastError)
+	}
+	if stored.LastError != "graph-only scopes cannot fallback to imap" {
+		t.Fatalf("persisted last_error=%q", stored.LastError)
 	}
 }
 
@@ -373,4 +414,3 @@ func TestExpandedProxyURLSubstitutesMail(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
-

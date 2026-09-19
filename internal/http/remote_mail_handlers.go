@@ -193,10 +193,13 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		} else if !okClaim {
 			continue
 		}
-		// Graph 可选 best-effort mark-read；失败不回滚 claim。
+		// Graph 可选 best-effort mark-read；仅 self_bound managed owner。
+		// 号池 assignee 仍可 claim/读取，但不能改变 provider 已读状态。失败不回滚 claim。
 		if connection.ProviderKind == "microsoft_graph" {
-			if markErr := runner.MarkLiveMessageRead(c.Request.Context(), connection.ID, user.ID, pid); markErr != nil {
-				remotesync.LogRemoteError("live_mark_read", connection.ID, markErr)
+			if access := remoteAccessFromContext(c); access != nil && access.CanManage() {
+				if markErr := runner.MarkLiveMessageRead(c.Request.Context(), connection.ID, user.ID, pid); markErr != nil {
+					remotesync.LogRemoteError("live_mark_read", connection.ID, markErr)
+				}
 			}
 		}
 		meta["has_email"] = true
@@ -406,11 +409,15 @@ func (h *Handler) downloadRemoteLiveMIME(c *gin.Context) {
 }
 
 func (h *Handler) markRemoteLiveMessageRead(c *gin.Context) {
-	connection, authorized := h.ownedRemoteConnection(c)
+	access, authorized := h.lookupAccessibleRemoteAccess(c)
 	if !authorized {
 		return
 	}
-	if err := h.newRemoteSyncRunner().MarkLiveMessageRead(c.Request.Context(), connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id")); err != nil {
+	if !access.CanManage() {
+		fail(c, http.StatusForbidden, remotesync.PublicErrorMessage(remotesync.ErrProviderWriteForbidden))
+		return
+	}
+	if err := h.newRemoteSyncRunner().MarkLiveMessageRead(c.Request.Context(), access.Connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id")); err != nil {
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}

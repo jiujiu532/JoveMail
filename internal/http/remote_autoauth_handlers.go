@@ -547,7 +547,7 @@ func (h *Handler) processRemoteAutoAuthItem(ctx context.Context, jobID, ownerID,
 // upsertAutoAuthConnection seals refresh and creates/updates microsoft_graph connection.
 // Mailbox password is intentionally NOT stored on the connection.
 // Empty proxyURLCipher must not wipe an existing connection's proxy.
-// Never rewrite a non-Graph connection that already owns the same address.
+// Never rewrite a non-Graph connection or pool inventory that already owns the same address.
 func (h *Handler) upsertAutoAuthConnection(ownerID uint, email, clientID, refreshToken, proxyURLCipher string) (uint, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	secretCipher, err := h.sealSecret(refreshToken)
@@ -557,6 +557,12 @@ func (h *Handler) upsertAutoAuthConnection(ownerID uint, email, clientID, refres
 	var existing models.RemoteConnection
 	err = h.DB.Where("owner_id = ? AND address = ?", ownerID, email).First(&existing).Error
 	if err == nil {
+		if existing.IsPoolAccess() {
+			return 0, remotesync.NewAutoAuthError(
+				"conflict",
+				"a pool inventory connection already uses this address",
+			)
+		}
 		if existing.ProviderKind != "microsoft_graph" {
 			return 0, remotesync.NewAutoAuthError(
 				"conflict",
@@ -588,6 +594,7 @@ func (h *Handler) upsertAutoAuthConnection(ownerID uint, email, clientID, refres
 		OwnerID:        ownerID,
 		ProviderKind:   "microsoft_graph",
 		Address:        email,
+		AccessMode:     models.RemoteAccessModeSelfBound,
 		Status:         "initial",
 		SecretCipher:   secretCipher,
 		SecretKind:     "oauth_refresh",
