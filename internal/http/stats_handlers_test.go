@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"jovemail/internal/auth"
@@ -57,6 +59,66 @@ func TestStatsExcludesRemoteMessages(t *testing.T) {
 	}
 	if envelope.Data.Mailboxes != 1 {
 		t.Fatalf("mailboxes = %d, want 1 (remote recipient must be excluded)", envelope.Data.Mailboxes)
+	}
+}
+
+// H6：域名 message_count 只统计第一方消息，remote 导入邮件不得混入。
+func TestDomainMessageCountsExcludeRemoteMessages(t *testing.T) {
+	db := httpTestDB(t)
+	user := models.User{Email: "domain-counts@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "example.test", Mode: models.DomainModePublic, OwnerID: &user.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := user.ID
+	for i := 0; i < 3; i++ {
+		firstParty := models.Message{
+			ID: "first-party-" + strconv.Itoa(i), OwnerID: &ownerID,
+			Recipient: "user@example.test", RecipientLocal: "user", RecipientDomain: "example.test", RootDomain: "example.test",
+			FromAddress: "sender@example.com", Subject: "first party",
+		}
+		if err := db.Create(&firstParty).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	connection := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "user@example.test", Status: "healthy"}
+	if err := db.Create(&connection).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		remote := models.Message{
+			ID: "remote-import-" + strconv.Itoa(i), OwnerID: &ownerID, RemoteConnectionID: &connection.ID,
+			Recipient: "user@example.test", RecipientLocal: "user", RecipientDomain: "example.test", RootDomain: "example.test",
+			FromAddress: "sender@example.com", Subject: "remote import", ProviderMessageKey: "gmail:key-" + strconv.Itoa(i),
+		}
+		if err := db.Create(&remote).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := messageCountsByDomain(db, []models.Domain{domain})["example.test"]; got != 3 {
+		t.Fatalf("messageCountsByDomain = %d, want 3 (remote excluded)", got)
+	}
+
+	handler := &Handler{DB: db}
+	gin.SetMode(gin.ReleaseMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/domains", nil)
+	c.Set(userContext, &user)
+	handler.listDomains(c)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("domains status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	payload := recorder.Body.String()
+	if !strings.Contains(payload, `"message_count":3`) {
+		t.Fatalf("domains DTO message_count should be 3: %s", payload)
+	}
+	if strings.Contains(payload, `"message_count":5`) {
+		t.Fatalf("domains DTO counted remote messages: %s", payload)
 	}
 }
 

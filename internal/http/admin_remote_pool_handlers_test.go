@@ -378,10 +378,6 @@ func TestAdminRemoteInventoryReleaseRejectsLeftoverMessages(t *testing.T) {
 
 func TestAdminRemoteInventoryRejectsDuplicateAddress(t *testing.T) {
 	db := httpTestDB(t)
-	_ = db.Exec(`DROP INDEX IF EXISTS idx_remote_connection_owner_address`).Error
-	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_connection_owner_address ON remote_connections(owner_id, address)`).Error; err != nil {
-		t.Fatal(err)
-	}
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
 		t.Fatal(err)
@@ -428,6 +424,141 @@ func TestAdminRemoteInventoryRejectsDuplicateAddress(t *testing.T) {
 	assertNoSecretMaterial(t, second.Body.String(), secret)
 	var count int64
 	if err := db.Model(&models.RemoteConnection{}).Where("address = ?", "dup-idle@gmail.com").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("inventory rows for address = %d, want 1", count)
+	}
+}
+
+// 1b：admin inventory DTO 对存量脏 last_error 读时净化；白名单固定文案原样透传。
+func TestAdminRemoteInventorySanitizesHistoricalLastError(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "sanitize-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	pool := models.RemotePool{Family: models.RemoteFamilyGmail, Name: "sanitize-pool", Enabled: true}
+	if err := db.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	dirty := models.RemoteConnection{
+		OwnerID: admin.ID, ProviderKind: "gmail_imap", Address: "dirty@gmail.com",
+		AccessMode: models.RemoteAccessModePool, PoolID: &pool.ID,
+		InventoryStatus: models.RemotePoolInventoryAvailable, Status: "degraded",
+		SecretCipher: "sealed-dirty", LastError: "GET https://graph.microsoft.com/v1.0 failed token=supersecret",
+	}
+	if err := db.Create(&dirty).Error; err != nil {
+		t.Fatal(err)
+	}
+	whitelisted := models.RemoteConnection{
+		OwnerID: admin.ID, ProviderKind: "gmail_imap", Address: "whitelist@gmail.com",
+		AccessMode: models.RemoteAccessModePool, PoolID: &pool.ID,
+		InventoryStatus: models.RemotePoolInventoryAvailable, Status: "degraded",
+		SecretCipher: "sealed-clean", LastError: "secret missing or undecryptable",
+	}
+	if err := db.Create(&whitelisted).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": admin.Email, "password": "password123"}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("admin login = %d %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+	list := perform(router, http.MethodGet, "/api/admin/remote-inventory?family=gmail", nil, headers)
+	if list.Code != http.StatusOK {
+		t.Fatalf("list inventory = %d %s", list.Code, list.Body.String())
+	}
+	body := list.Body.String()
+	if strings.Contains(body, "supersecret") || strings.Contains(body, "https://") || strings.Contains(body, "graph.microsoft.com") {
+		t.Fatalf("historical last_error leaked: %s", body)
+	}
+	if !strings.Contains(body, "remote provider request failed") {
+		t.Fatalf("fallback copy missing: %s", body)
+	}
+	if !strings.Contains(body, "secret missing or undecryptable") {
+		t.Fatalf("whitelisted last_error should pass through: %s", body)
+	}
+	assertNoSecretMaterial(t, body, "sealed-dirty")
+	assertNoSecretMaterial(t, body, "sealed-clean")
+}
+
+// 1c-B：同地址已进入任一 pool 库存时，其他 admin 再 import → 409；同 admin 重复仍走 400。
+func TestAdminRemoteInventoryImportRejectsAddressImportedInAnotherPool(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminA := models.User{Email: "import-a@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	adminB := models.User{Email: "import-b@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	for _, u := range []*models.User{&adminA, &adminB} {
+		if err := db.Create(u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := testRouter(t, db)
+	loginA := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": adminA.Email, "password": "password123"}, nil)
+	if loginA.Code != http.StatusOK {
+		t.Fatalf("admin A login = %d %s", loginA.Code, loginA.Body.String())
+	}
+	loginB := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": adminB.Email, "password": "password123"}, nil)
+	if loginB.Code != http.StatusOK {
+		t.Fatalf("admin B login = %d %s", loginB.Code, loginB.Body.String())
+	}
+	headersA := sessionHeaders(loginA)
+	headersB := sessionHeaders(loginB)
+	createPoolA := perform(router, http.MethodPost, "/api/admin/remote-pools", map[string]any{"family": "gmail", "name": "pool-a"}, headersA)
+	if createPoolA.Code != http.StatusCreated {
+		t.Fatalf("create pool A = %d %s", createPoolA.Code, createPoolA.Body.String())
+	}
+	createPoolB := perform(router, http.MethodPost, "/api/admin/remote-pools", map[string]any{"family": "gmail", "name": "pool-b"}, headersB)
+	if createPoolB.Code != http.StatusCreated {
+		t.Fatalf("create pool B = %d %s", createPoolB.Code, createPoolB.Body.String())
+	}
+	var poolA, poolB struct {
+		Data adminRemotePoolDTO `json:"data"`
+	}
+	if err := json.Unmarshal(createPoolA.Body.Bytes(), &poolA); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(createPoolB.Body.Bytes(), &poolB); err != nil {
+		t.Fatal(err)
+	}
+	secret := "app-pass-secret"
+	payloadA := map[string]any{
+		"pool_id": poolA.Data.ID, "provider_kind": "gmail_imap",
+		"address": "x@gmail.com", "secret": secret,
+	}
+	first := perform(router, http.MethodPost, "/api/admin/remote-inventory", payloadA, headersA)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("admin A import = %d %s", first.Code, first.Body.String())
+	}
+	assertNoSecretMaterial(t, first.Body.String(), secret)
+
+	// admin B 对同地址 import → 409 固定文案。
+	payloadB := map[string]any{
+		"pool_id": poolB.Data.ID, "provider_kind": "gmail_imap",
+		"address": "x@gmail.com", "secret": secret,
+	}
+	cross := perform(router, http.MethodPost, "/api/admin/remote-inventory", payloadB, headersB)
+	if cross.Code != http.StatusConflict || !strings.Contains(cross.Body.String(), "address already imported in another pool") {
+		t.Fatalf("cross pool import = %d %s", cross.Code, cross.Body.String())
+	}
+	assertNoSecretMaterial(t, cross.Body.String(), secret)
+
+	// 同 admin 重复地址仍走既有 400（owner+address 唯一索引由 httpTestDB 的 ensurer 安装）。
+	dup := perform(router, http.MethodPost, "/api/admin/remote-inventory", payloadA, headersA)
+	if dup.Code != http.StatusBadRequest || !strings.Contains(dup.Body.String(), "connection address already exists") {
+		t.Fatalf("same admin duplicate = %d %s", dup.Code, dup.Body.String())
+	}
+	var count int64
+	if err := db.Model(&models.RemoteConnection{}).Where("address = ?", "x@gmail.com").Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {

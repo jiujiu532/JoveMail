@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
 	"jovemail/internal/remotepool"
+	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -99,7 +101,7 @@ func toAdminRemoteInventoryItem(row models.RemoteConnection, assignment *models.
 		AccessGeneration: row.AccessGeneration,
 		HasSecret:        strings.TrimSpace(row.SecretCipher) != "",
 		LastSyncAt:       row.LastSyncAt,
-		LastError:        row.LastError,
+		LastError:        remotesync.PublicErrorTextOf(row.LastError),
 		CreatedAt:        row.CreatedAt,
 		UpdatedAt:        row.UpdatedAt,
 	}
@@ -335,6 +337,19 @@ func (h *Handler) importAdminRemoteInventory(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "failed to seal credentials")
 		return
 	}
+	// 跨 pool 软校验：同地址已进入任何号池库存则拒绝，避免双份拉取同一 provider 邮箱。
+	// 本 admin 自己的行仍落到下方 unique 冲突 → 400 的既有语义。
+	var crossPool int64
+	if err := h.DB.Model(&models.RemoteConnection{}).
+		Where("access_mode = ? AND address = ? AND owner_id <> ?", models.RemoteAccessModePool, address, admin.ID).
+		Count(&crossPool).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	if crossPool > 0 {
+		fail(c, http.StatusConflict, "address already imported in another pool")
+		return
+	}
 	poolID := pool.ID
 	row := models.RemoteConnection{
 		OwnerID:          admin.ID,
@@ -525,6 +540,8 @@ func failAdminPoolError(c *gin.Context, err error) {
 	case errors.Is(err, remotepool.ErrQuarantineNotClean):
 		fail(c, http.StatusConflict, "quarantine cannot be released until leftover messages, attachments, and live claims are cleaned")
 	default:
-		fail(c, http.StatusInternalServerError, err.Error())
+		// 原始 err 只进服务端日志；fail() 对 5xx 的脱敏不作为唯一防线。
+		slog.Error("admin pool operation failed", "error", err, "request_id", requestID(c))
+		fail(c, http.StatusInternalServerError, "internal server error")
 	}
 }

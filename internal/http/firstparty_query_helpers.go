@@ -490,7 +490,8 @@ func messageCountsByDomain(db *gorm.DB, domains []models.Domain) map[string]int6
 	var counts []countResult
 	db.Model(&models.Message{}).
 		Select("root_domain, COUNT(*) as count").
-		Where("root_domain IN ?", domainNames(domains)).
+		// 域名计数只统计第一方消息；remote 导入邮件走连接级统计。
+		Where("root_domain IN ? AND remote_connection_id IS NULL", domainNames(domains)).
 		Group("root_domain").
 		Scan(&counts)
 	countMap := make(map[string]int64, len(counts))

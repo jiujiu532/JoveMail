@@ -13,6 +13,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
+	jovedb "jovemail/internal/db"
 	"jovemail/internal/models"
 	"jovemail/internal/remotesync"
 
@@ -37,6 +38,13 @@ func newRemoteHandlerTest(t *testing.T) (*Handler, *models.User, *models.User) {
 		&models.RemoteLiveMailClaim{},
 		&models.AuditLog{},
 	); err != nil {
+		t.Fatal(err)
+	}
+	// 与 httpTestDB / 生产 schema 对齐：唯一索引必须经 post-ensurer 安装。
+	if err := jovedb.EnsureRemoteSafetySchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := jovedb.EnsureRemotePoolSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	first := &models.User{Email: "first@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}

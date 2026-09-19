@@ -40,3 +40,29 @@ func TestPublicErrorMessageSanitizesSecretsAndMapsReauth(t *testing.T) {
 		t.Fatal("generic AADSTS code should reauth")
 	}
 }
+
+func TestPublicErrorTextOfAppliesResidualRules(t *testing.T) {
+	long := strings.Repeat("x", 161)
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"whitespace only", "   \n\t ", ""},
+		{"url", "GET https://graph.microsoft.com/v1.0 failed", "remote provider request failed"},
+		{"http url", "dial tcp http://imap.example.test", "remote provider request failed"},
+		{"token", "auth failed token=supersecret", "remote provider request failed"},
+		{"token uppercase", "Auth failed TOKEN=abc", "remote provider request failed"},
+		{"bearer", "Bearer abc.def.ghi rejected", "remote provider request failed"},
+		{"too long", long, "remote provider request failed"},
+		{"whitelist passthrough", "imap requires oauth_refresh", "imap requires oauth_refresh"},
+		{"whitelist passthrough 2", "secret missing or undecryptable", "secret missing or undecryptable"},
+		{"short plain text", "sync failed", "sync failed"},
+	}
+	for _, tc := range cases {
+		if got := PublicErrorTextOf(tc.in); got != tc.want {
+			t.Fatalf("%s: PublicErrorTextOf(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+}

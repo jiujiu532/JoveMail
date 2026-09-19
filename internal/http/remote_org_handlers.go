@@ -103,7 +103,8 @@ func (h *Handler) toRemoteConnectionDTO(row models.RemoteConnection) remoteConne
 	if row.IsSelfBoundAccess() {
 		dto.OwnerID = row.OwnerID
 		dto.Note = row.Note
-		dto.LastError = row.LastError
+		// 存量行可能携带 2026-07-20 前的原始 provider 错误，读时统一净化。
+		dto.LastError = remotesync.PublicErrorTextOf(row.LastError)
 		dto.GroupID = row.GroupID
 		dto.SecretKind = row.SecretKind
 		dto.ScopesJSON = row.ScopesJSON

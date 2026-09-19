@@ -361,7 +361,8 @@ func (h *Handler) downloadRemoteMessageAttachment(c *gin.Context) {
 }
 
 func (h *Handler) listRemoteAliases(c *gin.Context) {
-	connection, authorized := h.ownedRemoteConnection(c)
+	// 别名属运营配置语义（与 PUT 同源）；号池 assignee 不允许枚举库存别名。
+	connection, authorized := h.managedRemoteConnection(c)
 	if !authorized {
 		return
 	}

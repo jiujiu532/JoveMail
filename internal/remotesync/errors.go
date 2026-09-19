@@ -35,6 +35,24 @@ func PublicErrorMessage(err error) string {
 	return public
 }
 
+// PublicErrorTextOf applies ClassifyRemoteError's residual rules to an already
+// persisted text (e.g. historical last_error rows). Fixed public copy such as
+// "imap requires oauth_refresh" passes through; texts that look like they carry
+// URLs, tokens, or raw provider prose are replaced with the generic fallback.
+func PublicErrorTextOf(text string) string {
+	msg := strings.TrimSpace(text)
+	if msg == "" {
+		return ""
+	}
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "http://") || strings.Contains(lower, "https://") ||
+		strings.Contains(lower, "token") || strings.Contains(lower, "bearer ") ||
+		len(msg) > 160 {
+		return "remote provider request failed"
+	}
+	return msg
+}
+
 // ClassifyRemoteError maps provider errors to a public message and connection status.
 // Status is one of: reauthorization_required | degraded | error.
 func ClassifyRemoteError(err error) (public string, status string) {

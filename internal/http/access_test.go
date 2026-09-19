@@ -17,6 +17,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
+	jovedb "jovemail/internal/db"
 	"jovemail/internal/domain"
 	"jovemail/internal/emaildelivery"
 	"jovemail/internal/events"
@@ -4823,6 +4824,14 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.RemoteAutoAuthJob{}, &models.RemoteAutoAuthItem{},
 		&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
 	); err != nil {
+		t.Fatal(err)
+	}
+	// HTTP 测试库与生产 schema 对齐：唯一索引必须经 post-ensurer 安装
+	//（AutoMigrate 只建同名非唯一索引）。
+	if err := jovedb.EnsureRemoteSafetySchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := jovedb.EnsureRemotePoolSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	return db

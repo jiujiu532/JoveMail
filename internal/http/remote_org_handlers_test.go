@@ -394,6 +394,29 @@ func TestPoolAssigneeManagementOperationsFailClosed(t *testing.T) {
 		t.Fatalf("aliases status/body=%d %s", recorder.Code, recorder.Body.String())
 	}
 
+	context, recorder = remoteContext(http.MethodGet, "/?family=gmail", nil, assignee)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.listRemoteAliases(context)
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "connection not found") {
+		t.Fatalf("aliases GET status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	// 自绑 owner 对自己的连接仍可读别名列表。
+	selfBound := models.RemoteConnection{OwnerID: assignee.ID, ProviderKind: "gmail_imap", Address: "own@gmail.com"}
+	if err := handler.DB.Create(&selfBound).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownAlias := models.RemoteAlias{RemoteConnectionID: selfBound.ID, OwnerID: assignee.ID, NormalizedAddress: "own-alias@gmail.com"}
+	if err := handler.DB.Create(&ownAlias).Error; err != nil {
+		t.Fatal(err)
+	}
+	context, recorder = remoteContext(http.MethodGet, "/?family=gmail", nil, assignee)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(selfBound.ID), 10)}}
+	handler.listRemoteAliases(context)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "own-alias@gmail.com") {
+		t.Fatalf("self-bound aliases GET status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
 	context, recorder = remoteContext(http.MethodPost, "/?family=gmail", []byte(`{"client_id":"x","refresh_token":"y"}`), assignee)
 	context.Params = gin.Params{{Key: "id", Value: id}}
 	handler.updateRemoteCredentials(context)
