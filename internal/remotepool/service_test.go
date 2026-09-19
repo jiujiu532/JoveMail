@@ -1,7 +1,10 @@
 package remotepool
 
 import (
+	"context"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -9,6 +12,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 func openPoolServiceTestDB(t *testing.T) *gorm.DB {
@@ -325,6 +329,81 @@ func TestRevokeForUserRevokesActiveAssignmentsAndKeepsHistory(t *testing.T) {
 	if _, err := svc.RevokeForUser(0, "x"); !errors.Is(err, ErrInvalidAssignment) {
 		t.Fatalf("zero user err=%v", err)
 	}
+}
+
+func TestRevokeForUserJoinsCallerTransaction(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	user := createPoolUser(t, db, "assignee@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	conn := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "nested@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	assignment, err := NewService(db).Assign(pool.ID, conn.ID, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	probe := &sqlProbeLogger{}
+	forced := errors.New("forced-outer-rollback")
+	err = db.Session(&gorm.Session{Logger: probe, NewDB: true}).Transaction(func(tx *gorm.DB) error {
+		probe.reset()
+		count, err := NewService(tx).RevokeForUser(user.ID, "user_disabled")
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			t.Fatalf("revoked count = %d, want 1", count)
+		}
+		if nested := probe.nestedTxnSQL(); nested != "" {
+			t.Fatalf("RevokeForUser opened a nested transaction: %s", nested)
+		}
+		return forced
+	})
+	if !errors.Is(err, forced) {
+		t.Fatalf("outer tx err=%v, want forced rollback", err)
+	}
+
+	got := loadAssignment(t, db, assignment.ID)
+	if got.Status != models.RemoteAssignmentStatusActive || got.ReturnedAt != nil || got.RevokeReason != "" {
+		t.Fatalf("outer rollback did not restore assignment: %+v", got)
+	}
+	if loadPoolConnection(t, db, conn.ID).InventoryStatus != models.RemotePoolInventoryAssigned {
+		t.Fatalf("outer rollback did not restore inventory: %q", loadPoolConnection(t, db, conn.ID).InventoryStatus)
+	}
+}
+
+type sqlProbeLogger struct {
+	mu   sync.Mutex
+	sqls []string
+}
+
+func (l *sqlProbeLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return l }
+func (l *sqlProbeLogger) Info(context.Context, string, ...any)             {}
+func (l *sqlProbeLogger) Warn(context.Context, string, ...any)             {}
+func (l *sqlProbeLogger) Error(context.Context, string, ...any)            {}
+func (l *sqlProbeLogger) Trace(_ context.Context, _ time.Time, fc func() (sql string, rowsAffected int64), _ error) {
+	sql, _ := fc()
+	l.mu.Lock()
+	l.sqls = append(l.sqls, sql)
+	l.mu.Unlock()
+}
+
+func (l *sqlProbeLogger) reset() {
+	l.mu.Lock()
+	l.sqls = nil
+	l.mu.Unlock()
+}
+
+func (l *sqlProbeLogger) nestedTxnSQL() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, sql := range l.sqls {
+		upper := strings.ToUpper(sql)
+		if strings.Contains(upper, "BEGIN") || strings.Contains(upper, "SAVEPOINT") ||
+			strings.Contains(upper, "COMMIT") || strings.Contains(upper, "ROLLBACK") {
+			return sql
+		}
+	}
+	return ""
 }
 
 func TestReleaseQuarantineThenReassignIncrementsGenerationAndKeepsHistory(t *testing.T) {

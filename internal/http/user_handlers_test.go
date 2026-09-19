@@ -5,9 +5,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+
+	"gorm.io/gorm"
 )
 
 func TestPatchUserProfileUpdatesNicknameAndIgnoresAvatarURL(t *testing.T) {
@@ -342,5 +345,163 @@ func TestPatchUserProfileRejectsInvalidNicknames(t *testing.T) {
 				t.Fatalf("nickname changed to %q after invalid patch", reloaded.Nickname)
 			}
 		})
+	}
+}
+
+func TestPatchUserDisableRevokesPoolAssignmentsInSameTransaction(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{
+		Email: "pool-disable@example.test", PasswordHash: hash, EmailVerified: true,
+		Role: models.UserRoleUser, Enabled: true,
+	}
+	other := models.User{
+		Email: "pool-keep@example.test", PasswordHash: hash, EmailVerified: true,
+		Role: models.UserRoleUser, Enabled: true,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	pool := models.RemotePool{Family: models.RemoteFamilyGmail, Name: "gmail-pool", Enabled: true}
+	if err := db.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	userConn := seedUserPoolAssignment(t, db, pool, user.ID, "disable-user@gmail.com")
+	otherConn := seedUserPoolAssignment(t, db, pool, other.ID, "keep-user@gmail.com")
+
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "admin@example.com", "password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("admin login = %d: %s", login.Code, login.Body.String())
+	}
+	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"enabled": false,
+	}, sessionHeaders(login))
+	if response.Code != http.StatusOK {
+		t.Fatalf("disable user = %d: %s", response.Code, response.Body.String())
+	}
+
+	var reloaded models.User
+	if err := db.First(&reloaded, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Enabled {
+		t.Fatal("user remained enabled")
+	}
+	assertAssignmentRevoked(t, db, userConn.ID, user.ID, "user_disabled")
+	assertAssignmentActive(t, db, otherConn.ID, other.ID)
+}
+
+func TestDeleteUserRevokesPoolAssignmentsWithoutDeletingInventory(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{
+		Email: "pool-delete@example.test", PasswordHash: hash, EmailVerified: true,
+		Role: models.UserRoleUser, Enabled: true,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	pool := models.RemotePool{Family: models.RemoteFamilyGmail, Name: "gmail-pool", Enabled: true}
+	if err := db.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	conn := seedUserPoolAssignment(t, db, pool, user.ID, "delete-user@gmail.com")
+
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "admin@example.com", "password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("admin login = %d: %s", login.Code, login.Body.String())
+	}
+	response := perform(router, http.MethodDelete, "/api/admin/users/"+uintPath(user.ID), nil, sessionHeaders(login))
+	if response.Code != http.StatusOK {
+		t.Fatalf("delete user = %d: %s", response.Code, response.Body.String())
+	}
+
+	if err := db.First(&models.User{}, user.ID).Error; err == nil {
+		t.Fatal("user row still present after delete")
+	}
+	var inventory models.RemoteConnection
+	if err := db.First(&inventory, conn.ID).Error; err != nil {
+		t.Fatalf("pool inventory was deleted: %v", err)
+	}
+	if inventory.InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("inventory status = %q, want quarantine", inventory.InventoryStatus)
+	}
+	assertAssignmentRevoked(t, db, conn.ID, user.ID, "user_deleted")
+}
+
+func seedUserPoolAssignment(t *testing.T, db *gorm.DB, pool models.RemotePool, userID uint, address string) models.RemoteConnection {
+	t.Helper()
+	poolID := pool.ID
+	conn := models.RemoteConnection{
+		OwnerID: 1, ProviderKind: "gmail_imap", Address: address,
+		AccessMode: models.RemoteAccessModePool, PoolID: &poolID,
+		InventoryStatus: models.RemotePoolInventoryAssigned, AccessGeneration: 1, Status: "ready",
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := db.Create(&models.RemotePoolAssignment{
+		PoolID: pool.ID, RemoteConnectionID: conn.ID, UserID: userID,
+		Status: models.RemoteAssignmentStatusActive, Generation: 1, AssignedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func assertAssignmentRevoked(t *testing.T, db *gorm.DB, connectionID, userID uint, reason string) {
+	t.Helper()
+	var assignment models.RemotePoolAssignment
+	if err := db.Where("remote_connection_id = ? AND user_id = ?", connectionID, userID).First(&assignment).Error; err != nil {
+		t.Fatal(err)
+	}
+	if assignment.Status != models.RemoteAssignmentStatusRevoked {
+		t.Fatalf("assignment status = %q, want revoked", assignment.Status)
+	}
+	if assignment.RevokeReason != reason || assignment.ReturnedAt == nil {
+		t.Fatalf("assignment revoke fields = reason=%q returned_at=%v, want reason=%q", assignment.RevokeReason, assignment.ReturnedAt, reason)
+	}
+	var conn models.RemoteConnection
+	if err := db.First(&conn, connectionID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if conn.InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("inventory status = %q, want quarantine", conn.InventoryStatus)
+	}
+}
+
+func assertAssignmentActive(t *testing.T, db *gorm.DB, connectionID, userID uint) {
+	t.Helper()
+	var assignment models.RemotePoolAssignment
+	if err := db.Where("remote_connection_id = ? AND user_id = ?", connectionID, userID).First(&assignment).Error; err != nil {
+		t.Fatal(err)
+	}
+	if assignment.Status != models.RemoteAssignmentStatusActive || assignment.ReturnedAt != nil {
+		t.Fatalf("unrelated assignment mutated: %+v", assignment)
+	}
+	var conn models.RemoteConnection
+	if err := db.First(&conn, connectionID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if conn.InventoryStatus != models.RemotePoolInventoryAssigned {
+		t.Fatalf("unrelated inventory = %q, want assigned", conn.InventoryStatus)
 	}
 }

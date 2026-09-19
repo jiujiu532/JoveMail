@@ -348,15 +348,11 @@ func (h *Handler) patchUser(c *gin.Context) {
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if input.Enabled != nil && !*input.Enabled {
 			if _, err := remotepool.NewService(tx).RevokeForUser(user.ID, "user_disabled"); err != nil {
-				fail(c, http.StatusInternalServerError, "failed to revoke pool assignments")
 				return err
 			}
 		}
 		return tx.Save(&user).Error
 	}); err != nil {
-		if c.IsAborted() {
-			return
-		}
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}

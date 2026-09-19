@@ -30,6 +30,19 @@ func NewService(db *gorm.DB) *Service {
 	return &Service{DB: db}
 }
 
+// withTx runs fn on the current transaction when Service was constructed from
+// a caller tx; otherwise it opens a new transaction. Nested Transaction/SAVEPOINT
+// is refused so disable/delete user flows stay on a single outer tx.
+func (s *Service) withTx(fn func(tx *gorm.DB) error) error {
+	if s == nil || s.DB == nil {
+		return ErrInvalidAssignment
+	}
+	if _, ok := s.DB.Statement.ConnPool.(gorm.TxCommitter); ok {
+		return fn(s.DB)
+	}
+	return s.DB.Transaction(fn)
+}
+
 // Assign atomically claims an available pool connection for a user. A new
 // generation is allocated for every assignment, including after quarantine.
 func (s *Service) Assign(poolID, connectionID, userID uint) (*models.RemotePoolAssignment, error) {
@@ -147,7 +160,7 @@ func (s *Service) RevokeForUser(userID uint, reason string) (int, error) {
 		reason = "user_revoked"
 	}
 	count := 0
-	err := s.DB.Transaction(func(tx *gorm.DB) error {
+	err := s.withTx(func(tx *gorm.DB) error {
 		var assignments []models.RemotePoolAssignment
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("user_id = ? AND status = ?", userID, models.RemoteAssignmentStatusActive).
