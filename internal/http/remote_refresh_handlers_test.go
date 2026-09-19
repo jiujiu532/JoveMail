@@ -227,30 +227,15 @@ func TestCreateRemoteRefreshJobIgnoresForeignAndWrongFamilyIDs(t *testing.T) {
 			return nil, nil
 		}
 	}
-	mine := models.RemoteConnection{
-		OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "mine@gmail.com",
-		Status: "healthy", SecretKind: "app_password", SecretCipher: "app-pass",
+	mine := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "mine@gmail.com", Status: "healthy", SecretKind: "app_password", SecretCipher: "app-pass"}
+	theirs := models.RemoteConnection{OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs@gmail.com", Status: "healthy", SecretKind: "app_password", SecretCipher: "app-pass"}
+	outlook := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "me@outlook.com", Status: "healthy", SecretKind: "oauth_refresh", SecretCipher: "refresh-plain", ClientID: "cid"}
+	for _, conn := range []*models.RemoteConnection{&mine, &theirs, &outlook} {
+		if err := handler.DB.Create(conn).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
-	theirs := models.RemoteConnection{
-		OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs@gmail.com",
-		Status: "healthy", SecretKind: "app_password", SecretCipher: "app-pass",
-	}
-	outlook := models.RemoteConnection{
-		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "me@outlook.com",
-		Status: "healthy", SecretKind: "oauth_refresh", SecretCipher: "refresh-plain", ClientID: "cid",
-	}
-	if err := handler.DB.Create(&mine).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := handler.DB.Create(&theirs).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := handler.DB.Create(&outlook).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	body := []byte(`{"family":"gmail","connection_ids":[` +
-		itoa(mine.ID) + `,` + itoa(theirs.ID) + `,` + itoa(outlook.ID) + `]}`)
+	body := []byte(`{"family":"gmail","connection_ids":[` + itoa(mine.ID) + `,` + itoa(theirs.ID) + `,` + itoa(outlook.ID) + `]}`)
 	context, recorder := remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs", body, user)
 	handler.createRemoteRefreshJob(context)
 	if recorder.Code != http.StatusCreated {
@@ -265,7 +250,6 @@ func TestCreateRemoteRefreshJobIgnoresForeignAndWrongFamilyIDs(t *testing.T) {
 	if envelope.Data.Family != "gmail" || envelope.Data.Total != 1 || envelope.Data.OwnerID != user.ID {
 		t.Fatalf("job=%+v", envelope.Data)
 	}
-
 	foreignOnly := []byte(`{"family":"gmail","connection_ids":[` + itoa(theirs.ID) + `,` + itoa(outlook.ID) + `]}`)
 	context, recorder = remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs", foreignOnly, user)
 	handler.createRemoteRefreshJob(context)
@@ -279,7 +263,6 @@ func TestListRemoteRefreshJobsOwnerAndFamilyNoMatch(t *testing.T) {
 	mine := seedRefreshJob(t, handler, user.ID, "gmail", "completed")
 	_ = seedRefreshJob(t, handler, other.ID, "gmail", "running")
 	_ = seedRefreshJob(t, handler, user.ID, "outlook", "running")
-
 	context, recorder := remoteContext(http.MethodGet, "/api/remote-connections/refresh-jobs?family=gmail&limit=20", nil, user)
 	handler.listRemoteRefreshJobs(context)
 	if recorder.Code != http.StatusOK {
@@ -289,18 +272,71 @@ func TestListRemoteRefreshJobsOwnerAndFamilyNoMatch(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].ID != mine.ID || jobs[0].OwnerID != user.ID {
 		t.Fatalf("jobs=%#v want only id=%d", jobs, mine.ID)
 	}
-
 	context, recorder = remoteContext(http.MethodGet, "/api/remote-connections/refresh-jobs/"+itoa(mine.ID)+"?family=gmail", nil, other)
 	context.Params = gin.Params{{Key: "id", Value: itoa(mine.ID)}}
 	handler.getRemoteRefreshJob(context)
 	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("other owner get status=%d body=%s", recorder.Code, recorder.Body.String())
+		t.Fatalf("other owner get status=%d", recorder.Code)
 	}
-
 	context, recorder = remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs/"+itoa(mine.ID)+"/stop?family=gmail", nil, other)
 	context.Params = gin.Params{{Key: "id", Value: itoa(mine.ID)}}
 	handler.stopRemoteRefreshJob(context)
 	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("other owner stop status=%d body=%s", recorder.Code, recorder.Body.String())
+		t.Fatalf("other owner stop status=%d", recorder.Code)
+	}
+}
+
+func TestRemoteRefreshJobOwnerAndFamilyNoMatch(t *testing.T) {
+	handler, user, other := newRemoteRefreshHandlerTest(t)
+	mineGmail := seedRefreshJob(t, handler, user.ID, "gmail", "running")
+	theirsGmail := seedRefreshJob(t, handler, other.ID, "gmail", "running")
+	mineOutlook := seedRefreshJob(t, handler, user.ID, "outlook", "running")
+	context, recorder := remoteContext(http.MethodGet, "/api/remote-connections/refresh-jobs/"+itoa(theirsGmail.ID)+"?family=gmail", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: itoa(theirsGmail.ID)}}
+	handler.getRemoteRefreshJob(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("other-owner get status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	context, recorder = remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs/"+itoa(theirsGmail.ID)+"/stop?family=gmail", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: itoa(theirsGmail.ID)}}
+	handler.stopRemoteRefreshJob(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("other-owner stop status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	context, recorder = remoteContext(http.MethodGet, "/api/remote-connections/refresh-jobs/"+itoa(mineGmail.ID)+"?family=outlook", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: itoa(mineGmail.ID)}}
+	handler.getRemoteRefreshJob(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("wrong-family get status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	context, recorder = remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs/"+itoa(mineOutlook.ID)+"/stop?family=gmail", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: itoa(mineOutlook.ID)}}
+	handler.stopRemoteRefreshJob(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("wrong-family stop status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	context, recorder = remoteContext(http.MethodGet, "/api/remote-connections/refresh-jobs?family=gmail&limit=20", nil, user)
+	handler.listRemoteRefreshJobs(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	jobs := decodeRefreshJobs(t, recorder.Body.Bytes())
+	if len(jobs) != 1 || jobs[0].ID != mineGmail.ID {
+		t.Fatalf("list leaked other-owner or wrong-family jobs: %#v", jobs)
+	}
+	theirsConn := models.RemoteConnection{OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs-refresh@gmail.com"}
+	outlookConn := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "me-refresh@outlook.com"}
+	if err := handler.DB.Create(&theirsConn).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&outlookConn).Error; err != nil {
+		t.Fatal(err)
+	}
+	poolConn, _ := seedAssignedPoolConnection(t, handler, other, user, models.RemoteConnection{ProviderKind: "gmail_imap", Address: "pool-refresh@gmail.com"}, 1)
+	body := []byte(`{"family":"gmail","connection_ids":[` + itoa(theirsConn.ID) + `,` + itoa(outlookConn.ID) + `,` + itoa(poolConn.ID) + `]}`)
+	context, recorder = remoteContext(http.MethodPost, "/api/remote-connections/refresh-jobs", body, user)
+	handler.createRemoteRefreshJob(context)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "no connections matched") {
+		t.Fatalf("mixed create status/body=%d %s", recorder.Code, recorder.Body.String())
 	}
 }

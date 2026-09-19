@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
@@ -57,6 +58,41 @@ func remoteContext(method, path string, body []byte, user *models.User) (*gin.Co
 	context.Request.Header.Set("Content-Type", "application/json")
 	context.Set(userContext, user)
 	return context, recorder
+}
+
+func seedAssignedPoolConnection(t *testing.T, h *Handler, inventoryOwner, assignee *models.User, conn models.RemoteConnection, generation uint) (models.RemoteConnection, models.RemotePoolAssignment) {
+	t.Helper()
+	family := models.RemoteProviderFamily(conn.ProviderKind)
+	if family == "" {
+		family = models.RemoteFamilyGmail
+	}
+	pool := models.RemotePool{Family: family, Name: "pool-" + t.Name(), Enabled: true}
+	if err := h.DB.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	if generation == 0 {
+		generation = 1
+	}
+	conn.OwnerID = inventoryOwner.ID
+	conn.AccessMode = models.RemoteAccessModePool
+	conn.PoolID = &pool.ID
+	conn.InventoryStatus = models.RemotePoolInventoryAssigned
+	conn.AccessGeneration = generation
+	if err := h.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	assignment := models.RemotePoolAssignment{
+		PoolID:             pool.ID,
+		RemoteConnectionID: conn.ID,
+		UserID:             assignee.ID,
+		Status:             models.RemoteAssignmentStatusActive,
+		Generation:         generation,
+		AssignedAt:         time.Now(),
+	}
+	if err := h.DB.Create(&assignment).Error; err != nil {
+		t.Fatal(err)
+	}
+	return conn, assignment
 }
 
 func TestRemoteReaderRejectsWrongConnectionMessage(t *testing.T) {

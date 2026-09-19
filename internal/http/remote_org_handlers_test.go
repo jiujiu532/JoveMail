@@ -2,12 +2,15 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 
+	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 )
@@ -260,4 +263,283 @@ func TestCreateRemoteConnectionRejectsCrossFamilyPreset(t *testing.T) {
 	if !strings.Contains(recorder.Body.String(), "provider_kind does not belong to requested family") {
 		t.Fatalf("body=%s", recorder.Body.String())
 	}
+}
+
+func TestSyncRemoteConnectionRejectsOtherOwner(t *testing.T) {
+	handler, user, other := newRemoteHandlerTest(t)
+	theirs := models.RemoteConnection{OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs@gmail.com", SecretCipher: "enc:app-pass"}
+	if err := handler.DB.Create(&theirs).Error; err != nil {
+		t.Fatal(err)
+	}
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.IMAPFetchFunc = func(host, userName, pass string, limit int) ([]remotesync.IMAPMessage, error) {
+			t.Error("provider sync must not run for a foreign connection")
+			return nil, fmt.Errorf("unexpected imap fetch")
+		}
+	}
+
+	context, recorder := remoteContext(http.MethodPost, "/?family=gmail", nil, user)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(theirs.ID), 10)}}
+	handler.syncRemoteConnection(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("cross-owner sync status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "connection not found") {
+		t.Fatalf("body=%s", recorder.Body.String())
+	}
+}
+
+func TestRemoteBulkSyncFailClosedMineTheirsWrongFamily(t *testing.T) {
+	handler, user, other := newRemoteHandlerTest(t)
+	mine := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "mine@gmail.com"}
+	theirs := models.RemoteConnection{OwnerID: other.ID, ProviderKind: "gmail_imap", Address: "theirs@gmail.com", SecretCipher: "enc:app-pass"}
+	outlook := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "me@outlook.com"}
+	if err := handler.DB.Create(&mine).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&theirs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&outlook).Error; err != nil {
+		t.Fatal(err)
+	}
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.IMAPFetchFunc = func(host, userName, pass string, limit int) ([]remotesync.IMAPMessage, error) {
+			t.Error("provider sync must not run when secret is missing")
+			return nil, fmt.Errorf("unexpected imap fetch")
+		}
+	}
+
+	body := []byte(`{"connection_ids":[` +
+		strconv.FormatUint(uint64(mine.ID), 10) + `,` +
+		strconv.FormatUint(uint64(theirs.ID), 10) + `,` +
+		strconv.FormatUint(uint64(outlook.ID), 10) + `]}`)
+	context, recorder := remoteContext(http.MethodPost, "/?family=gmail", body, user)
+	handler.bulkSyncRemoteConnections(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	results := decodeBulkResults(t, recorder.Body.Bytes())
+	if len(results) != 3 {
+		t.Fatalf("results=%d body=%s", len(results), recorder.Body.String())
+	}
+	if results[0].ConnectionID != mine.ID || results[0].Status == "not_found" {
+		t.Fatalf("mine=%+v", results[0])
+	}
+	if results[0].Status != "reauthorization_required" {
+		t.Fatalf("mine status=%q want reauthorization_required (no provider I/O)", results[0].Status)
+	}
+	if results[1].ConnectionID != theirs.ID || results[1].Status != "not_found" {
+		t.Fatalf("theirs=%+v", results[1])
+	}
+	if results[2].ConnectionID != outlook.ID || results[2].Status != "not_found" {
+		t.Fatalf("outlook=%+v", results[2])
+	}
+}
+
+func TestPoolAssigneeManagementOperationsFailClosed(t *testing.T) {
+	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
+	if err := handler.DB.AutoMigrate(&models.ShareLink{}); err != nil {
+		t.Fatal(err)
+	}
+	poolConn, _ := seedAssignedPoolConnection(t, handler, inventoryOwner, assignee, models.RemoteConnection{
+		ProviderKind: "gmail_imap",
+		Address:      "pool@gmail.com",
+		SecretCipher: "enc:pool-secret",
+		SecretKind:   "app_password",
+		ClientID:     "must-not-leak",
+		Note:         "inventory-only note",
+		LastError:    "token=supersecret",
+	}, 2)
+	id := strconv.FormatUint(uint64(poolConn.ID), 10)
+	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
+		runner.IMAPFetchFunc = func(host, userName, pass string, limit int) ([]remotesync.IMAPMessage, error) {
+			t.Error("provider sync must not run for pool inventory management")
+			return nil, fmt.Errorf("unexpected imap fetch")
+		}
+	}
+
+	context, recorder := remoteContext(http.MethodGet, "/?family=gmail", nil, assignee)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.listRemoteMessages(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("assignee read status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	context, recorder = remoteContext(http.MethodPost, "/?family=gmail", nil, assignee)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.syncRemoteConnection(context)
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "connection not found") {
+		t.Fatalf("sync status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	context, recorder = remoteContext(http.MethodDelete, "/?family=gmail", nil, assignee)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.deleteRemoteConnection(context)
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "connection not found") {
+		t.Fatalf("delete status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	context, recorder = remoteContext(http.MethodPatch, "/?family=gmail", []byte(`{"display_name":"hijack"}`), assignee)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.patchRemoteConnectionMeta(context)
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "connection not found") {
+		t.Fatalf("patch status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	context, recorder = remoteContext(http.MethodPut, "/?family=gmail", []byte(`{"aliases":["alias@gmail.com"]}`), assignee)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.replaceRemoteAliases(context)
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "connection not found") {
+		t.Fatalf("aliases status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	context, recorder = remoteContext(http.MethodPost, "/?family=gmail", []byte(`{"client_id":"x","refresh_token":"y"}`), assignee)
+	context.Params = gin.Params{{Key: "id", Value: id}}
+	handler.updateRemoteCredentials(context)
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "connection not found") {
+		t.Fatalf("credentials status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+
+	bulkBody := []byte(`{"connection_ids":[` + id + `]}`)
+	context, recorder = remoteContext(http.MethodPost, "/?family=gmail", bulkBody, assignee)
+	handler.bulkSyncRemoteConnections(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("bulk sync status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	syncResults := decodeBulkResults(t, recorder.Body.Bytes())
+	if len(syncResults) != 1 || syncResults[0].Status != "not_found" {
+		t.Fatalf("bulk sync=%+v", syncResults)
+	}
+
+	context, recorder = remoteContext(http.MethodPost, "/?family=gmail", bulkBody, assignee)
+	handler.bulkDeleteRemoteConnections(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("bulk delete status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	deleteResults := decodeBulkResults(t, recorder.Body.Bytes())
+	if len(deleteResults) != 1 || deleteResults[0].Status != "not_found" {
+		t.Fatalf("bulk delete=%+v", deleteResults)
+	}
+	var still models.RemoteConnection
+	if err := handler.DB.First(&still, poolConn.ID).Error; err != nil {
+		t.Fatalf("pool connection removed: %v", err)
+	}
+
+	shareBody := []byte(`{"resource_type":"remote_connection","remote_connection_id":` + id + `}`)
+	context, recorder = remoteContext(http.MethodPost, "/", shareBody, assignee)
+	handler.createShareLink(context)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("share status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	password := "export-pass-123"
+	hash, err := auth.HashSecret(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignee.PasswordHash = hash
+	if err := handler.DB.Model(assignee).Update("password_hash", hash).Error; err != nil {
+		t.Fatal(err)
+	}
+	context, recorder = remoteContext(http.MethodPost, "/", []byte(`{"login_password":"`+password+`"}`), assignee)
+	handler.verifyRemoteExportPassword(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("verify status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var verifyEnv struct {
+		Data struct {
+			VerifyToken string `json:"verify_token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &verifyEnv); err != nil {
+		t.Fatal(err)
+	}
+	exportBody := []byte(fmt.Sprintf(`{"ids":[%s],"verify_token":%q}`, id, verifyEnv.Data.VerifyToken))
+	context, recorder = remoteContext(http.MethodPost, "/?family=gmail", exportBody, assignee)
+	handler.exportSelectedRemoteConnections(context)
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "no exportable connections") {
+		t.Fatalf("export status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+	if strings.Contains(recorder.Body.String(), "pool-secret") || strings.Contains(recorder.Body.String(), "enc:") {
+		t.Fatalf("export leaked secret: %s", recorder.Body.String())
+	}
+}
+
+func TestPoolAssigneeConnectionDTORedactsSecretsAndOwner(t *testing.T) {
+	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
+	poolConn, _ := seedAssignedPoolConnection(t, handler, inventoryOwner, assignee, models.RemoteConnection{
+		ProviderKind:   "gmail_imap",
+		Address:        "assigned@gmail.com",
+		DisplayName:    "Assigned inbox",
+		SecretCipher:   "enc:pool-secret",
+		SecretKind:     "app_password",
+		ClientID:       "must-not-leak",
+		Note:           "inventory-only note",
+		LastError:      "refresh failed token=supersecret",
+		ProxyURLCipher: "enc:http://user:s3cret@proxy.example:8080",
+		ScopesJSON:     "Mail.Read",
+		Resource:       "https://graph.microsoft.com",
+	}, 3)
+
+	context, recorder := remoteContext(http.MethodGet, "/?family=gmail", nil, assignee)
+	handler.listRemoteConnections(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("assignee list status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	payload := recorder.Body.String()
+	for _, leak := range []string{
+		"pool-secret", "secret_cipher", "proxy_url_cipher", "s3cret",
+		"must-not-leak", "inventory-only note", "supersecret", "Mail.Read",
+		"https://graph.microsoft.com",
+	} {
+		if strings.Contains(payload, leak) {
+			t.Fatalf("assignee list leaked %q: %s", leak, payload)
+		}
+	}
+	dtos := decodeRemoteConnectionDTOs(t, recorder.Body.Bytes())
+	if len(dtos) != 1 {
+		t.Fatalf("assignee list=%+v", dtos)
+	}
+	dto := dtos[0]
+	if dto.ID != poolConn.ID || dto.AccessMode != models.RemoteAccessModePool || dto.Address != poolConn.Address {
+		t.Fatalf("dto=%+v", dto)
+	}
+	if dto.OwnerID != 0 || dto.HasSecret || dto.ProxyURLSet || dto.Note != "" || dto.LastError != "" || dto.ClientID != "" || dto.SecretKind != "" || dto.ScopesJSON != "" || dto.Resource != "" {
+		t.Fatalf("pool dto not redacted: %+v", dto)
+	}
+
+	context, recorder = remoteContext(http.MethodGet, "/?family=gmail", nil, inventoryOwner)
+	handler.listRemoteConnections(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("inventory owner list status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	ownerDTOs := decodeRemoteConnectionDTOs(t, recorder.Body.Bytes())
+	if len(ownerDTOs) != 0 {
+		t.Fatalf("inventory owner list leaked pool rows: %+v", ownerDTOs)
+	}
+}
+
+func decodeBulkResults(t *testing.T, body []byte) []remoteBulkItemResult {
+	t.Helper()
+	var envelope struct {
+		Data struct {
+			Results []remoteBulkItemResult `json:"results"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatalf("decode bulk: %v body=%s", err, string(body))
+	}
+	return envelope.Data.Results
+}
+
+func decodeRemoteConnectionDTOs(t *testing.T, body []byte) []remoteConnectionDTO {
+	t.Helper()
+	var envelope struct {
+		Data []remoteConnectionDTO `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatalf("decode connections: %v body=%s", err, string(body))
+	}
+	return envelope.Data
 }
