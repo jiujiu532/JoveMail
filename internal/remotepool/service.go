@@ -17,6 +17,8 @@ var (
 	ErrPoolUnavailable    = errors.New("pool is unavailable")
 	ErrConnectionBusy     = errors.New("connection is already assigned")
 	ErrAssignmentNotFound = gorm.ErrRecordNotFound
+	// ErrQuarantineNotClean 表示本地旧邮件/附件/live claim 仍在，禁止重新 available。
+	ErrQuarantineNotClean = errors.New("quarantine cannot be released until leftover messages, attachments, and live claims are cleaned")
 )
 
 // Service owns pool assignment state transitions. Callers should use a single
@@ -189,6 +191,10 @@ func (s *Service) RevokeForUser(userID uint, reason string) (int, error) {
 
 // ReleaseQuarantine is deliberately explicit: the caller must only invoke it
 // after provider/local cleanup has been confirmed by the operations workflow.
+// Leftover imported messages occupy the connection-scoped provider_message_key
+// unique index, so a new assignee would be blocked from re-importing the same
+// mail. Leftover attachments/raw keys and live claims are local consumption
+// state and must also be gone before reuse.
 func (s *Service) ReleaseQuarantine(connectionID uint) error {
 	if s == nil || s.DB == nil || connectionID == 0 {
 		return ErrInvalidAssignment
@@ -210,6 +216,53 @@ func (s *Service) ReleaseQuarantine(connectionID uint) error {
 		if active != 0 {
 			return ErrConnectionBusy
 		}
+		leftover, err := hasLeftoverPoolLocalResources(tx, connectionID)
+		if err != nil {
+			return err
+		}
+		if leftover {
+			return ErrQuarantineNotClean
+		}
 		return tx.Model(&conn).Update("inventory_status", models.RemotePoolInventoryAvailable).Error
 	})
+}
+
+func hasLeftoverPoolLocalResources(tx *gorm.DB, connectionID uint) (bool, error) {
+	if tx == nil || connectionID == 0 {
+		return false, nil
+	}
+	if tx.Migrator().HasTable(&models.Message{}) {
+		var messages int64
+		if err := tx.Unscoped().Model(&models.Message{}).
+			Where("remote_connection_id = ?", connectionID).
+			Count(&messages).Error; err != nil {
+			return false, err
+		}
+		if messages > 0 {
+			return true, nil
+		}
+		if tx.Migrator().HasTable(&models.MessageAttachment{}) {
+			var attachments int64
+			if err := tx.Model(&models.MessageAttachment{}).
+				Where("message_id IN (?)", tx.Unscoped().Model(&models.Message{}).Select("id").Where("remote_connection_id = ?", connectionID)).
+				Count(&attachments).Error; err != nil {
+				return false, err
+			}
+			if attachments > 0 {
+				return true, nil
+			}
+		}
+	}
+	if tx.Migrator().HasTable(&models.RemoteLiveMailClaim{}) {
+		var claims int64
+		if err := tx.Model(&models.RemoteLiveMailClaim{}).
+			Where("remote_connection_id = ?", connectionID).
+			Count(&claims).Error; err != nil {
+			return false, err
+		}
+		if claims > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }

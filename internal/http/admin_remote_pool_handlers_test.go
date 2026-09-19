@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
@@ -270,5 +271,107 @@ func assertNoSecretMaterial(t *testing.T, body, secret string) {
 		if strings.Contains(lower, strings.ToLower(token)) {
 			t.Fatalf("response leaked %q: %s", token, body)
 		}
+	}
+}
+
+func TestAdminRemoteInventoryReleaseRejectsLeftoverMessages(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "leftover-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	user := models.User{Email: "leftover-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	pool := models.RemotePool{Family: models.RemoteFamilyGmail, Name: "ops", Enabled: true}
+	if err := db.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	conn := models.RemoteConnection{
+		OwnerID: admin.ID, ProviderKind: "gmail_imap", Address: "leftover@gmail.com",
+		AccessMode: models.RemoteAccessModePool, PoolID: &pool.ID,
+		InventoryStatus: models.RemotePoolInventoryAvailable, Status: "ready", SecretCipher: "sealed-leftover",
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	adminLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": admin.Email, "password": "password123"}, nil)
+	if adminLogin.Code != http.StatusOK {
+		t.Fatalf("login = %d %s", adminLogin.Code, adminLogin.Body.String())
+	}
+	headers := sessionHeaders(adminLogin)
+	connID := strconv.FormatUint(uint64(conn.ID), 10)
+	assign := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/assign", map[string]any{"user_id": user.ID}, headers)
+	if assign.Code != http.StatusOK {
+		t.Fatalf("assign = %d %s", assign.Code, assign.Body.String())
+	}
+	var assigned struct {
+		Data adminRemoteInventoryItem `json:"data"`
+	}
+	if err := json.Unmarshal(assign.Body.Bytes(), &assigned); err != nil {
+		t.Fatal(err)
+	}
+	ownerID := admin.ID
+	assignmentID := assigned.Data.AssignmentID
+	if assignmentID == nil {
+		t.Fatal("missing assignment id")
+	}
+	msg := models.Message{
+		ID: "leftover-pool-msg", Recipient: conn.Address, RecipientLocal: "leftover", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+		OwnerID: &ownerID, RemoteConnectionID: &conn.ID, RemoteAssignmentID: assignmentID,
+		AccessGeneration: assigned.Data.AccessGeneration, ProviderMessageKey: "imap:leftover:1",
+		FromAddress: "s@example.test", Subject: "old", RawStorageKey: "eml/leftover-pool-msg.eml", ExpiresAt: time.Now().Add(72 * time.Hour),
+	}
+	if err := db.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	revoke := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/revoke", map[string]any{"reason": "disabled"}, headers)
+	if revoke.Code != http.StatusOK {
+		t.Fatalf("revoke = %d %s", revoke.Code, revoke.Body.String())
+	}
+	release := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/release", nil, headers)
+	if release.Code != http.StatusConflict {
+		t.Fatalf("dirty release = %d %s", release.Code, release.Body.String())
+	}
+	if !strings.Contains(release.Body.String(), "leftover messages, attachments, and live claims") {
+		t.Fatalf("dirty release body = %s", release.Body.String())
+	}
+	assertNoSecretMaterial(t, release.Body.String(), "sealed-leftover")
+	var dirty struct {
+		Data adminRemoteInventoryItem `json:"data"`
+	}
+	_ = json.Unmarshal(release.Body.Bytes(), &dirty)
+	if dirty.Data.InventoryStatus == models.RemotePoolInventoryAvailable {
+		t.Fatal("dirty release must not mark inventory available")
+	}
+	var reloaded models.RemoteConnection
+	if err := db.First(&reloaded, conn.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("inventory = %q, want quarantine", reloaded.InventoryStatus)
+	}
+
+	if err := db.Unscoped().Where("id = ?", msg.ID).Delete(&models.Message{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	clean := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/release", nil, headers)
+	if clean.Code != http.StatusOK {
+		t.Fatalf("clean release = %d %s", clean.Code, clean.Body.String())
+	}
+	var released struct {
+		Data adminRemoteInventoryItem `json:"data"`
+	}
+	if err := json.Unmarshal(clean.Body.Bytes(), &released); err != nil {
+		t.Fatal(err)
+	}
+	if released.Data.InventoryStatus != models.RemotePoolInventoryAvailable {
+		t.Fatalf("released status = %q", released.Data.InventoryStatus)
 	}
 }

@@ -522,6 +522,8 @@ func failAdminPoolError(c *gin.Context, err error) {
 		fail(c, http.StatusConflict, "pool is unavailable")
 	case errors.Is(err, remotepool.ErrConnectionBusy):
 		fail(c, http.StatusConflict, "connection is already assigned")
+	case errors.Is(err, remotepool.ErrQuarantineNotClean):
+		fail(c, http.StatusConflict, "quarantine cannot be released until leftover messages, attachments, and live claims are cleaned")
 	default:
 		fail(c, http.StatusInternalServerError, err.Error())
 	}

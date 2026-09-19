@@ -21,7 +21,7 @@ func openPoolServiceTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{}, &models.Message{}, &models.MessageAttachment{}, &models.RemoteLiveMailClaim{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -491,5 +491,136 @@ func TestReleaseQuarantineRejectsNonQuarantineAndActiveAssignment(t *testing.T) 
 	}
 	if err := svc.Revoke(0, "x"); !errors.Is(err, ErrInvalidAssignment) {
 		t.Fatalf("zero revoke err=%v", err)
+	}
+}
+
+func seedPoolImportedMessage(t *testing.T, db *gorm.DB, conn models.RemoteConnection, assignmentID uint, generation uint, messageID, providerKey, rawKey string) {
+	t.Helper()
+	ownerID := conn.OwnerID
+	assignment := assignmentID
+	msg := models.Message{
+		ID:                 messageID,
+		Recipient:          conn.Address,
+		RecipientLocal:     "cycle",
+		RecipientDomain:    "gmail.com",
+		RootDomain:         "gmail.com",
+		OwnerID:            &ownerID,
+		RemoteConnectionID: &conn.ID,
+		RemoteAssignmentID: &assignment,
+		AccessGeneration:   generation,
+		ProviderMessageKey: providerKey,
+		FromAddress:        "sender@example.test",
+		Subject:            "old pool mail",
+		RawStorageKey:      rawKey,
+		ExpiresAt:          time.Now().Add(72 * time.Hour),
+	}
+	if err := db.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReleaseQuarantineRejectsLeftoverMessagesAndClaims(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	userA := createPoolUser(t, db, "user-a@example.test")
+	userB := createPoolUser(t, db, "user-b@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	conn := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "dirty@gmail.com", models.RemotePoolInventoryAvailable, 0)
+
+	first, err := svc.Assign(pool.ID, conn.ID, userA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedPoolImportedMessage(t, db, conn, first.ID, first.Generation, "old-pool-msg", "imap:dirty:1", "eml/old-pool-msg.eml")
+	if err := db.Create(&models.MessageAttachment{
+		ID: "old-pool-att", MessageID: "old-pool-msg", Sequence: 1, Filename: "a.bin", SizeBytes: 4, StorageKey: "att/old-pool-att.bin",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := db.Create(&models.RemoteLiveMailClaim{
+		RemoteConnectionID: conn.ID, ProviderMessageID: "imap-uid-1", OwnerID: userA.ID,
+		AccessGeneration: first.Generation, ClaimedAt: now, ExpiresAt: now.Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Revoke(first.ID, "ops_revoke"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.ReleaseQuarantine(conn.ID); !errors.Is(err, ErrQuarantineNotClean) {
+		t.Fatalf("leftover message release err=%v, want ErrQuarantineNotClean", err)
+	}
+	if loadPoolConnection(t, db, conn.ID).InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("inventory mutated while leftover messages exist")
+	}
+
+	if err := db.Where("id = ?", "old-pool-att").Delete(&models.MessageAttachment{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Unscoped().Where("id = ?", "old-pool-msg").Delete(&models.Message{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReleaseQuarantine(conn.ID); !errors.Is(err, ErrQuarantineNotClean) {
+		t.Fatalf("leftover claim release err=%v, want ErrQuarantineNotClean", err)
+	}
+	if loadPoolConnection(t, db, conn.ID).InventoryStatus != models.RemotePoolInventoryQuarantine {
+		t.Fatalf("inventory mutated while leftover live claims exist")
+	}
+
+	if err := db.Where("remote_connection_id = ?", conn.ID).Delete(&models.RemoteLiveMailClaim{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReleaseQuarantine(conn.ID); err != nil {
+		t.Fatalf("clean release err=%v", err)
+	}
+	if loadPoolConnection(t, db, conn.ID).InventoryStatus != models.RemotePoolInventoryAvailable {
+		t.Fatalf("clean inventory = %q, want available", loadPoolConnection(t, db, conn.ID).InventoryStatus)
+	}
+
+	second, err := svc.Assign(pool.ID, conn.ID, userB.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Generation != first.Generation+1 {
+		t.Fatalf("reassign generation = %d, want %d", second.Generation, first.Generation+1)
+	}
+}
+
+func TestReleaseQuarantineAllowsCleanConnection(t *testing.T) {
+	db := openPoolServiceTestDB(t)
+	svc := NewService(db)
+	owner := createPoolUser(t, db, "pool-owner@example.test")
+	user := createPoolUser(t, db, "assignee@example.test")
+	pool := createRemotePool(t, db, models.RemoteFamilyGmail, "gmail-pool", true)
+	other := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "other@gmail.com", models.RemotePoolInventoryAssigned, 1)
+	ownerID := owner.ID
+	otherAssignment := uint(99)
+	if err := db.Create(&models.Message{
+		ID: "other-msg", Recipient: other.Address, RecipientLocal: "other", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+		OwnerID: &ownerID, RemoteConnectionID: &other.ID, RemoteAssignmentID: &otherAssignment, AccessGeneration: 1,
+		ProviderMessageKey: "imap:other:1", FromAddress: "s@example.test", Subject: "keep", ExpiresAt: time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	conn := createPoolConnection(t, db, owner.ID, pool, "gmail_imap", "clean@gmail.com", models.RemotePoolInventoryAvailable, 0)
+	first, err := svc.Assign(pool.ID, conn.ID, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Return(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReleaseQuarantine(conn.ID); err != nil {
+		t.Fatalf("clean release err=%v", err)
+	}
+	var leftover int64
+	if err := db.Model(&models.Message{}).Where("id = ?", "other-msg").Count(&leftover).Error; err != nil {
+		t.Fatal(err)
+	}
+	if leftover != 1 {
+		t.Fatalf("other connection message deleted: %d", leftover)
 	}
 }
