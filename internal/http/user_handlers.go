@@ -388,12 +388,14 @@ func (h *Handler) patchUser(c *gin.Context) {
 		user.TotalLimit = *input.TotalLimit
 	}
 	planAssigned := false
+	planCleared := false
 	if input.PlanID != nil {
 		// 0 = 清空指派回退 free；非 0 必须是已存在的 plan。
 		if *input.PlanID == 0 {
 			user.PlanID = nil
 			user.PlanExpiresAt = nil
 			planAssigned = true
+			planCleared = true
 		} else {
 			var plan models.Plan
 			if err := h.DB.First(&plan, "id = ?", *input.PlanID).Error; err != nil {
@@ -417,7 +419,9 @@ func (h *Handler) patchUser(c *gin.Context) {
 			planAssigned = true
 		}
 	}
-	if input.PlanExpiresAt != nil {
+	// 本请求已显式清空套餐时忽略随带的到期时间：free 回退态没有到期语义，
+	// 避免落库出「无套餐但带过期时间」的无效状态。
+	if input.PlanExpiresAt != nil && !planCleared {
 		value := strings.TrimSpace(*input.PlanExpiresAt)
 		if value == "" {
 			user.PlanExpiresAt = nil
