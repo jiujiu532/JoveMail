@@ -100,6 +100,8 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const oauthProviderRows = loginSettings.data?.oauth_providers ?? [];
   const registrationOpen = loginSettings.data?.registration_open === true;
   const emailRegistrationAvailable = loginSettings.isSuccess && registrationOpen && loginSettings.data.email_registration_enabled === true;
+  // 管理员开了邮箱注册但发信测试未通过：文案要指向「发信测试」而非「未配置」，避免误导排查方向
+  const emailDeliveryPending = loginSettings.isSuccess && registrationOpen && !emailRegistrationAvailable && loginSettings.data.email_delivery_ready === false && oauthProviderRows.length === 0;
   const oauthRegistrationAvailable = loginSettings.isSuccess && registrationOpen && oauthProviderRows.length > 0;
   const registrationAvailable = emailRegistrationAvailable || oauthRegistrationAvailable;
   const registerModeSelectable = !authSettingsResolved || registrationAvailable;
@@ -797,7 +799,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
           </div>
           <div className="auth-heading">
             <h2>{isRegister ? text.login.registerTitle : text.login.title}</h2>
-            <p>{registrationUnavailableResolved ? text.login.registrationUnavailableAdmin : isRegister && oauthOnlyRegistration ? text.login.oauthOnlyRegisterDesc : isRegister ? text.login.registerDesc : text.login.desc}</p>
+            <p>{registrationUnavailableResolved ? (emailDeliveryPending ? text.login.registrationDeliveryPendingDesc : text.login.registrationUnavailableAdmin) : isRegister && oauthOnlyRegistration ? text.login.oauthOnlyRegisterDesc : isRegister ? text.login.registerDesc : text.login.desc}</p>
           </div>
           {oauthError?.code === 'registration_closed' && (
             <div className="oauth-error-alert" role="alert">
@@ -820,8 +822,8 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                 <CircleAlert size={18} aria-hidden="true" />
               </span>
               <div className="oauth-error-alert-content">
-                <h3>{text.login.registrationUnavailableTitle}</h3>
-                <p>{text.login.registrationUnavailableAdmin}</p>
+                <h3>{emailDeliveryPending ? text.login.registrationDeliveryPendingTitle : text.login.registrationUnavailableTitle}</h3>
+                <p>{emailDeliveryPending ? text.login.registrationDeliveryPendingDesc : text.login.registrationUnavailableAdmin}</p>
                 <button className="btn-secondary" type="button" onClick={() => selectAuthMode('login')}>
                   <Home size={15} aria-hidden="true" />
                   {text.login.oauthRegistrationClosedAction}

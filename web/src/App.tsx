@@ -33,6 +33,9 @@ function AppContent() {
   const isSharedRoute = Boolean(sharedToken);
   const authRoute = authRouteFromLocation(routeKey);
   const isAuthRoute = authRoute !== null;
+  // 未登录访问控制台专属路由（如 429 升级按钮指向的 #/pricing、订单页 #/billing）时
+  // 转到登录页并记住目标，登录成功后回跳，避免「升级」路径断在营销落地页。
+  const postLoginRedirect = postLoginRedirectFromLocation(routeKey);
   const legalRoute = legalRouteFromLocation(routeKey);
   const isLegalRoute = legalRoute !== null;
   // Keep high-churn store fields isolated so background counters do not re-render the app shell.
@@ -104,7 +107,7 @@ function AppContent() {
     const unreadCount = awayMailCount + awayAnnouncementCount;
     const pageTitle = isSharedRoute
       ? text.shared.title
-      : isAuthRoute
+      : isAuthRoute || (postLoginRedirect && Boolean(me.isError || !me.data?.user))
         ? (authRoute === 'register' ? text.login.registerTitle : text.login.title)
       : (!me.isError && me.data?.installed === false
         ? text.install.title
@@ -112,7 +115,7 @@ function AppContent() {
           ? text.login.title
           : text.page[page]);
     document.title = `${unreadCount > 0 ? `(${unreadCount}) ` : ''}${pageTitle} | JoveMail`;
-  }, [authRoute, awayAnnouncementCount, awayMailCount, isAuthRoute, isSharedRoute, me.data?.installed, me.data?.user, me.isError, page, text]);
+  }, [authRoute, awayAnnouncementCount, awayMailCount, isAuthRoute, isSharedRoute, me.data?.installed, me.data?.user, me.isError, page, postLoginRedirect, text]);
 
   useEffect(() => {
     if (skipInstall && me.data?.user) {
@@ -161,13 +164,13 @@ function AppContent() {
                 }}
               />
             ) : me.isError || !me.data?.user ? (
-              isAuthRoute ? (
+              isAuthRoute || postLoginRedirect ? (
                 <LoginPage
                   status={installStatus.data}
-                  initialMode={authRoute}
+                  initialMode={authRoute ?? 'login'}
                   onDone={() => {
                     queryClient.invalidateQueries({ queryKey: ['me'] });
-                    window.location.hash = '#/dashboard';
+                    window.location.hash = postLoginRedirect ? `#/${postLoginRedirect}` : '#/dashboard';
                   }}
                 />
               ) : (
@@ -216,6 +219,15 @@ function authRouteFromLocation(routeKey: string): 'login' | 'register' | null {
   if (pathOnly === '/register') return 'register';
   if (hashPath === '#/login') return 'login';
   if (hashPath === '#/register') return 'register';
+  return null;
+}
+
+function postLoginRedirectFromLocation(routeKey: string): string | null {
+  if (typeof window === 'undefined') return null;
+  const [, hash = ''] = routeKey.split('#');
+  const hashPath = (`#${hash}`).split('?')[0];
+  if (hashPath === '#/pricing') return 'pricing';
+  if (hashPath === '#/billing') return 'billing';
   return null;
 }
 

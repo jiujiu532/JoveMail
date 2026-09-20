@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, CircleHelp, X } from 'lucide-react';
 import { AUTOMATION_GUIDE_KEY, automationGuideSteps } from '../../lib/automationHelp';
-import type { Page } from '../../store';
 import { useAppStore } from '../../store';
 
 type Props = {
@@ -47,9 +46,13 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
     }
   }, [enabled, replayKey]);
 
+  // 引导展示期间跟随步骤切换页面；但用户主动点侧边栏离开时应放行并退出引导，
+  // 而不是把用户弹回引导页（原实现会锁死导航，只能关闭引导才能走）。
   useEffect(() => {
     if (!open || !current) return;
-    if (page !== current.page) setPage(current.page as Page);
+    if (page !== current.page) {
+      close(true);
+    }
   }, [current, open, page, setPage]);
 
   if (!enabled || !open || !current) return null;

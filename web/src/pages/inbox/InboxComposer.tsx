@@ -42,6 +42,10 @@ export function InboxComposer({
   onSubdomainChange,
   onGenerate
 }: InboxComposerProps) {
+  // 无任何可用域名（公开列表为空且自己没有私有域）时禁用生成并给出指引，
+  // 避免点击后抛出「请传入 domain」这类 API 术语错误。
+  const noDomainsAvailable =
+    availabilityGroups.publicDomains.length === 0 && availabilityGroups.privateDomains.length === 0;
   return (
     <div className="inbox-composer grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--soft)] p-3">
       <div className="inbox-address-type" role="group" aria-label={text.inbox.addressType}>
@@ -82,7 +86,12 @@ export function InboxComposer({
           onChange={(event) => onSubdomainChange(event.target.value)}
         />
       )}
-      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating}>
+      {noDomainsAvailable ? (
+        <p className="text-xs text-[var(--text-soft)]" role="note">
+          {text.inbox.noAvailableDomainHint}
+        </p>
+      ) : null}
+      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || noDomainsAvailable}>
         {isGenerating ? <Loader2 size={16} className="animate-spin" /> : <MailPlus size={16} />}
         {text.inbox.generate}
       </button>
