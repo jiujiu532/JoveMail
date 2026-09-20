@@ -404,6 +404,7 @@ export type BillingOrderDTO = {
   paid_at?: string | null;
   expire_at: string;
   created_at: string;
+  claim_note?: string;
 };
 
 export type CheckoutResultDTO = {
