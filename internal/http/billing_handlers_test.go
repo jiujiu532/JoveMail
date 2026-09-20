@@ -1,0 +1,541 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"jovemail/internal/auth"
+	"jovemail/internal/billing"
+	"jovemail/internal/models"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+)
+
+func billingHTTPTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	if err := database.AutoMigrate(
+		&models.User{}, &models.SessionToken{}, &models.LoginSettings{}, &models.AuditLog{},
+		&models.Plan{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	return database
+}
+
+func billingSeedAccount(t *testing.T, database *gorm.DB, email, role string) models.User {
+	t.Helper()
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{
+		Email:         email,
+		PasswordHash:  hash,
+		Role:          role,
+		Enabled:       true,
+		EmailVerified: true,
+	}
+	if err := database.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	return user
+}
+
+func billingLogin(t *testing.T, router http.Handler, email string) map[string]string {
+	t.Helper()
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    email,
+		"password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login %s = %d: %s", email, login.Code, login.Body.String())
+	}
+	return sessionHeaders(login)
+}
+
+func billingSeedPlan(t *testing.T, database *gorm.DB, code string, monthly int64, active bool) models.Plan {
+	t.Helper()
+	plan := models.Plan{
+		Code:              code,
+		Name:              strings.ToUpper(code[:1]) + code[1:],
+		SortOrder:         1,
+		IsActive:          active,
+		PriceMonthlyCents: monthly,
+		QuotaJSON:         `{"mailboxes_total":100}`,
+	}
+	if err := database.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	// IsActive 带 default:true 标签，GORM Create 会跳过显式 false，这里补一次更新。
+	if !active {
+		if err := database.Model(&plan).Update("is_active", false).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return plan
+}
+
+func billingSeedEpaySettings(t *testing.T, database *gorm.DB) models.SystemBillingSettings {
+	t.Helper()
+	settings := models.SystemBillingSettings{
+		ID:             1,
+		EpayGatewayURL: "http://pay.example.com",
+		EpayPID:        "1000",
+		EpayKey:        "enc:test-epay-key",
+		EpayChannel:    models.EpayChannelAlipay,
+	}
+	if err := database.Create(&settings).Error; err != nil {
+		t.Fatal(err)
+	}
+	return settings
+}
+
+func decodeEnvelope(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatalf("envelope is not json: %v: %s", err, body)
+	}
+	data, _ := payload["data"].(map[string]any)
+	if data == nil {
+		t.Fatalf("envelope missing data object: %s", body)
+	}
+	return data
+}
+
+func TestPublicPlansEndpoint(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	billingSeedPlan(t, database, "free", 0, true)
+	plus := billingSeedPlan(t, database, "plus", 990, true)
+	billingSeedPlan(t, database, "legacy", 500, false)
+	router := testRouter(t, database)
+
+	response := perform(router, http.MethodGet, "/api/plans", nil, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("plans = %d: %s", response.Code, response.Body.String())
+	}
+	data := decodeEnvelope(t, response.Body.Bytes())
+	plans, _ := data["plans"].([]any)
+	if len(plans) != 2 {
+		t.Fatalf("plans = %d, want 2 (inactive hidden)", len(plans))
+	}
+	first, _ := plans[0].(map[string]any)
+	if first["code"] != "free" {
+		t.Fatalf("first plan code = %v, want free (sort order)", first["code"])
+	}
+	if first["price_monthly_cents"].(float64) != 0 || first["quota_json"] == "" {
+		t.Fatalf("plan payload = %v", first)
+	}
+	if plus.ID == 0 {
+		t.Fatal("seed plan should have id")
+	}
+}
+
+func TestEpayCheckoutCallbackFulfillmentFlow(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	billingSeedAccount(t, database, "install-admin@example.com", models.UserRoleAdmin)
+	billingSeedAccount(t, database, "buyer@example.com", models.UserRoleUser)
+	plan := billingSeedPlan(t, database, "plus", 990, true)
+	billingSeedEpaySettings(t, database)
+	router := testRouter(t, database)
+	userHeaders := billingLogin(t, router, "buyer@example.com")
+
+	// checkout：金额只由服务端算，请求体传 amount 也不影响结果。
+	checkout := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id":      plan.ID,
+		"duration":     "monthly",
+		"provider":     "epay",
+		"amount_cents": 1,
+	}, userHeaders)
+	if checkout.Code != http.StatusCreated {
+		t.Fatalf("checkout = %d: %s", checkout.Code, checkout.Body.String())
+	}
+	data := decodeEnvelope(t, checkout.Body.Bytes())
+	payURL, _ := data["pay_url"].(string)
+	if !strings.Contains(payURL, "pay.example.com/submit.php") || !strings.Contains(payURL, "money=9.90") {
+		t.Fatalf("pay_url = %q", payURL)
+	}
+	orderData, _ := data["order"].(map[string]any)
+	orderNo, _ := orderData["order_no"].(string)
+	if !strings.HasPrefix(orderNo, "JM") {
+		t.Fatalf("order_no = %q", orderNo)
+	}
+	var order models.Order
+	if err := database.First(&order, "order_no = ?", orderNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if order.AmountCents != 990 || order.Status != models.OrderStatusPending {
+		t.Fatalf("order = %+v, want pending/990", order)
+	}
+
+	// 匿名回调：合法签名开通。
+	buildCallback := func(orderNo, money string) *httptest.ResponseRecorder {
+		params := map[string]string{
+			"pid":          "1000",
+			"type":         "alipay",
+			"out_trade_no": orderNo,
+			"trade_no":     "EXT-" + orderNo,
+			"trade_status": "TRADE_SUCCESS",
+			"money":        money,
+		}
+		params["sign"] = billing.SignParams(params, "test-epay-key")
+		params["sign_type"] = "MD5"
+		query := ""
+		for key, value := range params {
+			query += "&" + key + "=" + value
+		}
+		return perform(router, http.MethodGet, "/api/callbacks/payments/epay?"+strings.TrimPrefix(query, "&"), nil, nil)
+	}
+
+	callback := buildCallback(orderNo, "9.90")
+	if callback.Code != http.StatusOK || strings.TrimSpace(callback.Body.String()) != "success" {
+		t.Fatalf("callback = %d %q", callback.Code, callback.Body.String())
+	}
+	var buyer models.User
+	if err := database.First(&buyer, "email = ?", "buyer@example.com").Error; err != nil {
+		t.Fatal(err)
+	}
+	if buyer.PlanID == nil || *buyer.PlanID != plan.ID {
+		t.Fatalf("buyer plan_id = %v, want %d", buyer.PlanID, plan.ID)
+	}
+	if buyer.PlanExpiresAt == nil || time.Until(*buyer.PlanExpiresAt) < 29*24*time.Hour {
+		t.Fatalf("buyer plan_expires_at = %v", buyer.PlanExpiresAt)
+	}
+	var paid models.Order
+	if err := database.First(&paid, "order_no = ?", orderNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if paid.Status != models.OrderStatusPaid || paid.ProviderTradeNo != "EXT-"+orderNo {
+		t.Fatalf("order after callback = %+v", paid)
+	}
+
+	// 回调重放：幂等，只入账一次。
+	replay := buildCallback(orderNo, "9.90")
+	if replay.Code != http.StatusOK || strings.TrimSpace(replay.Body.String()) != "success" {
+		t.Fatalf("replay callback = %d %q", replay.Code, replay.Body.String())
+	}
+
+	// 第二笔订单：签名合法但金额与订单不符 → 拒绝。
+	checkout2 := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id":  plan.ID,
+		"duration": "monthly",
+		"provider": "epay",
+	}, userHeaders)
+	if checkout2.Code != http.StatusCreated {
+		t.Fatalf("second checkout = %d: %s", checkout2.Code, checkout2.Body.String())
+	}
+	orderNo2 := decodeEnvelope(t, checkout2.Body.Bytes())["order"].(map[string]any)["order_no"].(string)
+
+	badAmount := buildCallback(orderNo2, "0.01")
+	if badAmount.Code != http.StatusBadRequest {
+		t.Fatalf("amount-mismatch callback = %d %q, want 400", badAmount.Code, badAmount.Body.String())
+	}
+	// 伪造签名 → 400。
+	forgedParams := map[string]string{
+		"pid": "1000", "type": "alipay", "out_trade_no": orderNo2,
+		"trade_no": "FORGED", "trade_status": "TRADE_SUCCESS", "money": "9.90",
+		"sign": strings.Repeat("f", 32), "sign_type": "MD5",
+	}
+	query := ""
+	for key, value := range forgedParams {
+		query += "&" + key + "=" + value
+	}
+	forged := perform(router, http.MethodGet, "/api/callbacks/payments/epay?"+strings.TrimPrefix(query, "&"), nil, nil)
+	if forged.Code != http.StatusBadRequest {
+		t.Fatalf("forged callback = %d, want 400", forged.Code)
+	}
+	var stillPending models.Order
+	if err := database.First(&stillPending, "order_no = ?", orderNo2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stillPending.Status != models.OrderStatusPending {
+		t.Fatalf("order %s should stay pending after rejected callbacks, got %s", orderNo2, stillPending.Status)
+	}
+
+	var ledgerCount int64
+	if err := database.Model(&models.CreditLedger{}).Where("user_id = ?", buyer.ID).Count(&ledgerCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ledgerCount != 1 {
+		t.Fatalf("ledger rows = %d, want 1 after replay + rejections", ledgerCount)
+	}
+
+	// 订单列表：本人可见。
+	orders := perform(router, http.MethodGet, "/api/billing/orders", nil, userHeaders)
+	if orders.Code != http.StatusOK {
+		t.Fatalf("orders = %d: %s", orders.Code, orders.Body.String())
+	}
+	ordersData := decodeEnvelope(t, orders.Body.Bytes())
+	if total, _ := ordersData["total"].(float64); total != 2 {
+		t.Fatalf("orders total = %v, want 2", ordersData["total"])
+	}
+}
+
+func TestCheckoutRequiresLoginAndValidInput(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	billingSeedAccount(t, database, "checkout-admin@example.com", models.UserRoleAdmin)
+	plan := billingSeedPlan(t, database, "plus", 990, true)
+	router := testRouter(t, database)
+
+	anonymous := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": plan.ID, "duration": "monthly",
+	}, nil)
+	if anonymous.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous checkout = %d, want 401", anonymous.Code)
+	}
+
+	userHeaders := billingLogin(t, router, billingSeedAccount(t, database, "u2@example.com", models.UserRoleUser).Email)
+	free := billingSeedPlan(t, database, "free", 0, true)
+	badDuration := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": plan.ID, "duration": "weekly",
+	}, userHeaders)
+	if badDuration.Code != http.StatusBadRequest {
+		t.Fatalf("bad duration = %d, want 400", badDuration.Code)
+	}
+	freePlan := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": free.ID, "duration": "monthly",
+	}, userHeaders)
+	if freePlan.Code != http.StatusBadRequest {
+		t.Fatalf("free plan checkout = %d %s, want 400", freePlan.Code, freePlan.Body.String())
+	}
+	unconfigured := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": plan.ID, "duration": "monthly", "provider": "epay",
+	}, userHeaders)
+	if unconfigured.Code != http.StatusBadRequest {
+		t.Fatalf("unconfigured epay checkout = %d, want 400", unconfigured.Code)
+	}
+}
+
+func TestManualClaimAndAdminApproveFlow(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	user := billingSeedAccount(t, database, "manual-buyer@example.com", models.UserRoleUser)
+	admin := billingSeedAccount(t, database, "billing-admin@example.com", models.UserRoleAdmin)
+	plan := billingSeedPlan(t, database, "pro", 2990, true)
+	router := testRouter(t, database)
+	userHeaders := billingLogin(t, router, user.Email)
+	adminHeaders := billingLogin(t, router, admin.Email)
+
+	// 未配置 epay → 默认人工通道，返回指引。
+	checkout := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": plan.ID, "duration": "quarterly",
+	}, userHeaders)
+	if checkout.Code != http.StatusCreated {
+		t.Fatalf("manual checkout = %d: %s", checkout.Code, checkout.Body.String())
+	}
+	data := decodeEnvelope(t, checkout.Body.Bytes())
+	if data["provider"] != models.PaymentProviderManual {
+		t.Fatalf("provider = %v, want manual", data["provider"])
+	}
+	if instructions, _ := data["instructions"].(string); instructions == "" {
+		t.Fatal("manual checkout should include claim instructions")
+	}
+	if _, hasPayURL := data["pay_url"]; hasPayURL {
+		t.Fatal("manual checkout must not return pay_url")
+	}
+	orderNo := data["order"].(map[string]any)["order_no"].(string)
+	var order models.Order
+	if err := database.First(&order, "order_no = ?", orderNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if order.AmountCents != 8073 { // 2990 ×0.9 = 2691/月 ×3 = 8073
+		t.Fatalf("quarterly amount = %d, want 8073", order.AmountCents)
+	}
+
+	// 他人订单不可申请核销。
+	other := billingSeedAccount(t, database, "intruder@example.com", models.UserRoleUser)
+	otherHeaders := billingLogin(t, router, other.Email)
+	hijack := perform(router, http.MethodPost, "/api/billing/manual-claim", map[string]any{
+		"order_no": orderNo, "note": "试图核销他人订单",
+	}, otherHeaders)
+	if hijack.Code != http.StatusNotFound {
+		t.Fatalf("foreign claim = %d, want 404", hijack.Code)
+	}
+
+	claim := perform(router, http.MethodPost, "/api/billing/manual-claim", map[string]any{
+		"order_no": orderNo, "note": "已转账，凭证尾号 1234",
+	}, userHeaders)
+	if claim.Code != http.StatusOK {
+		t.Fatalf("manual claim = %d: %s", claim.Code, claim.Body.String())
+	}
+	var claimed models.Order
+	if err := database.First(&claimed, "order_no = ?", orderNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if claimed.Status != models.OrderStatusManualReview || !strings.Contains(claimed.MetaJSON, "凭证尾号") {
+		t.Fatalf("claimed order = %+v", claimed)
+	}
+	again := perform(router, http.MethodPost, "/api/billing/manual-claim", map[string]any{
+		"order_no": orderNo, "note": "重复提交",
+	}, userHeaders)
+	if again.Code != http.StatusConflict {
+		t.Fatalf("duplicate claim = %d, want 409", again.Code)
+	}
+
+	// 用户会话不能审批。
+	forbidden := perform(router, http.MethodPost, fmt.Sprintf("/api/admin/orders/%d/manual-approve", claimed.ID), nil, userHeaders)
+	if forbidden.Code != http.StatusForbidden {
+		t.Fatalf("non-admin approve = %d, want 403", forbidden.Code)
+	}
+
+	approve := perform(router, http.MethodPost, fmt.Sprintf("/api/admin/orders/%d/manual-approve", claimed.ID), nil, adminHeaders)
+	if approve.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", approve.Code, approve.Body.String())
+	}
+	var buyer models.User
+	if err := database.First(&buyer, "email = ?", user.Email).Error; err != nil {
+		t.Fatal(err)
+	}
+	if buyer.PlanID == nil || *buyer.PlanID != plan.ID {
+		t.Fatalf("buyer plan_id = %v, want %d", buyer.PlanID, plan.ID)
+	}
+	var ledgerCount int64
+	if err := database.Model(&models.CreditLedger{}).Where("user_id = ?", buyer.ID).Count(&ledgerCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ledgerCount != 1 {
+		t.Fatalf("ledger rows = %d, want 1", ledgerCount)
+	}
+
+	// 重复审批幂等。
+	approveAgain := perform(router, http.MethodPost, fmt.Sprintf("/api/admin/orders/%d/manual-approve", claimed.ID), nil, adminHeaders)
+	if approveAgain.Code != http.StatusOK {
+		t.Fatalf("re-approve = %d: %s", approveAgain.Code, approveAgain.Body.String())
+	}
+	if err := database.Model(&models.CreditLedger{}).Where("user_id = ?", buyer.ID).Count(&ledgerCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ledgerCount != 1 {
+		t.Fatalf("ledger rows after re-approve = %d, want 1", ledgerCount)
+	}
+}
+
+func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	admin := billingSeedAccount(t, database, "plans-admin@example.com", models.UserRoleAdmin)
+	user := billingSeedAccount(t, database, "plans-user@example.com", models.UserRoleUser)
+	router := testRouter(t, database)
+	adminHeaders := billingLogin(t, router, admin.Email)
+	userHeaders := billingLogin(t, router, user.Email)
+
+	denied := perform(router, http.MethodGet, "/api/admin/plans", nil, userHeaders)
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("user admin plans = %d, want 403", denied.Code)
+	}
+
+	created := perform(router, http.MethodPost, "/api/admin/plans", map[string]any{
+		"code": "max", "name": "Max", "price_monthly_cents": 9990,
+		"quota_json": `{"mailboxes_total":10000}`, "duration_days": 30,
+	}, adminHeaders)
+	if created.Code != http.StatusOK {
+		t.Fatalf("create plan = %d: %s", created.Code, created.Body.String())
+	}
+	duplicate := perform(router, http.MethodPost, "/api/admin/plans", map[string]any{
+		"code": "max", "name": "Copy",
+	}, adminHeaders)
+	if duplicate.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate code = %d, want 400", duplicate.Code)
+	}
+	badQuota := perform(router, http.MethodPost, "/api/admin/plans", map[string]any{
+		"code": "broken", "quota_json": `{"mailboxes_total":"many"}`,
+	}, adminHeaders)
+	if badQuota.Code != http.StatusBadRequest {
+		t.Fatalf("bad quota_json = %d, want 400", badQuota.Code)
+	}
+	var plan models.Plan
+	if err := database.First(&plan, "code = ?", "max").Error; err != nil {
+		t.Fatal(err)
+	}
+	patched := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
+		"is_active": false,
+	}, adminHeaders)
+	if patched.Code != http.StatusOK {
+		t.Fatalf("patch plan = %d: %s", patched.Code, patched.Body.String())
+	}
+	var reloaded models.Plan
+	if err := database.First(&reloaded, plan.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.IsActive {
+		t.Fatal("plan should be deactivated")
+	}
+
+	// billing-settings：密钥只回 set 布尔，响应不含明文。
+	patchSettings := perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
+		"epay_gateway_url":  "http://gateway.example.com",
+		"epay_pid":          "88",
+		"epay_key":          "super-secret-epay-key",
+		"manual_claim_note": "转账后提交凭证",
+	}, adminHeaders)
+	if patchSettings.Code != http.StatusOK {
+		t.Fatalf("patch billing settings = %d: %s", patchSettings.Code, patchSettings.Body.String())
+	}
+	if strings.Contains(patchSettings.Body.String(), "super-secret-epay-key") {
+		t.Fatal("billing settings response leaked epay key")
+	}
+	settingsPayload := decodeEnvelope(t, patchSettings.Body.Bytes())
+	if set, _ := settingsPayload["epay_key_set"].(bool); !set {
+		t.Fatalf("epay_key_set = %v, want true", settingsPayload["epay_key_set"])
+	}
+	getSettings := perform(router, http.MethodGet, "/api/admin/billing-settings", nil, adminHeaders)
+	if strings.Contains(getSettings.Body.String(), "super-secret-epay-key") {
+		t.Fatal("billing settings GET leaked epay key")
+	}
+	var stored models.SystemBillingSettings
+	if err := database.First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.EpayKey == "" || stored.EpayKey == "super-secret-epay-key" {
+		t.Fatalf("epay key must be sealed at rest, got %q", stored.EpayKey)
+	}
+	badURL := perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
+		"epay_gateway_url": "ftp://not-http",
+	}, adminHeaders)
+	if badURL.Code != http.StatusBadRequest {
+		t.Fatalf("bad gateway url = %d, want 400", badURL.Code)
+	}
+}
+
+func TestBillingBalanceEndpoint(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	billingSeedAccount(t, database, "balance-admin@example.com", models.UserRoleAdmin)
+	user := billingSeedAccount(t, database, "balance@example.com", models.UserRoleUser)
+	entries := []models.CreditLedger{
+		{UserID: user.ID, DeltaCents: 990, Reason: models.CreditReasonOrderPaid, RefID: "JM-A"},
+		{UserID: user.ID, DeltaCents: 500, Reason: models.CreditReasonManualAdjust, RefID: "ADJ-1"},
+	}
+	for i := range entries {
+		if err := database.Create(&entries[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := testRouter(t, database)
+	headers := billingLogin(t, router, user.Email)
+
+	balance := perform(router, http.MethodGet, "/api/billing/balance", nil, headers)
+	if balance.Code != http.StatusOK {
+		t.Fatalf("balance = %d: %s", balance.Code, balance.Body.String())
+	}
+	data := decodeEnvelope(t, balance.Body.Bytes())
+	if got, _ := data["balance_cents"].(float64); got != 1490 {
+		t.Fatalf("balance_cents = %v, want 1490", data["balance_cents"])
+	}
+	page, _ := data["entries"].(map[string]any)
+	if total, _ := page["total"].(float64); total != 2 {
+		t.Fatalf("entries total = %v, want 2", page["total"])
+	}
+}

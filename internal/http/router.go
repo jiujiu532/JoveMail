@@ -128,6 +128,11 @@ func NewRouter(h *Handler) *gin.Engine {
 	api.GET("/shared/:token", h.perIPRateLimit(2, 10), h.getSharedLink)
 	api.GET("/shared/:token/messages", h.perIPRateLimit(2, 10), h.listSharedMailboxMessages)
 	api.GET("/shared/:token/messages/:message_id", h.perIPRateLimit(2, 10), h.getSharedMailboxMessage)
+	api.GET("/plans", h.perIPRateLimit(1, 10), h.listPublicPlans)
+	// 支付网关回调：匿名可达（网关无会话/API Key），鉴权靠 epay 协议验签。
+	// 全局中间件链对无 cookie、无 X-API-Key 的请求全部直通，requireSameOriginSessionWrite
+	// 仅约束已登录写请求，因此无需移出本段即可服务服务器间回调。
+	api.GET("/callbacks/payments/epay", h.perIPRateLimit(2, 10), h.epayPaymentCallback)
 
 	authAPI := api.Group("", h.perAPIRateLimit(2, 10))
 	authAPI.POST("/auth/logout", h.logout)
@@ -143,6 +148,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	authAPI.DELETE("/user/passkeys/:id", h.deleteUserPasskey)
 	authAPI.GET("/stats", h.stats)
 	authAPI.GET("/stats/timeseries", h.statsTimeseries)
+	authAPI.GET("/quota/usage", h.quotaUsage)
 
 	mailGroup := api.Group("", h.perAPIRateLimit(2, 20))
 	mailGroup.GET("/emails", h.listEmails)
@@ -274,6 +280,12 @@ func NewRouter(h *Handler) *gin.Engine {
 	announcementGroup.PATCH("/announcements/:id/read", h.markAnnouncementRead)
 	api.GET("/announcement-stream", h.perAPIRateLimit(1.0/6, 3), h.announcementStream)
 
+	billingGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
+	billingGroup.POST("/billing/checkout", h.createBillingCheckout)
+	billingGroup.GET("/billing/orders", h.listBillingOrders)
+	billingGroup.GET("/billing/balance", h.getBillingBalance)
+	billingGroup.POST("/billing/manual-claim", h.createManualClaim)
+
 	adminGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminSessionMiddleware())
 	adminGroup.GET("/admin/stats", h.adminStats)
 	adminGroup.GET("/admin/stats/timeseries", h.adminStatsTimeseries)
@@ -300,6 +312,13 @@ func NewRouter(h *Handler) *gin.Engine {
 	adminGroup.POST("/admin/login-settings/test-email", h.testAdminLoginSettingsEmail)
 	adminGroup.GET("/admin/quota-settings", h.adminQuotaSettings)
 	adminGroup.PATCH("/admin/quota-settings", h.patchAdminQuotaSettings)
+	adminGroup.GET("/admin/plans", h.adminListPlans)
+	adminGroup.POST("/admin/plans", h.adminCreatePlan)
+	adminGroup.PATCH("/admin/plans/:id", h.adminPatchPlan)
+	adminGroup.GET("/admin/orders", h.adminListOrders)
+	adminGroup.POST("/admin/orders/:id/manual-approve", h.adminApproveOrderManually)
+	adminGroup.GET("/admin/billing-settings", h.adminBillingSettings)
+	adminGroup.PATCH("/admin/billing-settings", h.adminPatchBillingSettings)
 	adminGroup.GET("/admin/share-links", h.listAdminShareLinks)
 	adminGroup.POST("/admin/share-links/:id/revoke", h.revokeAdminShareLink)
 	adminGroup.DELETE("/admin/share-links/:id", h.deleteAdminShareLink)

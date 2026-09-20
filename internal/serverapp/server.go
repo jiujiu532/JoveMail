@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/billing"
 	"jovemail/internal/config"
 	"jovemail/internal/db"
 	"jovemail/internal/domain"
@@ -88,6 +89,11 @@ func Run(ctx context.Context) error {
 			return fmt.Errorf("secret cipher init failed: %w", err)
 		}
 	}
+	var billingOpener billing.SecretOpener
+	if secrets != nil {
+		billingOpener = secrets
+	}
+	jobs.StartBillingMaintenance(runCtx, database, billingOpener)
 	processor := &spool.Processor{
 		DB:                 database,
 		Store:              store,

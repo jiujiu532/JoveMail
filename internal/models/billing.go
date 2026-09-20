@@ -9,6 +9,9 @@ const (
 	OrderDurationQuarterly = "quarterly"
 	OrderDurationYearly    = "yearly"
 
+	EpayChannelAlipay = "alipay"
+	EpayChannelWepay  = "wepay"
+
 	OrderStatusPending      = "pending"
 	OrderStatusPaid         = "paid"
 	OrderStatusExpired      = "expired"
@@ -22,6 +25,19 @@ const (
 	CreditReasonOrderPaid    = "order_paid"
 	CreditReasonManualAdjust = "manual_adjust"
 )
+
+// SystemBillingSettings 是计费通道单例配置（ID=1）。
+// EpayKey 为 AES-GCM 密文（json:"-"），与 LoginSettings.TurnstileSecretKey 同款处理。
+type SystemBillingSettings struct {
+	ID              uint      `gorm:"primaryKey" json:"id"`
+	EpayGatewayURL  string    `gorm:"type:text" json:"epay_gateway_url"`
+	EpayPID         string    `gorm:"size:120" json:"epay_pid"`
+	EpayKey         string    `gorm:"type:text" json:"-"`
+	EpayChannel     string    `gorm:"size:40;not null;default:alipay" json:"epay_channel"`
+	ManualClaimNote string    `gorm:"type:text" json:"manual_claim_note"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
 
 // Plan 是套餐定义表：定价（int64 分）+ 配额维度快照（QuotaJSON）。
 // 金额单位一律为分；QuotaJSON 由 internal/quota 按维度白名单解析。

@@ -264,6 +264,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.UserQuotaOverride{},
 		&models.Order{},
 		&models.CreditLedger{},
+		&models.SystemBillingSettings{},
 	); err != nil {
 		return err
 	}
@@ -852,6 +853,41 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 		return &settings, nil
 	}
 	return &settings, nil
+}
+
+// EnsureBillingSettings 照 EnsureLoginSettings 模式维护计费通道单例配置。
+func EnsureBillingSettings(db *gorm.DB) (*models.SystemBillingSettings, error) {
+	var settings models.SystemBillingSettings
+	err := db.First(&settings).Error
+	if err == nil {
+		return normalizeBillingSettings(db, &settings)
+	}
+	if err != gorm.ErrRecordNotFound {
+		return nil, err
+	}
+	settings = models.SystemBillingSettings{
+		ID:          1,
+		EpayChannel: models.EpayChannelAlipay,
+	}
+	if err := db.Create(&settings).Error; err != nil {
+		// race: another request may have created it
+		if err2 := db.First(&settings).Error; err2 != nil {
+			return nil, err
+		}
+		return normalizeBillingSettings(db, &settings)
+	}
+	return normalizeBillingSettings(db, &settings)
+}
+
+func normalizeBillingSettings(db *gorm.DB, settings *models.SystemBillingSettings) (*models.SystemBillingSettings, error) {
+	if strings.TrimSpace(settings.EpayChannel) != "" {
+		return settings, nil
+	}
+	settings.EpayChannel = models.EpayChannelAlipay
+	if err := db.Save(settings).Error; err != nil {
+		return nil, err
+	}
+	return settings, nil
 }
 
 // EnsureBillingSchema seeds the default free plan. 幂等可重跑；

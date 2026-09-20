@@ -1,0 +1,804 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"jovemail/internal/billing"
+	"jovemail/internal/db"
+	"jovemail/internal/models"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+const billingOrderTTL = 30 * time.Minute
+
+const defaultManualClaimNote = "请按平台公告的转账方式完成付款后，在本页提交订单号与付款凭证备注，等待管理员核销开通。"
+
+type checkoutInput struct {
+	PlanID   uint   `json:"plan_id"`
+	Duration string `json:"duration"`
+	Provider string `json:"provider"`
+}
+
+// GET /api/plans — 公开定价目录：仅返回在售套餐，QuotaJSON 原样透出。
+func (h *Handler) listPublicPlans(c *gin.Context) {
+	var plans []models.Plan
+	if err := h.DB.Where("is_active = ?", true).Order("sort_order ASC, id ASC").Find(&plans).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, gin.H{"plans": plans})
+}
+
+// POST /api/billing/checkout — 服务端算价建单；金额任何请求体不可传。
+func (h *Handler) createBillingCheckout(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	var input checkoutInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	duration := strings.ToLower(strings.TrimSpace(input.Duration))
+	if !billing.IsValidDuration(duration) {
+		fail(c, http.StatusBadRequest, "duration must be monthly, quarterly or yearly")
+		return
+	}
+	var plan models.Plan
+	if err := h.DB.First(&plan, "id = ?", input.PlanID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "plan not found")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !plan.IsActive {
+		fail(c, http.StatusBadRequest, "plan is not available")
+		return
+	}
+	amount, err := billing.Quote(plan, duration)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "duration must be monthly, quarterly or yearly")
+		return
+	}
+	if amount <= 0 {
+		fail(c, http.StatusBadRequest, "plan is not purchasable")
+		return
+	}
+	settings, err := db.EnsureBillingSettings(h.DB)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	providerName := strings.ToLower(strings.TrimSpace(input.Provider))
+	if providerName == "" {
+		if billingEpayConfigured(settings) {
+			providerName = models.PaymentProviderEpay
+		} else {
+			providerName = models.PaymentProviderManual
+		}
+	}
+	switch providerName {
+	case models.PaymentProviderEpay:
+		if !billingEpayConfigured(settings) {
+			fail(c, http.StatusBadRequest, "payment provider is not available")
+			return
+		}
+	case models.PaymentProviderManual:
+	default:
+		fail(c, http.StatusBadRequest, "unsupported payment provider")
+		return
+	}
+
+	orderNo, err := billing.NewOrderNo(h.DB)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	order := models.Order{
+		OrderNo:     orderNo,
+		UserID:      user.ID,
+		PlanID:      plan.ID,
+		Duration:    duration,
+		AmountCents: amount,
+		Status:      models.OrderStatusPending,
+		Provider:    providerName,
+		ExpireAt:    time.Now().Add(billingOrderTTL),
+	}
+	if err := h.DB.Create(&order).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	data := gin.H{
+		"order":    billingOrderDTO(&order),
+		"provider": providerName,
+	}
+	switch providerName {
+	case models.PaymentProviderEpay:
+		provider := billing.NewEpayProvider(
+			settings.EpayGatewayURL, settings.EpayPID, h.openSecret(settings.EpayKey), settings.EpayChannel,
+		)
+		base := strings.TrimRight(strings.TrimSpace(h.Config.PublicBaseURL), "/")
+		initiation, err := provider.CreatePayment(order, billing.PaymentRequest{
+			NotifyURL: base + "/api/callbacks/payments/epay",
+			ReturnURL: base + "/#/billing",
+			Subject:   billing.OrderSubject(plan, duration),
+		})
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		data["pay_url"] = initiation.PayURL
+	case models.PaymentProviderManual:
+		note := strings.TrimSpace(settings.ManualClaimNote)
+		if note == "" {
+			note = defaultManualClaimNote
+		}
+		data["instructions"] = note
+	}
+	h.audit("billing.checkout", actor(c), order.OrderNo,
+		fmt.Sprintf("plan=%s duration=%s amount_cents=%d provider=%s", plan.Code, duration, amount, providerName))
+	created(c, data)
+}
+
+// POST /api/billing/manual-claim — 对本人的 pending 单提交付款凭证，转人工审核。
+func (h *Handler) createManualClaim(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	var input struct {
+		OrderNo string `json:"order_no"`
+		Note    string `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	orderNo := strings.TrimSpace(input.OrderNo)
+	note := strings.TrimSpace(input.Note)
+	if orderNo == "" || note == "" {
+		fail(c, http.StatusBadRequest, "order_no and note are required")
+		return
+	}
+	if len(note) > 500 {
+		fail(c, http.StatusBadRequest, "note is too long")
+		return
+	}
+	var order models.Order
+	if err := h.DB.First(&order, "order_no = ? AND user_id = ?", orderNo, user.ID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "order not found")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	metaJSON := mergeOrderMeta(order.MetaJSON, map[string]string{"claim_note": note})
+	res := h.DB.Model(&models.Order{}).
+		Where("id = ? AND status = ?", order.ID, models.OrderStatusPending).
+		Updates(map[string]interface{}{
+			"status":     models.OrderStatusManualReview,
+			"meta_json":  metaJSON,
+			"updated_at": time.Now(),
+		})
+	if res.Error != nil {
+		fail(c, http.StatusInternalServerError, res.Error.Error())
+		return
+	}
+	if res.RowsAffected == 0 {
+		fail(c, http.StatusConflict, "order is not awaiting payment")
+		return
+	}
+	if err := h.DB.First(&order, order.ID).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.audit("billing.manual_claim", actor(c), order.OrderNo, "")
+	ok(c, billingOrderDTO(&order))
+}
+
+// GET /api/billing/orders — 本人订单分页。
+func (h *Handler) listBillingOrders(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	page := parsePage(c.Query("page"))
+	perPage := parseLimit(c.Query("per_page"), 10, 100)
+	query := h.DB.Model(&models.Order{}).Where("user_id = ?", user.ID)
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	totalPages := pageCount(total, perPage)
+	if page > totalPages {
+		page = totalPages
+	}
+	var orders []models.Order
+	if err := query.Session(&gorm.Session{}).
+		Order("id DESC").
+		Offset((page - 1) * perPage).
+		Limit(perPage).
+		Find(&orders).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	items := make([]gin.H, 0, len(orders))
+	for i := range orders {
+		items = append(items, billingOrderDTO(&orders[i]))
+	}
+	ok(c, gin.H{
+		"items":       items,
+		"page":        page,
+		"per_page":    perPage,
+		"total":       total,
+		"total_pages": totalPages,
+	})
+}
+
+// GET /api/billing/balance — 余额（SUM ledger）+ 流水分页。
+func (h *Handler) getBillingBalance(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	var balance int64
+	if err := h.DB.Model(&models.CreditLedger{}).
+		Where("user_id = ?", user.ID).
+		Select("COALESCE(SUM(delta_cents), 0)").
+		Scan(&balance).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	page := parsePage(c.Query("page"))
+	perPage := parseLimit(c.Query("per_page"), 10, 100)
+	query := h.DB.Model(&models.CreditLedger{}).Where("user_id = ?", user.ID)
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	totalPages := pageCount(total, perPage)
+	if page > totalPages {
+		page = totalPages
+	}
+	var entries []models.CreditLedger
+	if err := query.Session(&gorm.Session{}).
+		Order("id DESC").
+		Offset((page - 1) * perPage).
+		Limit(perPage).
+		Find(&entries).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	items := make([]gin.H, 0, len(entries))
+	for _, entry := range entries {
+		items = append(items, gin.H{
+			"id":          entry.ID,
+			"delta_cents": entry.DeltaCents,
+			"reason":      entry.Reason,
+			"ref_id":      entry.RefID,
+			"created_at":  entry.CreatedAt,
+		})
+	}
+	ok(c, gin.H{
+		"balance_cents": balance,
+		"entries": gin.H{
+			"items":       items,
+			"page":        page,
+			"per_page":    perPage,
+			"total":       total,
+			"total_pages": totalPages,
+		},
+	})
+}
+
+// GET /api/callbacks/payments/epay — 匿名网关回调：验签 → 金额比对 → 幂等开通 → 纯文本应答。
+func (h *Handler) epayPaymentCallback(c *gin.Context) {
+	settings, err := db.EnsureBillingSettings(h.DB)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "fail")
+		return
+	}
+	if !billingEpayConfigured(settings) {
+		c.String(http.StatusBadRequest, "fail")
+		return
+	}
+	provider := billing.NewEpayProvider(
+		settings.EpayGatewayURL, settings.EpayPID, h.openSecret(settings.EpayKey), settings.EpayChannel,
+	)
+	params := map[string]string{}
+	for key, values := range c.Request.URL.Query() {
+		if len(values) > 0 {
+			params[key] = values[0]
+		}
+	}
+	result, err := provider.VerifyCallback(params)
+	if err != nil {
+		// 验签失败不回显内部细节，避免给伪造方任何签名信息。
+		c.String(http.StatusBadRequest, "fail")
+		return
+	}
+	if !result.Paid || result.OrderNo == "" {
+		c.String(http.StatusOK, "success")
+		return
+	}
+	var order models.Order
+	if err := h.DB.First(&order, "order_no = ?", result.OrderNo).Error; err != nil {
+		c.String(http.StatusBadRequest, "fail")
+		return
+	}
+	if result.AmountCents != order.AmountCents {
+		c.String(http.StatusBadRequest, "fail")
+		return
+	}
+	_, status, err := billing.FulfillOrder(h.DB, result.OrderNo, result.ProviderTradeNo)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "fail")
+		return
+	}
+	switch status {
+	case billing.FulfillNew:
+		h.audit("billing.order_paid", "payment:"+models.PaymentProviderEpay, order.OrderNo,
+			fmt.Sprintf("trade_no=%s amount_cents=%d", result.ProviderTradeNo, order.AmountCents))
+		c.String(http.StatusOK, "success")
+	case billing.FulfillAlready:
+		// 回调重放：幂等命中，不重复入账、不重复审计。
+		c.String(http.StatusOK, "success")
+	default:
+		c.String(http.StatusBadRequest, "fail")
+	}
+}
+
+// ---- admin ----
+
+func (h *Handler) adminListPlans(c *gin.Context) {
+	if !h.requireAdmin(c) {
+		return
+	}
+	var plans []models.Plan
+	if err := h.DB.Order("sort_order ASC, id ASC").Find(&plans).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, gin.H{"plans": plans})
+}
+
+type adminPlanInput struct {
+	Code                *string `json:"code"`
+	Name                *string `json:"name"`
+	SortOrder           *int    `json:"sort_order"`
+	IsActive            *bool   `json:"is_active"`
+	PriceMonthlyCents   *int64  `json:"price_monthly_cents"`
+	PriceQuarterlyCents *int64  `json:"price_quarterly_cents"`
+	PriceYearlyCents    *int64  `json:"price_yearly_cents"`
+	QuotaJSON           *string `json:"quota_json"`
+	DurationDays        *int64  `json:"duration_days"`
+}
+
+// POST /api/admin/plans — 套餐 CRUD。
+func (h *Handler) adminCreatePlan(c *gin.Context) {
+	if !h.requireAdmin(c) {
+		return
+	}
+	var input adminPlanInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if input.Code == nil || strings.TrimSpace(*input.Code) == "" {
+		fail(c, http.StatusBadRequest, "code is required")
+		return
+	}
+	code := strings.TrimSpace(*input.Code)
+	if len(code) > 40 {
+		fail(c, http.StatusBadRequest, "code is too long")
+		return
+	}
+	var count int64
+	if err := h.DB.Model(&models.Plan{}).Where("code = ?", code).Count(&count).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if count > 0 {
+		fail(c, http.StatusBadRequest, "plan code already exists")
+		return
+	}
+	quotaJSON, err := normalizePlanQuotaJSON(input.QuotaJSON)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	prices, err := validatePlanPrices(input)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	isActive := true
+	if input.IsActive != nil {
+		isActive = *input.IsActive
+	}
+	plan := models.Plan{
+		Code:                code,
+		Name:                strings.TrimSpace(pointerValue(input.Name)),
+		SortOrder:           pointerIntValue(input.SortOrder),
+		IsActive:            isActive,
+		PriceMonthlyCents:   prices[0],
+		PriceQuarterlyCents: prices[1],
+		PriceYearlyCents:    prices[2],
+		QuotaJSON:           quotaJSON,
+		DurationDays:        pointerInt64Value(input.DurationDays),
+	}
+	if plan.DurationDays < 0 {
+		fail(c, http.StatusBadRequest, "duration_days must be zero or greater")
+		return
+	}
+	if err := h.DB.Create(&plan).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.audit("billing.plan_create", actor(c), plan.Code, fmt.Sprintf("id=%d", plan.ID))
+	ok(c, plan)
+}
+
+// PATCH /api/admin/plans/:id — 套餐局部更新。
+func (h *Handler) adminPatchPlan(c *gin.Context) {
+	if !h.requireAdmin(c) {
+		return
+	}
+	id, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var plan models.Plan
+	if err := h.DB.First(&plan, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "plan not found")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var input adminPlanInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if input.Code != nil {
+		code := strings.TrimSpace(*input.Code)
+		if code == "" || len(code) > 40 {
+			fail(c, http.StatusBadRequest, "code must be 1-40 characters")
+			return
+		}
+		var count int64
+		if err := h.DB.Model(&models.Plan{}).Where("code = ? AND id <> ?", code, plan.ID).Count(&count).Error; err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if count > 0 {
+			fail(c, http.StatusBadRequest, "plan code already exists")
+			return
+		}
+		plan.Code = code
+	}
+	if input.Name != nil {
+		plan.Name = strings.TrimSpace(*input.Name)
+	}
+	if input.SortOrder != nil {
+		plan.SortOrder = *input.SortOrder
+	}
+	if input.IsActive != nil {
+		plan.IsActive = *input.IsActive
+	}
+	prices, err := validatePlanPrices(input)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	plan.PriceMonthlyCents = prices[0]
+	plan.PriceQuarterlyCents = prices[1]
+	plan.PriceYearlyCents = prices[2]
+	if input.QuotaJSON != nil {
+		quotaJSON, err := normalizePlanQuotaJSON(input.QuotaJSON)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		plan.QuotaJSON = quotaJSON
+	}
+	if input.DurationDays != nil {
+		if *input.DurationDays < 0 {
+			fail(c, http.StatusBadRequest, "duration_days must be zero or greater")
+			return
+		}
+		plan.DurationDays = *input.DurationDays
+	}
+	if err := h.DB.Save(&plan).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.audit("billing.plan_patch", actor(c), plan.Code, fmt.Sprintf("id=%d", plan.ID))
+	ok(c, plan)
+}
+
+// GET /api/admin/orders — 全量订单分页，可按 status 过滤。
+func (h *Handler) adminListOrders(c *gin.Context) {
+	if !h.requireAdmin(c) {
+		return
+	}
+	page := parsePage(c.Query("page"))
+	perPage := parseLimit(c.Query("per_page"), 10, 100)
+	query := h.DB.Model(&models.Order{})
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		query = query.Where("status = ?", status)
+	}
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	totalPages := pageCount(total, perPage)
+	if page > totalPages {
+		page = totalPages
+	}
+	var orders []models.Order
+	if err := query.Session(&gorm.Session{}).
+		Order("id DESC").
+		Offset((page - 1) * perPage).
+		Limit(perPage).
+		Find(&orders).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	items := make([]gin.H, 0, len(orders))
+	for i := range orders {
+		items = append(items, billingOrderDTO(&orders[i]))
+	}
+	ok(c, gin.H{
+		"items":       items,
+		"page":        page,
+		"per_page":    perPage,
+		"total":       total,
+		"total_pages": totalPages,
+	})
+}
+
+// POST /api/admin/orders/:id/manual-approve — 人工核销：manual_review → paid → 开通。
+func (h *Handler) adminApproveOrderManually(c *gin.Context) {
+	admin, okAdmin := h.requireAdminSession(c)
+	if !okAdmin {
+		return
+	}
+	id, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var order models.Order
+	if err := h.DB.First(&order, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "order not found")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, status, err := billing.ApproveManualOrder(h.DB, order.ID, "MANUAL-"+order.OrderNo)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if status == billing.FulfillSkipped && order.Status != models.OrderStatusPaid {
+		fail(c, http.StatusConflict, "order is not awaiting manual review")
+		return
+	}
+	if err := h.DB.First(&order, order.ID).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if status == billing.FulfillNew {
+		h.audit("billing.order_approve", actor(c), order.OrderNo, fmt.Sprintf("admin=%s amount_cents=%d", admin.Email, order.AmountCents))
+	}
+	ok(c, billingOrderDTO(&order))
+}
+
+// GET /api/admin/billing-settings — 通道配置；密钥只回 set 布尔，不回明文/密文。
+func (h *Handler) adminBillingSettings(c *gin.Context) {
+	if !h.requireAdmin(c) {
+		return
+	}
+	settings, err := db.EnsureBillingSettings(h.DB)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, billingSettingsDTO(settings))
+}
+
+// PATCH /api/admin/billing-settings — 通道配置更新；密钥经 AES-GCM 密封落库。
+func (h *Handler) adminPatchBillingSettings(c *gin.Context) {
+	if !h.requireAdmin(c) {
+		return
+	}
+	settings, err := db.EnsureBillingSettings(h.DB)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var input struct {
+		EpayGatewayURL  *string `json:"epay_gateway_url"`
+		EpayPID         *string `json:"epay_pid"`
+		EpayKey         *string `json:"epay_key"`
+		EpayChannel     *string `json:"epay_channel"`
+		ManualClaimNote *string `json:"manual_claim_note"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if input.EpayGatewayURL != nil {
+		raw := strings.TrimSpace(*input.EpayGatewayURL)
+		if raw != "" {
+			parsed, err := url.Parse(raw)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				fail(c, http.StatusBadRequest, "epay_gateway_url must be an http(s) URL")
+				return
+			}
+		}
+		settings.EpayGatewayURL = raw
+	}
+	if input.EpayPID != nil {
+		settings.EpayPID = strings.TrimSpace(*input.EpayPID)
+	}
+	if input.EpayKey != nil && *input.EpayKey != "***" {
+		plain := strings.TrimSpace(*input.EpayKey)
+		if plain == "" {
+			settings.EpayKey = ""
+		} else {
+			sealed, err := h.sealSecret(plain)
+			if err != nil {
+				fail(c, http.StatusInternalServerError, err.Error())
+				return
+			}
+			settings.EpayKey = sealed
+		}
+	}
+	if input.EpayChannel != nil {
+		channel := strings.ToLower(strings.TrimSpace(*input.EpayChannel))
+		if channel == "" {
+			channel = models.EpayChannelAlipay
+		}
+		settings.EpayChannel = channel
+	}
+	if input.ManualClaimNote != nil {
+		settings.ManualClaimNote = strings.TrimSpace(*input.ManualClaimNote)
+	}
+	if err := h.DB.Save(settings).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.audit("billing_settings.patch", actor(c), "system-billing-settings", "")
+	ok(c, billingSettingsDTO(settings))
+}
+
+// ---- helpers ----
+
+func billingEpayConfigured(settings *models.SystemBillingSettings) bool {
+	return strings.TrimSpace(settings.EpayGatewayURL) != "" &&
+		strings.TrimSpace(settings.EpayPID) != "" &&
+		strings.TrimSpace(settings.EpayKey) != ""
+}
+
+func billingOrderDTO(order *models.Order) gin.H {
+	return gin.H{
+		"id":                order.ID,
+		"order_no":          order.OrderNo,
+		"user_id":           order.UserID,
+		"plan_id":           order.PlanID,
+		"duration":          order.Duration,
+		"amount_cents":      order.AmountCents,
+		"status":            order.Status,
+		"provider":          order.Provider,
+		"provider_trade_no": order.ProviderTradeNo,
+		"paid_at":           order.PaidAt,
+		"expire_at":         order.ExpireAt,
+		"created_at":        order.CreatedAt,
+	}
+}
+
+func billingSettingsDTO(settings *models.SystemBillingSettings) gin.H {
+	return gin.H{
+		"id":                settings.ID,
+		"epay_gateway_url":  settings.EpayGatewayURL,
+		"epay_pid":          settings.EpayPID,
+		"epay_key_set":      settings.EpayKey != "",
+		"epay_channel":      settings.EpayChannel,
+		"manual_claim_note": settings.ManualClaimNote,
+		"updated_at":        settings.UpdatedAt,
+	}
+}
+
+func mergeOrderMeta(existing string, patch map[string]string) string {
+	meta := map[string]string{}
+	if strings.TrimSpace(existing) != "" {
+		_ = json.Unmarshal([]byte(existing), &meta)
+	}
+	for key, value := range patch {
+		meta[key] = value
+	}
+	encoded, err := json.Marshal(meta)
+	if err != nil {
+		return existing
+	}
+	return string(encoded)
+}
+
+func normalizePlanQuotaJSON(raw *string) (string, error) {
+	value := "{}"
+	if raw != nil {
+		value = strings.TrimSpace(*raw)
+	}
+	if value == "" {
+		value = "{}"
+	}
+	var quota map[string]int64
+	if err := json.Unmarshal([]byte(value), &quota); err != nil {
+		return "", errors.New("quota_json must be a JSON object of string -> integer")
+	}
+	encoded, err := json.Marshal(quota)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+func validatePlanPrices(input adminPlanInput) ([3]int64, error) {
+	var prices [3]int64
+	fields := []*int64{input.PriceMonthlyCents, input.PriceQuarterlyCents, input.PriceYearlyCents}
+	for i, field := range fields {
+		if field == nil {
+			continue
+		}
+		if *field < 0 {
+			return prices, errors.New("plan prices must be zero or greater")
+		}
+		prices[i] = *field
+	}
+	return prices, nil
+}
+
+func pointerValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func pointerIntValue(value *int) int {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func pointerInt64Value(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
