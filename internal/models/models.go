@@ -73,6 +73,8 @@ type User struct {
 	OnboardingRequired    bool       `gorm:"not null;default:false" json:"onboarding_required"`
 	OnboardingCompletedAt *time.Time `json:"onboarding_completed_at,omitempty"`
 	OnboardingSkippedAt   *time.Time `json:"onboarding_skipped_at,omitempty"`
+	PlanID                *uint      `json:"plan_id,omitempty"`
+	PlanExpiresAt         *time.Time `json:"plan_expires_at,omitempty"`
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`
 }

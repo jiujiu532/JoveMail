@@ -16,9 +16,10 @@ export function QuotaThermometer({ used, limit }: { used: number; limit: number 
   const ratio = Math.min(1, Math.max(0, used / Math.max(limit, 1)));
   const formatter = new Intl.NumberFormat(language);
   const label = `${formatter.format(used)} / ${formatter.format(limit)}`;
+  const level = ratio >= 1 ? 'danger' : ratio >= 0.8 ? 'warning' : 'ok';
 
   return (
-    <div className="quota-thermo" title={label}>
+    <div className={`quota-thermo quota-thermo-${level}`} title={label}>
       <span className="quota-thermo-value">{label}</span>
       <span className="quota-thermo-track">
         <span style={{ width: `${Math.round(ratio * 100)}%` }} />

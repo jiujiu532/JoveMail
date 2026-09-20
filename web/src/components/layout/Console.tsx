@@ -25,6 +25,7 @@ const ExtractorRulesPage = lazy(() => import('../../pages/ExtractorRulesPage').t
 const GmailMailboxesPage = lazy(() => import('../../pages/GmailMailboxesPage').then(m => ({ default: m.GmailMailboxesPage })));
 const OutlookMailboxesPage = lazy(() => import('../../pages/OutlookMailboxesPage').then(m => ({ default: m.OutlookMailboxesPage })));
 const RemoteConnectionsPage = lazy(() => import('../../pages/RemoteConnectionsPage').then(m => ({ default: m.RemoteConnectionsPage })));
+const PricingPage = lazy(() => import('../../pages/PricingPage').then(m => ({ default: m.PricingPage })));
 const DNSProvidersPage = lazy(() => import('../../pages/DNSProvidersPage').then(m => ({ default: m.DNSProvidersPage })));
 import { AppFrame } from './AppFrame';
 import { AppInset } from './AppInset';
@@ -121,6 +122,7 @@ export function Console({ user }: { user: User }) {
                     {visiblePage === 'outlook-mailboxes' && <OutlookMailboxesPage />}
                     {visiblePage === 'remote-connections' && <RemoteConnectionsPage />}
                     {visiblePage === 'dns-providers' && <DNSProvidersPage />}
+                    {visiblePage === 'pricing' && <PricingPage />}
                     {visiblePage === 'api-docs' && <APIDocsPage />}
                     {visiblePage === 'users' && <UsersPage currentUser={user} />}
                     {visiblePage === 'admin-oauth' && <LoginSettingsPage />}

@@ -15,6 +15,7 @@ import {
   Settings,
   Share2,
   UserCog,
+  Wallet,
   Webhook,
   type LucideIcon
 } from 'lucide-react';
@@ -57,6 +58,12 @@ export function navGroups(user: User, text = currentText()): { title: string; it
         { page: 'extractor-rules' as Page, label: text.page['extractor-rules'] || '提取规则', icon: ScanSearch },
         { page: 'dns-providers' as Page, label: text.page['dns-providers'] || 'DNS 管理', icon: Cloud },
         { page: 'api-docs' as Page, label: text.page['api-docs'], icon: BookOpen }
+      ]
+    },
+    {
+      title: text.nav.billing,
+      items: [
+        { page: 'pricing' as Page, label: text.page.pricing, icon: Wallet }
       ]
     }
   ];

@@ -29,12 +29,15 @@ const enUS: typeof zhCN = {
     'admin-share-links': 'Share Link Governance',
     'admin-webhooks': 'Webhook Governance',
     'admin-audit': 'Audit Logs',
-    announcements: 'Announcements'
+    announcements: 'Announcements',
+    pricing: 'Plans & Pricing',
+    billing: 'Orders & Balance'
   },
   nav: {
     mail: 'Mail',
     domains: 'Domains',
     automation: 'Automation',
+    billing: 'Billing',
     admin: 'Admin',
     adminAccounts: 'Accounts & Quotas',
     adminOperations: 'Operations',
@@ -1372,6 +1375,41 @@ const enUS: typeof zhCN = {
       succeeded: 'Succeeded',
       failed: 'Failed'
     } as Record<string, string>
+  },
+  pricing: {
+    title: 'Plans & Pricing',
+    subtitle: 'Pick a plan that fits — mailboxes, API and automation scale with every tier.',
+    cycleMonthly: 'Monthly',
+    cycleQuarterly: 'Quarterly',
+    cycleYearly: 'Yearly',
+    cycleAria: 'Billing cycle',
+    perMonth: 'mo',
+    free: 'Free',
+    popular: 'Most popular',
+    subscribe: 'Get started',
+    startFree: 'Start for free',
+    unlimited: 'Unlimited',
+    footnote: 'Quarterly plans get 10% off and yearly plans 30% off. Expired plans fall back to Free automatically — quotas reset to the new tier, existing data is kept.',
+    plan: {
+      free: { name: 'Free', tagline: 'Lightweight, try it and go' },
+      plus: { name: 'Plus', tagline: 'More mailboxes, longer retention' },
+      pro: { name: 'Pro', tagline: 'Custom domains + API automation' },
+      max: { name: 'Max', tagline: 'High concurrency for heavy automation' }
+    },
+    dimension: {
+      mailboxesTotal: 'Total mailboxes',
+      publicMailboxDaily: 'Public mailboxes / day',
+      domains: 'Domains',
+      apiKeys: 'API keys',
+      apiCallDaily: 'API calls / day',
+      apiCallMonthly: 'API calls / month',
+      webhooks: 'Webhooks',
+      shareLinks: 'Share links',
+      remoteConnections: 'Remote connections',
+      mailboxRetentionDays: 'Message retention (days)',
+      messageSizeMb: 'Max message size (MB)',
+      webhookDeliveriesDaily: 'Webhook deliveries / day'
+    }
   },
   shared: {
     title: 'Shared mailbox',

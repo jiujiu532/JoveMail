@@ -632,6 +632,132 @@
   background: var(--foreground);
 }
 
+.quota-thermo-warning .quota-thermo-value {
+  border-color: color-mix(in srgb, var(--warn) 62%, var(--foreground));
+  color: var(--warn);
+}
+
+.quota-thermo-warning .quota-thermo-track {
+  border-color: color-mix(in srgb, var(--warn) 62%, var(--foreground));
+}
+
+.quota-thermo-warning .quota-thermo-track span {
+  background: var(--warn);
+}
+
+.quota-thermo-danger .quota-thermo-value {
+  border-color: color-mix(in srgb, var(--bad) 62%, var(--foreground));
+  color: var(--bad);
+}
+
+.quota-thermo-danger .quota-thermo-track {
+  border-color: color-mix(in srgb, var(--bad) 62%, var(--foreground));
+}
+
+.quota-thermo-danger .quota-thermo-track span {
+  background: var(--bad);
+}
+
+.quota-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 1.55rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--foreground);
+  font-size: 0.74rem;
+  font-weight: 640;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.quota-badge-label {
+  color: var(--muted);
+  font-weight: 560;
+}
+
+.quota-badge-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-badge-danger {
+  border-color: color-mix(in srgb, var(--bad) 52%, transparent);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+}
+
+.quota-badge-danger .quota-badge-label {
+  color: color-mix(in srgb, var(--bad) 76%, var(--muted));
+}
+
+.quota-block-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--bad) 32%, var(--border));
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--bad) 7%, var(--background));
+  color: color-mix(in srgb, var(--bad) 82%, var(--foreground));
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.quota-block-notice-icon {
+  flex: 0 0 auto;
+}
+
+.quota-block-notice-message {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.quota-block-notice-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.quota-block-notice-action {
+  border: 1px solid color-mix(in srgb, var(--bad) 42%, transparent);
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: inherit;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.76rem;
+  font-weight: 620;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.quota-block-notice-action:hover {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bad) 62%, transparent);
+}
+
+.quota-block-notice-dismiss {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+}
+
+.quota-block-notice-dismiss:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+
 .quota-thermo-unlimited {
   width: auto;
   min-width: 2.4rem;

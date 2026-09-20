@@ -27,12 +27,15 @@ const zhCN = {
     'admin-share-links': '分享链接治理',
     'admin-webhooks': 'Webhook 治理',
     'admin-audit': '审计日志',
-    announcements: '公告通知'
+    announcements: '公告通知',
+    pricing: '套餐定价',
+    billing: '订单与余额'
   },
   nav: {
     mail: '邮件',
     domains: '域名',
     automation: '自动化',
+    billing: '计费',
     admin: '管理员',
     adminAccounts: '账户与额度',
     adminOperations: '运营监测',
@@ -1370,6 +1373,41 @@ const zhCN = {
       succeeded: '成功',
       failed: '失败'
     } as Record<string, string>
+  },
+  pricing: {
+    title: '套餐与定价',
+    subtitle: '按需选择套餐，邮箱、API 与自动化能力随档位升级。',
+    cycleMonthly: '月付',
+    cycleQuarterly: '季付',
+    cycleYearly: '年付',
+    cycleAria: '计费周期',
+    perMonth: '月',
+    free: '免费',
+    popular: '最受欢迎',
+    subscribe: '立即开通',
+    startFree: '免费开始',
+    unlimited: '不限',
+    footnote: '季付享 9 折、年付享 7 折；到期未续费自动回落到 Free 档，配额按新档位重算，已有数据不会被清空。',
+    plan: {
+      free: { name: 'Free', tagline: '轻量体验，够用即走' },
+      plus: { name: 'Plus', tagline: '更多邮箱与更长保留' },
+      pro: { name: 'Pro', tagline: '自定义域名 + API 自动化' },
+      max: { name: 'Max', tagline: '高并发大容量，重度自动化' }
+    },
+    dimension: {
+      mailboxesTotal: '邮箱总数',
+      publicMailboxDaily: '每日公开邮箱',
+      domains: '域名数',
+      apiKeys: 'API 密钥数',
+      apiCallDaily: 'API 日调用',
+      apiCallMonthly: 'API 月调用',
+      webhooks: 'Webhook 数',
+      shareLinks: '分享链接数',
+      remoteConnections: '远程邮箱连接',
+      mailboxRetentionDays: '邮件保留天数',
+      messageSizeMb: '单邮件上限 (MB)',
+      webhookDeliveriesDaily: '每日 Webhook 投递'
+    }
   },
   shared: {
     title: '共享邮箱',

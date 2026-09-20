@@ -15,6 +15,8 @@ const basePages = [
   // Legacy hash handoff only — not a product navigation entry.
   'remote-connections',
   'dns-providers',
+  'pricing',
+  'billing',
   'users',
   'admin-oauth',
   'announcements'

@@ -260,6 +260,10 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.AuditLog{},
 		&models.SystemQuotaSettings{},
 		&models.LoginSettings{},
+		&models.Plan{},
+		&models.UserQuotaOverride{},
+		&models.Order{},
+		&models.CreditLedger{},
 	); err != nil {
 		return err
 	}
@@ -270,6 +274,9 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	if err := EnsureRemotePoolSchema(db); err != nil {
+		return err
+	}
+	if err := EnsureBillingSchema(db); err != nil {
 		return err
 	}
 	if err := BackfillExistingUsersEmailVerified(db, hadPendingRegistrationTable); err != nil {
@@ -846,3 +853,42 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 	}
 	return &settings, nil
 }
+
+// EnsureBillingSchema seeds the default free plan. 幂等可重跑；
+// QuotaJSON 十二维取值见 design.md §9（-1 = 无限）。
+func EnsureBillingSchema(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	if !db.Migrator().HasTable(&models.Plan{}) {
+		return nil
+	}
+	var count int64
+	if err := db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Count(&count).Error; err != nil {
+		return fmt.Errorf("check free plan seed: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	free := models.Plan{
+		Code:                models.PlanCodeFree,
+		Name:                "Free",
+		SortOrder:           0,
+		IsActive:            true,
+		PriceMonthlyCents:   0,
+		PriceQuarterlyCents: 0,
+		PriceYearlyCents:    0,
+		QuotaJSON:           FreePlanQuotaJSON,
+		DurationDays:        0,
+	}
+	if err := db.Create(&free).Error; err != nil {
+		// race: another request may have seeded it
+		var existing int64
+		if err2 := db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Count(&existing).Error; err2 != nil || existing == 0 {
+			return fmt.Errorf("seed free plan: %w", err)
+		}
+	}
+	return nil
+}
+
+const FreePlanQuotaJSON = `{"mailboxes_total":10,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100}`
