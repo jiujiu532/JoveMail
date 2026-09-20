@@ -1,0 +1,319 @@
+import { useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, RefreshCw, SquarePen } from 'lucide-react';
+import { toast } from 'sonner';
+import type { PlanDTO, PlanQuotaValues } from '../../../api';
+import { api, patchJSON, postJSON } from '../../../api';
+import { useText } from '../../../locales';
+import { queryKeys } from '../../../lib/queryKeys';
+import { Button, Switch } from '../../../components/ui';
+import { DataTable, DialogShell, IconButton, PaginationControls } from '../../../components/shared';
+import type { DataTableColumn, DataTableRow } from '../../../components/shared';
+import { AdminPageFrame } from '../components/AdminPageFrame';
+
+type PlanFormState = {
+  id: number | null;
+  code: string;
+  name: string;
+  sort_order: string;
+  is_active: boolean;
+  price_monthly_cents: string;
+  price_quarterly_cents: string;
+  price_yearly_cents: string;
+  duration_days: string;
+  quota_json: string;
+};
+
+type PlanFormErrors = Partial<Record<'code' | 'prices' | 'quota_json', string>>;
+
+const emptyForm = (): PlanFormState => ({
+  id: null,
+  code: '',
+  name: '',
+  sort_order: '0',
+  is_active: true,
+  price_monthly_cents: '0',
+  price_quarterly_cents: '0',
+  price_yearly_cents: '0',
+  duration_days: '0',
+  quota_json: '{\n  "mailboxes_total": 10,\n  "api_call_daily": 200\n}'
+});
+
+const formFromPlan = (plan: PlanDTO): PlanFormState => ({
+  id: plan.id,
+  code: plan.code,
+  name: plan.name,
+  sort_order: String(plan.sort_order),
+  is_active: plan.is_active,
+  price_monthly_cents: String(plan.price_monthly_cents),
+  price_quarterly_cents: String(plan.price_quarterly_cents),
+  price_yearly_cents: String(plan.price_yearly_cents),
+  duration_days: String(plan.duration_days),
+  quota_json: plan.quota_json
+});
+
+function parseNonNegativeInt(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  return Number(trimmed);
+}
+
+function validatePlanQuotaJSON(raw: string): PlanQuotaValues | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const entries = Object.entries(parsed as Record<string, unknown>);
+    const quota: PlanQuotaValues = {};
+    for (const [key, value] of entries) {
+      if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+      quota[key] = value;
+    }
+    return quota;
+  } catch {
+    return null;
+  }
+}
+
+function quotaSummaryLabel(plan: PlanDTO, text: ReturnType<typeof useText>) {
+  try {
+    const parsed = JSON.parse(plan.quota_json) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return text.admin.plans.quotaSummary.replace('{count}', String(Object.keys(parsed).length));
+    }
+  } catch {
+    // fall through
+  }
+  return '-';
+}
+
+function buildPlanPayload(form: PlanFormState, quota: PlanQuotaValues) {
+  return {
+    code: form.code.trim(),
+    name: form.name.trim(),
+    sort_order: parseNonNegativeInt(form.sort_order) ?? 0,
+    is_active: form.is_active,
+    price_monthly_cents: parseNonNegativeInt(form.price_monthly_cents) ?? 0,
+    price_quarterly_cents: parseNonNegativeInt(form.price_quarterly_cents) ?? 0,
+    price_yearly_cents: parseNonNegativeInt(form.price_yearly_cents) ?? 0,
+    duration_days: parseNonNegativeInt(form.duration_days) ?? 0,
+    quota_json: JSON.stringify(quota)
+  };
+}
+
+export function AdminPlansPage() {
+  const text = useText();
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+  const [form, setForm] = useState<PlanFormState | null>(null);
+  const [formErrors, setFormErrors] = useState<PlanFormErrors>({});
+
+  const plans = useQuery({
+    queryKey: queryKeys.admin.plansRoot,
+    queryFn: () => api<{ plans: PlanDTO[] }>('/api/admin/plans')
+  });
+
+  const allPlans = useMemo(() => plans.data?.plans || [], [plans.data]);
+  const totalPages = Math.max(1, Math.ceil(allPlans.length / pageSize));
+  const pagedPlans = allPlans.slice((page - 1) * pageSize, page * pageSize);
+
+  const save = useMutation({
+    mutationFn: (payload: { form: PlanFormState; body: ReturnType<typeof buildPlanPayload> }) =>
+      payload.form.id == null
+        ? postJSON<PlanDTO>('/api/admin/plans', payload.body)
+        : patchJSON<PlanDTO>(`/api/admin/plans/${payload.form.id}`, payload.body),
+    onSuccess: () => {
+      toast.success(text.admin.plans.saveSuccess);
+      setForm(null);
+      queryClient.invalidateQueries({ queryKey: queryKeys.admin.plansRoot });
+      // 公开定价页与管理端共用同一份套餐目录。
+      queryClient.invalidateQueries({ queryKey: queryKeys.plans });
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : String(error))
+  });
+
+  const openCreate = () => {
+    setFormErrors({});
+    setForm(emptyForm());
+  };
+
+  const openEdit = (plan: PlanDTO) => {
+    setFormErrors({});
+    setForm(formFromPlan(plan));
+  };
+
+  const submitForm = (event: FormEvent) => {
+    event.preventDefault();
+    if (!form || save.isPending) return;
+    const errors: PlanFormErrors = {};
+    const code = form.code.trim();
+    if (!code || code.length > 40) errors.code = text.admin.plans.codeRequired;
+    const numericFields = [form.sort_order, form.price_monthly_cents, form.price_quarterly_cents, form.price_yearly_cents, form.duration_days];
+    if (numericFields.some((value) => parseNonNegativeInt(value) == null)) {
+      errors.prices = text.admin.plans.priceInvalid;
+    }
+    const quota = validatePlanQuotaJSON(form.quota_json);
+    if (quota == null) errors.quota_json = text.admin.plans.quotaJsonInvalid;
+    setFormErrors(errors);
+    if (Object.keys(errors).length > 0 || quota == null) return;
+    save.mutate({ form, body: buildPlanPayload(form, quota) });
+  };
+
+  const columns: DataTableColumn[] = [
+    { key: 'code', header: text.admin.plans.fieldCode, minWidth: '8rem' },
+    { key: 'name', header: text.admin.plans.fieldName, minWidth: '10rem' },
+    { key: 'sort', header: text.admin.plans.fieldSort, align: 'right', width: '7rem' },
+    { key: 'monthly', header: text.admin.plans.fieldPriceMonthly, align: 'right', width: '10rem' },
+    { key: 'yearly', header: text.admin.plans.fieldPriceYearly, align: 'right', width: '10rem' },
+    { key: 'duration', header: text.admin.plans.fieldDuration, align: 'right', width: '10rem' },
+    { key: 'active', header: text.admin.plans.fieldActive, align: 'center', width: '7rem' },
+    { key: 'quota', header: text.admin.plans.fieldQuotaJson, minWidth: '9rem' },
+    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '6rem' }
+  ];
+
+  const rows: DataTableRow[] = pagedPlans.map((plan) => ({
+    key: plan.id,
+    cells: [
+      <code key="code">{plan.code}</code>,
+      plan.name || '-',
+      <span className="tabular-nums" key="sort">{plan.sort_order}</span>,
+      <span className="tabular-nums" key="monthly">¥{(plan.price_monthly_cents / 100).toFixed(2)}</span>,
+      <span className="tabular-nums" key="yearly">¥{(plan.price_yearly_cents / 100).toFixed(2)}</span>,
+      <span className="tabular-nums" key="duration">{plan.duration_days === 0 ? '∞' : `${plan.duration_days}d`}</span>,
+      <span key="active">{plan.is_active ? text.common.enabled : text.common.disabled}</span>,
+      quotaSummaryLabel(plan, text),
+      <IconButton key="edit" title={text.admin.plans.edit} onClick={() => openEdit(plan)}>
+        <SquarePen size={14} />
+      </IconButton>
+    ]
+  }));
+
+  return (
+    <AdminPageFrame
+      title={text.page['admin-plans']}
+      description={text.admin.plans.desc}
+      actions={(
+        <div className="flex items-center gap-2">
+          <button
+            className="btn-secondary"
+            onClick={() => plans.refetch()}
+            disabled={plans.isFetching}
+            aria-label={text.common.refresh}
+          >
+            <RefreshCw size={16} className={plans.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+            {text.common.refresh}
+          </button>
+          <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={openCreate}>
+            {text.admin.plans.create}
+          </Button>
+        </div>
+      )}
+    >
+      <section className="panel admin-table-panel" id="admin-plans">
+        <DataTable
+          ariaLabel={text.admin.plans.title}
+          density="compact"
+          emptyLabel={text.admin.plans.empty}
+          loading={plans.isLoading}
+          loadingLabel={text.common.loading}
+          error={plans.isError}
+          errorLabel={text.admin.plans.empty}
+          retryLabel={text.common.retry}
+          onRetry={() => plans.refetch()}
+          retryPending={plans.isFetching}
+          columns={columns}
+          rows={rows}
+        />
+        {totalPages > 1 && (
+          <PaginationControls page={page} totalPages={totalPages} onPageChange={setPage} />
+        )}
+      </section>
+
+      <DialogShell
+        open={form != null}
+        as="form"
+        titleId="admin-plan-form-title"
+        descriptionId="admin-plan-form-desc"
+        onClose={() => setForm(null)}
+        onSubmit={submitForm}
+      >
+        {form && (
+          <>
+            <div className="modal-header">
+              <div>
+                <h2 id="admin-plan-form-title">{form.id == null ? text.admin.plans.createTitle : text.admin.plans.editTitle}</h2>
+                <p id="admin-plan-form-desc">{form.id == null ? text.admin.plans.desc : `${text.admin.plans.fieldCode}: ${form.code}`}</p>
+              </div>
+            </div>
+            <div className="grid gap-3 py-2 text-sm">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1">
+                  <span className="text-[var(--muted)]">{text.admin.plans.fieldCode} *</span>
+                  <input
+                    className="input"
+                    value={form.code}
+                    disabled={form.id != null}
+                    aria-invalid={formErrors.code ? true : undefined}
+                    onChange={(event) => setForm({ ...form, code: event.target.value })}
+                  />
+                  {formErrors.code && <span className="field-error" role="alert">{formErrors.code}</span>}
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[var(--muted)]">{text.admin.plans.fieldName}</span>
+                  <input className="input" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[var(--muted)]">{text.admin.plans.fieldSort}</span>
+                  <input className="input" type="number" min="0" step="1" value={form.sort_order} onChange={(event) => setForm({ ...form, sort_order: event.target.value })} />
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[var(--muted)]">{text.admin.plans.fieldDuration}</span>
+                  <input className="input" type="number" min="0" step="1" value={form.duration_days} onChange={(event) => setForm({ ...form, duration_days: event.target.value })} />
+                  <span className="text-xs leading-5 text-[var(--muted)]">{text.admin.plans.durationHint}</span>
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[var(--muted)]">{text.admin.plans.fieldPriceMonthly}</span>
+                  <input className="input" type="number" min="0" step="1" value={form.price_monthly_cents} onChange={(event) => setForm({ ...form, price_monthly_cents: event.target.value })} />
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[var(--muted)]">{text.admin.plans.fieldPriceQuarterly}</span>
+                  <input className="input" type="number" min="0" step="1" value={form.price_quarterly_cents} onChange={(event) => setForm({ ...form, price_quarterly_cents: event.target.value })} />
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[var(--muted)]">{text.admin.plans.fieldPriceYearly}</span>
+                  <input className="input" type="number" min="0" step="1" value={form.price_yearly_cents} onChange={(event) => setForm({ ...form, price_yearly_cents: event.target.value })} />
+                </label>
+                <div className="flex items-center gap-2 self-end pb-1">
+                  <Switch checked={form.is_active} onCheckedChange={(checked) => setForm({ ...form, is_active: checked })} />
+                  <span>{text.admin.plans.fieldActive}</span>
+                </div>
+              </div>
+              {formErrors.prices && <span className="field-error" role="alert">{formErrors.prices}</span>}
+              <label className="grid gap-1">
+                <span className="text-[var(--muted)]">{text.admin.plans.fieldQuotaJson}</span>
+                <textarea
+                  className="input-textarea"
+                  rows={8}
+                  spellCheck={false}
+                  value={form.quota_json}
+                  aria-invalid={formErrors.quota_json ? true : undefined}
+                  onChange={(event) => setForm({ ...form, quota_json: event.target.value })}
+                />
+                {formErrors.quota_json && <span className="field-error" role="alert">{formErrors.quota_json}</span>}
+              </label>
+            </div>
+            <div className="confirm-modal-actions">
+              <Button variant="secondary" type="button" onClick={() => setForm(null)} disabled={save.isPending}>
+                {text.common.cancel}
+              </Button>
+              <Button variant="primary" type="submit" loading={save.isPending}>
+                {text.common.create}
+              </Button>
+            </div>
+          </>
+        )}
+      </DialogShell>
+    </AdminPageFrame>
+  );
+}

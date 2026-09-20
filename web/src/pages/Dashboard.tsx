@@ -1,17 +1,28 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, AlertTriangle, Globe2, Inbox, MailPlus } from 'lucide-react';
-import type { AppNotification, PublicDomainItem, User } from '../api';
-import { api } from '../api';
+import type { AppNotification, PlanDTO, PublicDomainItem, QuotaUsageItem, User } from '../api';
+import { api, quotaDimensionLabelKey } from '../api';
 import type { TimeseriesStats } from '../types';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
-import { DataTable, EmptyState, InfoTip, Metric, PaginationControls, UserAvatar } from '../components/shared';
+import { DataTable, EmptyState, InfoTip, Metric, PaginationControls, QuotaBadge, UserAvatar } from '../components/shared';
 import type { DataTableColumn, DataTableRow } from '../components/shared';
 import { LineChart } from '../components/charts/LineChart';
 import { displayName } from '../lib/userDisplay';
 import { getAvailableDomains, getStats } from '../lib/openapiClient';
+import { queryKeys } from '../lib/queryKeys';
 import '../styles/dashboard.css';
+
+// 配额总览卡展示的核心维度（design.md §6）。
+const CORE_QUOTA_DIMENSIONS = [
+  'api_call_daily',
+  'mailboxes_total',
+  'public_mailbox_daily',
+  'domains',
+  'api_keys',
+  'remote_connections'
+] as const;
 
 export function Dashboard({ user }: { user: User }) {
   const setPage = useAppStore((s) => s.setPage);
@@ -42,6 +53,28 @@ export function Dashboard({ user }: { user: User }) {
     queryFn: () => api<AppNotification[]>('/api/notifications?unread=true&limit=5'),
     retry: false,
   });
+
+  const quotaUsage = useQuery({
+    queryKey: queryKeys.quotaUsage,
+    queryFn: () => api<QuotaUsageItem[]>('/api/quota/usage'),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const plans = useQuery({
+    queryKey: queryKeys.plans,
+    queryFn: () => api<{ plans: PlanDTO[] }>('/api/plans'),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const quotaItems = new Map((quotaUsage.data || []).map((item) => [item.name, item]));
+  const currentPlan = user.plan_id == null
+    ? null
+    : (plans.data?.plans || []).find((plan) => plan.id === user.plan_id) || null;
+  const planLabel = user.plan_id == null
+    ? text.dashboard.quotaPlanFree
+    : (currentPlan ? (currentPlan.name || currentPlan.code) : `#${user.plan_id}`);
 
   const publicDomains: PublicDomainItem[] = domains.data?.public_domains || [];
   const urgentNotifications = (notifications.data || []).filter(
@@ -131,6 +164,38 @@ export function Dashboard({ user }: { user: User }) {
         <Metric icon={MailPlus} label={text.dashboard.messagesTotal} value={stats.data?.messages ?? 0} loading={stats.isLoading} />
         <Metric icon={Activity} label={text.dashboard.apiCalls} value={stats.data?.api_calls_today ?? 0} loading={stats.isLoading} />
       </div>
+
+      {/* Quota overview */}
+      {quotaUsage.isSuccess && quotaUsage.data && (
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2>
+                {text.dashboard.quotaCardTitle}
+                <InfoTip text={text.dashboard.quotaCardDesc} />
+              </h2>
+            </div>
+            <span className="badge">
+              {text.dashboard.quotaPlanLabel}: {planLabel}
+            </span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {CORE_QUOTA_DIMENSIONS.map((dimension) => {
+              const item = quotaItems.get(dimension);
+              if (!item) return null;
+              const labelKey = quotaDimensionLabelKey(dimension);
+              return (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] px-3 py-2" key={dimension}>
+                  <span className="text-sm text-[var(--muted)]">
+                    {(labelKey && text.pricing.dimension[labelKey]) || dimension}
+                  </span>
+                  <QuotaBadge used={item.used} limit={item.limit} />
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Timeseries error banner */}
       {timeseries.isError && (

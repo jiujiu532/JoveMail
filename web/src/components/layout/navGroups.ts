@@ -11,6 +11,7 @@ import {
   Mails,
   Megaphone,
   Network,
+  ReceiptText,
   ScanSearch,
   Settings,
   Share2,
@@ -63,7 +64,8 @@ export function navGroups(user: User, text = currentText()): { title: string; it
     {
       title: text.nav.billing,
       items: [
-        { page: 'pricing' as Page, label: text.page.pricing, icon: Wallet }
+        { page: 'pricing' as Page, label: text.page.pricing, icon: Wallet },
+        { page: 'billing' as Page, label: text.page.billing, icon: ReceiptText }
       ]
     }
   ];
@@ -79,7 +81,9 @@ export function navGroups(user: User, text = currentText()): { title: string; it
           defaultOpen: true,
           items: [
             { page: 'users' as Page, label: text.page.users, icon: UserCog },
-            adminSections.quotaAlerts
+            adminSections.quotaAlerts,
+            adminSections.plans,
+            adminSections.orders
           ]
         },
         {

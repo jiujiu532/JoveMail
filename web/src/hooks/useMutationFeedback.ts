@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { UseMutationOptions, QueryKey } from '@tanstack/react-query';
+import { isQuotaExhaustedError } from '../api';
 import { notifySuccess } from '../lib/feedback';
 import { toast } from 'sonner';
 
@@ -59,6 +60,12 @@ export function useMutationFeedback<TData = unknown, TError = Error, TVariables 
       userOnSuccess?.(data, variables, context);
     },
     onError: (error, variables, context) => {
+      // 配额超限已由 api.ts 的全局 429 富提示接管，避免重复 toast。
+      if (isQuotaExhaustedError(error)) {
+        userOnError?.(error, variables, context);
+        return;
+      }
+
       // Show error toast
       const message = errorMessage || (error instanceof Error ? error.message : 'Operation failed');
       toast.error(message);

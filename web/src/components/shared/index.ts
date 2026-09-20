@@ -14,6 +14,7 @@ export type { SegmentedTabItem, SegmentedTabsProps } from './SegmentedTabs';
 export { SelectDropdown } from './SelectDropdown';
 export type { SelectDropdownOption, SelectDropdownProps } from './SelectDropdown';
 export { StatusPill } from './StatusPill';
+export { OrderStatusPill } from './OrderStatusPill';
 export { IconButton } from './IconButton';
 export { EmptyState } from './EmptyState';
 export { CenteredState } from './CenteredState';

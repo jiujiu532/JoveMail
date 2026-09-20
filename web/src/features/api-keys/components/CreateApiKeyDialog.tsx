@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Gauge, KeyRound, ShieldAlert, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { DialogShell, IconButton, InfoTip, LoadingIndicator } from '../../../components/shared';
+import type { QuotaUsageItem } from '../../../api';
+import { api } from '../../../api';
+import { DialogShell, IconButton, InfoTip, LoadingIndicator, QuotaBlockNotice } from '../../../components/shared';
 import { Button, Input } from '../../../components/ui';
 import { copy } from '../../../lib/clipboard';
 import { cn } from '../../../lib/utils';
 import { useText } from '../../../locales';
+import { queryKeys } from '../../../lib/queryKeys';
 import { apiKeysQueryKey, createApiKey } from '../queries';
 import { buildApiKeyCreatedNotices } from '../quotaMessages';
 import type { APIKey, CreateApiKeyPayload, MailboxStats } from '../types';
@@ -43,6 +46,16 @@ export function CreateApiKeyDialog({
   const hasExpiry = expiresNever || expiresAt.trim() !== '';
   const canCreate = name.trim() !== '' && hasDailyLimit && hasTotalLimit && hasExpiry;
   const createdNotices = buildApiKeyCreatedNotices(text, mailboxStats);
+
+  // 弹窗内预拦截（YYDS 置顶弹窗模式）：达限即置灰按钮并给出出路，而非提交后报错。
+  const quotaUsage = useQuery({
+    queryKey: queryKeys.quotaUsage,
+    queryFn: () => api<QuotaUsageItem[]>('/api/quota/usage'),
+    enabled: open,
+    staleTime: 15_000
+  });
+  const apiKeyQuota = quotaUsage.data?.find((item) => item.name === 'api_keys');
+  const apiKeyQuotaExhausted = apiKeyQuota != null && apiKeyQuota.limit > 0 && apiKeyQuota.used >= apiKeyQuota.limit;
 
   useEffect(() => {
     if (open) {
@@ -267,6 +280,20 @@ export function CreateApiKeyDialog({
         <div className="flex items-center gap-1 mb-1">
           <InfoTip text={text.apiKeys.quotaHint} />
         </div>
+        {apiKeyQuotaExhausted && (
+          <QuotaBlockNotice
+            message={text.apiKeys.createBlocked}
+            actions={[
+              {
+                label: text.quota.upgrade,
+                onClick: () => {
+                  handleClose();
+                  window.location.hash = '#/pricing';
+                }
+              }
+            ]}
+          />
+        )}
         <div className="confirm-modal-actions">
           <Button variant="secondary" type="button" onClick={handleClose} disabled={createKey.isPending}>
             {text.common.cancel}
@@ -275,7 +302,7 @@ export function CreateApiKeyDialog({
             ref={createButtonRef}
             variant="primary"
             type="submit"
-            disabled={!canCreate}
+            disabled={!canCreate || apiKeyQuotaExhausted}
             loading={createKey.isPending}
             leadingIcon={createKey.isPending ? <LoadingIndicator /> : <KeyRound size={16} />}
           >

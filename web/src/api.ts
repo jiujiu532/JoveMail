@@ -1,3 +1,9 @@
+import { toast } from 'sonner';
+import { currentText } from './locales';
+import type zhCN from './locales/zh-CN';
+
+type LocaleText = typeof zhCN;
+
 export type Int64String = `${number}`;
 export type UsageValue = Int64String | 'true' | 'false' | 'unlimited';
 
@@ -6,6 +12,32 @@ export type ApiEnvelope<T> = {
   data: T;
   error?: unknown;
   usage?: Record<string, UsageValue>;
+  code?: string;
+  quota?: QuotaDimensionUsage;
+  reset_at?: string | null;
+  upgrade?: { url: string };
+};
+
+export type QuotaDimensionUsage = {
+  name: string;
+  used: number;
+  limit: number;
+};
+
+export type QuotaUsageItem = {
+  name: string;
+  limit: number;
+  used: number;
+  remaining: number;
+  reset_at?: string | null;
+};
+
+export type QuotaExhaustedInfo = {
+  dimension: string;
+  used: number;
+  limit: number;
+  resetAt?: string | null;
+  upgradeUrl?: string;
 };
 
 type OpenString = string & {};
@@ -327,8 +359,67 @@ export type User = {
   onboarding_required?: boolean;
   onboarding_completed_at?: string;
   onboarding_skipped_at?: string;
+  plan_id?: number;
+  plan_expires_at?: string;
   last_used_at?: string;
   created_at: string;
+};
+
+export type PlanDTO = {
+  id: number;
+  code: string;
+  name: string;
+  sort_order: number;
+  is_active: boolean;
+  price_monthly_cents: number;
+  price_quarterly_cents: number;
+  price_yearly_cents: number;
+  quota_json: string;
+  duration_days: number;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type PlanQuotaValues = Record<string, number>;
+
+export type BillingOrderDTO = {
+  id: number;
+  order_no: string;
+  user_id: number;
+  plan_id: number;
+  duration: string;
+  amount_cents: number;
+  status: 'pending' | 'paid' | 'expired' | 'cancelled' | 'manual_review' | (string & {});
+  provider: string;
+  provider_trade_no: string;
+  paid_at?: string | null;
+  expire_at: string;
+  created_at: string;
+};
+
+export type CheckoutResultDTO = {
+  order: BillingOrderDTO;
+  provider: 'epay' | 'manual' | (string & {});
+  pay_url?: string;
+  instructions?: string;
+};
+
+export type LedgerEntryDTO = {
+  id: number;
+  delta_cents: number;
+  reason: string;
+  ref_id: string;
+  created_at: string;
+};
+
+export type BillingBalanceDTO = {
+  balance_cents: number;
+  entries: PaginatedResponse<LedgerEntryDTO>;
+};
+
+export type ManualClaimInput = {
+  order_no: string;
+  note: string;
 };
 
 export type MailboxInfo = {
@@ -487,6 +578,7 @@ type ApiErrorOptions = {
   httpStatus?: number;
   kind?: ApiErrorKind;
   error?: unknown;
+  quota?: QuotaExhaustedInfo;
 };
 
 export class ApiError extends Error {
@@ -494,6 +586,7 @@ export class ApiError extends Error {
   httpStatus: number;
   kind: ApiErrorKind;
   error?: unknown;
+  quota?: QuotaExhaustedInfo;
 
   constructor(message: string, status: number, options: ApiErrorOptions = {}) {
     super(message);
@@ -502,7 +595,12 @@ export class ApiError extends Error {
     this.httpStatus = options.httpStatus ?? status;
     this.kind = options.kind ?? 'http';
     this.error = options.error;
+    this.quota = options.quota;
   }
+}
+
+export function isQuotaExhaustedError(error: unknown): error is ApiError & { quota: QuotaExhaustedInfo } {
+  return error instanceof ApiError && error.quota != null;
 }
 
 const DEFAULT_TIMEOUT = 30000;
@@ -593,13 +691,16 @@ async function runApiRequest<T>(
       }
       if (!response.ok || !envelope.success) {
         const businessFailure = response.ok && !envelope.success;
+        const quotaInfo = readQuotaExhaustedInfo(envelope);
+        if (quotaInfo) notifyQuotaExhausted(quotaInfo);
         throw new ApiError(
           String(envelope.error || response.statusText || `HTTP ${response.status}`),
           businessFailure ? BUSINESS_ERROR_STATUS : response.status,
           {
             httpStatus: response.status,
             kind: businessFailure ? 'business' : 'http',
-            error: envelope.error
+            error: envelope.error,
+            quota: quotaInfo ?? undefined
           }
         );
       }
@@ -634,6 +735,82 @@ function abortController(controller: AbortController, reason: unknown) {
   } catch {
     controller.abort();
   }
+}
+
+const QUOTA_EXHAUSTED_CODE = 'QUOTA_EXHAUSTED';
+const QUOTA_TOAST_ID = 'jovemail-quota-exhausted';
+
+function readQuotaExhaustedInfo(envelope: ApiEnvelope<unknown>): QuotaExhaustedInfo | null {
+  if (envelope.code !== QUOTA_EXHAUSTED_CODE || !envelope.quota) return null;
+  return {
+    dimension: envelope.quota.name,
+    used: envelope.quota.used,
+    limit: envelope.quota.limit,
+    resetAt: envelope.reset_at ?? null,
+    upgradeUrl: envelope.upgrade?.url
+  };
+}
+
+function notifyQuotaExhausted(info: QuotaExhaustedInfo) {
+  // 结构化 429 全局提示：用量 + 重置时间 + 升级出路；固定 id 防连击堆积。
+  const text = currentText();
+  const dimensionLabel = quotaDimensionLabel(info.dimension, text);
+  const resetLabel = quotaResetLabel(info.resetAt, text);
+  toast.error(`${dimensionLabel} ${info.used}/${info.limit}`, {
+    id: QUOTA_TOAST_ID,
+    description: resetLabel || text.quota.exhaustedDesc,
+    action: {
+      label: text.quota.upgrade,
+      onClick: () => {
+        window.location.hash = info.upgradeUrl || '#/pricing';
+      }
+    },
+    duration: 8000
+  });
+}
+
+export type QuotaDimensionLabelKey = keyof LocaleText['pricing']['dimension'];
+
+export function quotaDimensionLabelKey(name: string): QuotaDimensionLabelKey | null {
+  switch (name) {
+    case 'mailboxes_total': return 'mailboxesTotal';
+    case 'public_mailbox_daily': return 'publicMailboxDaily';
+    case 'domains': return 'domains';
+    case 'api_keys': return 'apiKeys';
+    case 'api_call_daily': return 'apiCallDaily';
+    case 'api_call_monthly': return 'apiCallMonthly';
+    case 'webhooks': return 'webhooks';
+    case 'share_links': return 'shareLinks';
+    case 'remote_connections': return 'remoteConnections';
+    case 'mailbox_retention_days': return 'mailboxRetentionDays';
+    case 'message_size_mb': return 'messageSizeMb';
+    case 'webhook_deliveries_daily': return 'webhookDeliveriesDaily';
+    default: return null;
+  }
+}
+
+function quotaDimensionLabel(name: string, text: LocaleText) {
+  const key = quotaDimensionLabelKey(name);
+  return key ? text.pricing.dimension[key] : name;
+}
+
+function quotaResetLabel(resetAt: string | null | undefined, text: LocaleText) {
+  if (!resetAt) return '';
+  const delta = new Date(resetAt).getTime() - Date.now();
+  if (!Number.isFinite(delta) || delta <= 0) return text.quota.resetTomorrow;
+  const totalSeconds = Math.max(1, Math.round(delta / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return text.quota.resetIn
+      .replace('{duration}', `${hours}${text.quota.unitHours}${minutes}${text.quota.unitMinutes}`);
+  }
+  if (minutes > 0) {
+    return text.quota.resetIn
+      .replace('{duration}', `${minutes}${text.quota.unitMinutes}${seconds}${text.quota.unitSeconds}`);
+  }
+  return text.quota.resetIn.replace('{duration}', `${seconds}${text.quota.unitSeconds}`);
 }
 
 function parseApiEnvelope<T>(raw: string): ApiEnvelope<T> {
