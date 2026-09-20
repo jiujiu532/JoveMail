@@ -46,6 +46,9 @@ export function AdminOrdersPage() {
       toast.success(text.admin.orders.approveSuccess);
       setApproving(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.admin.ordersRoot });
+      // 审批开通会改变用户套餐/配额，失效会话与配额缓存避免仪表盘展示旧档
+      queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : String(error))
   });
