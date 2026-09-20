@@ -118,6 +118,40 @@ func classifyAPICallExhaustion(db *gorm.DB, userID uint, limits apiCallLimits, n
 	return &ErrQuotaExhausted{Dimension: DimAPICallDaily, Used: dailyUsed, Limit: limits.Daily, ResetAt: nextLocalMidnight(now)}
 }
 
+// ConsumeAPIKeyMonthly 为 API Key 通道原子消费用户级月桶：单条条件 UPDATE
+// 只约束 api_call_monthly（Key 自身的 daily/total 由 APIKeyService.Consume
+// 负责，日额度不在此重复计算），月桶耗尽返回 *ErrQuotaExhausted。
+func ConsumeAPIKeyMonthly(db *gorm.DB, userID uint, n int64) error {
+	if n <= 0 {
+		n = 1
+	}
+	now := time.Now()
+	monthKey := MonthKey(now)
+	_, limits, err := resolveAPICallLimits(db, userID, now)
+	if err != nil {
+		return err
+	}
+	result := db.Model(&models.User{}).
+		Where("id = ? AND enabled = ?", userID, true).
+		Where("(? = 0 OR month_key <> ? OR month_used + ? <= ?)", limits.Monthly, monthKey, n, limits.Monthly).
+		Updates(map[string]interface{}{
+			"month_used": gorm.Expr("CASE WHEN month_key = ? THEN month_used + ? ELSE ? END", monthKey, n, n),
+			"month_key":  monthKey,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("quota: consume api_key monthly for user %d: %w", userID, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		var fresh models.User
+		monthlyUsed := int64(0)
+		if err := db.First(&fresh, "id = ?", userID).Error; err == nil && fresh.MonthKey == monthKey {
+			monthlyUsed = fresh.MonthUsed
+		}
+		return &ErrQuotaExhausted{Dimension: DimAPICallMonthly, Used: monthlyUsed, Limit: limits.Monthly, ResetAt: nextLocalMonthStart(now)}
+	}
+	return nil
+}
+
 // consumePublicMailboxDaily 消费公开邮箱日创建额度。上限已折算
 // min(plan/override, SystemQuotaSettings 帽)，遗留 user.DailyLimit 双语义
 // 在此维度退役（不再叠加）。

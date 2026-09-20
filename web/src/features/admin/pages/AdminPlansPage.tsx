@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, RefreshCw, SquarePen } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO, PlanQuotaValues } from '../../../api';
-import { api, patchJSON, postJSON } from '../../../api';
+import { api, patchJSON, postJSON, quotaDimensionLabelKey } from '../../../api';
 import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { Button, Switch } from '../../../components/ui';
@@ -59,6 +59,13 @@ function parseNonNegativeInt(value: string): number | null {
   return Number(trimmed);
 }
 
+// 与 internal/quota 白名单同源的合法维度键（quotaDimensionLabelKey 已逐一枚举
+// 12 维，复用它避免第二份键清单）。
+function isKnownQuotaDimension(key: string): boolean {
+  return quotaDimensionLabelKey(key) != null;
+}
+
+// F10：键名必须落在 quota 白名单、值必须为非负整数（0=无限，负值拒绝）。
 function validatePlanQuotaJSON(raw: string): PlanQuotaValues | null {
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -66,7 +73,8 @@ function validatePlanQuotaJSON(raw: string): PlanQuotaValues | null {
     const entries = Object.entries(parsed as Record<string, unknown>);
     const quota: PlanQuotaValues = {};
     for (const [key, value] of entries) {
-      if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+      if (!isKnownQuotaDimension(key)) return null;
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return null;
       quota[key] = value;
     }
     return quota;

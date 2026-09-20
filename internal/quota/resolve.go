@@ -198,7 +198,15 @@ func usedFor(db *gorm.DB, ctx *resolutionContext, dim Dimension, now time.Time) 
 	case DimWebhooks:
 		return countOwner(db, &models.WebhookEndpoint{}, user.ID)
 	case DimShareLinks:
-		return countOwner(db, &models.ShareLink{}, user.ID)
+		// 吊销的分享不再提供访问能力，不占套餐额度（软删行同样被 GORM 默认
+		// scope 排除）。
+		var count int64
+		if err := db.Model(&models.ShareLink{}).
+			Where("owner_id = ? AND revoked_at IS NULL", user.ID).
+			Count(&count).Error; err != nil {
+			return 0, fmt.Errorf("quota: count share links: %w", err)
+		}
+		return count, nil
 	case DimRemoteConnections:
 		return countOwner(db, &models.RemoteConnection{}, user.ID)
 	case DimWebhookDeliveriesDaily:

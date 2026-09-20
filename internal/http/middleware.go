@@ -234,6 +234,23 @@ func (h *Handler) authenticateAPIKeyRequest(c *gin.Context, plain string) bool {
 			fail(c, http.StatusForbidden, "api key owner disabled or not found")
 			return false
 		}
+		// Key 通道同样累加用户级月桶（不自查 daily/total，避免双计）；admin 属主豁免。
+		if owner.Role != models.UserRoleAdmin {
+			if err := quota.ConsumeAPIKeyMonthly(h.DB, owner.ID, 1); err != nil {
+				var disabled *quota.ErrUserDisabled
+				if errors.As(err, &disabled) {
+					fail(c, http.StatusForbidden, "user disabled")
+					return false
+				}
+				var exhausted *quota.ErrQuotaExhausted
+				if errors.As(err, &exhausted) {
+					failQuota(c, exhausted)
+					return false
+				}
+				fail(c, http.StatusInternalServerError, err.Error())
+				return false
+			}
+		}
 		c.Set(apiKeyUserContext, &owner)
 	}
 	if err := h.APIKeys.Consume(key); err != nil {

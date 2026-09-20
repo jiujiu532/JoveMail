@@ -11,6 +11,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 )
@@ -225,6 +226,219 @@ func TestShareLinkQuotaBlocksCreate(t *testing.T) {
 		"resource_type": "mailbox", "mailbox_id": mailbox.ID,
 	}, headers)
 	assertQuotaExhausted(t, second, "share_links")
+	// 吊销释放额度后可再建（F5：revoked 行不计入 share_links 存量）。
+	if err := db.Model(&models.ShareLink{}).Where("owner_id = ?", owner.ID).
+		Update("revoked_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	third := perform(router, http.MethodPost, "/api/share-links", map[string]any{
+		"resource_type": "mailbox", "mailbox_id": mailbox.ID,
+	}, headers)
+	if third.Code != http.StatusCreated {
+		t.Fatalf("share after revoking old one = %d: %s", third.Code, third.Body.String())
+	}
+}
+
+// TestAPIKeyTotalLimitClampedToPlanDimension 断言 F7：普通用户 create/patch
+// 的 total_limit 同源钳到有效 api_call_daily；admin 不受钳。
+func TestAPIKeyTotalLimitClampedToPlanDimension(t *testing.T) {
+	db := httpTestDB(t)
+	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_keys":0,"api_call_daily":200}`)
+	owner := quotaEnforcementUser(t, db, "key-total-clamp@example.com", &plan, models.UserRoleUser)
+	admin := quotaEnforcementUser(t, db, "key-total-admin@example.com", &plan, models.UserRoleAdmin)
+	router := testRouter(t, db)
+	userHeaders := quotaLogin(t, router, owner.Email)
+	adminHeaders := quotaLogin(t, router, admin.Email)
+
+	// 创建：普通用户传 total_limit=0（无限）被钳到 200。
+	created := perform(router, http.MethodPost, "/api/api-keys", map[string]any{
+		"name": "zero-total", "daily_limit": 100, "total_limit": 0,
+	}, userHeaders)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create key = %d: %s", created.Code, created.Body.String())
+	}
+	var createdPayload struct {
+		Data struct {
+			APIKey models.APIKey `json:"api_key"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &createdPayload); err != nil {
+		t.Fatal(err)
+	}
+	if createdPayload.Data.APIKey.TotalLimit != 200 {
+		t.Fatalf("created total_limit = %d, want 200 (clamped)", createdPayload.Data.APIKey.TotalLimit)
+	}
+
+	// patch：普通用户把 total_limit 改回 0 也被钳。
+	patched := perform(router, http.MethodPatch, "/api/api-keys/"+strconv.FormatUint(uint64(createdPayload.Data.APIKey.ID), 10), map[string]any{
+		"total_limit": 0,
+	}, userHeaders)
+	if patched.Code != http.StatusOK {
+		t.Fatalf("patch key = %d: %s", patched.Code, patched.Body.String())
+	}
+	var refreshed models.APIKey
+	if err := db.First(&refreshed, createdPayload.Data.APIKey.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.TotalLimit != 200 {
+		t.Fatalf("patched total_limit = %d, want 200 (clamped)", refreshed.TotalLimit)
+	}
+
+	// admin：total_limit=0（无限）放行不钳。
+	adminKey := perform(router, http.MethodPost, "/api/api-keys", map[string]any{
+		"name": "admin-zero-total", "total_limit": 0,
+	}, adminHeaders)
+	if adminKey.Code != http.StatusCreated {
+		t.Fatalf("admin create key = %d: %s", adminKey.Code, adminKey.Body.String())
+	}
+	var adminPayload struct {
+		Data struct {
+			APIKey models.APIKey `json:"api_key"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(adminKey.Body.Bytes(), &adminPayload); err != nil {
+		t.Fatal(err)
+	}
+	if adminPayload.Data.APIKey.TotalLimit != 0 {
+		t.Fatalf("admin total_limit = %d, want 0 (unclamped)", adminPayload.Data.APIKey.TotalLimit)
+	}
+}
+
+// TestAPIKeyRequestsConsumeUserMonthlyBucket 断言 F7：Key 通道请求原子累加
+// 用户级月桶；月桶耗尽后 Key 请求收到结构化 429（QUOTA_EXHAUSTED +
+// api_call_monthly），且拒绝路径不再记账。
+func TestAPIKeyRequestsConsumeUserMonthlyBucket(t *testing.T) {
+	db := httpTestDB(t)
+	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_call_monthly":2}`)
+	owner := quotaEnforcementUser(t, db, "key-monthly@example.com", &plan, models.UserRoleUser)
+	domain := models.Domain{Domain: "key-monthly.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	mailbox := models.Mailbox{OwnerID: owner.ID, Email: "demo@key-monthly.test", LocalPart: "demo", Host: "key-monthly.test", DomainID: domain.ID}
+	if err := db.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Message{
+		ID: "monthly-message", Recipient: mailbox.Email, RecipientLocal: "demo", RecipientDomain: "key-monthly.test",
+		RootDomain: "key-monthly.test", DomainID: &domain.ID, OwnerID: &owner.ID, MailboxID: &mailbox.ID,
+		FromAddress: "sender@example.com", Subject: "monthly",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	key, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "monthly-key", 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"X-API-Key": plain}
+	for i := 0; i < 2; i++ {
+		resp := perform(router, http.MethodGet, "/api/emails?email=demo@key-monthly.test", nil, headers)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("key request %d = %d: %s", i+1, resp.Code, resp.Body.String())
+		}
+	}
+	var fresh models.User
+	if err := db.First(&fresh, owner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fresh.MonthUsed != 2 || fresh.MonthKey != quota.MonthKey(time.Now()) {
+		t.Fatalf("month bucket = %d/%s, want 2/%s", fresh.MonthUsed, fresh.MonthKey, quota.MonthKey(time.Now()))
+	}
+
+	exhausted := perform(router, http.MethodGet, "/api/emails?email=demo@key-monthly.test", nil, headers)
+	if exhausted.Code != http.StatusTooManyRequests {
+		t.Fatalf("exhausted key request = %d: %s", exhausted.Code, exhausted.Body.String())
+	}
+	if !strings.Contains(exhausted.Body.String(), `"code":"QUOTA_EXHAUSTED"`) || !strings.Contains(exhausted.Body.String(), `"name":"api_call_monthly"`) {
+		t.Fatalf("expected structured monthly envelope, got %s", exhausted.Body.String())
+	}
+	if err := db.First(&fresh, owner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fresh.MonthUsed != 2 {
+		t.Fatalf("month bucket after reject = %d, want 2 (no accounting on reject)", fresh.MonthUsed)
+	}
+
+	// admin 属主的 Key 不消费月桶。
+	admin := quotaEnforcementUser(t, db, "key-monthly-admin@example.com", &plan, models.UserRoleAdmin)
+	_, adminPlain, err := (auth.APIKeyService{DB: db}).CreateFor(&admin.ID, "admin-monthly-key", 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		adminResp := perform(router, http.MethodGet, "/api/health", nil, map[string]string{"X-API-Key": adminPlain})
+		if adminResp.Code != http.StatusOK {
+			t.Fatalf("admin key health %d = %d: %s", i+1, adminResp.Code, adminResp.Body.String())
+		}
+	}
+	var adminRow models.User
+	if err := db.First(&adminRow, admin.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if adminRow.MonthUsed != 0 {
+		t.Fatalf("admin month bucket = %d, want 0 (exempt)", adminRow.MonthUsed)
+	}
+	_ = key
+}
+
+// TestShareQuotaExhaustedGenerateEmailDegrades 断言 F5 降级语义：share 额度耗尽时
+// generate-email 照常 201 创建邮箱（响应不含 share 字段），不再整体 429。
+func TestShareQuotaExhaustedGenerateEmailDegrades(t *testing.T) {
+	db := httpTestDB(t)
+	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"share_links":1,"mailboxes_total":0,"api_call_daily":0,"public_mailbox_daily":0}`)
+	owner := quotaEnforcementUser(t, db, "share-degrade@example.com", &plan, models.UserRoleUser)
+	domain := models.Domain{Domain: "share-degrade.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	mailbox := models.Mailbox{OwnerID: owner.ID, Email: "demo@share-degrade.test", LocalPart: "demo", Host: "share-degrade.test", DomainID: domain.ID}
+	if err := db.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 占满 share 额度的既有分享行。
+	link := models.ShareLink{OwnerID: owner.ID, TokenHash: "hash", TokenPrefix: "prefix", ResourceType: models.ShareResourceTypeMailbox, MailboxID: &mailbox.ID}
+	if err := db.Create(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	headers := quotaLogin(t, router, owner.Email)
+
+	// 新建路径：邮箱照常生成，仅跳过分享创建。
+	fresh := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
+		"prefix": "degrade", "domain": "share-degrade.test", "share": true,
+	}, headers)
+	if fresh.Code != http.StatusCreated {
+		t.Fatalf("generate with exhausted share quota = %d: %s", fresh.Code, fresh.Body.String())
+	}
+	if strings.Contains(fresh.Body.String(), `"share"`) {
+		t.Fatalf("degraded generate must not include share: %s", fresh.Body.String())
+	}
+	if !strings.Contains(fresh.Body.String(), `"email":"degrade@share-degrade.test"`) {
+		t.Fatalf("mailbox should be created: %s", fresh.Body.String())
+	}
+
+	// 复用路径：既有邮箱照常返回，仅不带分享。
+	reuse := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
+		"prefix": "demo", "domain": "share-degrade.test", "share": true,
+	}, headers)
+	if reuse.Code != http.StatusOK || !strings.Contains(reuse.Body.String(), `"reuse":true`) {
+		t.Fatalf("reuse with exhausted share quota = %d: %s", reuse.Code, reuse.Body.String())
+	}
+	if strings.Contains(reuse.Body.String(), `"share"`) {
+		t.Fatalf("degraded reuse must not include share: %s", reuse.Body.String())
+	}
+
+	// 吊销占位分享后额度释放，generate-email 重新带上分享。
+	if err := db.Model(&models.ShareLink{}).Where("id = ?", link.ID).Update("revoked_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	afterRelease := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
+		"prefix": "demo", "domain": "share-degrade.test", "share": true,
+	}, headers)
+	if afterRelease.Code != http.StatusOK || !strings.Contains(afterRelease.Body.String(), `"share"`) {
+		t.Fatalf("reuse after revoking placeholder = %d: %s", afterRelease.Code, afterRelease.Body.String())
+	}
 }
 
 func TestRemoteConnectionQuotaBlocksCreate(t *testing.T) {

@@ -158,3 +158,44 @@
   font-size: 0.75rem;
   line-height: 1.55;
 }
+
+/* 目录加载中的骨架占位（M4：加载态不闪现兜底价格）。 */
+.pricing-skeleton-line {
+  display: block;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  animation: pricing-skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.pricing-skeleton-amount {
+  width: 5.5rem;
+  height: 1.7rem;
+  margin-top: 0.6rem;
+}
+
+.pricing-skeleton-cta {
+  height: 2.1rem;
+  margin-top: 0.75rem;
+}
+
+.pricing-tier-features li .pricing-skeleton-line {
+  height: 0.7rem;
+  width: 55%;
+  margin: 0.15rem 0;
+}
+
+@keyframes pricing-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pricing-skeleton-line {
+    animation: none;
+  }
+}

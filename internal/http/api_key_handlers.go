@@ -58,15 +58,21 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 		if !h.quotaDimensionAllowed(c, user.ID, quota.DimAPIKeys) {
 			return
 		}
-		// 钳制：Key 日上限不得超过用户有效 api_call_daily（plan/override 折算值，
-		// 0=无限不受钳）；普通用户传 0（无限）同样钳到该值，不允许自建无限 Key。
+		// 钳制：Key 日/总上限同源钳到用户有效 api_call_daily（plan 无独立
+		// api_call_total 维度，日上限是唯一可复用的有效口径；0=无限不受钳）。
+		// 普通用户传 0（无限）同样被钳，不允许自建无限 Key。
 		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimAPICallDaily)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if eff.Limit > 0 && (dailyLimit == 0 || dailyLimit > eff.Limit) {
-			dailyLimit = eff.Limit
+		if eff.Limit > 0 {
+			if dailyLimit == 0 || dailyLimit > eff.Limit {
+				dailyLimit = eff.Limit
+			}
+			if totalLimit == 0 || totalLimit > eff.Limit {
+				totalLimit = eff.Limit
+			}
 		}
 	}
 	expiresAt, err := parseAPIKeyExpiresAt(input.ExpiresAt)
@@ -115,31 +121,38 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 	if strings.TrimSpace(input.Name) != "" {
 		key.Name = strings.TrimSpace(input.Name)
 	}
-	if input.DailyLimit != nil {
-		if *input.DailyLimit < 0 {
-			fail(c, http.StatusBadRequest, "daily_limit must be zero or greater")
-			return
-		}
-		key.DailyLimit = *input.DailyLimit
+	if input.DailyLimit != nil || input.TotalLimit != nil {
+		// 钳制基准对创建/patch 一致：普通用户的 Key 日/总上限不得高于有效
+		// api_call_daily（plan 折算值；0=无限不受钳），传 0 同样被钳。
+		var effectiveDaily int64
 		if user.Role != models.UserRoleAdmin {
-			// 钳制与创建路径同款：普通用户的 Key 日上限不得高于有效 api_call_daily，
-			// 传 0（无限）同样被钳。
 			eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimAPICallDaily)
 			if err != nil {
 				fail(c, http.StatusInternalServerError, err.Error())
 				return
 			}
-			if eff.Limit > 0 && (key.DailyLimit == 0 || key.DailyLimit > eff.Limit) {
-				key.DailyLimit = eff.Limit
+			effectiveDaily = eff.Limit
+		}
+		if input.DailyLimit != nil {
+			if *input.DailyLimit < 0 {
+				fail(c, http.StatusBadRequest, "daily_limit must be zero or greater")
+				return
+			}
+			key.DailyLimit = *input.DailyLimit
+			if effectiveDaily > 0 && (key.DailyLimit == 0 || key.DailyLimit > effectiveDaily) {
+				key.DailyLimit = effectiveDaily
 			}
 		}
-	}
-	if input.TotalLimit != nil {
-		if *input.TotalLimit < 0 {
-			fail(c, http.StatusBadRequest, "total_limit must be zero or greater")
-			return
+		if input.TotalLimit != nil {
+			if *input.TotalLimit < 0 {
+				fail(c, http.StatusBadRequest, "total_limit must be zero or greater")
+				return
+			}
+			key.TotalLimit = *input.TotalLimit
+			if effectiveDaily > 0 && (key.TotalLimit == 0 || key.TotalLimit > effectiveDaily) {
+				key.TotalLimit = effectiveDaily
+			}
 		}
-		key.TotalLimit = *input.TotalLimit
 	}
 	if strings.TrimSpace(input.ExpiresAt) != "" {
 		expiresAt, err := parseAPIKeyExpiresAt(input.ExpiresAt)

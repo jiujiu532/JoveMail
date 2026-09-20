@@ -38,6 +38,17 @@ func (h *Handler) quotaDimensionAllowed(c *gin.Context, userID uint, dim quota.D
 	return true
 }
 
+// quotaDimensionAllowedQuiet 只报告数量型维度是否仍有剩余，不写响应。
+// 供「超限降级而非拒绝」的路径使用（如 generate-email 的分享附加）。
+// 解析失败按无剩余处理，fail closed。
+func (h *Handler) quotaDimensionAllowedQuiet(userID uint, dim quota.Dimension) bool {
+	eff, err := quota.ResolveDimension(h.DB, userID, dim)
+	if err != nil {
+		return false
+	}
+	return !(eff.Limit > 0 && eff.Remaining <= 0)
+}
+
 // quotaDimensionAllowedForUser 在 quotaDimensionAllowed 之上叠加 admin 豁免，
 // 与既有 actor.isAdmin() / user.Role 判定模式一致。
 func (h *Handler) quotaDimensionAllowedForUser(c *gin.Context, user *models.User, dim quota.Dimension) bool {

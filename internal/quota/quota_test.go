@@ -407,6 +407,45 @@ func TestUsageSnapshotShapeAndUnlimitedSemantics(t *testing.T) {
 	}
 }
 
+func TestResolveShareLinksExcludesRevoked(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"share_links":2}`)
+	user := quotaUser(t, db, nil)
+
+	now := time.Now()
+	active := models.ShareLink{OwnerID: user.ID, TokenHash: "h1", TokenPrefix: "p1", ResourceType: models.ShareResourceTypeMailbox}
+	revoked := models.ShareLink{OwnerID: user.ID, TokenHash: "h2", TokenPrefix: "p2", ResourceType: models.ShareResourceTypeMailbox, RevokedAt: &now}
+	for i := range []models.ShareLink{active, revoked} {
+		_ = i
+	}
+	if err := db.Create(&active).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&revoked).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	share, err := ResolveDimension(db, user.ID, DimShareLinks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if share.Used != 1 || share.Remaining != 1 {
+		t.Fatalf("share_links = used %d remaining %d, want 1/1 (revoked excluded)", share.Used, share.Remaining)
+	}
+
+	// 吊销后额度释放：active 行现在超限计数不再增长（仅剩 1 行 active）。
+	if err := db.Delete(&active).Error; err != nil {
+		t.Fatal(err)
+	}
+	share, err = ResolveDimension(db, user.ID, DimShareLinks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if share.Used != 0 {
+		t.Fatalf("share_links used after delete = %d, want 0", share.Used)
+	}
+}
+
 func TestMonthKeyFormat(t *testing.T) {
 	got := MonthKey(time.Date(2026, 9, 20, 23, 59, 0, 0, time.UTC))
 	if got != "2026-09" {

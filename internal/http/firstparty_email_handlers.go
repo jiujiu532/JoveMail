@@ -103,8 +103,9 @@ func (h *Handler) generateEmail(c *gin.Context) {
 		var existing models.Mailbox
 		err := h.DB.Where("email = ?", email).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			if shareOptions.Enabled && !actor.isAdmin() && !h.quotaDimensionAllowed(c, ownerID, quota.DimShareLinks) {
-				return
+			// share 额度耗尽只降级为「生成邮箱但不创建分享」，不阻断邮箱本身。
+			if shareOptions.Enabled && !actor.isAdmin() && !h.quotaDimensionAllowedQuiet(ownerID, quota.DimShareLinks) {
+				shareOptions = generateEmailShareOptions{}
 			}
 			shareDraft, err := newPendingMailboxShare(shareOptions)
 			if err != nil {
@@ -148,17 +149,19 @@ func (h *Handler) generateEmail(c *gin.Context) {
 			var token string
 			var accessKey string
 			if shareOptions.Enabled {
-				if !actor.isAdmin() && !h.quotaDimensionAllowed(c, ownerID, quota.DimShareLinks) {
-					return
+				// 与新建路径同款降级：分享额度耗尽时照常返回既有邮箱，仅不带分享。
+				if !actor.isAdmin() && !h.quotaDimensionAllowedQuiet(ownerID, quota.DimShareLinks) {
+					shareOptions = generateEmailShareOptions{}
+				} else {
+					createdLink, createdToken, createdAccessKey, err := h.createMailboxShare(existing, shareOptions.ExpiresAt)
+					if err != nil {
+						fail(c, http.StatusInternalServerError, err.Error())
+						return
+					}
+					link = createdLink
+					token = createdToken
+					accessKey = createdAccessKey
 				}
-				createdLink, createdToken, createdAccessKey, err := h.createMailboxShare(existing, shareOptions.ExpiresAt)
-				if err != nil {
-					fail(c, http.StatusInternalServerError, err.Error())
-					return
-				}
-				link = createdLink
-				token = createdToken
-				accessKey = createdAccessKey
 			}
 			h.audit("mailbox.reuse", actor.name(), email, "")
 			ok(c, h.generateEmailResponseWithShare(c, existing, d, true, link, token, accessKey))
