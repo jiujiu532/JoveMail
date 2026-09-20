@@ -161,27 +161,38 @@ type WebhookDeliveryDTO struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
+type QuotaOverrideDTO struct {
+	Dimension string `json:"dimension"`
+	// Limit 为 0 表示无上限（全库哨兵，与 plan 维度一致）。
+	Limit     int64      `json:"limit"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Note      string     `json:"note,omitempty"`
+}
+
 type UserDTO struct {
-	ID                    uint       `json:"id"`
-	Email                 string     `json:"email"`
-	Nickname              string     `json:"nickname"`
-	EmailVerified         bool       `json:"email_verified"`
-	Role                  string     `json:"role"`
-	Enabled               bool       `json:"enabled"`
-	DailyLimit            int64      `json:"daily_limit"`
-	TotalLimit            int64      `json:"total_limit"`
-	UsedToday             int64      `json:"used_today"`
-	TotalUsed             int64      `json:"total_used"`
-	LastUsedAt            *time.Time `json:"last_used_at,omitempty"`
-	PublicMailboxCreated  int64      `json:"public_mailbox_created"`
-	PublicMailboxToday    int64      `json:"public_mailbox_today"`
-	PublicMailboxDate     string     `json:"public_mailbox_date,omitempty"`
-	PrivateMailboxCreated int64      `json:"private_mailbox_created"`
-	OnboardingRequired    bool       `json:"onboarding_required"`
-	OnboardingCompletedAt *time.Time `json:"onboarding_completed_at,omitempty"`
-	OnboardingSkippedAt   *time.Time `json:"onboarding_skipped_at,omitempty"`
-	CreatedAt             time.Time  `json:"created_at"`
-	UpdatedAt             time.Time  `json:"updated_at"`
+	ID                    uint               `json:"id"`
+	Email                 string             `json:"email"`
+	Nickname              string             `json:"nickname"`
+	EmailVerified         bool               `json:"email_verified"`
+	Role                  string             `json:"role"`
+	Enabled               bool               `json:"enabled"`
+	DailyLimit            int64              `json:"daily_limit"`
+	TotalLimit            int64              `json:"total_limit"`
+	UsedToday             int64              `json:"used_today"`
+	TotalUsed             int64              `json:"total_used"`
+	LastUsedAt            *time.Time         `json:"last_used_at,omitempty"`
+	PublicMailboxCreated  int64              `json:"public_mailbox_created"`
+	PublicMailboxToday    int64              `json:"public_mailbox_today"`
+	PublicMailboxDate     string             `json:"public_mailbox_date,omitempty"`
+	PrivateMailboxCreated int64              `json:"private_mailbox_created"`
+	OnboardingRequired    bool               `json:"onboarding_required"`
+	OnboardingCompletedAt *time.Time         `json:"onboarding_completed_at,omitempty"`
+	OnboardingSkippedAt   *time.Time         `json:"onboarding_skipped_at,omitempty"`
+	PlanID                *uint              `json:"plan_id,omitempty"`
+	PlanExpiresAt         *time.Time         `json:"plan_expires_at,omitempty"`
+	QuotaOverrides        []QuotaOverrideDTO `json:"quota_overrides,omitempty"`
+	CreatedAt             time.Time          `json:"created_at"`
+	UpdatedAt             time.Time          `json:"updated_at"`
 }
 
 type messageSummary = MessageSummaryDTO
@@ -289,6 +300,8 @@ func userDTO(user models.User) UserDTO {
 		OnboardingRequired:    user.OnboardingRequired,
 		OnboardingCompletedAt: user.OnboardingCompletedAt,
 		OnboardingSkippedAt:   user.OnboardingSkippedAt,
+		PlanID:                user.PlanID,
+		PlanExpiresAt:         user.PlanExpiresAt,
 		CreatedAt:             user.CreatedAt,
 		UpdatedAt:             user.UpdatedAt,
 	}
@@ -300,6 +313,26 @@ func userDTOs(users []models.User) []UserDTO {
 		out = append(out, userDTO(user))
 	}
 	return out
+}
+
+// WithQuotaOverrides 把 override 列表挂到 DTO 上；仅在 admin 视图调用，
+// 普通用户响应保持精简。
+func (u UserDTO) WithQuotaOverrides(overrides []models.UserQuotaOverride) UserDTO {
+	if len(overrides) == 0 {
+		u.QuotaOverrides = []QuotaOverrideDTO{}
+		return u
+	}
+	items := make([]QuotaOverrideDTO, 0, len(overrides))
+	for _, override := range overrides {
+		items = append(items, QuotaOverrideDTO{
+			Dimension: override.Dimension,
+			Limit:     override.Limit,
+			ExpiresAt: override.ExpiresAt,
+			Note:      override.Note,
+		})
+	}
+	u.QuotaOverrides = items
+	return u
 }
 
 func attachmentsOrEmpty(attachments []AttachmentMetadata) []AttachmentMetadata {

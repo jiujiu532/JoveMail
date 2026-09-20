@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, CheckCircle, ChevronDown, ChevronRight, Copy, Eye, KeyRound, Loader2, Pencil, Save, Search, Trash2, UserCog } from 'lucide-react';
 import { toast } from 'sonner';
-import type { APIKey, PaginatedResponse, SystemQuotaSettings, User } from '../api';
+import type { APIKey, PaginatedResponse, PlanDTO, SystemQuotaSettings, User } from '../api';
 import { api, patchJSON, postJSON } from '../api';
 import { roleText, useText } from '../locales';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
@@ -82,16 +82,30 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     retry: false,
     staleTime: 30_000
   });
+  const plans = useQuery({
+    queryKey: queryKeys.plans,
+    queryFn: () => api<{ plans: PlanDTO[] }>('/api/plans'),
+    staleTime: 60_000,
+    retry: false
+  });
+  const planNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const plan of plans.data?.plans || []) {
+      map.set(plan.id, plan.name || plan.code);
+    }
+    return map;
+  }, [plans.data]);
   const userPage = users.data;
   const visibleUsers = userPage?.items || [];
   const userColumns = useMemo<DataTableColumn[]>(() => [
     { key: 'expand', header: <span className="sr-only">{text.users.apiKeysTitle}</span>, align: 'center', width: '3rem', hideable: false, mobileBadge: true },
     { key: 'email', header: text.users.account, minWidth: '15rem', mobileTitle: true },
     { key: 'role', header: text.users.role, width: '7rem', mobileSubtitle: true },
+    { key: 'plan', header: text.users.planColumn, width: '9rem', mobilePriority: 1 },
     { key: 'enabled', header: text.users.enabled, align: 'center', width: '6rem', mobileBadge: true },
-    { key: 'today-usage', header: text.users.todayUsage, align: 'right', width: '8rem', mobilePriority: 1 },
-    { key: 'total-usage', header: text.users.totalUsage, align: 'right', width: '8rem', mobilePriority: 2 },
-    { key: 'last-used', header: text.users.lastUsed, width: '8rem', mobilePriority: 3 },
+    { key: 'today-usage', header: text.users.todayUsage, align: 'right', width: '8rem', mobilePriority: 2 },
+    { key: 'total-usage', header: text.users.totalUsage, align: 'right', width: '8rem', mobilePriority: 3 },
+    { key: 'last-used', header: text.users.lastUsed, width: '8rem', mobilePriority: 4 },
     { key: 'actions', role: 'actions', header: text.users.actions, align: 'right', minWidth: '15rem', hideable: false }
   ], [text]);
 
@@ -354,6 +368,10 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                     {user.id === currentUser.id && <small>{text.users.currentUser}</small>}
                   </div>,
                   roleText(user.role, text),
+                  <div className="users-plan-cell" key="plan">
+                    <span className="badge">{user.plan_id != null ? (planNameById.get(user.plan_id) || `#${user.plan_id}`) : text.users.planFreeBadge}</span>
+                    {user.plan_expires_at && <small>{planExpiryLabel(user.plan_expires_at, text)}</small>}
+                  </div>,
                   boolBadge(user.enabled),
                   user.daily_limit
                     ? <><b>{user.public_mailbox_today}</b><span className="usage-muted">/{user.daily_limit}</span></>
@@ -675,4 +693,15 @@ function parseNonNegativeInteger(value: string) {
 
 function isNonNegativeIntegerInput(value: string) {
   return /^\d+$/.test(value.trim());
+}
+
+/** 套餐到期相对时间：已过期显示「已过期」，否则「N 天后到期」/ 具体日期。 */
+function planExpiryLabel(value: string, text: ReturnType<typeof useText>) {
+  const expiry = new Date(value).getTime();
+  if (Number.isNaN(expiry)) return '-';
+  const diffDays = Math.floor((expiry - Date.now()) / 86_400_000);
+  if (diffDays < 0) return text.users.planExpired;
+  if (diffDays === 0) return text.users.planExpiresToday;
+  if (diffDays <= 30) return text.users.planExpiresIn.replace('{days}', String(diffDays));
+  return new Date(value).toLocaleDateString();
 }

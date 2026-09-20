@@ -340,6 +340,14 @@ export type APIKey = {
   created_at: string;
 };
 
+export type QuotaOverrideItem = {
+  dimension: string;
+  /** 0 = 无限（全库哨兵，与 plan 维度一致） */
+  limit: number;
+  expires_at?: string | null;
+  note?: string;
+};
+
 export type User = {
   id: number;
   email: string;
@@ -361,6 +369,7 @@ export type User = {
   onboarding_skipped_at?: string;
   plan_id?: number;
   plan_expires_at?: string;
+  quota_overrides?: QuotaOverrideItem[];
   last_used_at?: string;
   created_at: string;
 };

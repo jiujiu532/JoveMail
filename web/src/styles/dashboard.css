@@ -166,3 +166,16 @@
   flex-wrap: wrap;
 }
 
+
+/* Plan + expiry badges on quota card */
+.dashboard-plan-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.dashboard-plan-expiry.urgent {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}

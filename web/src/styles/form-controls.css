@@ -508,6 +508,51 @@ select.input:not([multiple]) {
   align-self: end;
 }
 
+.user-plan-section {
+  display: grid;
+  gap: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.user-plan-section-title {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.user-override-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.user-override-list {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.user-override-row {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1.3fr) minmax(4.5rem, 0.7fr) minmax(9rem, 1fr) minmax(6rem, 1fr) auto;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+@media (max-width: 639px) {
+  .user-override-row {
+    grid-template-columns: 1fr auto;
+  }
+
+  .user-override-row .user-override-dimension {
+    grid-column: 1 / -1;
+  }
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

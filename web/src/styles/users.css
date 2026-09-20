@@ -153,6 +153,18 @@
   max-width: min(22rem, 42vw);
 }
 
+.users-plan-cell {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: start;
+}
+
+.users-plan-cell small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
 .users-email-cell span {
   display: block;
   max-width: 100%;

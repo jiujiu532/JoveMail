@@ -492,7 +492,6 @@ func assertAssignmentRevoked(t *testing.T, db *gorm.DB, connectionID, userID uin
 }
 
 func assertAssignmentActive(t *testing.T, db *gorm.DB, connectionID, userID uint) {
-	t.Helper()
 	var assignment models.RemotePoolAssignment
 	if err := db.Where("remote_connection_id = ? AND user_id = ?", connectionID, userID).First(&assignment).Error; err != nil {
 		t.Fatal(err)
@@ -506,5 +505,281 @@ func assertAssignmentActive(t *testing.T, db *gorm.DB, connectionID, userID uint
 	}
 	if conn.InventoryStatus != models.RemotePoolInventoryAssigned {
 		t.Fatalf("unrelated inventory = %q, want assigned", conn.InventoryStatus)
+	}
+}
+
+func seedPatchUserTarget(t *testing.T, db *gorm.DB) models.User {
+	t.Helper()
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{
+		Email: "plan-target@example.test", PasswordHash: hash, EmailVerified: true,
+		Role: models.UserRoleUser, Enabled: true,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	return user
+}
+
+func adminLoginHeaders(t *testing.T, router http.Handler) map[string]string {
+	t.Helper()
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    "admin@example.com",
+		"password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("admin login = %d: %s", login.Code, login.Body.String())
+	}
+	return sessionHeaders(login)
+}
+
+func seedPlanForUsers(t *testing.T, db *gorm.DB, code string, quotaJSON string) models.Plan {
+	t.Helper()
+	plan := models.Plan{Code: code, Name: code, IsActive: true, QuotaJSON: quotaJSON}
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	return plan
+}
+
+func waitAuditLogged(t *testing.T, db *gorm.DB, action string) []models.AuditLog {
+	t.Helper()
+	var logs []models.AuditLog
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := db.Where("action = ?", action).Find(&logs).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(logs) > 0 {
+			return logs
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("audit action %q not recorded", action)
+	return nil
+}
+
+func TestPatchUserAssignsAndClearsPlan(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	user := seedPatchUserTarget(t, db)
+	plus := seedPlanForUsers(t, db, "plus", `{"mailboxes_total":100}`)
+	router := testRouter(t, db)
+	headers := adminLoginHeaders(t, router)
+
+	expires := time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339)
+	assign := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"plan_id":         plus.ID,
+		"plan_expires_at": expires,
+	}, headers)
+	if assign.Code != http.StatusOK {
+		t.Fatalf("assign plan = %d: %s", assign.Code, assign.Body.String())
+	}
+	var assigned testEnvelope[UserDTO]
+	if err := json.Unmarshal(assign.Body.Bytes(), &assigned); err != nil {
+		t.Fatal(err)
+	}
+	if assigned.Data.PlanID == nil || *assigned.Data.PlanID != plus.ID {
+		t.Fatalf("plan_id = %v, want %d", assigned.Data.PlanID, plus.ID)
+	}
+	if assigned.Data.PlanExpiresAt == nil {
+		t.Fatal("plan_expires_at missing after assign")
+	}
+	var reloaded models.User
+	if err := db.First(&reloaded, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.PlanID == nil || *reloaded.PlanID != plus.ID {
+		t.Fatalf("stored plan_id = %v, want %d", reloaded.PlanID, plus.ID)
+	}
+
+	// plan_id=0 清空指派，同时清掉到期时间。
+	clear := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"plan_id": 0,
+	}, headers)
+	if clear.Code != http.StatusOK {
+		t.Fatalf("clear plan = %d: %s", clear.Code, clear.Body.String())
+	}
+	var cleared testEnvelope[UserDTO]
+	if err := json.Unmarshal(clear.Body.Bytes(), &cleared); err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Data.PlanID != nil || cleared.Data.PlanExpiresAt != nil {
+		t.Fatalf("cleared plan = %v / %v, want both nil", cleared.Data.PlanID, cleared.Data.PlanExpiresAt)
+	}
+	waitAuditLogged(t, db, "user.plan_assign")
+}
+
+func TestPatchUserRejectsUnknownPlan(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	user := seedPatchUserTarget(t, db)
+	router := testRouter(t, db)
+	headers := adminLoginHeaders(t, router)
+
+	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"plan_id": 9999,
+	}, headers)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("unknown plan = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
+	}
+	var reloaded models.User
+	if err := db.First(&reloaded, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.PlanID != nil {
+		t.Fatalf("plan_id = %v, want untouched", reloaded.PlanID)
+	}
+}
+
+func TestPatchUserQuotaOverridesFullReplace(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	user := seedPatchUserTarget(t, db)
+	seedPlanForUsers(t, db, models.PlanCodeFree, `{"mailboxes_total":10}`)
+	if err := db.Create(&models.UserQuotaOverride{
+		UserID: user.ID, Dimension: "domains", Limit: 5,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	headers := adminLoginHeaders(t, router)
+
+	// 全量替换：domains 被删掉，换成 mailboxes_total + webhooks。
+	replace := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"quota_overrides": []map[string]any{
+			{"dimension": "mailboxes_total", "limit": 0, "note": "unlimited"},
+			{"dimension": "webhooks", "limit": 7},
+		},
+	}, headers)
+	if replace.Code != http.StatusOK {
+		t.Fatalf("replace overrides = %d: %s", replace.Code, replace.Body.String())
+	}
+	var replaced testEnvelope[UserDTO]
+	if err := json.Unmarshal(replace.Body.Bytes(), &replaced); err != nil {
+		t.Fatal(err)
+	}
+	if len(replaced.Data.QuotaOverrides) != 2 {
+		t.Fatalf("quota_overrides = %+v, want 2 entries", replaced.Data.QuotaOverrides)
+	}
+	var stored []models.UserQuotaOverride
+	if err := db.Where("user_id = ?", user.ID).Order("dimension").Find(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 2 {
+		t.Fatalf("stored overrides = %+v, want 2 rows", stored)
+	}
+	if stored[0].Dimension != "mailboxes_total" || stored[0].Limit != 0 {
+		t.Fatalf("mailboxes_total override = %+v, want limit 0 (unlimited)", stored[0])
+	}
+	if stored[1].Dimension != "webhooks" || stored[1].Limit != 7 {
+		t.Fatalf("webhooks override = %+v, want limit 7", stored[1])
+	}
+
+	// 空数组清空。
+	clear := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"quota_overrides": []map[string]any{},
+	}, headers)
+	if clear.Code != http.StatusOK {
+		t.Fatalf("clear overrides = %d: %s", clear.Code, clear.Body.String())
+	}
+	var count int64
+	if err := db.Model(&models.UserQuotaOverride{}).Where("user_id = ?", user.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("overrides after clear = %d, want 0", count)
+	}
+
+	// 字段缺省不动现有覆盖。
+	if err := db.Create(&models.UserQuotaOverride{UserID: user.ID, Dimension: "domains", Limit: 5}).Error; err != nil {
+		t.Fatal(err)
+	}
+	untouched := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"enabled": true,
+	}, headers)
+	if untouched.Code != http.StatusOK {
+		t.Fatalf("patch without overrides = %d: %s", untouched.Code, untouched.Body.String())
+	}
+	if err := db.Model(&models.UserQuotaOverride{}).Where("user_id = ?", user.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("overrides after omitted field = %d, want 1 (untouched)", count)
+	}
+}
+
+func TestPatchUserRejectsInvalidOverrideDimension(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	user := seedPatchUserTarget(t, db)
+	router := testRouter(t, db)
+	headers := adminLoginHeaders(t, router)
+
+	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"quota_overrides": []map[string]any{
+			{"dimension": "not_a_dimension", "limit": 5},
+		},
+	}, headers)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("invalid dimension = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
+	}
+	var count int64
+	if err := db.Model(&models.UserQuotaOverride{}).Where("user_id = ?", user.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("overrides after rejected patch = %d, want 0 (rolled back)", count)
+	}
+}
+
+func TestPatchUserRejectsNegativeOverrideLimit(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	user := seedPatchUserTarget(t, db)
+	router := testRouter(t, db)
+	headers := adminLoginHeaders(t, router)
+
+	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"quota_overrides": []map[string]any{
+			{"dimension": "domains", "limit": -3},
+		},
+	}, headers)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("negative limit = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
+	}
+}
+
+func TestPatchUserPlanRequiresAdmin(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := models.User{
+		Email: "plain-user@example.test", PasswordHash: hash, EmailVerified: true,
+		Role: models.UserRoleUser, Enabled: true,
+	}
+	if err := db.Create(&target).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	userLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    target.Email,
+		"password": "password123",
+	}, nil)
+	if userLogin.Code != http.StatusOK {
+		t.Fatalf("user login = %d: %s", userLogin.Code, userLogin.Body.String())
+	}
+
+	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(target.ID), map[string]any{
+		"plan_id": 1,
+	}, sessionHeaders(userLogin))
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("non-admin patch = %d, want %d: %s", response.Code, http.StatusForbidden, response.Body.String())
 	}
 }

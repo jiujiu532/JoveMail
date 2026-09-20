@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/remotepool"
 
 	"github.com/gin-gonic/gin"
@@ -70,6 +72,27 @@ func (h *Handler) listUsers(c *gin.Context) {
 	} else if status == "disabled" {
 		db = db.Where("enabled = ?", false)
 	}
+	if planFilter := strings.TrimSpace(c.Query("plan_id")); planFilter != "" {
+		switch planFilter {
+		case "free":
+			// 未指派或已指派 free 档都算 free 视图。
+			var free models.Plan
+			if err := h.DB.First(&free, "code = ?", models.PlanCodeFree).Error; err == nil {
+				db = db.Where("plan_id IS NULL OR plan_id = ?", free.ID)
+			} else {
+				db = db.Where("plan_id IS NULL")
+			}
+		case "none":
+			db = db.Where("plan_id IS NULL")
+		default:
+			planID, err := auth.ParseUintID(planFilter)
+			if err != nil {
+				fail(c, http.StatusBadRequest, "plan_id must be 'free', 'none', or a numeric id")
+				return
+			}
+			db = db.Where("plan_id = ?", planID)
+		}
+	}
 
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
@@ -87,8 +110,29 @@ func (h *Handler) listUsers(c *gin.Context) {
 		return
 	}
 
+	items := userDTOs(users)
+	// admin 列表视图附带 override；每页至多 100 行 × 每行一条索引查询可接受。
+	userIDs := make([]uint, 0, len(users))
+	for _, item := range users {
+		userIDs = append(userIDs, item.ID)
+	}
+	if len(userIDs) > 0 {
+		var overrides []models.UserQuotaOverride
+		if err := h.DB.Where("user_id IN ?", userIDs).Order("user_id ASC, dimension ASC").Find(&overrides).Error; err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		grouped := map[uint][]models.UserQuotaOverride{}
+		for _, override := range overrides {
+			grouped[override.UserID] = append(grouped[override.UserID], override)
+		}
+		for i := range items {
+			items[i] = items[i].WithQuotaOverrides(grouped[items[i].ID])
+		}
+	}
+
 	ok(c, paginatedResponse[UserDTO]{
-		Items:      userDTOs(users),
+		Items:      items,
 		Page:       page,
 		PerPage:    pageSize,
 		Total:      total,
@@ -238,6 +282,15 @@ func (h *Handler) createUser(c *gin.Context) {
 	created(c, userDTO(user))
 }
 
+// quotaOverrideInput 是 patchUser 的单条 override 提交；全量替换语义下
+// 请求携带的列表即最终状态。
+type quotaOverrideInput struct {
+	Dimension string  `json:"dimension"`
+	Limit     *int64  `json:"limit"`
+	ExpiresAt *string `json:"expires_at"`
+	Note      string  `json:"note"`
+}
+
 func (h *Handler) patchUser(c *gin.Context) {
 	if _, ok := h.requireAdminSession(c); !ok {
 		return
@@ -253,13 +306,16 @@ func (h *Handler) patchUser(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Email      string  `json:"email"`
-		Nickname   *string `json:"nickname"`
-		Password   string  `json:"password"`
-		Role       string  `json:"role"`
-		Enabled    *bool   `json:"enabled"`
-		DailyLimit *int64  `json:"daily_limit"`
-		TotalLimit *int64  `json:"total_limit"`
+		Email          string                `json:"email"`
+		Nickname       *string               `json:"nickname"`
+		Password       string                `json:"password"`
+		Role           string                `json:"role"`
+		Enabled        *bool                 `json:"enabled"`
+		DailyLimit     *int64                `json:"daily_limit"`
+		TotalLimit     *int64                `json:"total_limit"`
+		PlanID         *uint                 `json:"plan_id"`
+		PlanExpiresAt  *string               `json:"plan_expires_at"`
+		QuotaOverrides *[]quotaOverrideInput `json:"quota_overrides"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -331,6 +387,37 @@ func (h *Handler) patchUser(c *gin.Context) {
 		}
 		user.TotalLimit = *input.TotalLimit
 	}
+	planAssigned := false
+	if input.PlanID != nil {
+		// 0 = 清空指派回退 free；非 0 必须是已存在的 plan。
+		if *input.PlanID == 0 {
+			user.PlanID = nil
+			user.PlanExpiresAt = nil
+			planAssigned = true
+		} else {
+			var plan models.Plan
+			if err := h.DB.First(&plan, "id = ?", *input.PlanID).Error; err != nil {
+				fail(c, http.StatusBadRequest, "plan not found")
+				return
+			}
+			user.PlanID = &plan.ID
+			planAssigned = true
+		}
+	}
+	if input.PlanExpiresAt != nil {
+		value := strings.TrimSpace(*input.PlanExpiresAt)
+		if value == "" {
+			user.PlanExpiresAt = nil
+		} else {
+			expires, err := parseRFC3339Time(value)
+			if err != nil {
+				fail(c, http.StatusBadRequest, "plan_expires_at must be RFC3339 or empty")
+				return
+			}
+			user.PlanExpiresAt = &expires
+		}
+		planAssigned = true
+	}
 	passwordChanged := false
 	if input.Password != "" {
 		if len(input.Password) < 8 {
@@ -351,17 +438,35 @@ func (h *Handler) patchUser(c *gin.Context) {
 				return err
 			}
 		}
-		return tx.Save(&user).Error
+		if err := tx.Save(&user).Error; err != nil {
+			return err
+		}
+		// QuotaOverrides 指针语义：字段缺省 = 不动现有 override；
+		// 显式 [] = 全量替换（空数组即清空）。避免只改 enabled 的请求误删覆盖。
+		if input.QuotaOverrides != nil {
+			if err := replaceQuotaOverrides(tx, user.ID, *input.QuotaOverrides); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusBadRequest, err.Error())
 		return
+	}
+	if planAssigned {
+		h.audit("user.plan_assign", actor(c), user.Email, fmt.Sprintf("plan_id=%s expires_at=%s", planIDLabel(user.PlanID), planExpiresLabel(user.PlanExpiresAt)))
 	}
 	if passwordChanged {
 		// Password re-verify export tokens must not survive a password change.
 		h.exportTokenStore().RevokeAllForUser(user.ID)
 	}
 	h.audit("user.patch", actor(c), user.Email, "")
-	ok(c, userDTO(user))
+	var freshOverrides []models.UserQuotaOverride
+	if err := h.DB.Where("user_id = ?", user.ID).Order("dimension ASC").Find(&freshOverrides).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, userDTO(user).WithQuotaOverrides(freshOverrides))
 }
 
 func (h *Handler) patchUserProfile(c *gin.Context) {
@@ -580,4 +685,75 @@ func actor(c *gin.Context) string {
 		return user.Email
 	}
 	return "system"
+}
+
+// replaceQuotaOverrides 以请求列表为最终状态做全量替换：先删后插，
+// 单条 override 提交非法 dimension / 负值 / 坏时间即整体失败回滚。
+// Limit 语义 0=无限（与 plan 维度一致）；首版不支持 -1 禁用语义。
+func replaceQuotaOverrides(tx *gorm.DB, userID uint, inputs []quotaOverrideInput) error {
+	if err := tx.Where("user_id = ?", userID).Delete(&models.UserQuotaOverride{}).Error; err != nil {
+		return fmt.Errorf("reset quota overrides: %w", err)
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	overrides := make([]models.UserQuotaOverride, 0, len(inputs))
+	for _, item := range inputs {
+		dimension := quota.Dimension(strings.TrimSpace(item.Dimension))
+		if !quota.IsValid(dimension) {
+			return fmt.Errorf("unknown quota dimension %q", item.Dimension)
+		}
+		if seen[string(dimension)] {
+			return fmt.Errorf("duplicate quota dimension %q", item.Dimension)
+		}
+		seen[string(dimension)] = true
+		limit := int64(0)
+		if item.Limit != nil {
+			limit = *item.Limit
+		}
+		if limit < 0 {
+			return fmt.Errorf("quota limit for %q must be zero or greater", dimension)
+		}
+		override := models.UserQuotaOverride{
+			UserID:    userID,
+			Dimension: string(dimension),
+			Limit:     limit,
+			Note:      strings.TrimSpace(item.Note),
+		}
+		if item.ExpiresAt != nil {
+			value := strings.TrimSpace(*item.ExpiresAt)
+			if value != "" {
+				expires, err := parseRFC3339Time(value)
+				if err != nil {
+					return fmt.Errorf("quota override expires_at for %q must be RFC3339 or empty", dimension)
+				}
+				override.ExpiresAt = &expires
+			}
+		}
+		overrides = append(overrides, override)
+	}
+	return tx.Create(&overrides).Error
+}
+
+func parseRFC3339Time(value string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid RFC3339 timestamp %q", value)
+	}
+	return parsed.UTC(), nil
+}
+
+func planIDLabel(planID *uint) string {
+	if planID == nil {
+		return "free"
+	}
+	return fmt.Sprintf("%d", *planID)
+}
+
+func planExpiresLabel(expiresAt *time.Time) string {
+	if expiresAt == nil {
+		return ""
+	}
+	return expiresAt.UTC().Format(time.RFC3339)
 }

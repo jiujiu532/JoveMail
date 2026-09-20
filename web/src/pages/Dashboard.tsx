@@ -75,6 +75,7 @@ export function Dashboard({ user }: { user: User }) {
   const planLabel = user.plan_id == null
     ? text.dashboard.quotaPlanFree
     : (currentPlan ? (currentPlan.name || currentPlan.code) : `#${user.plan_id}`);
+  const planExpiry = planExpirySummary(user.plan_expires_at, text);
 
   const publicDomains: PublicDomainItem[] = domains.data?.public_domains || [];
   const urgentNotifications = (notifications.data || []).filter(
@@ -175,9 +176,16 @@ export function Dashboard({ user }: { user: User }) {
                 <InfoTip text={text.dashboard.quotaCardDesc} />
               </h2>
             </div>
-            <span className="badge">
-              {text.dashboard.quotaPlanLabel}: {planLabel}
-            </span>
+            <div className="dashboard-plan-badges">
+              <span className="badge">
+                {text.dashboard.quotaPlanLabel}: {planLabel}
+              </span>
+              {planExpiry && (
+                <span className={`badge dashboard-plan-expiry${planExpiry.urgent ? ' urgent' : ''}`} title={planExpiry.title}>
+                  {planExpiry.label}
+                </span>
+              )}
+            </div>
           </div>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {CORE_QUOTA_DIMENSIONS.map((dimension) => {
@@ -294,4 +302,26 @@ export function Dashboard({ user }: { user: User }) {
       </section>
     </div>
   );
+}
+
+/** 套餐到期摘要：null = 无到期概念；urgent = 今日/已过期。 */
+function planExpirySummary(value: string | undefined, text: ReturnType<typeof useText>) {
+  if (!value) return null;
+  const expiry = new Date(value).getTime();
+  if (Number.isNaN(expiry)) return null;
+  const diffDays = Math.floor((expiry - Date.now()) / 86_400_000);
+  if (diffDays < 0) {
+    return { label: text.dashboard.planExpired, title: value, urgent: true };
+  }
+  if (diffDays === 0) {
+    return { label: text.dashboard.planExpiresToday, title: value, urgent: true };
+  }
+  if (diffDays <= 30) {
+    return {
+      label: text.dashboard.planExpiresIn.replace('{days}', String(diffDays)),
+      title: value,
+      urgent: diffDays <= 3
+    };
+  }
+  return { label: new Date(value).toLocaleDateString(), title: value, urgent: false };
 }
