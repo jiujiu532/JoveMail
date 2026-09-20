@@ -407,6 +407,13 @@ func (h *Handler) patchUser(c *gin.Context) {
 			if input.PlanExpiresAt == nil {
 				user.PlanExpiresAt = nil
 			}
+			// 与 FulfillOrder.assignUserPlan 同口径：遗留建号默认 DailyLimit=1000
+			// 会把付费套餐的 api_call_daily 钳死在旧值（review F3），仅在该值
+			// 大于 0 时归零（0=不限交由 plan 接管；admin 显式设置过的值同样
+			// 让位给套餐基线，显式额度可用单维度覆盖表达）。
+			if user.DailyLimit > 0 {
+				user.DailyLimit = 0
+			}
 			planAssigned = true
 		}
 	}
