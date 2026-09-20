@@ -30,6 +30,567 @@
     }
   ],
   "paths": {
+    "/api/billing/balance": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "我的余额",
+        "description": "网页登录会话端点。返回当前登录用户的余额（单位为分）与流水分页。",
+        "operationId": "getBillingBalance",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "分页页码。",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页数量。",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "example": 20
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeBillingBalance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/billing/checkout": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "创建购买订单",
+        "description": "网页登录会话端点。按套餐与服务端价格创建购买订单（金额由服务端计算，请求体不含金额）；易支付通道返回收银跳转 URL，人工通道返回核销指引。",
+        "operationId": "createBillingCheckout",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "购买请求。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              },
+              "example": {
+                "duration": "monthly",
+                "plan_id": 2,
+                "provider": "epay"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeCheckout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/billing/manual-claim": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "提交人工核销申请",
+        "description": "网页登录会话端点。对本人待支付订单提交付款凭证备注，订单转为人工审核状态。",
+        "operationId": "createManualClaim",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "人工核销申请。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualClaimRequest"
+              },
+              "example": {
+                "note": "已转账，凭证尾号 1234",
+                "order_no": "JM20260920..."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeBillingOrder"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/billing/orders": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "我的订单列表",
+        "description": "网页登录会话端点。分页列出当前登录用户的购买订单。",
+        "operationId": "listBillingOrders",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "分页页码。",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页数量。",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "example": 20
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeBillingOrderPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/callbacks/payments/epay": {
+      "get": {
+        "tags": [
+          "公开元数据"
+        ],
+        "summary": "支付网关回调",
+        "description": "供支付网关服务器调用的异步通知端点。验签与金额比对通过后开通对应订单，返回纯文本 success 确认；验签失败返回 400。",
+        "operationId": "epayPaymentCallback",
+        "responses": {
+          "200": {
+            "description": "纯文本确认串",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "public"
+      }
+    },
     "/api/dns-change-sets": {
       "get": {
         "tags": [
@@ -3157,6 +3718,197 @@
           }
         },
         "x-jovemail-auth": "public"
+      }
+    },
+    "/api/plans": {
+      "get": {
+        "tags": [
+          "公开元数据"
+        ],
+        "summary": "套餐列表",
+        "description": "返回当前在售的套餐目录，含定价（单位为分）与配额维度快照 quota_json。",
+        "operationId": "listPublicPlans",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopePlanList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "public"
+      }
+    },
+    "/api/quota/usage": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "配额用量",
+        "description": "网页登录会话端点。返回当前登录用户在生效套餐下各配额维度的用量视图。limit 为 0 表示无上限，remaining 为 -1 表示无上限，reset_at 仅在周期重置维度上返回。",
+        "operationId": "quotaUsage",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeQuotaUsage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/remote-connection-groups": {
@@ -11760,6 +12512,169 @@
         ],
         "type": "object"
       },
+      "BalanceData": {
+        "additionalProperties": false,
+        "properties": {
+          "balance_cents": {
+            "description": "余额（单位为分）。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "entries": {
+            "$ref": "#/components/schemas/LedgerEntryPage"
+          }
+        },
+        "required": [
+          "balance_cents",
+          "entries"
+        ],
+        "type": "object"
+      },
+      "BillingOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration": {
+            "type": "string"
+          },
+          "expire_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "order_no": {
+            "type": "string"
+          },
+          "paid_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_trade_no": {
+            "type": "string"
+          },
+          "status": {
+            "description": "pending / paid / expired / cancelled / manual_review。",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "order_no",
+          "user_id",
+          "plan_id",
+          "duration",
+          "amount_cents",
+          "status",
+          "provider",
+          "provider_trade_no",
+          "expire_at",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "BillingOrderPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BillingOrder"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages"
+        ],
+        "type": "object"
+      },
+      "CheckoutData": {
+        "additionalProperties": false,
+        "properties": {
+          "instructions": {
+            "description": "人工核销指引；仅 manual 通道返回。",
+            "type": "string"
+          },
+          "order": {
+            "$ref": "#/components/schemas/BillingOrder"
+          },
+          "pay_url": {
+            "description": "易支付收银跳转地址；仅 epay 通道返回。",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "order",
+          "provider"
+        ],
+        "type": "object"
+      },
+      "CheckoutRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "duration": {
+            "description": "monthly / quarterly / yearly。",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "provider": {
+            "description": "可选 epay / manual；留空由服务端按可用通道选择。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id",
+          "duration"
+        ],
+        "type": "object"
+      },
       "ClearEmailsData": {
         "additionalProperties": false,
         "properties": {
@@ -11895,6 +12810,10 @@
       "EnvelopeAvailableDomains": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/AvailableDomainsData"
           },
@@ -11902,8 +12821,185 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeBillingBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BalanceData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeBillingOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BillingOrder"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeBillingOrderPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BillingOrderPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeCheckout": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CheckoutData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -11919,6 +13015,10 @@
       "EnvelopeClearEmails": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/ClearEmailsData"
           },
@@ -11926,8 +13026,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -11943,6 +13056,10 @@
       "EnvelopeDeleteMessage": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/DeleteMessageData"
           },
@@ -11950,8 +13067,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -11967,6 +13097,10 @@
       "EnvelopeDeleted": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/DeletedData"
           },
@@ -11974,8 +13108,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -11991,6 +13138,10 @@
       "EnvelopeGenerateEmail": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/GenerateEmailData"
           },
@@ -11998,8 +13149,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12015,6 +13179,10 @@
       "EnvelopeGeneric": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/GenericData"
           },
@@ -12022,8 +13190,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12039,6 +13220,10 @@
       "EnvelopeHealth": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/HealthData"
           },
@@ -12046,8 +13231,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12063,6 +13261,10 @@
       "EnvelopeMailboxDelete": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/DeleteMailboxData"
           },
@@ -12070,8 +13272,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12087,6 +13302,10 @@
       "EnvelopeMailboxPage": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/MailboxPage"
           },
@@ -12094,8 +13313,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12111,6 +13343,10 @@
       "EnvelopeMarkRead": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/MarkReadData"
           },
@@ -12118,8 +13354,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12135,6 +13384,10 @@
       "EnvelopeMessageDetail": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/MessageDetail"
           },
@@ -12142,8 +13395,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12159,6 +13425,10 @@
       "EnvelopeMessagePage": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/MessagePage"
           },
@@ -12166,8 +13436,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12183,6 +13466,10 @@
       "EnvelopeNextEmail": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/NextEmailData"
           },
@@ -12190,8 +13477,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12207,6 +13507,10 @@
       "EnvelopeOk": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/OkData"
           },
@@ -12214,8 +13518,62 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopePlanList": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PlanListData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12231,6 +13589,10 @@
       "EnvelopePublicShared": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "oneOf": [
               {
@@ -12245,8 +13607,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12262,6 +13637,10 @@
       "EnvelopePublicSharedMailboxMessage": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/PublicSharedMailboxMessage"
           },
@@ -12269,8 +13648,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12286,6 +13678,10 @@
       "EnvelopePublicSharedMailboxMessages": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/MessagePage"
           },
@@ -12293,8 +13689,65 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeQuotaUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/QuotaUsageItem"
+            },
+            "type": "array"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12310,6 +13763,10 @@
       "EnvelopeRemoteAliases": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/RemoteAlias"
@@ -12320,8 +13777,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12337,6 +13807,10 @@
       "EnvelopeRemoteAutoAuthJob": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteAutoAuthJob"
           },
@@ -12344,8 +13818,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12361,6 +13848,10 @@
       "EnvelopeRemoteAutoAuthJobList": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/RemoteAutoAuthJob"
@@ -12371,8 +13862,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12388,6 +13892,10 @@
       "EnvelopeRemoteAutoAuthStop": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "additionalProperties": false,
             "properties": {
@@ -12408,8 +13916,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12425,6 +13946,10 @@
       "EnvelopeRemoteBatchImport": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteBatchImportData"
           },
@@ -12432,8 +13957,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12449,6 +13987,10 @@
       "EnvelopeRemoteBulkRead": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteBulkReadResult"
           },
@@ -12456,8 +13998,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12473,6 +14028,10 @@
       "EnvelopeRemoteBulkResults": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteBulkResultsData"
           },
@@ -12480,8 +14039,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12497,6 +14069,10 @@
       "EnvelopeRemoteConnection": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteConnection"
           },
@@ -12504,8 +14080,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12521,6 +14110,10 @@
       "EnvelopeRemoteConnections": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/RemoteConnection"
@@ -12531,8 +14124,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12548,6 +14154,10 @@
       "EnvelopeRemoteExportVerify": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteExportVerifyData"
           },
@@ -12555,8 +14165,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12572,6 +14195,10 @@
       "EnvelopeRemoteGroup": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteConnectionGroup"
           },
@@ -12579,8 +14206,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12596,6 +14236,10 @@
       "EnvelopeRemoteGroups": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/RemoteConnectionGroup"
@@ -12606,8 +14250,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12623,6 +14280,10 @@
       "EnvelopeRemoteLiveResult": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteLiveResult"
           },
@@ -12630,8 +14291,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12647,6 +14321,10 @@
       "EnvelopeRemoteMailList": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteMailListData"
           },
@@ -12654,8 +14332,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12671,6 +14362,10 @@
       "EnvelopeRemoteMailNext": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteMailNextData"
           },
@@ -12678,8 +14373,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12695,6 +14403,10 @@
       "EnvelopeRemoteMessages": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/MessageSummary"
@@ -12705,8 +14417,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12722,6 +14447,10 @@
       "EnvelopeRemoteSyncResult": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteSyncResult"
           },
@@ -12729,8 +14458,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12746,6 +14488,10 @@
       "EnvelopeRemoteTag": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/RemoteConnectionTag"
           },
@@ -12753,8 +14499,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12770,6 +14529,10 @@
       "EnvelopeRemoteTags": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/RemoteConnectionTag"
@@ -12780,8 +14543,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12797,6 +14573,10 @@
       "EnvelopeShareLink": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/ShareLink"
           },
@@ -12804,8 +14584,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12821,6 +14614,10 @@
       "EnvelopeShareLinkAccessLogs": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/ShareLinkAccessLogPage"
           },
@@ -12828,8 +14625,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12845,6 +14655,10 @@
       "EnvelopeShareLinkPage": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/ShareLinkPage"
           },
@@ -12852,8 +14666,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12869,6 +14696,10 @@
       "EnvelopeStats": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/StatsData"
           },
@@ -12876,8 +14707,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12893,6 +14737,10 @@
       "EnvelopeVersion": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/VersionData"
           },
@@ -12900,8 +14748,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12917,6 +14778,10 @@
       "EnvelopeWebhook": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/WebhookEndpoint"
           },
@@ -12924,8 +14789,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12941,6 +14819,10 @@
       "EnvelopeWebhookDeliveries": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/WebhookDeliveryPage"
           },
@@ -12948,8 +14830,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12965,6 +14860,10 @@
       "EnvelopeWebhookDelivery": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/WebhookDelivery"
           },
@@ -12972,8 +14871,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -12989,6 +14901,10 @@
       "EnvelopeWebhookPage": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "$ref": "#/components/schemas/WebhookEndpointPage"
           },
@@ -12996,8 +14912,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -13013,6 +14942,10 @@
       "ErrorEnvelope": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "nullable": true
           },
@@ -13020,8 +14953,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"
@@ -13184,6 +15130,72 @@
         ],
         "type": "object"
       },
+      "LedgerEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "delta_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "ref_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "delta_cents",
+          "reason",
+          "ref_id",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "LedgerEntryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerEntry"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages"
+        ],
+        "type": "object"
+      },
       "Mailbox": {
         "additionalProperties": false,
         "properties": {
@@ -13270,6 +15282,24 @@
           "per_page",
           "total",
           "total_pages"
+        ],
+        "type": "object"
+      },
+      "ManualClaimRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "description": "付款凭证备注。",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "order_no": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_no",
+          "note"
         ],
         "type": "object"
       },
@@ -13512,6 +15542,88 @@
         },
         "type": "object"
       },
+      "Plan": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration_days": {
+            "description": "周期套餐有效期天数；0 表示永久。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_monthly_cents": {
+            "description": "月价（单位为分）；0 表示不可购买。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_quarterly_cents": {
+            "description": "季价展示值（单位为分）。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_yearly_cents": {
+            "description": "年价展示值（单位为分）。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "quota_json": {
+            "description": "配额维度快照 JSON（dimension -\u003e 上限；-1 表示无限）。",
+            "type": "string"
+          },
+          "sort_order": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "sort_order",
+          "is_active",
+          "price_monthly_cents",
+          "price_quarterly_cents",
+          "price_yearly_cents",
+          "quota_json",
+          "duration_days"
+        ],
+        "type": "object"
+      },
+      "PlanListData": {
+        "additionalProperties": false,
+        "properties": {
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/Plan"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plans"
+        ],
+        "type": "object"
+      },
       "PublicSharedLocked": {
         "additionalProperties": false,
         "properties": {
@@ -13660,6 +15772,77 @@
           "email",
           "message_count",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "QuotaDimensionUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "触发超限的有效上限；0 表示无上限。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "used": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "used",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "QuotaUpgrade": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "description": "达限后的升级出路（前端定价页）。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "QuotaUsageItem": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "有效上限；0 表示无上限。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "配额维度名，如 api_call_daily。",
+            "type": "string"
+          },
+          "remaining": {
+            "description": "剩余量；-1 表示无上限。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "used": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "used",
+          "limit",
+          "remaining"
         ],
         "type": "object"
       },
@@ -14849,6 +17032,10 @@
       "SuccessEnvelope": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
           "data": {
             "additionalProperties": true,
             "type": "object"
@@ -14857,8 +17044,21 @@
             "nullable": true,
             "type": "string"
           },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "success": {
             "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"

@@ -70,6 +70,9 @@ type User struct {
 	PublicMailboxToday    int64      `gorm:"not null;default:0" json:"public_mailbox_today"`
 	PublicMailboxDate     string     `gorm:"size:10;not null;default:''" json:"public_mailbox_date"`
 	PrivateMailboxCreated int64      `gorm:"not null;default:0" json:"private_mailbox_created"`
+	// 月度配额桶：month_key 为 "2006-01" 本地月键，跨月首用即重置（不等月首日）。
+	MonthUsed int64  `gorm:"not null;default:0" json:"month_used"`
+	MonthKey  string `gorm:"size:7;not null;default:''" json:"month_key"`
 	OnboardingRequired    bool       `gorm:"not null;default:false" json:"onboarding_required"`
 	OnboardingCompletedAt *time.Time `json:"onboarding_completed_at,omitempty"`
 	OnboardingSkippedAt   *time.Time `json:"onboarding_skipped_at,omitempty"`

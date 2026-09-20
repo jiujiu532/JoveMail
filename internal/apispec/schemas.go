@@ -57,6 +57,18 @@ func envelopeSchema(data any) Schema {
 		"data":    data,
 		"error":   nullable(stringSchema("")),
 		"usage":   schemaRef("Usage"),
+		// 结构化 429 附加字段：仅配额超限响应出现。
+		"code": Schema{
+			"type":        "string",
+			"description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+		},
+		"quota": nullable(schemaRef("QuotaDimensionUsage")),
+		"reset_at": Schema{
+			"nullable": true,
+			"type":     "string",
+			"format":   "date-time",
+		},
+		"upgrade": nullable(schemaRef("QuotaUpgrade")),
 	})
 }
 
@@ -661,6 +673,144 @@ func Schemas() map[string]Schema {
 			"additionalProperties": true,
 			"description":          "扩展端点的通用 JSON 载荷。",
 		},
+		"QuotaUsageItem": objectSchema([]string{"name", "used", "limit", "remaining"}, map[string]any{
+			"name": Schema{
+				"type":        "string",
+				"description": "配额维度名，如 api_call_daily。",
+			},
+			"used": integerSchema("int64"),
+			"limit": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "有效上限；0 表示无上限。",
+			},
+			"remaining": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "剩余量；-1 表示无上限。",
+			},
+			"reset_at": Schema{
+				"nullable": true,
+				"type":     "string",
+				"format":   "date-time",
+			},
+		}),
+		"QuotaDimensionUsage": objectSchema([]string{"name", "used", "limit"}, map[string]any{
+			"name": stringSchema(""),
+			"used": integerSchema("int64"),
+			"limit": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "触发超限的有效上限；0 表示无上限。",
+			},
+		}),
+		"QuotaUpgrade": objectSchema([]string{"url"}, map[string]any{
+			"url": Schema{
+				"type":        "string",
+				"description": "达限后的升级出路（前端定价页）。",
+			},
+		}),
+		"Plan": objectSchema([]string{"id", "code", "name", "sort_order", "is_active", "price_monthly_cents", "price_quarterly_cents", "price_yearly_cents", "quota_json", "duration_days"}, map[string]any{
+			"id":         integerSchema("uint64"),
+			"code":       stringSchema(""),
+			"name":       stringSchema(""),
+			"sort_order": integerSchema("int32"),
+			"is_active":  boolSchema(),
+			"price_monthly_cents": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "月价（单位为分）；0 表示不可购买。",
+			},
+			"price_quarterly_cents": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "季价展示值（单位为分）。",
+			},
+			"price_yearly_cents": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "年价展示值（单位为分）。",
+			},
+			"quota_json": Schema{
+				"type":        "string",
+				"description": "配额维度快照 JSON（dimension -> 上限；-1 表示无限）。",
+			},
+			"duration_days": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "周期套餐有效期天数；0 表示永久。",
+			},
+			"created_at": stringSchema("date-time"),
+			"updated_at": stringSchema("date-time"),
+		}),
+		"PlanListData": objectSchema([]string{"plans"}, map[string]any{
+			"plans": arraySchema(schemaRef("Plan")),
+		}),
+		"BillingOrder": objectSchema([]string{"id", "order_no", "user_id", "plan_id", "duration", "amount_cents", "status", "provider", "provider_trade_no", "expire_at", "created_at"}, map[string]any{
+			"id":           integerSchema("uint64"),
+			"order_no":     stringSchema(""),
+			"user_id":      integerSchema("uint64"),
+			"plan_id":      integerSchema("uint64"),
+			"duration":     stringSchema(""),
+			"amount_cents": integerSchema("int64"),
+			"status": Schema{
+				"type":        "string",
+				"description": "pending / paid / expired / cancelled / manual_review。",
+			},
+			"provider":          stringSchema(""),
+			"provider_trade_no": stringSchema(""),
+			"paid_at":           nullable(stringSchema("date-time")),
+			"expire_at":         stringSchema("date-time"),
+			"created_at":        stringSchema("date-time"),
+		}),
+		"BillingOrderPage": pageSchema(schemaRef("BillingOrder")),
+		"CheckoutRequest": objectSchema([]string{"plan_id", "duration"}, map[string]any{
+			"plan_id": integerSchema("uint64"),
+			"duration": Schema{
+				"type":        "string",
+				"description": "monthly / quarterly / yearly。",
+			},
+			"provider": Schema{
+				"type":        "string",
+				"description": "可选 epay / manual；留空由服务端按可用通道选择。",
+			},
+		}),
+		"CheckoutData": objectSchema([]string{"order", "provider"}, map[string]any{
+			"order":    schemaRef("BillingOrder"),
+			"provider": stringSchema(""),
+			"pay_url": Schema{
+				"type":        "string",
+				"description": "易支付收银跳转地址；仅 epay 通道返回。",
+			},
+			"instructions": Schema{
+				"type":        "string",
+				"description": "人工核销指引；仅 manual 通道返回。",
+			},
+		}),
+		"ManualClaimRequest": objectSchema([]string{"order_no", "note"}, map[string]any{
+			"order_no": stringSchema(""),
+			"note": Schema{
+				"type":        "string",
+				"maxLength":   500,
+				"description": "付款凭证备注。",
+			},
+		}),
+		"LedgerEntry": objectSchema([]string{"id", "delta_cents", "reason", "ref_id", "created_at"}, map[string]any{
+			"id":          integerSchema("uint64"),
+			"delta_cents": integerSchema("int64"),
+			"reason":      stringSchema(""),
+			"ref_id":      stringSchema(""),
+			"created_at":  stringSchema("date-time"),
+		}),
+		"LedgerEntryPage": pageSchema(schemaRef("LedgerEntry")),
+		"BalanceData": objectSchema([]string{"balance_cents", "entries"}, map[string]any{
+			"balance_cents": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "余额（单位为分）。",
+			},
+			"entries": schemaRef("LedgerEntryPage"),
+		}),
 	}
 }
 
@@ -710,6 +860,12 @@ func EnvelopeSchemas() map[string]Schema {
 	out["EnvelopeRemoteAliases"] = envelopeSchema(arraySchema(schemaRef("RemoteAlias")))
 	out["EnvelopeRemoteGroups"] = envelopeSchema(arraySchema(schemaRef("RemoteConnectionGroup")))
 	out["EnvelopeRemoteTags"] = envelopeSchema(arraySchema(schemaRef("RemoteConnectionTag")))
+	out["EnvelopeQuotaUsage"] = envelopeSchema(arraySchema(schemaRef("QuotaUsageItem")))
+	out["EnvelopePlanList"] = envelopeSchema(schemaRef("PlanListData"))
+	out["EnvelopeCheckout"] = envelopeSchema(schemaRef("CheckoutData"))
+	out["EnvelopeBillingOrder"] = envelopeSchema(schemaRef("BillingOrder"))
+	out["EnvelopeBillingOrderPage"] = envelopeSchema(schemaRef("BillingOrderPage"))
+	out["EnvelopeBillingBalance"] = envelopeSchema(schemaRef("BalanceData"))
 	out["EnvelopePublicShared"] = envelopeSchema(Schema{"oneOf": []any{
 		schemaRef("PublicSharedLocked"),
 		schemaRef("PublicSharedMailbox"),

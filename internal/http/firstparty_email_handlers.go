@@ -11,6 +11,7 @@ import (
 
 	"jovemail/internal/mailhtml"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -121,6 +122,11 @@ func (h *Handler) generateEmail(c *gin.Context) {
 				var httpErr httpStatusError
 				if errors.As(err, &httpErr) {
 					fail(c, httpErr.Status, httpErr.Message)
+					return
+				}
+				var exhausted *quota.ErrQuotaExhausted
+				if errors.As(err, &exhausted) {
+					failQuota(c, exhausted)
 					return
 				}
 				fail(c, http.StatusInternalServerError, err.Error())

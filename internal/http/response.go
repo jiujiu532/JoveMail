@@ -3,9 +3,11 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 )
@@ -13,11 +15,32 @@ import (
 const apiKeyContext = "api_key"
 const internalErrorMessage = "internal server error"
 
+// quotaExhaustedCode 是结构化 429 信封的机器可读错误码。
+const quotaExhaustedCode = "QUOTA_EXHAUSTED"
+
+// quotaUpgradeURL 是达限后的升级出路（前端定价页 hash 路由）。
+const quotaUpgradeURL = "#/pricing"
+
+type quotaInfo struct {
+	Name  string `json:"name"`
+	Used  int64  `json:"used"`
+	Limit int64  `json:"limit"`
+}
+
+type quotaUpgrade struct {
+	URL string `json:"url"`
+}
+
 type envelope struct {
 	Success bool              `json:"success"`
 	Data    any               `json:"data"`
 	Error   any               `json:"error"`
 	Usage   map[string]string `json:"usage,omitempty"`
+	// 结构化 429 附加字段：仅配额超限时出现；error 仍为字符串以兼容既有客户端。
+	Code    string        `json:"code,omitempty"`
+	Quota   *quotaInfo    `json:"quota,omitempty"`
+	ResetAt *time.Time    `json:"reset_at,omitempty"`
+	Upgrade *quotaUpgrade `json:"upgrade,omitempty"`
 }
 
 func ok(c *gin.Context, data any) {
@@ -71,6 +94,50 @@ func publicServerErrorMessage(status int) string {
 		return message
 	}
 	return internalErrorMessage
+}
+
+// quotaExhaustedMessage 返回维度对应的人类可读文案；既有文案保持不变，
+// 结构化信息由 code/quota/reset_at/upgrade 字段承载。
+func quotaExhaustedMessage(dim quota.Dimension) string {
+	switch dim {
+	case quota.DimAPICallDaily:
+		return "user daily quota exceeded"
+	case quota.DimAPICallTotal:
+		return "user total quota exceeded"
+	case quota.DimAPICallMonthly:
+		return "user monthly quota exceeded"
+	case quota.DimPublicMailboxDaily:
+		return "公开邮箱每日创建额度已用完"
+	default:
+		return "quota exceeded"
+	}
+}
+
+// failQuota 输出结构化 429 信封：error 文案 + code + quota{name,used,limit}
+// + reset_at + upgrade 出路，供前端做升级引导与倒计时。
+func failQuota(c *gin.Context, exhausted *quota.ErrQuotaExhausted) {
+	if exhausted == nil {
+		exhausted = &quota.ErrQuotaExhausted{}
+	}
+	var resetAt *time.Time
+	if !exhausted.ResetAt.IsZero() {
+		value := exhausted.ResetAt
+		resetAt = &value
+	}
+	c.JSON(http.StatusTooManyRequests, envelope{
+		Success: false,
+		Data:    nil,
+		Error:   quotaExhaustedMessage(exhausted.Dimension),
+		Usage:   usage(c),
+		Code:    quotaExhaustedCode,
+		Quota: &quotaInfo{
+			Name:  string(exhausted.Dimension),
+			Used:  exhausted.Used,
+			Limit: exhausted.Limit,
+		},
+		ResetAt: resetAt,
+		Upgrade: &quotaUpgrade{URL: quotaUpgradeURL},
+	})
 }
 
 func logInternalHTTPError(c *gin.Context, status int, message string) {

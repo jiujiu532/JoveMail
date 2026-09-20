@@ -13,15 +13,14 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
-	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/observability"
+	"jovemail/internal/quota"
 	"jovemail/internal/ratelimit"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"golang.org/x/time/rate"
-	"gorm.io/gorm"
 )
 
 const userContext = "user"
@@ -559,41 +558,20 @@ func (h *Handler) consumeUserQuota(c *gin.Context) bool {
 	if user == nil || user.Role == models.UserRoleAdmin {
 		return true
 	}
-	now := time.Now()
-	// 日额度语义与 API Key 对齐：0=无限；同日 used_today >= daily_limit 拒绝；跨日重置。
-	// 跨天判据改为 Go 侧预算好的本地日午夜时刻，SQL 只做纯时间戳比较，
-	// 避免 SQLite/Postgres 的 DATE() 按各自方言（偏移量换算/会话时区）切日导致口径矛盾。
-	todayStart := localday.StartOf(now)
-	result := h.DB.Model(&models.User{}).
-		Where("id = ? AND enabled = ?", user.ID, true).
-		Where("(daily_limit = 0 OR last_used_at IS NULL OR last_used_at < ? OR used_today < daily_limit)", todayStart).
-		Where("(total_limit = 0 OR total_used < total_limit)").
-		Updates(map[string]interface{}{
-			"used_today":   gorm.Expr("CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN 1 ELSE used_today + 1 END", todayStart),
-			"total_used":   gorm.Expr("total_used + 1"),
-			"last_used_at": now,
-		})
-	if result.Error != nil {
-		fail(c, http.StatusInternalServerError, result.Error.Error())
-		return false
-	}
-	if result.RowsAffected == 0 {
-		var fresh models.User
-		if err := h.DB.First(&fresh, "id = ?", user.ID).Error; err == nil {
-			if !fresh.Enabled {
-				fail(c, http.StatusForbidden, "user disabled")
-				return false
-			}
-			if fresh.TotalLimit > 0 && fresh.TotalUsed >= fresh.TotalLimit {
-				fail(c, http.StatusTooManyRequests, "user total quota exceeded")
-				return false
-			}
-			if fresh.DailyLimit > 0 && fresh.UsedToday >= fresh.DailyLimit && fresh.LastUsedAt != nil && localday.Same(*fresh.LastUsedAt, now) {
-				fail(c, http.StatusTooManyRequests, "user daily quota exceeded")
-				return false
-			}
+	// 单条条件 UPDATE 原子消费日额度（plan/override + 遗留 DailyLimit 折算）、
+	// 月桶（month_used/month_key）与遗留总量额度；超限返回结构化 429 信封。
+	if err := quota.Consume(h.DB, user.ID, quota.DimAPICallDaily, 1); err != nil {
+		var disabled *quota.ErrUserDisabled
+		if errors.As(err, &disabled) {
+			fail(c, http.StatusForbidden, "user disabled")
+			return false
 		}
-		fail(c, http.StatusTooManyRequests, "user quota exceeded")
+		var exhausted *quota.ErrQuotaExhausted
+		if errors.As(err, &exhausted) {
+			failQuota(c, exhausted)
+			return false
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
 		return false
 	}
 	if err := h.DB.First(user, "id = ?", user.ID).Error; err != nil {

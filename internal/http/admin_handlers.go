@@ -14,6 +14,7 @@ import (
 	"jovemail/internal/emaildelivery"
 	"jovemail/internal/jobs"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -912,7 +913,14 @@ func (h *Handler) mailboxStats(c *gin.Context) {
 	if user.Role == models.UserRoleAdmin {
 		publicLimit = 0
 	}
-	apiKeyPublicLimit := apiKeyPublicMailboxDailyLimit(user, quotaSettings)
+	// 公开邮箱日额度展示与执法同源：quota.ResolveDimension 折算 plan/override
+	// 与全局帽；admin 会话侧展示仍按既有豁免置 0。
+	effectivePublic, err := quota.ResolveDimension(h.DB, ownerID, quota.DimPublicMailboxDaily)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	apiKeyPublicLimit := effectivePublic.Limit
 	hasPublicDomain, err := hasRootReadyPublicDomain(h.DB, ownerID)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -940,14 +948,6 @@ func isSameLocalDate(dateStr string) bool {
 		return false
 	}
 	return dateStr == time.Now().Format("2006-01-02")
-}
-
-func apiKeyPublicMailboxDailyLimit(user models.User, settings *models.SystemQuotaSettings) int64 {
-	limit := settings.UserDailyPublicMailboxLimit
-	if user.DailyLimit > 0 && (limit == 0 || user.DailyLimit < limit) {
-		limit = user.DailyLimit
-	}
-	return limit
 }
 
 func (h *Handler) adminLoginSettings(c *gin.Context) {

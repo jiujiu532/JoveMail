@@ -4,6 +4,106 @@
  */
 
 export interface paths {
+    "/api/billing/balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的余额
+         * @description 网页登录会话端点。返回当前登录用户的余额（单位为分）与流水分页。
+         */
+        get: operations["getBillingBalance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/billing/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 创建购买订单
+         * @description 网页登录会话端点。按套餐与服务端价格创建购买订单（金额由服务端计算，请求体不含金额）；易支付通道返回收银跳转 URL，人工通道返回核销指引。
+         */
+        post: operations["createBillingCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/billing/manual-claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交人工核销申请
+         * @description 网页登录会话端点。对本人待支付订单提交付款凭证备注，订单转为人工审核状态。
+         */
+        post: operations["createManualClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/billing/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的订单列表
+         * @description 网页登录会话端点。分页列出当前登录用户的购买订单。
+         */
+        get: operations["listBillingOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/callbacks/payments/epay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 支付网关回调
+         * @description 供支付网关服务器调用的异步通知端点。验签与金额比对通过后开通对应订单，返回纯文本 success 确认；验签失败返回 400。
+         */
+        get: operations["epayPaymentCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dns-change-sets": {
         parameters: {
             query?: never;
@@ -512,6 +612,46 @@ export interface paths {
          * @description 返回 YAML 格式的 OpenAPI 文档。
          */
         get: operations["openAPIYAML"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 套餐列表
+         * @description 返回当前在售的套餐目录，含定价（单位为分）与配额维度快照 quota_json。
+         */
+        get: operations["listPublicPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quota/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 配额用量
+         * @description 网页登录会话端点。返回当前登录用户在生效套餐下各配额维度的用量视图。limit 为 0 表示无上限，remaining 为 -1 表示无上限，reset_at 仅在周期重置维度上返回。
+         */
+        get: operations["quotaUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1715,6 +1855,63 @@ export interface components {
             public_domains: components["schemas"]["AvailableDomain"][];
             public_unavailable_reason?: string;
         };
+        BalanceData: {
+            /**
+             * Format: int64
+             * @description 余额（单位为分）。
+             */
+            balance_cents: number;
+            entries: components["schemas"]["LedgerEntryPage"];
+        };
+        BillingOrder: {
+            /** Format: int64 */
+            amount_cents: number;
+            /** Format: date-time */
+            created_at: string;
+            duration: string;
+            /** Format: date-time */
+            expire_at: string;
+            /** Format: uint64 */
+            id: number;
+            order_no: string;
+            /** Format: date-time */
+            paid_at?: string | null;
+            /** Format: uint64 */
+            plan_id: number;
+            provider: string;
+            provider_trade_no: string;
+            /** @description pending / paid / expired / cancelled / manual_review。 */
+            status: string;
+            /** Format: uint64 */
+            user_id: number;
+        };
+        BillingOrderPage: {
+            items: components["schemas"]["BillingOrder"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        CheckoutData: {
+            /** @description 人工核销指引；仅 manual 通道返回。 */
+            instructions?: string;
+            order: components["schemas"]["BillingOrder"];
+            /** @description 易支付收银跳转地址；仅 epay 通道返回。 */
+            pay_url?: string;
+            provider: string;
+        };
+        CheckoutRequest: {
+            /** @description monthly / quarterly / yearly。 */
+            duration: string;
+            /** Format: uint64 */
+            plan_id: number;
+            /** @description 可选 epay / manual；留空由服务端按可用通道选择。 */
+            provider?: string;
+        };
         ClearEmailsData: {
             cleared: boolean;
         };
@@ -1759,282 +1956,630 @@ export interface components {
             wildcard_requested?: boolean;
         };
         EnvelopeAvailableDomains: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["AvailableDomainsData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeBillingBalance: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["BalanceData"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeBillingOrder: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["BillingOrder"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeBillingOrderPage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["BillingOrderPage"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeCheckout: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["CheckoutData"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeClearEmails: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["ClearEmailsData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeDeleteMessage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["DeleteMessageData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeDeleted: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["DeletedData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeGenerateEmail: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["GenerateEmailData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeGeneric: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["GenericData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeHealth: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["HealthData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeMailboxDelete: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["DeleteMailboxData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeMailboxPage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["MailboxPage"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeMarkRead: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["MarkReadData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeMessageDetail: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["MessageDetail"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeMessagePage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["MessagePage"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeNextEmail: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["NextEmailData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeOk: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["OkData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopePlanList: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["PlanListData"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopePublicShared: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["PublicSharedLocked"] | components["schemas"]["PublicSharedMailbox"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopePublicSharedMailboxMessage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["PublicSharedMailboxMessage"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopePublicSharedMailboxMessages: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["MessagePage"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeQuotaUsage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["QuotaUsageItem"][];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteAliases: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteAlias"][];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteAutoAuthJob: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteAutoAuthJob"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteAutoAuthJobList: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteAutoAuthJob"][];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteAutoAuthStop: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: {
                 ok: boolean;
                 stop_requested: boolean;
             };
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteBatchImport: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteBatchImportData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteBulkRead: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteBulkReadResult"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteBulkResults: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteBulkResultsData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteConnection: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteConnection"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteConnections: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteConnection"][];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteExportVerify: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteExportVerifyData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteGroup: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteConnectionGroup"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteGroups: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteConnectionGroup"][];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteLiveResult: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteLiveResult"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteMailList: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteMailListData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteMailNext: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteMailNextData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteMessages: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["MessageSummary"][];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteSyncResult: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteSyncResult"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteTag: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteConnectionTag"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeRemoteTags: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["RemoteConnectionTag"][];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeShareLink: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["ShareLink"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeShareLinkAccessLogs: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["ShareLinkAccessLogPage"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeShareLinkPage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["ShareLinkPage"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeStats: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["StatsData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeVersion: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["VersionData"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeWebhook: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["WebhookEndpoint"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeWebhookDeliveries: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["WebhookDeliveryPage"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeWebhookDelivery: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["WebhookDelivery"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         EnvelopeWebhookPage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: components["schemas"]["WebhookEndpointPage"];
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         ErrorEnvelope: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: unknown;
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         GenerateEmailData: {
@@ -2087,6 +2632,27 @@ export interface components {
             /** Format: date-time */
             time: string;
         };
+        LedgerEntry: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            delta_cents: number;
+            /** Format: uint64 */
+            id: number;
+            reason: string;
+            ref_id: string;
+        };
+        LedgerEntryPage: {
+            items: components["schemas"]["LedgerEntry"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
         Mailbox: {
             /** Format: date-time */
             created_at: string;
@@ -2117,6 +2683,11 @@ export interface components {
             total: number;
             /** Format: int32 */
             total_pages: number;
+        };
+        ManualClaimRequest: {
+            /** @description 付款凭证备注。 */
+            note: string;
+            order_no: string;
         };
         MarkReadData: {
             id: string;
@@ -2193,6 +2764,44 @@ export interface components {
             /** Format: uri */
             url?: string;
         };
+        Plan: {
+            code: string;
+            /** Format: date-time */
+            created_at?: string;
+            /**
+             * Format: int64
+             * @description 周期套餐有效期天数；0 表示永久。
+             */
+            duration_days: number;
+            /** Format: uint64 */
+            id: number;
+            is_active: boolean;
+            name: string;
+            /**
+             * Format: int64
+             * @description 月价（单位为分）；0 表示不可购买。
+             */
+            price_monthly_cents: number;
+            /**
+             * Format: int64
+             * @description 季价展示值（单位为分）。
+             */
+            price_quarterly_cents: number;
+            /**
+             * Format: int64
+             * @description 年价展示值（单位为分）。
+             */
+            price_yearly_cents: number;
+            /** @description 配额维度快照 JSON（dimension -> 上限；-1 表示无限）。 */
+            quota_json: string;
+            /** Format: int32 */
+            sort_order: number;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        PlanListData: {
+            plans: components["schemas"]["Plan"][];
+        };
         PublicSharedLocked: {
             /** Format: date-time */
             expires_at?: string;
@@ -2241,6 +2850,38 @@ export interface components {
             local_part?: string;
             /** Format: int64 */
             message_count: number;
+        };
+        QuotaDimensionUsage: {
+            /**
+             * Format: int64
+             * @description 触发超限的有效上限；0 表示无上限。
+             */
+            limit: number;
+            name: string;
+            /** Format: int64 */
+            used: number;
+        };
+        QuotaUpgrade: {
+            /** @description 达限后的升级出路（前端定价页）。 */
+            url: string;
+        };
+        QuotaUsageItem: {
+            /**
+             * Format: int64
+             * @description 有效上限；0 表示无上限。
+             */
+            limit: number;
+            /** @description 配额维度名，如 api_call_daily。 */
+            name: string;
+            /**
+             * Format: int64
+             * @description 剩余量；-1 表示无上限。
+             */
+            remaining: number;
+            /** Format: date-time */
+            reset_at?: string | null;
+            /** Format: int64 */
+            used: number;
         };
         RemoteAlias: {
             /** Format: date-time */
@@ -2626,11 +3267,17 @@ export interface components {
             public_domains: number;
         };
         SuccessEnvelope: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
             data: {
                 [key: string]: unknown;
             };
             error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
             success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
         Usage: {
@@ -2745,6 +3392,468 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getBillingBalance: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 分页页码。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页数量。
+                 * @example 20
+                 */
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeBillingBalance"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createBillingCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 购买请求。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "duration": "monthly",
+                 *       "plan_id": 2,
+                 *       "provider": "epay"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CheckoutRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeCheckout"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createManualClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 人工核销申请。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "note": "已转账，凭证尾号 1234",
+                 *       "order_no": "JM20260920..."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ManualClaimRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeBillingOrder"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listBillingOrders: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 分页页码。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页数量。
+                 * @example 20
+                 */
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeBillingOrderPage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    epayPaymentCallback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 纯文本确认串 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listDNSChangeSets: {
         parameters: {
             query?: never;
@@ -5251,6 +6360,172 @@ export interface operations {
                 };
                 content: {
                     "application/yaml": string;
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listPublicPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopePlanList"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    quotaUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeQuotaUsage"];
                 };
             };
             /** @description 请求参数错误 */

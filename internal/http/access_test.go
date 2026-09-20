@@ -3320,8 +3320,8 @@ func TestSessionUserDailyQuotaIsEnforced(t *testing.T) {
 	if denied.Code != http.StatusTooManyRequests {
 		t.Fatalf("daily quota response = %d: %s", denied.Code, denied.Body.String())
 	}
-	if !strings.Contains(denied.Body.String(), "user daily quota exceeded") {
-		t.Fatalf("expected daily quota message, got %s", denied.Body.String())
+	if !strings.Contains(denied.Body.String(), `"code":"QUOTA_EXHAUSTED"`) || !strings.Contains(denied.Body.String(), `"name":"api_call_daily"`) {
+		t.Fatalf("expected structured quota envelope, got %s", denied.Body.String())
 	}
 	var refreshed models.User
 	if err := db.First(&refreshed, "id = ?", owner.ID).Error; err != nil {
@@ -3503,8 +3503,8 @@ func TestSessionUserDailyQuotaDoesNotResetEarlyUnderNegativeOffset(t *testing.T)
 	if denied.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected daily quota still enforced under negative offset, got %d: %s", denied.Code, denied.Body.String())
 	}
-	if !strings.Contains(denied.Body.String(), "user daily quota exceeded") {
-		t.Fatalf("expected daily quota message, got %s", denied.Body.String())
+	if !strings.Contains(denied.Body.String(), `"code":"QUOTA_EXHAUSTED"`) || !strings.Contains(denied.Body.String(), `"name":"api_call_daily"`) {
+		t.Fatalf("expected structured quota envelope, got %s", denied.Body.String())
 	}
 	var refreshed models.User
 	if err := db.First(&refreshed, "id = ?", owner.ID).Error; err != nil {
@@ -4823,6 +4823,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.RemoteRefreshJob{}, &models.RemoteRefreshLog{},
 		&models.RemoteAutoAuthJob{}, &models.RemoteAutoAuthItem{},
 		&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
+		&models.Plan{}, &models.UserQuotaOverride{}, &models.Order{}, &models.CreditLedger{},
 	); err != nil {
 		t.Fatal(err)
 	}

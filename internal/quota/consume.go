@@ -1,0 +1,165 @@
+package quota
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"jovemail/internal/localday"
+	"jovemail/internal/models"
+
+	"gorm.io/gorm"
+)
+
+// Consume 原子消费 n 个单位的指定维度配额；超限时返回 *ErrQuotaExhausted，
+// 用户被禁用时返回 *ErrUserDisabled。
+//
+// Batch 2 可消费维度：
+//   - DimAPICallDaily：日额度 + 月桶 + 遗留总量三条件合并在单条 UPDATE 内，
+//     保持既有「要么全记账、要么全不动」的原子语义。
+//   - DimPublicMailboxDaily：公开邮箱日额度（上限 = min(plan/override, 全局帽)）。
+//
+// 其余数量型维度（mailboxes_total / domains / ...）由 Batch 3 的创建路径
+// Count 检查接入，此处显式拒绝以免半成品执法。
+func Consume(db *gorm.DB, userID uint, dim Dimension, n int64) error {
+	if n <= 0 {
+		n = 1
+	}
+	switch dim {
+	case DimAPICallDaily:
+		return consumeAPICall(db, userID, n)
+	case DimPublicMailboxDaily:
+		return consumePublicMailboxDaily(db, userID, n)
+	default:
+		return fmt.Errorf("quota: dimension %q is not consumable", dim)
+	}
+}
+
+type apiCallLimits struct {
+	Daily   int64
+	Monthly int64
+	Total   int64
+}
+
+// resolveAPICallLimits 汇总 api_call_daily / api_call_monthly 的 plan 折算值
+// 与遗留 users 行帽（DailyLimit / TotalLimit）。
+func resolveAPICallLimits(db *gorm.DB, userID uint, now time.Time) (*resolutionContext, apiCallLimits, error) {
+	ctx, err := loadResolutionContext(db, userID, now)
+	if err != nil {
+		return nil, apiCallLimits{}, err
+	}
+	limits := apiCallLimits{
+		Daily:   dimensionLimit(ctx, DimAPICallDaily),
+		Monthly: ctx.quotaMap[DimAPICallMonthly],
+		Total:   ctx.user.TotalLimit,
+	}
+	return ctx, limits, nil
+}
+
+// consumeAPICall 以单条条件 UPDATE 同时消费日额度、月桶与遗留总量：
+// 任一条件不满足则整条不生效（RowsAffected=0），再回读分类失败原因。
+func consumeAPICall(db *gorm.DB, userID uint, n int64) error {
+	now := time.Now()
+	todayStart := localday.StartOf(now)
+	monthKey := MonthKey(now)
+	_, limits, err := resolveAPICallLimits(db, userID, now)
+	if err != nil {
+		return err
+	}
+	result := db.Model(&models.User{}).
+		Where("id = ? AND enabled = ?", userID, true).
+		Where("(? = 0 OR last_used_at IS NULL OR last_used_at < ? OR used_today + ? <= ?)", limits.Daily, todayStart, n, limits.Daily).
+		Where("(? = 0 OR month_key <> ? OR month_used + ? <= ?)", limits.Monthly, monthKey, n, limits.Monthly).
+		Where("(? = 0 OR total_used + ? <= ?)", limits.Total, n, limits.Total).
+		Updates(map[string]interface{}{
+			"used_today":   gorm.Expr("CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN ? ELSE used_today + ? END", todayStart, n, n),
+			"total_used":   gorm.Expr("total_used + ?", n),
+			"month_used":   gorm.Expr("CASE WHEN month_key = ? THEN month_used + ? ELSE ? END", monthKey, n, n),
+			"month_key":    monthKey,
+			"last_used_at": now,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("quota: consume api_call for user %d: %w", userID, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return classifyAPICallExhaustion(db, userID, limits, now)
+	}
+	return nil
+}
+
+// classifyAPICallExhaustion 回读用户行，判定消费被拒的具体维度。
+// 分类顺序与既有实现一致：禁用 → 遗留总量 → 日额度 → 月桶。
+func classifyAPICallExhaustion(db *gorm.DB, userID uint, limits apiCallLimits, now time.Time) error {
+	var fresh models.User
+	if err := db.First(&fresh, "id = ?", userID).Error; err != nil {
+		// 回读失败时退化为日维度超限，保持既有「宁可误报 429 不放行」的姿态。
+		return &ErrQuotaExhausted{Dimension: DimAPICallDaily, ResetAt: nextLocalMidnight(now)}
+	}
+	if !fresh.Enabled {
+		return &ErrUserDisabled{UserID: userID}
+	}
+	if limits.Total > 0 && fresh.TotalUsed >= limits.Total {
+		return &ErrQuotaExhausted{Dimension: DimAPICallTotal, Used: fresh.TotalUsed, Limit: limits.Total}
+	}
+	dailyUsed := int64(0)
+	if fresh.LastUsedAt != nil && localday.Same(*fresh.LastUsedAt, now) {
+		dailyUsed = fresh.UsedToday
+	}
+	if limits.Daily > 0 && dailyUsed >= limits.Daily {
+		return &ErrQuotaExhausted{Dimension: DimAPICallDaily, Used: dailyUsed, Limit: limits.Daily, ResetAt: nextLocalMidnight(now)}
+	}
+	monthlyUsed := int64(0)
+	if fresh.MonthKey == MonthKey(now) {
+		monthlyUsed = fresh.MonthUsed
+	}
+	if limits.Monthly > 0 && monthlyUsed >= limits.Monthly {
+		return &ErrQuotaExhausted{Dimension: DimAPICallMonthly, Used: monthlyUsed, Limit: limits.Monthly, ResetAt: nextLocalMonthStart(now)}
+	}
+	return &ErrQuotaExhausted{Dimension: DimAPICallDaily, Used: dailyUsed, Limit: limits.Daily, ResetAt: nextLocalMidnight(now)}
+}
+
+// consumePublicMailboxDaily 消费公开邮箱日创建额度。上限已折算
+// min(plan/override, SystemQuotaSettings 帽)，遗留 user.DailyLimit 双语义
+// 在此维度退役（不再叠加）。
+func consumePublicMailboxDaily(db *gorm.DB, userID uint, n int64) error {
+	now := time.Now()
+	today := now.Local().Format("2006-01-02")
+	limit, err := publicMailboxDailyLimit(db, userID, now)
+	if err != nil {
+		return err
+	}
+	result := db.Model(&models.User{}).
+		Where("id = ? AND enabled = ?", userID, true).
+		Where("(? = 0 OR public_mailbox_date <> ? OR public_mailbox_today + ? <= ?)", limit, today, n, limit).
+		Updates(map[string]interface{}{
+			"public_mailbox_created": gorm.Expr("public_mailbox_created + ?", n),
+			"public_mailbox_today":   gorm.Expr("CASE WHEN public_mailbox_date = ? THEN public_mailbox_today + ? ELSE ? END", today, n, n),
+			"public_mailbox_date":    today,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("quota: consume public_mailbox_daily for user %d: %w", userID, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		used := int64(0)
+		var fresh models.User
+		if err := db.First(&fresh, "id = ?", userID).Error; err == nil && fresh.PublicMailboxDate == today {
+			used = fresh.PublicMailboxToday
+		}
+		return &ErrQuotaExhausted{Dimension: DimPublicMailboxDaily, Used: used, Limit: limit, ResetAt: nextLocalMidnight(now)}
+	}
+	return nil
+}
+
+func publicMailboxDailyLimit(db *gorm.DB, userID uint, now time.Time) (int64, error) {
+	ctx, _, err := resolveAPICallLimits(db, userID, now)
+	if err != nil {
+		return 0, err
+	}
+	return dimensionLimit(ctx, DimPublicMailboxDaily), nil
+}
+
+// IsQuotaExhausted 报告 err 是否为配额超限错误。
+func IsQuotaExhausted(err error) bool {
+	var exhausted *ErrQuotaExhausted
+	return errors.As(err, &exhausted)
+}

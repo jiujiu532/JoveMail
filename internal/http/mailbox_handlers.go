@@ -7,6 +7,7 @@ import (
 
 	"jovemail/internal/db"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -264,7 +265,12 @@ func (h *Handler) applyMailboxAccounting(tx *gorm.DB, userID uint, d models.Doma
 		if err := incrementDomainMailboxCount(tx, d.ID, d, actor, settings); err != nil {
 			return err
 		}
-		return incrementUserPublicMailboxCount(tx, userID, settings, !actor.isAdmin())
+		if !actor.isAdmin() {
+			// 非管理员走 quota 单源执法：上限 = min(plan/override, 全局公开邮箱日额度帽)。
+			return quota.Consume(tx, userID, quota.DimPublicMailboxDaily, 1)
+		}
+		// 管理员照旧无条件计数。
+		return incrementUserPublicMailboxCount(tx, userID)
 	}
 	if err := tx.Model(&models.Domain{}).Where("id = ?", d.ID).Update("mailbox_created_count", gorm.Expr("mailbox_created_count + 1")).Error; err != nil {
 		return err
@@ -304,25 +310,14 @@ func incrementDomainMailboxCount(tx *gorm.DB, domainID uint, d models.Domain, ac
 	return nil
 }
 
-func incrementUserPublicMailboxCount(tx *gorm.DB, userID uint, settings *models.SystemQuotaSettings, enforceDailyLimit bool) error {
+// incrementUserPublicMailboxCount 无条件自增公开邮箱计数器，仅供 admin 豁免
+// 路径使用；非管理员的执法版走 quota.Consume(DimPublicMailboxDaily)。
+func incrementUserPublicMailboxCount(tx *gorm.DB, userID uint) error {
 	today := time.Now().Format("2006-01-02")
-	query := tx.Model(&models.User{}).Where("id = ? AND enabled = ?", userID, true)
-	if enforceDailyLimit {
-		if settings.UserDailyPublicMailboxLimit > 0 {
-			query = query.Where("public_mailbox_date <> ? OR public_mailbox_today < ?", today, settings.UserDailyPublicMailboxLimit)
-		}
-		query = query.Where("daily_limit = 0 OR public_mailbox_date <> ? OR public_mailbox_today < daily_limit", today)
-	}
-	result := query.Updates(map[string]interface{}{
+	result := tx.Model(&models.User{}).Where("id = ? AND enabled = ?", userID, true).Updates(map[string]interface{}{
 		"public_mailbox_created": gorm.Expr("public_mailbox_created + 1"),
 		"public_mailbox_today":   gorm.Expr("CASE WHEN public_mailbox_date = ? THEN public_mailbox_today + 1 ELSE 1 END", today),
 		"public_mailbox_date":    today,
 	})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return httpStatusError{Status: http.StatusTooManyRequests, Message: "公开邮箱每日创建额度已用完"}
-	}
-	return nil
+	return result.Error
 }

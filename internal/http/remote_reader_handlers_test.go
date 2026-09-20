@@ -37,6 +37,10 @@ func newRemoteHandlerTest(t *testing.T) (*Handler, *models.User, *models.User) {
 		&models.Message{},
 		&models.RemoteLiveMailClaim{},
 		&models.AuditLog{},
+		// quota 包 fail-closed：配额解析依赖的表必须存在。
+		&models.Plan{},
+		&models.UserQuotaOverride{},
+		&models.SystemQuotaSettings{},
 	); err != nil {
 		t.Fatal(err)
 	}
