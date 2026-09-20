@@ -1,8 +1,12 @@
 package billing
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +17,11 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
+
+// sealedTestOpener 是测试用 SecretOpener：无论密文是什么都返回固定明文 key。
+type sealedTestOpener struct{}
+
+func (sealedTestOpener) Open(string) (string, error) { return "test-epay-key", nil }
 
 func openTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -191,6 +200,11 @@ func TestFulfillOrderSkipsExpiredOrder(t *testing.T) {
 	user := seedUser(t, database, "expired@example.test")
 	plan := seedPlan(t, database, "plus", 990, true)
 	order := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusExpired)
+	// 迟到回调宽限窗口（24h）之外：拒绝履约。
+	if err := database.Model(&models.Order{}).Where("id = ?", order.ID).
+		Update("expire_at", time.Now().Add(-30*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	_, status, err := FulfillOrder(database, order.OrderNo, "EXT-2")
 	if err != nil {
@@ -205,6 +219,188 @@ func TestFulfillOrderSkipsExpiredOrder(t *testing.T) {
 	}
 	if fresh.PlanID != nil {
 		t.Fatalf("expired order must not assign plan, got plan %d", *fresh.PlanID)
+	}
+	var reloaded models.Order
+	if err := database.First(&reloaded, "order_no = ?", order.OrderNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Status != models.OrderStatusExpired {
+		t.Fatalf("order status = %s, want untouched expired", reloaded.Status)
+	}
+}
+
+func TestFulfillOrderRevivesExpiredWithinGrace(t *testing.T) {
+	database := openTestDB(t)
+	user := seedUser(t, database, "late@example.test")
+	plan := seedPlan(t, database, "plus", 990, true)
+
+	// 29h 前过期：仍在 24h 宽限窗口内，验签+金额一致的回调照常履约。
+	order := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusExpired)
+	if err := database.Model(&models.Order{}).Where("id = ?", order.ID).
+		Update("expire_at", time.Now().Add(-29*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	fulfilled, status, err := FulfillOrder(database, order.OrderNo, "EXT-LATE")
+	if err != nil || status != FulfillNew {
+		t.Fatalf("grace fulfill status=%v err=%v, want FulfillNew", status, err)
+	}
+	if fulfilled.Status != models.OrderStatusPaid || fulfilled.PaidAt == nil {
+		t.Fatalf("order = %+v, want paid", fulfilled)
+	}
+	var buyer models.User
+	if err := database.First(&buyer, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if buyer.PlanID == nil || *buyer.PlanID != plan.ID {
+		t.Fatalf("buyer plan_id = %v, want %d", buyer.PlanID, plan.ID)
+	}
+	var ledgerCount int64
+	if err := database.Model(&models.CreditLedger{}).
+		Where("user_id = ? AND ref_id = ?", user.ID, order.OrderNo).
+		Count(&ledgerCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ledgerCount != 1 {
+		t.Fatalf("ledger rows = %d, want 1", ledgerCount)
+	}
+
+	// 复活后重放回调：幂等命中，不再入账。
+	_, status, err = FulfillOrder(database, order.OrderNo, "EXT-LATE")
+	if err != nil || status != FulfillAlready {
+		t.Fatalf("replay status=%v err=%v, want FulfillAlready", status, err)
+	}
+}
+
+func TestAssignUserPlanClearsLegacyDailyLimit(t *testing.T) {
+	database := openTestDB(t)
+	user := seedUser(t, database, "legacy-limit@example.test")
+	if err := database.Model(&models.User{}).Where("id = ?", user.ID).
+		Update("daily_limit", 1000).Error; err != nil {
+		t.Fatal(err)
+	}
+	plan := seedPlan(t, database, "plus", 990, true)
+	order := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusPending)
+
+	if _, status, err := FulfillOrder(database, order.OrderNo, "EXT-DL"); err != nil || status != FulfillNew {
+		t.Fatalf("fulfill status=%v err=%v", status, err)
+	}
+	var buyer models.User
+	if err := database.First(&buyer, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if buyer.DailyLimit != 0 {
+		t.Fatalf("daily_limit = %d, want 0 after plan activation", buyer.DailyLimit)
+	}
+
+	// TotalLimit 不受开通影响。
+	if err := database.Model(&models.User{}).Where("id = ?", user.ID).
+		Update("total_limit", 5000).Error; err != nil {
+		t.Fatal(err)
+	}
+	order2 := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusPending)
+	if _, status, err := FulfillOrder(database, order2.OrderNo, "EXT-DL2"); err != nil || status != FulfillNew {
+		t.Fatalf("second fulfill status=%v err=%v", status, err)
+	}
+	var again models.User
+	if err := database.First(&again, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if again.TotalLimit != 5000 {
+		t.Fatalf("total_limit = %d, want untouched 5000", again.TotalLimit)
+	}
+	if again.DailyLimit != 0 {
+		t.Fatalf("daily_limit = %d, want still 0", again.DailyLimit)
+	}
+}
+
+func TestAssignUserPlanKeepsPermanentOnSamePlanRenewal(t *testing.T) {
+	database := openTestDB(t)
+	user := seedUser(t, database, "permanent@example.test")
+	plan := seedPlan(t, database, "pro", 2990, true)
+	// 永久指派：PlanID 相同、PlanExpiresAt=nil。
+	if err := database.Model(&models.User{}).Where("id = ?", user.ID).
+		Updates(map[string]interface{}{"plan_id": plan.ID, "plan_expires_at": nil}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	order := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusPending)
+	if _, status, err := FulfillOrder(database, order.OrderNo, "EXT-PERM"); err != nil || status != FulfillNew {
+		t.Fatalf("fulfill status=%v err=%v", status, err)
+	}
+	var buyer models.User
+	if err := database.First(&buyer, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if buyer.PlanExpiresAt != nil {
+		t.Fatalf("plan_expires_at = %v, want nil (permanent preserved)", buyer.PlanExpiresAt)
+	}
+	if buyer.PlanID == nil || *buyer.PlanID != plan.ID {
+		t.Fatalf("plan_id = %v, want %d", buyer.PlanID, plan.ID)
+	}
+
+	// 跨档购买仍按现在起算（永久不阻止换档起算新周期）。
+	other := seedPlan(t, database, "max", 9990, true)
+	orderUpgrade := seedOrder(t, database, user.ID, other.ID, models.OrderStatusPending)
+	if _, status, err := FulfillOrder(database, orderUpgrade.OrderNo, "EXT-UP"); err != nil || status != FulfillNew {
+		t.Fatalf("upgrade fulfill status=%v err=%v", status, err)
+	}
+	var upgraded models.User
+	if err := database.First(&upgraded, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if upgraded.PlanExpiresAt == nil || time.Until(*upgraded.PlanExpiresAt) < 29*24*time.Hour {
+		t.Fatalf("upgrade plan_expires_at = %v, want ~+30d", upgraded.PlanExpiresAt)
+	}
+}
+
+func TestCancelPendingOrdersForUserSupersedesOldOnes(t *testing.T) {
+	database := openTestDB(t)
+	user := seedUser(t, database, "supersede@example.test")
+	plan := seedPlan(t, database, "plus", 990, true)
+
+	first := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusPending)
+	second := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusPending)
+	otherUser := seedUser(t, database, "other@example.test")
+	unrelated := seedOrder(t, database, otherUser.ID, plan.ID, models.OrderStatusPending)
+
+	cancelled, err := CancelPendingOrdersForUser(database, user.ID, models.PaymentProviderEpay, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cancelled) != 2 {
+		t.Fatalf("cancelled = %v, want 2 order numbers", cancelled)
+	}
+	var statuses []models.Order
+	if err := database.Where("id IN ?", []uint{first.ID, second.ID}).Find(&statuses).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, order := range statuses {
+		if order.Status != models.OrderStatusCancelled {
+			t.Fatalf("order %s status = %s, want cancelled", order.OrderNo, order.Status)
+		}
+	}
+	var kept models.Order
+	if err := database.First(&kept, "id = ?", unrelated.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if kept.Status != models.OrderStatusPending {
+		t.Fatalf("other user's order = %s, want untouched pending", kept.Status)
+	}
+}
+
+func TestDescribeQueryErrorRedactsURL(t *testing.T) {
+	inner := errors.New(`dial tcp 1.2.3.4:443: connect: connection refused`)
+	wrapped := &url.Error{Op: "Get", URL: "http://pay.example.com/api.php?key=SECRET-KEY&pid=1000", Err: inner}
+	if got := DescribeQueryError(wrapped); got != "connect_refused" {
+		t.Fatalf("DescribeQueryError = %q, want connect_refused", got)
+	}
+	timeoutErr := &url.Error{Op: "Get", URL: "http://pay.example.com/api.php?key=SECRET-KEY", Err: os.ErrDeadlineExceeded}
+	if got := DescribeQueryError(timeoutErr); got != "timeout" {
+		t.Fatalf("DescribeQueryError = %q, want timeout", got)
+	}
+	plain := errors.New("billing: epay query order http 502")
+	if got := DescribeQueryError(plain); got != "error" {
+		t.Fatalf("DescribeQueryError = %q, want error", got)
 	}
 }
 
@@ -464,6 +660,65 @@ func TestReconcileSkipsWhenUnconfigured(t *testing.T) {
 	}
 	if count, err := ReconcilePendingEpayOrders(database, time.Now(), nil); err != nil || count != 0 {
 		t.Fatalf("unconfigured reconcile = %d err=%v", count, err)
+	}
+}
+
+// TestReconcileMissingMoneySkipsFulfillment 断言 F8：网关报 TRADE_SUCCESS 但
+// 未回传金额（money 空串）时，对账不履约——订单保持 pending 转人工。
+func TestReconcileMissingMoneySkipsFulfillment(t *testing.T) {
+	var gatewayURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "act=order") {
+			_, _ = w.Write([]byte(`{"code":0,"status":"TRADE_SUCCESS","trade_no":"EXT-MONEY-1","money":""}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	gatewayURL = server.URL
+
+	database := openTestDB(t)
+	user := seedUser(t, database, "money-missing@example.test")
+	plan := seedPlan(t, database, "plus", 990, true)
+	order := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusPending)
+	if err := database.Model(&models.Order{}).Where("id = ?", order.ID).
+		Updates(map[string]interface{}{
+			"created_at": time.Now().Add(-10 * time.Minute),
+			"expire_at":  time.Now().Add(20 * time.Minute),
+		}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&models.SystemBillingSettings{
+		ID:             1,
+		EpayGatewayURL: gatewayURL,
+		EpayPID:        "1000",
+		EpayKey:        "sealed-test-key",
+		EpayChannel:    models.EpayChannelAlipay,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	reconciled, err := ReconcilePendingEpayOrders(database, time.Now(), sealedTestOpener{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reconciled != 0 {
+		t.Fatalf("reconciled = %d, want 0 when gateway money is missing", reconciled)
+	}
+	var fresh models.Order
+	if err := database.First(&fresh, "order_no = ?", order.OrderNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Status != models.OrderStatusPending {
+		t.Fatalf("order status = %s, want untouched pending", fresh.Status)
+	}
+	var ledgerCount int64
+	if err := database.Model(&models.CreditLedger{}).Where("user_id = ?", user.ID).
+		Count(&ledgerCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ledgerCount != 0 {
+		t.Fatalf("ledger rows = %d, want 0 (no fulfillment without money)", ledgerCount)
 	}
 }
 

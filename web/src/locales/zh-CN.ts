@@ -1061,7 +1061,7 @@ const zhCN = {
       fieldDuration: '有效期（天，0=永久）',
       fieldQuotaJson: 'QuotaJSON',
       durationHint: '周期套餐到期后自动回落 Free 档；0 表示永久生效。',
-      quotaJsonInvalid: 'QuotaJSON 必须是形如 {"api_call_daily": 200} 的对象（字符串键到整数值）',
+      quotaJsonInvalid: 'QuotaJSON 必须是形如 {"api_call_daily": 200} 的对象：键名限于 12 个标准维度（如 mailboxes_total、api_call_daily），值为非负整数（0=不限）',
       priceInvalid: '价格、排序与有效期必须是非负整数',
       codeRequired: '请填写套餐标识（1-40 字符）',
       save: '保存',
@@ -1078,6 +1078,7 @@ const zhCN = {
       approve: '通过核销',
       approveConfirmTitle: '确认人工核销？',
       approveConfirmDesc: '确认已收到订单 {order_no} 的付款。通过后将立即为用户开通套餐并入账，该操作不可撤销。',
+      claimNoteLabel: '用户提交的付款凭证',
       approveSuccess: '订单已核销开通'
     },
     quotaAlerts: {

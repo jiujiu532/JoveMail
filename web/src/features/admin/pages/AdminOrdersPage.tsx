@@ -159,7 +159,14 @@ export function AdminOrdersPage() {
           if (approving) approve.mutate(approving);
         }}
         onCancel={() => setApproving(null)}
-      />
+      >
+        {approving?.claim_note ? (
+          <div className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--soft)] p-3 text-sm">
+            <p className="mb-1 text-xs font-medium text-[var(--muted)]">{text.admin.orders.claimNoteLabel}</p>
+            <p className="whitespace-pre-wrap break-words text-[var(--foreground)]">{approving.claim_note}</p>
+          </div>
+        ) : null}
+      </ConfirmModal>
     </AdminPageFrame>
   );
 }

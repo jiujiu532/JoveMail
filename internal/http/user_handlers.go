@@ -401,6 +401,12 @@ func (h *Handler) patchUser(c *gin.Context) {
 				return
 			}
 			user.PlanID = &plan.ID
+			// 改派且本请求未显式给到期时间时清掉旧值：遗留的过去日期会让
+			// resolve 按 PlanExpiresAt 已过期回落 free，指派形同未指派
+			//（review F11/M-2）。nil = 永久指派，admin 手动改派的运营默认。
+			if input.PlanExpiresAt == nil {
+				user.PlanExpiresAt = nil
+			}
 			planAssigned = true
 		}
 	}
@@ -438,7 +444,22 @@ func (h *Handler) patchUser(c *gin.Context) {
 				return err
 			}
 		}
-		if err := tx.Save(&user).Error; err != nil {
+		// 列白名单更新：仅回写业务可变列，永不触碰 used_today/total_used/
+		// month_used/public_mailbox_* 等计数列，避免与并发 Consume 的丢失更新。
+		updates := map[string]interface{}{
+			"email":           user.Email,
+			"nickname":        user.Nickname,
+			"role":            user.Role,
+			"enabled":         user.Enabled,
+			"daily_limit":     user.DailyLimit,
+			"total_limit":     user.TotalLimit,
+			"plan_id":         user.PlanID,
+			"plan_expires_at": user.PlanExpiresAt,
+		}
+		if passwordChanged {
+			updates["password_hash"] = user.PasswordHash
+		}
+		if err := tx.Model(&models.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
 			return err
 		}
 		// QuotaOverrides 指针语义：字段缺省 = 不动现有 override；

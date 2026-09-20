@@ -762,6 +762,10 @@ func Schemas() map[string]Schema {
 			"paid_at":           nullable(stringSchema("date-time")),
 			"expire_at":         stringSchema("date-time"),
 			"created_at":        stringSchema("date-time"),
+			"claim_note": Schema{
+				"type":        "string",
+				"description": "人工核销申请时用户提交的付款凭证备注；未申请核销时为空串。",
+			},
 		}),
 		"BillingOrderPage": pageSchema(schemaRef("BillingOrder")),
 		"CheckoutRequest": objectSchema([]string{"plan_id", "duration"}, map[string]any{

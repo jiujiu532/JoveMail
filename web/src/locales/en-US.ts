@@ -1063,7 +1063,7 @@ const enUS: typeof zhCN = {
       fieldDuration: 'Duration (days, 0 = permanent)',
       fieldQuotaJson: 'QuotaJSON',
       durationHint: 'Expired periodic plans fall back to Free automatically; 0 means permanent.',
-      quotaJsonInvalid: 'QuotaJSON must be an object like {"api_call_daily": 200} (string keys to integer values)',
+      quotaJsonInvalid: 'QuotaJSON must be an object like {"api_call_daily": 200}: keys limited to the 12 standard dimensions (e.g. mailboxes_total, api_call_daily), values non-negative integers (0 = unlimited)',
       priceInvalid: 'Prices, sort order and duration must be non-negative integers',
       codeRequired: 'Plan code is required (1-40 characters)',
       save: 'Save',
@@ -1080,6 +1080,7 @@ const enUS: typeof zhCN = {
       approve: 'Approve claim',
       approveConfirmTitle: 'Approve manual claim?',
       approveConfirmDesc: 'Confirm payment for order {order_no} was received. Approving activates the plan and books the credit immediately — this cannot be undone.',
+      claimNoteLabel: 'Payment evidence submitted by the user',
       approveSuccess: 'Order approved and activated'
     },
     quotaAlerts: {

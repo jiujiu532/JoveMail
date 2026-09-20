@@ -537,6 +537,196 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 	}
 }
 
+func TestManualClaimNoteVisibleToAdmin(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	user := billingSeedAccount(t, database, "claim-user@example.com", models.UserRoleUser)
+	admin := billingSeedAccount(t, database, "claim-admin@example.com", models.UserRoleAdmin)
+	plan := billingSeedPlan(t, database, "plus", 990, true)
+	router := testRouter(t, database)
+	userHeaders := billingLogin(t, router, user.Email)
+	adminHeaders := billingLogin(t, router, admin.Email)
+
+	checkout := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": plan.ID, "duration": "monthly",
+	}, userHeaders)
+	if checkout.Code != http.StatusCreated {
+		t.Fatalf("checkout = %d: %s", checkout.Code, checkout.Body.String())
+	}
+	orderNo := decodeEnvelope(t, checkout.Body.Bytes())["order"].(map[string]any)["order_no"].(string)
+
+	claim := perform(router, http.MethodPost, "/api/billing/manual-claim", map[string]any{
+		"order_no": orderNo, "note": "已转账，凭证尾号 8899",
+	}, userHeaders)
+	if claim.Code != http.StatusOK {
+		t.Fatalf("claim = %d: %s", claim.Code, claim.Body.String())
+	}
+
+	// admin 订单列表必须透出 claim_note，人工核销才能核对凭证。
+	orders := perform(router, http.MethodGet, "/api/admin/orders?status=manual_review", nil, adminHeaders)
+	if orders.Code != http.StatusOK {
+		t.Fatalf("admin orders = %d: %s", orders.Code, orders.Body.String())
+	}
+	body := orders.Body.String()
+	if !strings.Contains(body, "claim_note") || !strings.Contains(body, "凭证尾号 8899") {
+		t.Fatalf("admin orders missing claim_note: %s", body)
+	}
+
+	// 无 meta 的订单 claim_note 为空串而非缺键即可（omitempty 语义由 JSON 层处理）。
+	checkout2 := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": plan.ID, "duration": "monthly",
+	}, userHeaders)
+	if checkout2.Code != http.StatusCreated {
+		t.Fatalf("second checkout = %d: %s", checkout2.Code, checkout2.Body.String())
+	}
+	allOrders := perform(router, http.MethodGet, "/api/admin/orders", nil, adminHeaders)
+	if allOrders.Code != http.StatusOK {
+		t.Fatalf("all orders = %d: %s", allOrders.Code, allOrders.Body.String())
+	}
+	if !strings.Contains(allOrders.Body.String(), `"claim_note":""`) {
+		t.Fatalf("orders without claim should expose empty claim_note: %s", allOrders.Body.String())
+	}
+}
+
+func TestCheckoutCancelsUserSupersededPendingOrders(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	billingSeedAccount(t, database, "supersede-admin@example.com", models.UserRoleAdmin)
+	user := billingSeedAccount(t, database, "supersede-user@example.com", models.UserRoleUser)
+	plus := billingSeedPlan(t, database, "plus", 990, true)
+	pro := billingSeedPlan(t, database, "pro", 2990, true)
+	router := testRouter(t, database)
+	userHeaders := billingLogin(t, router, user.Email)
+
+	// 第一笔 pending 单。
+	first := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": plus.ID, "duration": "monthly", "provider": "manual",
+	}, userHeaders)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first checkout = %d: %s", first.Code, first.Body.String())
+	}
+	firstNo := decodeEnvelope(t, first.Body.Bytes())["order"].(map[string]any)["order_no"].(string)
+
+	// 第二笔不同档位：建单时同通道旧 pending 单应被批量置 cancelled。
+	second := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": pro.ID, "duration": "monthly", "provider": "manual",
+	}, userHeaders)
+	if second.Code != http.StatusCreated {
+		t.Fatalf("second checkout = %d: %s", second.Code, second.Body.String())
+	}
+	secondNo := decodeEnvelope(t, second.Body.Bytes())["order"].(map[string]any)["order_no"].(string)
+
+	var superseded models.Order
+	if err := database.First(&superseded, "order_no = ?", firstNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if superseded.Status != models.OrderStatusCancelled {
+		t.Fatalf("first order = %s, want cancelled", superseded.Status)
+	}
+	var fresh models.Order
+	if err := database.First(&fresh, "order_no = ?", secondNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Status != models.OrderStatusPending {
+		t.Fatalf("new order = %s, want pending", fresh.Status)
+	}
+
+	// 已支付/已过期单不受影响：再下一单只撤 pending。
+	paid := seedBillingOrder(t, database, user.ID, pro.ID, models.OrderStatusPaid)
+	third := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": pro.ID, "duration": "yearly", "provider": "manual",
+	}, userHeaders)
+	if third.Code != http.StatusCreated {
+		t.Fatalf("third checkout = %d: %s", third.Code, third.Body.String())
+	}
+	var keptPaid models.Order
+	if err := database.First(&keptPaid, "id = ?", paid.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if keptPaid.Status != models.OrderStatusPaid {
+		t.Fatalf("paid order = %s, want untouched", keptPaid.Status)
+	}
+}
+
+func seedBillingOrder(t *testing.T, database *gorm.DB, userID, planID uint, status string) models.Order {
+	t.Helper()
+	order := models.Order{
+		OrderNo:     fmt.Sprintf("JMSEED%d%d", planID, time.Now().UnixNano()),
+		UserID:      userID,
+		PlanID:      planID,
+		Duration:    models.OrderDurationMonthly,
+		AmountCents: 990,
+		Status:      status,
+		Provider:    models.PaymentProviderManual,
+		ExpireAt:    time.Now().Add(30 * time.Minute),
+	}
+	if err := database.Create(&order).Error; err != nil {
+		t.Fatal(err)
+	}
+	return order
+}
+
+// TestAdminPlanQuotaJSONValidation 断言 F10：quota_json 键名必须落在 quota
+// 白名单、值必须非负；非法键与负值一律 400。走 normalizePlanQuotaJSON 单测
+// 避免 admin 路由 per-API 限流 burst 干扰批量用例。
+func TestAdminPlanQuotaJSONValidation(t *testing.T) {
+	cases := []struct {
+		name      string
+		quotaJSON string
+		wantErr   bool
+	}{
+		{name: "typo dimension", quotaJSON: `{"mailbox_total":100}`, wantErr: true},
+		{name: "legacy total dimension", quotaJSON: `{"api_call_total":100}`, wantErr: true},
+		{name: "negative value", quotaJSON: `{"webhooks":-1}`, wantErr: true},
+		{name: "negative api_call_daily", quotaJSON: `{"api_call_daily":-5}`, wantErr: true},
+		{name: "valid dimensions", quotaJSON: `{"webhooks":0,"api_call_daily":5000}`, wantErr: false},
+		{name: "empty object", quotaJSON: `{}`, wantErr: false},
+		{name: "blank falls back to empty", quotaJSON: "  ", wantErr: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := tc.quotaJSON
+			got, err := normalizePlanQuotaJSON(&raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("quota_json %s accepted as %s, want error", tc.quotaJSON, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("quota_json %s rejected: %v", tc.quotaJSON, err)
+			}
+		})
+	}
+}
+
+// TestAdminPlanQuotaJSONRejectedViaAPI 走 HTTP 层验证 400 与拒绝后原值保持。
+func TestAdminPlanQuotaJSONRejectedViaAPI(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	admin := billingSeedAccount(t, database, "quota-validate-admin@example.com", models.UserRoleAdmin)
+	plan := billingSeedPlan(t, database, "qpatch", 1000, true)
+	router := testRouter(t, database)
+	adminHeaders := billingLogin(t, router, admin.Email)
+
+	badKey := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
+		"quota_json": `{"mailboxes":10}`,
+	}, adminHeaders)
+	if badKey.Code != http.StatusBadRequest {
+		t.Fatalf("patch with unknown key = %d, want 400", badKey.Code)
+	}
+	negative := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
+		"quota_json": `{"domains":-2}`,
+	}, adminHeaders)
+	if negative.Code != http.StatusBadRequest {
+		t.Fatalf("patch with negative value = %d, want 400", negative.Code)
+	}
+	var reloaded models.Plan
+	if err := database.First(&reloaded, plan.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.QuotaJSON != `{"mailboxes_total":100}` {
+		t.Fatalf("quota_json mutated by rejected patch: %s", reloaded.QuotaJSON)
+	}
+}
+
 func TestBillingBalanceEndpoint(t *testing.T) {
 	database := billingHTTPTestDB(t)
 	billingSeedAccount(t, database, "balance-admin@example.com", models.UserRoleAdmin)

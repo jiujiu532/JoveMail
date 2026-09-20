@@ -13,6 +13,7 @@ import (
 	"jovemail/internal/billing"
 	"jovemail/internal/db"
 	"jovemail/internal/models"
+	quotaPkg "jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -106,6 +107,13 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// 建新单前撤销同通道旧 pending 单：旧单在宽限窗口内仍可被迟到回调履约，
+	// 跨档旧单补付会静默把账号降回旧档（review H-logic4）。
+	superseded, err := billing.CancelPendingOrdersForUser(h.DB, user.ID, providerName, time.Now())
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
 	order := models.Order{
 		OrderNo:     orderNo,
 		UserID:      user.ID,
@@ -119,6 +127,9 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 	if err := h.DB.Create(&order).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if len(superseded) > 0 {
+		h.audit("billing.checkout_superseded", actor(c), order.OrderNo, strings.Join(superseded, ","))
 	}
 
 	data := gin.H{
@@ -723,7 +734,20 @@ func billingOrderDTO(order *models.Order) gin.H {
 		"paid_at":           order.PaidAt,
 		"expire_at":         order.ExpireAt,
 		"created_at":        order.CreatedAt,
+		"claim_note":        orderMetaValue(order.MetaJSON, "claim_note"),
 	}
+}
+
+// orderMetaValue 从 meta_json 中取单键；坏 JSON / 缺键返回空串。
+func orderMetaValue(metaJSON, key string) string {
+	if strings.TrimSpace(metaJSON) == "" {
+		return ""
+	}
+	meta := map[string]string{}
+	if err := json.Unmarshal([]byte(metaJSON), &meta); err != nil {
+		return ""
+	}
+	return meta[key]
 }
 
 func billingSettingsDTO(settings *models.SystemBillingSettings) gin.H {
@@ -753,6 +777,9 @@ func mergeOrderMeta(existing string, patch map[string]string) string {
 	return string(encoded)
 }
 
+// normalizePlanQuotaJSON 校验并规范化 QuotaJSON：键名必须落在 quota 白名单
+// （防 typo 后 fail-open 成无限），值必须为非负整数（0=无限；负值在数量维度
+// 与日额度维度语义相反，一律拒绝）。
 func normalizePlanQuotaJSON(raw *string) (string, error) {
 	value := "{}"
 	if raw != nil {
@@ -764,6 +791,14 @@ func normalizePlanQuotaJSON(raw *string) (string, error) {
 	var quota map[string]int64
 	if err := json.Unmarshal([]byte(value), &quota); err != nil {
 		return "", errors.New("quota_json must be a JSON object of string -> integer")
+	}
+	for key, limit := range quota {
+		if !quotaPkg.IsValid(quotaPkg.Dimension(key)) {
+			return "", fmt.Errorf("quota_json has unknown dimension %q", key)
+		}
+		if limit < 0 {
+			return "", fmt.Errorf("quota_json limit for %q must be zero or greater", key)
+		}
 	}
 	encoded, err := json.Marshal(quota)
 	if err != nil {

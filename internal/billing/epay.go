@@ -105,7 +105,9 @@ func (p EpayProvider) QueryOrder(order models.Order) (OrderQuery, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(endpoint)
 	if err != nil {
-		return OrderQuery{}, err
+		// 请求 URL 携带明文 key，*url.Error 的 Error() 会原样带出；
+		// 只向上暴露错误类别，绝不落含 URL 的错误（review F2/H-sec1）。
+		return OrderQuery{}, fmt.Errorf("billing: epay query order failed: %s", DescribeQueryError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

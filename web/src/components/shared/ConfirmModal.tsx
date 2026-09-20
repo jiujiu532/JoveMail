@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { AlertTriangle, Loader2, X } from 'lucide-react'
 
@@ -13,6 +13,8 @@ type ConfirmModalProps = {
   requireType?: string
   confirmLoading?: boolean
   confirmDisabled?: boolean
+  /** 可选附加内容（如人工核销凭证展示），渲染在描述与操作按钮之间。 */
+  children?: ReactNode
   onConfirm: (event: MouseEvent<HTMLButtonElement>) => void | Promise<unknown>
   onCancel: () => void
 }
@@ -27,6 +29,7 @@ export function ConfirmModal({
   requireType,
   confirmLoading = false,
   confirmDisabled = false,
+  children,
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
@@ -196,6 +199,9 @@ export function ConfirmModal({
                 />
               </div>
             )}
+
+            {/* Extra content (e.g. payment claim evidence) */}
+            {children}
 
             {/* Actions */}
             <div className="flex items-center justify-end gap-3">

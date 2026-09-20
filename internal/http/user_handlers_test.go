@@ -9,6 +9,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 )
@@ -613,6 +614,61 @@ func TestPatchUserAssignsAndClearsPlan(t *testing.T) {
 	waitAuditLogged(t, db, "user.plan_assign")
 }
 
+func TestPatchUserReassignResetsStaleExpiry(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	user := seedPatchUserTarget(t, db)
+	plus := seedPlanForUsers(t, db, "plus", `{"mailboxes_total":100}`)
+	maxPlan := seedPlanForUsers(t, db, "max", `{"mailboxes_total":10000}`)
+	router := testRouter(t, db)
+	headers := adminLoginHeaders(t, router)
+
+	// 预置：指派 plus 且带一个已过去的过期时间（旧档遗留脏数据）。
+	stale := time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339)
+	seed := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"plan_id":         plus.ID,
+		"plan_expires_at": stale,
+	}, headers)
+	if seed.Code != http.StatusOK {
+		t.Fatalf("seed assign = %d: %s", seed.Code, seed.Body.String())
+	}
+
+	// 改派 max 且不带 plan_expires_at：旧到期必须被清空（否则 resolve 按已过期回落 free）。
+	reassign := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"plan_id": maxPlan.ID,
+	}, headers)
+	if reassign.Code != http.StatusOK {
+		t.Fatalf("reassign = %d: %s", reassign.Code, reassign.Body.String())
+	}
+	var reloaded models.User
+	if err := db.First(&reloaded, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.PlanID == nil || *reloaded.PlanID != maxPlan.ID {
+		t.Fatalf("plan_id = %v, want %d", reloaded.PlanID, maxPlan.ID)
+	}
+	if reloaded.PlanExpiresAt != nil {
+		t.Fatalf("plan_expires_at = %v, want nil after reassign without explicit expiry", reloaded.PlanExpiresAt)
+	}
+
+	// 同请求显式带 plan_expires_at 仍然生效。
+	future := time.Now().Add(72 * time.Hour).UTC().Format(time.RFC3339)
+	withExpiry := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"plan_id":         plus.ID,
+		"plan_expires_at": future,
+	}, headers)
+	if withExpiry.Code != http.StatusOK {
+		t.Fatalf("assign with expiry = %d: %s", withExpiry.Code, withExpiry.Body.String())
+	}
+	var reloaded2 models.User
+	if err := db.First(&reloaded2, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded2.PlanExpiresAt == nil || reloaded2.PlanExpiresAt.Before(time.Now()) {
+		t.Fatalf("plan_expires_at = %v, want explicit future value", reloaded2.PlanExpiresAt)
+	}
+}
+
 func TestPatchUserRejectsUnknownPlan(t *testing.T) {
 	db := httpTestDB(t)
 	createInstalledAdmin(t, db)
@@ -750,6 +806,65 @@ func TestPatchUserRejectsNegativeOverrideLimit(t *testing.T) {
 	}, headers)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("negative limit = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
+	}
+}
+
+// TestPatchUserPreservesConcurrencyCounters 断言 F9：patchUser 只回写业务可变列，
+// 并发消费累积的计数列（used_today/total_used/month_used/public_mailbox_* 等）
+// 不被请求开始时的旧快照覆盖。
+func TestPatchUserPreservesConcurrencyCounters(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	user := seedPatchUserTarget(t, db)
+	seedPlanForUsers(t, db, "plus", `{"mailboxes_total":100}`)
+
+	lastUsed := time.Now()
+	if err := db.Model(&models.User{}).Where("id = ?", user.ID).Updates(map[string]any{
+		"used_today":              7,
+		"total_used":              123,
+		"month_used":              55,
+		"month_key":               quota.MonthKey(time.Now()),
+		"last_used_at":            &lastUsed,
+		"public_mailbox_created":  9,
+		"public_mailbox_today":    3,
+		"public_mailbox_date":     time.Now().Format("2006-01-02"),
+		"private_mailbox_created": 4,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := testRouter(t, db)
+	headers := adminLoginHeaders(t, router)
+	plus := models.Plan{}
+	if err := db.First(&plus, "code = ?", "plus").Error; err != nil {
+		t.Fatal(err)
+	}
+	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+		"nickname": "Renamed",
+		"plan_id":  plus.ID,
+	}, headers)
+	if response.Code != http.StatusOK {
+		t.Fatalf("patch user = %d: %s", response.Code, response.Body.String())
+	}
+
+	var reloaded models.User
+	if err := db.First(&reloaded, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Nickname != "Renamed" {
+		t.Fatalf("nickname = %q, want Renamed", reloaded.Nickname)
+	}
+	if reloaded.PlanID == nil || *reloaded.PlanID != plus.ID {
+		t.Fatalf("plan_id = %v, want %d", reloaded.PlanID, plus.ID)
+	}
+	if reloaded.UsedToday != 7 || reloaded.TotalUsed != 123 || reloaded.MonthUsed != 55 {
+		t.Fatalf("counters overwritten: used_today=%d total_used=%d month_used=%d, want 7/123/55", reloaded.UsedToday, reloaded.TotalUsed, reloaded.MonthUsed)
+	}
+	if reloaded.PublicMailboxCreated != 9 || reloaded.PublicMailboxToday != 3 || reloaded.PrivateMailboxCreated != 4 {
+		t.Fatalf("mailbox counters overwritten: public=%d/%d private=%d, want 9/3/4", reloaded.PublicMailboxCreated, reloaded.PublicMailboxToday, reloaded.PrivateMailboxCreated)
+	}
+	if reloaded.LastUsedAt == nil || reloaded.MonthKey != quota.MonthKey(time.Now()) {
+		t.Fatalf("last_used_at/month_key overwritten: %v / %q", reloaded.LastUsedAt, reloaded.MonthKey)
 	}
 }
 

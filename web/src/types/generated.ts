@@ -1866,6 +1866,8 @@ export interface components {
         BillingOrder: {
             /** Format: int64 */
             amount_cents: number;
+            /** @description 人工核销申请时用户提交的付款凭证备注；未申请核销时为空串。 */
+            claim_note?: string;
             /** Format: date-time */
             created_at: string;
             duration: string;

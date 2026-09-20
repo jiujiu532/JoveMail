@@ -12537,6 +12537,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "claim_note": {
+            "description": "人工核销申请时用户提交的付款凭证备注；未申请核销时为空串。",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
