@@ -489,7 +489,7 @@ func newSMTPTestSession(t *testing.T, cfg config.Config) (*Session, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Plan{}, &models.UserQuotaOverride{}, &models.SystemQuotaSettings{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}
 	d := models.Domain{

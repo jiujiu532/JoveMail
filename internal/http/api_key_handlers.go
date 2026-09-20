@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 )
@@ -51,6 +52,22 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 	if dailyLimit < 0 || totalLimit < 0 {
 		fail(c, http.StatusBadRequest, "quota limits must be zero or greater")
 		return
+	}
+	if user.Role != models.UserRoleAdmin {
+		// 数量维度执法：Key 数上限（admin 豁免）。
+		if !h.quotaDimensionAllowed(c, user.ID, quota.DimAPIKeys) {
+			return
+		}
+		// 钳制：Key 日上限不得超过用户有效 api_call_daily（plan/override 折算值，
+		// 0=无限不受钳）；普通用户传 0（无限）同样钳到该值，不允许自建无限 Key。
+		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimAPICallDaily)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if eff.Limit > 0 && (dailyLimit == 0 || dailyLimit > eff.Limit) {
+			dailyLimit = eff.Limit
+		}
 	}
 	expiresAt, err := parseAPIKeyExpiresAt(input.ExpiresAt)
 	if err != nil {
@@ -104,6 +121,18 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 			return
 		}
 		key.DailyLimit = *input.DailyLimit
+		if user.Role != models.UserRoleAdmin {
+			// 钳制与创建路径同款：普通用户的 Key 日上限不得高于有效 api_call_daily，
+			// 传 0（无限）同样被钳。
+			eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimAPICallDaily)
+			if err != nil {
+				fail(c, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if eff.Limit > 0 && (key.DailyLimit == 0 || key.DailyLimit > eff.Limit) {
+				key.DailyLimit = eff.Limit
+			}
+		}
 	}
 	if input.TotalLimit != nil {
 		if *input.TotalLimit < 0 {

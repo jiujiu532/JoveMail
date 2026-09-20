@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
@@ -262,6 +263,9 @@ func (h *Handler) createRemoteConnection(c *gin.Context) {
 	var req remoteConnectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !h.quotaDimensionAllowedForUser(c, user, quota.DimRemoteConnections) {
 		return
 	}
 	row, err := h.createRemoteConnectionRow(user.ID, family, req)

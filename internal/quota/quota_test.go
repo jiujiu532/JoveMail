@@ -38,6 +38,7 @@ func openQuotaTestDB(t *testing.T) *gorm.DB {
 		&models.APIKey{},
 		&models.ShareLink{},
 		&models.WebhookEndpoint{},
+		&models.WebhookDelivery{},
 		&models.RemoteConnection{},
 	); err != nil {
 		t.Fatal(err)

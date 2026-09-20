@@ -8,6 +8,7 @@ import (
 
 	"jovemail/internal/config"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 )
@@ -103,6 +104,43 @@ func TestEnsureBillingSchemaSeedsFreePlanIdempotently(t *testing.T) {
 	for dimension, limit := range want {
 		if got, ok := quota[dimension]; !ok || got != limit {
 			t.Fatalf("free plan quota[%s] = %d (present=%v), want %d", dimension, got, ok, limit)
+		}
+	}
+}
+
+// TestFreePlanQuotaFloorsCoverLegacyUsage 断言 Free 档各维度不低于存量基线
+// （design §9）：任何低于该下限的调整都会让存量用户在套餐生效后立即超限，
+// 属于 Batch 3 迁移序明令禁止的回退。
+func TestFreePlanQuotaFloorsCoverLegacyUsage(t *testing.T) {
+	var quotaMap map[string]int64
+	if err := json.Unmarshal([]byte(FreePlanQuotaJSON), &quotaMap); err != nil {
+		t.Fatalf("FreePlanQuotaJSON invalid: %v", err)
+	}
+	for _, dim := range quota.AllDimensions() {
+		if _, ok := quotaMap[string(dim)]; !ok {
+			t.Fatalf("FreePlanQuotaJSON missing dimension %q", dim)
+		}
+	}
+	floors := map[string]int64{
+		"mailboxes_total":          10,
+		"public_mailbox_daily":     15,
+		"domains":                  1,
+		"api_keys":                 2,
+		"api_call_daily":           200,
+		"api_call_monthly":         3000,
+		"webhooks":                 1,
+		"share_links":              3,
+		"remote_connections":       1,
+		"mailbox_retention_days":   7,
+		"message_size_mb":          5,
+		"webhook_deliveries_daily": 100,
+	}
+	if len(quotaMap) != len(floors) {
+		t.Fatalf("FreePlanQuotaJSON has %d dimensions (%v), want %d", len(quotaMap), quotaMap, len(floors))
+	}
+	for dimension, floor := range floors {
+		if got := quotaMap[dimension]; got < floor {
+			t.Fatalf("free plan %s = %d, want >= %d (legacy usage floor)", dimension, got, floor)
 		}
 	}
 }

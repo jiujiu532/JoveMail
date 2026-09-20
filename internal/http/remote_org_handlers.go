@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/remotesync"
 	"jovemail/internal/secret"
 
@@ -389,6 +390,17 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 		return
 	}
 	seenAddresses := make(map[string]int, len(req.Connections))
+	// 批量内额度口径：预解析一次剩余量，随本批次新建递减。
+	connLimit, connRemaining := int64(0), int64(-1)
+	if user.Role != models.UserRoleAdmin {
+		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimRemoteConnections)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		connLimit, connRemaining = eff.Limit, eff.Remaining
+	}
+	createdInBatch := int64(0)
 	results := make([]remoteBatchItemResult, 0, len(req.Connections))
 	for index, item := range req.Connections {
 		result := remoteBatchItemResult{Index: index, Address: strings.ToLower(strings.TrimSpace(item.Address))}
@@ -401,6 +413,12 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 			}
 			seenAddresses[result.Address] = index
 		}
+		if connLimit > 0 && createdInBatch >= connRemaining {
+			result.Status = "error"
+			result.Error = "远程邮箱连接数已达当前套餐上限"
+			results = append(results, result)
+			continue
+		}
 		row, err := h.createRemoteConnectionRow(user.ID, family, item)
 		if err != nil {
 			result.Status = "invalid"
@@ -408,6 +426,7 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 			results = append(results, result)
 			continue
 		}
+		createdInBatch++
 		result.Status = "created"
 		dto := h.toRemoteConnectionDTO(*row)
 		result.Connection = &dto

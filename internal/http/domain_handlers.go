@@ -10,6 +10,7 @@ import (
 
 	domaindb "jovemail/internal/domain"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -41,6 +42,9 @@ func (h *Handler) requestDomain(c *gin.Context) {
 	wildcard := true
 	if input.WildcardEnabled != nil {
 		wildcard = *input.WildcardEnabled
+	}
+	if !h.domainQuotaAllowsNew(c, user, domaindb.NormalizeDomain(input.Domain)) {
+		return
 	}
 	d, dns, err := h.upsertDomain(input.Domain, mode, wildcard, &user.ID, user.Email)
 	if err != nil {
@@ -87,6 +91,18 @@ func (h *Handler) batchRequestDomain(c *gin.Context) {
 		DNS          *domaindb.DNSInstructions `json:"dns,omitempty"`
 		Error        string                    `json:"error,omitempty"`
 	}
+	// 批量内的额度口径：预解析一次剩余量，随本批次新建递减；重复申请自己
+	// 名下域名的条目是更新语义，不占额度。
+	domainLimit, domainRemaining := int64(0), int64(-1)
+	if user.Role != models.UserRoleAdmin {
+		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimDomains)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		domainLimit, domainRemaining = eff.Limit, eff.Remaining
+	}
+	claimedInBatch := int64(0)
 	results := make([]batchDomainItemResult, 0, len(input.Domains))
 	for _, item := range input.Domains {
 		raw := strings.TrimSpace(item.Raw)
@@ -120,12 +136,22 @@ func (h *Handler) batchRequestDomain(c *gin.Context) {
 			results = append(results, result)
 			continue
 		}
+		wouldCreateRow := lookupErr != nil || existing.OwnerID == nil
+		if domainLimit > 0 && wouldCreateRow && claimedInBatch >= domainRemaining {
+			result.Status = "error"
+			result.Error = "域名数量已达当前套餐上限"
+			results = append(results, result)
+			continue
+		}
 		d, dns, err := h.upsertDomain(domainName, mode, wildcard, &user.ID, user.Email)
 		if err != nil {
 			result.Status = "error"
 			result.Error = err.Error()
 			results = append(results, result)
 			continue
+		}
+		if wouldCreateRow {
+			claimedInBatch++
 		}
 		status := "created"
 		if lookupErr == nil {

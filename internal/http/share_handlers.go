@@ -11,6 +11,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -90,6 +91,9 @@ func (h *Handler) createShareLink(c *gin.Context) {
 	expiresAt, err := parseShareExpiresAt(input.ExpiresAt, true)
 	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !h.quotaDimensionAllowedForUser(c, user, quota.DimShareLinks) {
 		return
 	}
 	switch resourceType {

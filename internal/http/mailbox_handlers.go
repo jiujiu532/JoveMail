@@ -192,6 +192,14 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 }
 
 func (h *Handler) createMailboxWithAccounting(ownerID uint, d *models.Domain, email, local, host string, requireWildcard bool, actor *requestActor, share *pendingMailboxShare) (models.Mailbox, *models.ShareLink, error) {
+	if !actor.isAdmin() {
+		// 数量维度执法：邮箱总数上限（public/private 均计入）。重用已有邮箱
+		// 的路径不进入本函数，不受影响；超限以 ErrQuotaExhausted 返回，由
+		// generateEmail 统一映射为结构化 429 信封。
+		if err := h.checkQuotaDimension(ownerID, quota.DimMailboxesTotal); err != nil {
+			return models.Mailbox{}, nil, err
+		}
+	}
 	var mailbox models.Mailbox
 	var link *models.ShareLink
 	err := h.DB.Transaction(func(tx *gorm.DB) error {

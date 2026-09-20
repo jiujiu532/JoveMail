@@ -103,6 +103,9 @@ func (h *Handler) generateEmail(c *gin.Context) {
 		var existing models.Mailbox
 		err := h.DB.Where("email = ?", email).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if shareOptions.Enabled && !actor.isAdmin() && !h.quotaDimensionAllowed(c, ownerID, quota.DimShareLinks) {
+				return
+			}
 			shareDraft, err := newPendingMailboxShare(shareOptions)
 			if err != nil {
 				fail(c, http.StatusInternalServerError, err.Error())
@@ -145,6 +148,9 @@ func (h *Handler) generateEmail(c *gin.Context) {
 			var token string
 			var accessKey string
 			if shareOptions.Enabled {
+				if !actor.isAdmin() && !h.quotaDimensionAllowed(c, ownerID, quota.DimShareLinks) {
+					return
+				}
 				createdLink, createdToken, createdAccessKey, err := h.createMailboxShare(existing, shareOptions.ExpiresAt)
 				if err != nil {
 					fail(c, http.StatusInternalServerError, err.Error())

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"jovemail/internal/config"
 	"jovemail/internal/messagekit"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -56,6 +58,19 @@ func EnqueueMessage(db *gorm.DB, cfg config.Config, msg models.Message) error {
 		Order("id asc").
 		Find(&endpoints).Error; err != nil {
 		return err
+	}
+	if len(endpoints) > 0 {
+		exhausted, eff, err := deliveriesQuotaExhausted(db, owner.OwnerID)
+		if err != nil || exhausted {
+			// 后台 enqueue 无法回 429：超限或不可确认时跳过投递，绝不阻断收信。
+			slog.Warn("webhook deliveries skipped by quota",
+				"owner_id", owner.OwnerID,
+				"used", eff.Used,
+				"limit", eff.Limit,
+				"error", err,
+			)
+			return nil
+		}
 	}
 	now := time.Now().UTC()
 	for _, endpoint := range endpoints {
@@ -113,6 +128,24 @@ func createDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, eventType, mes
 		Columns:   []clause.Column{{Name: "dedup_key"}},
 		DoNothing: true,
 	}).Create(&delivery).Error
+}
+
+// deliveriesQuotaExhausted 报告属主今日投递额度是否已用尽（webhook_deliveries_daily）。
+// admin 属主豁免；属主行或配额解析失败按「不可确认」处理（exhausted=true）。
+func deliveriesQuotaExhausted(db *gorm.DB, ownerID uint) (bool, quota.Effective, error) {
+	zero := quota.Effective{}
+	var owner models.User
+	if err := db.Select("id, role").First(&owner, "id = ?", ownerID).Error; err != nil {
+		return true, zero, err
+	}
+	if owner.Role == models.UserRoleAdmin {
+		return false, zero, nil
+	}
+	eff, err := quota.ResolveDimension(db, ownerID, quota.DimWebhookDeliveriesDaily)
+	if err != nil {
+		return true, zero, err
+	}
+	return eff.Limit > 0 && eff.Remaining <= 0, eff, nil
 }
 
 func endpointMatchesOwnerScope(endpoint models.WebhookEndpoint, owner messagekit.OwnerInfo) bool {

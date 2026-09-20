@@ -590,6 +590,15 @@ func (h *Handler) upsertAutoAuthConnection(ownerID uint, email, clientID, refres
 	if err != gorm.ErrRecordNotFound {
 		return 0, err
 	}
+	// 数量维度执法：仅新建自绑定连接受限（更新/号池路径不受影响）。
+	// 后台队列无法回 429，超限以公开 auto-auth 错误失败该条目。
+	exhausted, quotaErr := h.remoteConnectionQuotaExhausted(ownerID)
+	if quotaErr != nil {
+		return 0, quotaErr
+	}
+	if exhausted {
+		return 0, remotesync.NewAutoAuthError("quota", "remote connection limit reached")
+	}
 	row := models.RemoteConnection{
 		OwnerID:        ownerID,
 		ProviderKind:   "microsoft_graph",

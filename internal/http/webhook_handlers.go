@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/webhook"
 
 	"github.com/gin-gonic/gin"
@@ -101,6 +102,9 @@ func (h *Handler) createWebhook(c *gin.Context) {
 	}
 	scope, domainID, mailboxID, ok := h.validateWebhookScope(c, user, input.Scope, input.DomainID, input.MailboxID)
 	if !ok {
+		return
+	}
+	if !h.quotaDimensionAllowedForUser(c, user, quota.DimWebhooks) {
 		return
 	}
 	enabled := true
@@ -269,6 +273,23 @@ func (h *Handler) testWebhook(c *gin.Context) {
 	endpoint, ok := h.findWebhookEndpointForUser(c, user)
 	if !ok {
 		return
+	}
+	if user.Role != models.UserRoleAdmin {
+		// 投递日额度执法（HTTP 可回 429）：测试投递与入站触发共用同一额度。
+		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimWebhookDeliveriesDaily)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if eff.Limit > 0 && eff.Remaining <= 0 {
+			failQuota(c, &quota.ErrQuotaExhausted{
+				Dimension: quota.DimWebhookDeliveriesDaily,
+				Used:      eff.Used,
+				Limit:     eff.Limit,
+				ResetAt:   eff.ResetAt,
+			})
+			return
+		}
 	}
 	delivery, err := webhook.EnqueueTestDelivery(h.DB, *endpoint, time.Now())
 	if err != nil {

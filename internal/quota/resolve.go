@@ -201,9 +201,16 @@ func usedFor(db *gorm.DB, ctx *resolutionContext, dim Dimension, now time.Time) 
 		return countOwner(db, &models.ShareLink{}, user.ID)
 	case DimRemoteConnections:
 		return countOwner(db, &models.RemoteConnection{}, user.ID)
+	case DimWebhookDeliveriesDaily:
+		var count int64
+		if err := db.Model(&models.WebhookDelivery{}).
+			Where("owner_id = ? AND created_at >= ?", user.ID, localday.StartOf(now)).
+			Count(&count).Error; err != nil {
+			return 0, fmt.Errorf("quota: count webhook deliveries: %w", err)
+		}
+		return count, nil
 	default:
-		// mailbox_retention_days / message_size_mb / webhook_deliveries_daily
-		// 是静态型旋钮，暂无用量计数器。
+		// mailbox_retention_days / message_size_mb 是静态型旋钮，暂无用量计数器。
 		return 0, nil
 	}
 }
