@@ -110,6 +110,7 @@ func (h *Handler) listUsers(c *gin.Context) {
 		return
 	}
 
+	h.attachPlanNames(users)
 	items := userDTOs(users)
 	// admin 列表视图附带 override；每页至多 100 行 × 每行一条索引查询可接受。
 	userIDs := make([]uint, 0, len(users))
@@ -279,6 +280,7 @@ func (h *Handler) createUser(c *gin.Context) {
 		return
 	}
 	h.audit("user.create", actor(c), user.Email, user.Role)
+	h.attachPlanName(&user)
 	created(c, userDTO(user))
 }
 
@@ -498,6 +500,7 @@ func (h *Handler) patchUser(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.attachPlanName(&user)
 	ok(c, userDTO(user).WithQuotaOverrides(freshOverrides))
 }
 

@@ -369,7 +369,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                   </div>,
                   roleText(user.role, text),
                   <div className="users-plan-cell" key="plan">
-                    <span className="badge">{user.plan_id != null ? (planNameById.get(user.plan_id) || `#${user.plan_id}`) : text.users.planFreeBadge}</span>
+                    <span className="badge">{user.plan_id != null ? (user.plan_name || planNameById.get(user.plan_id) || `#${user.plan_id}`) : text.users.planFreeBadge}</span>
                     {user.plan_expires_at && <small>{planExpiryLabel(user.plan_expires_at, text)}</small>}
                   </div>,
                   boolBadge(user.enabled),

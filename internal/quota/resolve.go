@@ -102,14 +102,17 @@ func effectiveQuotaMap(db *gorm.DB, user *models.User, now time.Time) (map[Dimen
 
 // effectivePlan 解析用户当前生效 plan：指派且未过期 → 该 plan；
 // 否则回落 free；free 行缺失返回 nil（配额全 0=无限）。
+// 指派套餐已下架（is_active=false）时继续生效：下架语义是「停售不停权」，
+// 付费用户在有效期内的配额不随 admin 下架静默缩水（qa P0：付费后回落 Free）。
+// 套餐行被删除才视为指派失效回落 free。
 func effectivePlan(db *gorm.DB, user *models.User, now time.Time) (*models.Plan, error) {
 	if user.PlanID != nil && (user.PlanExpiresAt == nil || user.PlanExpiresAt.After(now)) {
 		var plan models.Plan
 		err := db.First(&plan, "id = ?", *user.PlanID).Error
-		if err == nil && plan.IsActive {
+		if err == nil {
 			return &plan, nil
 		}
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("quota: load plan %d: %w", *user.PlanID, err)
 		}
 	}

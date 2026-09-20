@@ -189,6 +189,7 @@ type UserDTO struct {
 	OnboardingCompletedAt *time.Time         `json:"onboarding_completed_at,omitempty"`
 	OnboardingSkippedAt   *time.Time         `json:"onboarding_skipped_at,omitempty"`
 	PlanID                *uint              `json:"plan_id,omitempty"`
+	PlanName              string             `json:"plan_name,omitempty"`
 	PlanExpiresAt         *time.Time         `json:"plan_expires_at,omitempty"`
 	QuotaOverrides        []QuotaOverrideDTO `json:"quota_overrides,omitempty"`
 	CreatedAt             time.Time          `json:"created_at"`
@@ -301,6 +302,7 @@ func userDTO(user models.User) UserDTO {
 		OnboardingCompletedAt: user.OnboardingCompletedAt,
 		OnboardingSkippedAt:   user.OnboardingSkippedAt,
 		PlanID:                user.PlanID,
+		PlanName:              user.PlanName,
 		PlanExpiresAt:         user.PlanExpiresAt,
 		CreatedAt:             user.CreatedAt,
 		UpdatedAt:             user.UpdatedAt,
@@ -355,4 +357,50 @@ func attachmentMetadataDTO(attachment models.MessageAttachment) AttachmentMetada
 
 func attachmentMetadataDTOs(attachments []models.MessageAttachment) []AttachmentMetadata {
 	return messagekit.AttachmentMetadataDTOs(attachments)
+}
+
+// attachPlanName 填充用户套餐显示名（查询 plans 表单行）；无指派或行缺失留空。
+func (h *Handler) attachPlanName(user *models.User) {
+	if user == nil || user.PlanID == nil {
+		return
+	}
+	var plan models.Plan
+	if err := h.DB.Select("name", "code").First(&plan, "id = ?", *user.PlanID).Error; err != nil {
+		return
+	}
+	if plan.Name != "" {
+		user.PlanName = plan.Name
+		return
+	}
+	user.PlanName = plan.Code
+}
+
+// attachPlanNames 批量填充（admin 用户列表用），单查询 IN 拉取。
+func (h *Handler) attachPlanNames(users []models.User) {
+	ids := make([]uint, 0, len(users))
+	for i := range users {
+		if users[i].PlanID != nil {
+			ids = append(ids, *users[i].PlanID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	var plans []models.Plan
+	if err := h.DB.Select("id", "name", "code").Where("id IN ?", ids).Find(&plans).Error; err != nil {
+		return
+	}
+	nameByID := make(map[uint]string, len(plans))
+	for _, plan := range plans {
+		label := plan.Name
+		if label == "" {
+			label = plan.Code
+		}
+		nameByID[plan.ID] = label
+	}
+	for i := range users {
+		if users[i].PlanID != nil {
+			users[i].PlanName = nameByID[*users[i].PlanID]
+		}
+	}
 }

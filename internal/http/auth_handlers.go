@@ -261,6 +261,7 @@ func (h *Handler) login(c *gin.Context) {
 		return
 	}
 	setSessionCookie(c, token, 7*24*time.Hour)
+	h.attachPlanName(&user)
 	ok(c, userDTO(user))
 }
 
@@ -562,6 +563,7 @@ func (h *Handler) verifyRegistration(c *gin.Context) {
 		return
 	}
 	setSessionCookie(c, token, 7*24*time.Hour)
+	h.attachPlanName(&user)
 	ok(c, userDTO(user))
 }
 
@@ -729,6 +731,7 @@ func (h *Handler) me(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "login required")
 		return
 	}
+	h.attachPlanName(user)
 	ok(c, gin.H{"installed": true, "user": userDTO(*user)})
 }
 

@@ -368,6 +368,7 @@ export type User = {
   onboarding_completed_at?: string;
   onboarding_skipped_at?: string;
   plan_id?: number;
+  plan_name?: string;
   plan_expires_at?: string;
   quota_overrides?: QuotaOverrideItem[];
   last_used_at?: string;

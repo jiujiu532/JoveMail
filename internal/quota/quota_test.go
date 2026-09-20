@@ -452,3 +452,28 @@ func TestMonthKeyFormat(t *testing.T) {
 		t.Fatalf("MonthKey = %q, want 2026-09", got)
 	}
 }
+
+// 下架（is_active=false）语义是「停售不停权」：付费指派未过期的用户配额
+// 继续按原套餐解析，不静默回落 Free（qa P0 回归）。
+func TestResolveHonorsDeactivatedAssignedPlan(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200}`)
+	plus := seedPlan(t, db, "plus", `{"api_call_daily":5000}`)
+	if err := db.Model(&models.Plan{}).Where("id = ?", plus.ID).Update("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(24 * time.Hour).UTC()
+	user := quotaUser(t, db, func(u *models.User) {
+		planID := plus.ID
+		u.PlanID = &planID
+		u.PlanExpiresAt = &expires
+	})
+
+	daily, err := ResolveDimension(db, user.ID, DimAPICallDaily)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if daily.Limit != 5000 {
+		t.Fatalf("deactivated plan limit = %d, want 5000 (deactivation must not strip paying users)", daily.Limit)
+	}
+}

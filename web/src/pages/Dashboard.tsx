@@ -74,7 +74,7 @@ export function Dashboard({ user }: { user: User }) {
     : (plans.data?.plans || []).find((plan) => plan.id === user.plan_id) || null;
   const planLabel = user.plan_id == null
     ? text.dashboard.quotaPlanFree
-    : (currentPlan ? (currentPlan.name || currentPlan.code) : `#${user.plan_id}`);
+    : (user.plan_name || (currentPlan ? (currentPlan.name || currentPlan.code) : `#${user.plan_id}`));
   const planExpiry = planExpirySummary(user.plan_expires_at, text);
 
   const publicDomains: PublicDomainItem[] = domains.data?.public_domains || [];

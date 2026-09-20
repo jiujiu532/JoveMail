@@ -78,6 +78,8 @@ type User struct {
 	OnboardingSkippedAt   *time.Time `json:"onboarding_skipped_at,omitempty"`
 	PlanID                *uint      `json:"plan_id,omitempty"`
 	PlanExpiresAt         *time.Time `json:"plan_expires_at,omitempty"`
+	// PlanName 由查询侧填充（不入库），随 DTO 透出套餐显示名。
+	PlanName string `gorm:"-" json:"-"`
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`
 }
