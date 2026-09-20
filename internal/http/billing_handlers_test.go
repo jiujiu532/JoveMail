@@ -487,6 +487,33 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 	if strings.Contains(patchSettings.Body.String(), "super-secret-epay-key") {
 		t.Fatal("billing settings response leaked epay key")
 	}
+
+	// 部分字段 PATCH：未携带的价格/配额字段必须保持原值，不得清零。
+	priceOnly := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
+		"price_monthly_cents": 12345,
+	}, adminHeaders)
+	if priceOnly.Code != http.StatusOK {
+		t.Fatalf("price-only patch = %d: %s", priceOnly.Code, priceOnly.Body.String())
+	}
+	var afterPrice models.Plan
+	if err := database.First(&afterPrice, plan.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterPrice.PriceMonthlyCents != 12345 {
+		t.Fatalf("monthly price = %d, want 12345", afterPrice.PriceMonthlyCents)
+	}
+	if afterPrice.QuotaJSON != `{"mailboxes_total":10000}` {
+		t.Fatalf("quota_json mutated by price-only patch: %s", afterPrice.QuotaJSON)
+	}
+	if afterPrice.IsActive {
+		t.Fatal("is_active mutated by price-only patch, want previous value false")
+	}
+	negativePrice := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
+		"price_yearly_cents": -1,
+	}, adminHeaders)
+	if negativePrice.Code != http.StatusBadRequest {
+		t.Fatalf("negative price patch = %d, want 400", negativePrice.Code)
+	}
 	settingsPayload := decodeEnvelope(t, patchSettings.Body.Bytes())
 	if set, _ := settingsPayload["epay_key_set"].(bool); !set {
 		t.Fatalf("epay_key_set = %v, want true", settingsPayload["epay_key_set"])

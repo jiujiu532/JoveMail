@@ -423,8 +423,7 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	prices, err := validatePlanPrices(input)
-	if err != nil {
+	if err := validatePlanPrices(input); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -437,9 +436,9 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 		Name:                strings.TrimSpace(pointerValue(input.Name)),
 		SortOrder:           pointerIntValue(input.SortOrder),
 		IsActive:            isActive,
-		PriceMonthlyCents:   prices[0],
-		PriceQuarterlyCents: prices[1],
-		PriceYearlyCents:    prices[2],
+		PriceMonthlyCents:   pointerInt64Value(input.PriceMonthlyCents),
+		PriceQuarterlyCents: pointerInt64Value(input.PriceQuarterlyCents),
+		PriceYearlyCents:    pointerInt64Value(input.PriceYearlyCents),
 		QuotaJSON:           quotaJSON,
 		DurationDays:        pointerInt64Value(input.DurationDays),
 	}
@@ -505,14 +504,20 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 	if input.IsActive != nil {
 		plan.IsActive = *input.IsActive
 	}
-	prices, err := validatePlanPrices(input)
-	if err != nil {
+	if err := validatePlanPrices(input); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	plan.PriceMonthlyCents = prices[0]
-	plan.PriceQuarterlyCents = prices[1]
-	plan.PriceYearlyCents = prices[2]
+	// 局部更新语义：未携带的价格字段保持原值，不得清零。
+	if input.PriceMonthlyCents != nil {
+		plan.PriceMonthlyCents = *input.PriceMonthlyCents
+	}
+	if input.PriceQuarterlyCents != nil {
+		plan.PriceQuarterlyCents = *input.PriceQuarterlyCents
+	}
+	if input.PriceYearlyCents != nil {
+		plan.PriceYearlyCents = *input.PriceYearlyCents
+	}
 	if input.QuotaJSON != nil {
 		quotaJSON, err := normalizePlanQuotaJSON(input.QuotaJSON)
 		if err != nil {
@@ -767,19 +772,17 @@ func normalizePlanQuotaJSON(raw *string) (string, error) {
 	return string(encoded), nil
 }
 
-func validatePlanPrices(input adminPlanInput) ([3]int64, error) {
-	var prices [3]int64
+func validatePlanPrices(input adminPlanInput) error {
 	fields := []*int64{input.PriceMonthlyCents, input.PriceQuarterlyCents, input.PriceYearlyCents}
-	for i, field := range fields {
+	for _, field := range fields {
 		if field == nil {
 			continue
 		}
 		if *field < 0 {
-			return prices, errors.New("plan prices must be zero or greater")
+			return errors.New("plan prices must be zero or greater")
 		}
-		prices[i] = *field
 	}
-	return prices, nil
+	return nil
 }
 
 func pointerValue(value *string) string {

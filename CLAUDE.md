@@ -89,7 +89,10 @@ Do not put session-only remote management into `AutomationOperations()` / skill 
 - `internal/apispec` — OpenAPI + markdown/skill docs generators.
 - `internal/dnsprovider` — DNS provider credentials and change-sets (MX/DNS ops).
 - `internal/secret` — AES-GCM seal/open for remote credentials and similar secrets.
+- `internal/quota` — plan/override → effective-limit resolution (`Resolve`/`ResolveDimension`) and atomic `Consume`; handlers must not read `plans` / `user_quota_overrides` directly. Quota rejections return the structured 429 envelope via `failQuota` (`code=QUOTA_EXHAUSTED` + `quota{name,used,limit}` + `reset_at` + `upgrade`).
+- `internal/billing` — payment providers (epay MD5 sign / manual), server-side `Quote` (amounts are int64 cents; checkout requests carry no price), idempotent `FulfillOrder` with `credit_ledgers` unique-index posting. `/api/callbacks/payments/epay` is anonymous and must verify signature + amount before fulfillment. Billing secrets (`SystemBillingSettings.EpayKey`) are AES-GCM sealed and `json:"-"`.
 - `internal/db` — GORM open (SQLite or Postgres) + `AutoMigrate` **and** versioned SQL under `internal/db/migrations/{sqlite,postgres}/` via `RunMigrations`.
+- `internal/jobs` — background maintenance (audit/spool cleanup, billing order expiry + epay reconcile).
 - `internal/models` — GORM models; remote fleet includes `RemoteRefreshJob` / `RemoteRefreshLog`.
 - `internal/auth` — sessions (`jovemail_session` cookie), API keys (`key-jovemail-` prefix, hash-only storage), passkeys.
 - `internal/events` — in-process hub for inbox/notification streams (`text/event-stream`).

@@ -17,7 +17,7 @@ Single Go module `jovemail` (Go 1.25) + Vite console in `web/`. **Two mail plane
 - Management remote APIs require `family=gmail|outlook`; batch/bulk max 50 → 400 if exceeded.
 - Identity: cookie `jovemail_session`, API key prefix `key-jovemail-` (hash-only storage); no `X-Admin-Token`.
 
-Key packages: `internal/http` (Gin; handlers split `firstparty_*` / `remote_*` / …), `internal/smtp`+`internal/spool`, `internal/remotesync`, `internal/apispec`, `internal/dnsprovider`, `internal/db`, `cmd/server`, `cmd/worker`.
+Key packages: `internal/http` (Gin; handlers split `firstparty_*` / `remote_*` / …), `internal/smtp`+`internal/spool`, `internal/remotesync`, `internal/apispec`, `internal/dnsprovider`, `internal/db`, `internal/quota` (plan quota Resolve/Consume — single enforcement source, structured 429 via `failQuota`), `internal/billing` (orders/payment; server-side cents pricing, idempotent fulfillment, epay key AES-GCM `json:"-"`), `cmd/server`, `cmd/worker`.
 
 UI: `web/src/pages/GmailMailboxesPage.tsx`, `OutlookMailboxesPage.tsx`, `web/src/features/remote-mailbox/`. Legacy `#/remote-connections` is handoff only. Shared contract for clean `tsc`: `Topbar.onReplayAutomationGuide?`, `InfoTip.label?`/`wide?`, `SelectDropdown.size?`, export `TitleWithHelp`.
 

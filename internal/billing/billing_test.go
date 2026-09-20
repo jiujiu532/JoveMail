@@ -112,6 +112,19 @@ func TestQuoteAppliesDurationDiscounts(t *testing.T) {
 		t.Fatalf("yearly rounding = %d, want 2797", got)
 	}
 
+	// 管理端单独设置的季/年价列优先于折扣推导（与定价页展示口径一致）。
+	custom := models.Plan{PriceMonthlyCents: 990, PriceQuarterlyCents: 2500, PriceYearlyCents: 7900}
+	if got, _ := Quote(custom, models.OrderDurationQuarterly); got != 2500 {
+		t.Fatalf("custom quarterly = %d, want 2500", got)
+	}
+	if got, _ := Quote(custom, models.OrderDurationYearly); got != 7900 {
+		t.Fatalf("custom yearly = %d, want 7900", got)
+	}
+	// 月价不可购买（0）时季/年价不单独生效，保持 0。
+	if got, _ := Quote(models.Plan{PriceQuarterlyCents: 2500}, models.OrderDurationQuarterly); got != 0 {
+		t.Fatalf("unpurchasable monthly with custom quarterly = %d, want 0", got)
+	}
+
 	if _, err := Quote(plan, "weekly"); err == nil {
 		t.Fatal("expected error for unknown duration")
 	}

@@ -16,14 +16,22 @@ const (
 	yearlyTenths    = 84
 )
 
-// Quote 服务端算价：checkout 请求只带 plan_id + duration，金额一律由套餐月价推导。
+// Quote 服务端算价：checkout 请求只带 plan_id + duration，金额一律由服务端推导。
+// 月价是可购买锚点（0 = 不可购买）；季/年价未单独设置（0）时按月价 × 折扣推导，
+// 与管理端/定价页对季年价列的展示口径一致。
 func Quote(plan models.Plan, duration string) (int64, error) {
 	switch duration {
 	case models.OrderDurationMonthly:
 		return plan.PriceMonthlyCents, nil
 	case models.OrderDurationQuarterly:
+		if plan.PriceQuarterlyCents > 0 && plan.PriceMonthlyCents > 0 {
+			return plan.PriceQuarterlyCents, nil
+		}
 		return roundHalfUpTenths(plan.PriceMonthlyCents, quarterlyTenths), nil
 	case models.OrderDurationYearly:
+		if plan.PriceYearlyCents > 0 && plan.PriceMonthlyCents > 0 {
+			return plan.PriceYearlyCents, nil
+		}
 		return roundHalfUpTenths(plan.PriceMonthlyCents, yearlyTenths), nil
 	default:
 		return 0, ErrUnknownDuration
