@@ -8,7 +8,9 @@ type SuccessFeedbackOptions = SuccessBurstOptions & {
 };
 
 export function notifySuccess(message: string, options: SuccessFeedbackOptions = {}) {
-  const { toast: showToast = true, burst = true, ...burstOptions } = options;
+  // 撒花仅限显式 opt-in 的高潮场景（API Key 创建、OAuth 绑定等一次性时刻）；
+  // 常规保存/刷新/复制只弹 toast，避免彩点盖在数据区像渲染故障。
+  const { toast: showToast = true, burst = false, ...burstOptions } = options;
   if (showToast) toast.success(message);
   if (burst) {
     void import('./confetti')

@@ -38,7 +38,7 @@ export function ApiDocsHero({ markdownURL, skillURL, prompt, markdown }: ApiDocs
             <p>{text.apiDocs.mdLinkHint}</p>
             <code>{markdownURL}</code>
             <div className="api-docs-mini-actions">
-              <button className="btn-secondary" onClick={(event) => { copy(markdownURL, { celebrate: true, event, label: text.apiDocs.docsLinkCopied }); markDocsCopied(); }}>
+              <button className="btn-secondary" onClick={() => { copy(markdownURL, { toastMessage: text.apiDocs.docsLinkCopied }); markDocsCopied(); }}>
                 {docsCopied ? <Check size={15} /> : <Link2 size={15} />}
                 {docsCopied ? text.common.copied : text.common.copyMdLink}
               </button>
@@ -58,11 +58,11 @@ export function ApiDocsHero({ markdownURL, skillURL, prompt, markdown }: ApiDocs
             <p>{text.apiDocs.skillLinkHint}</p>
             <code>{skillURL}</code>
             <div className="api-docs-mini-actions">
-              <button className="btn-secondary" onClick={(event) => { copy(skillURL, { celebrate: true, event, label: text.apiDocs.skillLinkCopied }); markSkillCopied(); }}>
+              <button className="btn-secondary" onClick={() => { copy(skillURL, { toastMessage: text.apiDocs.skillLinkCopied }); markSkillCopied(); }}>
                 {skillCopied ? <Check size={15} /> : <Link2 size={15} />}
                 {skillCopied ? text.common.copied : text.apiDocs.copySkillLink}
               </button>
-              <button className="btn-secondary" onClick={(event) => { copy(prompt, { celebrate: true, event, label: text.apiDocs.skillPromptCopied }); markPromptCopied(); }}>
+              <button className="btn-secondary" onClick={() => { copy(prompt, { toastMessage: text.apiDocs.skillPromptCopied }); markPromptCopied(); }}>
                 {promptCopied ? <Check size={15} /> : <Copy size={15} />}
                 {promptCopied ? text.common.copied : text.apiDocs.copySkillPrompt}
               </button>

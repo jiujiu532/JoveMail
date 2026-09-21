@@ -745,8 +745,8 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                     className="landing-mx-copy-button"
                     aria-label={mxCopied ? text.common.copied : text.common.copy}
                     title={mxCopied ? text.common.copied : text.common.copy}
-                    onClick={(event) => {
-                      void copy(mxTarget, { event, celebrate: true, label: text.common.copied }).then((ok) => {
+                    onClick={() => {
+                      void copy(mxTarget, { toastMessage: text.common.copied }).then((ok) => {
                         if (ok) markMxCopied();
                       });
                     }}

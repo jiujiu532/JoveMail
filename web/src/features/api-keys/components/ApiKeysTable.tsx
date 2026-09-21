@@ -62,10 +62,8 @@ export function ApiKeysTable({
     setCopyingKeyId(key.id);
     try {
       const data = await revealApiKey(key.id);
+      // 常规复制不撒花（仅创建密钥时庆祝）；label 省略则 burst 不带文字标签。
       await copy(data.plain_key, {
-        celebrate: true,
-        event,
-        label: text.apiKeys.copiedSecret,
         toastMessage: text.apiKeys.copiedSecret
       });
     } catch (error) {

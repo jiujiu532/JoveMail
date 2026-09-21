@@ -566,9 +566,6 @@ function UserApiKeysPanel({ user }: { user: User }) {
       setRevealedKeys((current) => ({ ...current, [key.id]: data.plain_key }));
       if (action === 'copy') {
         await copyText(data.plain_key, {
-          celebrate: true,
-          event,
-          label: text.apiKeys.copiedSecret,
           toastMessage: text.apiKeys.copiedSecret
         });
       } else {

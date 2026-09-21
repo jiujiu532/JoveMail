@@ -133,7 +133,8 @@ function AppContent() {
       ? text.profile.boundToast.replace('{provider}', providerName)
       : text.profile.oauthRegistered.replace('{provider}', providerName);
 
-    notifySuccess(label);
+    // OAuth 绑定/注册是一次性里程碑，保留撒花庆祝（撒花已全局默认关闭）。
+    notifySuccess(label, { burst: true });
     queryClient.invalidateQueries({ queryKey: ['me'] });
     queryClient.invalidateQueries({ queryKey: ['user-oauth-identities'] });
   }, [me.data?.user, queryClient, text]);

@@ -70,10 +70,10 @@ export function LineChart({
     );
   }
 
-  // 全零序列（如新用户 30 天无活动）画出来是一条贴底圆点线，看起来像图表故障
-  // （UX-3）；改显示空态提示。
-  const hasAnyValue = data.some((value) => value > 0);
-  if (!hasAnyValue) {
+  // 全零或仅 1 个非零点的序列（如新用户 30 天无活动）画出来是一条贴底圆点线，
+  // 看起来像图表故障（UX-3）；少于 2 个可连的点就显示空态提示。
+  const nonZeroCount = data.reduce((count, value) => (value > 0 ? count + 1 : count), 0);
+  if (nonZeroCount < 2) {
     return (
       <div className="chart-empty">
         <Activity size={20} />
