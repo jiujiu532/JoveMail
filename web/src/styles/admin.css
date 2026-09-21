@@ -1201,6 +1201,13 @@ button.admin-summary-metric {
   max-width: 11.5rem;
 }
 
+/* UX-11：select-dropdown-sm 默认 width:100%，在 wrap 容器里每个下拉独占一行，
+   4 个筛选纵向堆叠；这里恢复自适应宽度，与搜索框同行排布。 */
+.admin-domain-health-filters .select-dropdown-sm {
+  width: auto;
+  min-width: 8.5rem;
+}
+
 .admin-domain-health-count {
   color: var(--muted);
   font-size: 0.78rem;
@@ -1216,6 +1223,11 @@ button.admin-summary-metric {
   .admin-domain-health-filters .input {
     width: 100%;
     max-width: none;
+  }
+
+  .admin-domain-health-filters .select-dropdown-sm {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 }
 
