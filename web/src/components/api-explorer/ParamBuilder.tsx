@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, ToggleLeft, ToggleRight } from 'lucide-react';
 import { runDeleteEffect } from '../../lib/feedback';
+import { useText } from '../../locales';
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -108,6 +109,7 @@ function buildJsonString(rows: JsonRow[]): string {
 /* ------------------------------------------------------------------ */
 
 export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderProps) {
+  const text = useText();
   const lastGenerated = useRef(value);
   const [isRaw, setIsRaw] = useState(false);
 
@@ -244,6 +246,7 @@ export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderPr
           <QueryForm
             rows={queryRows}
             disabled={disabled}
+            removeLabel={text.apiDocs.removeParam}
             onAdd={addQueryRow}
             onRemove={removeQueryRow}
             onPatch={patchQueryRow}
@@ -252,6 +255,7 @@ export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderPr
           <JsonForm
             rows={jsonRows}
             disabled={disabled}
+            removeLabel={text.apiDocs.removeParam}
             onAdd={addJsonRow}
             onRemove={removeJsonRow}
             onPatch={patchJsonRow}
@@ -271,12 +275,14 @@ export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderPr
 function QueryForm({
   rows,
   disabled,
+  removeLabel,
   onAdd,
   onRemove,
   onPatch,
 }: {
   rows: QueryRow[];
   disabled?: boolean;
+  removeLabel: string;
   onAdd: () => void;
   onRemove: (id: string) => void;
   onPatch: (id: string, patch: Partial<QueryRow>) => void;
@@ -320,7 +326,8 @@ function QueryForm({
               onRemove(row.id);
             }}
             disabled={disabled}
-            title="Remove"
+            title={removeLabel}
+            aria-label={removeLabel}
             className="shrink-0 rounded p-1 text-[var(--muted)] transition-colors hover:bg-[var(--bad)]/10 hover:text-[var(--bad)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Trash2 size={16} />
@@ -344,12 +351,14 @@ function QueryForm({
 function JsonForm({
   rows,
   disabled,
+  removeLabel,
   onAdd,
   onRemove,
   onPatch,
 }: {
   rows: JsonRow[];
   disabled?: boolean;
+  removeLabel: string;
   onAdd: () => void;
   onRemove: (id: string) => void;
   onPatch: (id: string, patch: Partial<JsonRow>) => void;
@@ -419,7 +428,8 @@ function JsonForm({
               onRemove(row.id);
             }}
             disabled={disabled}
-            title="Remove"
+            title={removeLabel}
+            aria-label={removeLabel}
             className="shrink-0 rounded p-1 text-[var(--muted)] transition-colors hover:bg-[var(--bad)]/10 hover:text-[var(--bad)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Trash2 size={16} />

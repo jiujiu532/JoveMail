@@ -42,11 +42,11 @@ export function ApiDocsHistory({
                 <button className="btn-icon" onClick={async () => {
                   await runDeleteContainerEffect(historyListRef.current, { duration: 400 });
                   clearHistory();
-                }} title="Clear history">
+                }} title={text.common.clear} aria-label={text.apiDocs.clearHistory}>
                   <Trash2 size={14} />
                 </button>
               )}
-              <button className="btn-icon" onClick={() => setShowHistory(false)}>
+              <button className="btn-icon" onClick={() => setShowHistory(false)} title={text.common.close} aria-label={text.common.close}>
                 <X size={14} />
               </button>
             </div>
@@ -72,7 +72,7 @@ export function ApiDocsHistory({
                     const item = (e.currentTarget as HTMLElement).closest('.api-docs-history-item') as HTMLElement | null;
                     await runDeleteEffect(item);
                     removeEntry(entry.id);
-                  }} title="Remove">
+                  }} title={text.common.delete} aria-label={text.apiDocs.removeHistoryEntry}>
                     <X size={12} />
                   </button>
                 </div>

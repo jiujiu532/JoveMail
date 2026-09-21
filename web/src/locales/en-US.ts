@@ -754,6 +754,10 @@ const enUS: typeof zhCN = {
     emptyResponse: '(empty response)',
     requestHistory: 'Request history',
     noHistory: 'No history yet',
+    clearHistory: 'Clear request history',
+    removeHistoryEntry: 'Remove this history entry',
+    generateCode: 'Generate code',
+    removeParam: 'Remove this parameter',
     confirmDangerTitle: 'Dangerous operation',
     confirmDangerDesc: 'You are about to send a destructive request. Type the endpoint path to confirm.'
   },
@@ -1471,6 +1475,19 @@ const enUS: typeof zhCN = {
     unitHours: 'h ',
     unitMinutes: 'm ',
     unitSeconds: 's'
+  },
+  remoteImport: {
+    invalidCount: '{count} line(s) cannot be parsed. Fix them before importing.',
+    lineLabel: 'Line {line}',
+    badLine: 'Bad line',
+    errors: {
+      tooFewSegments: 'Invalid format: expected email----credential',
+      invalidAddress: 'Invalid email address',
+      gmailMissingSecret: 'Missing App Password',
+      outlookNeedThreeParts: 'Outlook requires email----client_id----refresh_token',
+      outlookMissingSecrets: 'Outlook requires client_id and refresh_token',
+      providerNotAllowed: 'Provider does not belong to this module'
+    } as Record<string, string>
   },
   pricing: {
     title: 'Plans & Pricing',

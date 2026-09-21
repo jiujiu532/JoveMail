@@ -398,6 +398,7 @@ function MessageCenterSection({
             className="message-center-section-clear"
             type="button"
             title={clearTitle}
+            aria-label={clearTitle}
             onClick={onClear}
           >
             <X size={12} />

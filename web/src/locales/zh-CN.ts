@@ -753,6 +753,10 @@ const zhCN = {
     emptyResponse: '(空响应)',
     requestHistory: '请求历史',
     noHistory: '暂无历史记录',
+    clearHistory: '清空请求历史',
+    removeHistoryEntry: '删除这条历史记录',
+    generateCode: '生成调用代码',
+    removeParam: '删除此参数',
     confirmDangerTitle: '危险操作',
     confirmDangerDesc: '你即将发送一个会删除数据的请求，请输入接口路径以确认。'
   },
@@ -1472,6 +1476,19 @@ const zhCN = {
     unitHours: '小时',
     unitMinutes: '分',
     unitSeconds: '秒'
+  },
+  remoteImport: {
+    invalidCount: '{count} 行无法解析，请修正后再导入',
+    lineLabel: '行 {line}',
+    badLine: '坏行',
+    errors: {
+      tooFewSegments: '格式错误：至少需要 邮箱----凭据',
+      invalidAddress: '邮箱地址无效',
+      gmailMissingSecret: '缺少 App Password',
+      outlookNeedThreeParts: 'Outlook 需要 邮箱----client_id----refresh_token',
+      outlookMissingSecrets: 'Outlook 需要 client_id 与 refresh_token',
+      providerNotAllowed: 'Provider 不属于当前模块'
+    } as Record<string, string>
   },
   pricing: {
     title: '套餐与定价',

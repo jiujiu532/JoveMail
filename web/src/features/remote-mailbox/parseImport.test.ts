@@ -68,5 +68,20 @@ describe('parseImportLines', () => {
   it('rejects invalid address', () => {
     const rows = parseImportLines('not-an-email----secret', 'gmail', 'gmail_imap');
     expect(rows[0].error).toBe('邮箱地址无效');
+    expect(rows[0].errorKey).toBe('invalidAddress');
+  });
+
+  it('keeps original line numbers and skips blank lines', () => {
+    const rows = parseImportLines('\na@gmail.com----pw\n\nbad-line\nb@gmail.com----pw', 'gmail', 'gmail_imap');
+    expect(rows.map((row) => row.line)).toEqual([2, 4, 5]);
+    expect(rows[1].input).toBeUndefined();
+    expect(rows[1].errorKey).toBe('tooFewSegments');
+  });
+
+  it('emits stable error keys for each failure mode', () => {
+    const gmail = parseImportLines('a@gmail.com----', 'gmail', 'gmail_imap');
+    expect(gmail[0].errorKey).toBe('gmailMissingSecret');
+    const outlookShort = parseImportLines('user@outlook.com----only-one-secret', 'outlook', 'microsoft_graph');
+    expect(outlookShort[0].errorKey).toBe('outlookNeedThreeParts');
   });
 });

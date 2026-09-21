@@ -443,6 +443,8 @@ export function APIDocsPage() {
             <button
               className={`btn-icon ${showHistory ? 'active' : ''}`}
               title={text.apiDocs.requestHistory}
+              aria-label={text.apiDocs.requestHistory}
+              aria-expanded={showHistory}
               onClick={() => setShowHistory((value) => !value)}
             >
               <History size={16} />
@@ -543,7 +545,7 @@ export function APIDocsPage() {
             <div className="api-docs-final-url" style={{ position: 'sticky', bottom: 0, zIndex: 5 }}>
               <Globe size={14} />
               <code>{previewURL.href}</code>
-              <button className="btn-icon" onClick={(event) => copy(previewURL.href, { event })} title={text.common.copy}>
+              <button className="btn-icon" onClick={(event) => copy(previewURL.href, { event })} title={text.common.copy} aria-label={text.common.copy}>
                 <Copy size={13} />
               </button>
             </div>
@@ -558,7 +560,9 @@ export function APIDocsPage() {
                     <button
                       className={`btn-icon ${showCodeGen ? 'active' : ''}`}
                       onClick={() => setShowCodeGen((value) => !value)}
-                      title="Generate code"
+                      title={text.apiDocs.generateCode}
+                      aria-label={text.apiDocs.generateCode}
+                      aria-expanded={showCodeGen}
                     >
                       <Code size={15} />
                     </button>

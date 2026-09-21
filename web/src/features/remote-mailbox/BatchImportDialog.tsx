@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DialogShell, SelectDropdown } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { useText } from '../../locales';
 import { fileContentToImportText, isSupportedImportFile } from './importFile';
 import { parseImportLines, REMOTE_BATCH_MAX } from './parseImport';
 import { batchImportRemoteConnections, listRemoteGroups, listRemoteTags, remoteMailboxKeys } from './remoteMailboxApi';
@@ -17,6 +18,7 @@ type Props = {
 
 export function BatchImportDialog({ open, config, onClose }: Props) {
   const queryClient = useQueryClient();
+  const copy = useText();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
@@ -56,6 +58,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
     [config.defaultProvider, config.family, text]
   );
   const validInputs = parsed.filter((item) => item.input).map((item) => item.input!) as CreateConnectionInput[];
+  const badLines = parsed.filter((item) => item.errorKey);
   const overLimit = validInputs.length > REMOTE_BATCH_MAX;
 
   const loadFile = async (file: File) => {
@@ -237,6 +240,21 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
           <span className="automation-hint">
             {hint}。支持粘贴、拖入或选择 .txt / .json 文件。最多 {REMOTE_BATCH_MAX} 行；超过将阻止提交，失败行单独返回，不会回显凭据。
           </span>
+          {badLines.length > 0 ? (
+            <>
+              <div className="field-error" role="alert">
+                {copy.remoteImport.invalidCount.replace('{count}', String(badLines.length))}
+              </div>
+              <div className="remote-import-results">
+                {badLines.map((row) => (
+                  <div key={row.line} className="is-bad">
+                    <strong>{copy.remoteImport.lineLabel.replace('{line}', String(row.line))}</strong> ·{' '}
+                    {copy.remoteImport.errors[row.errorKey!] || row.errorKey}
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : null}
           {overLimit ? (
             <div className="automation-error-line" role="alert">
               有效行 {validInputs.length} 条，超过上限 {REMOTE_BATCH_MAX}，请删减后再导入。
@@ -267,7 +285,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
         </Button>
         <Button
           variant="primary"
-          disabled={importMutation.isPending || validInputs.length === 0 || overLimit}
+          disabled={importMutation.isPending || validInputs.length === 0 || overLimit || badLines.length > 0}
           onClick={() => importMutation.mutate()}
         >
           导入 {validInputs.length > 0 ? `(${validInputs.length})` : ''}
