@@ -30,39 +30,41 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
           </span>
           <span>JoveMail</span>
         </a>
-        <nav className="landing-nav">
-          <div className="landing-nav-sections public-nav-sections" aria-label={text.publicNav.home}>
-            {PUBLIC_NAV_ITEMS.map((item) => (
-              <a
-                key={item.id}
-                href={item.href}
-                className={active === item.id ? 'landing-nav-active' : undefined}
-                aria-current={active === item.id ? 'page' : undefined}
-              >
-                {text.publicNav[item.id]}
-              </a>
-            ))}
-          </div>
-          {signedIn ? (
-            <a className="landing-nav-link" href="#/dashboard">
-              {text.publicNav.openConsole}
+        <nav className="landing-nav-sections public-nav-sections" aria-label={text.publicNav.home}>
+          {PUBLIC_NAV_ITEMS.map((item) => (
+            <a
+              key={item.id}
+              href={item.href}
+              className={active === item.id ? 'landing-nav-active' : undefined}
+              aria-current={active === item.id ? 'page' : undefined}
+            >
+              {text.publicNav[item.id]}
             </a>
-          ) : (
-            <a className="landing-nav-link" href="#/login">
-              {text.publicNav.signIn}
-            </a>
-          )}
-          <a
-            className="landing-nav-link landing-nav-icon"
-            href="https://github.com/jovemail/JoveMail"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="GitHub"
-          >
-            <Github size={17} />
-          </a>
+          ))}
         </nav>
-        <HeaderSettings />
+        <div className="landing-header-actions">
+          <nav className="landing-nav">
+            {signedIn ? (
+              <a className="landing-nav-link" href="#/dashboard">
+                {text.publicNav.openConsole}
+              </a>
+            ) : (
+              <a className="landing-nav-link" href="#/login">
+                {text.publicNav.signIn}
+              </a>
+            )}
+            <a
+              className="landing-nav-link landing-nav-icon"
+              href="https://github.com/jovemail/JoveMail"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="GitHub"
+            >
+              <Github size={17} />
+            </a>
+          </nav>
+          <HeaderSettings />
+        </div>
       </header>
 
       <main className="public-main">{children}</main>
@@ -76,7 +78,6 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
               </span>
               <span>JoveMail</span>
             </a>
-            <p className="landing-footer-tagline">{text.login.footerCopy}</p>
           </div>
           <nav className="landing-footer-links" aria-label={text.publicNav.home}>
             {PUBLIC_NAV_ITEMS.map((item) => (
@@ -86,18 +87,21 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
             ))}
             <a href="/terms">{text.publicNav.terms}</a>
             <a href="/privacy">{text.publicNav.privacy}</a>
+          </nav>
+          <div className="landing-footer-actions">
             <a
               className="landing-footer-repo"
               href="https://github.com/jovemail/JoveMail"
               target="_blank"
               rel="noopener noreferrer"
+              aria-label="GitHub"
             >
               <Github size={16} />
-              <span>jovemail/JoveMail</span>
             </a>
-          </nav>
+          </div>
         </div>
         <div className="landing-footer-bottom">
+          <p className="landing-footer-tagline">{text.login.footerCopy}</p>
           <span>&copy; {new Date().getFullYear()} JoveMail</span>
         </div>
       </footer>

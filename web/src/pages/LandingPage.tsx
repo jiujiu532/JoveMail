@@ -592,35 +592,37 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
           </span>
           <span>JoveMail</span>
         </a>
-        <nav className="landing-nav">
-          {!isAuthPage && (
-            <div className="landing-nav-sections" aria-label={text.publicNav.home}>
-              {PUBLIC_NAV_ITEMS.map((item) => (
-                <a
-                  key={item.id}
-                  href={item.href}
-                  className={item.id === 'home' ? 'landing-nav-active' : undefined}
-                  aria-current={item.id === 'home' ? 'page' : undefined}
-                >
-                  {text.publicNav[item.id]}
-                </a>
-              ))}
-            </div>
-          )}
-          {isAuthPage ? (
-            <a className="landing-nav-link landing-nav-icon" href="#/" aria-label={text.login.homeLink || 'Home'}>
-              <Home size={18} />
+        {!isAuthPage && (
+          <nav className="landing-nav-sections" aria-label={text.publicNav.home}>
+            {PUBLIC_NAV_ITEMS.map((item) => (
+              <a
+                key={item.id}
+                href={item.href}
+                className={item.id === 'home' ? 'landing-nav-active' : undefined}
+                aria-current={item.id === 'home' ? 'page' : undefined}
+              >
+                {text.publicNav[item.id]}
+              </a>
+            ))}
+          </nav>
+        )}
+        <div className="landing-header-actions">
+          <nav className="landing-nav">
+            {isAuthPage ? (
+              <a className="landing-nav-link landing-nav-icon" href="#/" aria-label={text.login.homeLink || 'Home'}>
+                <Home size={18} />
+              </a>
+            ) : (
+              <a className="landing-nav-link landing-nav-icon" href="#/login" aria-label={text.login.loginTab}>
+                <CircleUserRound size={18} />
+              </a>
+            )}
+            <a className="landing-nav-link landing-nav-icon" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+              <Github size={17} />
             </a>
-          ) : (
-            <a className="landing-nav-link landing-nav-icon" href="#/login" aria-label={text.login.loginTab}>
-              <CircleUserRound size={18} />
-            </a>
-          )}
-          <a className="landing-nav-link landing-nav-icon" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
-            <Github size={17} />
-          </a>
-        </nav>
-        <HeaderSettings />
+          </nav>
+          <HeaderSettings />
+        </div>
       </header>
 
       <main id={isAuthPage ? undefined : 'home-main'} className={isAuthPage ? 'login-main' : 'landing-main landing-main-public'}>
@@ -1186,7 +1188,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
               </span>
               <span>JoveMail</span>
             </a>
-            <p className="landing-footer-tagline">{text.login.footerCopy}</p>
           </div>
           <nav className="landing-footer-links" aria-label={text.publicNav.home}>
             {PUBLIC_NAV_ITEMS.map((item) => (
@@ -1196,14 +1197,15 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
             ))}
             <a href="/terms">{text.publicNav.terms}</a>
             <a href="/privacy">{text.publicNav.privacy}</a>
-            <a className="landing-footer-repo" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
-              <Github size={16} />
-              <span>jovemail/JoveMail</span>
-              <ArrowRight size={14} />
-            </a>
           </nav>
+          <div className="landing-footer-actions">
+            <a className="landing-footer-repo" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+              <Github size={16} />
+            </a>
+          </div>
         </div>
         <div className="landing-footer-bottom">
+          <p className="landing-footer-tagline">{text.login.footerCopy}</p>
           <span>&copy; {new Date().getFullYear()} JoveMail</span>
         </div>
       </footer>

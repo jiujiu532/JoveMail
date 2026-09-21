@@ -19,13 +19,6 @@
   padding: 5.5rem 0 2.5rem;
 }
 
-.public-chrome .landing-footer-links {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1rem;
-}
-
 .public-chrome .landing-footer-links a {
   color: var(--muted);
   font-size: 0.82rem;
