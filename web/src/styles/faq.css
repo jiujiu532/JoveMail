@@ -1,27 +1,10 @@
 .faq-page {
   display: grid;
-  gap: 1.5rem;
+  gap: 0.4rem;
 }
 
-.faq-intro h1 {
-  margin: 0;
-  font-size: 1.7rem;
-  font-weight: 780;
-  letter-spacing: -0.03em;
-}
-
-.faq-kicker {
-  margin: 0 0 0.45rem;
-  font-size: 0.8rem;
-}
-
-.faq-kicker a {
-  color: var(--muted);
-  text-decoration: none;
-}
-
-.faq-kicker a:hover {
-  color: var(--foreground);
+.faq-intro {
+  margin-bottom: 1.35rem;
 }
 
 .faq-layout {
@@ -38,7 +21,6 @@
   color: var(--muted);
   font-size: 0.72rem;
   font-weight: 760;
-  letter-spacing: 0.04em;
 }
 
 .faq-toc-list {
@@ -49,9 +31,9 @@
 
 .faq-toc-list a {
   display: block;
-  border-radius: 0.4rem;
+  border-radius: 0.45rem;
   color: var(--muted);
-  padding: 0.32rem 0.2rem;
+  padding: 0.38rem 0.45rem;
   font-size: 0.82rem;
   font-weight: 650;
   line-height: 1.4;
@@ -64,8 +46,7 @@
 }
 
 .faq-toc-list a.active {
-  box-shadow: inset 3px 0 0 0 var(--foreground);
-  padding-left: 0.55rem;
+  background: var(--soft);
 }
 
 .faq-toc-mobile {
@@ -89,38 +70,76 @@
   margin-top: 0.55rem;
 }
 
-.faq-section {
-  scroll-margin-top: 4.5rem;
-  padding: 0.35rem 0 1.35rem;
-  border-bottom: 1px solid var(--border);
+.faq-main {
+  display: grid;
+  gap: 1rem;
 }
 
-.faq-section:last-child {
-  border-bottom: 0;
+.faq-section {
+  scroll-margin-top: 5rem;
+  padding: 0.35rem 0.15rem 0.15rem;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
 }
 
 .faq-section h2 {
-  margin: 0 0 0.7rem;
-  font-size: 1.15rem;
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.95rem 1.05rem 0.7rem;
+  font-size: 1.02rem;
   font-weight: 740;
 }
 
+.faq-section h2 span {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .faq-item {
-  scroll-margin-top: 4.5rem;
-  border-top: 1px solid var(--border);
+  scroll-margin-top: 5rem;
+  margin: 0 0.7rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+}
+
+.faq-item[open] {
+  background: var(--panel);
 }
 
 .faq-item summary {
   cursor: pointer;
-  padding: 0.85rem 0;
-  font-size: 0.95rem;
+  padding: 0.85rem 2.3rem 0.85rem 0.95rem;
+  font-size: 0.94rem;
   font-weight: 650;
   line-height: 1.45;
   list-style: none;
+  position: relative;
 }
 
 .faq-item summary::-webkit-details-marker {
   display: none;
+}
+
+.faq-item summary::after {
+  content: '';
+  position: absolute;
+  top: 1.15rem;
+  right: 0.95rem;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+}
+
+.faq-item[open] summary::after {
+  top: 1.3rem;
+  transform: rotate(225deg);
 }
 
 .faq-item summary:hover {
@@ -128,7 +147,7 @@
 }
 
 .faq-answer {
-  padding: 0 0 1rem;
+  padding: 0 0.95rem 1rem;
   color: var(--foreground);
   font-size: 0.92rem;
 }
@@ -160,8 +179,8 @@
 
 .faq-answer pre {
   overflow: auto;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
   background: var(--soft);
   padding: 0.75rem 0.85rem;
 }
@@ -201,7 +220,7 @@
 
 @media (min-width: 960px) {
   .faq-layout {
-    grid-template-columns: 14rem minmax(0, 1fr);
+    grid-template-columns: 13.5rem minmax(0, 1fr);
     align-items: start;
     gap: 2rem;
   }
@@ -209,9 +228,7 @@
   .faq-toc {
     display: block;
     position: sticky;
-    top: 4.4rem;
-    border-right: 1px solid var(--border);
-    padding-right: 1rem;
+    top: 5.1rem;
   }
 
   .faq-toc-mobile {

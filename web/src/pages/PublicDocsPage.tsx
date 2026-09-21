@@ -13,7 +13,6 @@ type PublicDocsPageProps = {
 type DocsHeading = {
   id: string;
   title: string;
-  level: 2 | 3;
 };
 
 function slugifyHeading(title: string, used: Set<string>) {
@@ -32,15 +31,28 @@ function slugifyHeading(title: string, used: Set<string>) {
   return id;
 }
 
+function isInlineTocTitle(title: string) {
+  const normalized = title.trim().toLowerCase();
+  return normalized === '目录' || normalized === 'contents' || normalized === 'table of contents';
+}
+
 function renderDocsMarkdown(markdown: string) {
   const headings: DocsHeading[] = [];
   const used = new Set<string>();
-  const html = simpleMarkdownToHTML(markdown).replace(/<h([23])>([\s\S]*?)<\/h\1>/g, (_match, level: string, inner: string) => {
+  let html = simpleMarkdownToHTML(markdown).replace(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/i, '');
+  html = html.replace(/<h([23])>([\s\S]*?)<\/h\1>/g, (_match, level: string, inner: string) => {
     const title = inner.replace(/<[^>]+>/g, '').trim();
-    const id = slugifyHeading(title, used);
-    headings.push({ id, title, level: level === '3' ? 3 : 2 });
-    return `<h${level} id="${id}">${inner}</h${level}>`;
+    if (level === '2' && isInlineTocTitle(title)) {
+      return '<h2 class="docs-inline-toc" hidden></h2>';
+    }
+    if (level === '2') {
+      const id = slugifyHeading(title, used);
+      headings.push({ id, title });
+      return `<h2 id="${id}">${inner}</h2>`;
+    }
+    return `<h3>${inner}</h3>`;
   });
+  html = html.replace(/<h2 class="docs-inline-toc" hidden><\/h2>\s*<(ul|ol)>[\s\S]*?<\/\1>/, '');
   return { html, headings };
 }
 
@@ -78,11 +90,11 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
     <PublicChrome signedIn={signedIn} active="docs">
       <div className="docs-layout">
         {rendered.headings.length > 0 && (
-          <nav className="docs-toc" aria-label={text.docsPublic.title}>
+          <nav className="docs-toc" aria-label={text.faq.toc}>
             <div className="docs-toc-title">{text.faq.toc}</div>
             <ol>
               {rendered.headings.map((heading) => (
-                <li key={heading.id} className={heading.level === 3 ? 'is-sub' : undefined}>
+                <li key={heading.id}>
                   <a href={`/docs#${heading.id}`}>{heading.title}</a>
                 </li>
               ))}
@@ -90,12 +102,13 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
           </nav>
         )}
         <div className="public-read docs-read">
-          <header className="public-read-head">
+          <header className="public-page-head public-read-head">
             <h1>{text.docsPublic.title}</h1>
+            <p>{text.docsPublic.subtitle}</p>
             <div className="docs-meta-links">
-              <a href={API_DOCS_MD_PATH}>{API_DOCS_MD_PATH}</a>
-              <a href={API_SKILL_MD_PATH}>{API_SKILL_MD_PATH}</a>
-              <a href={API_OPENAPI_JSON_PATH}>{API_OPENAPI_JSON_PATH}</a>
+              <a href={API_DOCS_MD_PATH}>{text.docsPublic.markdown}</a>
+              <a href={API_SKILL_MD_PATH}>{text.docsPublic.skill}</a>
+              <a href={API_OPENAPI_JSON_PATH}>{text.docsPublic.openapi}</a>
             </div>
           </header>
           {docs.isError ? (

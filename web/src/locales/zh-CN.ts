@@ -1608,30 +1608,40 @@ const zhCN = {
   },
   faq: {
     title: '帮助中心',
+    subtitle: '按接入、配额和远程平面分组，点开即看答案。',
     toc: '目录',
     backHome: '返回首页',
+    questionCount: '{n} 个问题',
     empty: '暂无条目'
   },
   blog: {
     title: '博客',
+    subtitle: '接入 MX、API Key 拉信，以及自托管收信该怎么理解。',
     readingMinutes: '{n} 分钟阅读',
+    continueReading: '继续阅读',
     empty: '暂无文章',
     notFound: '找不到这篇文章',
     backToList: '返回博客列表'
   },
   stats: {
     title: '数据概览',
-    subtitle: '本实例公开运营数据，约每 60 秒刷新',
+    live: '实时',
+    subtitle: '本实例公开运营数据，约每 60 秒刷新。',
     justStarting: '刚刚起步',
     users: '注册用户',
     domains: '托管域名',
     verifiedDomains: '已验证域名',
+    verifiedShare: '验证占比',
     mailboxes: '邮箱',
     messages: '第一方邮件',
     apiToday: '今日 API 调用'
   },
   docsPublic: {
     title: 'API 文档',
+    subtitle: '给人读的接口说明。机器契约请用 OpenAPI；自动化请用 Markdown 或 Skill。',
+    markdown: 'Markdown',
+    skill: 'Skill',
+    openapi: 'OpenAPI',
     loadError: '文档加载失败'
   }
 };

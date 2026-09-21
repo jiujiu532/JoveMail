@@ -1607,30 +1607,40 @@ const enUS: typeof zhCN = {
   },
   faq: {
     title: 'Help Center',
+    subtitle: 'Grouped by intake, quotas, and the remote plane. Open a question to read the answer.',
     toc: 'Contents',
     backHome: 'Back to home',
+    questionCount: '{n} questions',
     empty: 'No entries yet'
   },
   blog: {
     title: 'Blog',
+    subtitle: 'Point MX, poll mail with an API key, and what self-hosted intake actually is.',
     readingMinutes: '{n} min read',
+    continueReading: 'Continue reading',
     empty: 'No articles yet',
     notFound: 'Article not found',
     backToList: 'Back to blog'
   },
   stats: {
     title: 'Live stats',
-    subtitle: 'Public operations data for this instance, refreshed about every 60 seconds',
+    live: 'Live',
+    subtitle: 'Public operations data for this instance, refreshed about every 60 seconds.',
     justStarting: 'Just getting started',
     users: 'Registered users',
     domains: 'Hosted domains',
     verifiedDomains: 'Verified domains',
+    verifiedShare: 'Verified share',
     mailboxes: 'Mailboxes',
     messages: 'First-party messages',
     apiToday: 'API calls today'
   },
   docsPublic: {
     title: 'API Docs',
+    subtitle: 'Human-readable API notes. Use OpenAPI for the machine contract, Markdown or Skill for automation.',
+    markdown: 'Markdown',
+    skill: 'Skill',
+    openapi: 'OpenAPI',
     loadError: 'Failed to load documentation'
   }
 };
