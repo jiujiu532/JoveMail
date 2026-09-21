@@ -293,10 +293,6 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
         <div className="pricing-grid">
           {tiers.map((tier) => {
             const cents = perMonthCentsFor(tier);
-            // 显式配置了季/年价的档位不再套用通用折扣标签（其价格不按 ×0.9/×0.7 推导）。
-            const hasExplicitCyclePrice =
-              (cycle === 'quarterly' && tier.quarterlyCents > 0) ||
-              (cycle === 'yearly' && tier.yearlyCents > 0);
             return (
               <section className={`pricing-tier ${tier.highlight ? 'pricing-tier-highlight' : ''}`} key={tier.id ?? tier.code}>
                 <div className="pricing-tier-head">
