@@ -581,9 +581,42 @@ func (h *Handler) adminListOrders(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// admin 列表附 user_email / plan_name：审批场景需要一眼看出谁买了什么（UX-1），
+	// 原始 #ID 对核销无意义。user 侧列表保持 DTO 原样，避免多余查询。
 	items := make([]gin.H, 0, len(orders))
+	userIDs := make([]uint, 0, len(orders))
+	planIDs := make([]uint, 0, len(orders))
 	for i := range orders {
-		items = append(items, billingOrderDTO(&orders[i]))
+		userIDs = append(userIDs, orders[i].UserID)
+		planIDs = append(planIDs, orders[i].PlanID)
+	}
+	userEmailByID := map[uint]string{}
+	if len(userIDs) > 0 {
+		var users []models.User
+		if err := h.DB.Where("id IN ?", userIDs).Select("id", "email", "nickname").Find(&users).Error; err == nil {
+			for _, u := range users {
+				userEmailByID[u.ID] = u.Email
+			}
+		}
+	}
+	planNameByID := map[uint]string{}
+	if len(planIDs) > 0 {
+		var plans []models.Plan
+		if err := h.DB.Where("id IN ?", planIDs).Select("id", "code", "name").Find(&plans).Error; err == nil {
+			for _, p := range plans {
+				name := p.Name
+				if name == "" {
+					name = p.Code
+				}
+				planNameByID[p.ID] = name
+			}
+		}
+	}
+	for i := range orders {
+		dto := billingOrderDTO(&orders[i])
+		dto["user_email"] = userEmailByID[orders[i].UserID]
+		dto["plan_name"] = planNameByID[orders[i].PlanID]
+		items = append(items, dto)
 	}
 	ok(c, gin.H{
 		"items":       items,

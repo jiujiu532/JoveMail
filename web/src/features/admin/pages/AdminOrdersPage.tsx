@@ -64,7 +64,7 @@ export function AdminOrdersPage() {
 
   const columns: DataTableColumn[] = [
     { key: 'order_no', header: text.billing.colOrderNo, minWidth: '13rem' },
-    { key: 'user', header: text.admin.orders.colUser, width: '8rem' },
+    { key: 'user', header: text.admin.orders.colUser, minWidth: '12rem' },
     { key: 'plan', header: text.billing.colPlan, width: '8rem' },
     { key: 'amount', header: text.billing.colAmount, align: 'right', width: '8rem' },
     { key: 'status', header: text.billing.colStatus, align: 'center', width: '9rem' },
@@ -77,8 +77,8 @@ export function AdminOrdersPage() {
     key: order.id,
     cells: [
       <code key="no">{order.order_no}</code>,
-      <span key="user">#{order.user_id}</span>,
-      planNameById.get(order.plan_id) || `#${order.plan_id}`,
+      <span key="user" className="font-medium">{order.user_email || `#${order.user_id}`}</span>,
+      planNameById.get(order.plan_id) || order.plan_name || `#${order.plan_id}`,
       <span className="tabular-nums" key="amount">¥{(order.amount_cents / 100).toFixed(2)}</span>,
       <OrderStatusPill key="status" status={order.status} />,
       order.provider,

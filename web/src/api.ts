@@ -406,6 +406,8 @@ export type BillingOrderDTO = {
   expire_at: string;
   created_at: string;
   claim_note?: string;
+  user_email?: string;
+  plan_name?: string;
 };
 
 export type CheckoutResultDTO = {
