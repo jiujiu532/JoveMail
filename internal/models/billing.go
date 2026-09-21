@@ -44,12 +44,16 @@ type SystemBillingSettings struct {
 
 // Plan 是套餐定义表：定价（int64 分）+ 配额维度快照（QuotaJSON）。
 // 金额单位一律为分；QuotaJSON 由 internal/quota 按维度白名单解析。
+// Tagline / Featured 只影响公开定价卡展示，不参与结账。
 type Plan struct {
 	ID                  uint      `gorm:"primaryKey" json:"id"`
 	Code                string    `gorm:"size:40;uniqueIndex;not null" json:"code"`
 	Name                string    `gorm:"size:80" json:"name"`
+	Tagline             string    `gorm:"size:160" json:"tagline"`
 	SortOrder           int       `json:"sort_order"`
 	IsActive            bool      `gorm:"default:true" json:"is_active"`
+	Featured            bool      `gorm:"default:false" json:"featured"`
+	Listed              bool      `gorm:"default:true" json:"listed"`
 	PriceMonthlyCents   int64     `json:"price_monthly_cents"`
 	PriceQuarterlyCents int64     `json:"price_quarterly_cents"`
 	PriceYearlyCents    int64     `json:"price_yearly_cents"`

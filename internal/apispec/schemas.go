@@ -718,12 +718,24 @@ func Schemas() map[string]Schema {
 				"description": "达限后的升级出路（前端定价页）。",
 			},
 		}),
-		"Plan": objectSchema([]string{"id", "code", "name", "sort_order", "is_active", "price_monthly_cents", "price_quarterly_cents", "price_yearly_cents", "quota_json", "duration_days"}, map[string]any{
-			"id":         integerSchema("uint64"),
-			"code":       stringSchema(""),
-			"name":       stringSchema(""),
+		"Plan": objectSchema([]string{"id", "code", "name", "sort_order", "is_active", "featured", "listed", "price_monthly_cents", "price_quarterly_cents", "price_yearly_cents", "quota_json", "duration_days"}, map[string]any{
+			"id":   integerSchema("uint64"),
+			"code": stringSchema(""),
+			"name": stringSchema(""),
+			"tagline": Schema{
+				"type":        "string",
+				"description": "公开定价卡短句；空串则不展示副标题。",
+			},
 			"sort_order": integerSchema("int32"),
 			"is_active":  boolSchema(),
+			"featured": Schema{
+				"type":        "boolean",
+				"description": "公开定价卡推荐档高亮；与结账无关。",
+			},
+			"listed": Schema{
+				"type":        "boolean",
+				"description": "是否出现在公开定价页；关闭后仍可结账，适合内部测试档。",
+			},
 			"price_monthly_cents": Schema{
 				"type":        "integer",
 				"format":      "int64",
@@ -741,7 +753,7 @@ func Schemas() map[string]Schema {
 			},
 			"quota_json": Schema{
 				"type":        "string",
-				"description": "配额维度快照 JSON（dimension -> 上限；-1 表示无限）。",
+				"description": "配额维度快照 JSON（dimension -> 上限；0 表示无限）。",
 			},
 			"duration_days": Schema{
 				"type":        "integer",

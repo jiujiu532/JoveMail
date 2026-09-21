@@ -29,10 +29,10 @@ type checkoutInput struct {
 	Provider string `json:"provider"`
 }
 
-// GET /api/plans — 公开定价目录：仅返回在售套餐，QuotaJSON 原样透出。
+// GET /api/plans — 公开定价目录：仅返回在售且上架的套餐，QuotaJSON 原样透出。
 func (h *Handler) listPublicPlans(c *gin.Context) {
 	var plans []models.Plan
-	if err := h.DB.Where("is_active = ?", true).Order("sort_order ASC, id ASC").Find(&plans).Error; err != nil {
+	if err := h.DB.Where("is_active = ? AND listed = ?", true, true).Order("sort_order ASC, id ASC").Find(&plans).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -392,8 +392,11 @@ func (h *Handler) adminListPlans(c *gin.Context) {
 type adminPlanInput struct {
 	Code                *string `json:"code"`
 	Name                *string `json:"name"`
+	Tagline             *string `json:"tagline"`
 	SortOrder           *int    `json:"sort_order"`
 	IsActive            *bool   `json:"is_active"`
+	Featured            *bool   `json:"featured"`
+	Listed              *bool   `json:"listed"`
 	PriceMonthlyCents   *int64  `json:"price_monthly_cents"`
 	PriceQuarterlyCents *int64  `json:"price_quarterly_cents"`
 	PriceYearlyCents    *int64  `json:"price_yearly_cents"`
@@ -442,11 +445,27 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 	if input.IsActive != nil {
 		isActive = *input.IsActive
 	}
+	featured := false
+	if input.Featured != nil {
+		featured = *input.Featured
+	}
+	listed := true
+	if input.Listed != nil {
+		listed = *input.Listed
+	}
+	tagline := strings.TrimSpace(pointerValue(input.Tagline))
+	if len(tagline) > 160 {
+		fail(c, http.StatusBadRequest, "tagline is too long")
+		return
+	}
 	plan := models.Plan{
 		Code:                code,
 		Name:                strings.TrimSpace(pointerValue(input.Name)),
+		Tagline:             tagline,
 		SortOrder:           pointerIntValue(input.SortOrder),
 		IsActive:            isActive,
+		Featured:            featured,
+		Listed:              listed,
 		PriceMonthlyCents:   pointerInt64Value(input.PriceMonthlyCents),
 		PriceQuarterlyCents: pointerInt64Value(input.PriceQuarterlyCents),
 		PriceYearlyCents:    pointerInt64Value(input.PriceYearlyCents),
@@ -460,6 +479,23 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 	if err := h.DB.Create(&plan).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// GORM 对 default:true 会跳过显式 false，Create 后内存字段也会被默认值覆盖。
+	// 必须以入参意图值补写，不能看 plan.IsActive / plan.Listed。
+	if !isActive || !listed {
+		updates := map[string]any{}
+		if !isActive {
+			updates["is_active"] = false
+		}
+		if !listed {
+			updates["listed"] = false
+		}
+		if err := h.DB.Model(&plan).Updates(updates).Error; err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		plan.IsActive = isActive
+		plan.Listed = listed
 	}
 	h.audit("billing.plan_create", actor(c), plan.Code, fmt.Sprintf("id=%d", plan.ID))
 	ok(c, plan)
@@ -509,11 +545,25 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 	if input.Name != nil {
 		plan.Name = strings.TrimSpace(*input.Name)
 	}
+	if input.Tagline != nil {
+		tagline := strings.TrimSpace(*input.Tagline)
+		if len(tagline) > 160 {
+			fail(c, http.StatusBadRequest, "tagline is too long")
+			return
+		}
+		plan.Tagline = tagline
+	}
 	if input.SortOrder != nil {
 		plan.SortOrder = *input.SortOrder
 	}
 	if input.IsActive != nil {
 		plan.IsActive = *input.IsActive
+	}
+	if input.Featured != nil {
+		plan.Featured = *input.Featured
+	}
+	if input.Listed != nil {
+		plan.Listed = *input.Listed
 	}
 	if err := validatePlanPrices(input); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())

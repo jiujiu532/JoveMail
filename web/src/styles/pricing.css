@@ -4,6 +4,11 @@
   padding: 1.5rem 1.5rem 3rem;
 }
 
+.public-chrome .pricing-page {
+  max-width: none;
+  padding: 0.15rem 0 2.4rem;
+}
+
 .pricing-header {
   display: flex;
   flex-wrap: wrap;
@@ -16,41 +21,39 @@
 
 .pricing-header-copy h1 {
   margin: 0 0 0.3rem;
-  font-size: 1.35rem;
-  font-weight: 740;
+  font-size: 1.7rem;
+  font-weight: 760;
+  letter-spacing: -0.02em;
 }
 
 .pricing-header-copy p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.95rem;
+  line-height: 1.65;
 }
 
 .pricing-grid {
+  --pricing-cols: 4;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-  gap: 0;
-  margin-top: 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
-  background: var(--panel);
-  overflow: hidden;
+  grid-template-columns: repeat(var(--pricing-cols), minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-top: 1.35rem;
 }
 
 .pricing-tier {
   display: flex;
   flex-direction: column;
-  padding: 1.15rem 1.15rem 1.3rem;
+  min-width: 0;
+  padding: 1.2rem 1.15rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
 }
 
-.pricing-tier + .pricing-tier {
-  border-top: 1px solid var(--border);
-}
-
-@media (min-width: 48rem) {
-  .pricing-tier + .pricing-tier {
-    border-top: 0;
-    border-left: 1px solid var(--border);
+@media (max-width: 72rem) {
+  .pricing-grid {
+    grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr));
   }
 }
 
@@ -88,6 +91,10 @@
   color: var(--muted);
   font-size: 0.78rem;
   line-height: 1.45;
+}
+
+.pricing-tier-tagline:empty {
+  visibility: hidden;
 }
 
 .pricing-tier-price {

@@ -16,8 +16,11 @@ type PlanFormState = {
   id: number | null;
   code: string;
   name: string;
+  tagline: string;
   sort_order: string;
   is_active: boolean;
+  featured: boolean;
+  listed: boolean;
   price_monthly_cents: string;
   price_quarterly_cents: string;
   price_yearly_cents: string;
@@ -31,8 +34,11 @@ const emptyForm = (): PlanFormState => ({
   id: null,
   code: '',
   name: '',
+  tagline: '',
   sort_order: '0',
   is_active: true,
+  featured: false,
+  listed: true,
   price_monthly_cents: '0',
   price_quarterly_cents: '0',
   price_yearly_cents: '0',
@@ -52,8 +58,11 @@ const formFromPlan = (plan: PlanDTO): PlanFormState => ({
   id: plan.id,
   code: plan.code,
   name: plan.name,
+  tagline: plan.tagline || '',
   sort_order: String(plan.sort_order),
   is_active: plan.is_active,
+  featured: Boolean(plan.featured),
+  listed: plan.listed !== false,
   price_monthly_cents: centsToYuanInput(plan.price_monthly_cents),
   price_quarterly_cents: centsToYuanInput(plan.price_quarterly_cents),
   price_yearly_cents: centsToYuanInput(plan.price_yearly_cents),
@@ -107,8 +116,11 @@ function buildPlanPayload(form: PlanFormState, quota: PlanQuotaValues) {
   return {
     code: form.code.trim(),
     name: form.name.trim(),
+    tagline: form.tagline.trim(),
     sort_order: parseNonNegativeInt(form.sort_order) ?? 0,
     is_active: form.is_active,
+    featured: form.featured,
+    listed: form.listed,
     price_monthly_cents: yuanInputToCents(form.price_monthly_cents) ?? 0,
     price_quarterly_cents: yuanInputToCents(form.price_quarterly_cents) ?? 0,
     price_yearly_cents: yuanInputToCents(form.price_yearly_cents) ?? 0,
@@ -187,6 +199,7 @@ export function AdminPlansPage() {
     { key: 'yearly', header: text.admin.plans.fieldPriceYearly, align: 'right', width: '10rem' },
     { key: 'duration', header: text.admin.plans.fieldDuration, align: 'right', width: '10rem' },
     { key: 'active', header: text.admin.plans.fieldActive, align: 'center', width: '7rem' },
+    { key: 'listed', header: text.admin.plans.fieldListed, align: 'center', width: '7rem' },
     { key: 'quota', header: text.admin.plans.fieldQuotaJson, minWidth: '9rem' },
     { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '6rem' }
   ];
@@ -201,6 +214,7 @@ export function AdminPlansPage() {
       <span className="tabular-nums" key="yearly">¥{(plan.price_yearly_cents / 100).toFixed(2)}</span>,
       <span className="tabular-nums" key="duration">{plan.duration_days === 0 ? '∞' : `${plan.duration_days}d`}</span>,
       <span key="active">{plan.is_active ? text.common.enabled : text.common.disabled}</span>,
+      <span key="listed">{plan.listed === false ? text.common.disabled : text.common.enabled}</span>,
       quotaSummaryLabel(plan, text),
       <IconButton key="edit" title={text.admin.plans.edit} onClick={() => openEdit(plan)}>
         <SquarePen size={14} />
@@ -282,6 +296,16 @@ export function AdminPlansPage() {
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldName}</span>
                   <input className="input" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
                 </label>
+                <label className="grid gap-1 sm:col-span-2">
+                  <span className="text-[var(--muted)]">{text.admin.plans.fieldTagline}</span>
+                  <input
+                    className="input"
+                    maxLength={160}
+                    value={form.tagline}
+                    onChange={(event) => setForm({ ...form, tagline: event.target.value })}
+                  />
+                  <span className="text-xs leading-5 text-[var(--muted)]">{text.admin.plans.taglineHint}</span>
+                </label>
                 <label className="grid gap-1">
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldSort}</span>
                   <input className="input" type="number" min="0" step="1" value={form.sort_order} onChange={(event) => setForm({ ...form, sort_order: event.target.value })} />
@@ -304,9 +328,19 @@ export function AdminPlansPage() {
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldPriceYearly}</span>
                   <input className="input" type="number" min="0" step="0.01" value={form.price_yearly_cents} onChange={(event) => setForm({ ...form, price_yearly_cents: event.target.value })} />
                 </label>
-                <div className="flex items-center gap-2 self-end pb-1">
-                  <Switch checked={form.is_active} onCheckedChange={(checked) => setForm({ ...form, is_active: checked })} />
-                  <span>{text.admin.plans.fieldActive}</span>
+                <div className="flex flex-col gap-2 self-end pb-1">
+                  <div className="flex items-center gap-2">
+                    <Switch checked={form.is_active} onCheckedChange={(checked) => setForm({ ...form, is_active: checked })} />
+                    <span>{text.admin.plans.fieldActive}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Switch checked={form.listed} onCheckedChange={(checked) => setForm({ ...form, listed: checked })} />
+                    <span>{text.admin.plans.fieldListed}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Switch checked={form.featured} onCheckedChange={(checked) => setForm({ ...form, featured: checked })} />
+                    <span>{text.admin.plans.fieldFeatured}</span>
+                  </div>
                 </div>
               </div>
               {formErrors.prices && <span className="field-error" role="alert">{formErrors.prices}</span>}

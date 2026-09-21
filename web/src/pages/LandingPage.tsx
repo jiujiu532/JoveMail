@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowRight, Bot, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Fingerprint, Github, Globe2, Home, Inbox, KeyRound, LockKeyhole, MailCheck, MailPlus, Network, PackageCheck, RefreshCcw, Share2, Sparkles, Terminal, Users, Zap, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Fingerprint, Github, Globe2, Home, Inbox, KeyRound, MailCheck, MailPlus, Network, RefreshCcw, Share2, Sparkles, Terminal, Users, Zap, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InstallStatus, User } from '../api';
 import { api, postJSON } from '../api';
@@ -1066,54 +1066,19 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
             <p>{text.login.featureTwoDesc}</p>
           </article>
           <article data-landing-reveal>
-            <Share2 size={20} />
+            <Terminal size={20} />
             <h3>{text.login.featureThreeTitle}</h3>
             <p>{text.login.featureThreeDesc}</p>
           </article>
           <article data-landing-reveal>
-            <Terminal size={20} />
+            <Share2 size={20} />
             <h3>{text.login.featureFourTitle}</h3>
             <p>{text.login.featureFourDesc}</p>
           </article>
-          <article data-landing-reveal>
-            <MailCheck size={20} />
-            <h3>{text.login.featureFiveTitle}</h3>
-            <p>{text.login.featureFiveDesc}</p>
-          </article>
         </div>
       </section>
 
-      <section className="landing-use-cases" id="use-cases">
-        <div className="landing-section-head" data-landing-reveal>
-          <h2>{text.login.useCasesTitle}</h2>
-          <p>{text.login.useCasesDesc}</p>
-        </div>
-        <div className="landing-use-cases-grid landing-reveal-stagger">
-          <article data-landing-reveal>
-            <span className="landing-use-case-icon">
-              <Bot size={20} />
-            </span>
-            <b>{text.login.useCaseBatchTitle}</b>
-            <p>{text.login.useCaseBatchDesc}</p>
-          </article>
-          <article data-landing-reveal>
-            <span className="landing-use-case-icon">
-              <PackageCheck size={20} />
-            </span>
-            <b>{text.login.useCaseAccountTitle}</b>
-            <p>{text.login.useCaseAccountDesc}</p>
-          </article>
-          <article data-landing-reveal>
-            <span className="landing-use-case-icon">
-              <LockKeyhole size={20} />
-            </span>
-            <b>{text.login.useCasePrivacyTitle}</b>
-            <p>{text.login.useCasePrivacyDesc}</p>
-          </article>
-        </div>
-      </section>
-
-      <section className="landing-overview">
+      <section className="landing-overview" id="use-cases">
         <div className="landing-overview-copy landing-reveal-copy" data-landing-reveal>
           <span>{text.login.overviewEyebrow}</span>
           <h2>{text.login.overviewTitle}</h2>

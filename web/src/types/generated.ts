@@ -2807,9 +2807,13 @@ export interface components {
              * @description 周期套餐有效期天数；0 表示永久。
              */
             duration_days: number;
+            /** @description 公开定价卡推荐档高亮；与结账无关。 */
+            featured: boolean;
             /** Format: uint64 */
             id: number;
             is_active: boolean;
+            /** @description 是否出现在公开定价页；关闭后仍可结账，适合内部测试档。 */
+            listed: boolean;
             name: string;
             /**
              * Format: int64
@@ -2826,10 +2830,12 @@ export interface components {
              * @description 年价展示值（单位为分）。
              */
             price_yearly_cents: number;
-            /** @description 配额维度快照 JSON（dimension -> 上限；-1 表示无限）。 */
+            /** @description 配额维度快照 JSON（dimension -> 上限；0 表示无限）。 */
             quota_json: string;
             /** Format: int32 */
             sort_order: number;
+            /** @description 公开定价卡短句；空串则不展示副标题。 */
+            tagline?: string;
             /** Format: date-time */
             updated_at?: string;
         };

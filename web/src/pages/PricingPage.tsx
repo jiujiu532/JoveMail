@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Check, Copy, Minus, X } from 'lucide-react';
+import { Check, Copy, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO, PlanQuotaValues } from '../api';
 import { api, postJSON, quotaDimensionLabelKey } from '../api';
@@ -95,11 +95,18 @@ function parsePlanQuota(plan: PlanDTO): PlanQuotaValues {
   return {};
 }
 
-// 无本地化 tagline 的自定义套餐返回空串，由渲染层隐藏整行，避免回退成
-// 套餐名与卡片标题重复（UX-6）。
-function planTagline(code: string, text: ReturnType<typeof useText>) {
-  const localized = text.pricing.plan[code as keyof typeof text.pricing.plan];
+function planTagline(plan: { code: string; tagline?: string }, text: ReturnType<typeof useText>) {
+  const stored = (plan.tagline || '').trim();
+  if (stored) return stored;
+  const localized = text.pricing.plan[plan.code as keyof typeof text.pricing.plan];
   return localized ? localized.tagline : '';
+}
+
+function planDisplayName(plan: { code: string; name?: string }, text: ReturnType<typeof useText>) {
+  const stored = (plan.name || '').trim();
+  if (stored && stored.toLowerCase() !== plan.code.toLowerCase()) return stored;
+  const localized = text.pricing.plan[plan.code as keyof typeof text.pricing.plan];
+  return localized?.name || stored || plan.code;
 }
 
 type PricingPageProps = {
@@ -141,12 +148,13 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
     }
     const plans = plansQuery.data?.plans;
     if (plans && plans.length > 0) {
+      const anyFeatured = plans.some((plan) => plan.featured);
       return plans.map((plan) => ({
         id: plan.id,
         code: plan.code,
-        name: plan.name || plan.code,
-        tagline: planTagline(plan.code, text),
-        highlight: plan.code === 'pro',
+        name: planDisplayName(plan, text),
+        tagline: planTagline(plan, text),
+        highlight: anyFeatured ? Boolean(plan.featured) : plan.code === 'pro',
         monthlyCents: plan.price_monthly_cents,
         quarterlyCents: plan.price_quarterly_cents,
         yearlyCents: plan.price_yearly_cents,
@@ -270,7 +278,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
       </header>
 
       {plansQuery.isPending ? (
-        <div className="pricing-grid" aria-busy="true" aria-label={text.common.loading}>
+        <div className="pricing-grid" style={{ '--pricing-cols': FALLBACK_TIERS.length } as CSSProperties} aria-busy="true" aria-label={text.common.loading}>
           {FALLBACK_TIERS.map((tier) => (
             <section className="pricing-tier" key={`skeleton-${tier.code}`}>
               <div className="pricing-tier-head">
@@ -290,7 +298,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
           ))}
         </div>
       ) : (
-        <div className="pricing-grid">
+        <div className="pricing-grid" style={{ '--pricing-cols': Math.max(tiers.length, 1) } as CSSProperties}>
           {tiers.map((tier) => {
             const cents = perMonthCentsFor(tier);
             return (
@@ -299,12 +307,12 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                   <span className="pricing-tier-name">{tier.name}</span>
                   {tier.highlight ? <span className="pricing-tier-flag">{text.pricing.popular}</span> : null}
                 </div>
-                {tier.tagline ? <p className="pricing-tier-tagline">{tier.tagline}</p> : null}
+                <p className="pricing-tier-tagline">{tier.tagline}</p>
                 <div className="pricing-tier-price">
                   <span className="pricing-tier-amount">
-                    {cents === 0 ? text.pricing.free : `¥${(cents / 100).toFixed(2)}`}
+                    {cents === 0 ? '¥0' : `¥${(cents / 100).toFixed(2)}`}
                   </span>
-                  {cents > 0 ? <span className="pricing-tier-cycle">/ {text.pricing.perMonth}</span> : null}
+                  <span className="pricing-tier-cycle">/ {text.pricing.perMonth}</span>
                 </div>
                 <Button
                   variant={tier.highlight ? 'primary' : 'secondary'}
@@ -320,7 +328,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                     const label = (DIMENSION_LOCALE_KEYS[index] && text.pricing.dimension[DIMENSION_LOCALE_KEYS[index] as keyof typeof text.pricing.dimension]) || key;
                     return (
                       <li key={key}>
-                        {formatted === null ? <Minus size={13} aria-label={text.pricing.unlimited} /> : <Check size={13} aria-hidden="true" />}
+                        <Check size={13} aria-hidden="true" />
                         <span className="pricing-tier-feature-name">{label}</span>
                         <span className="pricing-tier-feature-value">{formatted ?? text.pricing.unlimited}</span>
                       </li>

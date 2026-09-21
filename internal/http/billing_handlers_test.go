@@ -75,6 +75,7 @@ func billingSeedPlan(t *testing.T, database *gorm.DB, code string, monthly int64
 		Name:              strings.ToUpper(code[:1]) + code[1:],
 		SortOrder:         1,
 		IsActive:          active,
+		Listed:            true,
 		PriceMonthlyCents: monthly,
 		QuotaJSON:         `{"mailboxes_total":100}`,
 	}
@@ -123,6 +124,10 @@ func TestPublicPlansEndpoint(t *testing.T) {
 	billingSeedPlan(t, database, "free", 0, true)
 	plus := billingSeedPlan(t, database, "plus", 990, true)
 	billingSeedPlan(t, database, "legacy", 500, false)
+	internal := billingSeedPlan(t, database, "qa", 100, true)
+	if err := database.Model(&internal).Update("listed", false).Error; err != nil {
+		t.Fatal(err)
+	}
 	router := testRouter(t, database)
 
 	response := perform(router, http.MethodGet, "/api/plans", nil, nil)
@@ -132,7 +137,7 @@ func TestPublicPlansEndpoint(t *testing.T) {
 	data := decodeEnvelope(t, response.Body.Bytes())
 	plans, _ := data["plans"].([]any)
 	if len(plans) != 2 {
-		t.Fatalf("plans = %d, want 2 (inactive hidden)", len(plans))
+		t.Fatalf("plans = %d, want 2 (inactive and unlisted hidden)", len(plans))
 	}
 	first, _ := plans[0].(map[string]any)
 	if first["code"] != "free" {
@@ -143,6 +148,12 @@ func TestPublicPlansEndpoint(t *testing.T) {
 	}
 	if plus.ID == 0 {
 		t.Fatal("seed plan should have id")
+	}
+	for _, item := range plans {
+		row, _ := item.(map[string]any)
+		if row["code"] == "qa" {
+			t.Fatal("unlisted plan leaked into public catalog")
+		}
 	}
 }
 
@@ -438,11 +449,45 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 	}
 
 	created := perform(router, http.MethodPost, "/api/admin/plans", map[string]any{
-		"code": "max", "name": "Max", "price_monthly_cents": 9990,
-		"quota_json": `{"mailboxes_total":10000}`, "duration_days": 30,
+		"code": "max", "name": "Max", "tagline": "高并发", "featured": true,
+		"price_monthly_cents": 9990,
+		"quota_json":          `{"mailboxes_total":10000}`, "duration_days": 30,
 	}, adminHeaders)
 	if created.Code != http.StatusOK {
 		t.Fatalf("create plan = %d: %s", created.Code, created.Body.String())
+	}
+	createdData := decodeEnvelope(t, created.Body.Bytes())
+	if createdData["tagline"] != "高并发" {
+		t.Fatalf("created tagline = %v", createdData["tagline"])
+	}
+	if featured, _ := createdData["featured"].(bool); !featured {
+		t.Fatalf("created featured = %v, want true", createdData["featured"])
+	}
+	unlistedCreate := perform(router, http.MethodPost, "/api/admin/plans", map[string]any{
+		"code": "qa", "name": "QA", "listed": false, "is_active": true,
+		"price_monthly_cents": 100,
+		"quota_json":          `{"mailboxes_total":1}`,
+	}, adminHeaders)
+	if unlistedCreate.Code != http.StatusOK {
+		t.Fatalf("create unlisted plan = %d: %s", unlistedCreate.Code, unlistedCreate.Body.String())
+	}
+	var qa models.Plan
+	if err := database.First(&qa, "code = ?", "qa").Error; err != nil {
+		t.Fatal(err)
+	}
+	if qa.Listed {
+		t.Fatal("created listed=false should persist (GORM default:true 不得吞掉显式 false)")
+	}
+	publicAfterCreate := perform(router, http.MethodGet, "/api/plans", nil, nil)
+	if publicAfterCreate.Code != http.StatusOK {
+		t.Fatalf("public plans after unlisted create = %d: %s", publicAfterCreate.Code, publicAfterCreate.Body.String())
+	}
+	publicData := decodeEnvelope(t, publicAfterCreate.Body.Bytes())
+	for _, item := range publicData["plans"].([]any) {
+		row, _ := item.(map[string]any)
+		if row["code"] == "qa" {
+			t.Fatal("unlisted create leaked into public catalog")
+		}
 	}
 	duplicate := perform(router, http.MethodPost, "/api/admin/plans", map[string]any{
 		"code": "max", "name": "Copy",
@@ -462,6 +507,9 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 	}
 	patched := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
 		"is_active": false,
+		"listed":    false,
+		"tagline":   "内部测试",
+		"featured":  false,
 	}, adminHeaders)
 	if patched.Code != http.StatusOK {
 		t.Fatalf("patch plan = %d: %s", patched.Code, patched.Body.String())
@@ -472,6 +520,15 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 	}
 	if reloaded.IsActive {
 		t.Fatal("plan should be deactivated")
+	}
+	if reloaded.Listed {
+		t.Fatal("plan should be unlisted")
+	}
+	if reloaded.Tagline != "内部测试" {
+		t.Fatalf("tagline = %q, want 内部测试", reloaded.Tagline)
+	}
+	if reloaded.Featured {
+		t.Fatal("featured should be cleared")
 	}
 
 	// billing-settings：密钥只回 set 布尔，响应不含明文。

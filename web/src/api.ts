@@ -379,8 +379,11 @@ export type PlanDTO = {
   id: number;
   code: string;
   name: string;
+  tagline?: string;
   sort_order: number;
   is_active: boolean;
+  featured?: boolean;
+  listed?: boolean;
   price_monthly_cents: number;
   price_quarterly_cents: number;
   price_yearly_cents: number;
