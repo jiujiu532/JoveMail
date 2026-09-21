@@ -1,6 +1,7 @@
 export const queryKeys = {
   me: ['me'] as const,
   installStatus: ['install-status'] as const,
+  publicStats: ['public-stats'] as const,
   userOnboarding: ['user-onboarding'] as const,
   plans: ['plans'] as const,
   quotaUsage: ['quota-usage'] as const,

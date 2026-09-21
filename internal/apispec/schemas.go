@@ -241,6 +241,14 @@ func Schemas() map[string]Schema {
 			"public_domains":  integerSchema("int64"),
 			"api_calls_today": integerSchema("int64"),
 		}),
+		"PublicStatsData": objectSchema([]string{"users", "domains", "verified_domains", "mailboxes", "messages", "api_calls_today"}, map[string]any{
+			"users":            integerSchema("int64"),
+			"domains":          integerSchema("int64"),
+			"verified_domains": integerSchema("int64"),
+			"mailboxes":        integerSchema("int64"),
+			"messages":         integerSchema("int64"),
+			"api_calls_today":  integerSchema("int64"),
+		}),
 		"ShareLink": objectSchema([]string{"id", "resource_type", "mailbox_id", "token_prefix", "key_set", "access_count", "created_at", "updated_at"}, map[string]any{
 			"id":               integerSchema("uint64"),
 			"resource_type":    stringSchema(""),
@@ -833,6 +841,7 @@ func EnvelopeSchemas() map[string]Schema {
 		"EnvelopeDeleteMessage":       "DeleteMessageData",
 		"EnvelopeClearEmails":         "ClearEmailsData",
 		"EnvelopeStats":               "StatsData",
+		"EnvelopePublicStats":         "PublicStatsData",
 		"EnvelopeShareLink":           "ShareLink",
 		"EnvelopeShareLinkPage":       "ShareLinkPage",
 		"EnvelopeShareLinkAccessLogs": "ShareLinkAccessLogPage",

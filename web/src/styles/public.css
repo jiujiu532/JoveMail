@@ -1,0 +1,80 @@
+/* 公共门面壳：复用落地顶栏/页脚，只补主栏避让与链样式。 */
+
+.public-chrome {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.public-chrome .landing-brand,
+.public-chrome .landing-footer-brand {
+  color: inherit;
+  text-decoration: none;
+}
+
+.public-chrome .public-main {
+  flex: 1 1 auto;
+  width: min(calc(100% - 2rem), 1180px);
+  margin: 0 auto;
+  padding: 5.5rem 0 2.5rem;
+}
+
+.public-chrome .landing-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.public-chrome .landing-footer-links a {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.public-chrome .landing-footer-links a:hover {
+  color: var(--foreground);
+}
+
+@media (max-width: 900px) {
+  .public-chrome .public-nav-sections {
+    display: none;
+  }
+}
+
+.public-stats {
+  display: grid;
+  gap: 1.25rem;
+  padding: 0.5rem 0 2rem;
+}
+
+.public-stats-intro h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+}
+
+.public-stats-intro p {
+  margin: 0.55rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.7;
+}
+
+.public-stats-empty {
+  color: var(--foreground) !important;
+  font-weight: 650;
+}
+
+.public-stats-grid {
+  margin-top: 0.35rem;
+}
+
+@media (max-width: 560px) {
+  .public-chrome .public-main {
+    width: min(calc(100% - 1rem), 1180px);
+    padding-top: 4.75rem;
+  }
+}

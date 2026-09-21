@@ -52,6 +52,36 @@ func TestSpecScopeExcludesVersionedInternalAndStreams(t *testing.T) {
 	}
 }
 
+func TestPublicStatsIsPublicMetaNotAutomation(t *testing.T) {
+	var found bool
+	for _, op := range Operations() {
+		if op.Path != "/api/public-stats" {
+			continue
+		}
+		found = true
+		if op.ID != "publicStats" {
+			t.Fatalf("public-stats id = %q, want publicStats", op.ID)
+		}
+		if op.Auth != AuthPublic {
+			t.Fatalf("public-stats auth = %s, want public", op.Auth)
+		}
+		if !hasTag(op.Tags, TagPublicMeta) {
+			t.Fatalf("public-stats missing public meta tag: %v", op.Tags)
+		}
+		if op.IsAutomation() {
+			t.Fatal("public-stats must not be automation")
+		}
+	}
+	if !found {
+		t.Fatal("missing GET /api/public-stats operation")
+	}
+	for _, op := range AutomationOperations() {
+		if op.Path == "/api/public-stats" || op.ID == "publicStats" {
+			t.Fatalf("automation surface leaked public-stats %s", op.ID)
+		}
+	}
+}
+
 func TestShareAndWebhookManagementAreSessionOnly(t *testing.T) {
 	for _, op := range Operations() {
 		if strings.HasPrefix(op.Path, "/api/share-links") || strings.HasPrefix(op.Path, "/api/webhooks") {

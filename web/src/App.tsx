@@ -17,6 +17,12 @@ const LoginPage = lazy(() => import('./pages/LoginPage').then(m => ({ default: m
 const LegalPage = lazy(() => import('./pages/LegalPage').then(m => ({ default: m.LegalPage })));
 const SharedMessagePage = lazy(() => import('./pages/SharedMessagePage').then(m => ({ default: m.SharedMessagePage })));
 const Console = lazy(() => import('./components/layout/Console').then(m => ({ default: m.Console })));
+const PublicPricingPage = lazy(() => import('./pages/PublicPricingPage').then(m => ({ default: m.PublicPricingPage })));
+const PublicDocsPage = lazy(() => import('./pages/PublicDocsPage').then(m => ({ default: m.PublicDocsPage })));
+const FaqPage = lazy(() => import('./pages/FaqPage').then(m => ({ default: m.FaqPage })));
+const BlogIndexPage = lazy(() => import('./pages/BlogIndexPage').then(m => ({ default: m.BlogIndexPage })));
+const BlogArticlePage = lazy(() => import('./pages/BlogArticlePage').then(m => ({ default: m.BlogArticlePage })));
+const PublicStatsPage = lazy(() => import('./pages/PublicStatsPage').then(m => ({ default: m.PublicStatsPage })));
 
 export default function App() {
   return (
@@ -38,6 +44,7 @@ function AppContent() {
   const postLoginRedirect = postLoginRedirectFromLocation(routeKey);
   const legalRoute = legalRouteFromLocation(routeKey);
   const isLegalRoute = legalRoute !== null;
+  const publicRoute = publicRouteFromLocation(routeKey);
   // Keep high-churn store fields isolated so background counters do not re-render the app shell.
   const theme = useAppStore((state) => state.theme);
   const language = useAppStore((state) => state.language);
@@ -103,19 +110,24 @@ function AppContent() {
     setMonitoringTag('user.role', user.role);
   }, [me.data?.user]);
 
+  const bootLoading = me.isLoading || (!me.isError && me.data?.installed === false && installStatus.isLoading);
+  const needsInstall = !bootLoading && !me.isError && me.data?.installed === false;
+
   useEffect(() => {
     const unreadCount = awayMailCount + awayAnnouncementCount;
     const pageTitle = isSharedRoute
       ? text.shared.title
+      : publicRoute
+        ? publicPageTitle(publicRoute, text)
+      : needsInstall
+        ? text.install.title
       : isAuthRoute || (postLoginRedirect && Boolean(me.isError || !me.data?.user))
         ? (authRoute === 'register' ? text.login.registerTitle : text.login.title)
-      : (!me.isError && me.data?.installed === false
-        ? text.install.title
         : me.isError || !me.data?.user
           ? text.login.title
-          : text.page[page]);
+          : text.page[page];
     document.title = `${unreadCount > 0 ? `(${unreadCount}) ` : ''}${pageTitle} | JoveMail`;
-  }, [authRoute, awayAnnouncementCount, awayMailCount, isAuthRoute, isSharedRoute, me.data?.installed, me.data?.user, me.isError, page, postLoginRedirect, text]);
+  }, [authRoute, awayAnnouncementCount, awayMailCount, isAuthRoute, isSharedRoute, needsInstall, me.data?.user, me.isError, page, postLoginRedirect, publicRoute, text]);
 
   useEffect(() => {
     if (skipInstall && me.data?.user) {
@@ -139,8 +151,6 @@ function AppContent() {
     queryClient.invalidateQueries({ queryKey: ['user-oauth-identities'] });
   }, [me.data?.user, queryClient, text]);
 
-  const bootLoading = me.isLoading || (!me.isError && me.data?.installed === false && installStatus.isLoading);
-
   return (
     <Suspense fallback={<CenteredState key="app-loader">{text.common.loading}</CenteredState>}>
       <AnimatePresence mode="wait" initial={false}>
@@ -152,19 +162,31 @@ function AppContent() {
           <PageTransition key="legal-content">
             <LegalPage type={legalRoute} />
           </PageTransition>
+        ) : publicRoute ? (
+          // share → legal → public → boot → install → auth/landing → Console
+          <PageTransition key={`public-${publicRoute.kind}-${publicRoute.slug ?? ''}`}>
+            {publicRoute.kind === 'pricing' && <PublicPricingPage signedIn={Boolean(me.data?.user)} />}
+            {publicRoute.kind === 'docs' && <PublicDocsPage signedIn={Boolean(me.data?.user)} />}
+            {publicRoute.kind === 'faq' && <FaqPage signedIn={Boolean(me.data?.user)} />}
+            {publicRoute.kind === 'blog' && <BlogIndexPage signedIn={Boolean(me.data?.user)} />}
+            {publicRoute.kind === 'blog-article' && <BlogArticlePage slug={publicRoute.slug ?? ''} signedIn={Boolean(me.data?.user)} />}
+            {publicRoute.kind === 'stats' && <PublicStatsPage signedIn={Boolean(me.data?.user)} />}
+          </PageTransition>
         ) : bootLoading ? (
           <CenteredState key="loader">{text.loading.starting}</CenteredState>
+        ) : needsInstall ? (
+          <PageTransition key="install-content">
+            <InstallPage
+              status={installStatus.data}
+              onDone={() => {
+                queryClient.invalidateQueries({ queryKey: ['me'] });
+                queryClient.invalidateQueries({ queryKey: ['install-status'] });
+              }}
+            />
+          </PageTransition>
         ) : (
           <PageTransition key="app-content">
-            {!me.isError && me.data?.installed === false ? (
-              <InstallPage
-                status={installStatus.data}
-                onDone={() => {
-                  queryClient.invalidateQueries({ queryKey: ['me'] });
-                  queryClient.invalidateQueries({ queryKey: ['install-status'] });
-                }}
-              />
-            ) : me.isError || !me.data?.user ? (
+            {me.isError || !me.data?.user ? (
               isAuthRoute || postLoginRedirect ? (
                 <LoginPage
                   status={installStatus.data}
@@ -299,4 +321,45 @@ function legalRouteFromLocation(routeKey: string): 'terms' | 'privacy' | null {
   if (pathOnly === '/terms' || hashPath === '#/terms') return 'terms';
   if (pathOnly === '/privacy' || hashPath === '#/privacy') return 'privacy';
   return null;
+}
+
+type PublicRoute = {
+  kind: 'pricing' | 'docs' | 'faq' | 'blog' | 'blog-article' | 'stats';
+  slug?: string;
+};
+
+function publicRouteFromLocation(routeKey: string): PublicRoute | null {
+  if (typeof window === 'undefined') return null;
+  const [pathAndSearch, hash = ''] = routeKey.split('#');
+  const pathOnly = pathAndSearch.split('?')[0].replace(/\/+$/, '') || '/';
+  const hashPath = (`#${hash}`).split('?')[0].replace(/\/+$/, '') || '#';
+  // hash 别名只在站点根生效，避免 /login#/faq 盖过登录页。
+  const hashAlias = pathOnly === '/';
+
+  if (pathOnly === '/pricing' || (hashAlias && hashPath === '#/plans')) return { kind: 'pricing' };
+  if (pathOnly === '/docs' || (hashAlias && hashPath === '#/docs')) return { kind: 'docs' };
+  if (pathOnly === '/faq' || (hashAlias && hashPath === '#/faq')) return { kind: 'faq' };
+  if (pathOnly === '/stats' || (hashAlias && hashPath === '#/stats')) return { kind: 'stats' };
+
+  const pathBlog = pathOnly.match(/^\/blog\/([^/]+)$/);
+  const hashBlog = hashAlias ? hashPath.match(/^#\/blog\/([^/]+)$/) : null;
+  const rawSlug = pathBlog?.[1] || hashBlog?.[1];
+  if (rawSlug) {
+    try {
+      return { kind: 'blog-article', slug: decodeURIComponent(rawSlug) };
+    } catch {
+      return { kind: 'blog-article', slug: rawSlug };
+    }
+  }
+
+  if (pathOnly === '/blog' || (hashAlias && hashPath === '#/blog')) return { kind: 'blog' };
+  return null;
+}
+
+function publicPageTitle(route: PublicRoute, text: ReturnType<typeof useText>) {
+  if (route.kind === 'pricing') return text.pricing.title;
+  if (route.kind === 'docs') return text.publicNav.docs;
+  if (route.kind === 'faq') return text.faq.title;
+  if (route.kind === 'stats') return text.stats.title;
+  return text.blog.title;
 }

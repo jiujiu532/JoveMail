@@ -24,7 +24,8 @@ const PUBLIC_QUERY_ROOTS = new Set([
   'shared-mailbox-messages',
   'shared-mailbox-message',
   'api-openapi-json',
-  'api-docs-md'
+  'api-docs-md',
+  'public-stats'
 ]);
 
 let sessionExpiredNotified = false;

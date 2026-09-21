@@ -1543,6 +1543,16 @@ var registry = []Operation{
 		Responses:   okResponses("EnvelopePlanList"),
 	},
 	{
+		ID:          "publicStats",
+		Method:      http.MethodGet,
+		Path:        "/api/public-stats",
+		Tags:        []string{TagPublicMeta},
+		Summary:     "公共统计",
+		Description: "匿名可读的实例运营总量：启用用户、全部域名、已验证域名、邮箱、第一方邮件、今日 API 调用。响应可缓存约 60 秒。不含远程邮件、失败域、管理员规模或增长曲线。",
+		Auth:        AuthPublic,
+		Responses:   okResponses("EnvelopePublicStats"),
+	},
+	{
 		ID:          "epayPaymentCallback",
 		Method:      http.MethodGet,
 		Path:        "/api/callbacks/payments/epay",

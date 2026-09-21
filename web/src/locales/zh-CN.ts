@@ -1599,6 +1599,46 @@ const zhCN = {
     weeksAgo: '周前',
     monthsAgo: '个月前',
     yearsAgo: '年前'
+  },
+  publicNav: {
+    pricing: '定价',
+    docs: 'API 文档',
+    faq: '常见问题',
+    blog: '博客',
+    stats: '数据统计',
+    signIn: '登录',
+    openConsole: '进入控制台',
+    terms: '服务条款',
+    privacy: '隐私政策',
+    home: '首页'
+  },
+  faq: {
+    title: '帮助中心',
+    toc: '目录',
+    backHome: '返回首页',
+    empty: '暂无条目'
+  },
+  blog: {
+    title: '博客',
+    readingMinutes: '{n} 分钟阅读',
+    empty: '暂无文章',
+    notFound: '找不到这篇文章',
+    backToList: '返回博客列表'
+  },
+  stats: {
+    title: '数据概览',
+    subtitle: '本实例公开运营数据，约每 60 秒刷新',
+    justStarting: '刚刚起步',
+    users: '注册用户',
+    domains: '托管域名',
+    verifiedDomains: '已验证域名',
+    mailboxes: '邮箱',
+    messages: '第一方邮件',
+    apiToday: '今日 API 调用'
+  },
+  docsPublic: {
+    title: 'API 文档',
+    loadError: '文档加载失败'
   }
 };
 

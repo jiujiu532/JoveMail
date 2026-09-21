@@ -102,10 +102,16 @@ function planTagline(code: string, text: ReturnType<typeof useText>) {
   return localized ? localized.tagline : '';
 }
 
-export function PricingPage() {
+type PricingPageProps = {
+  variant?: 'console' | 'public';
+  signedIn?: boolean;
+};
+
+export function PricingPage({ variant = 'console', signedIn = false }: PricingPageProps) {
   const text = useText();
   const language = useAppStore((state) => state.language);
   const setPage = useAppStore((state) => state.setPage);
+  const isPublic = variant === 'public';
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
   const [manualDialog, setManualDialog] = useState<CheckoutResultDTO | null>(null);
   const [copiedOrderNo, setCopiedOrderNo] = useState(false);
@@ -181,6 +187,22 @@ export function PricingPage() {
     return Math.round(cycleTotal / CYCLE_MONTHS[cycle]);
   };
 
+  const goToLoginForConsolePricing = () => {
+    if (isPublic) {
+      window.location.href = '/login#/pricing';
+      return;
+    }
+    window.location.hash = '#/login';
+  };
+
+  const goToConsoleBilling = () => {
+    if (isPublic) {
+      window.location.href = '/#/billing';
+      return;
+    }
+    setPage('billing');
+  };
+
   const checkout = useMutation({
     mutationFn: (plan: PricingTier) =>
       postJSON<CheckoutResultDTO>('/api/billing/checkout', { plan_id: plan.id, duration: cycle }),
@@ -196,7 +218,7 @@ export function PricingPage() {
       const status = (error as { httpStatus?: number }).httpStatus;
       if (status === 401) {
         toast.error(text.pricing.checkoutLoginRequired);
-        window.location.hash = '#/login';
+        goToLoginForConsolePricing();
         return;
       }
       toast.error(error instanceof Error ? error.message : text.pricing.checkoutFailed);
@@ -206,6 +228,10 @@ export function PricingPage() {
   const handleSubscribe = (tier: PricingTier) => {
     if (tier.monthlyCents <= 0) {
       toast.info(text.pricing.freeNoCheckout);
+      return;
+    }
+    if (isPublic && !signedIn) {
+      goToLoginForConsolePricing();
       return;
     }
     if (tier.id == null) {
@@ -347,7 +373,7 @@ export function PricingPage() {
               type="button"
               onClick={() => {
                 setManualDialog(null);
-                setPage('billing');
+                goToConsoleBilling();
               }}
             >
               {text.pricing.manualGotoBilling}

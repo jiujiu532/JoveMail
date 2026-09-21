@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -81,6 +82,10 @@ type Handler struct {
 	autoAuthExtractHook func(ctx context.Context, email, password string, opts remotesync.ExtractGraphOptions) (remotesync.ExtractGraphTokenResult, error)
 	// autoAuthSkipRefreshTest skips post-extract RefreshAccessToken validation (unit tests).
 	autoAuthSkipRefreshTest bool
+
+	publicStatsMu       sync.Mutex
+	publicStatsCached   gin.H
+	publicStatsCachedAt time.Time
 }
 
 func NewRouter(h *Handler) *gin.Engine {
@@ -129,6 +134,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	api.GET("/shared/:token/messages", h.perIPRateLimit(2, 10), h.listSharedMailboxMessages)
 	api.GET("/shared/:token/messages/:message_id", h.perIPRateLimit(2, 10), h.getSharedMailboxMessage)
 	api.GET("/plans", h.perIPRateLimit(1, 10), h.listPublicPlans)
+	api.GET("/public-stats", h.perIPRateLimit(1.0/3, 3), h.publicStats)
 	// 支付网关回调：匿名可达（网关无会话/API Key），鉴权靠 epay 协议验签。
 	// 全局中间件链对无 cookie、无 X-API-Key 的请求全部直通，requireSameOriginSessionWrite
 	// 仅约束已登录写请求，因此无需移出本段即可服务服务器间回调。

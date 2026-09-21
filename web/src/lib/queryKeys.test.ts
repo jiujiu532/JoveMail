@@ -6,6 +6,7 @@ describe('queryKeys factories', () => {
   it('produces stable root keys', () => {
     expect(queryKeys.me).toEqual(['me']);
     expect(queryKeys.installStatus).toEqual(['install-status']);
+    expect(queryKeys.publicStats).toEqual(['public-stats']);
   });
 
   it('nests domain/apiKeys namespaces', () => {

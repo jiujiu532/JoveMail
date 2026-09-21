@@ -1,0 +1,226 @@
+.faq-page {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.faq-intro h1 {
+  margin: 0;
+  font-size: 1.7rem;
+  font-weight: 780;
+  letter-spacing: -0.03em;
+}
+
+.faq-kicker {
+  margin: 0 0 0.45rem;
+  font-size: 0.8rem;
+}
+
+.faq-kicker a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.faq-kicker a:hover {
+  color: var(--foreground);
+}
+
+.faq-layout {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.faq-toc {
+  display: none;
+}
+
+.faq-toc-title {
+  margin: 0 0 0.45rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 760;
+  letter-spacing: 0.04em;
+}
+
+.faq-toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.faq-toc-list a {
+  display: block;
+  border-radius: 0.4rem;
+  color: var(--muted);
+  padding: 0.32rem 0.2rem;
+  font-size: 0.82rem;
+  font-weight: 650;
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+.faq-toc-list a:hover,
+.faq-toc-list a.active {
+  color: var(--foreground);
+}
+
+.faq-toc-list a.active {
+  box-shadow: inset 3px 0 0 0 var(--foreground);
+  padding-left: 0.55rem;
+}
+
+.faq-toc-mobile {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.75rem;
+}
+
+.faq-toc-mobile > summary {
+  cursor: pointer;
+  color: var(--foreground);
+  font-size: 0.84rem;
+  font-weight: 700;
+  list-style: none;
+}
+
+.faq-toc-mobile > summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-toc-mobile .faq-toc-list {
+  margin-top: 0.55rem;
+}
+
+.faq-section {
+  scroll-margin-top: 4.5rem;
+  padding: 0.35rem 0 1.35rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.faq-section:last-child {
+  border-bottom: 0;
+}
+
+.faq-section h2 {
+  margin: 0 0 0.7rem;
+  font-size: 1.15rem;
+  font-weight: 740;
+}
+
+.faq-item {
+  scroll-margin-top: 4.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.faq-item summary {
+  cursor: pointer;
+  padding: 0.85rem 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+  line-height: 1.45;
+  list-style: none;
+}
+
+.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-item summary:hover {
+  color: color-mix(in srgb, var(--foreground) 82%, var(--muted));
+}
+
+.faq-answer {
+  padding: 0 0 1rem;
+  color: var(--foreground);
+  font-size: 0.92rem;
+}
+
+.faq-answer p,
+.faq-answer ul,
+.faq-answer ol,
+.faq-answer table {
+  margin: 0.55rem 0;
+}
+
+.faq-answer p,
+.faq-answer li {
+  line-height: 1.7;
+}
+
+.faq-answer ul,
+.faq-answer ol {
+  padding-left: 1.2rem;
+}
+
+.faq-answer code {
+  border: 1px solid var(--border);
+  border-radius: 0.28rem;
+  background: var(--soft);
+  padding: 0.05rem 0.32rem;
+  font-size: 0.86em;
+}
+
+.faq-answer pre {
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--soft);
+  padding: 0.75rem 0.85rem;
+}
+
+.faq-answer pre code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.faq-answer table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.faq-answer th,
+.faq-answer td {
+  height: auto;
+  border: 0;
+  border-top: 1px solid var(--border);
+  padding: 0.55rem 0.4rem;
+  text-align: left;
+  vertical-align: top;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.faq-answer thead th {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.faq-answer tbody tr:hover td {
+  background: transparent;
+}
+
+@media (min-width: 960px) {
+  .faq-layout {
+    grid-template-columns: 14rem minmax(0, 1fr);
+    align-items: start;
+    gap: 2rem;
+  }
+
+  .faq-toc {
+    display: block;
+    position: sticky;
+    top: 4.4rem;
+    border-right: 1px solid var(--border);
+    padding-right: 1rem;
+  }
+
+  .faq-toc-mobile {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .faq-item summary {
+    transition: none;
+  }
+}

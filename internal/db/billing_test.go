@@ -108,6 +108,115 @@ func TestEnsureBillingSchemaSeedsFreePlanIdempotently(t *testing.T) {
 	}
 }
 
+func TestEnsureBillingSchemaInsertsPaidPlansWithoutTouchingFree(t *testing.T) {
+	database := openBillingTestDB(t)
+	if err := AutoMigrate(database); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Where("code <> ?", models.PlanCodeFree).Delete(&models.Plan{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	customFreeQuota := `{"mailboxes_total":11,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100}`
+	if err := database.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Update("quota_json", customFreeQuota).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureBillingSchema(database); err != nil {
+		t.Fatal(err)
+	}
+
+	var plans []models.Plan
+	if err := database.Order("sort_order ASC, id ASC").Find(&plans).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(plans) != 4 {
+		t.Fatalf("plans = %d, want 4 (free + plus/pro/max)", len(plans))
+	}
+
+	var free models.Plan
+	if err := database.Where("code = ?", models.PlanCodeFree).First(&free).Error; err != nil {
+		t.Fatal(err)
+	}
+	if free.QuotaJSON != customFreeQuota {
+		t.Fatalf("free QuotaJSON overwritten: %s", free.QuotaJSON)
+	}
+
+	assertSeededPaidPlan(t, database, models.PlanCodePlus, "Plus", 10, 990, PlusPlanQuotaJSON)
+	assertSeededPaidPlan(t, database, models.PlanCodePro, "Pro", 20, 2990, ProPlanQuotaJSON)
+	assertSeededPaidPlan(t, database, models.PlanCodeMax, "Max", 30, 9990, MaxPlanQuotaJSON)
+}
+
+func TestEnsureBillingSchemaDoesNotOverwriteExistingPlus(t *testing.T) {
+	database := openBillingTestDB(t)
+	if err := AutoMigrate(database); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Where("code <> ?", models.PlanCodeFree).Delete(&models.Plan{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	customPlus := models.Plan{
+		Code:                models.PlanCodePlus,
+		Name:                "Plus Custom",
+		SortOrder:           99,
+		IsActive:            true,
+		PriceMonthlyCents:   1234,
+		PriceQuarterlyCents: 3000,
+		PriceYearlyCents:    9000,
+		QuotaJSON:           `{"mailboxes_total":42}`,
+		DurationDays:        15,
+	}
+	if err := database.Create(&customPlus).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureBillingSchema(database); err != nil {
+		t.Fatal(err)
+	}
+
+	var plus models.Plan
+	if err := database.Where("code = ?", models.PlanCodePlus).First(&plus).Error; err != nil {
+		t.Fatal(err)
+	}
+	if plus.Name != "Plus Custom" || plus.SortOrder != 99 || plus.PriceMonthlyCents != 1234 || plus.PriceQuarterlyCents != 3000 || plus.PriceYearlyCents != 9000 || plus.QuotaJSON != `{"mailboxes_total":42}` || plus.DurationDays != 15 {
+		t.Fatalf("existing plus overwritten: %+v", plus)
+	}
+	var plusCount int64
+	if err := database.Model(&models.Plan{}).Where("code = ?", models.PlanCodePlus).Count(&plusCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if plusCount != 1 {
+		t.Fatalf("plus rows = %d, want 1", plusCount)
+	}
+	assertSeededPaidPlan(t, database, models.PlanCodePro, "Pro", 20, 2990, ProPlanQuotaJSON)
+	assertSeededPaidPlan(t, database, models.PlanCodeMax, "Max", 30, 9990, MaxPlanQuotaJSON)
+}
+
+func assertSeededPaidPlan(t *testing.T, database *gorm.DB, code, name string, sortOrder int, monthly int64, quotaJSON string) {
+	t.Helper()
+	var plan models.Plan
+	if err := database.Where("code = ?", code).First(&plan).Error; err != nil {
+		t.Fatalf("plan %s: %v", code, err)
+	}
+	if plan.Name != name {
+		t.Fatalf("%s name = %q, want %q", code, plan.Name, name)
+	}
+	if plan.SortOrder != sortOrder {
+		t.Fatalf("%s sort_order = %d, want %d", code, plan.SortOrder, sortOrder)
+	}
+	if !plan.IsActive {
+		t.Fatalf("%s should be active", code)
+	}
+	if plan.PriceMonthlyCents != monthly || plan.PriceQuarterlyCents != 0 || plan.PriceYearlyCents != 0 {
+		t.Fatalf("%s prices = %d/%d/%d, want %d/0/0", code, plan.PriceMonthlyCents, plan.PriceQuarterlyCents, plan.PriceYearlyCents, monthly)
+	}
+	if plan.DurationDays != 0 {
+		t.Fatalf("%s duration_days = %d, want 0", code, plan.DurationDays)
+	}
+	if plan.QuotaJSON != quotaJSON {
+		t.Fatalf("%s QuotaJSON = %s, want %s", code, plan.QuotaJSON, quotaJSON)
+	}
+}
+
 // TestFreePlanQuotaFloorsCoverLegacyUsage 断言 Free 档各维度不低于存量基线
 // （design §9）：任何低于该下限的调整都会让存量用户在套餐生效后立即超限，
 // 属于 Batch 3 迁移序明令禁止的回退。
@@ -160,8 +269,8 @@ func TestBillingModelsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := models.Plan{
-		Code:                "plus",
-		Name:                "Plus",
+		Code:                "custom",
+		Name:                "Custom",
 		SortOrder:           1,
 		IsActive:            true,
 		PriceMonthlyCents:   990,

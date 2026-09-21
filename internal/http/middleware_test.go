@@ -217,6 +217,12 @@ func TestSecurityHeadersKeepPublicIndexingPaths(t *testing.T) {
 
 	for _, target := range []string{
 		"/",
+		"/pricing",
+		"/docs",
+		"/faq",
+		"/blog",
+		"/blog/self-hosted-inbox",
+		"/stats",
 		"/robots.txt",
 		"/sitemap.xml",
 		"/assets/app.js",
@@ -282,6 +288,12 @@ func TestSecurityHeadersPublicIndexingDocsAllowsPublicDocsAndStatus(t *testing.T
 
 	for _, target := range []string{
 		"/",
+		"/pricing",
+		"/docs",
+		"/faq",
+		"/blog",
+		"/blog/self-hosted-inbox",
+		"/stats",
 		"/api/docs.md",
 		"/api/openapi.json",
 		"/api/openapi.yaml",

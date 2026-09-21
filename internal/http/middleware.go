@@ -341,7 +341,7 @@ func shouldNoIndexPath(pathValue, publicIndexing string) bool {
 	case config.PublicIndexingDocs:
 		return !isDocsIndexingPath(pathValue)
 	default:
-		return pathValue != "/"
+		return !isPublicMarketingPath(pathValue)
 	}
 }
 
@@ -363,8 +363,17 @@ func isCrawlerResourcePath(pathValue string) bool {
 	}
 }
 
+func isPublicMarketingPath(pathValue string) bool {
+	switch pathValue {
+	case "/", "/pricing", "/docs", "/faq", "/blog", "/stats":
+		return true
+	default:
+		return strings.HasPrefix(pathValue, "/blog/")
+	}
+}
+
 func isDocsIndexingPath(pathValue string) bool {
-	if pathValue == "/" {
+	if isPublicMarketingPath(pathValue) {
 		return true
 	}
 	switch pathValue {

@@ -4,6 +4,9 @@ import "time"
 
 const (
 	PlanCodeFree = "free"
+	PlanCodePlus = "plus"
+	PlanCodePro  = "pro"
+	PlanCodeMax  = "max"
 
 	OrderDurationMonthly   = "monthly"
 	OrderDurationQuarterly = "quarterly"

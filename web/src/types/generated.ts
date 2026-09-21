@@ -640,6 +640,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/public-stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 公共统计
+         * @description 匿名可读的实例运营总量：启用用户、全部域名、已验证域名、邮箱、第一方邮件、今日 API 调用。响应可缓存约 60 秒。不含远程邮件、失败域、管理员规模或增长曲线。
+         */
+        get: operations["publicStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quota/usage": {
         parameters: {
             query?: never;
@@ -2221,6 +2241,18 @@ export interface components {
             upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
+        EnvelopePublicStats: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["PublicStatsData"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
         EnvelopeQuotaUsage: {
             /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -2852,6 +2884,20 @@ export interface components {
             local_part?: string;
             /** Format: int64 */
             message_count: number;
+        };
+        PublicStatsData: {
+            /** Format: int64 */
+            api_calls_today: number;
+            /** Format: int64 */
+            domains: number;
+            /** Format: int64 */
+            mailboxes: number;
+            /** Format: int64 */
+            messages: number;
+            /** Format: int64 */
+            users: number;
+            /** Format: int64 */
+            verified_domains: number;
         };
         QuotaDimensionUsage: {
             /**
@@ -6445,6 +6491,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopePlanList"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    publicStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopePublicStats"];
                 };
             };
             /** @description 请求参数错误 */

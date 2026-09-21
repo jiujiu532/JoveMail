@@ -41,6 +41,7 @@ function seedUserAndPublicCaches(queryClient: ReturnType<typeof createAppQueryCl
   queryClient.setQueryData(['shared-mailbox-message', 'tok', 1], { id: 1 });
   queryClient.setQueryData(['api-openapi-json'], { openapi: '3.0.0' });
   queryClient.setQueryData(['api-docs-md', 'http://localhost'], '# docs');
+  queryClient.setQueryData(['public-stats'], { users: 1, domains: 0 });
 }
 
 function expectUserCachesCleared(queryClient: ReturnType<typeof createAppQueryClient>) {
@@ -72,6 +73,7 @@ function expectPublicCachesKept(
   expect(queryClient.getQueryData(['shared-mailbox-message', 'tok', 1])).toEqual({ id: 1 });
   expect(queryClient.getQueryData(['api-openapi-json'])).toEqual({ openapi: '3.0.0' });
   expect(queryClient.getQueryData(['api-docs-md', 'http://localhost'])).toEqual('# docs');
+  expect(queryClient.getQueryData(['public-stats'])).toEqual({ users: 1, domains: 0 });
 }
 
 describe('createAppQueryClient', () => {

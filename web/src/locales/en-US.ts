@@ -1598,6 +1598,46 @@ const enUS: typeof zhCN = {
     weeksAgo: 'w ago',
     monthsAgo: 'mo ago',
     yearsAgo: 'y ago'
+  },
+  publicNav: {
+    pricing: 'Pricing',
+    docs: 'API Docs',
+    faq: 'FAQ',
+    blog: 'Blog',
+    stats: 'Stats',
+    signIn: 'Sign in',
+    openConsole: 'Open console',
+    terms: 'Terms of Service',
+    privacy: 'Privacy Policy',
+    home: 'Home'
+  },
+  faq: {
+    title: 'Help Center',
+    toc: 'Contents',
+    backHome: 'Back to home',
+    empty: 'No entries yet'
+  },
+  blog: {
+    title: 'Blog',
+    readingMinutes: '{n} min read',
+    empty: 'No articles yet',
+    notFound: 'Article not found',
+    backToList: 'Back to blog'
+  },
+  stats: {
+    title: 'Live stats',
+    subtitle: 'Public operations data for this instance, refreshed about every 60 seconds',
+    justStarting: 'Just getting started',
+    users: 'Registered users',
+    domains: 'Hosted domains',
+    verifiedDomains: 'Verified domains',
+    mailboxes: 'Mailboxes',
+    messages: 'First-party messages',
+    apiToday: 'API calls today'
+  },
+  docsPublic: {
+    title: 'API Docs',
+    loadError: 'Failed to load documentation'
   }
 };
 

@@ -52,6 +52,11 @@ func TestSEOFilesUseConfiguredPublicBaseURL(t *testing.T) {
 	for _, want := range []string{
 		`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`,
 		"<loc>https://mail.example.com/base/</loc>",
+		"<loc>https://mail.example.com/base/pricing</loc>",
+		"<loc>https://mail.example.com/base/docs</loc>",
+		"<loc>https://mail.example.com/base/faq</loc>",
+		"<loc>https://mail.example.com/base/blog</loc>",
+		"<loc>https://mail.example.com/base/stats</loc>",
 		"<loc>https://mail.example.com/base/api/docs.md</loc>",
 		"<loc>https://mail.example.com/base/api/skill.md</loc>",
 		"<loc>https://mail.example.com/base/api/openapi.json</loc>",
@@ -113,14 +118,25 @@ func TestSEOFilesDefaultLandingIndexing(t *testing.T) {
 	if sitemap.Code != http.StatusOK {
 		t.Fatalf("sitemap status = %d, want %d; body: %s", sitemap.Code, http.StatusOK, sitemap.Body.String())
 	}
-	if !strings.Contains(sitemap.Body.String(), "<loc>https://mail.example.com/</loc>") {
-		t.Fatalf("sitemap.xml missing landing page:\n%s", sitemap.Body.String())
+	for _, want := range []string{
+		"<loc>https://mail.example.com/</loc>",
+		"<loc>https://mail.example.com/pricing</loc>",
+		"<loc>https://mail.example.com/docs</loc>",
+		"<loc>https://mail.example.com/faq</loc>",
+		"<loc>https://mail.example.com/blog</loc>",
+		"<loc>https://mail.example.com/stats</loc>",
+	} {
+		if !strings.Contains(sitemap.Body.String(), want) {
+			t.Fatalf("sitemap.xml missing %q in landing mode:\n%s", want, sitemap.Body.String())
+		}
 	}
 	for _, forbidden := range []string{
 		"<loc>https://mail.example.com/api/docs.md</loc>",
 		"<loc>https://mail.example.com/api/openapi.json</loc>",
 		"<loc>https://mail.example.com/api/version</loc>",
 		"<loc>https://mail.example.com/api/health</loc>",
+		"<loc>https://mail.example.com/terms</loc>",
+		"<loc>https://mail.example.com/privacy</loc>",
 	} {
 		if strings.Contains(sitemap.Body.String(), forbidden) {
 			t.Fatalf("sitemap.xml should not include %q in landing mode:\n%s", forbidden, sitemap.Body.String())

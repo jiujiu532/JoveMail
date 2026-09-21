@@ -890,8 +890,9 @@ func normalizeBillingSettings(db *gorm.DB, settings *models.SystemBillingSetting
 	return settings, nil
 }
 
-// EnsureBillingSchema seeds the default free plan. 幂等可重跑；
-// QuotaJSON 十二维取值见 design.md §9（-1 = 无限）。
+// EnsureBillingSchema 幂等补齐缺失套餐行（free/plus/pro/max）。
+// 已有 code 永不 UPDATE，避免覆盖管理员改过的价格或配额。
+// QuotaJSON 十二维取值见 design.md §9（0 = 无限）。
 func EnsureBillingSchema(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -899,32 +900,85 @@ func EnsureBillingSchema(db *gorm.DB) error {
 	if !db.Migrator().HasTable(&models.Plan{}) {
 		return nil
 	}
-	var count int64
-	if err := db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Count(&count).Error; err != nil {
-		return fmt.Errorf("check free plan seed: %w", err)
-	}
-	if count > 0 {
-		return nil
-	}
-	free := models.Plan{
-		Code:                models.PlanCodeFree,
-		Name:                "Free",
-		SortOrder:           0,
-		IsActive:            true,
-		PriceMonthlyCents:   0,
-		PriceQuarterlyCents: 0,
-		PriceYearlyCents:    0,
-		QuotaJSON:           FreePlanQuotaJSON,
-		DurationDays:        0,
-	}
-	if err := db.Create(&free).Error; err != nil {
-		// race: another request may have seeded it
-		var existing int64
-		if err2 := db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Count(&existing).Error; err2 != nil || existing == 0 {
-			return fmt.Errorf("seed free plan: %w", err)
+	for _, plan := range defaultBillingPlans() {
+		if err := ensurePlan(db, plan); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+func ensurePlan(db *gorm.DB, plan models.Plan) error {
+	var count int64
+	if err := db.Model(&models.Plan{}).Where("code = ?", plan.Code).Count(&count).Error; err != nil {
+		return fmt.Errorf("check %s plan seed: %w", plan.Code, err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if err := db.Create(&plan).Error; err != nil {
+		// race: another request may have seeded it
+		var existing int64
+		if err2 := db.Model(&models.Plan{}).Where("code = ?", plan.Code).Count(&existing).Error; err2 != nil || existing == 0 {
+			return fmt.Errorf("seed %s plan: %w", plan.Code, err)
+		}
+	}
+	return nil
+}
+
+func defaultBillingPlans() []models.Plan {
+	return []models.Plan{
+		{
+			Code:                models.PlanCodeFree,
+			Name:                "Free",
+			SortOrder:           0,
+			IsActive:            true,
+			PriceMonthlyCents:   0,
+			PriceQuarterlyCents: 0,
+			PriceYearlyCents:    0,
+			QuotaJSON:           FreePlanQuotaJSON,
+			DurationDays:        0,
+		},
+		{
+			Code:                models.PlanCodePlus,
+			Name:                "Plus",
+			SortOrder:           10,
+			IsActive:            true,
+			PriceMonthlyCents:   990,
+			PriceQuarterlyCents: 0,
+			PriceYearlyCents:    0,
+			QuotaJSON:           PlusPlanQuotaJSON,
+			DurationDays:        0,
+		},
+		{
+			Code:                models.PlanCodePro,
+			Name:                "Pro",
+			SortOrder:           20,
+			IsActive:            true,
+			PriceMonthlyCents:   2990,
+			PriceQuarterlyCents: 0,
+			PriceYearlyCents:    0,
+			QuotaJSON:           ProPlanQuotaJSON,
+			DurationDays:        0,
+		},
+		{
+			Code:                models.PlanCodeMax,
+			Name:                "Max",
+			SortOrder:           30,
+			IsActive:            true,
+			PriceMonthlyCents:   9990,
+			PriceQuarterlyCents: 0,
+			PriceYearlyCents:    0,
+			QuotaJSON:           MaxPlanQuotaJSON,
+			DurationDays:        0,
+		},
+	}
+}
+
 const FreePlanQuotaJSON = `{"mailboxes_total":10,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100}`
+
+const PlusPlanQuotaJSON = `{"mailboxes_total":100,"public_mailbox_daily":100,"domains":3,"api_keys":10,"api_call_daily":5000,"api_call_monthly":100000,"webhooks":5,"share_links":20,"remote_connections":5,"mailbox_retention_days":30,"message_size_mb":10,"webhook_deliveries_daily":2000}`
+
+const ProPlanQuotaJSON = `{"mailboxes_total":500,"public_mailbox_daily":500,"domains":10,"api_keys":30,"api_call_daily":30000,"api_call_monthly":800000,"webhooks":20,"share_links":100,"remote_connections":30,"mailbox_retention_days":90,"message_size_mb":25,"webhook_deliveries_daily":10000}`
+
+const MaxPlanQuotaJSON = `{"mailboxes_total":0,"public_mailbox_daily":0,"domains":50,"api_keys":0,"api_call_daily":0,"api_call_monthly":0,"webhooks":0,"share_links":0,"remote_connections":200,"mailbox_retention_days":365,"message_size_mb":50,"webhook_deliveries_daily":0}`

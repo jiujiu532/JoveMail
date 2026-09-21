@@ -103,24 +103,38 @@ func (h *Handler) sitemapXML(c *gin.Context) {
 	c.Data(http.StatusOK, "application/xml; charset=utf-8", data)
 }
 
+func publicMarketingSitemapURLs(baseURL string) []sitemapURL {
+	return []sitemapURL{
+		{Loc: absoluteSiteURL(baseURL, "/pricing"), ChangeFreq: "weekly", Priority: "0.8"},
+		{Loc: absoluteSiteURL(baseURL, "/docs"), ChangeFreq: "weekly", Priority: "0.8"},
+		{Loc: absoluteSiteURL(baseURL, "/faq"), ChangeFreq: "weekly", Priority: "0.7"},
+		{Loc: absoluteSiteURL(baseURL, "/blog"), ChangeFreq: "weekly", Priority: "0.7"},
+		{Loc: absoluteSiteURL(baseURL, "/stats"), ChangeFreq: "weekly", Priority: "0.6"},
+	}
+}
+
 func sitemapURLsForIndexing(baseURL, publicIndexing string) []sitemapURL {
 	switch config.NormalizePublicIndexing(publicIndexing) {
 	case config.PublicIndexingNone:
 		return nil
 	case config.PublicIndexingDocs:
-		return []sitemapURL{
+		urls := []sitemapURL{
 			{Loc: absoluteSiteURL(baseURL, "/"), ChangeFreq: "weekly", Priority: "1.0"},
-			{Loc: absoluteSiteURL(baseURL, "/api/docs.md"), ChangeFreq: "weekly", Priority: "0.8"},
-			{Loc: absoluteSiteURL(baseURL, "/api/skill.md"), ChangeFreq: "weekly", Priority: "0.8"},
-			{Loc: absoluteSiteURL(baseURL, "/api/openapi.json"), ChangeFreq: "weekly", Priority: "0.7"},
-			{Loc: absoluteSiteURL(baseURL, "/api/openapi.yaml"), ChangeFreq: "weekly", Priority: "0.7"},
-			{Loc: absoluteSiteURL(baseURL, "/api/version"), ChangeFreq: "weekly", Priority: "0.5"},
-			{Loc: absoluteSiteURL(baseURL, "/api/health"), ChangeFreq: "weekly", Priority: "0.5"},
 		}
+		urls = append(urls, publicMarketingSitemapURLs(baseURL)...)
+		return append(urls,
+			sitemapURL{Loc: absoluteSiteURL(baseURL, "/api/docs.md"), ChangeFreq: "weekly", Priority: "0.8"},
+			sitemapURL{Loc: absoluteSiteURL(baseURL, "/api/skill.md"), ChangeFreq: "weekly", Priority: "0.8"},
+			sitemapURL{Loc: absoluteSiteURL(baseURL, "/api/openapi.json"), ChangeFreq: "weekly", Priority: "0.7"},
+			sitemapURL{Loc: absoluteSiteURL(baseURL, "/api/openapi.yaml"), ChangeFreq: "weekly", Priority: "0.7"},
+			sitemapURL{Loc: absoluteSiteURL(baseURL, "/api/version"), ChangeFreq: "weekly", Priority: "0.5"},
+			sitemapURL{Loc: absoluteSiteURL(baseURL, "/api/health"), ChangeFreq: "weekly", Priority: "0.5"},
+		)
 	default:
-		return []sitemapURL{
+		urls := []sitemapURL{
 			{Loc: absoluteSiteURL(baseURL, "/"), ChangeFreq: "weekly", Priority: "1.0"},
 		}
+		return append(urls, publicMarketingSitemapURLs(baseURL)...)
 	}
 }
 

@@ -683,6 +683,11 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
               <a href="#features" className={activeLandingSection === 'features' ? 'landing-nav-active' : undefined} aria-current={activeLandingSection === 'features' ? 'page' : undefined} onClick={(event) => scrollToLandingSection(event, 'features')}>{text.login.featuresSectionTitle}</a>
               <a href="#use-cases" className={activeLandingSection === 'use-cases' ? 'landing-nav-active' : undefined} aria-current={activeLandingSection === 'use-cases' ? 'page' : undefined} onClick={(event) => scrollToLandingSection(event, 'use-cases')}>{text.login.useCasesTitle}</a>
               <a href="#deploy" className={activeLandingSection === 'deploy' ? 'landing-nav-active' : undefined} aria-current={activeLandingSection === 'deploy' ? 'page' : undefined} onClick={(event) => scrollToLandingSection(event, 'deploy')}>{text.login.deployNav}</a>
+              <a href="/pricing">{text.publicNav.pricing}</a>
+              <a href="/docs">{text.publicNav.docs}</a>
+              <a href="/faq">{text.publicNav.faq}</a>
+              <a href="/blog">{text.publicNav.blog}</a>
+              <a href="/stats">{text.publicNav.stats}</a>
             </div>
           )}
           {isAuthPage ? (
@@ -1266,7 +1271,14 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
             </div>
             <p className="landing-footer-tagline">{text.login.footerCopy}</p>
           </div>
-          <nav className="landing-footer-links" aria-label={text.login.deployGithub}>
+          <nav className="landing-footer-links" aria-label={text.publicNav.home}>
+            <a href="/pricing">{text.publicNav.pricing}</a>
+            <a href="/docs">{text.publicNav.docs}</a>
+            <a href="/faq">{text.publicNav.faq}</a>
+            <a href="/blog">{text.publicNav.blog}</a>
+            <a href="/stats">{text.publicNav.stats}</a>
+            <a href="/terms">{text.publicNav.terms}</a>
+            <a href="/privacy">{text.publicNav.privacy}</a>
             <a className="landing-footer-repo" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
               <Github size={16} />
               <span>jovemail/JoveMail</span>
