@@ -14,7 +14,8 @@ import { boolBadge, domainModeLabel, formatDomainExpiry } from '../lib/display';
 import { DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip } from '../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../components/shared';
 import { AddDomainDialog } from './AddDomainDialog';
-import { formatRelativeTime, invalidateDomainQueries, isCheckReady, pendingDeleteAt } from './domainPageUtils';
+import { formatRelativeTime, invalidateDomainQueries, isCheckReady, localizedCheckMessage, pendingDeleteAt } from './domainPageUtils';
+import type { InstallStatus } from '../api';
 import '../styles/admin.css';
 import '../styles/domains.css';
 
@@ -34,6 +35,14 @@ export function DomainManagementPage({ user }: { user: User }) {
   const [pendingModeDomainIds, setPendingModeDomainIds] = useState<number[]>([]);
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
   const domains = useQuery({ queryKey: ['domains-all'], queryFn: () => api<Domain[]>('/api/domains'), retry: false, staleTime: 30_000 });
+  // UX-10：本地化 MX 检查提示需要 expected_mx（填进模板 [[mx]]）。
+  const installStatus = useQuery({
+    queryKey: ['install-status'],
+    queryFn: () => api<InstallStatus>('/api/install/status'),
+    retry: false,
+    staleTime: 60_000
+  });
+  const mxTarget = (installStatus.data?.config?.expected_mx || 'mail.example.com').replace(/\.$/, '');
   const onboarding = useQuery({
     queryKey: ['user-onboarding', user.id],
     queryFn: () => api<UserOnboardingStatus>('/api/user/onboarding'),
@@ -159,10 +168,11 @@ export function DomainManagementPage({ user }: { user: User }) {
     mutationFn: (domain: string) => postJSON<DomainCheckResult>('/api/domains/check-mx', { domain }),
     onSuccess: (result) => {
       invalidateDomainQueries(queryClient);
+      const message = localizedCheckMessage(result, mxTarget);
       if (isCheckReady(result)) {
-        notifySuccess(result.check_message || text.domains.mxWorkingToast, { origin: feedbackOriginRef.current });
+        notifySuccess(message, { origin: feedbackOriginRef.current });
       } else {
-        toast.error(result.check_message || text.domains.mxNotReadyToast);
+        toast.error(message);
       }
       feedbackOriginRef.current = null;
     },

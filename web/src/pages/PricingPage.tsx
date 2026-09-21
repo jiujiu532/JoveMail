@@ -95,9 +95,11 @@ function parsePlanQuota(plan: PlanDTO): PlanQuotaValues {
   return {};
 }
 
-function planTagline(code: string, name: string, text: ReturnType<typeof useText>) {
+// 无本地化 tagline 的自定义套餐返回空串，由渲染层隐藏整行，避免回退成
+// 套餐名与卡片标题重复（UX-6）。
+function planTagline(code: string, text: ReturnType<typeof useText>) {
   const localized = text.pricing.plan[code as keyof typeof text.pricing.plan];
-  return localized ? localized.tagline : name;
+  return localized ? localized.tagline : '';
 }
 
 export function PricingPage() {
@@ -137,7 +139,7 @@ export function PricingPage() {
         id: plan.id,
         code: plan.code,
         name: plan.name || plan.code,
-        tagline: planTagline(plan.code, plan.name, text),
+        tagline: planTagline(plan.code, text),
         highlight: plan.code === 'pro',
         monthlyCents: plan.price_monthly_cents,
         quarterlyCents: plan.price_quarterly_cents,
@@ -275,7 +277,7 @@ export function PricingPage() {
                   <span className="pricing-tier-name">{tier.name}</span>
                   {tier.highlight ? <span className="pricing-tier-flag">{text.pricing.popular}</span> : null}
                 </div>
-                <p className="pricing-tier-tagline">{tier.tagline}</p>
+                {tier.tagline ? <p className="pricing-tier-tagline">{tier.tagline}</p> : null}
                 <div className="pricing-tier-price">
                   <span className="pricing-tier-amount">
                     {cents === 0 ? text.pricing.free : `¥${(cents / 100).toFixed(2)}`}
