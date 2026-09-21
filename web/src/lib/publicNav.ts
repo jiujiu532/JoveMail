@@ -1,0 +1,106 @@
+export type PublicNavId = 'home' | 'pricing' | 'docs' | 'faq' | 'blog' | 'stats';
+
+export const PUBLIC_NAV_ITEMS: Array<{ id: PublicNavId; href: string }> = [
+  { id: 'home', href: '/' },
+  { id: 'pricing', href: '/pricing' },
+  { id: 'docs', href: '/docs' },
+  { id: 'faq', href: '/faq' },
+  { id: 'blog', href: '/blog' },
+  { id: 'stats', href: '/stats' }
+];
+
+/** pushState 不会触发 popstate，App 靠这个事件同步 pathname 路由。 */
+export const PUBLIC_NAV_EVENT = 'jovemail:public-nav';
+
+const PUBLIC_SPA_PATHS = new Set([
+  '/',
+  '/pricing',
+  '/docs',
+  '/faq',
+  '/blog',
+  '/stats',
+  '/terms',
+  '/privacy',
+  '/login',
+  '/register'
+]);
+
+export function isPublicSpaPath(path: string): boolean {
+  const normalized = path.replace(/\/+$/, '') || '/';
+  if (PUBLIC_SPA_PATHS.has(normalized)) return true;
+  return /^\/blog\/[^/]+$/.test(normalized);
+}
+
+function currentLocationKey() {
+  return `${window.location.pathname}${window.location.search}${window.location.hash}`;
+}
+
+function scrollToHash(hash: string) {
+  const raw = hash.replace(/^#/, '');
+  let id = raw;
+  try {
+    id = decodeURIComponent(raw);
+  } catch {
+    id = raw;
+  }
+  if (!id) {
+    window.scrollTo(0, 0);
+    return;
+  }
+  document.getElementById(id)?.scrollIntoView();
+}
+
+export function navigatePublic(href: string) {
+  const url = new URL(href, window.location.origin);
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  const current = currentLocationKey();
+  const samePath = url.pathname === window.location.pathname && url.search === window.location.search;
+
+  if (next === current) {
+    if (url.hash) scrollToHash(url.hash);
+    else window.scrollTo(0, 0);
+    return;
+  }
+
+  window.history.pushState(window.history.state, '', next);
+
+  if (samePath) {
+    scrollToHash(url.hash);
+    return;
+  }
+
+  window.dispatchEvent(new Event(PUBLIC_NAV_EVENT));
+  if (url.hash) {
+    window.setTimeout(() => scrollToHash(url.hash), 0);
+  } else {
+    window.scrollTo(0, 0);
+  }
+}
+
+export function handlePublicSpaClick(event: MouseEvent): boolean {
+  if (event.defaultPrevented || event.button !== 0) return false;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  const anchor = target.closest('a');
+  if (!(anchor instanceof HTMLAnchorElement)) return false;
+  if (anchor.target && anchor.target !== '_self') return false;
+  if (anchor.hasAttribute('download')) return false;
+  const rawHref = anchor.getAttribute('href');
+  if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:')) {
+    return false;
+  }
+  if (anchor.origin !== window.location.origin) return false;
+  if (!isPublicSpaPath(anchor.pathname)) return false;
+  event.preventDefault();
+  navigatePublic(`${anchor.pathname}${anchor.search}${anchor.hash}`);
+  return true;
+}
+
+export function bindPublicSpaClicks() {
+  const onClick = (event: MouseEvent) => {
+    handlePublicSpaClick(event);
+  };
+  document.addEventListener('click', onClick);
+  return () => document.removeEventListener('click', onClick);
+}

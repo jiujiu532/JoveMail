@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import type { FormEvent, KeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
+import type { FormEvent, KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Bot, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Fingerprint, Github, Globe2, Home, Inbox, KeyRound, LockKeyhole, MailCheck, MailPlus, Network, PackageCheck, RefreshCcw, Share2, Sparkles, Terminal, Users, Zap, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,6 +16,7 @@ import { copy } from '../lib/clipboard';
 import { formatDeliveryError, isEmailDeliveryDone, isEmailDeliveryFailed, isEmailDeliveryInProgress, isEmailDeliverySucceeded } from '../lib/emailDelivery';
 import { notifySuccess } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
+import { PUBLIC_NAV_ITEMS } from '../lib/publicNav';
 import { loginWithPasskey } from '../lib/passkeys';
 import { normalizeNicknameInput, validateNicknameInput } from '../lib/userDisplay';
 import '../styles/auth.css';
@@ -34,8 +35,6 @@ declare global {
 }
 
 const TURNSTILE_SCRIPT_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-const LANDING_SECTION_IDS = ['how', 'features', 'use-cases', 'deploy'] as const;
-type LandingSectionId = typeof LANDING_SECTION_IDS[number];
 
 type AuthFieldErrors = Partial<Record<'nickname' | 'email' | 'password' | 'confirmPassword' | 'captchaAnswer' | 'verificationCode', string>>;
 
@@ -68,8 +67,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const registerTabRef = useRef<HTMLButtonElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
-  const landingScrollTargetRef = useRef<LandingSectionId | null>(null);
-  const landingScrollUnlockTimerRef = useRef<number | null>(null);
   const completedVerificationDeliveryRef = useRef('');
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [mxCopied, markMxCopied] = useCopyState();
@@ -81,7 +78,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const [verificationCode, setVerificationCode] = useState('');
   const [captchaAnswer, setCaptchaAnswer] = useState('');
   const [authFieldErrors, setAuthFieldErrors] = useState<AuthFieldErrors>({});
-  const [activeLandingSection, setActiveLandingSection] = useState<LandingSectionId>('how');
   const loginSettings = useQuery({
     queryKey: queryKeys.loginSettings,
     queryFn: () => api<PublicLoginSettings>('/api/auth/login-settings'),
@@ -187,86 +183,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       settleTimers.forEach((timer) => window.clearTimeout(timer));
       if (spotlightBound) {
         featureCards.forEach((card) => card.removeEventListener('mousemove', handleFeatureMove));
-      }
-    };
-  }, [isAuthPage]);
-
-  const scrollToLandingSection = useCallback((event: ReactMouseEvent<HTMLAnchorElement>, sectionId: LandingSectionId) => {
-    if (isAuthPage) return;
-    event.preventDefault();
-
-    const target = document.getElementById(sectionId);
-    if (!target) return;
-
-    landingScrollTargetRef.current = sectionId;
-    if (landingScrollUnlockTimerRef.current) {
-      window.clearTimeout(landingScrollUnlockTimerRef.current);
-    }
-    setActiveLandingSection(sectionId);
-    const headerHeight = headerRef.current?.getBoundingClientRect().height ?? 0;
-    const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - headerHeight - 24);
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.history.pushState(null, '', `#${sectionId}`);
-    window.scrollTo({ top, behavior: reduceMotion ? 'auto' : 'smooth' });
-    landingScrollUnlockTimerRef.current = window.setTimeout(() => {
-      if (landingScrollTargetRef.current === sectionId) {
-        landingScrollTargetRef.current = null;
-      }
-      landingScrollUnlockTimerRef.current = null;
-    }, reduceMotion ? 0 : 1100);
-  }, [isAuthPage]);
-
-  // Scrollspy: highlight the top-nav link whose section is closest to the fixed header.
-  useEffect(() => {
-    if (isAuthPage) return;
-    const sections = LANDING_SECTION_IDS
-      .map((id) => document.getElementById(id))
-      .filter((el): el is HTMLElement => Boolean(el));
-    if (!sections.length) return;
-
-    let ticking = false;
-    const updateActiveSection = () => {
-      if (landingScrollTargetRef.current) {
-        setActiveLandingSection(landingScrollTargetRef.current);
-        ticking = false;
-        return;
-      }
-
-      const headerHeight = headerRef.current?.getBoundingClientRect().height ?? 0;
-      const offsetY = window.scrollY + headerHeight + 32;
-      const atPageBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-      let current = sections[0].id as LandingSectionId;
-
-      for (const section of sections) {
-        const sectionTop = section.getBoundingClientRect().top + window.scrollY;
-        if (offsetY >= sectionTop || atPageBottom) {
-          current = section.id as LandingSectionId;
-        } else {
-          break;
-        }
-      }
-
-      setActiveLandingSection(current);
-      ticking = false;
-    };
-
-    const scheduleUpdate = () => {
-      if (ticking) return;
-      ticking = true;
-      window.requestAnimationFrame(updateActiveSection);
-    };
-
-    updateActiveSection();
-    window.addEventListener('scroll', scheduleUpdate, { passive: true });
-    window.addEventListener('resize', scheduleUpdate);
-    window.addEventListener('popstate', scheduleUpdate);
-    return () => {
-      window.removeEventListener('scroll', scheduleUpdate);
-      window.removeEventListener('resize', scheduleUpdate);
-      window.removeEventListener('popstate', scheduleUpdate);
-      if (landingScrollUnlockTimerRef.current) {
-        window.clearTimeout(landingScrollUnlockTimerRef.current);
-        landingScrollUnlockTimerRef.current = null;
       }
     };
   }, [isAuthPage]);
@@ -670,24 +586,25 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         {text.login.skipToContent ?? '跳到主要内容'}
       </a>
       <header ref={headerRef} className="landing-header">
-        <div className="landing-brand">
+        <a className="landing-brand" href="/" aria-label={text.publicNav.home}>
           <span className="app-header-brand-mark">
             <AppLogo />
           </span>
           <span>JoveMail</span>
-        </div>
+        </a>
         <nav className="landing-nav">
           {!isAuthPage && (
-            <div className="landing-nav-sections" aria-label={text.login.featuresSectionTitle}>
-              <a href="#how" className={activeLandingSection === 'how' ? 'landing-nav-active' : undefined} aria-current={activeLandingSection === 'how' ? 'page' : undefined} onClick={(event) => scrollToLandingSection(event, 'how')}>{text.login.howTitle}</a>
-              <a href="#features" className={activeLandingSection === 'features' ? 'landing-nav-active' : undefined} aria-current={activeLandingSection === 'features' ? 'page' : undefined} onClick={(event) => scrollToLandingSection(event, 'features')}>{text.login.featuresSectionTitle}</a>
-              <a href="#use-cases" className={activeLandingSection === 'use-cases' ? 'landing-nav-active' : undefined} aria-current={activeLandingSection === 'use-cases' ? 'page' : undefined} onClick={(event) => scrollToLandingSection(event, 'use-cases')}>{text.login.useCasesTitle}</a>
-              <a href="#deploy" className={activeLandingSection === 'deploy' ? 'landing-nav-active' : undefined} aria-current={activeLandingSection === 'deploy' ? 'page' : undefined} onClick={(event) => scrollToLandingSection(event, 'deploy')}>{text.login.deployNav}</a>
-              <a href="/pricing">{text.publicNav.pricing}</a>
-              <a href="/docs">{text.publicNav.docs}</a>
-              <a href="/faq">{text.publicNav.faq}</a>
-              <a href="/blog">{text.publicNav.blog}</a>
-              <a href="/stats">{text.publicNav.stats}</a>
+            <div className="landing-nav-sections" aria-label={text.publicNav.home}>
+              {PUBLIC_NAV_ITEMS.map((item) => (
+                <a
+                  key={item.id}
+                  href={item.href}
+                  className={item.id === 'home' ? 'landing-nav-active' : undefined}
+                  aria-current={item.id === 'home' ? 'page' : undefined}
+                >
+                  {text.publicNav[item.id]}
+                </a>
+              ))}
             </div>
           )}
           {isAuthPage ? (
@@ -1263,20 +1180,20 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       <footer className="landing-footer">
         <div className="landing-footer-inner">
           <div className="landing-footer-brandcol">
-            <div className="landing-footer-brand">
+            <a className="landing-footer-brand" href="/" aria-label={text.publicNav.home}>
               <span className="app-header-brand-mark">
                 <AppLogo />
               </span>
               <span>JoveMail</span>
-            </div>
+            </a>
             <p className="landing-footer-tagline">{text.login.footerCopy}</p>
           </div>
           <nav className="landing-footer-links" aria-label={text.publicNav.home}>
-            <a href="/pricing">{text.publicNav.pricing}</a>
-            <a href="/docs">{text.publicNav.docs}</a>
-            <a href="/faq">{text.publicNav.faq}</a>
-            <a href="/blog">{text.publicNav.blog}</a>
-            <a href="/stats">{text.publicNav.stats}</a>
+            {PUBLIC_NAV_ITEMS.map((item) => (
+              <a key={item.id} href={item.href}>
+                {text.publicNav[item.id]}
+              </a>
+            ))}
             <a href="/terms">{text.publicNav.terms}</a>
             <a href="/privacy">{text.publicNav.privacy}</a>
             <a className="landing-footer-repo" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">

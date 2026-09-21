@@ -10,6 +10,7 @@ import { CenteredState, ErrorBoundary, PageTransition } from './components/share
 import { notifySuccess } from './lib/feedback';
 import { setMonitoringTag, setMonitoringUser } from './lib/monitoring';
 import { expireUserSession } from './lib/queryClient';
+import { PUBLIC_NAV_EVENT, bindPublicSpaClicks } from './lib/publicNav';
 
 const InstallPage = lazy(() => import('./pages/InstallPage').then(m => ({ default: m.InstallPage })));
 const LandingPage = lazy(() => import('./pages/LandingPage').then(m => ({ default: m.LandingPage })));
@@ -87,9 +88,13 @@ function AppContent() {
     const syncRoute = () => setRouteKey(currentRouteKey());
     window.addEventListener('hashchange', syncRoute);
     window.addEventListener('popstate', syncRoute);
+    window.addEventListener(PUBLIC_NAV_EVENT, syncRoute);
+    const unbindClicks = bindPublicSpaClicks();
     return () => {
       window.removeEventListener('hashchange', syncRoute);
       window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener(PUBLIC_NAV_EVENT, syncRoute);
+      unbindClicks();
     };
   }, []);
 

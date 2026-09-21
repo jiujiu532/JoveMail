@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Github } from 'lucide-react';
 import { useText } from '../../locales';
+import { PUBLIC_NAV_ITEMS, type PublicNavId } from '../../lib/publicNav';
 import { AppLogo } from '../shared/AppLogo';
 import { HeaderSettings } from './HeaderSettings';
 import '../../styles/auth.css';
@@ -9,21 +10,13 @@ import '../../styles/landing.css';
 import '../../styles/settings.css';
 import '../../styles/public.css';
 
-export type PublicNavId = 'pricing' | 'docs' | 'faq' | 'blog' | 'stats';
+export type { PublicNavId };
 
 export type PublicChromeProps = {
   children: ReactNode;
   signedIn?: boolean;
   active?: PublicNavId | null;
 };
-
-const PUBLIC_NAV: Array<{ id: PublicNavId; href: string }> = [
-  { id: 'pricing', href: '/pricing' },
-  { id: 'docs', href: '/docs' },
-  { id: 'faq', href: '/faq' },
-  { id: 'blog', href: '/blog' },
-  { id: 'stats', href: '/stats' }
-];
 
 export function PublicChrome({ children, signedIn, active }: PublicChromeProps) {
   const text = useText();
@@ -39,7 +32,7 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
         </a>
         <nav className="landing-nav">
           <div className="landing-nav-sections public-nav-sections" aria-label={text.publicNav.home}>
-            {PUBLIC_NAV.map((item) => (
+            {PUBLIC_NAV_ITEMS.map((item) => (
               <a
                 key={item.id}
                 href={item.href}
@@ -83,9 +76,10 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
               </span>
               <span>JoveMail</span>
             </a>
+            <p className="landing-footer-tagline">{text.login.footerCopy}</p>
           </div>
           <nav className="landing-footer-links" aria-label={text.publicNav.home}>
-            {PUBLIC_NAV.map((item) => (
+            {PUBLIC_NAV_ITEMS.map((item) => (
               <a key={item.id} href={item.href}>
                 {text.publicNav[item.id]}
               </a>
