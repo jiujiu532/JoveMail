@@ -40,15 +40,23 @@ const emptyForm = (): PlanFormState => ({
   quota_json: '{\n  "mailboxes_total": 10,\n  "api_call_daily": 200\n}'
 });
 
+// 价格输入层使用元（UX-4：原「分」标签与表格 ¥ 显示打架）；换算集中在两个函数。
+const centsToYuanInput = (cents: number) => (cents / 100).toFixed(2);
+const yuanInputToCents = (value: string): number | null => {
+  const trimmed = value.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  return Math.round(Number(trimmed) * 100);
+};
+
 const formFromPlan = (plan: PlanDTO): PlanFormState => ({
   id: plan.id,
   code: plan.code,
   name: plan.name,
   sort_order: String(plan.sort_order),
   is_active: plan.is_active,
-  price_monthly_cents: String(plan.price_monthly_cents),
-  price_quarterly_cents: String(plan.price_quarterly_cents),
-  price_yearly_cents: String(plan.price_yearly_cents),
+  price_monthly_cents: centsToYuanInput(plan.price_monthly_cents),
+  price_quarterly_cents: centsToYuanInput(plan.price_quarterly_cents),
+  price_yearly_cents: centsToYuanInput(plan.price_yearly_cents),
   duration_days: String(plan.duration_days),
   quota_json: plan.quota_json
 });
@@ -101,9 +109,9 @@ function buildPlanPayload(form: PlanFormState, quota: PlanQuotaValues) {
     name: form.name.trim(),
     sort_order: parseNonNegativeInt(form.sort_order) ?? 0,
     is_active: form.is_active,
-    price_monthly_cents: parseNonNegativeInt(form.price_monthly_cents) ?? 0,
-    price_quarterly_cents: parseNonNegativeInt(form.price_quarterly_cents) ?? 0,
-    price_yearly_cents: parseNonNegativeInt(form.price_yearly_cents) ?? 0,
+    price_monthly_cents: yuanInputToCents(form.price_monthly_cents) ?? 0,
+    price_quarterly_cents: yuanInputToCents(form.price_quarterly_cents) ?? 0,
+    price_yearly_cents: yuanInputToCents(form.price_yearly_cents) ?? 0,
     duration_days: parseNonNegativeInt(form.duration_days) ?? 0,
     quota_json: JSON.stringify(quota)
   };
@@ -157,8 +165,11 @@ export function AdminPlansPage() {
     const errors: PlanFormErrors = {};
     const code = form.code.trim();
     if (!code || code.length > 40) errors.code = text.admin.plans.codeRequired;
-    const numericFields = [form.sort_order, form.price_monthly_cents, form.price_quarterly_cents, form.price_yearly_cents, form.duration_days];
-    if (numericFields.some((value) => parseNonNegativeInt(value) == null)) {
+    const priceFields = [form.price_monthly_cents, form.price_quarterly_cents, form.price_yearly_cents];
+    if (priceFields.some((value) => yuanInputToCents(value) == null)) {
+      errors.prices = text.admin.plans.priceInvalid;
+    }
+    if (parseNonNegativeInt(form.sort_order) == null || parseNonNegativeInt(form.duration_days) == null) {
       errors.prices = text.admin.plans.priceInvalid;
     }
     const quota = validatePlanQuotaJSON(form.quota_json);
@@ -282,15 +293,16 @@ export function AdminPlansPage() {
                 </label>
                 <label className="grid gap-1">
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldPriceMonthly}</span>
-                  <input className="input" type="number" min="0" step="1" value={form.price_monthly_cents} onChange={(event) => setForm({ ...form, price_monthly_cents: event.target.value })} />
+                  <input className="input" type="number" min="0" step="0.01" value={form.price_monthly_cents} onChange={(event) => setForm({ ...form, price_monthly_cents: event.target.value })} />
+                  <span className="text-xs leading-5 text-[var(--muted)]">{text.admin.plans.priceYuanHint}</span>
                 </label>
                 <label className="grid gap-1">
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldPriceQuarterly}</span>
-                  <input className="input" type="number" min="0" step="1" value={form.price_quarterly_cents} onChange={(event) => setForm({ ...form, price_quarterly_cents: event.target.value })} />
+                  <input className="input" type="number" min="0" step="0.01" value={form.price_quarterly_cents} onChange={(event) => setForm({ ...form, price_quarterly_cents: event.target.value })} />
                 </label>
                 <label className="grid gap-1">
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldPriceYearly}</span>
-                  <input className="input" type="number" min="0" step="1" value={form.price_yearly_cents} onChange={(event) => setForm({ ...form, price_yearly_cents: event.target.value })} />
+                  <input className="input" type="number" min="0" step="0.01" value={form.price_yearly_cents} onChange={(event) => setForm({ ...form, price_yearly_cents: event.target.value })} />
                 </label>
                 <div className="flex items-center gap-2 self-end pb-1">
                   <Switch checked={form.is_active} onCheckedChange={(checked) => setForm({ ...form, is_active: checked })} />

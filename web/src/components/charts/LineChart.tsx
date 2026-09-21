@@ -70,6 +70,18 @@ export function LineChart({
     );
   }
 
+  // 全零序列（如新用户 30 天无活动）画出来是一条贴底圆点线，看起来像图表故障
+  // （UX-3）；改显示空态提示。
+  const hasAnyValue = data.some((value) => value > 0);
+  if (!hasAnyValue) {
+    return (
+      <div className="chart-empty">
+        <Activity size={20} />
+        <span>{emptyLabel}</span>
+      </div>
+    );
+  }
+
   const maxVal = Math.max(...data, 1);
   const padding = { top: 16, right: 12, bottom: 28, left: 12 };
   const width = 400;

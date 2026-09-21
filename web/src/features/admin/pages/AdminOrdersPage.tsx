@@ -117,7 +117,6 @@ export function AdminOrdersPage() {
         <div className="panel-header admin-panel-header">
           <div>
             <h2>{text.admin.orders.title}</h2>
-            <p>{text.admin.orders.desc}</p>
           </div>
           <SegmentedTabs
             value={statusFilter}
