@@ -16,12 +16,12 @@
   flex: 1 1 auto;
   width: min(calc(100% - 2rem), 1180px);
   margin: 0 auto;
-  padding: 5.5rem 0 2.5rem;
+  padding: 6.15rem 0 2.5rem;
 }
 
 .public-chrome .landing-footer-links a {
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   font-weight: 650;
   text-decoration: none;
 }
@@ -68,6 +68,6 @@
 @media (max-width: 560px) {
   .public-chrome .public-main {
     width: min(calc(100% - 1rem), 1180px);
-    padding-top: 4.75rem;
+    padding-top: 5.4rem;
   }
 }

@@ -1100,14 +1100,15 @@
   position: relative;
   z-index: 1;
   border-top: 1px solid var(--border);
-  padding: 2rem 0 1.35rem;
+  padding: 2.75rem 0 1.85rem;
 }
 
 .landing-footer-inner {
   display: grid;
   grid-template-columns: minmax(8rem, 1fr) auto minmax(8rem, 1fr);
   align-items: center;
-  width: min(100% - 3rem, 1320px);
+  width: min(100% - 2rem, 1180px);
+  min-height: 3.4rem;
   gap: 1.5rem;
   margin: 0 auto;
 }
@@ -1120,19 +1121,19 @@
 .landing-footer-brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.55rem;
   color: inherit;
-  font-size: 0.95rem;
+  font-size: 1.05rem;
   font-weight: 760;
   text-decoration: none;
 }
 
 .landing-footer-tagline {
   margin: 0;
-  max-width: 32rem;
+  max-width: 36rem;
   color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.6;
+  font-size: 0.88rem;
+  line-height: 1.65;
 }
 
 .landing-footer-links {
@@ -1141,7 +1142,7 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  gap: 0.75rem 1.25rem;
+  gap: 0.85rem 1.55rem;
   padding-top: 0;
 }
 
@@ -1154,7 +1155,7 @@
 
 .landing-footer-links > a:not(.landing-footer-repo) {
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   font-weight: 650;
   text-decoration: none;
 }
@@ -1165,8 +1166,8 @@
 
 .landing-footer-repo {
   display: inline-flex;
-  width: 2.15rem;
-  height: 2.15rem;
+  width: 2.5rem;
+  height: 2.5rem;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border);
@@ -1195,13 +1196,13 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem 1.5rem;
-  width: min(100% - 3rem, 1320px);
-  margin: 1.35rem auto 0;
-  padding-top: 1.1rem;
+  gap: 0.85rem 1.5rem;
+  width: min(100% - 2rem, 1180px);
+  margin: 1.75rem auto 0;
+  padding-top: 1.35rem;
   border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 600;
 }
 
@@ -1296,13 +1297,13 @@
   grid-template-columns: minmax(9rem, 1fr) auto minmax(9rem, 1fr);
   align-items: center;
   overflow: visible;
-  width: min(calc(100% - 1.5rem), 1320px);
-  height: 3.4rem;
+  width: min(calc(100% - 2rem), 1180px);
+  height: 4.15rem;
   transform: translateX(-50%);
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 0.95rem;
+  border-radius: 1.05rem;
   background: color-mix(in srgb, var(--background) 76%, transparent);
-  padding: 0 0.85rem;
+  padding: 0 1.05rem;
   box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.08);
   backdrop-filter: blur(22px);
   transition:
@@ -1325,6 +1326,7 @@
   grid-column: 1;
   justify-self: start;
   margin-right: 0;
+  font-size: 1.08rem;
 }
 
 .landing-header .landing-nav-sections {
@@ -1336,7 +1338,12 @@
   grid-column: 3;
   justify-self: end;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.45rem;
+}
+
+.landing-header .landing-nav-icon {
+  width: 2.4rem;
+  height: 2.4rem;
 }
 
 .landing-nav {
@@ -1348,14 +1355,14 @@
   flex-wrap: nowrap;
   justify-self: center;
   align-items: center;
-  gap: 0.12rem;
+  gap: 0.18rem;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
   border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  border-radius: 0.75rem;
+  border-radius: 0.85rem;
   background: color-mix(in srgb, var(--soft) 52%, transparent);
-  padding: 0.18rem;
+  padding: 0.28rem;
   scrollbar-width: none;
 }
 
@@ -1366,12 +1373,12 @@
 .landing-nav-sections a {
   display: inline-flex;
   flex: 0 0 auto;
-  min-height: 2.05rem;
+  min-height: 2.4rem;
   align-items: center;
-  border-radius: 0.58rem;
+  border-radius: 0.65rem;
   color: var(--muted);
-  padding: 0 0.72rem;
-  font-size: 0.8rem;
+  padding: 0 0.88rem;
+  font-size: 0.86rem;
   font-weight: 680;
   text-decoration: none;
   white-space: nowrap;
@@ -1407,7 +1414,7 @@
   align-content: center;
   gap: clamp(2.6rem, 6.5vh, 4.4rem);
   margin: 0 auto;
-  padding: clamp(4.75rem, 8.5vh, 5.75rem) 0 1.4rem;
+  padding: clamp(5.65rem, 9vh, 6.5rem) 0 1.4rem;
   overflow: visible;
 }
 
@@ -1794,13 +1801,13 @@
 
 @media (max-width: 900px) {
   .landing-header {
-    width: min(calc(100% - 1rem), 1320px);
-    padding-inline: 0.8rem;
+    width: min(calc(100% - 1rem), 1180px);
+    padding-inline: 0.9rem;
   }
 
   .landing-hero {
     width: min(calc(100% - 1rem), 1180px);
-    padding-top: 5.9rem;
+    padding-top: 6.5rem;
   }
 
   .landing-hero h1 {
@@ -1837,8 +1844,8 @@
 @media (max-width: 560px) {
   .landing-header {
     top: 0.5rem;
-    height: 3rem;
-    border-radius: 0.75rem;
+    height: 3.55rem;
+    border-radius: 0.9rem;
     gap: 0.45rem;
   }
 
