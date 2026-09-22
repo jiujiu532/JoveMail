@@ -24,10 +24,10 @@
 .public-empty-block h1 {
   margin: 0;
   color: var(--foreground);
-  font-size: clamp(2.05rem, 4vw, 2.75rem);
+  font-size: clamp(1.7rem, 2.8vw, 2.1rem);
   font-weight: 800;
-  letter-spacing: -0.046em;
-  line-height: 1.1;
+  letter-spacing: -0.032em;
+  line-height: 1.14;
 }
 
 .public-kicker,
@@ -139,18 +139,18 @@
 }
 
 .public-prose h1 {
-  font-size: clamp(1.85rem, 3.2vw, 2.25rem);
+  font-size: clamp(1.55rem, 2.6vw, 1.9rem);
   font-weight: 800;
 }
 
 .public-prose h2 {
-  font-size: clamp(1.4rem, 2.5vw, 1.72rem);
-  font-weight: 780;
+  font-size: clamp(1.22rem, 2vw, 1.42rem);
+  font-weight: 760;
 }
 
 .public-prose h3 {
-  font-size: 1.22rem;
-  font-weight: 760;
+  font-size: 1.08rem;
+  font-weight: 740;
 }
 
 .public-prose h4 {
@@ -176,7 +176,7 @@
 .public-prose ul,
 .public-prose ol {
   margin: 0.8rem 0;
-  color: color-mix(in srgb, var(--muted) 16%, var(--foreground));
+  color: var(--muted);
 }
 
 .public-prose li {

@@ -101,10 +101,10 @@
 @media (min-width: 960px) {
   .public-toc-slot {
     position: sticky;
-    top: 5.1rem;
+    top: 6.35rem;
     align-self: start;
     justify-self: stretch;
-    margin-top: -1.05rem;
+    margin-top: 0.35rem;
   }
 
   .public-toc {

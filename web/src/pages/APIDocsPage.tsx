@@ -32,7 +32,7 @@ import { ParamBuilder } from '../components/api-explorer/ParamBuilder';
 import { ResponsePanel, type ExplorerResult } from '../components/api-explorer/ResponsePanel';
 import { ApiKeySelector, type ApiKeySelectorStatus } from '../components/api-explorer/ApiKeySelector';
 import { ConfirmModal } from '../components/shared';
-import { DocsChapterHead } from '../components/layout/DocsChapterHead';
+import { DocsChapter } from '../components/layout/DocsChapterHead';
 import { ApiDocsArticle } from './ApiDocsArticle';
 import { ApiDocsHero } from './ApiDocsHero';
 import { ApiDocsHistory } from './ApiDocsHistory';
@@ -429,9 +429,13 @@ export function APIDocsPage() {
   const sendLabel = apiKeyStatus.revealLoading ? text.apiDocs.apiKeyRevealing : isCalling ? text.apiDocs.sending : text.apiDocs.send;
 
   const tryItSlot = (
-    <section id="try-it" className="api-docs-chapter api-docs-tryit-chapter docs-chapter">
-      <DocsChapterHead index={3} title={text.apiDocs.workspaceTitle} />
-      <p className="docs-chapter-lead">{text.apiDocs.workspaceDesc}</p>
+    <DocsChapter
+      id="try-it"
+      index={3}
+      title={text.apiDocs.workspaceTitle}
+      className="api-docs-chapter api-docs-tryit-chapter"
+      lead={text.apiDocs.workspaceDesc}
+    >
       <div className="api-docs-workspace">
         <div className="panel-header api-docs-workspace-header" data-onboarding-target="api-docs-explorer">
           <div className="api-docs-explorer-badges">
@@ -629,7 +633,7 @@ export function APIDocsPage() {
           </div>
         </div>
       </div>
-    </section>
+    </DocsChapter>
   );
 
   return (

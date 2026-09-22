@@ -74,11 +74,20 @@
 
 .faq-answer {
   padding: 0.2rem 0.95rem 1.2rem;
-  color: color-mix(in srgb, var(--muted) 14%, var(--foreground));
+  color: var(--muted);
   font-size: 1.02rem;
   font-weight: 450;
   letter-spacing: 0;
   line-height: 1.78;
+}
+
+.faq-answer strong {
+  color: var(--foreground);
+  font-weight: 680;
+}
+
+.faq-answer code:not(pre code) {
+  color: color-mix(in srgb, var(--focus) 62%, var(--foreground));
 }
 
 .faq-answer p,

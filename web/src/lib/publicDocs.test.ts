@@ -5,6 +5,7 @@ import {
   isInlineTocTitle,
   promoteFirstParagraph,
   slugifyDocsHeading,
+  splitChapterLeadHtml,
   splitPublicDocsHtml,
   stripPublicDocsIntroUrls,
   tocHeadingLabel
@@ -15,20 +16,24 @@ describe('public docs helpers', () => {
     const markdown = [
       '# JoveMail API 助手指南',
       '',
-      '本文档和 OpenAPI 文档来自同一份接口注册表。',
+      '本文档和 OpenAPI 文档来自同一份接口注册表。不要反向猜测服务、隐藏端点或未声明参数。',
       '',
       'API 基础 URL: `http://localhost:5173`',
       'Markdown 文档: `http://localhost:5173/api/docs.md`',
       'OpenAPI JSON: `http://localhost:5173/api/openapi.json`',
       'OpenAPI YAML: `http://localhost:5173/api/openapi.yaml`',
       '主自动化端点使用 `/api/` 前缀。',
+      'JoveMail 是开源且可自部署的项目。',
       '',
       '## 1. 快速开始'
     ].join('\n');
 
     const stripped = stripPublicDocsIntroUrls(markdown);
-    expect(stripped).toContain('主自动化端点使用 `/api/` 前缀。');
     expect(stripped).toContain('## 1. 快速开始');
+    expect(stripped).not.toContain('主自动化端点使用');
+    expect(stripped).not.toContain('本文档和 OpenAPI 文档来自同一份接口注册表');
+    expect(stripped).not.toContain('不要反向猜测');
+    expect(stripped).not.toContain('开源且可自部署');
     expect(stripped).not.toContain('localhost');
     expect(stripped).not.toContain('API 基础 URL');
     expect(stripped).not.toContain('OpenAPI JSON');
@@ -36,13 +41,20 @@ describe('public docs helpers', () => {
 
   it('strips English intro URL labels the same way', () => {
     const markdown = [
+      'This document and the OpenAPI document share one registry.',
+      'Do not reverse-engineer hidden endpoints.',
+      'JoveMail is open-source and self-hostable.',
       'API base URL: `http://localhost:3000`',
       'Markdown docs: `http://localhost:3000/api/docs.md`',
       'OpenAPI JSON: `http://localhost:3000/api/openapi.json`',
       'Keep this sentence.'
     ].join('\n');
 
-    expect(stripPublicDocsIntroUrls(markdown)).toBe('Keep this sentence.');
+    const stripped = stripPublicDocsIntroUrls(markdown);
+    expect(stripped).toBe('Keep this sentence.');
+    expect(stripped).not.toContain('This document and the OpenAPI');
+    expect(stripped).not.toContain('Do not reverse-engineer');
+    expect(stripped).not.toContain('open-source');
   });
 
   it('drops leading chapter numbers from TOC labels', () => {
@@ -77,6 +89,17 @@ describe('public docs helpers', () => {
     expect(promoteFirstParagraph('<h3>小节</h3><p>后文。</p>')).toBe('<h3>小节</h3><p>后文。</p>');
   });
 
+  it('splits the first paragraph out of the boxed chapter body', () => {
+    expect(splitChapterLeadHtml('<p>开场。</p><h3>准备</h3><p>后文。</p>')).toEqual({
+      leadHtml: '<p class="docs-chapter-lead">开场。</p>',
+      bodyHtml: '<h3>准备</h3><p>后文。</p>'
+    });
+    expect(splitChapterLeadHtml('<h3>准备</h3><p>后文。</p>')).toEqual({
+      leadHtml: '',
+      bodyHtml: '<h3>准备</h3><p>后文。</p>'
+    });
+  });
+
   it('splits markdown HTML into numbered chapters and skips the inline TOC', () => {
     const html = [
       '<p>导语。</p>',
@@ -97,8 +120,10 @@ describe('public docs helpers', () => {
       label: '快速开始',
       index: 1
     });
-    expect(chapters[0].html).toContain('class="docs-chapter-lead"');
-    expect(chapters[0].html).toContain('五分钟内生成邮箱。');
+    expect(chapters[0].leadHtml).toContain('class="docs-chapter-lead"');
+    expect(chapters[0].leadHtml).toContain('五分钟内生成邮箱。');
+    expect(chapters[0].html).toContain('准备 API Key。');
+    expect(chapters[0].html).not.toContain('class="docs-chapter-lead"');
     expect(chapters[0].html).not.toContain('<h2');
     expect(chapters[1].label).toBe('核心概念');
     expect(chapters[1].index).toBe(2);
@@ -115,6 +140,7 @@ describe('public docs helpers', () => {
 
     const { chapters } = splitPublicDocsHtml(html);
     expect(chapters).toHaveLength(1);
+    expect(chapters[0].leadHtml).toBe('');
     expect(chapters[0].html).toContain('<h3>准备</h3>');
     expect(chapters[0].html).toContain('正文。');
     expect(chapters[0].html).not.toContain('class="docs-chapter-lead"');

@@ -4,7 +4,7 @@ import {
   type DocEndpoint
 } from '../lib/apiDocs';
 import type { Language } from '../store';
-import { DocsChapterHead } from '../components/layout/DocsChapterHead';
+import { DocsChapter } from '../components/layout/DocsChapterHead';
 import {
   MailPlanesDiagram,
   PrivateDomainFlowDiagram,
@@ -188,16 +188,21 @@ export function ApiDocsArticle({
 
   return (
     <>
-      <section id="quickstart" className="api-docs-chapter docs-chapter">
-        <DocsChapterHead index={1} title="快速开始" />
-        <p className="docs-chapter-lead">
-          目标：用 API Key 在约 5 分钟内生成一个邮箱，并读到发往该地址的第一封未读邮件。
-          把文档中的 Base URL 换成你自己的 JoveMail 实例地址；请求头统一使用
-          {' '}
-          <code>X-API-Key: YOUR_KEY</code>
-          。
-        </p>
-
+      <DocsChapter
+        id="quickstart"
+        index={1}
+        title="快速开始"
+        className="api-docs-chapter"
+        lead={
+          <>
+            目标：用 API Key 在约 5 分钟内生成一个邮箱，并读到发往该地址的第一封未读邮件。
+            把文档中的 Base URL 换成你自己的 JoveMail 实例地址；请求头统一使用
+            {' '}
+            <code>X-API-Key: YOUR_KEY</code>
+            。
+          </>
+        }
+      >
         <h3>你需要准备什么</h3>
         <ul className="api-docs-bullet-list">
           <li>一份可用的 API Key（控制台创建；明文只在创建时返回一次）。</li>
@@ -262,13 +267,15 @@ export function ApiDocsArticle({
           {' '}
           时该邮件已被自动标记已读。
         </p>
-      </section>
+      </DocsChapter>
 
-      <section id="concepts" className="api-docs-chapter docs-chapter">
-        <DocsChapterHead index={2} title="核心概念" />
-        <p className="docs-chapter-lead">
-          JoveMail 在同一工作区管理两类邮箱，读取路径互不相通。混用首方与远程平面是最常见的集成错误。
-        </p>
+      <DocsChapter
+        id="concepts"
+        index={2}
+        title="核心概念"
+        className="api-docs-chapter"
+        lead="JoveMail 在同一工作区管理两类邮箱，读取路径互不相通。混用首方与远程平面是最常见的集成错误。"
+      >
 
         <h3>两个邮件平面（不可混用）</h3>
         <MailPlanesDiagram />
@@ -385,7 +392,7 @@ export function ApiDocsArticle({
           {' '}
           文案做精确字符串匹配。
         </p>
-      </section>
+      </DocsChapter>
 
       {tryItSlot}
 
@@ -477,18 +484,23 @@ export function ApiDocsArticle({
 
       {referenceSlot}
 
-      <section id="errors" className="api-docs-chapter docs-chapter">
-        <DocsChapterHead index={9} title="错误码与排查" />
-        <p className="docs-chapter-lead">
-          控制流程请优先看 HTTP 状态码与响应体里的
-          {' '}
-          <code>success</code>
-          标志；
-          <code>error</code>
-          {' '}
-          字段是给人看的说明，可能本地化，不要做精确字符串匹配。
-        </p>
-
+      <DocsChapter
+        id="errors"
+        index={9}
+        title="错误码与排查"
+        className="api-docs-chapter"
+        lead={
+          <>
+            控制流程请优先看 HTTP 状态码与响应体里的
+            {' '}
+            <code>success</code>
+            标志；
+            <code>error</code>
+            {' '}
+            字段是给人看的说明，可能本地化，不要做精确字符串匹配。
+          </>
+        }
+      >
         <div className="api-docs-pitfall-list">
           <div className="api-docs-pitfall">
             <strong>400 请求无效</strong>
@@ -540,7 +552,7 @@ export function ApiDocsArticle({
         </ul>
 
         {markdownPreviewSlot}
-      </section>
+      </DocsChapter>
     </>
   );
 }

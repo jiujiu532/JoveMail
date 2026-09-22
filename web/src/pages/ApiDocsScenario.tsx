@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { DocsChapterHead } from '../components/layout/DocsChapterHead';
+import { DocsChapter } from '../components/layout/DocsChapterHead';
 import { generateCode, codeGenLabel, type CodeGenLang, type CodeGenRequest } from '../lib/codegen';
 import type { DocEndpoint } from '../lib/apiDocs';
 import { endpointTitle, explorerDefaults } from '../lib/apiDocs';
@@ -52,10 +52,7 @@ export function ScenarioSection({
   const paramSteps = steps.filter((step) => step.endpoint);
 
   return (
-    <section id={id} className="api-docs-chapter docs-chapter">
-      <DocsChapterHead index={index} title={title} />
-      <p className="docs-chapter-lead">{applicable}</p>
-
+    <DocsChapter id={id} index={index} title={title} className="api-docs-chapter" lead={applicable}>
       <div className="api-docs-scenario-block">
         <h3>前置条件</h3>
         <ul className="api-docs-bullet-list">
@@ -182,7 +179,7 @@ export function ScenarioSection({
           ))}
         </div>
       </div>
-    </section>
+    </DocsChapter>
   );
 }
 

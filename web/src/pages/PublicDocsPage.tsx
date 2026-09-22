@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CopyPlainTextChip } from '../components/layout/CopyPlainTextChip';
-import { DocsChapterHead } from '../components/layout/DocsChapterHead';
+import { DocsChapter } from '../components/layout/DocsChapterHead';
 import { MarkdownHTML } from '../components/layout/MarkdownHTML';
 import { PublicChrome } from '../components/layout/PublicChrome';
 import { PublicToc } from '../components/layout/PublicToc';
@@ -98,10 +98,15 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
             <>
               {rendered.introHtml.trim() ? <MarkdownHTML className="public-prose docs-intro" html={rendered.introHtml} /> : null}
               {rendered.chapters.map((chapter) => (
-                <section key={chapter.id} id={chapter.id} className="docs-chapter">
-                  <DocsChapterHead index={chapter.index} title={chapter.label} />
-                  <MarkdownHTML className="public-prose" html={chapter.html} />
-                </section>
+                <DocsChapter
+                  key={chapter.id}
+                  id={chapter.id}
+                  index={chapter.index}
+                  title={chapter.label}
+                  lead={chapter.leadHtml.trim() ? <MarkdownHTML html={chapter.leadHtml} /> : null}
+                >
+                  {chapter.html.trim() ? <MarkdownHTML className="public-prose" html={chapter.html} /> : null}
+                </DocsChapter>
               ))}
             </>
           )}

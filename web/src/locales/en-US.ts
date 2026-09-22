@@ -695,7 +695,7 @@ const enUS: typeof zhCN = {
   },
   apiDocs: {
     title: 'API Usage Docs',
-    desc: 'This page shows the real /api/ endpoints available in the current app for scripts, test platforms, or AI automation. Share the Markdown or Skill link with an AI assistant so it uses the same interface guide.',
+    desc: 'The real /api/ endpoints in this app. Share the Markdown or Skill link so an assistant uses the same guide.',
     mdLink: 'Markdown link for AI',
     mdLinkHint: 'Share this link with AI so it can read the same API reference.',
     docsLinkCopied: 'API docs link copied',
@@ -1643,7 +1643,7 @@ const enUS: typeof zhCN = {
   },
   docsPublic: {
     title: 'API notes & docs',
-    subtitle: 'Human-readable API notes. Use OpenAPI for the machine contract, Markdown or Skill for automation.',
+    subtitle: 'Read it as you call the API. OpenAPI is the contract; Markdown or Skill is for automation.',
     markdown: 'Markdown',
     skill: 'Skill',
     openapi: 'OpenAPI',

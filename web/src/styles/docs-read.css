@@ -2,14 +2,15 @@
 
 .docs-chapter {
   min-width: 0;
-  padding: 1.85rem 0 0.4rem;
+  padding: 2.85rem 0 0.55rem;
   border-top: 1px solid var(--border);
   scroll-margin-top: 5rem;
 }
 
+.docs-chapter:first-of-type,
 .api-docs-article > .docs-chapter:first-of-type {
   border-top: 0;
-  padding-top: 0.2rem;
+  padding-top: 0.35rem;
 }
 
 .docs-chapter-head {
@@ -18,7 +19,7 @@
   column-gap: 0.75rem;
   row-gap: 0.18rem;
   align-items: baseline;
-  margin: 0 0 0.95rem;
+  margin: 0 0 0.7rem;
 }
 
 .docs-chapter-index {
@@ -33,10 +34,10 @@
 .docs-chapter-head h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: clamp(1.5rem, 2.8vw, 1.95rem);
-  font-weight: 800;
-  letter-spacing: -0.042em;
-  line-height: 1.16;
+  font-size: clamp(1.28rem, 2.1vw, 1.52rem);
+  font-weight: 780;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
 }
 
 .docs-chapter-meta {
@@ -48,17 +49,84 @@
 
 .docs-chapter-lead,
 .docs-read .docs-chapter-lead,
-.public-prose p.docs-chapter-lead {
+.public-prose p.docs-chapter-lead,
+.docs-chapter-head + .docs-chapter-lead {
   max-width: 40rem;
-  margin: 0 0 1.15rem;
+  margin: 0 0 1rem;
   border: 0;
   border-radius: 0;
   background: transparent;
   padding: 0;
   color: var(--muted);
-  font-size: 1.08rem;
+  font-size: 1.02rem;
   font-weight: 450;
   line-height: 1.65;
+}
+
+.docs-chapter-lead p {
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
+.docs-chapter-lead strong {
+  color: var(--foreground);
+  font-weight: 680;
+}
+
+.docs-chapter-lead code:not(pre code) {
+  color: color-mix(in srgb, var(--focus) 62%, var(--foreground));
+  background: color-mix(in srgb, var(--focus-soft) 70%, var(--soft));
+  border: 0;
+}
+
+.docs-chapter-body {
+  margin: 0.15rem 0 0;
+  padding: 1.05rem 1.15rem 1.2rem 1.35rem;
+  border: 1px solid var(--border);
+  border-radius: 0.95rem;
+  background: color-mix(in srgb, var(--panel) 86%, var(--background));
+}
+
+.docs-chapter-unboxed > .docs-chapter-body {
+  margin: 0.15rem 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.docs-chapter-body > :first-child {
+  margin-top: 0;
+}
+
+.docs-chapter-body > :last-child {
+  margin-bottom: 0;
+}
+
+.docs-chapter-body > h3:first-child,
+.docs-chapter-body > h3:first-of-type,
+.docs-chapter-body > .public-prose > h3:first-child,
+.docs-chapter-body > .public-prose > h3:first-of-type,
+.docs-chapter-body > .public-prose:first-child > h3:first-child,
+.docs-chapter-body > .public-prose:first-of-type > h3:first-of-type {
+  margin-top: 0;
+}
+
+.docs-chapter-body .docs-code-panel {
+  margin: 0.75rem 0 0.85rem;
+}
+
+.docs-chapter-body .docs-code-panel:first-child,
+.docs-chapter-body > .public-prose > .docs-code-panel:first-child {
+  margin-top: 0;
+}
+
+.docs-chapter-body .docs-code-panel:last-child,
+.docs-chapter-body > .public-prose > .docs-code-panel:last-child {
+  margin-bottom: 0;
 }
 
 .docs-ai-actions {
@@ -201,10 +269,10 @@ button.public-page-chip:hover:not(:disabled) {
 .public-prose h3 {
   margin: 1.7rem 0 0.45rem;
   color: var(--foreground);
-  font-size: 1.22rem;
-  font-weight: 760;
-  letter-spacing: -0.028em;
-  line-height: 1.28;
+  font-size: 1.08rem;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
 }
 
 .docs-read .public-prose h4,
@@ -224,7 +292,7 @@ button.public-page-chip:hover:not(:disabled) {
 .docs-read .public-prose ol > li {
   margin: 0.5rem 0;
   padding-left: 0.2rem;
-  color: color-mix(in srgb, var(--muted) 16%, var(--foreground));
+  color: var(--muted);
   font-size: 1.02rem;
   line-height: 1.78;
 }
@@ -237,7 +305,7 @@ button.public-page-chip:hover:not(:disabled) {
 
 .docs-read .public-prose p,
 .public-prose p {
-  color: color-mix(in srgb, var(--muted) 16%, var(--foreground));
+  color: var(--muted);
   font-size: 1.02rem;
   font-weight: 450;
   line-height: 1.8;

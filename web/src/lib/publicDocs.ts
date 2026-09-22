@@ -1,18 +1,29 @@
 const PUBLIC_DOCS_INTRO_URL_LINE =
   /^\s*(API 基础 URL|Markdown 文档|OpenAPI JSON|OpenAPI YAML|API base URL|Markdown docs?)\s*:/i;
 
+const PUBLIC_DOCS_INTRO_NOISE = [
+  /^\s*本文档和 OpenAPI 文档来自同一份接口注册表/,
+  /^\s*不要反向猜测/,
+  /^\s*主自动化端点使用/,
+  /^\s*JoveMail 是开源且可自部署/,
+  /^\s*This document and the OpenAPI/,
+  /^\s*JoveMail is open-source/,
+  /^\s*Do not reverse-engineer/
+];
+
 export type PublicDocsChapter = {
   id: string;
   title: string;
   label: string;
   index: number;
+  leadHtml: string;
   html: string;
 };
 
 export function stripPublicDocsIntroUrls(markdown: string): string {
   return markdown
     .split('\n')
-    .filter((line) => !PUBLIC_DOCS_INTRO_URL_LINE.test(line))
+    .filter((line) => !PUBLIC_DOCS_INTRO_URL_LINE.test(line) && !PUBLIC_DOCS_INTRO_NOISE.some((pattern) => pattern.test(line)))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n');
 }
@@ -48,7 +59,16 @@ export function slugifyDocsHeading(title: string, used: Set<string>) {
 }
 
 export function promoteFirstParagraph(html: string): string {
-  return html.replace(/^\s*<p>/, '<p class="docs-chapter-lead">');
+  return html.replace(/^\s*<p(\s[^>]*)?>/i, '<p class="docs-chapter-lead">');
+}
+
+export function splitChapterLeadHtml(html: string): { leadHtml: string; bodyHtml: string } {
+  const match = html.match(/^\s*(<p(?:\s[^>]*)?>[\s\S]*?<\/p>)/i);
+  if (!match) return { leadHtml: '', bodyHtml: html };
+  return {
+    leadHtml: match[1].replace(/^<p(\s[^>]*)?>/i, '<p class="docs-chapter-lead">'),
+    bodyHtml: html.slice(match[0].length)
+  };
 }
 
 export function splitPublicDocsHtml(html: string): { introHtml: string; chapters: PublicDocsChapter[] } {
@@ -79,12 +99,14 @@ export function splitPublicDocsHtml(html: string): { introHtml: string; chapters
     const body = parts[i + 1] && !/^<h2\b/i.test(parts[i + 1]) ? parts[i + 1] : '';
     if (body) parts[i + 1] = '';
     const index = chapterIndexFromTitle(title, chapters.length + 1);
+    const { leadHtml, bodyHtml } = splitChapterLeadHtml(body);
     chapters.push({
       id,
       title,
       label: tocHeadingLabel(title),
       index,
-      html: promoteFirstParagraph(body)
+      leadHtml,
+      html: bodyHtml
     });
   }
 

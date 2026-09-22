@@ -694,7 +694,7 @@ const zhCN = {
   },
   apiDocs: {
     title: 'API 使用文档',
-    desc: '这里展示当前程序真实可用的 /api/ 接口，适合接入脚本、测试平台或 AI 自动化工作流。复制 Markdown 或 Skill 链接给 AI，它就能按同一份说明调用接口。',
+    desc: '当前程序真实可用的 /api/ 接口。把 Markdown 或 Skill 链接发给 AI，就能按同一份说明调用。',
     mdLink: '给 AI 查看的 Markdown 链接',
     mdLinkHint: '复制后发给 AI，即可查看同一份接口说明。',
     docsLinkCopied: 'API 文档链接已复制',
@@ -1644,7 +1644,7 @@ const zhCN = {
   },
   docsPublic: {
     title: '接口说明 & API 文档',
-    subtitle: '给人读的接口说明。机器契约用 OpenAPI；自动化用 Markdown 或 Skill。',
+    subtitle: '对照着调接口。机器契约用 OpenAPI，自动化用 Markdown 或 Skill。',
     markdown: 'Markdown',
     skill: 'Skill',
     openapi: 'OpenAPI',

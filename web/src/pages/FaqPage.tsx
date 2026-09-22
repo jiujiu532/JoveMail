@@ -1,5 +1,5 @@
 import { faqSectionsFor } from '../content/faq';
-import { DocsChapterHead } from '../components/layout/DocsChapterHead';
+import { DocsChapter } from '../components/layout/DocsChapterHead';
 import { MarkdownHTML } from '../components/layout/MarkdownHTML';
 import { PublicChrome } from '../components/layout/PublicChrome';
 import { PublicToc } from '../components/layout/PublicToc';
@@ -46,8 +46,14 @@ export function FaqPage({ signedIn }: FaqPageProps) {
             <p className="public-page-lead">{text.faq.subtitle}</p>
           </header>
           {sections.map((section, index) => (
-            <section key={section.slug} id={section.slug} className="faq-section docs-chapter">
-              <DocsChapterHead index={index + 1} title={section.title} />
+            <DocsChapter
+              key={section.slug}
+              id={section.slug}
+              index={index + 1}
+              title={section.title}
+              className="faq-section"
+              unboxed
+            >
               <div className="faq-items">
                 {section.questions.map((question) => (
                   <details key={question.id} id={question.id} className="faq-item">
@@ -56,7 +62,7 @@ export function FaqPage({ signedIn }: FaqPageProps) {
                   </details>
                 ))}
               </div>
-            </section>
+            </DocsChapter>
           ))}
         </div>
       </div>
