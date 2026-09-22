@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { CopyPlainTextChip } from '../components/layout/CopyPlainTextChip';
 import { DocsChapterHead } from '../components/layout/DocsChapterHead';
+import { MarkdownHTML } from '../components/layout/MarkdownHTML';
 import { PublicChrome } from '../components/layout/PublicChrome';
 import { PublicToc } from '../components/layout/PublicToc';
 import { useScrollSpy } from '../hooks/useScrollSpy';
@@ -81,6 +83,7 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
           <header className="public-page-head">
             <h1>{text.docsPublic.title}</h1>
             <div className="public-page-chips docs-meta-links">
+              <CopyPlainTextChip value={docs.data || ''} />
               <a href={API_DOCS_MD_PATH}>{text.docsPublic.markdown}</a>
               <a href={API_SKILL_MD_PATH}>{text.docsPublic.skill}</a>
               <a href={API_OPENAPI_JSON_PATH}>{text.docsPublic.openapi}</a>
@@ -93,13 +96,11 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
             <p className="public-empty">{text.common.loading}</p>
           ) : (
             <>
-              {rendered.introHtml.trim() ? (
-                <div className="public-prose docs-intro" dangerouslySetInnerHTML={{ __html: rendered.introHtml }} />
-              ) : null}
+              {rendered.introHtml.trim() ? <MarkdownHTML className="public-prose docs-intro" html={rendered.introHtml} /> : null}
               {rendered.chapters.map((chapter) => (
                 <section key={chapter.id} id={chapter.id} className="docs-chapter">
                   <DocsChapterHead index={chapter.index} title={chapter.label} />
-                  <div className="public-prose" dangerouslySetInnerHTML={{ __html: chapter.html }} />
+                  <MarkdownHTML className="public-prose" html={chapter.html} />
                 </section>
               ))}
             </>

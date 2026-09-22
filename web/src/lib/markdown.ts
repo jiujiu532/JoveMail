@@ -36,7 +36,10 @@ export function simpleMarkdownToHTML(markdown: string): string {
   html = html.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_match, rawLang: string, code: string) => {
     const lang = sanitizeCodeLanguage(rawLang);
     const classAttr = lang ? ` class="${escapeAttribute(`language-${lang}`)}"` : '';
-    return tokenFor(`<pre><code${classAttr}>${escapeHtml(code)}</code></pre>`);
+    const langLabel = escapeHtml(lang || 'text');
+    return tokenFor(
+      `<div class="docs-code-panel"><div class="docs-code-panel-head"><span class="docs-code-lang">${langLabel}</span></div><pre><code${classAttr}>${escapeHtml(code)}</code></pre></div>`
+    );
   });
 
   html = html.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (_match, code: string) => tokenFor(`<code>${escapeHtml(code)}</code>`));
@@ -81,7 +84,7 @@ export function simpleMarkdownToHTML(markdown: string): string {
 
   const lines = html.split('\n');
   const result: string[] = [];
-  const blockTags = /^<\s*(\/)?(h[1-6]|ul|ol|li|pre|blockquote|hr|div|p|table|thead|tbody|tr|th|td|img|code)\b/;
+  const blockTags = /^<\s*(\/)?(h[1-6]|ul|ol|li|pre|blockquote|hr|div|p|table|thead|tbody|tr|th|td|img|code|span)\b/;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -256,7 +259,15 @@ function sanitizeMarkdownHTML(html: string) {
         continue;
       }
 
-      if (tagName === 'code' && name === 'class') continue;
+      if ((tagName === 'code' || tagName === 'div' || tagName === 'span') && name === 'class') {
+        const safeClass = value
+          .split(/\s+/)
+          .filter((token) => /^(language-[a-z0-9_-]+|docs-code-panel|docs-code-panel-head|docs-code-lang|docs-code-copy)$/.test(token))
+          .join(' ');
+        if (safeClass) element.setAttribute('class', safeClass);
+        else element.removeAttribute('class');
+        continue;
+      }
       if (tagName === 'th' || tagName === 'td') {
         if (name !== 'colspan' && name !== 'rowspan' && name !== 'align') {
           element.removeAttribute(attribute.name);

@@ -1,5 +1,6 @@
 import { faqSectionsFor } from '../content/faq';
 import { DocsChapterHead } from '../components/layout/DocsChapterHead';
+import { MarkdownHTML } from '../components/layout/MarkdownHTML';
 import { PublicChrome } from '../components/layout/PublicChrome';
 import { PublicToc } from '../components/layout/PublicToc';
 import { useScrollSpy } from '../hooks/useScrollSpy';
@@ -46,19 +47,12 @@ export function FaqPage({ signedIn }: FaqPageProps) {
           </header>
           {sections.map((section, index) => (
             <section key={section.slug} id={section.slug} className="faq-section docs-chapter">
-              <DocsChapterHead
-                index={index + 1}
-                title={section.title}
-                meta={text.faq.questionCountShort.replace('{n}', String(section.questions.length))}
-              />
+              <DocsChapterHead index={index + 1} title={section.title} />
               <div className="faq-items">
                 {section.questions.map((question) => (
                   <details key={question.id} id={question.id} className="faq-item">
                     <summary>{question.question}</summary>
-                    <div
-                      className="faq-answer"
-                      dangerouslySetInnerHTML={{ __html: simpleMarkdownToHTML(question.answer) }}
-                    />
+                    <MarkdownHTML className="faq-answer" html={simpleMarkdownToHTML(question.answer)} />
                   </details>
                 ))}
               </div>

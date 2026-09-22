@@ -1,3 +1,7 @@
+.public-toc-slot {
+  min-width: 0;
+}
+
 .public-toc {
   display: none;
 }
@@ -99,6 +103,7 @@
     display: block;
     position: sticky;
     top: 5.1rem;
+    align-self: start;
     max-height: calc(100vh - 6.5rem);
     overflow: auto;
     scrollbar-width: thin;

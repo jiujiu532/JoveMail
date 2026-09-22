@@ -82,7 +82,8 @@
 }
 
 .public-page-chip,
-.docs-meta-links a {
+.docs-meta-links a,
+.docs-meta-links button.public-page-chip {
   display: inline-flex;
   align-items: center;
   height: 1.7rem;
@@ -96,8 +97,95 @@
   text-decoration: none;
 }
 
-.docs-meta-links a:hover {
+button.public-page-chip {
+  font: inherit;
+  cursor: pointer;
+}
+
+button.public-page-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.docs-meta-links a:hover,
+button.public-page-chip:hover:not(:disabled) {
   background: var(--background);
+}
+
+.docs-code-panel {
+  margin: 0.95rem 0 1.15rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--panel) 82%, var(--background));
+}
+
+.docs-code-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.05rem;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+}
+
+.docs-code-lang {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.docs-code-copy {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 720;
+  cursor: pointer;
+}
+
+.docs-code-copy:hover {
+  color: var(--foreground);
+}
+
+.docs-code-panel pre,
+.public-prose .docs-code-panel pre,
+.faq-answer .docs-code-panel pre {
+  margin: 0;
+  overflow-x: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.9rem 1rem;
+}
+
+.docs-read .public-prose h4 {
+  margin: 0.95rem 0 0.35rem;
+  color: var(--foreground);
+  font-size: 0.86rem;
+  font-weight: 740;
+}
+
+.docs-read .public-prose ol {
+  margin: 0.7rem 0 1rem;
+  padding-left: 1.35rem;
+}
+
+.docs-read .public-prose ol > li {
+  margin: 0.45rem 0;
+  padding-left: 0.2rem;
+  color: color-mix(in srgb, var(--muted) 28%, var(--foreground));
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+
+.docs-read .public-prose p {
+  color: color-mix(in srgb, var(--muted) 22%, var(--foreground));
 }
 
 .docs-toc-index {

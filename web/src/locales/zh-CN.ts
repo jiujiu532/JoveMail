@@ -1618,7 +1618,6 @@ const zhCN = {
     backHome: '返回首页',
     sectionCount: '{n} 个板块',
     questionCount: '{n} 个问题',
-    questionCountShort: '{n} 问',
     empty: '暂无条目'
   },
   blog: {
@@ -1649,6 +1648,9 @@ const zhCN = {
     markdown: 'Markdown',
     skill: 'Skill',
     openapi: 'OpenAPI',
+    copyPlainText: '复制纯文本',
+    copyCode: '复制',
+    plainCopied: '已复制纯文本，可直接贴给 AI',
     loadError: '文档加载失败'
   },
 };

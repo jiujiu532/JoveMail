@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { MarkdownHTML } from '../components/layout/MarkdownHTML';
 import { simpleMarkdownToHTML } from '../lib/markdown';
 import { API_DOCS_MD_PATH } from '../lib/apiDocs';
 import { useText } from '../locales';
@@ -29,12 +30,7 @@ export function ApiDocsMarkdownPreview({ markdown, isError, markdownURL }: ApiDo
         </div>
         <ChevronDown size={16} className={open ? 'open' : ''} />
       </button>
-      {open && (
-        <div
-          className="api-docs-md-preview"
-          dangerouslySetInnerHTML={{ __html: simpleMarkdownToHTML(markdown) }}
-        />
-      )}
+      {open && <MarkdownHTML className="api-docs-md-preview" html={simpleMarkdownToHTML(markdown)} />}
     </section>
   );
 }

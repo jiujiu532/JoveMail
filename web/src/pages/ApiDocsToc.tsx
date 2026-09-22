@@ -17,7 +17,7 @@ type ApiDocsTocProps = {
 
 export function ApiDocsToc({ items, activeId, mobileOpen, onToggleMobile, onNavigate }: ApiDocsTocProps) {
   return (
-    <>
+    <aside className="api-docs-toc-slot">
       <div className="api-docs-toc-mobile-bar">
         <button type="button" className="btn-secondary api-docs-toc-mobile-trigger" onClick={onToggleMobile}>
           <List size={15} />
@@ -65,7 +65,7 @@ export function ApiDocsToc({ items, activeId, mobileOpen, onToggleMobile, onNavi
           </motion.div>
         )}
       </AnimatePresence>
-    </>
+    </aside>
   );
 }
 

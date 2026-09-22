@@ -34,8 +34,10 @@
 .faq-item summary {
   cursor: pointer;
   padding: 0.82rem 2.2rem 0.82rem 0.95rem;
-  font-size: 0.92rem;
-  font-weight: 620;
+  color: var(--foreground);
+  font-size: 0.95rem;
+  font-weight: 680;
+  letter-spacing: -0.012em;
   line-height: 1.45;
   list-style: none;
   position: relative;
@@ -71,9 +73,11 @@
 }
 
 .faq-answer {
-  padding: 0 0.95rem 0.95rem;
-  color: var(--foreground);
-  font-size: 0.92rem;
+  padding: 0.08rem 0.95rem 1.05rem;
+  color: color-mix(in srgb, var(--muted) 42%, var(--foreground));
+  font-size: 0.84rem;
+  font-weight: 450;
+  letter-spacing: 0.005em;
 }
 
 .faq-answer p,
@@ -145,7 +149,7 @@
 @media (min-width: 960px) {
   .faq-layout-with-toc {
     grid-template-columns: 14.5rem minmax(0, 1fr);
-    align-items: start;
+    align-items: stretch;
     gap: 2.2rem;
   }
 }

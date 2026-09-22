@@ -46,7 +46,24 @@ describe('simpleMarkdownToHTML', () => {
 
     expect(code?.getAttribute('class')).toBe('language-ts-onclick-alert-1');
     expect(code?.innerHTML).toContain('&lt;div onclick="alert(1)"&gt;x&lt;/div&gt;');
-    expect(doc.querySelector('div')).toBeNull();
+    expect(doc.querySelector('.docs-code-panel')).not.toBeNull();
+    expect(doc.querySelector('.docs-code-lang')?.textContent).toBe('ts-onclick-alert-1');
+    expect(doc.querySelector('script')).toBeNull();
+  });
+
+  it('wraps unlabeled fences in a copyable code panel', () => {
+    const doc = parseHTML(simpleMarkdownToHTML('```\ncurl "$JOVEMAIL_ORIGIN/api/health"\n```'));
+    expect(doc.querySelector('.docs-code-lang')?.textContent).toBe('text');
+    expect(doc.querySelector('pre code')?.textContent).toContain('curl');
+  });
+
+  it('keeps code-panel classes and drops other class names on generated markup', () => {
+    const doc = parseHTML(simpleMarkdownToHTML('```bash\necho hi\n```'));
+    const panel = doc.querySelector('.docs-code-panel');
+    expect(panel?.getAttribute('class')).toBe('docs-code-panel');
+    expect(doc.querySelector('.docs-code-panel-head')).not.toBeNull();
+    expect(doc.querySelector('.docs-code-lang')?.getAttribute('class')).toBe('docs-code-lang');
+    expect(doc.querySelector('pre code')?.getAttribute('class')).toBe('language-bash');
   });
 });
 

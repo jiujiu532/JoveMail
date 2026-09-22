@@ -1617,7 +1617,6 @@ const enUS: typeof zhCN = {
     backHome: 'Back to home',
     sectionCount: '{n} sections',
     questionCount: '{n} questions',
-    questionCountShort: '{n} Qs',
     empty: 'No entries yet'
   },
   blog: {
@@ -1648,6 +1647,9 @@ const enUS: typeof zhCN = {
     markdown: 'Markdown',
     skill: 'Skill',
     openapi: 'OpenAPI',
+    copyPlainText: 'Copy plaintext',
+    copyCode: 'Copy',
+    plainCopied: 'Plaintext copied. Paste it into an AI chat.',
     loadError: 'Failed to load documentation'
   }
 };

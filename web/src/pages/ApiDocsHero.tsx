@@ -1,4 +1,5 @@
 import { Bot, Check, Copy, Download, Link2 } from 'lucide-react';
+import { CopyPlainTextChip } from '../components/layout/CopyPlainTextChip';
 import { useText } from '../locales';
 import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
@@ -24,6 +25,7 @@ export function ApiDocsHero({ markdownURL, skillURL, prompt, markdown }: ApiDocs
       <div className="api-docs-hero-copy">
         <h1>{text.apiDocs.title}</h1>
         <div className="public-page-chips docs-meta-links api-docs-hero-chips">
+          <CopyPlainTextChip value={markdown} />
           <a href={markdownURL}>{text.docsPublic.markdown}</a>
           <a href={skillURL}>{text.docsPublic.skill}</a>
           <a href={openapiURL}>{text.docsPublic.openapi}</a>

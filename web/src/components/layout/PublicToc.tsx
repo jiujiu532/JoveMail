@@ -25,7 +25,7 @@ export function PublicToc({ items, activeId, label, layoutId }: PublicTocProps) 
   if (items.length === 0) return null;
 
   return (
-    <>
+    <aside className="public-toc-slot">
       <details className="public-toc-mobile">
         <summary>{label}</summary>
         <TocList items={items} activeId={activeId} layoutId={`${layoutId}-mobile`} />
@@ -34,7 +34,7 @@ export function PublicToc({ items, activeId, label, layoutId }: PublicTocProps) 
         <div className="public-toc-title">{label}</div>
         <TocList items={items} activeId={activeId} layoutId={`${layoutId}-desktop`} />
       </nav>
-    </>
+    </aside>
   );
 }
 

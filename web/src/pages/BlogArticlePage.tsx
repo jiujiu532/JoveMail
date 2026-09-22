@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { MarkdownHTML } from '../components/layout/MarkdownHTML';
 import { PublicChrome } from '../components/layout/PublicChrome';
 import { getBlogPost } from '../content/blog';
 import { simpleMarkdownToHTML } from '../lib/markdown';
@@ -32,7 +33,7 @@ export function BlogArticlePage({ slug, signedIn }: { slug: string; signedIn?: b
                 <span>{text.blog.readingMinutes.replace('{n}', String(post.readingMinutes))}</span>
               </div>
             </header>
-            <div className="public-prose" dangerouslySetInnerHTML={{ __html: html }} />
+            <MarkdownHTML className="public-prose" html={html} />
           </>
         ) : (
           <div className="public-empty-block">

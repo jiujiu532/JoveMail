@@ -2,7 +2,7 @@
   display: grid;
   max-width: 100%;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   gap: 1rem;
 }
 
@@ -439,11 +439,21 @@
   background: var(--soft);
   padding: 0.95rem;
   color: color-mix(in srgb, var(--foreground) 86%, var(--muted));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.78rem;
   line-height: 1.65;
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+.api-docs-md-preview .docs-code-panel {
+  white-space: normal;
+  font-family: inherit;
+}
+
+.api-docs-md-preview .docs-code-panel pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 /* ---------- New explorer enhancements ---------- */
@@ -997,7 +1007,7 @@
 .api-docs-doc-layout {
   display: grid;
   gap: 1rem;
-  align-items: start;
+  align-items: stretch;
   margin-top: 0.75rem;
 }
 
@@ -1113,11 +1123,14 @@
   gap: 0.35rem;
 }
 
+.api-docs-toc-slot {
+  min-width: 0;
+}
+
 .api-docs-toc {
   display: none;
   position: sticky;
   top: 0.75rem;
-  align-self: start;
   max-height: calc(100vh - 2rem);
   overflow: auto;
   padding: 0.15rem 0;

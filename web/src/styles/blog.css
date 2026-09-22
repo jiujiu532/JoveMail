@@ -244,7 +244,7 @@
 @media (min-width: 960px) {
   .docs-layout-with-toc {
     grid-template-columns: 14.5rem minmax(0, 1fr);
-    align-items: start;
+    align-items: stretch;
     gap: 2.2rem;
   }
 

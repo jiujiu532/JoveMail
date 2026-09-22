@@ -4,6 +4,11 @@
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow: visible;
+}
+
+.landing-page.public-chrome {
+  overflow: visible;
 }
 
 .public-chrome .landing-brand,
@@ -72,7 +77,8 @@
 }
 
 .public-page-chip,
-.docs-meta-links a {
+.docs-meta-links a,
+.docs-meta-links button.public-page-chip {
   display: inline-flex;
   align-items: center;
   height: 1.7rem;
@@ -83,6 +89,16 @@
   color: var(--foreground);
   font-size: 0.72rem;
   font-weight: 720;
+}
+
+button.public-page-chip {
+  font: inherit;
+  cursor: pointer;
+}
+
+button.public-page-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
 }
 
 .public-page-lead {
