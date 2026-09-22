@@ -1618,7 +1618,6 @@ const zhCN = {
     title: '博客',
     subtitle: '接入 MX、API Key 拉信，以及自托管收信该怎么理解。',
     readingMinutes: '{n} 分钟阅读',
-    continueReading: '继续阅读',
     empty: '暂无文章',
     notFound: '找不到这篇文章',
     backToList: '返回博客列表'

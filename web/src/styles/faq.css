@@ -72,48 +72,29 @@
 
 .faq-main {
   display: grid;
-  gap: 1rem;
+  gap: 1.6rem;
 }
 
 .faq-section {
   scroll-margin-top: 5rem;
-  padding: 0.35rem 0.15rem 0.15rem;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
-  background: var(--panel);
 }
 
 .faq-section h2 {
-  display: flex;
-  align-items: baseline;
-  gap: 0.55rem;
-  margin: 0;
-  padding: 0.95rem 1.05rem 0.7rem;
-  font-size: 1.02rem;
+  margin: 0 0 0.15rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.92rem;
   font-weight: 740;
-}
-
-.faq-section h2 span {
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
 }
 
 .faq-item {
   scroll-margin-top: 5rem;
-  margin: 0 0.7rem 0.7rem;
-  border: 1px solid var(--border);
-  border-radius: 0.7rem;
-  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
-}
-
-.faq-item[open] {
-  background: var(--panel);
+  border-bottom: 1px solid var(--border);
 }
 
 .faq-item summary {
   cursor: pointer;
-  padding: 0.85rem 2.3rem 0.85rem 0.95rem;
+  padding: 0.85rem 2.1rem 0.85rem 0;
   font-size: 0.94rem;
   font-weight: 650;
   line-height: 1.45;
@@ -129,7 +110,7 @@
   content: '';
   position: absolute;
   top: 1.15rem;
-  right: 0.95rem;
+  right: 0.35rem;
   width: 0.42rem;
   height: 0.42rem;
   border-right: 1.5px solid var(--muted);
@@ -147,7 +128,7 @@
 }
 
 .faq-answer {
-  padding: 0 0.95rem 1rem;
+  padding: 0 0 0.95rem;
   color: var(--foreground);
   font-size: 0.92rem;
 }

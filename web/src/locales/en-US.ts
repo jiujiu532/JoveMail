@@ -1617,7 +1617,6 @@ const enUS: typeof zhCN = {
     title: 'Blog',
     subtitle: 'Point MX, poll mail with an API key, and what self-hosted intake actually is.',
     readingMinutes: '{n} min read',
-    continueReading: 'Continue reading',
     empty: 'No articles yet',
     notFound: 'Article not found',
     backToList: 'Back to blog'

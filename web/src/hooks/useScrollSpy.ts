@@ -9,18 +9,29 @@ import { useEffect, useRef, useState } from 'react';
  * `root`，绝不能用 `window.addEventListener('scroll', ...)`——那个事件在
  * App Shell 内根本不会触发。
  *
+ * 公共页（FAQ / 文档）滚的是视口：省略第二参，observer root 用 `null`。
+ * 控制台传入 `null` 表示滚动容器还没挂上，先不观察。
+ *
  * `rootMargin` 把「视口顶部往下 8%~25%」这一窄带作为判定区：一个章节标题一旦
  * 进入这条窄带，就视为「当前章节」。滚动到文档末尾、最后一个标题已经滑出窄带
  * 但后面没有别的标题可以接替时，保留上一次的高亮，而不是清空。
  */
-export function useScrollSpy(ids: string[], root: HTMLElement | null): string {
+export function useScrollSpy(ids: string[], root?: HTMLElement | null): string {
   const [activeId, setActiveId] = useState(ids[0] ?? '');
   const idsKey = ids.join('|');
   const idsRef = useRef(ids);
   idsRef.current = ids;
+  const useViewport = root === undefined;
 
   useEffect(() => {
-    if (!root || idsRef.current.length === 0) return;
+    setActiveId((current) => {
+      if (idsRef.current.length === 0) return current;
+      return idsRef.current.includes(current) ? current : idsRef.current[0];
+    });
+  }, [idsKey]);
+
+  useEffect(() => {
+    if ((!useViewport && !root) || idsRef.current.length === 0) return;
 
     const intersecting = new Set<string>();
     const observer = new IntersectionObserver(
@@ -38,7 +49,7 @@ export function useScrollSpy(ids: string[], root: HTMLElement | null): string {
           setActiveId(ordered[ordered.length - 1]);
         }
       },
-      { root, rootMargin: '-8% 0px -75% 0px', threshold: 0 }
+      { root: useViewport ? null : root, rootMargin: '-8% 0px -75% 0px', threshold: 0 }
     );
 
     for (const id of idsRef.current) {
@@ -47,8 +58,7 @@ export function useScrollSpy(ids: string[], root: HTMLElement | null): string {
     }
 
     return () => observer.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, idsKey]);
+  }, [root, useViewport, idsKey]);
 
   return activeId;
 }

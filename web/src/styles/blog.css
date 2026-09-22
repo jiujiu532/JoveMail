@@ -9,7 +9,7 @@
 }
 
 .blog-page-head {
-  margin-bottom: 1.85rem;
+  margin-bottom: 0.85rem;
 }
 
 .public-read-head {
@@ -52,54 +52,10 @@
   line-height: 1.65;
 }
 
-.blog-featured {
-  display: grid;
-  margin-bottom: 0.35rem;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: calc(var(--panel-radius) + 0.15rem);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--good) 10%, var(--panel)) 0 7.2rem, var(--panel) 7.2rem);
-  color: inherit;
-  text-decoration: none;
-}
-
-.blog-featured-copy {
-  display: grid;
-  gap: 0.55rem;
-  padding: 8rem 1.35rem 1.3rem;
-}
-
-.blog-featured h2 {
-  margin: 0;
-  font-size: 1.45rem;
-  font-weight: 780;
-  letter-spacing: -0.03em;
-}
-
-.blog-featured p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.95rem;
-  line-height: 1.65;
-}
-
-.blog-continue {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-top: 0.35rem;
-  color: var(--foreground);
-  font-size: 0.86rem;
-  font-weight: 680;
-}
-
 .blog-index {
-  display: grid;
-  gap: 0;
+  list-style: none;
   margin: 0;
   padding: 0;
-  list-style: none;
 }
 
 .blog-card {
@@ -111,8 +67,7 @@
   text-decoration: none;
 }
 
-.blog-card:hover h2,
-.blog-featured:hover h2 {
+.blog-card:hover h2 {
   text-decoration: underline;
   text-underline-offset: 0.18rem;
 }
@@ -121,6 +76,10 @@
   margin: 0;
   font-size: 1.12rem;
   font-weight: 740;
+}
+
+.blog-card.blog-card-lead h2 {
+  font-size: 1.28rem;
 }
 
 .blog-card p {
@@ -239,8 +198,7 @@
 
 .public-prose a,
 .public-text-link,
-.docs-meta-links a,
-.docs-toc a {
+.docs-meta-links a {
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 0.18rem;
@@ -267,9 +225,9 @@
   font-weight: 740;
 }
 
-.docs-toc ol {
+.docs-toc ul {
   display: grid;
-  gap: 0.2rem;
+  gap: 0.12rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -278,11 +236,22 @@
 .docs-toc a {
   display: block;
   padding: 0.28rem 0;
+  color: var(--muted);
   text-decoration: none;
 }
 
 .docs-toc a:hover {
   color: var(--foreground);
+}
+
+.docs-toc a.active {
+  color: var(--foreground);
+  font-weight: 720;
+}
+
+.public-prose h2,
+.public-prose h3 {
+  scroll-margin-top: 5rem;
 }
 
 .docs-meta-links {

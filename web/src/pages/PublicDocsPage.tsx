@@ -1,8 +1,10 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { PublicChrome } from '../components/layout/PublicChrome';
+import { useScrollSpy } from '../hooks/useScrollSpy';
 import { API_DOCS_MD_PATH, API_OPENAPI_JSON_PATH, API_SKILL_MD_PATH } from '../lib/apiDocs';
 import { simpleMarkdownToHTML } from '../lib/markdown';
+import { stripPublicDocsIntroUrls, tocHeadingLabel } from '../lib/publicDocs';
 import { useText } from '../locales';
 import '../styles/blog.css';
 
@@ -39,7 +41,7 @@ function isInlineTocTitle(title: string) {
 function renderDocsMarkdown(markdown: string) {
   const headings: DocsHeading[] = [];
   const used = new Set<string>();
-  let html = simpleMarkdownToHTML(markdown).replace(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/i, '');
+  let html = simpleMarkdownToHTML(stripPublicDocsIntroUrls(markdown)).replace(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/i, '');
   html = html.replace(/<h([23])>([\s\S]*?)<\/h\1>/g, (_match, level: string, inner: string) => {
     const title = inner.replace(/<[^>]+>/g, '').trim();
     if (level === '2' && isInlineTocTitle(title)) {
@@ -85,6 +87,8 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
     () => (docs.data ? renderDocsMarkdown(docs.data) : { html: '', headings: [] as DocsHeading[] }),
     [docs.data]
   );
+  const headingIds = useMemo(() => rendered.headings.map((heading) => heading.id), [rendered.headings]);
+  const activeId = useScrollSpy(headingIds);
 
   return (
     <PublicChrome signedIn={signedIn} active="docs">
@@ -92,13 +96,19 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
         {rendered.headings.length > 0 && (
           <nav className="docs-toc" aria-label={text.faq.toc}>
             <div className="docs-toc-title">{text.faq.toc}</div>
-            <ol>
+            <ul>
               {rendered.headings.map((heading) => (
                 <li key={heading.id}>
-                  <a href={`/docs#${heading.id}`}>{heading.title}</a>
+                  <a
+                    href={`/docs#${heading.id}`}
+                    className={activeId === heading.id ? 'active' : undefined}
+                    aria-current={activeId === heading.id ? 'location' : undefined}
+                  >
+                    {tocHeadingLabel(heading.title)}
+                  </a>
                 </li>
               ))}
-            </ol>
+            </ul>
           </nav>
         )}
         <div className="public-read docs-read">

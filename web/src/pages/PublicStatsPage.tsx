@@ -48,22 +48,12 @@ export function PublicStatsPage({ signedIn }: { signedIn?: boolean }) {
           <PublicStatCard icon={ShieldCheck} value={verified} label={text.stats.verifiedDomains} loading={loading} />
         </div>
 
-        <div className="public-stats-domain">
-          <div>
-            <span>{text.stats.domains}</span>
-            <b>{loading ? '—' : domains.toLocaleString()}</b>
+        <div className="public-stats-meter-row">
+          <span>{text.stats.verifiedShare}</span>
+          <div className="public-stats-meter" aria-hidden="true">
+            <i style={{ width: `${loading ? 0 : verifiedRatio}%` }} />
           </div>
-          <div>
-            <span>{text.stats.verifiedDomains}</span>
-            <b>{loading ? '—' : verified.toLocaleString()}</b>
-          </div>
-          <div className="public-stats-domain-meter">
-            <span>{text.stats.verifiedShare}</span>
-            <div className="public-stats-meter" aria-hidden="true">
-              <i style={{ width: `${loading ? 0 : verifiedRatio}%` }} />
-            </div>
-            <b>{loading ? '—' : `${verifiedRatio}%`}</b>
-          </div>
+          <b>{loading ? '—' : `${verifiedRatio}%`}</b>
         </div>
       </section>
     </PublicChrome>
@@ -88,7 +78,7 @@ function PublicStatCard({
     <div className={`public-stat ${loading ? 'public-stat-loading' : 'public-stat-ready'}`}>
       <div className="public-stat-label">
         <span>{label}</span>
-        <Icon size={16} aria-hidden="true" />
+        <Icon size={15} aria-hidden="true" />
       </div>
       <b className="public-stat-number" aria-busy={loading}>
         {displayValue.toLocaleString()}
