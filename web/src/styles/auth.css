@@ -1,58 +1,93 @@
 .auth-panel {
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 0.95rem;
-  background: color-mix(in srgb, var(--background) 92%, transparent);
-  padding: 0.85rem;
-  box-shadow: 0 24px 90px rgba(15, 15, 15, 0.1);
-  backdrop-filter: blur(18px);
-}
-
-.auth-tabs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   border: 1px solid var(--border);
-  border-radius: 0.7rem;
-  background: color-mix(in srgb, var(--soft) 72%, transparent);
-  padding: 0.16rem;
-}
-
-.auth-tabs button {
-  height: 2.15rem;
-  border: 0;
-  border-radius: 0.55rem;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.86rem;
-  font-weight: 720;
-  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
-}
-
-.auth-tabs .auth-tab-active {
-  background: var(--background);
-  color: var(--foreground);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
+  padding: 1.15rem 1.2rem 1.25rem;
 }
 
 .auth-heading {
-  padding: 1.05rem 0.25rem 0.8rem;
+  display: grid;
+  gap: 0.35rem;
+  padding: 0 0 1rem;
 }
 
-.auth-heading h2 {
+.auth-heading h1 {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: 1.35rem;
   font-weight: 780;
+  letter-spacing: -0.03em;
 }
 
 .auth-heading p {
-  margin: 0.35rem 0 0;
+  margin: 0;
   color: var(--muted);
-  font-size: 0.84rem;
-  line-height: 1.65;
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.auth-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.35rem;
+}
+
+.auth-mode-switch span {
+  color: var(--border);
+  font-weight: 500;
+}
+
+.auth-mode-switch button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.auth-mode-switch button:hover {
+  color: var(--foreground);
+}
+
+.auth-mode-switch button:focus {
+  outline: none;
+}
+
+.auth-mode-switch button:focus-visible {
+  color: var(--foreground);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 35%, transparent);
+  border-radius: 0.28rem;
+}
+
+.auth-mode-switch .auth-mode-active {
+  color: var(--foreground);
+  font-weight: 740;
 }
 
 .auth-form {
   display: grid;
-  gap: 0.65rem;
+  gap: 0.85rem;
+}
+
+.auth-field {
+  display: grid;
+  gap: 0.32rem;
+}
+
+.auth-field > label {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 680;
+}
+
+.auth-form .input:-webkit-autofill,
+.auth-form .input:-webkit-autofill:hover,
+.auth-form .input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--foreground);
+  box-shadow: 0 0 0 1000px var(--panel) inset;
+  transition: background-color 9999s ease-out;
 }
 
 .auth-loading-state {
@@ -173,7 +208,7 @@
 }
 
 .auth-verification-hint {
-  margin: -0.3rem 0 0 0.25rem;
+  margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
   font-weight: 650;
@@ -273,15 +308,7 @@
 /* ── Confirm password transition ── */
 
 .auth-confirm-wrapper {
-  overflow: hidden;
-  max-height: 4rem;
-  opacity: 1;
-  transition: max-height 250ms ease, opacity 250ms ease;
-}
-
-.auth-confirm-wrapper.auth-confirm-collapsed {
-  max-height: 0;
-  opacity: 0;
+  min-width: 0;
 }
 
 .auth-confirm-wrapper .input {
@@ -293,12 +320,11 @@
 /* ── Password hint ── */
 
 .auth-password-hint {
-  margin: -0.35rem 0 -0.1rem 0.2rem;
+  margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
   font-weight: 600;
   line-height: 1.45;
-  animation: landing-rise 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* ── OAuth error fallback ── */

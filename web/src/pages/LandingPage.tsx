@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Fingerprint, Github, Globe2, Home, Inbox, KeyRound, MailCheck, MailPlus, Network, RefreshCcw, Share2, Sparkles, Terminal, Users, Zap, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Fingerprint, Github, Globe2, Home, Inbox, MailCheck, MailPlus, Network, RefreshCcw, Sparkles, Users, Zap, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InstallStatus, User } from '../api';
 import { api, postJSON } from '../api';
@@ -53,8 +53,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const registeredUsers = status?.registered_users ?? 0;
   const hostedDomains = status?.hosted_domains ?? 0;
   const publicStatsLoading = !isAuthPage && statsLoading;
-  const previewDomain = text.login.previewDomain.replace('{mx}', mxTarget);
-  const previewApi = text.login.previewApi.replace('{count}', siteApiCallsToday.toLocaleString());
   const proofLine = text.login.proofLine
     .replace('{users}', registeredUsers.toLocaleString())
     .replace('{domains}', hostedDomains.toLocaleString());
@@ -159,30 +157,9 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
     revealTargets.forEach((element) => observer.observe(element));
 
-    // Feature-card spotlight: track the pointer so the radial glow follows the cursor.
-    const featureCards = Array.from(page.querySelectorAll<HTMLElement>('.landing-features-grid article'));
-    const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let spotlightBound = false;
-    const handleFeatureMove = (event: MouseEvent) => {
-      const card = event.currentTarget as HTMLElement;
-      const rect = card.getBoundingClientRect();
-      card.style.setProperty('--feature-mx', `${event.clientX - rect.left}px`);
-      card.style.setProperty('--feature-my', `${event.clientY - rect.top}px`);
-    };
-    if (finePointer && !reducedMotion) {
-      featureCards.forEach((card) => {
-        card.addEventListener('mousemove', handleFeatureMove);
-      });
-      spotlightBound = true;
-    }
-
     return () => {
       observer.disconnect();
       settleTimers.forEach((timer) => window.clearTimeout(timer));
-      if (spotlightBound) {
-        featureCards.forEach((card) => card.removeEventListener('mousemove', handleFeatureMove));
-      }
     };
   }, [isAuthPage]);
 
@@ -637,10 +614,10 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
               <p className="landing-hero-lead">{text.login.homeTitle}</p>
               <div className="landing-actions">
                 {registrationAvailable && (
-                  <button className="btn-primary" type="button" onClick={() => { window.location.hash = '#/register'; }}>
+                  <a className="btn-primary" href="/register">
                     <MailPlus size={16} />
                     {text.login.primaryAction}
-                  </button>
+                  </a>
                 )}
                 <a className="btn-secondary" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
                   <Github size={16} />
@@ -708,21 +685,70 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         </section>
         )}
 
-        {isAuthPage && (
-        <section id="auth-panel" ref={authPanelRef} className="auth-panel" aria-label={isRegister ? text.login.registerTitle : text.login.title}>
-          <div className="auth-tabs" role="tablist" aria-orientation="horizontal" aria-label={text.login.title} onKeyDown={handleAuthTabKeyDown}>
-            <button ref={loginTabRef} className={!isRegister ? 'auth-tab-active' : ''} type="button" role="tab" aria-selected={!isRegister} tabIndex={!isRegister ? 0 : -1} onClick={() => selectAuthMode('login')}>
-              {text.login.loginTab}
-            </button>
-            {(registerModeSelectable || isRegister) && (
-              <button ref={registerTabRef} className={isRegister ? 'auth-tab-active' : ''} type="button" role="tab" aria-selected={isRegister} tabIndex={isRegister ? 0 : -1} onClick={() => selectAuthMode('register')}>
-                {text.login.registerTab}
-              </button>
-            )}
+        {!isAuthPage && (
+        <section className="landing-how" id="how" aria-label={text.login.flowAria}>
+          <div className="landing-how-strip" data-landing-reveal>
+            <div className="landing-how-item">
+              <Network size={16} />
+              <b>{text.login.flowDns}</b>
+              <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
+            </div>
+            <div className="landing-how-item">
+              <Inbox size={16} />
+              <b>{text.login.flowMailbox}</b>
+              <span>{text.login.flowMailboxDesc}</span>
+            </div>
+            <div className="landing-how-item">
+              <Code2 size={16} />
+              <b>{text.login.flowApi}</b>
+              <span>{text.login.flowApiDesc}</span>
+            </div>
           </div>
+        </section>
+        )}
+
+        {isAuthPage && (
+        <section id="auth-panel" ref={authPanelRef} className="auth-panel" aria-labelledby="auth-heading-title">
           <div className="auth-heading">
-            <h2>{isRegister ? text.login.registerTitle : text.login.title}</h2>
+            <h1 id="auth-heading-title">{isRegister ? text.login.registerTitle : text.login.title}</h1>
             <p>{registrationUnavailableResolved ? (emailDeliveryPending ? text.login.registrationDeliveryPendingDesc : text.login.registrationUnavailableAdmin) : isRegister && oauthOnlyRegistration ? text.login.oauthOnlyRegisterDesc : isRegister ? text.login.registerDesc : text.login.desc}</p>
+            {(registerModeSelectable || isRegister) && (
+              <div
+                className="auth-mode-switch"
+                role="tablist"
+                aria-orientation="horizontal"
+                aria-label={`${text.login.loginTab} / ${text.login.registerTab}`}
+                onKeyDown={handleAuthTabKeyDown}
+              >
+                <button
+                  id="auth-mode-login"
+                  ref={loginTabRef}
+                  className={!isRegister ? 'auth-mode-active' : ''}
+                  type="button"
+                  role="tab"
+                  aria-controls="auth-panel"
+                  aria-selected={!isRegister}
+                  tabIndex={!isRegister ? 0 : -1}
+                  onClick={() => selectAuthMode('login')}
+                >
+                  {text.login.loginTab}
+                </button>
+                <span aria-hidden="true">/</span>
+                <button
+                  id="auth-mode-register"
+                  ref={registerTabRef}
+                  className={isRegister ? 'auth-mode-active' : ''}
+                  type="button"
+                  role="tab"
+                  aria-controls="auth-panel"
+                  aria-selected={isRegister}
+                  tabIndex={isRegister ? 0 : -1}
+                  onClick={() => selectAuthMode('register')}
+                >
+                  {text.login.registerTab}
+                </button>
+              </div>
+            )}
           </div>
           {oauthError?.code === 'registration_closed' && (
             <div className="oauth-error-alert" role="alert">
@@ -759,11 +785,12 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
           ) : (!isRegister || emailRegistrationAvailable) && (
           <form className="auth-form" onSubmit={submit}>
             {isRegister && (
-              <>
-                <label htmlFor="auth-nickname" className="sr-only">{text.login.nickname}</label>
+              <div className="auth-field">
+                <label htmlFor="auth-nickname">{text.login.nickname}</label>
                 <input
                   id="auth-nickname"
                   className="input"
+                  name="nickname"
                   value={nickname}
                   onChange={(event) => {
                     setNickname(event.target.value);
@@ -771,77 +798,82 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                     setVerification(null);
                     setVerificationCode('');
                   }}
-                  placeholder={text.login.nicknamePlaceholder}
                   autoComplete="nickname"
                   maxLength={80}
                   aria-invalid={Boolean(authFieldErrors.nickname)}
                   aria-describedby={authFieldErrors.nickname ? 'auth-nickname-error' : undefined}
                 />
                 {authFieldErrors.nickname && <span id="auth-nickname-error" className="field-error" role="alert">{authFieldErrors.nickname}</span>}
-              </>
+              </div>
             )}
-            <label htmlFor="auth-email" className="sr-only">{text.login.email}</label>
-            <input
-              id="auth-email"
-              className="input"
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-                clearAuthFieldError('email');
-                if (isRegister) {
-                  setVerification(null);
-                  setVerificationCode('');
-                }
-              }}
-              placeholder={text.login.email}
-              type="email"
-              autoComplete="email"
-              aria-invalid={Boolean(authFieldErrors.email)}
-              aria-describedby={authFieldErrors.email ? 'auth-email-error' : undefined}
-            />
-            {authFieldErrors.email && <span id="auth-email-error" className="field-error" role="alert">{authFieldErrors.email}</span>}
-            <label htmlFor="auth-password" className="sr-only">{text.login.password}</label>
-            <input
-              id="auth-password"
-              className="input"
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                clearAuthFieldError('password');
-                if (isRegister) {
-                  setVerification(null);
-                  setVerificationCode('');
-                }
-              }}
-              placeholder={text.login.password}
-              type="password"
-              autoComplete={isRegister ? 'new-password' : 'current-password'}
-              aria-invalid={Boolean(authFieldErrors.password)}
-              aria-describedby={passwordDescription}
-            />
-            {isRegister && <p id="auth-password-hint" className="auth-password-hint">{text.login.passwordHint}</p>}
-            {authFieldErrors.password && <span id="auth-password-error" className="field-error" role="alert">{authFieldErrors.password}</span>}
+            <div className="auth-field">
+              <label htmlFor="auth-email">{text.login.email}</label>
+              <input
+                id="auth-email"
+                className="input"
+                name="email"
+                value={email}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  clearAuthFieldError('email');
+                  if (isRegister) {
+                    setVerification(null);
+                    setVerificationCode('');
+                  }
+                }}
+                type="email"
+                autoComplete="email"
+                aria-invalid={Boolean(authFieldErrors.email)}
+                aria-describedby={authFieldErrors.email ? 'auth-email-error' : undefined}
+              />
+              {authFieldErrors.email && <span id="auth-email-error" className="field-error" role="alert">{authFieldErrors.email}</span>}
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-password">{text.login.password}</label>
+              <input
+                id="auth-password"
+                className="input"
+                name="password"
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  clearAuthFieldError('password');
+                  if (isRegister) {
+                    setVerification(null);
+                    setVerificationCode('');
+                  }
+                }}
+                type="password"
+                autoComplete={isRegister ? 'new-password' : 'current-password'}
+                aria-invalid={Boolean(authFieldErrors.password)}
+                aria-describedby={passwordDescription}
+              />
+              {isRegister && <p id="auth-password-hint" className="auth-password-hint">{text.login.passwordHint}</p>}
+              {authFieldErrors.password && <span id="auth-password-error" className="field-error" role="alert">{authFieldErrors.password}</span>}
+            </div>
             {isRegister && (
               <>
                 <div className="auth-confirm-wrapper">
-                  <label htmlFor="auth-confirm-password" className="sr-only">{text.login.confirmPassword}</label>
-                  <input
-                    id="auth-confirm-password"
-                    className="input"
-                    value={confirmPassword}
-                    onChange={(event) => {
-                      setConfirmPassword(event.target.value);
-                      clearAuthFieldError('confirmPassword');
-                      setVerification(null);
-                      setVerificationCode('');
-                    }}
-                    placeholder={text.login.confirmPassword}
-                    type="password"
-                    autoComplete="new-password"
-                    aria-invalid={Boolean(authFieldErrors.confirmPassword)}
-                    aria-describedby={authFieldErrors.confirmPassword ? 'auth-confirm-password-error' : undefined}
-                  />
-                  {authFieldErrors.confirmPassword && <span id="auth-confirm-password-error" className="field-error" role="alert">{authFieldErrors.confirmPassword}</span>}
+                  <div className="auth-field">
+                    <label htmlFor="auth-confirm-password">{text.login.confirmPassword}</label>
+                    <input
+                      id="auth-confirm-password"
+                      className="input"
+                      name="confirm-password"
+                      value={confirmPassword}
+                      onChange={(event) => {
+                        setConfirmPassword(event.target.value);
+                        clearAuthFieldError('confirmPassword');
+                        setVerification(null);
+                        setVerificationCode('');
+                      }}
+                      type="password"
+                      autoComplete="new-password"
+                      aria-invalid={Boolean(authFieldErrors.confirmPassword)}
+                      aria-describedby={authFieldErrors.confirmPassword ? 'auth-confirm-password-error' : undefined}
+                    />
+                    {authFieldErrors.confirmPassword && <span id="auth-confirm-password-error" className="field-error" role="alert">{authFieldErrors.confirmPassword}</span>}
+                  </div>
                 </div>
                 {turnstileEnabled && (
                   <>
@@ -854,23 +886,23 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                   </>
                 )}
                 {captchaRequired && (
-                  <div className="auth-captcha-box">
+                  <div className="auth-field auth-captcha-box">
+                    <label htmlFor="auth-captcha-answer">{text.login.captchaAnswer}</label>
                     <div className="auth-captcha-challenge">
                       <span>{registerCaptcha.isLoading ? text.login.captchaLoading : registerCaptcha.data?.challenge || text.login.captchaLoadError}</span>
                       <button className="icon-button" type="button" onClick={refreshCaptcha} disabled={pending || registerCaptcha.isFetching} aria-label={text.login.captchaRefresh}>
                         <RefreshCcw size={15} />
                       </button>
                     </div>
-                    <label htmlFor="auth-captcha-answer" className="sr-only">{text.login.captchaAnswer}</label>
                     <input
                       id="auth-captcha-answer"
                       className="input"
+                      name="captcha-answer"
                       value={captchaAnswer}
                       onChange={(event) => {
                         setCaptchaAnswer(event.target.value);
                         clearAuthFieldError('captchaAnswer');
                       }}
-                      placeholder={text.login.captchaAnswer}
                       autoComplete="off"
                       aria-invalid={Boolean(authFieldErrors.captchaAnswer)}
                       aria-describedby={authFieldErrors.captchaAnswer ? 'auth-captcha-answer-error' : undefined}
@@ -878,44 +910,46 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                     {authFieldErrors.captchaAnswer && <span id="auth-captcha-answer-error" className="field-error" role="alert">{authFieldErrors.captchaAnswer}</span>}
                   </div>
                 )}
-                <div className="auth-verification-row">
-                  <label htmlFor="auth-verification-code" className="sr-only">{text.login.verificationCode}</label>
-                  <input
-                    id="auth-verification-code"
-                    className="input"
-                    value={verificationCode}
-                    onChange={(event) => {
-                      setVerificationCode(event.target.value);
-                      clearAuthFieldError('verificationCode');
-                    }}
-                    placeholder={text.login.verificationCode}
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    aria-invalid={Boolean(authFieldErrors.verificationCode)}
-                    aria-describedby={authFieldErrors.verificationCode ? 'auth-verification-code-error' : verificationHint ? 'auth-verification-code-hint' : undefined}
-                  />
-                  <button
-                    ref={verificationRequestRef}
-                    className="btn-secondary auth-verification-request"
-                    type="button"
-                    disabled={verificationRequestBlocked}
-                    onClick={requestRegistrationVerification}
-                  >
-                    {register.isPending || verificationDeliveryInProgress ? (
-                      <LoadingIndicator className="auth-submit-loading" label={verificationDeliveryInProgress ? text.login.verificationDeliverySending : text.login.verificationRequestPending} />
-                    ) : verification?.verification_id ? (
-                      text.login.resendVerificationCode
-                    ) : (
-                      text.login.requestVerificationCode
-                    )}
-                  </button>
+                <div className="auth-field">
+                  <label htmlFor="auth-verification-code">{text.login.verificationCode}</label>
+                  <div className="auth-verification-row">
+                    <input
+                      id="auth-verification-code"
+                      className="input"
+                      name="verification-code"
+                      value={verificationCode}
+                      onChange={(event) => {
+                        setVerificationCode(event.target.value);
+                        clearAuthFieldError('verificationCode');
+                      }}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      aria-invalid={Boolean(authFieldErrors.verificationCode)}
+                      aria-describedby={authFieldErrors.verificationCode ? 'auth-verification-code-error' : verificationHint ? 'auth-verification-code-hint' : undefined}
+                    />
+                    <button
+                      ref={verificationRequestRef}
+                      className="btn-secondary auth-verification-request"
+                      type="button"
+                      disabled={verificationRequestBlocked}
+                      onClick={requestRegistrationVerification}
+                    >
+                      {register.isPending || verificationDeliveryInProgress ? (
+                        <LoadingIndicator className="auth-submit-loading" label={verificationDeliveryInProgress ? text.login.verificationDeliverySending : text.login.verificationRequestPending} />
+                      ) : verification?.verification_id ? (
+                        text.login.resendVerificationCode
+                      ) : (
+                        text.login.requestVerificationCode
+                      )}
+                    </button>
+                  </div>
+                  {authFieldErrors.verificationCode && <span id="auth-verification-code-error" className="field-error" role="alert">{authFieldErrors.verificationCode}</span>}
+                  {verificationHint && (
+                    <p id="auth-verification-code-hint" className="auth-verification-hint">
+                      {verificationHint}
+                    </p>
+                  )}
                 </div>
-                {authFieldErrors.verificationCode && <span id="auth-verification-code-error" className="field-error" role="alert">{authFieldErrors.verificationCode}</span>}
-                {verificationHint && (
-                  <p id="auth-verification-code-hint" className="auth-verification-hint">
-                    {verificationHint}
-                  </p>
-                )}
               </>
             )}
             {!isRegister && turnstileEnabled && (
@@ -990,159 +1024,11 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
               .
             </p>
           )}
-          {!isAuthPage && (
-          <div className="landing-console-preview" aria-hidden>
-            <div className="landing-preview-top">
-              <span />
-              <span />
-              <span />
-              <b>{text.login.previewTitle}</b>
-            </div>
-            <div className="landing-preview-row">
-              <Inbox size={15} />
-              <span>{text.login.previewInbox}</span>
-              <Check size={14} />
-            </div>
-            <div className="landing-preview-row">
-              <Globe2 size={15} />
-              <span>{previewDomain}</span>
-              <Check size={14} />
-            </div>
-            <div className="landing-preview-row">
-              <KeyRound size={15} />
-              <span>{previewApi}</span>
-              <ArrowRight size={14} />
-            </div>
-          </div>
-          )}
         </section>
         )}
       </main>
 
       {!isAuthPage && (
-      <>
-      <section className="landing-how" id="how">
-        <div className="landing-section-head" data-landing-reveal>
-          <h2>{text.login.howTitle}</h2>
-          <p>{text.login.howDesc}</p>
-        </div>
-        <div className="landing-how-steps landing-reveal-stagger">
-          <div className="landing-how-step" data-landing-reveal>
-            <span className="landing-how-num">01</span>
-            <Network size={20} />
-            <b>{text.login.flowDns}</b>
-            <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
-          </div>
-          <div className="landing-how-step" data-landing-reveal>
-            <span className="landing-how-num">02</span>
-            <Inbox size={20} />
-            <b>{text.login.flowMailbox}</b>
-            <span>{text.login.flowMailboxDesc}</span>
-          </div>
-          <div className="landing-how-step" data-landing-reveal>
-            <span className="landing-how-num">03</span>
-            <Code2 size={20} />
-            <b>{text.login.flowApi}</b>
-            <span>{text.login.flowApiDesc}</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="landing-features" id="features">
-        <div className="landing-section-head" data-landing-reveal>
-          <h2>{text.login.featuresSectionTitle}</h2>
-          <p>{text.login.featuresSectionDesc}</p>
-        </div>
-        <div className="landing-features-grid landing-reveal-stagger">
-          <article data-landing-reveal>
-            <Zap size={20} />
-            <h3>{text.login.featureOneTitle}</h3>
-            <p>{text.login.featureOneDesc}</p>
-          </article>
-          <article data-landing-reveal>
-            <Code2 size={20} />
-            <h3>{text.login.featureTwoTitle}</h3>
-            <p>{text.login.featureTwoDesc}</p>
-          </article>
-          <article data-landing-reveal>
-            <Terminal size={20} />
-            <h3>{text.login.featureThreeTitle}</h3>
-            <p>{text.login.featureThreeDesc}</p>
-          </article>
-          <article data-landing-reveal>
-            <Share2 size={20} />
-            <h3>{text.login.featureFourTitle}</h3>
-            <p>{text.login.featureFourDesc}</p>
-          </article>
-        </div>
-      </section>
-
-      <section className="landing-overview" id="use-cases">
-        <div className="landing-overview-copy landing-reveal-copy" data-landing-reveal>
-          <span>{text.login.overviewEyebrow}</span>
-          <h2>{text.login.overviewTitle}</h2>
-          <p>{text.login.overviewDesc}</p>
-        </div>
-        <div className="landing-overview-api landing-reveal-panel" data-landing-reveal aria-hidden>
-          <div className="landing-api-window-bar">
-            <i />
-            <i />
-            <i />
-            <b>jovemail - bash</b>
-          </div>
-          <div className="landing-api-window-body">
-            <div className="landing-api-line">
-              <b>POST</b>
-              <code>/api/generate-email</code>
-              <span>{text.login.apiLineCreate}</span>
-            </div>
-            <div className="landing-api-line">
-              <b>GET</b>
-              <code>/api/emails</code>
-              <span>{text.login.apiLineReceive}</span>
-            </div>
-            <div className="landing-api-line">
-              <b>GET</b>
-              <code>/api/emails/:id</code>
-              <span>{text.login.apiLineDetail}</span>
-            </div>
-            <div className="landing-api-prompt">
-              <span>$</span>
-              <span className="landing-api-prompt-cursor" />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="landing-deploy" id="deploy">
-        <div className="landing-deploy-copy landing-reveal-copy" data-landing-reveal>
-          <span>{text.login.deployEyebrow}</span>
-          <h2>{text.login.deployTitle}</h2>
-          <p>{text.login.deployDesc}</p>
-        </div>
-        <div className="landing-deploy-panel landing-reveal-panel" data-landing-reveal aria-label={text.login.deployTitle}>
-          <a href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
-            <Github size={17} />
-            <span>{text.login.deployGithub}</span>
-            <ArrowRight size={15} />
-          </a>
-          <div className="landing-deploy-method">
-            <Terminal size={17} />
-            <div>
-              <b>{text.login.deployBinary}</b>
-              <code>./jovemail serve</code>
-            </div>
-          </div>
-          <div className="landing-deploy-method">
-            <Code2 size={17} />
-            <div>
-              <b>{text.login.deployDocker}</b>
-              <code>docker compose up -d</code>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <footer className="landing-footer">
         <div className="landing-footer-inner">
           <div className="landing-footer-brandcol">
@@ -1173,7 +1059,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
           <span>&copy; {new Date().getFullYear()} JoveMail</span>
         </div>
       </footer>
-      </>
       )}
     </div>
   );
