@@ -38,7 +38,7 @@ export function simpleMarkdownToHTML(markdown: string): string {
     const classAttr = lang ? ` class="${escapeAttribute(`language-${lang}`)}"` : '';
     const langLabel = escapeHtml(lang || 'text');
     return tokenFor(
-      `<div class="docs-code-panel"><div class="docs-code-panel-head"><span class="docs-code-lang">${langLabel}</span></div><pre><code${classAttr}>${escapeHtml(code)}</code></pre></div>`
+      `<div class="docs-code-panel"><div class="docs-code-panel-head"><span class="docs-code-lang">${langLabel}</span></div><pre><code${classAttr}>${highlightCode(code)}</code></pre></div>`
     );
   });
 
@@ -262,7 +262,9 @@ function sanitizeMarkdownHTML(html: string) {
       if ((tagName === 'code' || tagName === 'div' || tagName === 'span') && name === 'class') {
         const safeClass = value
           .split(/\s+/)
-          .filter((token) => /^(language-[a-z0-9_-]+|docs-code-panel|docs-code-panel-head|docs-code-lang|docs-code-copy)$/.test(token))
+          .filter((token) =>
+            /^(language-[a-z0-9_-]+|docs-code-panel|docs-code-panel-head|docs-code-lang|docs-code-copy|docs-tok-[a-z0-9_-]+)$/.test(token)
+          )
           .join(' ');
         if (safeClass) element.setAttribute('class', safeClass);
         else element.removeAttribute('class');
@@ -320,6 +322,39 @@ function sanitizeMarkdownUrl(rawUrl: string, kind: 'link' | 'image') {
 function sanitizeCodeLanguage(value: string) {
   const cleaned = value.trim().toLowerCase().match(/[a-z0-9_-]+/g)?.join('-') || '';
   return cleaned;
+}
+
+function highlightCode(code: string): string {
+  const src = code.replace(/\r\n?/g, '\n');
+  const pattern =
+    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|https?:\/\/[^\s"'<>]+|\/\/[^\n]*|(?<=^|\s)#[^\n]*|\b(?:curl|wget|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|true|false|null)\b|\bX-[A-Za-z0-9-]+\b|\$[A-Z_][A-Z0-9_]*|-{1,2}[A-Za-z][A-Za-z0-9_-]*|\b\d+(?:\.\d+)?\b)/g;
+  const parts: string[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(src))) {
+    if (match.index > last) parts.push(escapeHtml(src.slice(last, match.index)));
+    const token = match[0];
+    const cls = classifyCodeToken(token);
+    const escaped = escapeHtml(token);
+    parts.push(cls ? `<span class="${cls}">${escaped}</span>` : escaped);
+    last = match.index + token.length;
+  }
+  if (last < src.length) parts.push(escapeHtml(src.slice(last)));
+  return parts.join('');
+}
+
+function classifyCodeToken(token: string): string {
+  const trimmed = token.trimStart();
+  if (trimmed.startsWith('#') || trimmed.startsWith('//')) return 'docs-tok-comment';
+  if (token.startsWith('http://') || token.startsWith('https://')) return 'docs-tok-url';
+  if (token.startsWith('"') || token.startsWith("'")) return 'docs-tok-str';
+  if (token.startsWith('$')) return 'docs-tok-var';
+  if (token.startsWith('-')) return 'docs-tok-flag';
+  if (/^(curl|wget|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|true|false|null)$/.test(token) || token.startsWith('X-')) {
+    return 'docs-tok-kw';
+  }
+  if (/^\d/.test(token)) return 'docs-tok-num';
+  return '';
 }
 
 function escapeHtml(value: string) {

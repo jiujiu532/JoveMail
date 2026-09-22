@@ -6,6 +6,7 @@ import { simpleMarkdownToHTML } from '../lib/markdown';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
 import '../styles/blog.css';
+import '../styles/docs-read.css';
 
 function stripLeadingTitle(html: string) {
   return html.replace(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/i, '').trim();

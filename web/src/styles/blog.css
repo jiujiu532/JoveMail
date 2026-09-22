@@ -23,9 +23,11 @@
 .public-read-head h1,
 .public-empty-block h1 {
   margin: 0;
-  font-size: 1.7rem;
+  color: var(--foreground);
+  font-size: clamp(2.05rem, 4vw, 2.75rem);
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.046em;
+  line-height: 1.1;
 }
 
 .public-kicker,
@@ -123,29 +125,43 @@
 }
 
 .public-prose {
-  font-size: 0.98rem;
-  line-height: 1.75;
+  font-size: 1.02rem;
+  line-height: 1.8;
 }
 
 .public-prose h1,
 .public-prose h2,
 .public-prose h3 {
-  margin: 2rem 0 0.7rem;
-  letter-spacing: -0.015em;
+  margin: 2.1rem 0 0.55rem;
+  color: var(--foreground);
+  letter-spacing: -0.032em;
   scroll-margin-top: 5rem;
+}
+
+.public-prose h1 {
+  font-size: clamp(1.85rem, 3.2vw, 2.25rem);
+  font-weight: 800;
+}
+
+.public-prose h2 {
+  font-size: clamp(1.4rem, 2.5vw, 1.72rem);
+  font-weight: 780;
+}
+
+.public-prose h3 {
+  font-size: 1.22rem;
+  font-weight: 760;
+}
+
+.public-prose h4 {
+  margin: 1.25rem 0 0.35rem;
+  color: color-mix(in srgb, var(--foreground) 72%, var(--muted));
+  font-size: 0.98rem;
+  font-weight: 700;
 }
 
 .docs-read .public-prose h2 {
   display: none;
-}
-
-.docs-read .public-prose h3 {
-  margin: 1.15rem 0 0.45rem;
-  padding: 0;
-  border: 0;
-  font-size: 0.96rem;
-  font-weight: 740;
-  letter-spacing: -0.01em;
 }
 
 .docs-read .public-prose > p:first-child {
@@ -160,16 +176,23 @@
 .public-prose ul,
 .public-prose ol {
   margin: 0.8rem 0;
+  color: color-mix(in srgb, var(--muted) 16%, var(--foreground));
 }
 
 .public-prose li {
-  margin: 0.28rem 0;
+  margin: 0.32rem 0;
 }
 
-.public-prose code {
+.public-prose strong {
+  color: var(--foreground);
+  font-weight: 680;
+}
+
+.public-prose code:not(pre code) {
   padding: 0.12rem 0.35rem;
   border-radius: 0.28rem;
-  background: var(--soft);
+  background: color-mix(in srgb, var(--focus-soft) 70%, var(--soft));
+  color: color-mix(in srgb, var(--focus) 62%, var(--foreground));
   font-size: 0.88em;
 }
 
@@ -184,6 +207,7 @@
 .public-prose pre code {
   padding: 0;
   background: transparent;
+  color: inherit;
 }
 
 .public-prose table {

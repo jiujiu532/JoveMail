@@ -21,6 +21,7 @@
   flex: 1 1 auto;
   width: min(calc(100% - 2rem), 1180px);
   margin: 0 auto;
+  overflow: visible;
   padding: 6.15rem 0 2.5rem;
 }
 
@@ -49,10 +50,11 @@
 
 .public-page-head h1 {
   margin: 0;
-  font-size: clamp(1.85rem, 3.4vw, 2.45rem);
+  color: var(--foreground);
+  font-size: clamp(2.15rem, 4.4vw, 2.9rem);
   font-weight: 800;
-  letter-spacing: -0.04em;
-  line-height: 1.12;
+  letter-spacing: -0.048em;
+  line-height: 1.08;
 }
 
 .public-page-head p:not(.public-page-lead) {
@@ -102,15 +104,15 @@ button.public-page-chip:disabled {
 }
 
 .public-page-lead {
-  max-width: 46rem;
-  border: 1px solid var(--border);
-  border-radius: 0.85rem;
-  background: color-mix(in srgb, var(--soft) 62%, var(--background));
-  padding: 0.85rem 1rem;
-  color: var(--foreground);
-  font-size: 0.94rem;
-  font-weight: 520;
-  line-height: 1.7;
+  max-width: 38rem;
+  margin: 0.1rem 0 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--muted);
+  font-size: 1.12rem;
+  font-weight: 450;
+  line-height: 1.62;
 }
 
 .public-stats {

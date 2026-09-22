@@ -35,10 +35,10 @@
   cursor: pointer;
   padding: 0.82rem 2.2rem 0.82rem 0.95rem;
   color: var(--foreground);
-  font-size: 0.95rem;
-  font-weight: 680;
-  letter-spacing: -0.012em;
-  line-height: 1.45;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  line-height: 1.4;
   list-style: none;
   position: relative;
 }
@@ -73,23 +73,26 @@
 }
 
 .faq-answer {
-  padding: 0.08rem 0.95rem 1.05rem;
-  color: color-mix(in srgb, var(--muted) 42%, var(--foreground));
-  font-size: 0.84rem;
+  padding: 0.2rem 0.95rem 1.2rem;
+  color: color-mix(in srgb, var(--muted) 14%, var(--foreground));
+  font-size: 1.02rem;
   font-weight: 450;
-  letter-spacing: 0.005em;
+  letter-spacing: 0;
+  line-height: 1.78;
 }
 
 .faq-answer p,
 .faq-answer ul,
 .faq-answer ol,
 .faq-answer table {
-  margin: 0.55rem 0;
+  margin: 0.6rem 0;
 }
 
 .faq-answer p,
 .faq-answer li {
-  line-height: 1.7;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .faq-answer ul,

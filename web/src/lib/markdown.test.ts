@@ -45,7 +45,8 @@ describe('simpleMarkdownToHTML', () => {
     const code = doc.querySelector('pre code');
 
     expect(code?.getAttribute('class')).toBe('language-ts-onclick-alert-1');
-    expect(code?.innerHTML).toContain('&lt;div onclick="alert(1)"&gt;x&lt;/div&gt;');
+    expect(code?.textContent).toContain('<div onclick="alert(1)">x</div>');
+    expect(code?.innerHTML).toContain('&lt;div onclick=');
     expect(doc.querySelector('.docs-code-panel')).not.toBeNull();
     expect(doc.querySelector('.docs-code-lang')?.textContent).toBe('ts-onclick-alert-1');
     expect(doc.querySelector('script')).toBeNull();
@@ -55,6 +56,30 @@ describe('simpleMarkdownToHTML', () => {
     const doc = parseHTML(simpleMarkdownToHTML('```\ncurl "$JOVEMAIL_ORIGIN/api/health"\n```'));
     expect(doc.querySelector('.docs-code-lang')?.textContent).toBe('text');
     expect(doc.querySelector('pre code')?.textContent).toContain('curl');
+  });
+
+  it('colors curl, HTTP methods, URLs and strings inside fences', () => {
+    const doc = parseHTML(
+      simpleMarkdownToHTML('```bash\ncurl https://example.com/v1 -X POST -H "X-API-Key: YOUR_KEY"\n```')
+    );
+    const tokens = Array.from(doc.querySelectorAll('span')).map((node) => [node.className, node.textContent]);
+    expect(tokens).toContainEqual(['docs-tok-kw', 'curl']);
+    expect(tokens).toContainEqual(['docs-tok-kw', 'POST']);
+    expect(tokens).toContainEqual(['docs-tok-url', 'https://example.com/v1']);
+    expect(tokens).toContainEqual(['docs-tok-str', '"X-API-Key: YOUR_KEY"']);
+    expect(tokens).toContainEqual(['docs-tok-flag', '-X']);
+    expect(tokens).toContainEqual(['docs-tok-flag', '-H']);
+    expect(doc.querySelector('pre code')?.textContent).toContain('curl https://example.com/v1');
+  });
+
+  it('keeps URL fragments in url tokens and colors shell comments', () => {
+    const doc = parseHTML(
+      simpleMarkdownToHTML('```bash\ncurl https://example.com/v1#inbox\n# fetch next unread\n```')
+    );
+    const tokens = Array.from(doc.querySelectorAll('span')).map((node) => [node.className, node.textContent]);
+    expect(tokens).toContainEqual(['docs-tok-url', 'https://example.com/v1#inbox']);
+    expect(tokens).toContainEqual(['docs-tok-comment', '# fetch next unread']);
+    expect(doc.querySelector('.docs-tok-url')?.className).toBe('docs-tok-url');
   });
 
   it('keeps code-panel classes and drops other class names on generated markup', () => {

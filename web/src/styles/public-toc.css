@@ -99,13 +99,19 @@
 }
 
 @media (min-width: 960px) {
-  .public-toc {
-    display: block;
+  .public-toc-slot {
     position: sticky;
     top: 5.1rem;
     align-self: start;
-    max-height: calc(100vh - 6.5rem);
-    overflow: auto;
+    justify-self: stretch;
+    margin-top: -1.05rem;
+  }
+
+  .public-toc {
+    display: block;
+    max-height: calc(100vh - 6.2rem);
+    overflow-x: hidden;
+    overflow-y: auto;
     scrollbar-width: thin;
   }
 

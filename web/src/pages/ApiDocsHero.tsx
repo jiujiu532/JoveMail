@@ -38,8 +38,9 @@ export function ApiDocsHero({ markdownURL, skillURL, prompt, markdown }: ApiDocs
           type="button"
           className="btn-secondary"
           onClick={() => {
-            copy(markdownURL, { toastMessage: text.apiDocs.docsLinkCopied });
-            markDocsCopied();
+            void copy(markdownURL, { toastMessage: text.apiDocs.docsLinkCopied }).then((ok) => {
+              if (ok) markDocsCopied();
+            });
           }}
         >
           {docsCopied ? <Check size={15} /> : <Link2 size={15} />}
@@ -53,8 +54,9 @@ export function ApiDocsHero({ markdownURL, skillURL, prompt, markdown }: ApiDocs
           type="button"
           className="btn-secondary"
           onClick={() => {
-            copy(skillURL, { toastMessage: text.apiDocs.skillLinkCopied });
-            markSkillCopied();
+            void copy(skillURL, { toastMessage: text.apiDocs.skillLinkCopied }).then((ok) => {
+              if (ok) markSkillCopied();
+            });
           }}
         >
           {skillCopied ? <Check size={15} /> : <Bot size={15} />}
@@ -64,8 +66,9 @@ export function ApiDocsHero({ markdownURL, skillURL, prompt, markdown }: ApiDocs
           type="button"
           className="btn-secondary"
           onClick={() => {
-            copy(prompt, { toastMessage: text.apiDocs.skillPromptCopied });
-            markPromptCopied();
+            void copy(prompt, { toastMessage: text.apiDocs.skillPromptCopied }).then((ok) => {
+              if (ok) markPromptCopied();
+            });
           }}
         >
           {promptCopied ? <Check size={15} /> : <Copy size={15} />}

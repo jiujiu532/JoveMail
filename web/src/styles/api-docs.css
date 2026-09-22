@@ -27,10 +27,11 @@
 .api-docs-hero-copy h1 {
   overflow-wrap: anywhere;
   margin: 0;
-  font-size: clamp(1.85rem, 3.4vw, 2.45rem);
+  color: var(--foreground);
+  font-size: clamp(2.15rem, 4.4vw, 2.9rem);
   font-weight: 800;
-  letter-spacing: -0.04em;
-  line-height: 1.12;
+  letter-spacing: -0.048em;
+  line-height: 1.08;
 }
 
 .api-docs-hero-copy .api-docs-hero-chips,
@@ -1037,24 +1038,28 @@
 
 .api-docs-chapter h2 {
   margin: 0;
-  font-size: clamp(1.22rem, 2.1vw, 1.55rem);
+  color: var(--foreground);
+  font-size: clamp(1.5rem, 2.8vw, 1.95rem);
   font-weight: 800;
-  letter-spacing: -0.03em;
-  line-height: 1.2;
+  letter-spacing: -0.042em;
+  line-height: 1.16;
 }
 
 .api-docs-chapter h3 {
-  margin: 0.85rem 0 0.4rem;
-  font-size: 0.92rem;
-  font-weight: 720;
+  margin: 1.55rem 0 0.4rem;
+  color: var(--foreground);
+  font-size: 1.22rem;
+  font-weight: 760;
+  letter-spacing: -0.028em;
 }
 
 .api-docs-chapter p:not(.docs-chapter-lead),
 .api-docs-chapter-lead {
-  margin: 0 0 0.7rem;
-  color: var(--foreground);
-  font-size: 0.94rem;
-  line-height: 1.7;
+  margin: 0 0 0.75rem;
+  color: color-mix(in srgb, var(--muted) 16%, var(--foreground));
+  font-size: 1.02rem;
+  font-weight: 450;
+  line-height: 1.8;
 }
 
 .api-docs-chapter-lead {
@@ -1129,10 +1134,6 @@
 
 .api-docs-toc {
   display: none;
-  position: sticky;
-  top: 0.75rem;
-  max-height: calc(100vh - 2rem);
-  overflow: auto;
   padding: 0.15rem 0;
 }
 
@@ -1221,8 +1222,19 @@
     display: none;
   }
 
+  .api-docs-toc-slot {
+    position: sticky;
+    top: 0.75rem;
+    align-self: start;
+    justify-self: stretch;
+  }
+
   .api-docs-toc {
     display: block;
+    max-height: calc(100vh - 2rem);
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
 }
 

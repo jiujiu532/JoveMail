@@ -32,10 +32,11 @@
 
 .docs-chapter-head h2 {
   margin: 0;
-  font-size: clamp(1.22rem, 2.1vw, 1.55rem);
+  color: var(--foreground);
+  font-size: clamp(1.5rem, 2.8vw, 1.95rem);
   font-weight: 800;
-  letter-spacing: -0.03em;
-  line-height: 1.2;
+  letter-spacing: -0.042em;
+  line-height: 1.16;
 }
 
 .docs-chapter-meta {
@@ -48,16 +49,16 @@
 .docs-chapter-lead,
 .docs-read .docs-chapter-lead,
 .public-prose p.docs-chapter-lead {
-  max-width: 46rem;
-  margin: 0 0 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.85rem;
-  background: color-mix(in srgb, var(--soft) 62%, var(--background));
-  padding: 0.85rem 1rem;
-  color: var(--foreground);
-  font-size: 0.94rem;
-  font-weight: 520;
-  line-height: 1.7;
+  max-width: 40rem;
+  margin: 0 0 1.15rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--muted);
+  font-size: 1.08rem;
+  font-weight: 450;
+  line-height: 1.65;
 }
 
 .docs-ai-actions {
@@ -164,28 +165,96 @@ button.public-page-chip:hover:not(:disabled) {
   padding: 0.9rem 1rem;
 }
 
-.docs-read .public-prose h4 {
-  margin: 0.95rem 0 0.35rem;
-  color: var(--foreground);
-  font-size: 0.86rem;
-  font-weight: 740;
-}
-
-.docs-read .public-prose ol {
-  margin: 0.7rem 0 1rem;
-  padding-left: 1.35rem;
-}
-
-.docs-read .public-prose ol > li {
-  margin: 0.45rem 0;
-  padding-left: 0.2rem;
-  color: color-mix(in srgb, var(--muted) 28%, var(--foreground));
-  font-size: 0.9rem;
+.docs-code-panel code {
+  color: color-mix(in srgb, var(--muted) 18%, var(--foreground));
+  font-size: 0.84rem;
   line-height: 1.7;
 }
 
-.docs-read .public-prose p {
-  color: color-mix(in srgb, var(--muted) 22%, var(--foreground));
+.docs-tok-kw {
+  color: color-mix(in srgb, var(--focus) 78%, var(--foreground));
+  font-weight: 700;
+}
+
+.docs-tok-url {
+  color: var(--primary);
+}
+
+.docs-tok-str {
+  color: color-mix(in srgb, var(--good) 72%, var(--foreground));
+}
+
+.docs-tok-flag,
+.docs-tok-comment {
+  color: var(--muted);
+}
+
+.docs-tok-var {
+  color: color-mix(in srgb, var(--primary) 55%, var(--foreground));
+}
+
+.docs-tok-num {
+  color: color-mix(in srgb, var(--warn) 70%, var(--foreground));
+}
+
+.docs-read .public-prose h3,
+.public-prose h3 {
+  margin: 1.7rem 0 0.45rem;
+  color: var(--foreground);
+  font-size: 1.22rem;
+  font-weight: 760;
+  letter-spacing: -0.028em;
+  line-height: 1.28;
+}
+
+.docs-read .public-prose h4,
+.public-prose h4 {
+  margin: 1.25rem 0 0.35rem;
+  color: color-mix(in srgb, var(--foreground) 72%, var(--muted));
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+}
+
+.docs-read .public-prose ol {
+  margin: 0.75rem 0 1.05rem;
+  padding-left: 1.4rem;
+}
+
+.docs-read .public-prose ol > li {
+  margin: 0.5rem 0;
+  padding-left: 0.2rem;
+  color: color-mix(in srgb, var(--muted) 16%, var(--foreground));
+  font-size: 1.02rem;
+  line-height: 1.78;
+}
+
+.docs-read .public-prose ol > li::marker,
+.public-prose ol > li::marker {
+  color: var(--foreground);
+  font-weight: 760;
+}
+
+.docs-read .public-prose p,
+.public-prose p {
+  color: color-mix(in srgb, var(--muted) 16%, var(--foreground));
+  font-size: 1.02rem;
+  font-weight: 450;
+  line-height: 1.8;
+}
+
+.docs-read .public-prose strong,
+.public-prose strong {
+  color: var(--foreground);
+  font-weight: 680;
+}
+
+.docs-read .public-prose code:not(pre code),
+.public-prose code:not(pre code),
+.faq-answer code:not(pre code) {
+  color: color-mix(in srgb, var(--focus) 62%, var(--foreground));
+  background: color-mix(in srgb, var(--focus-soft) 70%, var(--soft));
+  border: 0;
 }
 
 .docs-toc-index {
