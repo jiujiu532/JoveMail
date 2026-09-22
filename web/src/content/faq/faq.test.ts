@@ -9,7 +9,6 @@ const EXPECTED_SLUGS = [
   'getting-started',
   'account',
   'mailboxes',
-  'domains',
   'api-keys',
   'remote',
   'billing',
@@ -21,11 +20,10 @@ const EXPECTED_QUESTION_IDS: Record<(typeof EXPECTED_SLUGS)[number], string[]> =
   'getting-started': [
     'getting-started-what',
     'getting-started-two-planes',
-    'getting-started-selfhost',
     'getting-started-first-mailbox',
     'getting-started-not-for'
   ],
-  account: ['account-register', 'account-password', 'account-passkey', 'account-oauth', 'account-session'],
+  account: ['account-register', 'account-password', 'account-session'],
   mailboxes: [
     'mailboxes-generate',
     'mailboxes-public-vs-private',
@@ -33,7 +31,6 @@ const EXPECTED_QUESTION_IDS: Record<(typeof EXPECTED_SLUGS)[number], string[]> =
     'mailboxes-next-vs-list',
     'mailboxes-retention'
   ],
-  domains: ['domains-add', 'domains-mx', 'domains-status', 'domains-wildcard', 'domains-port25'],
   'api-keys': [
     'api-keys-create',
     'api-keys-header',
@@ -41,10 +38,10 @@ const EXPECTED_QUESTION_IDS: Record<(typeof EXPECTED_SLUGS)[number], string[]> =
     'api-keys-not-for',
     'api-keys-quota'
   ],
-  remote: ['remote-what', 'remote-connect', 'remote-api', 'remote-alias', 'remote-errors', 'remote-pool-share'],
-  billing: ['billing-plans', 'billing-unlimited', 'billing-429', 'billing-pay', 'billing-public-mailbox-daily'],
-  'webhooks-share': ['share-how', 'share-revoke', 'webhook-what', 'webhook-secret', 'webhook-not-remote'],
-  troubleshooting: ['ts-no-mail', 'ts-http', 'ts-wrong-plane', 'ts-dns-devmode', 'ts-docs']
+  remote: ['remote-what', 'remote-api', 'remote-alias'],
+  billing: ['billing-plans', 'billing-429', 'billing-public-mailbox-daily'],
+  'webhooks-share': ['share-how', 'share-revoke', 'webhook-not-remote'],
+  troubleshooting: ['ts-http', 'ts-wrong-plane', 'ts-docs']
 };
 
 function sectionSlugs(sections: FaqSection[]) {

@@ -3819,7 +3819,7 @@
           "公开元数据"
         ],
         "summary": "公共统计",
-        "description": "匿名可读的实例运营总量：启用用户、全部域名、已验证域名、邮箱、第一方邮件、今日 API 调用。响应可缓存约 60 秒。不含远程邮件、失败域、管理员规模或增长曲线。",
+        "description": "匿名可读的实例运营总量：启用用户、全部域名、已验证域名、公开域名计数、邮箱、第一方邮件、今日 API 调用，以及今日 24 小时新建邮箱、近 7 日序列、脱敏后的公开域排行。响应可缓存约 60 秒。不含远程邮件、失败域、管理员规模、增长曲线或未脱敏域名列表。",
         "operationId": "publicStats",
         "responses": {
           "200": {
@@ -15938,6 +15938,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "hourly_mailboxes": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "mailboxes": {
             "format": "int64",
             "type": "integer"
@@ -15945,6 +15952,19 @@
           "messages": {
             "format": "int64",
             "type": "integer"
+          },
+          "public_domains": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "series_7d": {
+            "$ref": "#/components/schemas/PublicStatsSeries7d"
+          },
+          "top_public_domains": {
+            "items": {
+              "$ref": "#/components/schemas/PublicStatsDomainRank"
+            },
+            "type": "array"
           },
           "users": {
             "format": "int64",
@@ -15959,9 +15979,74 @@
           "users",
           "domains",
           "verified_domains",
+          "public_domains",
           "mailboxes",
           "messages",
-          "api_calls_today"
+          "api_calls_today",
+          "hourly_mailboxes",
+          "series_7d",
+          "top_public_domains"
+        ],
+        "type": "object"
+      },
+      "PublicStatsDomainRank": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "today": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "total",
+          "today"
+        ],
+        "type": "object"
+      },
+      "PublicStatsSeries7d": {
+        "additionalProperties": false,
+        "properties": {
+          "api_calls": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mailboxes": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "users": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "mailboxes",
+          "api_calls",
+          "users"
         ],
         "type": "object"
       },

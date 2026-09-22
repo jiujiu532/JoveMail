@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,12 +23,16 @@ func TestPublicStatsAnonymousOK(t *testing.T) {
 	}
 
 	data := decodePublicStats(t, resp.Body.Bytes())
-	for _, key := range []string{"users", "domains", "verified_domains", "mailboxes", "messages", "api_calls_today"} {
+	for _, key := range []string{
+		"users", "domains", "verified_domains", "public_domains", "mailboxes", "messages",
+		"api_calls_today", "hourly_mailboxes", "series_7d", "top_public_domains",
+	} {
 		if _, ok := data[key]; !ok {
 			t.Fatalf("missing field %s in %s", key, resp.Body.String())
 		}
 	}
 	assertPublicStatsNeverFields(t, data)
+	assertPublicStatsSeriesShapes(t, data)
 }
 
 func TestPublicStatsExcludesRemoteMessagesAndDisabledUsers(t *testing.T) {
@@ -85,14 +90,46 @@ func TestPublicStatsExcludesRemoteMessagesAndDisabledUsers(t *testing.T) {
 	}
 	data := decodePublicStats(t, resp.Body.Bytes())
 	assertPublicStatsNeverFields(t, data)
+	assertPublicStatsSeriesShapes(t, data)
 	assertStatsCounts(t, resp.Body.Bytes(), map[string]int64{
 		"users":            1,
 		"domains":          2,
 		"verified_domains": 1,
+		"public_domains":   2,
 		"mailboxes":        1,
 		"messages":         1,
 		"api_calls_today":  1,
 	})
+
+	var series struct {
+		Users     []int64 `json:"users"`
+		Mailboxes []int64 `json:"mailboxes"`
+		APICalls  []int64 `json:"api_calls"`
+	}
+	if err := json.Unmarshal(data["series_7d"], &series); err != nil {
+		t.Fatal(err)
+	}
+	if series.Users[6] != 1 {
+		t.Fatalf("series_7d.users today = %d, want 1 (enabled only)", series.Users[6])
+	}
+	if series.Mailboxes[6] != 1 {
+		t.Fatalf("series_7d.mailboxes today = %d, want 1", series.Mailboxes[6])
+	}
+	if series.APICalls[6] != 1 {
+		t.Fatalf("series_7d.api_calls today = %d, want 1", series.APICalls[6])
+	}
+
+	var hourly []int64
+	if err := json.Unmarshal(data["hourly_mailboxes"], &hourly); err != nil {
+		t.Fatal(err)
+	}
+	var hourlySum int64
+	for _, n := range hourly {
+		hourlySum += n
+	}
+	if hourlySum != 1 {
+		t.Fatalf("hourly_mailboxes sum = %d, want 1", hourlySum)
+	}
 }
 
 func TestPublicStatsMessagesUseDailyStatHistoryPlusTodayLive(t *testing.T) {
@@ -132,6 +169,91 @@ func TestPublicStatsMessagesUseDailyStatHistoryPlusTodayLive(t *testing.T) {
 	})
 }
 
+func TestPublicStatsMasksPublicDomainRankingAndSeriesLengths(t *testing.T) {
+	db := httpTestDB(t)
+	owner := models.User{Email: "rank@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	publicA := models.Domain{Domain: "example.com", Mode: models.DomainModePublic, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	publicB := models.Domain{Domain: "007mail.org", Mode: models.DomainModePublic, OwnerID: &owner.ID, Active: true, MXVerified: false}
+	private := models.Domain{Domain: "secret.internal", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	if err := db.Create(&publicA).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&publicB).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&private).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		box := models.Mailbox{
+			OwnerID:   owner.ID,
+			Email:     "a" + string(rune('0'+i)) + "@example.com",
+			LocalPart: "a" + string(rune('0'+i)),
+			Host:      "example.com",
+			DomainID:  publicA.ID,
+		}
+		if err := db.Create(&box).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&models.Mailbox{
+		OwnerID: owner.ID, Email: "one@007mail.org", LocalPart: "one", Host: "007mail.org", DomainID: publicB.ID,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Mailbox{
+		OwnerID: owner.ID, Email: "hidden@secret.internal", LocalPart: "hidden", Host: "secret.internal", DomainID: private.ID,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := testRouter(t, db)
+	resp := perform(router, http.MethodGet, "/api/public-stats", nil, nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
+	}
+	data := decodePublicStats(t, resp.Body.Bytes())
+	assertPublicStatsNeverFields(t, data)
+	assertPublicStatsSeriesShapes(t, data)
+	assertStatsCounts(t, resp.Body.Bytes(), map[string]int64{
+		"public_domains": 2,
+		"domains":        3,
+		"mailboxes":      5,
+	})
+
+	var ranking []struct {
+		Label string `json:"label"`
+		Total int64  `json:"total"`
+		Today int64  `json:"today"`
+	}
+	if err := json.Unmarshal(data["top_public_domains"], &ranking); err != nil {
+		t.Fatal(err)
+	}
+	if len(ranking) != 2 {
+		t.Fatalf("ranking len=%d, want 2 (public only) in %s", len(ranking), resp.Body.String())
+	}
+	rawForbidden := []string{"example.com", "007mail.org", "secret.internal"}
+	for _, row := range ranking {
+		if !strings.Contains(row.Label, "***") {
+			t.Fatalf("ranking label %q missing ***", row.Label)
+		}
+		for _, raw := range rawForbidden {
+			if strings.Contains(row.Label, raw) {
+				t.Fatalf("ranking label %q leaked raw domain %q", row.Label, raw)
+			}
+		}
+	}
+	if ranking[0].Label != "exa***.com" || ranking[0].Total != 3 {
+		t.Fatalf("top rank = %+v, want exa***.com total=3", ranking[0])
+	}
+	if ranking[1].Label != "007***.org" || ranking[1].Total != 1 {
+		t.Fatalf("second rank = %+v, want 007***.org total=1", ranking[1])
+	}
+}
+
 func decodePublicStats(t *testing.T, body []byte) map[string]json.RawMessage {
 	t.Helper()
 	var payload struct {
@@ -157,12 +279,45 @@ func assertPublicStatsNeverFields(t *testing.T, data map[string]json.RawMessage)
 		"stale_domains", "expiring_domains", "expired_domains",
 		"remote_messages", "remote_connections", "remote_connections_healthy",
 		"api_keys", "active_api_keys", "growth", "domain_list", "expected_mx",
-		"public_domains", "private_domains", "public_mailboxes", "private_mailboxes",
+		"private_domains", "public_mailboxes", "private_mailboxes",
 		"dev_mode", "enabled_users", "first_party_messages",
 	}
 	for _, key := range never {
 		if _, ok := data[key]; ok {
 			t.Fatalf("public-stats must not include %s", key)
 		}
+	}
+}
+
+func assertPublicStatsSeriesShapes(t *testing.T, data map[string]json.RawMessage) {
+	t.Helper()
+	var hourly []int64
+	if err := json.Unmarshal(data["hourly_mailboxes"], &hourly); err != nil {
+		t.Fatalf("hourly_mailboxes: %v", err)
+	}
+	if len(hourly) != 24 {
+		t.Fatalf("hourly_mailboxes len=%d, want 24", len(hourly))
+	}
+	var series struct {
+		Days      []string `json:"days"`
+		Mailboxes []int64  `json:"mailboxes"`
+		APICalls  []int64  `json:"api_calls"`
+		Users     []int64  `json:"users"`
+	}
+	if err := json.Unmarshal(data["series_7d"], &series); err != nil {
+		t.Fatalf("series_7d: %v", err)
+	}
+	if len(series.Days) != 7 {
+		t.Fatalf("series_7d.days len=%d, want 7", len(series.Days))
+	}
+	if len(series.Mailboxes) != 7 || len(series.APICalls) != 7 || len(series.Users) != 7 {
+		t.Fatalf("series_7d arrays must all be length 7: %+v", series)
+	}
+	today := startOfDay(time.Now())
+	if got, want := series.Days[0], today.AddDate(0, 0, -6).Format("2006-01-02"); got != want {
+		t.Fatalf("series_7d.days[0] = %s, want %s", got, want)
+	}
+	if got, want := series.Days[6], today.Format("2006-01-02"); got != want {
+		t.Fatalf("series_7d.days[6] = %s, want %s", got, want)
 	}
 }

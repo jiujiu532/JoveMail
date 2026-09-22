@@ -1612,22 +1612,22 @@ const zhCN = {
     home: '首页'
   },
   faq: {
-    title: '帮助中心 & 常见问题',
-    subtitle: '按接入、配额和远程平面分组。点开一条就能对照着做，不必先翻完整文档。',
+    title: '常见问题',
+    subtitle: '按收信、API Key 和配额分组。点开一条就能对照着调。',
     toc: '目录',
     backHome: '返回首页',
     sectionCount: '{n} 个板块',
     questionCount: '{n} 个问题',
-    empty: '暂无条目'
+    empty: '暂无条目',
   },
   blog: {
-    title: '接入笔记 & 博客',
-    subtitle: '把 MX 接入、API Key 拉信和自托管收信写成可以对照着做的说明，而不是口号。',
+    title: '博客',
+    subtitle: '用 API Key 收验证码、弄清两个邮件平面。对照着做。',
     articleCount: '{n} 篇文章',
     readingMinutes: '{n} 分钟阅读',
     empty: '暂无文章',
     notFound: '找不到这篇文章',
-    backToList: '返回博客列表'
+    backToList: '返回博客列表',
   },
   stats: {
     title: '数据概览',
@@ -1640,11 +1640,26 @@ const zhCN = {
     verifiedShare: '验证占比',
     mailboxes: '邮箱',
     messages: '第一方邮件',
-    apiToday: '今日 API 调用'
+    apiToday: '今日 API 调用',
+    coreMetrics: '平台核心指标',
+    hourlyActivity: '24 小时活跃度',
+    hourlyHint: '今日每小时新建邮箱',
+    trend7d: '7 日趋势',
+    seriesMailboxes: '新建邮箱',
+    seriesApi: 'API 调用',
+    seriesUsers: '新增用户',
+    domainOverview: '域名概览',
+    publicDomains: '公开域名',
+    ranking: '活跃域名排行',
+    rankingDomain: '域名',
+    rankingTotal: '总使用',
+    rankingToday: '今日',
+    rankingEmpty: '还没有公开域使用数据',
+    chartEmpty: '数据还太少，画不出来'
   },
   docsPublic: {
-    title: '接口说明 & API 文档',
-    subtitle: '对照着调接口。机器契约用 OpenAPI，自动化用 Markdown 或 Skill。',
+    title: 'API 文档',
+    subtitle: '对照着调接口。控制台里的域名和远程管理不写在这里。',
     markdown: 'Markdown',
     skill: 'Skill',
     openapi: 'OpenAPI',

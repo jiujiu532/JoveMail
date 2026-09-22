@@ -1611,22 +1611,22 @@ const enUS: typeof zhCN = {
     home: 'Home'
   },
   faq: {
-    title: 'Help Center & FAQ',
-    subtitle: 'Grouped by intake, quotas, and the remote plane. Open a question and follow the answer as you go - no need to read the full docs first.',
+    title: 'FAQ',
+    subtitle: 'Grouped by intake, API keys, and quotas. Open a question and follow it while you call the API.',
     toc: 'Contents',
     backHome: 'Back to home',
     sectionCount: '{n} sections',
     questionCount: '{n} questions',
-    empty: 'No entries yet'
+    empty: 'No entries yet',
   },
   blog: {
-    title: 'Intake notes & blog',
-    subtitle: 'How to point MX, poll mail with an API key, and what self-hosted intake actually is. Written as steps, not slogans.',
+    title: 'Blog',
+    subtitle: 'Poll verification mail with an API key, and tell the two mail planes apart. Follow the steps.',
     articleCount: '{n} articles',
     readingMinutes: '{n} min read',
     empty: 'No articles yet',
     notFound: 'Article not found',
-    backToList: 'Back to blog'
+    backToList: 'Back to blog',
   },
   stats: {
     title: 'Live stats',
@@ -1639,11 +1639,26 @@ const enUS: typeof zhCN = {
     verifiedShare: 'Verified share',
     mailboxes: 'Mailboxes',
     messages: 'First-party messages',
-    apiToday: 'API calls today'
+    apiToday: 'API calls today',
+    coreMetrics: 'Core metrics',
+    hourlyActivity: '24-hour activity',
+    hourlyHint: 'New mailboxes per hour today',
+    trend7d: '7-day trend',
+    seriesMailboxes: 'New mailboxes',
+    seriesApi: 'API calls',
+    seriesUsers: 'New users',
+    domainOverview: 'Domain overview',
+    publicDomains: 'Public domains',
+    ranking: 'Active domain ranking',
+    rankingDomain: 'Domain',
+    rankingTotal: 'Total use',
+    rankingToday: 'Today',
+    rankingEmpty: 'No public-domain usage yet',
+    chartEmpty: 'Not enough data to chart'
   },
   docsPublic: {
-    title: 'API notes & docs',
-    subtitle: 'Read it as you call the API. OpenAPI is the contract; Markdown or Skill is for automation.',
+    title: 'API docs',
+    subtitle: 'Read it as you call the API. Domain and remote management stay in the console.',
     markdown: 'Markdown',
     skill: 'Skill',
     openapi: 'OpenAPI',

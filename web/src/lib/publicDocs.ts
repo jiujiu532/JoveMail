@@ -28,6 +28,169 @@ export function stripPublicDocsIntroUrls(markdown: string): string {
     .replace(/\n{3,}/g, '\n\n');
 }
 
+type MarkdownSection = {
+  title: string;
+  headingLine: string;
+  body: string;
+};
+
+function normalizeMarkdownNewlines(markdown: string): string {
+  return markdown.replace(/\r\n?/g, '\n');
+}
+
+function collapseMarkdownBlanks(markdown: string): string {
+  return markdown.replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '').replace(/\n+$/, '');
+}
+
+function splitMarkdownByHeading(markdown: string, level: number): { prelude: string; sections: MarkdownSection[] } {
+  const headingRe = new RegExp(`^#{${level}}\\s+(?!#)(.+)$`);
+  const lines = normalizeMarkdownNewlines(markdown).split('\n');
+  const sections: MarkdownSection[] = [];
+  const prelude: string[] = [];
+  let current: { title: string; headingLine: string; bodyLines: string[] } | null = null;
+  let inFence = false;
+
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) inFence = !inFence;
+    const match = !inFence ? line.match(headingRe) : null;
+    if (match) {
+      if (current) {
+        sections.push({ title: current.title, headingLine: current.headingLine, body: current.bodyLines.join('\n') });
+      }
+      current = { title: match[1].trim(), headingLine: line, bodyLines: [] };
+      continue;
+    }
+    if (current) current.bodyLines.push(line);
+    else prelude.push(line);
+  }
+  if (current) {
+    sections.push({ title: current.title, headingLine: current.headingLine, body: current.bodyLines.join('\n') });
+  }
+
+  return { prelude: prelude.join('\n'), sections };
+}
+
+function joinMarkdownSections(prelude: string, sections: MarkdownSection[]): string {
+  const chunks = [prelude, ...sections.map((section) => `${section.headingLine}\n${section.body}`)];
+  return collapseMarkdownBlanks(chunks.join('\n'));
+}
+
+function keepHeadingSections(markdown: string, level: number, keepTitle: (title: string) => boolean): string {
+  const { prelude, sections } = splitMarkdownByHeading(markdown, level);
+  return joinMarkdownSections(prelude, sections.filter((section) => keepTitle(section.title)));
+}
+
+function isAdminDomainHeading(title: string) {
+  return /域名：?\s*公共\s*vs\s*私有/.test(title);
+}
+
+function isSessionEndpointHeading(title: string) {
+  return /Web 会话/.test(title);
+}
+
+function isRemoteAdminStatusHeading(title: string) {
+  return /远程连接状态/.test(title);
+}
+
+function isSessionSampleHeading(title: string) {
+  return /^A[.．]/.test(title) || (/Web 会话/.test(title) && !/不要|不能|不是/.test(title));
+}
+
+function stripSessionWarningTail(body: string): string {
+  return collapseMarkdownBlanks(
+    body.replace(/\n---\s*\n+(?:\*\*[^\n]*警示[^\n]*\*\*\s*\n*)?/g, '\n')
+  );
+}
+
+function dropSessionExampleBlocks(body: string): string {
+  return collapseMarkdownBlanks(
+    body.replace(/\*\*\d+\)[^\n]*Web 会话[^\n]*\*\*[\s\S]*?(?=\*\*\d+\)|$)/g, '')
+  );
+}
+
+function isSessionManagementLine(line: string) {
+  if (/不要|不能|不是|禁止/.test(line)) return false;
+  return (
+    /\*\*会话侧\*\*/.test(line) ||
+    /\/api\/remote-connections\b/.test(line) ||
+    /\/api\/remote-connection-groups\b/.test(line) ||
+    /\/api\/remote-connection-tags\b/.test(line)
+  );
+}
+
+function dropSessionManagementLines(body: string): string {
+  const lines = normalizeMarkdownNewlines(body).split('\n');
+  let inFence = false;
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) {
+      inFence = !inFence;
+      kept.push(line);
+      continue;
+    }
+    if (!inFence && isSessionManagementLine(line)) continue;
+    kept.push(line);
+  }
+  return collapseMarkdownBlanks(kept.join('\n'));
+}
+
+function dropSessionParamBlocks(body: string): string {
+  const blocks = body.split(/\n(?=\*\*`)/);
+  return collapseMarkdownBlanks(
+    blocks
+      .filter(
+        (block) =>
+          !/\/api\/remote-connections\b/.test(block) &&
+          !/\/api\/remote-connection-groups\b/.test(block) &&
+          !/\/api\/remote-connection-tags\b/.test(block)
+      )
+      .join('\n')
+  );
+}
+
+function slimPublicDocsChapter(body: string): string {
+  let next = keepHeadingSections(
+    body,
+    3,
+    (heading) => !isAdminDomainHeading(heading) && !isSessionEndpointHeading(heading) && !isRemoteAdminStatusHeading(heading)
+  );
+  next = keepHeadingSections(next, 4, (heading) => !isSessionSampleHeading(heading));
+  next = next.replace(/^####\s+B[.．]\s+/gm, '#### ');
+  next = stripSessionWarningTail(next);
+  next = dropSessionExampleBlocks(next);
+  next = dropSessionManagementLines(next);
+
+  const { prelude, sections } = splitMarkdownByHeading(next, 3);
+  const slimmedSections = sections.map((section) =>
+    /关键参数/.test(section.title) ? { ...section, body: dropSessionParamBlocks(section.body) } : section
+  );
+  return joinMarkdownSections(prelude, slimmedSections);
+}
+
+function retitlePublicDocsChapters(markdown: string): string {
+  let index = 0;
+  return markdown.replace(/^##\s+(.+)$/gm, (_match, rawTitle: string) => {
+    const title = String(rawTitle).trim();
+    if (isInlineTocTitle(title)) return `## ${title}`;
+    index += 1;
+    return `## ${index}. ${tocHeadingLabel(title)}`;
+  });
+}
+
+export function slimPublicDocsMarkdown(markdown: string): string {
+  const stripped = stripPublicDocsIntroUrls(normalizeMarkdownNewlines(markdown));
+  const { prelude, sections } = splitMarkdownByHeading(stripped, 2);
+  const kept = sections
+    .filter((section) => !isInlineTocTitle(section.title))
+    .map((section) => ({
+      ...section,
+      body: slimPublicDocsChapter(section.body)
+    }))
+    .filter((section) => collapseMarkdownBlanks(section.body) !== '' || tocHeadingLabel(section.title) !== '');
+
+  return retitlePublicDocsChapters(joinMarkdownSections(prelude, kept));
+}
+
 export function tocHeadingLabel(title: string): string {
   return title.replace(/^\d+[.、]\s*/, '').trim();
 }
@@ -109,6 +272,10 @@ export function splitPublicDocsHtml(html: string): { introHtml: string; chapters
       html: bodyHtml
     });
   }
+
+  chapters.forEach((chapter, offset) => {
+    chapter.index = offset + 1;
+  });
 
   return { introHtml, chapters };
 }

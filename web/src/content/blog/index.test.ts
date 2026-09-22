@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import { getBlogPost, listBlogPosts } from './index';
 
-const REQUIRED_SLUGS = ['self-hosted-inbox', 'point-mx-at-jovemail', 'api-key-create-and-poll'] as const;
+const REQUIRED_SLUGS = ['self-hosted-inbox', 'api-key-create-and-poll'] as const;
 
 describe('blog catalog', () => {
-  it('lists the three v1 tutorials for zh-CN and en-US', () => {
+  it('lists the user-facing tutorials for zh-CN and en-US', () => {
     const zh = listBlogPosts('zh-CN');
     const en = listBlogPosts('en-US');
 
@@ -21,7 +21,7 @@ describe('blog catalog', () => {
   });
 
   it('resolves known slugs and misses unknown ones', () => {
-    expect(getBlogPost('self-hosted-inbox', 'zh-CN')?.title).toContain('自托管');
+    expect(getBlogPost('self-hosted-inbox', 'zh-CN')?.title).toContain('作为用户');
     expect(getBlogPost('missing-post', 'zh-CN')).toBeUndefined();
     expect(getBlogPost('SELF-HOSTED-INBOX', 'en-US')?.slug).toBe('self-hosted-inbox');
   });

@@ -1548,7 +1548,7 @@ var registry = []Operation{
 		Path:        "/api/public-stats",
 		Tags:        []string{TagPublicMeta},
 		Summary:     "公共统计",
-		Description: "匿名可读的实例运营总量：启用用户、全部域名、已验证域名、邮箱、第一方邮件、今日 API 调用。响应可缓存约 60 秒。不含远程邮件、失败域、管理员规模或增长曲线。",
+		Description: "匿名可读的实例运营总量：启用用户、全部域名、已验证域名、公开域名计数、邮箱、第一方邮件、今日 API 调用，以及今日 24 小时新建邮箱、近 7 日序列、脱敏后的公开域排行。响应可缓存约 60 秒。不含远程邮件、失败域、管理员规模、增长曲线或未脱敏域名列表。",
 		Auth:        AuthPublic,
 		Responses:   okResponses("EnvelopePublicStats"),
 	},

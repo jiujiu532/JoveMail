@@ -4,6 +4,7 @@ import {
   chapterIndexFromTitle,
   isInlineTocTitle,
   promoteFirstParagraph,
+  slimPublicDocsMarkdown,
   slugifyDocsHeading,
   splitChapterLeadHtml,
   splitPublicDocsHtml,
@@ -144,5 +145,145 @@ describe('public docs helpers', () => {
     expect(chapters[0].html).toContain('<h3>准备</h3>');
     expect(chapters[0].html).toContain('正文。');
     expect(chapters[0].html).not.toContain('class="docs-chapter-lead"');
+  });
+
+  it('slims the machine markdown into a user API quick-read', () => {
+    const markdown = [
+      '# JoveMail API 助手指南',
+      '',
+      '本文档和 OpenAPI 文档来自同一份接口注册表。不要反向猜测服务、隐藏端点或未声明参数。',
+      'API 基础 URL: `http://localhost:5173`',
+      '主自动化端点使用 `/api/` 前缀。',
+      '',
+      '## 目录',
+      '',
+      '1. [快速开始](#1-快速开始)',
+      '',
+      '## 1. 快速开始',
+      '',
+      '用 API Key 生成邮箱。',
+      '',
+      '## 2. 核心概念',
+      '',
+      '### 两个邮件平面（不可混用）',
+      '',
+      '读取路径互不相通。',
+      '',
+      '### 域名：公共 vs 私有',
+      '',
+      '```dns',
+      'example.com.    MX  10 mail.example.com.',
+      '```',
+      '',
+      '### 配额与限流',
+      '',
+      '超限返回 429。',
+      '',
+      '## 5. 场景：接入已有 Gmail/Outlook',
+      '',
+      '### 流程',
+      '',
+      '1. **会话侧**创建连接：`POST /api/remote-connections` 或批量导入。',
+      '2. **会话侧**同步快照。',
+      '3. **自动化侧（API Key）**取信：`GET /api/remote-mail/next`。',
+      '',
+      '### 完整示例',
+      '',
+      '#### A. Web 会话：创建与同步（不能用 API Key）',
+      '',
+      '**创建单条连接**',
+      '',
+      'POST /api/remote-connections',
+      '',
+      '#### B. API Key 自动化：按地址取信',
+      '',
+      'GET /api/remote-mail/next',
+      '',
+      '### 关键参数',
+      '',
+      '**`POST /api/remote-connections`** — 创建连接',
+      '',
+      '会话专用。',
+      '',
+      '**`GET /api/remote-mail`** — 实时列表',
+      '',
+      '用 API Key。',
+      '',
+      '## 7. 接口速查',
+      '',
+      '### API Key 自动化端点',
+      '',
+      '| 方法 | 路径 |',
+      '| --- | --- |',
+      '| `GET` | `/api/emails/next` |',
+      '',
+      '### 公开分享端点',
+      '',
+      '| 方法 | 路径 |',
+      '| --- | --- |',
+      '| `GET` | `/api/shared/:token` |',
+      '',
+      '---',
+      '',
+      '**警示：下面的端点全部是 Web 会话专用（`jovemail_session` cookie），不能用 `X-API-Key` 调用。**',
+      '',
+      '### Web 会话端点',
+      '',
+      '| 方法 | 路径 |',
+      '| --- | --- |',
+      '| `POST` | `/api/remote-connections` |',
+      '',
+      '### Web 会话 · Gmail / Outlook 远程管理（子集，便于查阅）',
+      '',
+      '管理面表格。',
+      '',
+      '## 8. 错误码与排查',
+      '',
+      '### 通用状态码',
+      '',
+      '先看 HTTP 状态。',
+      '',
+      '### 远程连接状态（管理面）',
+      '',
+      '| 状态 | 含义 |',
+      '| --- | --- |',
+      '| `reauthorization_required` | 授权失效 |'
+    ].join('\n');
+
+    const slimmed = slimPublicDocsMarkdown(markdown);
+    expect(slimmed).toContain('## 1. 快速开始');
+    expect(slimmed).toContain('## 2. 核心概念');
+    expect(slimmed).toContain('## 3. 场景：接入已有 Gmail/Outlook');
+    expect(slimmed).toContain('## 4. 接口速查');
+    expect(slimmed).toContain('## 5. 错误码与排查');
+    expect(slimmed).toContain('GET /api/remote-mail/next');
+    expect(slimmed).toContain('**`GET /api/remote-mail`**');
+    expect(slimmed).toContain('/api/emails/next');
+    expect(slimmed).not.toContain('## 目录');
+    expect(slimmed).not.toContain('localhost');
+    expect(slimmed).not.toContain('域名：公共 vs 私有');
+    expect(slimmed).not.toContain('mail.example.com');
+    expect(slimmed).not.toContain('A. Web 会话');
+    expect(slimmed).not.toContain('**会话侧**');
+    expect(slimmed).not.toContain('POST /api/remote-connections');
+    expect(slimmed).not.toContain('**`POST /api/remote-connections`**');
+    expect(slimmed).toContain('**自动化侧（API Key）**');
+    expect(slimmed).not.toContain('警示：下面的端点');
+    expect(slimmed).not.toContain('Web 会话端点');
+    expect(slimmed).not.toContain('远程连接状态');
+    expect(slimmed).not.toContain('reauthorization_required');
+    expect(slimmed).toContain('#### API Key 自动化：按地址取信');
+  });
+
+  it('renumbers chapter indexes after a dropped heading', () => {
+    const html = [
+      '<h2 id="docs-1-快速开始">1. 快速开始</h2>',
+      '<p>最短路径。</p>',
+      '<h2 id="docs-3-错误码与排查">3. 错误码与排查</h2>',
+      '<p>先看状态码。</p>'
+    ].join('');
+    const { chapters } = splitPublicDocsHtml(html);
+    expect(chapters.map((chapter) => chapter.index)).toEqual([1, 2]);
+    expect(chapters.map((chapter) => chapter.label)).toEqual(['快速开始', '错误码与排查']);
   });
 });

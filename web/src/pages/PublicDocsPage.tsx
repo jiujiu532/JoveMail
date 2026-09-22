@@ -9,9 +9,9 @@ import { useScrollSpy } from '../hooks/useScrollSpy';
 import { API_DOCS_MD_PATH, API_OPENAPI_JSON_PATH, API_SKILL_MD_PATH } from '../lib/apiDocs';
 import { simpleMarkdownToHTML } from '../lib/markdown';
 import {
+  slimPublicDocsMarkdown,
   slugifyDocsHeading,
   splitPublicDocsHtml,
-  stripPublicDocsIntroUrls,
   type PublicDocsChapter
 } from '../lib/publicDocs';
 import { useText } from '../locales';
@@ -24,7 +24,7 @@ type PublicDocsPageProps = {
 
 function renderDocsMarkdown(markdown: string) {
   const used = new Set<string>();
-  let html = simpleMarkdownToHTML(stripPublicDocsIntroUrls(markdown)).replace(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/i, '');
+  let html = simpleMarkdownToHTML(markdown).replace(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/i, '');
   html = html.replace(/<h2>([\s\S]*?)<\/h2>/g, (_match, inner: string) => {
     const title = inner.replace(/<[^>]+>/g, '').trim();
     const id = slugifyDocsHeading(title, used);
@@ -58,9 +58,10 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
     queryFn: fetchDocsMarkdown,
     retry: false
   });
+  const slimmedMarkdown = useMemo(() => (docs.data ? slimPublicDocsMarkdown(docs.data) : ''), [docs.data]);
   const rendered = useMemo(
-    () => (docs.data ? renderDocsMarkdown(docs.data) : { introHtml: '', chapters: [] as PublicDocsChapter[] }),
-    [docs.data]
+    () => (slimmedMarkdown ? renderDocsMarkdown(slimmedMarkdown) : { introHtml: '', chapters: [] as PublicDocsChapter[] }),
+    [slimmedMarkdown]
   );
   const headingIds = useMemo(() => rendered.chapters.map((chapter) => chapter.id), [rendered.chapters]);
   const activeId = useScrollSpy(headingIds);
@@ -83,7 +84,7 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
           <header className="public-page-head">
             <h1>{text.docsPublic.title}</h1>
             <div className="public-page-chips docs-meta-links">
-              <CopyPlainTextChip value={docs.data || ''} />
+              <CopyPlainTextChip value={slimmedMarkdown} />
               <a href={API_DOCS_MD_PATH}>{text.docsPublic.markdown}</a>
               <a href={API_SKILL_MD_PATH}>{text.docsPublic.skill}</a>
               <a href={API_OPENAPI_JSON_PATH}>{text.docsPublic.openapi}</a>

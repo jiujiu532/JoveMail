@@ -1,9 +1,8 @@
 import { apiKeyCreateAndPoll } from './api-key-create-and-poll';
-import { pointMxAtJovemail } from './point-mx-at-jovemail';
 import { selfHostedInbox } from './self-hosted-inbox';
 import type { BlogPost } from './types';
 
-const POSTS: BlogPost[] = [selfHostedInbox, pointMxAtJovemail, apiKeyCreateAndPoll];
+const POSTS: BlogPost[] = [selfHostedInbox, apiKeyCreateAndPoll];
 
 export type { BlogPost } from './types';
 

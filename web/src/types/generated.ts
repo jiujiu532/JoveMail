@@ -649,7 +649,7 @@ export interface paths {
         };
         /**
          * 公共统计
-         * @description 匿名可读的实例运营总量：启用用户、全部域名、已验证域名、邮箱、第一方邮件、今日 API 调用。响应可缓存约 60 秒。不含远程邮件、失败域、管理员规模或增长曲线。
+         * @description 匿名可读的实例运营总量：启用用户、全部域名、已验证域名、公开域名计数、邮箱、第一方邮件、今日 API 调用，以及今日 24 小时新建邮箱、近 7 日序列、脱敏后的公开域排行。响应可缓存约 60 秒。不含远程邮件、失败域、管理员规模、增长曲线或未脱敏域名列表。
          */
         get: operations["publicStats"];
         put?: never;
@@ -2896,14 +2896,32 @@ export interface components {
             api_calls_today: number;
             /** Format: int64 */
             domains: number;
+            hourly_mailboxes: number[];
             /** Format: int64 */
             mailboxes: number;
             /** Format: int64 */
             messages: number;
             /** Format: int64 */
+            public_domains: number;
+            series_7d: components["schemas"]["PublicStatsSeries7d"];
+            top_public_domains: components["schemas"]["PublicStatsDomainRank"][];
+            /** Format: int64 */
             users: number;
             /** Format: int64 */
             verified_domains: number;
+        };
+        PublicStatsDomainRank: {
+            label: string;
+            /** Format: int64 */
+            today: number;
+            /** Format: int64 */
+            total: number;
+        };
+        PublicStatsSeries7d: {
+            api_calls: number[];
+            days: string[];
+            mailboxes: number[];
+            users: number[];
         };
         QuotaDimensionUsage: {
             /**
