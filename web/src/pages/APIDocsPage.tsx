@@ -31,7 +31,8 @@ import { generateCode, codeGenLabel, type CodeGenLang } from '../lib/codegen';
 import { ParamBuilder } from '../components/api-explorer/ParamBuilder';
 import { ResponsePanel, type ExplorerResult } from '../components/api-explorer/ResponsePanel';
 import { ApiKeySelector, type ApiKeySelectorStatus } from '../components/api-explorer/ApiKeySelector';
-import { InfoTip, ConfirmModal } from '../components/shared';
+import { ConfirmModal } from '../components/shared';
+import { DocsChapterHead } from '../components/layout/DocsChapterHead';
 import { ApiDocsArticle } from './ApiDocsArticle';
 import { ApiDocsHero } from './ApiDocsHero';
 import { ApiDocsHistory } from './ApiDocsHistory';
@@ -39,6 +40,7 @@ import { ApiDocsMarkdownPreview } from './ApiDocsMarkdownPreview';
 import { ApiDocsReference } from './ApiDocsReference';
 import { ApiDocsToc, type ApiDocsTocItem } from './ApiDocsToc';
 import '../styles/api-docs.css';
+import '../styles/docs-read.css';
 
 function endpointKey(endpoint: DocEndpoint) {
   return `${endpoint.method} ${endpoint.path}`;
@@ -427,17 +429,11 @@ export function APIDocsPage() {
   const sendLabel = apiKeyStatus.revealLoading ? text.apiDocs.apiKeyRevealing : isCalling ? text.apiDocs.sending : text.apiDocs.send;
 
   const tryItSlot = (
-    <section id="try-it" className="api-docs-chapter api-docs-tryit-chapter">
-      <h2>{text.apiDocs.workspaceTitle}</h2>
-      <p className="api-docs-chapter-lead">{text.apiDocs.workspaceDesc}</p>
+    <section id="try-it" className="api-docs-chapter api-docs-tryit-chapter docs-chapter">
+      <DocsChapterHead index={3} title={text.apiDocs.workspaceTitle} />
+      <p className="docs-chapter-lead">{text.apiDocs.workspaceDesc}</p>
       <div className="api-docs-workspace">
         <div className="panel-header api-docs-workspace-header" data-onboarding-target="api-docs-explorer">
-          <div>
-            <h2>
-              {text.apiDocs.workspaceTitle}
-              <InfoTip text={text.apiDocs.workspaceDesc} />
-            </h2>
-          </div>
           <div className="api-docs-explorer-badges">
             <span className={`method-badge method-${selectedEndpoint.method.toLowerCase()}`}>{selectedEndpoint.method}</span>
             <button

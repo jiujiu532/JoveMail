@@ -80,8 +80,9 @@ function TocList({
 }) {
   return (
     <ul className="api-docs-toc-list">
-      {items.map((item) => {
+      {items.map((item, position) => {
         const active = activeId === item.id || item.children?.some((child) => child.id === activeId);
+        const index = position + 1;
         return (
           <li key={item.id}>
             <a
@@ -90,6 +91,9 @@ function TocList({
               aria-current={activeId === item.id ? 'page' : undefined}
               onClick={onNavigate}
             >
+              <span className="docs-toc-index" aria-hidden="true">
+                {String(index).padStart(2, '0')}
+              </span>
               {item.title}
             </a>
             {item.children && item.children.length > 0 && (

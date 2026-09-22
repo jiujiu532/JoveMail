@@ -1612,16 +1612,17 @@ const enUS: typeof zhCN = {
   },
   faq: {
     title: 'Help Center & FAQ',
-    subtitle: 'Grouped by intake, quotas, and the remote plane. Open a question and follow the answer as you go — no need to read the full docs first.',
+    subtitle: 'Grouped by intake, quotas, and the remote plane. Open a question and follow the answer as you go - no need to read the full docs first.',
     toc: 'Contents',
     backHome: 'Back to home',
     sectionCount: '{n} sections',
     questionCount: '{n} questions',
+    questionCountShort: '{n} Qs',
     empty: 'No entries yet'
   },
   blog: {
     title: 'Intake notes & blog',
-    subtitle: 'How to point MX, poll mail with an API key, and what self-hosted intake actually is — written as steps, not slogans.',
+    subtitle: 'How to point MX, poll mail with an API key, and what self-hosted intake actually is. Written as steps, not slogans.',
     articleCount: '{n} articles',
     readingMinutes: '{n} min read',
     empty: 'No articles yet',

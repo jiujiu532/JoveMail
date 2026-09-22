@@ -135,10 +135,25 @@
   scroll-margin-top: 5rem;
 }
 
-.public-prose h2 {
-  padding-bottom: 0.45rem;
-  border-bottom: 1px solid var(--border);
-  font-size: 1.2rem;
+.docs-read .public-prose h2 {
+  display: none;
+}
+
+.docs-read .public-prose h3 {
+  margin: 1.15rem 0 0.45rem;
+  padding: 0;
+  border: 0;
+  font-size: 0.96rem;
+  font-weight: 740;
+  letter-spacing: -0.01em;
+}
+
+.docs-read .public-prose > p:first-child {
+  margin-top: 0;
+}
+
+.docs-intro {
+  margin-bottom: 0.4rem;
 }
 
 .public-prose p,

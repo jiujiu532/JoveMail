@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
+import { DocsChapterHead } from '../components/layout/DocsChapterHead';
 import { generateCode, codeGenLabel, type CodeGenLang, type CodeGenRequest } from '../lib/codegen';
 import type { DocEndpoint } from '../lib/apiDocs';
 import { endpointTitle, explorerDefaults } from '../lib/apiDocs';
@@ -18,6 +19,7 @@ export type ScenarioStep = {
 
 export type ScenarioSectionProps = {
   id: string;
+  index: number;
   title: string;
   applicable: string;
   prerequisites: string[];
@@ -34,6 +36,7 @@ const CODE_LANGS: CodeGenLang[] = ['curl', 'fetch', 'python'];
 
 export function ScenarioSection({
   id,
+  index,
   title,
   applicable,
   prerequisites,
@@ -49,13 +52,9 @@ export function ScenarioSection({
   const paramSteps = steps.filter((step) => step.endpoint);
 
   return (
-    <section id={id} className="api-docs-chapter">
-      <h2>{title}</h2>
-
-      <div className="api-docs-scenario-block">
-        <h3>适用情形</h3>
-        <p>{applicable}</p>
-      </div>
+    <section id={id} className="api-docs-chapter docs-chapter">
+      <DocsChapterHead index={index} title={title} />
+      <p className="docs-chapter-lead">{applicable}</p>
 
       <div className="api-docs-scenario-block">
         <h3>前置条件</h3>

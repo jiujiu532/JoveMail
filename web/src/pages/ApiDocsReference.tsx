@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Lock, Search } from 'lucide-react';
+import { DocsChapterHead } from '../components/layout/DocsChapterHead';
 import { InfoTip } from '../components/shared';
 import {
   DOC_RESOURCE_GROUP_ORDER,
@@ -69,9 +70,9 @@ export function ApiDocsReference({ endpoints, language, onTryEndpoint }: ApiDocs
   }, [endpoints]);
 
   return (
-    <section id="reference" className="api-docs-chapter">
-      <h2>接口速查</h2>
-      <p className="api-docs-chapter-lead">
+    <section id="reference" className="api-docs-chapter docs-chapter">
+      <DocsChapterHead index={8} title="接口速查" />
+      <p className="docs-chapter-lead">
         若你在写自动化脚本或 Agent，优先使用标注为「API Key 可调」的端点。
         标注「仅网页会话」的接口只能在已登录控制台中调用，不能用 X-API-Key 从脚本调用。
       </p>

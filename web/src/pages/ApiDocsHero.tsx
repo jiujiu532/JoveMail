@@ -1,8 +1,9 @@
-import { BookOpen, Bot, Check, Copy, Download, Link2 } from 'lucide-react';
+import { Bot, Check, Copy, Download, Link2 } from 'lucide-react';
 import { useText } from '../locales';
 import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
 import { downloadMarkdown } from '../lib/download';
+import { API_OPENAPI_JSON_PATH } from '../lib/apiDocs';
 
 interface ApiDocsHeroProps {
   markdownURL: string;
@@ -16,59 +17,58 @@ export function ApiDocsHero({ markdownURL, skillURL, prompt, markdown }: ApiDocs
   const [docsCopied, markDocsCopied] = useCopyState();
   const [skillCopied, markSkillCopied] = useCopyState();
   const [promptCopied, markPromptCopied] = useCopyState();
+  const openapiURL = new URL(API_OPENAPI_JSON_PATH, markdownURL).href;
 
   return (
     <section className="api-docs-hero">
       <div className="api-docs-hero-copy">
-        <span className="home-kicker">
-          <BookOpen size={14} />
-          {text.page['api-docs']}
-        </span>
         <h1>{text.apiDocs.title}</h1>
-        <p>{text.apiDocs.desc}</p>
+        <div className="public-page-chips docs-meta-links api-docs-hero-chips">
+          <a href={markdownURL}>{text.docsPublic.markdown}</a>
+          <a href={skillURL}>{text.docsPublic.skill}</a>
+          <a href={openapiURL}>{text.docsPublic.openapi}</a>
+        </div>
+        <p className="docs-chapter-lead api-docs-hero-lead">{text.apiDocs.desc}</p>
       </div>
 
-      <div className="api-docs-handoff-grid">
-        <article className="api-docs-handoff-card api-docs-md-card">
-          <div className="api-docs-handoff-icon">
-            <BookOpen size={18} />
-          </div>
-          <div>
-            <h2>{text.apiDocs.mdLink}</h2>
-            <p>{text.apiDocs.mdLinkHint}</p>
-            <code>{markdownURL}</code>
-            <div className="api-docs-mini-actions">
-              <button className="btn-secondary" onClick={() => { copy(markdownURL, { toastMessage: text.apiDocs.docsLinkCopied }); markDocsCopied(); }}>
-                {docsCopied ? <Check size={15} /> : <Link2 size={15} />}
-                {docsCopied ? text.common.copied : text.common.copyMdLink}
-              </button>
-              <button className="btn-primary" onClick={() => downloadMarkdown('jovemail-api-docs.md', markdown)}>
-                <Download size={15} />
-                {text.common.exportMd}
-              </button>
-            </div>
-          </div>
-        </article>
-        <article className="api-docs-handoff-card">
-          <div className="api-docs-handoff-icon">
-            <Bot size={18} />
-          </div>
-          <div>
-            <h2>{text.apiDocs.skillLink}</h2>
-            <p>{text.apiDocs.skillLinkHint}</p>
-            <code>{skillURL}</code>
-            <div className="api-docs-mini-actions">
-              <button className="btn-secondary" onClick={() => { copy(skillURL, { toastMessage: text.apiDocs.skillLinkCopied }); markSkillCopied(); }}>
-                {skillCopied ? <Check size={15} /> : <Link2 size={15} />}
-                {skillCopied ? text.common.copied : text.apiDocs.copySkillLink}
-              </button>
-              <button className="btn-secondary" onClick={() => { copy(prompt, { toastMessage: text.apiDocs.skillPromptCopied }); markPromptCopied(); }}>
-                {promptCopied ? <Check size={15} /> : <Copy size={15} />}
-                {promptCopied ? text.common.copied : text.apiDocs.copySkillPrompt}
-              </button>
-            </div>
-          </div>
-        </article>
+      <div className="docs-ai-actions api-docs-hero-actions">
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => {
+            copy(markdownURL, { toastMessage: text.apiDocs.docsLinkCopied });
+            markDocsCopied();
+          }}
+        >
+          {docsCopied ? <Check size={15} /> : <Link2 size={15} />}
+          {docsCopied ? text.common.copied : text.common.copyMdLink}
+        </button>
+        <button type="button" className="btn-secondary" onClick={() => downloadMarkdown('jovemail-api-docs.md', markdown)}>
+          <Download size={15} />
+          {text.common.exportMd}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => {
+            copy(skillURL, { toastMessage: text.apiDocs.skillLinkCopied });
+            markSkillCopied();
+          }}
+        >
+          {skillCopied ? <Check size={15} /> : <Bot size={15} />}
+          {skillCopied ? text.common.copied : text.apiDocs.copySkillLink}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => {
+            copy(prompt, { toastMessage: text.apiDocs.skillPromptCopied });
+            markPromptCopied();
+          }}
+        >
+          {promptCopied ? <Check size={15} /> : <Copy size={15} />}
+          {promptCopied ? text.common.copied : text.apiDocs.copySkillPrompt}
+        </button>
       </div>
     </section>
   );

@@ -50,7 +50,7 @@
   line-height: 1.12;
 }
 
-.public-page-head p {
+.public-page-head p:not(.public-page-lead) {
   margin: 0;
   max-width: 42rem;
   color: var(--muted);

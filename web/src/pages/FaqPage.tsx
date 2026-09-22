@@ -1,4 +1,5 @@
 import { faqSectionsFor } from '../content/faq';
+import { DocsChapterHead } from '../components/layout/DocsChapterHead';
 import { PublicChrome } from '../components/layout/PublicChrome';
 import { PublicToc } from '../components/layout/PublicToc';
 import { useScrollSpy } from '../hooks/useScrollSpy';
@@ -6,6 +7,7 @@ import { simpleMarkdownToHTML } from '../lib/markdown';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
 import '../styles/faq.css';
+import '../styles/docs-read.css';
 
 type FaqPageProps = {
   signedIn?: boolean;
@@ -23,10 +25,11 @@ export function FaqPage({ signedIn }: FaqPageProps) {
     <PublicChrome signedIn={signedIn} active="faq">
       <div className={`faq-layout${sections.length > 0 ? ' faq-layout-with-toc' : ''}`}>
         <PublicToc
-          items={sections.map((section) => ({
+          items={sections.map((section, index) => ({
             id: section.slug,
             href: `/faq#${section.slug}`,
-            label: section.title
+            label: section.title,
+            index: index + 1
           }))}
           activeId={activeId}
           label={text.faq.toc}
@@ -41,18 +44,24 @@ export function FaqPage({ signedIn }: FaqPageProps) {
             </div>
             <p className="public-page-lead">{text.faq.subtitle}</p>
           </header>
-          {sections.map((section) => (
-            <section key={section.slug} id={section.slug} className="faq-section">
-              <h2>{section.title}</h2>
-              {section.questions.map((question) => (
-                <details key={question.id} id={question.id} className="faq-item">
-                  <summary>{question.question}</summary>
-                  <div
-                    className="faq-answer"
-                    dangerouslySetInnerHTML={{ __html: simpleMarkdownToHTML(question.answer) }}
-                  />
-                </details>
-              ))}
+          {sections.map((section, index) => (
+            <section key={section.slug} id={section.slug} className="faq-section docs-chapter">
+              <DocsChapterHead
+                index={index + 1}
+                title={section.title}
+                meta={text.faq.questionCountShort.replace('{n}', String(section.questions.length))}
+              />
+              <div className="faq-items">
+                {section.questions.map((question) => (
+                  <details key={question.id} id={question.id} className="faq-item">
+                    <summary>{question.question}</summary>
+                    <div
+                      className="faq-answer"
+                      dangerouslySetInnerHTML={{ __html: simpleMarkdownToHTML(question.answer) }}
+                    />
+                  </details>
+                ))}
+              </div>
             </section>
           ))}
         </div>

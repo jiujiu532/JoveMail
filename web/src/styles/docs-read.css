@@ -1,0 +1,118 @@
+/* FAQ / 公共文档 / 控制台 API 文档共用的阅读层级。 */
+
+.docs-chapter {
+  min-width: 0;
+  padding: 1.85rem 0 0.4rem;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: 5rem;
+}
+
+.api-docs-article > .docs-chapter:first-of-type {
+  border-top: 0;
+  padding-top: 0.2rem;
+}
+
+.docs-chapter-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.75rem;
+  row-gap: 0.18rem;
+  align-items: baseline;
+  margin: 0 0 0.95rem;
+}
+
+.docs-chapter-index {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 780;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+
+.docs-chapter-head h2 {
+  margin: 0;
+  font-size: clamp(1.22rem, 2.1vw, 1.55rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.docs-chapter-meta {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.docs-chapter-lead,
+.docs-read .docs-chapter-lead,
+.public-prose p.docs-chapter-lead {
+  max-width: 46rem;
+  margin: 0 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--soft) 62%, var(--background));
+  padding: 0.85rem 1rem;
+  color: var(--foreground);
+  font-size: 0.94rem;
+  font-weight: 520;
+  line-height: 1.7;
+}
+
+.docs-ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.docs-ai-actions .btn-secondary,
+.docs-ai-actions a.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.public-page-chips,
+.docs-meta-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.public-page-chip,
+.docs-meta-links a {
+  display: inline-flex;
+  align-items: center;
+  height: 1.7rem;
+  padding: 0 0.62rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--foreground);
+  font-size: 0.72rem;
+  font-weight: 720;
+  text-decoration: none;
+}
+
+.docs-meta-links a:hover {
+  background: var(--background);
+}
+
+.docs-toc-index {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 1.35rem;
+  color: inherit;
+  font-size: 0.68rem;
+  font-weight: 780;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  opacity: 0.62;
+}
+
+.public-toc-list a.active .docs-toc-index,
+.api-docs-toc-link.active .docs-toc-index {
+  opacity: 0.88;
+}

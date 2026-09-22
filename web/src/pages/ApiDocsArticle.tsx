@@ -4,6 +4,7 @@ import {
   type DocEndpoint
 } from '../lib/apiDocs';
 import type { Language } from '../store';
+import { DocsChapterHead } from '../components/layout/DocsChapterHead';
 import {
   MailPlanesDiagram,
   PrivateDomainFlowDiagram,
@@ -187,9 +188,9 @@ export function ApiDocsArticle({
 
   return (
     <>
-      <section id="quickstart" className="api-docs-chapter">
-        <h2>快速开始</h2>
-        <p className="api-docs-chapter-lead">
+      <section id="quickstart" className="api-docs-chapter docs-chapter">
+        <DocsChapterHead index={1} title="快速开始" />
+        <p className="docs-chapter-lead">
           目标：用 API Key 在约 5 分钟内生成一个邮箱，并读到发往该地址的第一封未读邮件。
           把文档中的 Base URL 换成你自己的 JoveMail 实例地址；请求头统一使用
           {' '}
@@ -252,7 +253,7 @@ export function ApiDocsArticle({
           </li>
         </ol>
 
-        <p className="api-docs-chapter-lead">
+        <p>
           建议每 3 秒轮询一次，最长约 120 秒。
           <code>has_email=false</code>
           {' '}
@@ -263,9 +264,9 @@ export function ApiDocsArticle({
         </p>
       </section>
 
-      <section id="concepts" className="api-docs-chapter">
-        <h2>核心概念</h2>
-        <p className="api-docs-chapter-lead">
+      <section id="concepts" className="api-docs-chapter docs-chapter">
+        <DocsChapterHead index={2} title="核心概念" />
+        <p className="docs-chapter-lead">
           JoveMail 在同一工作区管理两类邮箱，读取路径互不相通。混用首方与远程平面是最常见的集成错误。
         </p>
 
@@ -318,7 +319,7 @@ export function ApiDocsArticle({
             ：公开元数据与公开分享消费端；分享靠不可猜测 token/key，不要额外塞 API Key。
           </li>
         </ul>
-        <p className="api-docs-chapter-lead">
+        <p>
           硬边界：远程连接的创建 / 同步 / 管理是 Web 会话端点；API Key 自动化取远程信只走
           {' '}
           <code>/api/remote-mail*</code>
@@ -353,7 +354,7 @@ export function ApiDocsArticle({
 
         <h3>私有域名生效流程</h3>
         <PrivateDomainFlowDiagram />
-        <p className="api-docs-chapter-lead">
+        <p>
           生成邮箱前先调
           {' '}
           <code>GET /api/domains/available</code>
@@ -367,7 +368,7 @@ export function ApiDocsArticle({
         </p>
 
         <h3>配额与响应信封</h3>
-        <p className="api-docs-chapter-lead">
+        <p>
           API Key 成功/失败响应可能带
           {' '}
           <code>usage</code>
@@ -390,6 +391,7 @@ export function ApiDocsArticle({
 
       <ScenarioSection
         id="scenario-verification-code"
+        index={4}
         title="场景：接收注册验证码"
         applicable="目标网站注册/登录会向邮箱发验证码或激活链接，你需要在自动化脚本里生成临时地址、等待邮件并提取验证码。"
         prerequisites={[
@@ -412,6 +414,7 @@ export function ApiDocsArticle({
 
       <ScenarioSection
         id="scenario-bulk-mailbox"
+        index={5}
         title="场景：批量创建测试邮箱"
         applicable="联调、压测或批量为多账号准备独立收件地址，并在结束后按需清理邮箱或清空邮件。"
         prerequisites={[
@@ -431,6 +434,7 @@ export function ApiDocsArticle({
 
       <ScenarioSection
         id="scenario-remote-mailbox"
+        index={6}
         title="场景：接入已有 Gmail/Outlook"
         applicable="你已有 Gmail 或 Outlook 邮箱，希望在 JoveMail 里管理连接，并让自动化脚本按地址取信。"
         prerequisites={[
@@ -452,6 +456,7 @@ export function ApiDocsArticle({
 
       <ScenarioSection
         id="scenario-share"
+        index={7}
         title="场景：把邮箱分享给同事"
         applicable="需要把某个收件箱只读分享给同事或外部协作者，对方无需登录你的控制台。"
         prerequisites={[
@@ -472,9 +477,9 @@ export function ApiDocsArticle({
 
       {referenceSlot}
 
-      <section id="errors" className="api-docs-chapter">
-        <h2>错误码与排查</h2>
-        <p className="api-docs-chapter-lead">
+      <section id="errors" className="api-docs-chapter docs-chapter">
+        <DocsChapterHead index={9} title="错误码与排查" />
+        <p className="docs-chapter-lead">
           控制流程请优先看 HTTP 状态码与响应体里的
           {' '}
           <code>success</code>

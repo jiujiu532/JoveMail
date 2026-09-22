@@ -5,6 +5,7 @@ export type PublicTocItem = {
   id: string;
   href: string;
   label: string;
+  index?: number;
 };
 
 type PublicTocProps = {
@@ -46,13 +47,13 @@ function TocList({
   activeId: string;
   layoutId: string;
 }) {
-  // null/undefined 也按减弱动效处理，避免首帧把 inverted 文字画在空背景上。
   const reduceMotion = useReducedMotion() !== false;
 
   return (
     <ul className="public-toc-list">
-      {items.map((item) => {
+      {items.map((item, position) => {
         const active = activeId === item.id;
+        const index = item.index ?? position + 1;
         return (
           <li key={item.id}>
             <a
@@ -68,6 +69,9 @@ function TocList({
                   aria-hidden="true"
                 />
               ) : null}
+              <span className="docs-toc-index" aria-hidden="true">
+                {String(index).padStart(2, '0')}
+              </span>
               <span className="public-toc-label">{item.label}</span>
               {active ? (
                 reduceMotion ? (

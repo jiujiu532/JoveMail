@@ -1,62 +1,34 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { DocsChapterHead } from '../components/layout/DocsChapterHead';
 import { PublicChrome } from '../components/layout/PublicChrome';
 import { PublicToc } from '../components/layout/PublicToc';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { API_DOCS_MD_PATH, API_OPENAPI_JSON_PATH, API_SKILL_MD_PATH } from '../lib/apiDocs';
 import { simpleMarkdownToHTML } from '../lib/markdown';
-import { stripPublicDocsIntroUrls, tocHeadingLabel } from '../lib/publicDocs';
+import {
+  slugifyDocsHeading,
+  splitPublicDocsHtml,
+  stripPublicDocsIntroUrls,
+  type PublicDocsChapter
+} from '../lib/publicDocs';
 import { useText } from '../locales';
 import '../styles/blog.css';
+import '../styles/docs-read.css';
 
 type PublicDocsPageProps = {
   signedIn?: boolean;
 };
 
-type DocsHeading = {
-  id: string;
-  title: string;
-};
-
-function slugifyHeading(title: string, used: Set<string>) {
-  const base =
-    title
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, '-')
-      .replace(/^-+|-+$/g, '') || 'section';
-  let id = `docs-${base}`;
-  let n = 2;
-  while (used.has(id)) {
-    id = `docs-${base}-${n}`;
-    n += 1;
-  }
-  used.add(id);
-  return id;
-}
-
-function isInlineTocTitle(title: string) {
-  const normalized = title.trim().toLowerCase();
-  return normalized === '目录' || normalized === 'contents' || normalized === 'table of contents';
-}
-
 function renderDocsMarkdown(markdown: string) {
-  const headings: DocsHeading[] = [];
   const used = new Set<string>();
   let html = simpleMarkdownToHTML(stripPublicDocsIntroUrls(markdown)).replace(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/i, '');
-  html = html.replace(/<h([23])>([\s\S]*?)<\/h\1>/g, (_match, level: string, inner: string) => {
+  html = html.replace(/<h2>([\s\S]*?)<\/h2>/g, (_match, inner: string) => {
     const title = inner.replace(/<[^>]+>/g, '').trim();
-    if (level === '2' && isInlineTocTitle(title)) {
-      return '<h2 class="docs-inline-toc" hidden></h2>';
-    }
-    if (level === '2') {
-      const id = slugifyHeading(title, used);
-      headings.push({ id, title });
-      return `<h2 id="${id}">${inner}</h2>`;
-    }
-    return `<h3>${inner}</h3>`;
+    const id = slugifyDocsHeading(title, used);
+    return `<h2 id="${id}">${inner}</h2>`;
   });
-  html = html.replace(/<h2 class="docs-inline-toc" hidden><\/h2>\s*<(ul|ol)>[\s\S]*?<\/\1>/, '');
-  return { html, headings };
+  return splitPublicDocsHtml(html);
 }
 
 async function fetchDocsMarkdown() {
@@ -85,20 +57,21 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
     retry: false
   });
   const rendered = useMemo(
-    () => (docs.data ? renderDocsMarkdown(docs.data) : { html: '', headings: [] as DocsHeading[] }),
+    () => (docs.data ? renderDocsMarkdown(docs.data) : { introHtml: '', chapters: [] as PublicDocsChapter[] }),
     [docs.data]
   );
-  const headingIds = useMemo(() => rendered.headings.map((heading) => heading.id), [rendered.headings]);
+  const headingIds = useMemo(() => rendered.chapters.map((chapter) => chapter.id), [rendered.chapters]);
   const activeId = useScrollSpy(headingIds);
 
   return (
     <PublicChrome signedIn={signedIn} active="docs">
-      <div className={`docs-layout${rendered.headings.length > 0 ? ' docs-layout-with-toc' : ''}`}>
+      <div className={`docs-layout${rendered.chapters.length > 0 ? ' docs-layout-with-toc' : ''}`}>
         <PublicToc
-          items={rendered.headings.map((heading) => ({
-            id: heading.id,
-            href: `/docs#${heading.id}`,
-            label: tocHeadingLabel(heading.title)
+          items={rendered.chapters.map((chapter) => ({
+            id: chapter.id,
+            href: `/docs#${chapter.id}`,
+            label: chapter.label,
+            index: chapter.index
           }))}
           activeId={activeId}
           label={text.faq.toc}
@@ -119,7 +92,17 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
           ) : docs.isLoading ? (
             <p className="public-empty">{text.common.loading}</p>
           ) : (
-            <div className="public-prose" dangerouslySetInnerHTML={{ __html: rendered.html }} />
+            <>
+              {rendered.introHtml.trim() ? (
+                <div className="public-prose docs-intro" dangerouslySetInnerHTML={{ __html: rendered.introHtml }} />
+              ) : null}
+              {rendered.chapters.map((chapter) => (
+                <section key={chapter.id} id={chapter.id} className="docs-chapter">
+                  <DocsChapterHead index={chapter.index} title={chapter.label} />
+                  <div className="public-prose" dangerouslySetInnerHTML={{ __html: chapter.html }} />
+                </section>
+              ))}
+            </>
           )}
         </div>
       </div>

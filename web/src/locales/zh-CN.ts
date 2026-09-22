@@ -1618,6 +1618,7 @@ const zhCN = {
     backHome: '返回首页',
     sectionCount: '{n} 个板块',
     questionCount: '{n} 个问题',
+    questionCountShort: '{n} 问',
     empty: '暂无条目'
   },
   blog: {
@@ -1649,7 +1650,7 @@ const zhCN = {
     skill: 'Skill',
     openapi: 'OpenAPI',
     loadError: '文档加载失败'
-  }
+  },
 };
 
 export default zhCN;
