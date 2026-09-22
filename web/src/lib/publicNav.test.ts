@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  PUBLIC_HASH_EVENT,
   PUBLIC_NAV_EVENT,
   PUBLIC_NAV_ITEMS,
   handlePublicSpaClick,
+  hashTargetId,
   isPublicSpaPath,
   navigatePublic
 } from './publicNav';
@@ -37,20 +39,56 @@ describe('public nav', () => {
     expect(isPublicSpaPath('/api/public-stats')).toBe(false);
   });
 
+  it('decodes hash targets for TOC ids', () => {
+    expect(hashTargetId('#troubleshooting')).toBe('troubleshooting');
+    expect(hashTargetId('#docs-%E6%8E%92%E6%9F%A5')).toBe('docs-排查');
+    expect(hashTargetId('#')).toBe('');
+    expect(hashTargetId('#/pricing')).toBe('');
+    expect(hashTargetId('#/api-docs')).toBe('');
+  });
+
   it('pushState-navigates without dispatching when only the hash changes', () => {
     window.history.replaceState(null, '', '/faq');
     const pushed = vi.spyOn(window.history, 'pushState');
     const dispatched: string[] = [];
     const onNav = (event: Event) => dispatched.push(event.type);
+    const onHash = (event: Event) => dispatched.push(event.type);
     window.addEventListener(PUBLIC_NAV_EVENT, onNav);
+    window.addEventListener(PUBLIC_HASH_EVENT, onHash);
 
     navigatePublic('/faq#getting-started');
 
     expect(pushed).toHaveBeenCalled();
     expect(window.location.pathname).toBe('/faq');
     expect(window.location.hash).toBe('#getting-started');
-    expect(dispatched).toEqual([]);
+    expect(dispatched).toEqual([PUBLIC_HASH_EVENT]);
     window.removeEventListener(PUBLIC_NAV_EVENT, onNav);
+    window.removeEventListener(PUBLIC_HASH_EVENT, onHash);
+  });
+
+  it('re-notifies hash listeners when the same TOC link is clicked again', () => {
+    window.history.replaceState(null, '', '/faq#troubleshooting');
+    const dispatched: string[] = [];
+    const onHash = (event: Event) => dispatched.push(event.type);
+    window.addEventListener(PUBLIC_HASH_EVENT, onHash);
+
+    navigatePublic('/faq#troubleshooting');
+
+    expect(dispatched).toEqual([PUBLIC_HASH_EVENT]);
+    window.removeEventListener(PUBLIC_HASH_EVENT, onHash);
+  });
+
+  it('notifies hash listeners when a TOC hash is cleared on the same path', () => {
+    window.history.replaceState(null, '', '/faq#troubleshooting');
+    const dispatched: string[] = [];
+    const onHash = (event: Event) => dispatched.push(event.type);
+    window.addEventListener(PUBLIC_HASH_EVENT, onHash);
+
+    navigatePublic('/faq');
+
+    expect(window.location.hash).toBe('');
+    expect(dispatched).toEqual([PUBLIC_HASH_EVENT]);
+    window.removeEventListener(PUBLIC_HASH_EVENT, onHash);
   });
 
   it('notifies App when the pathname changes', () => {

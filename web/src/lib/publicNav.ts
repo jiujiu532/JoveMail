@@ -12,6 +12,9 @@ export const PUBLIC_NAV_ITEMS: Array<{ id: PublicNavId; href: string }> = [
 /** pushState 不会触发 popstate，App 靠这个事件同步 pathname 路由。 */
 export const PUBLIC_NAV_EVENT = 'jovemail:public-nav';
 
+/** pushState 改 hash 也不会触发 hashchange；目录高亮靠这个事件同步。 */
+export const PUBLIC_HASH_EVENT = 'jovemail:public-hash';
+
 const PUBLIC_SPA_PATHS = new Set([
   '/',
   '/pricing',
@@ -35,19 +38,28 @@ function currentLocationKey() {
   return `${window.location.pathname}${window.location.search}${window.location.hash}`;
 }
 
-function scrollToHash(hash: string) {
+export function hashTargetId(hash: string): string {
   const raw = hash.replace(/^#/, '');
-  let id = raw;
+  // `#/pricing` 这类是应用路由，不是 FAQ/文档目录 id。
+  if (!raw || raw.startsWith('/')) return '';
   try {
-    id = decodeURIComponent(raw);
+    return decodeURIComponent(raw);
   } catch {
-    id = raw;
+    return raw;
   }
+}
+
+function scrollToHash(hash: string) {
+  const id = hashTargetId(hash);
   if (!id) {
     window.scrollTo(0, 0);
     return;
   }
   document.getElementById(id)?.scrollIntoView();
+}
+
+function notifyHash() {
+  window.dispatchEvent(new Event(PUBLIC_HASH_EVENT));
 }
 
 export function navigatePublic(href: string) {
@@ -57,8 +69,12 @@ export function navigatePublic(href: string) {
   const samePath = url.pathname === window.location.pathname && url.search === window.location.search;
 
   if (next === current) {
-    if (url.hash) scrollToHash(url.hash);
-    else window.scrollTo(0, 0);
+    if (url.hash) {
+      scrollToHash(url.hash);
+      notifyHash();
+    } else {
+      window.scrollTo(0, 0);
+    }
     return;
   }
 
@@ -66,12 +82,16 @@ export function navigatePublic(href: string) {
 
   if (samePath) {
     scrollToHash(url.hash);
+    notifyHash();
     return;
   }
 
   window.dispatchEvent(new Event(PUBLIC_NAV_EVENT));
   if (url.hash) {
-    window.setTimeout(() => scrollToHash(url.hash), 0);
+    window.setTimeout(() => {
+      scrollToHash(url.hash);
+      notifyHash();
+    }, 0);
   } else {
     window.scrollTo(0, 0);
   }

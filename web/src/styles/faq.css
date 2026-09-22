@@ -1,20 +1,15 @@
-.faq-page {
-  display: grid;
-  gap: 0.4rem;
-}
-
-.faq-intro {
-  margin-bottom: 1.35rem;
-}
-
 .faq-layout {
   display: grid;
-  gap: 1.25rem;
+  gap: 1.5rem;
 }
 
 .faq-main {
   display: grid;
   gap: 1.6rem;
+}
+
+.faq-main .public-page-head {
+  margin-bottom: 0;
 }
 
 .faq-section {
@@ -143,9 +138,9 @@
 
 @media (min-width: 960px) {
   .faq-layout-with-toc {
-    grid-template-columns: 13.5rem minmax(0, 1fr);
+    grid-template-columns: 14.5rem minmax(0, 1fr);
     align-items: start;
-    gap: 2rem;
+    gap: 2.2rem;
   }
 }
 

@@ -21,43 +21,40 @@ export function FaqPage({ signedIn }: FaqPageProps) {
 
   return (
     <PublicChrome signedIn={signedIn} active="faq">
-      <div className="faq-page">
-        <header className="public-page-head faq-intro">
-          <h1>{text.faq.title}</h1>
-          <div className="public-page-chips">
-            <span className="public-page-chip">{text.faq.sectionCount.replace('{n}', String(sections.length))}</span>
-            <span className="public-page-chip">{text.faq.questionCount.replace('{n}', String(questionCount))}</span>
-          </div>
-          <p className="public-page-lead">{text.faq.subtitle}</p>
-        </header>
-
-        <div className={`faq-layout${sections.length > 0 ? ' faq-layout-with-toc' : ''}`}>
-          <PublicToc
-            items={sections.map((section) => ({
-              id: section.slug,
-              href: `/faq#${section.slug}`,
-              label: section.title
-            }))}
-            activeId={activeId}
-            label={text.faq.toc}
-            layoutId="faq-toc"
-          />
-          <div className="faq-main">
-            {sections.map((section) => (
-              <section key={section.slug} id={section.slug} className="faq-section">
-                <h2>{section.title}</h2>
-                {section.questions.map((question) => (
-                  <details key={question.id} id={question.id} className="faq-item">
-                    <summary>{question.question}</summary>
-                    <div
-                      className="faq-answer"
-                      dangerouslySetInnerHTML={{ __html: simpleMarkdownToHTML(question.answer) }}
-                    />
-                  </details>
-                ))}
-              </section>
-            ))}
-          </div>
+      <div className={`faq-layout${sections.length > 0 ? ' faq-layout-with-toc' : ''}`}>
+        <PublicToc
+          items={sections.map((section) => ({
+            id: section.slug,
+            href: `/faq#${section.slug}`,
+            label: section.title
+          }))}
+          activeId={activeId}
+          label={text.faq.toc}
+          layoutId="faq-toc"
+        />
+        <div className="faq-main">
+          <header className="public-page-head">
+            <h1>{text.faq.title}</h1>
+            <div className="public-page-chips">
+              <span className="public-page-chip">{text.faq.sectionCount.replace('{n}', String(sections.length))}</span>
+              <span className="public-page-chip">{text.faq.questionCount.replace('{n}', String(questionCount))}</span>
+            </div>
+            <p className="public-page-lead">{text.faq.subtitle}</p>
+          </header>
+          {sections.map((section) => (
+            <section key={section.slug} id={section.slug} className="faq-section">
+              <h2>{section.title}</h2>
+              {section.questions.map((question) => (
+                <details key={question.id} id={question.id} className="faq-item">
+                  <summary>{question.question}</summary>
+                  <div
+                    className="faq-answer"
+                    dangerouslySetInnerHTML={{ __html: simpleMarkdownToHTML(question.answer) }}
+                  />
+                </details>
+              ))}
+            </section>
+          ))}
         </div>
       </div>
     </PublicChrome>
