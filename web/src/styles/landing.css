@@ -1225,6 +1225,12 @@
   gap: 0.45rem;
 }
 
+.landing-header-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
 .landing-header .landing-nav-icon {
   width: 2.4rem;
   height: 2.4rem;
@@ -1725,6 +1731,15 @@
 }
 
 @media (max-width: 560px) {
+  .landing-header-actions {
+    gap: 0.12rem;
+  }
+
+  .landing-header .landing-nav-icon {
+    width: 2.05rem;
+    height: 2.05rem;
+  }
+
   .landing-header {
     top: 0.5rem;
     height: 3.55rem;

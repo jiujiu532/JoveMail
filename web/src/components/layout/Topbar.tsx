@@ -15,8 +15,9 @@ import { sseStream } from '../../lib/sse';
 import { displayName, displaySubtitle } from '../../lib/userDisplay';
 import { AppLogo } from '../shared/AppLogo';
 import { UserAvatar } from '../shared';
-import { HeaderSettings } from './HeaderSettings';
+import { HeaderVersionCheck } from './HeaderVersionCheck';
 import { NotificationBell } from './NotificationBell';
+import { PublicHeaderTools } from './PublicHeaderTools';
 import { UserProfileDialog } from '../../pages/UserProfileDialog';
 
 type TopbarProps = {
@@ -205,7 +206,7 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
               <CircleHelp size={16} />
             </button>
           )}
-          <HeaderSettings user={user} />
+          <PublicHeaderTools tone="console" />
           <div className="header-account" ref={accountMenuRef}>
             <button
               className={`header-account-btn ${accountOpen ? 'header-account-btn-active' : ''}`}
@@ -247,6 +248,7 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
                   <UserCircle size={15} />
                   <span>{text.profile.open}</span>
                 </button>
+                <HeaderVersionCheck user={user} />
                 <button
                   className="header-account-menu-item header-account-logout"
                   type="button"

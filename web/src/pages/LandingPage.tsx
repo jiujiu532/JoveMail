@@ -9,20 +9,19 @@ import type { EmailDelivery, PublicLoginSettings, RegisterCaptcha, RegisterRespo
 import { useText } from '../locales';
 import { useCountUp } from '../hooks/useCountUp';
 import { useCopyState } from '../hooks/useCopyState';
-import { HeaderSettings } from '../components/layout/HeaderSettings';
+import { PublicHeaderTools } from '../components/layout/PublicHeaderTools';
 import { AppLogo } from '../components/shared/AppLogo';
 import { InfoTip, LoadingIndicator } from '../components/shared';
 import { copy } from '../lib/clipboard';
 import { formatDeliveryError, isEmailDeliveryDone, isEmailDeliveryFailed, isEmailDeliveryInProgress, isEmailDeliverySucceeded } from '../lib/emailDelivery';
 import { notifySuccess } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
-import { PUBLIC_NAV_ITEMS } from '../lib/publicNav';
+import { PUBLIC_NAV_ITEMS, navigatePublic } from '../lib/publicNav';
 import { loginWithPasskey } from '../lib/passkeys';
 import { normalizeNicknameInput, validateNicknameInput } from '../lib/userDisplay';
 import '../styles/auth.css';
 import '../styles/layout.css';
 import '../styles/landing.css';
-import '../styles/settings.css';
 
 declare global {
   interface Window {
@@ -234,7 +233,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   }, [registerModeSelectable, resetTurnstile]);
 
   const clearOAuthError = useCallback(() => {
-    window.location.hash = '#/login';
+    navigatePublic('/login');
   }, []);
 
   const focusAuthTab = useCallback((nextMode: 'login' | 'register') => {
@@ -609,11 +608,11 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         <div className="landing-header-actions">
           <nav className="landing-nav">
             {isAuthPage ? (
-              <a className="landing-nav-link landing-nav-icon" href="#/" aria-label={text.login.homeLink || 'Home'}>
+              <a className="landing-nav-link landing-nav-icon" href="/" aria-label={text.login.homeLink || 'Home'}>
                 <Home size={18} />
               </a>
             ) : (
-              <a className="landing-nav-link landing-nav-icon" href="#/login" aria-label={text.login.loginTab}>
+              <a className="landing-nav-link landing-nav-icon" href="/login" aria-label={text.login.loginTab}>
                 <CircleUserRound size={18} />
               </a>
             )}
@@ -621,7 +620,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
               <Github size={17} />
             </a>
           </nav>
-          <HeaderSettings />
+          <PublicHeaderTools />
         </div>
       </header>
 
@@ -983,11 +982,11 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
           {isAuthPage && (
             <p className="auth-page-terms">
               {text.login.termsPrefix || 'By continuing, you agree to our '}
-              <a href="#/terms">{text.login.termsService || 'Terms of Service'}</a>
+              <a href="/terms">{text.login.termsService || 'Terms of Service'}</a>
               {' '}
               {text.login.termsAnd || 'and'}
               {' '}
-              <a href="#/privacy">{text.login.privacyPolicy || 'Privacy Policy'}</a>
+              <a href="/privacy">{text.login.privacyPolicy || 'Privacy Policy'}</a>
               .
             </p>
           )}

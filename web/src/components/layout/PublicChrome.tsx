@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react';
-import { Github } from 'lucide-react';
+import { CircleUserRound, Github } from 'lucide-react';
 import { useText } from '../../locales';
 import { PUBLIC_NAV_ITEMS, type PublicNavId } from '../../lib/publicNav';
 import { AppLogo } from '../shared/AppLogo';
-import { HeaderSettings } from './HeaderSettings';
+import { PublicHeaderTools } from './PublicHeaderTools';
 import '../../styles/auth.css';
 import '../../styles/layout.css';
 import '../../styles/landing.css';
-import '../../styles/settings.css';
 import '../../styles/public.css';
 
 export type { PublicNavId };
@@ -45,12 +44,12 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
         <div className="landing-header-actions">
           <nav className="landing-nav">
             {signedIn ? (
-              <a className="landing-nav-link" href="#/dashboard">
+              <a className="landing-nav-link" href="/">
                 {text.publicNav.openConsole}
               </a>
             ) : (
-              <a className="landing-nav-link" href="#/login">
-                {text.publicNav.signIn}
+              <a className="landing-nav-link landing-nav-icon" href="/login" aria-label={text.publicNav.signIn}>
+                <CircleUserRound size={18} />
               </a>
             )}
             <a
@@ -63,7 +62,7 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
               <Github size={17} />
             </a>
           </nav>
-          <HeaderSettings />
+          <PublicHeaderTools />
         </div>
       </header>
 

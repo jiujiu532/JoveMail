@@ -54,7 +54,6 @@
 .app-header-github:hover,
 .app-header-tutorial:hover,
 .header-settings-btn:hover,
-.header-settings-btn-active,
 .header-account-btn:hover,
 .header-account-btn-active {
   border-color: color-mix(in srgb, var(--focus) 28%, var(--border));
@@ -105,7 +104,12 @@
   gap: 0.42rem;
 }
 
-.header-settings,
+.header-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.12rem;
+}
+
 .header-account {
   position: relative;
   display: flex;
@@ -113,7 +117,12 @@
   align-items: center;
 }
 
-.header-settings-popover,
+.header-account-version {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.2rem 0.12rem 0.35rem;
+}
+
 .header-account-popover {
   position: absolute;
   top: calc(100% + 0.5rem);

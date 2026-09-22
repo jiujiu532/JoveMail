@@ -5,6 +5,7 @@ import { clearStoredRequestHistory } from '../hooks/useRequestHistory';
 import { useAppStore } from '../store';
 import type { MeResponse } from '../types';
 import { captureException } from './monitoring';
+import { navigatePublic } from './publicNav';
 
 const SESSION_EXPIRED_MESSAGE = 'Session expired. Please sign in again.';
 const DEFAULT_ERROR_MESSAGE = 'Request failed. Please try again.';
@@ -92,9 +93,15 @@ export function expireUserSession(queryClient: QueryClient) {
   clearStoredRequestHistory();
   notifySessionExpired();
 
-  if (typeof window !== 'undefined' && !window.location.hash.startsWith('#/login')) {
-    window.location.hash = '#/login';
+  if (typeof window !== 'undefined' && !isAuthPathname(window.location.pathname)) {
+    // 公共页用 pathname；#/login 写在 /faq 上会被公共短路吃掉，登录打不开。
+    navigatePublic('/login');
   }
+}
+
+function isAuthPathname(pathname: string) {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  return normalized === '/login' || normalized === '/register';
 }
 
 export function clearUserSession(queryClient: QueryClient) {

@@ -88,6 +88,24 @@ describe('public nav', () => {
     Object.defineProperty(hashClick, 'target', { value: hashLink });
     expect(handlePublicSpaClick(hashClick)).toBe(false);
 
+    const loginLink = document.createElement('a');
+    loginLink.href = '/login';
+    document.body.appendChild(loginLink);
+    const loginClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(loginClick, 'target', { value: loginLink });
+    expect(handlePublicSpaClick(loginClick)).toBe(true);
+    expect(loginClick.defaultPrevented).toBe(true);
+    expect(window.location.pathname).toBe('/login');
+
+    const homeLink = document.createElement('a');
+    homeLink.href = '/';
+    document.body.appendChild(homeLink);
+    const homeClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(homeClick, 'target', { value: homeLink });
+    expect(handlePublicSpaClick(homeClick)).toBe(true);
+    expect(homeClick.defaultPrevented).toBe(true);
+    expect(window.location.pathname).toBe('/');
+
     const apiLink = document.createElement('a');
     apiLink.href = '/api/docs.md';
     document.body.appendChild(apiLink);
@@ -97,6 +115,8 @@ describe('public nav', () => {
 
     link.remove();
     hashLink.remove();
+    loginLink.remove();
+    homeLink.remove();
     apiLink.remove();
   });
 });

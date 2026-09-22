@@ -159,17 +159,27 @@ describe('clearUserQueryCache', () => {
   it('expireUserSession clears user caches including remote/dns/extractor and keeps public roots', () => {
     const queryClient = createAppQueryClient();
     seedUserAndPublicCaches(queryClient);
-    const originalHash = window.location.hash;
-    window.location.hash = '#/inbox';
+    window.history.replaceState(null, '', '/faq');
 
     expireUserSession(queryClient);
 
     expectUserCachesCleared(queryClient);
     // 会话过期清 me，避免下一屏短暂读到上一用户
     expectPublicCachesKept(queryClient, { expectMe: false });
-    expect(window.location.hash).toBe('#/login');
+    expect(window.location.pathname).toBe('/login');
+    expect(window.location.hash).toBe('');
 
-    window.location.hash = originalHash;
+    window.history.replaceState(null, '', '/#/inbox');
+    expireUserSession(queryClient);
+    expect(window.location.pathname).toBe('/login');
+    expect(window.location.hash).toBe('');
+
+    window.history.replaceState(null, '', '/login#/pricing');
+    expireUserSession(queryClient);
+    expect(window.location.pathname).toBe('/login');
+    expect(window.location.hash).toBe('#/pricing');
+
+    window.history.replaceState(null, '', '/');
     queryClient.clear();
   });
 });
