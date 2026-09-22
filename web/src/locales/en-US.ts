@@ -366,8 +366,13 @@ const enUS: typeof zhCN = {
     previewInbox: 'Test message received',
     previewDomain: '{mx} MX verified',
     previewApi: 'Instance API calls today: {count}',
-    howTitle: 'Three steps',
-    howDesc: 'Resolve, generate, fetch by API',
+    howTitle: 'From DNS to API',
+    howDesc: 'Point MX, create inboxes, then poll mail with the same key.',
+    flowWebhook: 'Webhook push',
+    flowWebhookDesc: 'Notify your scripts when new mail lands',
+    apiSnippetTitle: 'Fetch mail by API',
+    apiSnippetHint: 'The same X-API-Key reads lists and bodies. Full contract is in the API docs.',
+    apiSnippetAria: 'curl example for listing first-party messages',
     featuresSectionTitle: 'Built to keep you using it',
     featuresSectionDesc: 'Less setup, faster intake, quotas and sharing in one console.',
     deployNav: 'Self-host',
@@ -1606,16 +1611,18 @@ const enUS: typeof zhCN = {
     home: 'Home'
   },
   faq: {
-    title: 'Help Center',
-    subtitle: 'Grouped by intake, quotas, and the remote plane. Open a question to read the answer.',
+    title: 'Help Center & FAQ',
+    subtitle: 'Grouped by intake, quotas, and the remote plane. Open a question and follow the answer as you go — no need to read the full docs first.',
     toc: 'Contents',
     backHome: 'Back to home',
+    sectionCount: '{n} sections',
     questionCount: '{n} questions',
     empty: 'No entries yet'
   },
   blog: {
-    title: 'Blog',
-    subtitle: 'Point MX, poll mail with an API key, and what self-hosted intake actually is.',
+    title: 'Intake notes & blog',
+    subtitle: 'How to point MX, poll mail with an API key, and what self-hosted intake actually is — written as steps, not slogans.',
+    articleCount: '{n} articles',
     readingMinutes: '{n} min read',
     empty: 'No articles yet',
     notFound: 'Article not found',
@@ -1635,7 +1642,7 @@ const enUS: typeof zhCN = {
     apiToday: 'API calls today'
   },
   docsPublic: {
-    title: 'API Docs',
+    title: 'API notes & docs',
     subtitle: 'Human-readable API notes. Use OpenAPI for the machine contract, Markdown or Skill for automation.',
     markdown: 'Markdown',
     skill: 'Skill',

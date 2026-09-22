@@ -15,7 +15,10 @@ export function BlogIndexPage({ signedIn }: { signedIn?: boolean }) {
       <div className="blog-page">
         <header className="public-page-head blog-page-head">
           <h1>{text.blog.title}</h1>
-          <p>{text.blog.subtitle}</p>
+          <div className="public-page-chips">
+            <span className="public-page-chip">{text.blog.articleCount.replace('{n}', String(posts.length))}</span>
+          </div>
+          <p className="public-page-lead">{text.blog.subtitle}</p>
         </header>
 
         {posts.length === 0 ? (

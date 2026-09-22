@@ -32,9 +32,7 @@
 .public-lead,
 .blog-card-meta,
 .public-empty,
-.public-text-link,
-.docs-meta-links a,
-.docs-toc a {
+.public-text-link {
   color: var(--muted);
   font-size: 0.88rem;
 }
@@ -134,6 +132,7 @@
 .public-prose h3 {
   margin: 2rem 0 0.7rem;
   letter-spacing: -0.015em;
+  scroll-margin-top: 5rem;
 }
 
 .public-prose h2 {
@@ -197,8 +196,7 @@
 }
 
 .public-prose a,
-.public-text-link,
-.docs-meta-links a {
+.public-text-link {
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 0.18rem;
@@ -214,93 +212,28 @@
   gap: 1.5rem;
 }
 
-.docs-toc {
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.docs-toc-title {
-  margin-bottom: 0.5rem;
-  font-size: 0.78rem;
-  font-weight: 740;
-}
-
-.docs-toc ul {
-  display: grid;
-  gap: 0.12rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.docs-toc a {
-  display: block;
-  padding: 0.28rem 0;
-  color: var(--muted);
-  text-decoration: none;
-}
-
-.docs-toc a:hover {
-  color: var(--foreground);
-}
-
-.docs-toc a.active {
-  color: var(--foreground);
-  font-weight: 720;
-}
-
-.public-prose h2,
-.public-prose h3 {
-  scroll-margin-top: 5rem;
-}
-
 .docs-meta-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .docs-meta-links a {
-  display: inline-flex;
-  align-items: center;
-  height: 1.85rem;
-  padding: 0 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--foreground);
-  font-size: 0.76rem;
-  font-weight: 680;
   text-decoration: none;
 }
 
 .docs-meta-links a:hover {
-  background: var(--soft);
-}
-
-.docs-read .public-read-head {
-  border-bottom: 0;
-  margin-bottom: 0.35rem;
-  padding-bottom: 0;
+  background: var(--background);
 }
 
 @media (min-width: 960px) {
-  .docs-layout {
+  .docs-layout-with-toc {
     grid-template-columns: 14.5rem minmax(0, 1fr);
     align-items: start;
     gap: 2.2rem;
   }
 
-  .docs-toc {
-    position: sticky;
-    top: 5.1rem;
-    padding-bottom: 0;
-    border-bottom: 0;
-    max-height: calc(100vh - 6.5rem);
-    overflow: auto;
-  }
-
-  .docs-read {
+  .docs-layout-with-toc .docs-read {
     max-width: none;
   }
 }

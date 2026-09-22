@@ -12,64 +12,6 @@
   gap: 1.25rem;
 }
 
-.faq-toc {
-  display: none;
-}
-
-.faq-toc-title {
-  margin: 0 0 0.45rem;
-  color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 760;
-}
-
-.faq-toc-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.faq-toc-list a {
-  display: block;
-  border-radius: 0.45rem;
-  color: var(--muted);
-  padding: 0.38rem 0.45rem;
-  font-size: 0.82rem;
-  font-weight: 650;
-  line-height: 1.4;
-  text-decoration: none;
-}
-
-.faq-toc-list a:hover,
-.faq-toc-list a.active {
-  color: var(--foreground);
-}
-
-.faq-toc-list a.active {
-  background: var(--soft);
-}
-
-.faq-toc-mobile {
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 0.75rem;
-}
-
-.faq-toc-mobile > summary {
-  cursor: pointer;
-  color: var(--foreground);
-  font-size: 0.84rem;
-  font-weight: 700;
-  list-style: none;
-}
-
-.faq-toc-mobile > summary::-webkit-details-marker {
-  display: none;
-}
-
-.faq-toc-mobile .faq-toc-list {
-  margin-top: 0.55rem;
-}
-
 .faq-main {
   display: grid;
   gap: 1.6rem;
@@ -200,20 +142,10 @@
 }
 
 @media (min-width: 960px) {
-  .faq-layout {
+  .faq-layout-with-toc {
     grid-template-columns: 13.5rem minmax(0, 1fr);
     align-items: start;
     gap: 2rem;
-  }
-
-  .faq-toc {
-    display: block;
-    position: sticky;
-    top: 5.1rem;
-  }
-
-  .faq-toc-mobile {
-    display: none;
   }
 }
 

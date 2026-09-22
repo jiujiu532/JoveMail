@@ -1,9 +1,10 @@
 import { faqSectionsFor } from '../content/faq';
+import { PublicChrome } from '../components/layout/PublicChrome';
+import { PublicToc } from '../components/layout/PublicToc';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { simpleMarkdownToHTML } from '../lib/markdown';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
-import { PublicChrome } from '../components/layout/PublicChrome';
 import '../styles/faq.css';
 
 type FaqPageProps = {
@@ -22,13 +23,25 @@ export function FaqPage({ signedIn }: FaqPageProps) {
     <PublicChrome signedIn={signedIn} active="faq">
       <div className="faq-page">
         <header className="public-page-head faq-intro">
-          <p className="public-page-kicker">{text.faq.questionCount.replace('{n}', String(questionCount))}</p>
           <h1>{text.faq.title}</h1>
-          <p>{text.faq.subtitle}</p>
+          <div className="public-page-chips">
+            <span className="public-page-chip">{text.faq.sectionCount.replace('{n}', String(sections.length))}</span>
+            <span className="public-page-chip">{text.faq.questionCount.replace('{n}', String(questionCount))}</span>
+          </div>
+          <p className="public-page-lead">{text.faq.subtitle}</p>
         </header>
 
-        <div className="faq-layout">
-          <FaqToc sections={sections} activeId={activeId} label={text.faq.toc} />
+        <div className={`faq-layout${sections.length > 0 ? ' faq-layout-with-toc' : ''}`}>
+          <PublicToc
+            items={sections.map((section) => ({
+              id: section.slug,
+              href: `/faq#${section.slug}`,
+              label: section.title
+            }))}
+            activeId={activeId}
+            label={text.faq.toc}
+            layoutId="faq-toc"
+          />
           <div className="faq-main">
             {sections.map((section) => (
               <section key={section.slug} id={section.slug} className="faq-section">
@@ -48,52 +61,5 @@ export function FaqPage({ signedIn }: FaqPageProps) {
         </div>
       </div>
     </PublicChrome>
-  );
-}
-
-function FaqToc({
-  sections,
-  activeId,
-  label
-}: {
-  sections: Array<{ slug: string; title: string }>;
-  activeId: string;
-  label: string;
-}) {
-  return (
-    <>
-      <details className="faq-toc-mobile">
-        <summary>{label}</summary>
-        <TocList sections={sections} activeId={activeId} />
-      </details>
-      <nav className="faq-toc" aria-label={label}>
-        <div className="faq-toc-title">{label}</div>
-        <TocList sections={sections} activeId={activeId} />
-      </nav>
-    </>
-  );
-}
-
-function TocList({
-  sections,
-  activeId
-}: {
-  sections: Array<{ slug: string; title: string }>;
-  activeId: string;
-}) {
-  return (
-    <ul className="faq-toc-list">
-      {sections.map((section) => (
-        <li key={section.slug}>
-          <a
-            href={`/faq#${section.slug}`}
-            className={activeId === section.slug ? 'active' : undefined}
-            aria-current={activeId === section.slug ? 'location' : undefined}
-          >
-            {section.title}
-          </a>
-        </li>
-      ))}
-    </ul>
   );
 }

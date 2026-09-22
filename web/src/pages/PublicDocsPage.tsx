@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { PublicChrome } from '../components/layout/PublicChrome';
+import { PublicToc } from '../components/layout/PublicToc';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { API_DOCS_MD_PATH, API_OPENAPI_JSON_PATH, API_SKILL_MD_PATH } from '../lib/apiDocs';
 import { simpleMarkdownToHTML } from '../lib/markdown';
@@ -92,34 +93,26 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
 
   return (
     <PublicChrome signedIn={signedIn} active="docs">
-      <div className="docs-layout">
-        {rendered.headings.length > 0 && (
-          <nav className="docs-toc" aria-label={text.faq.toc}>
-            <div className="docs-toc-title">{text.faq.toc}</div>
-            <ul>
-              {rendered.headings.map((heading) => (
-                <li key={heading.id}>
-                  <a
-                    href={`/docs#${heading.id}`}
-                    className={activeId === heading.id ? 'active' : undefined}
-                    aria-current={activeId === heading.id ? 'location' : undefined}
-                  >
-                    {tocHeadingLabel(heading.title)}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        )}
+      <div className={`docs-layout${rendered.headings.length > 0 ? ' docs-layout-with-toc' : ''}`}>
+        <PublicToc
+          items={rendered.headings.map((heading) => ({
+            id: heading.id,
+            href: `/docs#${heading.id}`,
+            label: tocHeadingLabel(heading.title)
+          }))}
+          activeId={activeId}
+          label={text.faq.toc}
+          layoutId="docs-toc"
+        />
         <div className="public-read docs-read">
-          <header className="public-page-head public-read-head">
+          <header className="public-page-head">
             <h1>{text.docsPublic.title}</h1>
-            <p>{text.docsPublic.subtitle}</p>
-            <div className="docs-meta-links">
+            <div className="public-page-chips docs-meta-links">
               <a href={API_DOCS_MD_PATH}>{text.docsPublic.markdown}</a>
               <a href={API_SKILL_MD_PATH}>{text.docsPublic.skill}</a>
               <a href={API_OPENAPI_JSON_PATH}>{text.docsPublic.openapi}</a>
             </div>
+            <p className="public-page-lead">{text.docsPublic.subtitle}</p>
           </header>
           {docs.isError ? (
             <p className="public-empty">{text.docsPublic.loadError}</p>

@@ -1,0 +1,121 @@
+.public-toc {
+  display: none;
+}
+
+.public-toc-title {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 760;
+}
+
+.public-toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.public-toc-list a {
+  position: relative;
+  display: flex;
+  isolation: isolate;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.05rem;
+  border-radius: 0.55rem;
+  color: var(--muted);
+  padding: 0.38rem 0.62rem 0.38rem 0.7rem;
+  font-size: 0.82rem;
+  font-weight: 650;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.public-toc-list a:hover {
+  color: var(--foreground);
+}
+
+.public-toc-list a.active,
+.public-toc-list a.active:hover {
+  color: var(--background);
+  font-weight: 720;
+}
+
+.public-toc-pill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 0.55rem;
+  background: var(--foreground);
+  pointer-events: none;
+}
+
+.public-toc-label {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+.public-toc-dot {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 0.34rem;
+  height: 0.34rem;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--background);
+  pointer-events: none;
+}
+
+.public-toc-list a.public-toc-static.active {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.public-toc-mobile {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.75rem;
+}
+
+.public-toc-mobile > summary {
+  cursor: pointer;
+  color: var(--foreground);
+  font-size: 0.84rem;
+  font-weight: 700;
+  list-style: none;
+}
+
+.public-toc-mobile > summary::-webkit-details-marker {
+  display: none;
+}
+
+.public-toc-mobile .public-toc-list {
+  margin-top: 0.55rem;
+}
+
+@media (min-width: 960px) {
+  .public-toc {
+    display: block;
+    position: sticky;
+    top: 5.1rem;
+    max-height: calc(100vh - 6.5rem);
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+
+  .public-toc-mobile {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .public-toc-pill,
+  .public-toc-dot {
+    transition: none;
+  }
+
+  .public-toc-list a.active {
+    background: var(--foreground);
+  }
+}

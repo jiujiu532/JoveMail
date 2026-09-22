@@ -38,29 +38,63 @@
 
 .public-page-head {
   display: grid;
-  gap: 0.45rem;
+  gap: 0.7rem;
   margin-bottom: 1.6rem;
 }
 
 .public-page-head h1 {
   margin: 0;
-  font-size: clamp(1.7rem, 3vw, 2.15rem);
-  font-weight: 780;
-  letter-spacing: -0.035em;
+  font-size: clamp(1.85rem, 3.4vw, 2.45rem);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1.12;
 }
 
 .public-page-head p {
   margin: 0;
-  max-width: 38rem;
+  max-width: 42rem;
   color: var(--muted);
   font-size: 0.95rem;
-  line-height: 1.65;
+  line-height: 1.7;
 }
 
 .public-page-kicker {
   color: var(--muted);
   font-size: 0.75rem;
   font-weight: 700;
+}
+
+.public-page-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.public-page-chip,
+.docs-meta-links a {
+  display: inline-flex;
+  align-items: center;
+  height: 1.7rem;
+  padding: 0 0.62rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--foreground);
+  font-size: 0.72rem;
+  font-weight: 720;
+}
+
+.public-page-lead {
+  max-width: 46rem;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--soft) 62%, var(--background));
+  padding: 0.85rem 1rem;
+  color: var(--foreground);
+  font-size: 0.94rem;
+  font-weight: 520;
+  line-height: 1.7;
 }
 
 .public-stats {

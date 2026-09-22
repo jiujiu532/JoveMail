@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Fingerprint, Github, Globe2, Home, Inbox, MailCheck, MailPlus, Network, RefreshCcw, Sparkles, Users, Zap, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Fingerprint, Github, Globe2, Home, Inbox, MailCheck, MailPlus, Network, Radio, RefreshCcw, Sparkles, Users, Zap, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InstallStatus, User } from '../api';
 import { api, postJSON } from '../api';
@@ -34,6 +34,8 @@ declare global {
 }
 
 const TURNSTILE_SCRIPT_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+const LANDING_API_SNIPPET = `curl -sS "$JOVEMAIL_ORIGIN/api/emails?limit=20" \\
+  -H "X-API-Key: $JOVEMAIL_API_KEY"`;
 
 type AuthFieldErrors = Partial<Record<'nickname' | 'email' | 'password' | 'confirmPassword' | 'captchaAnswer' | 'verificationCode', string>>;
 
@@ -67,6 +69,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const completedVerificationDeliveryRef = useRef('');
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [mxCopied, markMxCopied] = useCopyState();
+  const [apiSnippetCopied, markApiSnippetCopied] = useCopyState();
   const [nickname, setNickname] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -687,22 +690,66 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
         {!isAuthPage && (
         <section className="landing-how" id="how" aria-label={text.login.flowAria}>
-          <div className="landing-how-strip" data-landing-reveal>
-            <div className="landing-how-item">
-              <Network size={16} />
-              <b>{text.login.flowDns}</b>
-              <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
+          <div className="landing-how-split" data-landing-reveal>
+            <div className="landing-how-copy">
+              <p className="landing-how-kicker">{text.login.howTitle}</p>
+              <h2>{text.login.howDesc}</h2>
+              <ul className="landing-how-list">
+                <li>
+                  <Network size={16} />
+                  <div>
+                    <b>{text.login.flowDns}</b>
+                    <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
+                  </div>
+                </li>
+                <li>
+                  <Inbox size={16} />
+                  <div>
+                    <b>{text.login.flowMailbox}</b>
+                    <span>{text.login.flowMailboxDesc}</span>
+                  </div>
+                </li>
+                <li>
+                  <Code2 size={16} />
+                  <div>
+                    <b>{text.login.flowApi}</b>
+                    <span>{text.login.flowApiDesc}</span>
+                  </div>
+                </li>
+                <li>
+                  <Radio size={16} />
+                  <div>
+                    <b>{text.login.flowWebhook}</b>
+                    <span>{text.login.flowWebhookDesc}</span>
+                  </div>
+                </li>
+              </ul>
             </div>
-            <div className="landing-how-item">
-              <Inbox size={16} />
-              <b>{text.login.flowMailbox}</b>
-              <span>{text.login.flowMailboxDesc}</span>
-            </div>
-            <div className="landing-how-item">
-              <Code2 size={16} />
-              <b>{text.login.flowApi}</b>
-              <span>{text.login.flowApiDesc}</span>
-            </div>
+            <aside className="landing-how-snippet" aria-label={text.login.apiSnippetAria}>
+              <div className="landing-how-snippet-head">
+                <span>{text.login.apiSnippetTitle}</span>
+                <button
+                  type="button"
+                  className="landing-mx-copy-button"
+                  aria-label={apiSnippetCopied ? text.common.copied : text.common.copy}
+                  title={apiSnippetCopied ? text.common.copied : text.common.copy}
+                  onClick={() => {
+                    void copy(LANDING_API_SNIPPET, { toastMessage: text.common.copied }).then((ok) => {
+                      if (ok) markApiSnippetCopied();
+                    });
+                  }}
+                >
+                  {apiSnippetCopied ? <Check size={15} /> : <CopyIcon size={15} />}
+                </button>
+              </div>
+              <pre>
+                <code>{LANDING_API_SNIPPET}</code>
+              </pre>
+              <p>
+                {text.login.apiSnippetHint}{' '}
+                <a href="/docs">{text.publicNav.docs}</a>
+              </p>
+            </aside>
           </div>
         </section>
         )}

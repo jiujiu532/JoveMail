@@ -363,7 +363,7 @@ function publicRouteFromLocation(routeKey: string): PublicRoute | null {
 
 function publicPageTitle(route: PublicRoute, text: ReturnType<typeof useText>) {
   if (route.kind === 'pricing') return text.pricing.title;
-  if (route.kind === 'docs') return text.publicNav.docs;
+  if (route.kind === 'docs') return text.docsPublic.title;
   if (route.kind === 'faq') return text.faq.title;
   if (route.kind === 'stats') return text.stats.title;
   return text.blog.title;
