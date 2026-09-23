@@ -1,30 +1,22 @@
-.faq-layout {
-  display: grid;
-  gap: 1.5rem;
-}
-
-.faq-main {
-  display: grid;
+.faq-page {
   gap: 0;
 }
 
-.faq-main .public-page-head {
-  margin-bottom: 0.35rem;
+.faq-section {
+  scroll-margin-top: 6.35rem;
 }
 
-.faq-section {
-  scroll-margin-top: 5rem;
+.faq-section > .docs-chapter-body {
+  overflow: hidden;
+  padding: 0;
 }
 
 .faq-items {
-  border: 1px solid var(--border);
-  border-radius: 0.85rem;
-  background: color-mix(in srgb, var(--panel) 88%, var(--background));
-  overflow: hidden;
+  min-width: 0;
 }
 
 .faq-item {
-  scroll-margin-top: 5rem;
+  scroll-margin-top: 6.35rem;
 }
 
 .faq-item + .faq-item {
@@ -33,12 +25,12 @@
 
 .faq-item summary {
   cursor: pointer;
-  padding: 0.82rem 2.2rem 0.82rem 0.95rem;
+  padding: 0.9rem 2.2rem 0.9rem 0.95rem;
   color: var(--foreground);
-  font-size: 1.02rem;
-  font-weight: 700;
-  letter-spacing: -0.018em;
-  line-height: 1.4;
+  font-size: 1.08rem;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
   list-style: none;
   position: relative;
 }
@@ -50,7 +42,7 @@
 .faq-item summary::after {
   content: '';
   position: absolute;
-  top: 1.12rem;
+  top: 1.22rem;
   right: 0.9rem;
   width: 0.42rem;
   height: 0.42rem;
@@ -59,12 +51,8 @@
   transform: rotate(45deg);
 }
 
-.faq-item[open] summary {
-  background: color-mix(in srgb, var(--soft) 70%, transparent);
-}
-
 .faq-item[open] summary::after {
-  top: 1.28rem;
+  top: 1.38rem;
   transform: rotate(225deg);
 }
 
@@ -73,7 +61,7 @@
 }
 
 .faq-answer {
-  padding: 0.2rem 0.95rem 1.2rem;
+  padding: 0.05rem 0.95rem 1.15rem;
   color: var(--muted);
   font-size: 1.02rem;
   font-weight: 450;
@@ -84,10 +72,6 @@
 .faq-answer strong {
   color: var(--foreground);
   font-weight: 680;
-}
-
-.faq-answer code:not(pre code) {
-  color: color-mix(in srgb, var(--focus) 62%, var(--foreground));
 }
 
 .faq-answer p,
@@ -110,9 +94,9 @@
 }
 
 .faq-answer code {
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 0.28rem;
-  background: var(--soft);
+  background: color-mix(in srgb, var(--focus-soft) 70%, var(--soft));
   padding: 0.05rem 0.32rem;
   font-size: 0.86em;
 }
@@ -156,14 +140,6 @@
 
 .faq-answer tbody tr:hover td {
   background: transparent;
-}
-
-@media (min-width: 960px) {
-  .faq-layout-with-toc {
-    grid-template-columns: 14.5rem minmax(0, 1fr);
-    align-items: stretch;
-    gap: 2.2rem;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

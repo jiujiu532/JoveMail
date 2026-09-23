@@ -45,6 +45,7 @@ type ApiDocsTocProps = {
   onToggleMobile: () => void;
   onNavigate?: () => void;
   hrefForId?: (id: string) => string;
+  label?: string;
 };
 
 function defaultHrefForId(id: string) {
@@ -57,7 +58,7 @@ function handleTocLinkClick(
   href: string,
   onNavigate?: () => void
 ) {
-  // `#quickstart` 会覆盖控制台 `#/api-docs`，公共页请传 `/docs#id`。
+  // `#quickstart` 会覆盖控制台 `#/api-docs`，公共页请传 `/docs#id` 或 `/faq#id`。
   if (href.startsWith('#') && !href.startsWith('#/')) {
     event.preventDefault();
     document.getElementById(id)?.scrollIntoView();
@@ -71,19 +72,20 @@ export function ApiDocsToc({
   mobileOpen,
   onToggleMobile,
   onNavigate,
-  hrefForId = defaultHrefForId
+  hrefForId = defaultHrefForId,
+  label = '目录'
 }: ApiDocsTocProps) {
   return (
     <aside className="api-docs-toc-slot">
       <div className="api-docs-toc-mobile-bar">
         <button type="button" className="btn-secondary api-docs-toc-mobile-trigger" onClick={onToggleMobile}>
           <List size={15} />
-          目录
+          {label}
         </button>
       </div>
 
-      <nav className="api-docs-toc" aria-label="API 文档目录">
-        <div className="api-docs-toc-title">目录</div>
+      <nav className="api-docs-toc" aria-label={label}>
+        <div className="api-docs-toc-title">{label}</div>
         <TocList items={items} activeId={activeId} onNavigate={onNavigate} hrefForId={hrefForId} />
       </nav>
 
@@ -109,7 +111,7 @@ export function ApiDocsToc({
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.15 }}
             >
-              <div className="api-docs-toc-title">目录</div>
+              <div className="api-docs-toc-title">{label}</div>
               <TocList
                 items={items}
                 activeId={activeId}
