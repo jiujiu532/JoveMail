@@ -29,7 +29,7 @@ export type ScenarioSectionProps = {
   extra?: ReactNode;
   language: Language;
   apiBase: string;
-  onTryEndpoint: (endpoint: DocEndpoint) => void;
+  onTryEndpoint?: (endpoint: DocEndpoint) => void;
 };
 
 const CODE_LANGS: CodeGenLang[] = ['curl', 'fetch', 'python'];
@@ -76,7 +76,7 @@ export function ScenarioSection({
                   {step.note && <p className="api-docs-step-note">{step.note}</p>}
                 </div>
               </div>
-              {step.endpoint && !step.sessionOnly && (
+              {step.endpoint && !step.sessionOnly && onTryEndpoint && (
                 <div className="api-docs-scenario-step-actions">
                   <ScenarioTryButton
                     endpoint={step.endpoint}

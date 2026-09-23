@@ -19,10 +19,11 @@ type AuthFilter = 'all' | DocAuth;
 type ApiDocsReferenceProps = {
   endpoints: DocEndpoint[];
   language: Language;
-  onTryEndpoint: (endpoint: DocEndpoint) => void;
+  index?: number;
+  onTryEndpoint?: (endpoint: DocEndpoint) => void;
 };
 
-export function ApiDocsReference({ endpoints, language, onTryEndpoint }: ApiDocsReferenceProps) {
+export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint }: ApiDocsReferenceProps) {
   const [query, setQuery] = useState('');
   const [authFilter, setAuthFilter] = useState<AuthFilter>('all');
 
@@ -72,7 +73,7 @@ export function ApiDocsReference({ endpoints, language, onTryEndpoint }: ApiDocs
   return (
     <DocsChapter
       id="reference"
-      index={8}
+      index={index}
       title="接口速查"
       className="api-docs-chapter"
       lead="若你在写自动化脚本或 Agent，优先使用标注为「API Key 可调」的端点。标注「仅网页会话」的接口只能在已登录控制台中调用，不能用 X-API-Key 从脚本调用。"
@@ -145,9 +146,9 @@ function ReferenceRow({
 }: {
   endpoint: DocEndpoint;
   language: Language;
-  onTryEndpoint: (endpoint: DocEndpoint) => void;
+  onTryEndpoint?: (endpoint: DocEndpoint) => void;
 }) {
-  const canTry = endpoint.auth === 'public' || endpoint.auth === 'apiKey';
+  const canTry = Boolean(onTryEndpoint) && (endpoint.auth === 'public' || endpoint.auth === 'apiKey');
   return (
     <div className="api-docs-reference-row">
       <div className="api-docs-reference-row-main">
@@ -160,15 +161,15 @@ function ReferenceRow({
       <div className="api-docs-reference-row-side">
         <AuthPill auth={endpoint.auth} language={language} />
         {canTry ? (
-          <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={() => onTryEndpoint(endpoint)}>
+          <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={() => onTryEndpoint?.(endpoint)}>
             {language === 'zh-CN' ? '在试调台打开' : 'Open in try-it'}
           </button>
-        ) : (
+        ) : endpoint.auth === 'session' ? (
           <span className="api-docs-reference-locked-hint">
             <Lock size={13} />
-            {language === 'zh-CN' ? '不可试调' : 'Not tryable'}
+            {language === 'zh-CN' ? '仅会话' : 'Session only'}
           </span>
-        )}
+        ) : null}
       </div>
     </div>
   );

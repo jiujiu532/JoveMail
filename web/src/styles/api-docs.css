@@ -1557,6 +1557,25 @@
   margin: 0.2rem 0 0;
 }
 
+.api-docs-scenario-step {
+  scroll-margin-top: 5rem;
+}
+
+.public-chrome .docs-chapter,
+.public-chrome .api-docs-scenario-step {
+  scroll-margin-top: 6.35rem;
+}
+
+@media (min-width: 1180px) {
+  .public-chrome .api-docs-toc-slot {
+    top: 6.35rem;
+  }
+
+  .public-chrome .api-docs-toc {
+    max-height: calc(100vh - 8.2rem);
+  }
+}
+
 /* reference */
 .api-docs-reference-toolbar {
   display: grid;

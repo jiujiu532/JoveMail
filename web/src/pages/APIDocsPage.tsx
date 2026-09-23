@@ -38,7 +38,7 @@ import { ApiDocsHero } from './ApiDocsHero';
 import { ApiDocsHistory } from './ApiDocsHistory';
 import { ApiDocsMarkdownPreview } from './ApiDocsMarkdownPreview';
 import { ApiDocsReference } from './ApiDocsReference';
-import { ApiDocsToc, type ApiDocsTocItem } from './ApiDocsToc';
+import { ApiDocsToc, buildApiDocsSpyIds, buildApiDocsTocItems } from './ApiDocsToc';
 import '../styles/api-docs.css';
 import '../styles/docs-read.css';
 
@@ -96,38 +96,8 @@ const DEFAULT_API_KEY_STATUS: ApiKeySelectorStatus = {
   hasSavedSelection: false
 };
 
-/** 与 section-contract.md 章节标题一致；try-it 为文档流内试调挂载点 */
-const TOC_ITEMS: ApiDocsTocItem[] = [
-  { id: 'quickstart', title: '快速开始' },
-  { id: 'concepts', title: '核心概念' },
-  { id: 'try-it', title: '试调工作台' },
-  {
-    id: 'scenario-verification-code',
-    title: '场景：接收注册验证码',
-    children: [
-      { id: 'scenario-verification-code-domains', title: '查域名' },
-      { id: 'scenario-verification-code-generate', title: '生成邮箱' },
-      { id: 'scenario-verification-code-poll', title: '轮询未读' }
-    ]
-  },
-  { id: 'scenario-bulk-mailbox', title: '场景：批量创建测试邮箱' },
-  { id: 'scenario-remote-mailbox', title: '场景：接入已有 Gmail/Outlook' },
-  { id: 'scenario-share', title: '场景：把邮箱分享给同事' },
-  { id: 'reference', title: '接口速查' },
-  { id: 'errors', title: '错误码与排查' }
-];
-
-const SPY_IDS = [
-  'quickstart',
-  'concepts',
-  'try-it',
-  'scenario-verification-code',
-  'scenario-bulk-mailbox',
-  'scenario-remote-mailbox',
-  'scenario-share',
-  'reference',
-  'errors'
-];
+const TOC_ITEMS = buildApiDocsTocItems(true);
+const SPY_IDS = buildApiDocsSpyIds(true);
 
 export function APIDocsPage() {
   const text = useText();

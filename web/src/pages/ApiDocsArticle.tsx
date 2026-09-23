@@ -16,8 +16,8 @@ export type ApiDocsArticleProps = {
   language: Language;
   apiBase: string;
   tryEndpoints: DocEndpoint[];
-  onTryEndpoint: (endpoint: DocEndpoint) => void;
-  tryItSlot: ReactNode;
+  onTryEndpoint?: (endpoint: DocEndpoint) => void;
+  tryItSlot?: ReactNode;
   referenceSlot: ReactNode;
   markdownPreviewSlot?: ReactNode;
 };
@@ -35,6 +35,8 @@ export function ApiDocsArticle({
   referenceSlot,
   markdownPreviewSlot
 }: ApiDocsArticleProps) {
+  const scenarioStart = tryItSlot ? 4 : 3;
+  const errorsIndex = tryItSlot ? 9 : 8;
   const available = ep(tryEndpoints, 'GET', '/api/domains/available');
   const generate = ep(tryEndpoints, 'POST', '/api/generate-email');
   const nextEmail = ep(tryEndpoints, 'GET', '/api/emails/next');
@@ -218,7 +220,7 @@ export function ApiDocsArticle({
             <code>GET /api/domains/available</code>
             {' '}
             查看可选公共域名与当前 Key 可访问的私有域名。
-            {available && (
+            {available && onTryEndpoint && (
               <div className="api-docs-scenario-step-actions">
                 <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={() => onTryEndpoint(available)}>
                   在试调台打开
@@ -232,7 +234,7 @@ export function ApiDocsArticle({
             <code>POST /api/generate-email</code>
             {' '}
             生成邮箱（不传 body 时使用随机公共域名）。
-            {generate && (
+            {generate && onTryEndpoint && (
               <div className="api-docs-scenario-step-actions">
                 <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={() => onTryEndpoint(generate)}>
                   在试调台打开
@@ -248,7 +250,7 @@ export function ApiDocsArticle({
             <code>has_email=true</code>
             {' '}
             后停止。
-            {nextEmail && (
+            {nextEmail && onTryEndpoint && (
               <div className="api-docs-scenario-step-actions">
                 <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={() => onTryEndpoint(nextEmail)}>
                   在试调台打开
@@ -398,7 +400,7 @@ export function ApiDocsArticle({
 
       <ScenarioSection
         id="scenario-verification-code"
-        index={4}
+        index={scenarioStart}
         title="场景：接收注册验证码"
         applicable="目标网站注册/登录会向邮箱发验证码或激活链接，你需要在自动化脚本里生成临时地址、等待邮件并提取验证码。"
         prerequisites={[
@@ -421,7 +423,7 @@ export function ApiDocsArticle({
 
       <ScenarioSection
         id="scenario-bulk-mailbox"
-        index={5}
+        index={scenarioStart + 1}
         title="场景：批量创建测试邮箱"
         applicable="联调、压测或批量为多账号准备独立收件地址，并在结束后按需清理邮箱或清空邮件。"
         prerequisites={[
@@ -441,7 +443,7 @@ export function ApiDocsArticle({
 
       <ScenarioSection
         id="scenario-remote-mailbox"
-        index={6}
+        index={scenarioStart + 2}
         title="场景：接入已有 Gmail/Outlook"
         applicable="你已有 Gmail 或 Outlook 邮箱，希望在 JoveMail 里管理连接，并让自动化脚本按地址取信。"
         prerequisites={[
@@ -463,7 +465,7 @@ export function ApiDocsArticle({
 
       <ScenarioSection
         id="scenario-share"
-        index={7}
+        index={scenarioStart + 3}
         title="场景：把邮箱分享给同事"
         applicable="需要把某个收件箱只读分享给同事或外部协作者，对方无需登录你的控制台。"
         prerequisites={[
@@ -486,7 +488,7 @@ export function ApiDocsArticle({
 
       <DocsChapter
         id="errors"
-        index={9}
+        index={errorsIndex}
         title="错误码与排查"
         className="api-docs-chapter"
         lead={

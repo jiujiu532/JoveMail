@@ -1,37 +1,30 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CopyPlainTextChip } from '../components/layout/CopyPlainTextChip';
-import { DocsChapter } from '../components/layout/DocsChapterHead';
-import { MarkdownHTML } from '../components/layout/MarkdownHTML';
 import { PublicChrome } from '../components/layout/PublicChrome';
-import { PublicToc } from '../components/layout/PublicToc';
 import { useScrollSpy } from '../hooks/useScrollSpy';
-import { API_DOCS_MD_PATH, API_OPENAPI_JSON_PATH, API_SKILL_MD_PATH } from '../lib/apiDocs';
-import { simpleMarkdownToHTML } from '../lib/markdown';
 import {
-  slimPublicDocsMarkdown,
-  slugifyDocsHeading,
-  splitPublicDocsHtml,
-  type PublicDocsChapter
-} from '../lib/publicDocs';
-import { useText } from '../locales';
-import '../styles/blog.css';
+  API_DOCS_MD_PATH,
+  API_SKILL_MD_PATH,
+  allDocEndpointsFromOpenAPI,
+  apiSkillPrompt,
+  docEndpointsFromOpenAPI,
+  fetchOpenAPIDocument
+} from '../lib/apiDocs';
+import { slimPublicDocsMarkdown } from '../lib/publicDocs';
+import { useAppStore } from '../store';
+import { ApiDocsArticle } from './ApiDocsArticle';
+import { ApiDocsHero } from './ApiDocsHero';
+import { ApiDocsReference } from './ApiDocsReference';
+import { ApiDocsToc, buildApiDocsSpyIds, buildApiDocsTocItems } from './ApiDocsToc';
+import '../styles/api-docs.css';
 import '../styles/docs-read.css';
 
 type PublicDocsPageProps = {
   signedIn?: boolean;
 };
 
-function renderDocsMarkdown(markdown: string) {
-  const used = new Set<string>();
-  let html = simpleMarkdownToHTML(markdown).replace(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>/i, '');
-  html = html.replace(/<h2>([\s\S]*?)<\/h2>/g, (_match, inner: string) => {
-    const title = inner.replace(/<[^>]+>/g, '').trim();
-    const id = slugifyDocsHeading(title, used);
-    return `<h2 id="${id}">${inner}</h2>`;
-  });
-  return splitPublicDocsHtml(html);
-}
+const PUBLIC_TOC_ITEMS = buildApiDocsTocItems(false);
+const PUBLIC_SPY_IDS = buildApiDocsSpyIds(false);
 
 async function fetchDocsMarkdown() {
   const response = await fetch(API_DOCS_MD_PATH, { credentials: 'same-origin' });
@@ -52,65 +45,47 @@ async function fetchDocsMarkdown() {
 }
 
 export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
-  const text = useText();
+  const language = useAppStore((state) => state.language);
+  const apiBase = window.location.origin;
+  const markdownURL = new URL(API_DOCS_MD_PATH, apiBase).href;
+  const skillURL = new URL(API_SKILL_MD_PATH, apiBase).href;
+  const [tocMobileOpen, setTocMobileOpen] = useState(false);
+  const openapi = useQuery({
+    queryKey: ['api-openapi-json', 'public'],
+    queryFn: fetchOpenAPIDocument,
+    retry: false
+  });
   const docs = useQuery({
     queryKey: ['api-docs-md', 'public'],
     queryFn: fetchDocsMarkdown,
     retry: false
   });
+  const tryEndpoints = useMemo(() => docEndpointsFromOpenAPI(openapi.data), [openapi.data]);
+  const allEndpoints = useMemo(() => allDocEndpointsFromOpenAPI(openapi.data), [openapi.data]);
   const slimmedMarkdown = useMemo(() => (docs.data ? slimPublicDocsMarkdown(docs.data) : ''), [docs.data]);
-  const rendered = useMemo(
-    () => (slimmedMarkdown ? renderDocsMarkdown(slimmedMarkdown) : { introHtml: '', chapters: [] as PublicDocsChapter[] }),
-    [slimmedMarkdown]
-  );
-  const headingIds = useMemo(() => rendered.chapters.map((chapter) => chapter.id), [rendered.chapters]);
-  const activeId = useScrollSpy(headingIds);
+  const activeId = useScrollSpy(PUBLIC_SPY_IDS);
+  const prompt = apiSkillPrompt(skillURL, markdownURL);
 
   return (
     <PublicChrome signedIn={signedIn} active="docs">
-      <div className={`docs-layout${rendered.chapters.length > 0 ? ' docs-layout-with-toc' : ''}`}>
-        <PublicToc
-          items={rendered.chapters.map((chapter) => ({
-            id: chapter.id,
-            href: `/docs#${chapter.id}`,
-            label: chapter.label,
-            index: chapter.index
-          }))}
-          activeId={activeId}
-          label={text.faq.toc}
-          layoutId="docs-toc"
-        />
-        <div className="public-read docs-read">
-          <header className="public-page-head">
-            <h1>{text.docsPublic.title}</h1>
-            <div className="public-page-chips docs-meta-links">
-              <CopyPlainTextChip value={slimmedMarkdown} />
-              <a href={API_DOCS_MD_PATH}>{text.docsPublic.markdown}</a>
-              <a href={API_SKILL_MD_PATH}>{text.docsPublic.skill}</a>
-              <a href={API_OPENAPI_JSON_PATH}>{text.docsPublic.openapi}</a>
-            </div>
-            <p className="public-page-lead">{text.docsPublic.subtitle}</p>
-          </header>
-          {docs.isError ? (
-            <p className="public-empty">{text.docsPublic.loadError}</p>
-          ) : docs.isLoading ? (
-            <p className="public-empty">{text.common.loading}</p>
-          ) : (
-            <>
-              {rendered.introHtml.trim() ? <MarkdownHTML className="public-prose docs-intro" html={rendered.introHtml} /> : null}
-              {rendered.chapters.map((chapter) => (
-                <DocsChapter
-                  key={chapter.id}
-                  id={chapter.id}
-                  index={chapter.index}
-                  title={chapter.label}
-                  lead={chapter.leadHtml.trim() ? <MarkdownHTML html={chapter.leadHtml} /> : null}
-                >
-                  {chapter.html.trim() ? <MarkdownHTML className="public-prose" html={chapter.html} /> : null}
-                </DocsChapter>
-              ))}
-            </>
-          )}
+      <div className="api-docs-page">
+        <ApiDocsHero markdownURL={markdownURL} skillURL={skillURL} prompt={prompt} markdown={slimmedMarkdown} />
+        <div className="api-docs-doc-layout">
+          <ApiDocsToc
+            items={PUBLIC_TOC_ITEMS}
+            activeId={activeId}
+            mobileOpen={tocMobileOpen}
+            onToggleMobile={() => setTocMobileOpen((value) => !value)}
+            hrefForId={(id) => `/docs#${id}`}
+          />
+          <div className="api-docs-article">
+            <ApiDocsArticle
+              language={language}
+              apiBase={apiBase}
+              tryEndpoints={tryEndpoints}
+              referenceSlot={<ApiDocsReference endpoints={allEndpoints} language={language} index={7} />}
+            />
+          </div>
         </div>
       </div>
     </PublicChrome>
