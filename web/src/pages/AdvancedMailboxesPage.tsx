@@ -137,7 +137,7 @@ export function AdvancedMailboxesPage() {
                 {text.placeholders.availableCount.replace('{count}', String(selectedCatalog.available))}
               </p>
               <Button disabled title={text.placeholders.buyDisabled}>
-                {text.placeholders.buyRange.replace('{max}', String(Math.max(1, selectedCatalog.available)))}
+                {text.placeholders.buyRange.replace('{max}', String(Math.max(0, selectedCatalog.available)))}
               </Button>
             </div>
           ) : (

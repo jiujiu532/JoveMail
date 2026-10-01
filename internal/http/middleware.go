@@ -146,6 +146,7 @@ func isSessionOnlyWebPath(path string) bool {
 		isSessionOnlyNotificationPath(path) ||
 		isSessionOnlyAnnouncementPath(path) ||
 		isSessionOnlyStatsPath(path) ||
+		isSessionOnlyMailPlanePath(path) ||
 		isSessionOnlyDomainPath(path) ||
 		isSessionOnlyVersionCheckPath(path)
 }
@@ -156,6 +157,10 @@ func isSessionOnlyAnnouncementPath(path string) bool {
 
 func isSessionOnlyStatsPath(path string) bool {
 	return path == "/api/stats/timeseries"
+}
+
+func isSessionOnlyMailPlanePath(path string) bool {
+	return path == "/api/mail-planes" || path == "/api/advanced-catalog"
 }
 
 func isSessionOnlyDomainPath(path string) bool {

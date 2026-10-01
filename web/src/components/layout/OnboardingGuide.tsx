@@ -107,7 +107,7 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
     if (!replayKey || !onboarding.data?.enabled) return;
     setMode('replay');
     setStepIndex(0);
-  }, [onboarding.data?.enabled, replayKey, user.role]);
+  }, [onboarding.data?.enabled, replayKey]);
 
   useEffect(() => {
     if (user.role !== 'admin' || adminGuideDone || !userComplete || inAdminArea === false) return;

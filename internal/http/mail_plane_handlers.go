@@ -84,10 +84,10 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		return
 	}
 	var input struct {
-		DomainEnabled   *bool                 `json:"domain_enabled"`
-		AdvancedEnabled *bool                 `json:"advanced_enabled"`
-		PublicEnabled   *bool                 `json:"public_enabled"`
-		Families        []mailPlaneFamilyDTO  `json:"families"`
+		DomainEnabled   *bool                `json:"domain_enabled"`
+		AdvancedEnabled *bool                `json:"advanced_enabled"`
+		PublicEnabled   *bool                `json:"public_enabled"`
+		Families        []mailPlaneFamilyDTO `json:"families"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -103,7 +103,12 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		settings.PublicEnabled = *input.PublicEnabled
 	}
 	if input.Families != nil {
-		rows := make([]models.MailPlaneFamilySetting, 0, len(input.Families))
+		existing, err := appdb.DecodeMailPlaneFamilySettings(settings.FamilySettingsJSON)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		merged := existing
 		for _, row := range input.Families {
 			family := strings.TrimSpace(row.Family)
 			if !models.IsRemoteFamily(family) {
@@ -114,13 +119,25 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 				fail(c, http.StatusBadRequest, "reclaim_hours must be zero or greater")
 				return
 			}
-			rows = append(rows, models.MailPlaneFamilySetting{
+			next := models.MailPlaneFamilySetting{
 				Family:       family,
 				SellEnabled:  row.SellEnabled,
 				ReclaimHours: row.ReclaimHours,
-			})
+			}
+			replaced := false
+			for i, current := range merged {
+				if current.Family != family {
+					continue
+				}
+				merged[i] = next
+				replaced = true
+				break
+			}
+			if !replaced {
+				merged = append(merged, next)
+			}
 		}
-		encoded, err := appdb.EncodeMailPlaneFamilySettings(rows)
+		encoded, err := appdb.EncodeMailPlaneFamilySettings(merged)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return

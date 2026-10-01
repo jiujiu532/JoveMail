@@ -47,7 +47,7 @@ export function DomainManagementPage({ user }: { user: User }) {
   const onboarding = useQuery({
     queryKey: ['user-onboarding', user.id],
     queryFn: () => api<UserOnboardingStatus>('/api/user/onboarding'),
-    enabled: user.role === 'user',
+    enabled: true,
     retry: false,
     staleTime: 30_000
   });

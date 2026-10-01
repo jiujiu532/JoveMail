@@ -163,4 +163,33 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	if strings.Contains(sold.Body.String(), "@outlook.com") || strings.Contains(sold.Body.String(), "client_id") {
 		t.Fatalf("catalog leaked mailbox identity: %s", sold.Body.String())
 	}
+
+	gmailOn := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
+		"families": []map[string]any{{"family": "gmail", "sell_enabled": true, "reclaim_hours": 12}},
+	}, adminHeaders)
+	if gmailOn.Code != http.StatusOK {
+		t.Fatalf("enable gmail = %d: %s", gmailOn.Code, gmailOn.Body.String())
+	}
+	partial := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
+		"families": []map[string]any{{"family": "outlook", "sell_enabled": true, "reclaim_hours": 48}},
+	}, adminHeaders)
+	if partial.Code != http.StatusOK {
+		t.Fatalf("partial patch = %d: %s", partial.Code, partial.Body.String())
+	}
+	var patchedPlanes testEnvelope[mailPlaneSettingsDTO]
+	if err := json.Unmarshal(partial.Body.Bytes(), &patchedPlanes); err != nil {
+		t.Fatal(err)
+	}
+	gmailKept, outlookHours := false, 0
+	for _, family := range patchedPlanes.Data.Families {
+		if family.Family == models.RemoteFamilyGmail {
+			gmailKept = family.SellEnabled && family.ReclaimHours == 12
+		}
+		if family.Family == models.RemoteFamilyOutlook {
+			outlookHours = family.ReclaimHours
+		}
+	}
+	if !gmailKept || outlookHours != 48 {
+		t.Fatalf("partial family patch = %+v, want gmail still on sale and outlook reclaim=48", patchedPlanes.Data.Families)
+	}
 }

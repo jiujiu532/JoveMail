@@ -49,6 +49,8 @@ func TestWebSessionOnlyRoutesRejectAPIKeyAndDoNotConsumeQuota(t *testing.T) {
 		{http.MethodGet, "/api/announcements"},
 		{http.MethodGet, "/api/announcements/unread-count"},
 		{http.MethodPatch, "/api/announcements/" + uintPath(announcement.ID) + "/read"},
+		{http.MethodGet, "/api/mail-planes"},
+		{http.MethodGet, "/api/advanced-catalog"},
 	} {
 		response := perform(router, request.method, request.path, nil, map[string]string{"X-API-Key": plain})
 		if response.Code != http.StatusUnauthorized {
@@ -88,6 +90,8 @@ func TestWebSessionOnlyRoutesRejectAPIKeyAndDoNotConsumeQuota(t *testing.T) {
 		{http.MethodGet, "/api/announcements"},
 		{http.MethodGet, "/api/announcements/unread-count"},
 		{http.MethodPatch, "/api/announcements/" + uintPath(announcement.ID) + "/read"},
+		{http.MethodGet, "/api/mail-planes"},
+		{http.MethodGet, "/api/advanced-catalog"},
 	} {
 		response := perform(router, request.method, request.path, nil, headers)
 		if response.Code != http.StatusOK {
