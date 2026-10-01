@@ -30,6 +30,104 @@
     }
   ],
   "paths": {
+    "/api/advanced-catalog": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "本站高级货架",
+        "description": "网页登录会话端点。按已开售类型返回还能买的库存数量。响应只有 family、sell_enabled 与 available 计数，不含地址、密钥或所有者。",
+        "operationId": "getAdvancedCatalog",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdvancedCatalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
     "/api/billing/balance": {
       "get": {
         "tags": [
@@ -3181,6 +3279,104 @@
           }
         },
         "x-jovemail-auth": "public"
+      }
+    },
+    "/api/mail-planes": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "邮件平面开关",
+        "description": "网页登录会话端点。返回三条邮件平面是否开放，以及各远程类型是否开售。响应不含库存地址或密钥。",
+        "operationId": "getMailPlanes",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeMailPlanes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
       }
     },
     "/api/mailboxes": {
@@ -12482,6 +12678,42 @@
   },
   "components": {
     "schemas": {
+      "AdvancedCatalogData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdvancedCatalogItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AdvancedCatalogItem": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "family": {
+            "type": "string"
+          },
+          "sell_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "family",
+          "sell_enabled",
+          "available"
+        ],
+        "type": "object"
+      },
       "AttachmentMetadata": {
         "additionalProperties": false,
         "properties": {
@@ -12904,6 +13136,47 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdvancedCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdvancedCatalogData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAvailableDomains": {
         "additionalProperties": false,
         "properties": {
@@ -13323,6 +13596,47 @@
           },
           "data": {
             "$ref": "#/components/schemas/HealthData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeMailPlanes": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MailPlanesData"
           },
           "error": {
             "nullable": true,
@@ -15331,6 +15645,54 @@
           "per_page",
           "total",
           "total_pages"
+        ],
+        "type": "object"
+      },
+      "MailPlaneFamily": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "type": "string"
+          },
+          "reclaim_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "sell_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "family",
+          "sell_enabled",
+          "reclaim_hours"
+        ],
+        "type": "object"
+      },
+      "MailPlanesData": {
+        "additionalProperties": false,
+        "properties": {
+          "advanced_enabled": {
+            "type": "boolean"
+          },
+          "domain_enabled": {
+            "type": "boolean"
+          },
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/MailPlaneFamily"
+            },
+            "type": "array"
+          },
+          "public_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "domain_enabled",
+          "advanced_enabled",
+          "public_enabled",
+          "families"
         ],
         "type": "object"
       },

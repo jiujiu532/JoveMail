@@ -854,6 +854,22 @@ type SystemQuotaSettings struct {
 	UpdatedAt                   time.Time `json:"updated_at"`
 }
 
+type MailPlaneFamilySetting struct {
+	Family       string `json:"family"`
+	SellEnabled  bool   `json:"sell_enabled"`
+	ReclaimHours int    `json:"reclaim_hours"`
+}
+
+type SystemMailPlaneSettings struct {
+	ID                 uint      `gorm:"primaryKey" json:"id"`
+	DomainEnabled      bool      `gorm:"not null;default:true" json:"domain_enabled"`
+	AdvancedEnabled    bool      `gorm:"not null;default:true" json:"advanced_enabled"`
+	PublicEnabled      bool      `gorm:"not null;default:true" json:"public_enabled"`
+	FamilySettingsJSON string    `gorm:"type:text" json:"-"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
 type LoginSettings struct {
 	ID                         uint       `gorm:"primaryKey" json:"id"`
 	TurnstileEnabled           bool       `gorm:"not null;default:false" json:"turnstile_enabled"`

@@ -69,11 +69,11 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
   const onboarding = useQuery({
     queryKey: ['user-onboarding', user.id],
     queryFn: () => api<UserOnboardingStatus>('/api/user/onboarding'),
-    enabled: user.role === 'user',
+    enabled: true,
     retry: false,
     staleTime: 30_000
   });
-  const showTutorialReplay = Boolean(onReplayTutorial && user.role === 'user' && onboarding.data?.enabled);
+  const showTutorialReplay = Boolean(onReplayTutorial && onboarding.data?.enabled);
   const logout = useMutation({
     mutationFn: () => postJSON('/api/auth/logout', {}),
     onSuccess: () => {

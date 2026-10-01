@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -259,6 +260,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.DomainCheckResultRecord{},
 		&models.AuditLog{},
 		&models.SystemQuotaSettings{},
+		&models.SystemMailPlaneSettings{},
 		&models.LoginSettings{},
 		&models.Plan{},
 		&models.UserQuotaOverride{},
@@ -853,6 +855,119 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 		return &settings, nil
 	}
 	return &settings, nil
+}
+
+
+func EnsureSystemMailPlaneSettings(db *gorm.DB) (*models.SystemMailPlaneSettings, error) {
+	var settings models.SystemMailPlaneSettings
+	err := db.First(&settings).Error
+	if err == nil {
+		return normalizeMailPlaneSettings(db, &settings)
+	}
+	if err != gorm.ErrRecordNotFound {
+		return nil, err
+	}
+	settings = models.SystemMailPlaneSettings{
+		ID:              1,
+		DomainEnabled:   true,
+		AdvancedEnabled: true,
+		PublicEnabled:   true,
+	}
+	if err := db.Create(&settings).Error; err != nil {
+		if err2 := db.First(&settings).Error; err2 != nil {
+			return nil, err
+		}
+		return normalizeMailPlaneSettings(db, &settings)
+	}
+	return normalizeMailPlaneSettings(db, &settings)
+}
+
+func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSettings) (*models.SystemMailPlaneSettings, error) {
+	families, err := DecodeMailPlaneFamilySettings(settings.FamilySettingsJSON)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := EncodeMailPlaneFamilySettings(families)
+	if err != nil {
+		return nil, err
+	}
+	if encoded == settings.FamilySettingsJSON {
+		return settings, nil
+	}
+	settings.FamilySettingsJSON = encoded
+	if err := db.Save(settings).Error; err != nil {
+		return nil, err
+	}
+	return settings, nil
+}
+
+func DecodeMailPlaneFamilySettings(raw string) ([]models.MailPlaneFamilySetting, error) {
+	raw = strings.TrimSpace(raw)
+	var stored []models.MailPlaneFamilySetting
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+			return nil, err
+		}
+	}
+	byFamily := make(map[string]models.MailPlaneFamilySetting, len(stored))
+	for _, row := range stored {
+		family := strings.TrimSpace(row.Family)
+		if !models.IsRemoteFamily(family) {
+			continue
+		}
+		if row.ReclaimHours < 0 {
+			row.ReclaimHours = 0
+		}
+		row.Family = family
+		byFamily[family] = row
+	}
+	out := make([]models.MailPlaneFamilySetting, 0, len(models.AllRemoteFamilies()))
+	for _, family := range models.AllRemoteFamilies() {
+		if row, ok := byFamily[family]; ok {
+			out = append(out, row)
+			continue
+		}
+		out = append(out, models.MailPlaneFamilySetting{Family: family})
+	}
+	return out, nil
+}
+
+func EncodeMailPlaneFamilySettings(rows []models.MailPlaneFamilySetting) (string, error) {
+	normalized, err := DecodeMailPlaneFamilySettings("")
+	if err != nil {
+		return "", err
+	}
+	byFamily := make(map[string]models.MailPlaneFamilySetting, len(rows))
+	for _, row := range rows {
+		family := strings.TrimSpace(row.Family)
+		if !models.IsRemoteFamily(family) {
+			continue
+		}
+		if row.ReclaimHours < 0 {
+			row.ReclaimHours = 0
+		}
+		row.Family = family
+		byFamily[family] = row
+	}
+	for i, row := range normalized {
+		if next, ok := byFamily[row.Family]; ok {
+			normalized[i] = next
+		}
+	}
+	payload, err := json.Marshal(normalized)
+	if err != nil {
+		return "", err
+	}
+	return string(payload), nil
+}
+
+func MailPlaneFamilySellEnabled(rows []models.MailPlaneFamilySetting, family string) bool {
+	for _, row := range rows {
+		if row.Family == family {
+			return row.SellEnabled
+		}
+	}
+	return false
 }
 
 // EnsureBillingSettings 照 EnsureLoginSettings 模式维护计费通道单例配置。

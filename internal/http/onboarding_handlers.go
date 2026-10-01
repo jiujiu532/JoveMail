@@ -27,10 +27,6 @@ type userOnboardingStatus struct {
 }
 
 func markNewUserOnboardingRequired(tx *gorm.DB, user *models.User) error {
-	if user.Role != models.UserRoleUser {
-		user.OnboardingRequired = false
-		return nil
-	}
 	settings, err := appdb.EnsureSystemQuotaSettings(tx)
 	if err != nil {
 		return err
@@ -123,7 +119,6 @@ func (h *Handler) buildUserOnboardingStatus(user models.User) (userOnboardingSta
 		return userOnboardingStatus{}, err
 	}
 	required := settings.EnableUserOnboarding &&
-		user.Role == models.UserRoleUser &&
 		user.OnboardingRequired &&
 		!completed &&
 		!skipped
@@ -174,8 +169,7 @@ func (h *Handler) userOnboardingProgress(user models.User, requirePublicDomainFo
 	progress.HasAPIKey = apiKeyCount > 0
 
 	progress.CanComplete = (!requirePublicDomainForQuota || progress.HasReadyPublicDomain) &&
-		progress.HasMailbox &&
-		progress.HasAPIKey
+		progress.HasMailbox
 	progress.NextStep = onboardingNextStep(progress, requirePublicDomainForQuota)
 	return progress, nil
 }
@@ -187,8 +181,5 @@ func onboardingNextStep(progress userOnboardingProgress, requirePublicDomainForQ
 	if !progress.HasMailbox {
 		return "mailbox"
 	}
-	if !progress.HasAPIKey {
-		return "api-key"
-	}
-	return "api-docs"
+	return "advanced"
 }

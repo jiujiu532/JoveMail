@@ -22,7 +22,9 @@ import { useInboxQueries } from './inbox/useInboxQueries';
 import { useMailboxGeneration } from './inbox/useMailboxGeneration';
 import { useMailboxSelection } from './inbox/useMailboxSelection';
 import { domainAvailabilityGroups } from './inbox/utils';
+import { useMailPlanes } from '../hooks/useMailPlanes';
 import { OneTimeLinkCard } from './ShareLinksPage';
+import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
 import '../styles/inbox.css';
 
 export function InboxPage() {
@@ -33,6 +35,7 @@ export function InboxPage() {
   const language = useAppStore((s) => s.language);
   const shouldReduceMotion = useReducedMotion();
   const text = useText();
+  const planes = useMailPlanes();
   const mailListRef = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [emailCopied, markEmailCopied] = useCopyState();
@@ -177,9 +180,15 @@ export function InboxPage() {
     if (nextID) setMobileStep('detail');
   };
 
+  if (planes.data && !planes.data.domain_enabled) {
+    return <PlaneClosedNotice title={text.page.inbox} description={text.placeholders.domainDesc} />;
+  }
+
   return (
-    <div className="inbox-layout">
-      <section className={`panel inbox-column inbox-mailbox-column ${mobileStep !== 'mailboxes' ? 'inbox-drilldown-hidden' : ''}`}>
+    <MailPlaneLayout
+      mobileStep={mobileStep}
+      left={(
+        <>
         <div className="panel-header inbox-column-header">
           <div>
             <h2>{text.page.inbox}</h2>
@@ -224,9 +233,10 @@ export function InboxPage() {
           onDeleteMailbox={handleDeleteMailbox}
           setConfirmingId={setConfirmingId}
         />
-      </section>
-
-      <section className={`panel inbox-column inbox-message-column ${mobileStep !== 'messages' ? 'inbox-drilldown-hidden' : ''}`}>
+        </>
+      )}
+      middle={(
+        <>
         <div className="inbox-mobile-stepbar">
           <button className="btn-ghost" type="button" onClick={() => setMobileStep('mailboxes')}>{text.inbox.backToMailboxes}</button>
           <span>{text.inbox.messages}</span>
@@ -288,9 +298,9 @@ export function InboxPage() {
             setMobileStep('messages');
           }}
         />
-      </section>
-
-      <div className={`inbox-detail-pane ${mobileStep !== 'detail' ? 'inbox-drilldown-hidden' : ''}`}>
+        </>
+      )}
+      right={(
         <MessagePreviewPane
           message={selectedID ? inbox.detail.data : undefined}
           loading={Boolean(selectedID) && inbox.detail.isLoading}
@@ -298,7 +308,7 @@ export function InboxPage() {
           onBack={() => setMobileStep('messages')}
           onRetry={() => inbox.detail.refetch()}
         />
-      </div>
-    </div>
+      )}
+    />
   );
 }

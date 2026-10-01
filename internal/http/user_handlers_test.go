@@ -268,8 +268,8 @@ func TestUserOnboardingRequiresNewUserAndCanComplete(t *testing.T) {
 	if err := json.Unmarshal(readyStatus.Body.Bytes(), &readyPayload); err != nil {
 		t.Fatal(err)
 	}
-	if !readyPayload.Data.CanComplete || readyPayload.Data.NextStep != "api-docs" || !readyPayload.Data.HasReadyPublicDomain || !readyPayload.Data.HasMailbox || !readyPayload.Data.HasAPIKey {
-		t.Fatalf("ready onboarding progress = %+v, want completable api-docs", readyPayload.Data)
+	if !readyPayload.Data.CanComplete || readyPayload.Data.NextStep != "advanced" || !readyPayload.Data.HasReadyPublicDomain || !readyPayload.Data.HasMailbox {
+		t.Fatalf("ready onboarding progress = %+v, want completable advanced", readyPayload.Data)
 	}
 
 	completed := perform(router, http.MethodPatch, "/api/user/onboarding", map[string]any{
@@ -292,6 +292,110 @@ func TestUserOnboardingRequiresNewUserAndCanComplete(t *testing.T) {
 	}
 	if reloaded.OnboardingRequired || reloaded.OnboardingCompletedAt == nil || reloaded.OnboardingSkippedAt != nil {
 		t.Fatalf("stored onboarding fields = required:%t completed:%v skipped:%v", reloaded.OnboardingRequired, reloaded.OnboardingCompletedAt, reloaded.OnboardingSkippedAt)
+	}
+}
+
+func TestAdminOnboardingCanBeRequiredWithoutAPIKey(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	router := testRouter(t, db)
+
+	adminLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    "admin@example.com",
+		"password": "password123",
+	}, nil)
+	if adminLogin.Code != http.StatusOK {
+		t.Fatalf("admin login = %d: %s", adminLogin.Code, adminLogin.Body.String())
+	}
+	adminHeaders := sessionHeaders(adminLogin)
+	settings := perform(router, http.MethodPatch, "/api/admin/quota-settings", map[string]any{
+		"enable_user_onboarding":          true,
+		"require_public_domain_for_quota": false,
+	}, adminHeaders)
+	if settings.Code != http.StatusOK {
+		t.Fatalf("patch quota settings = %d: %s", settings.Code, settings.Body.String())
+	}
+
+	created := perform(router, http.MethodPost, "/api/admin/users", map[string]any{
+		"email":       "onboarding-admin@example.com",
+		"nickname":    "OnboardingAdmin",
+		"password":    "password123",
+		"role":        models.UserRoleAdmin,
+		"daily_limit": 1000,
+		"total_limit": 0,
+	}, adminHeaders)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create admin = %d: %s", created.Code, created.Body.String())
+	}
+	var createdPayload testEnvelope[UserDTO]
+	if err := json.Unmarshal(created.Body.Bytes(), &createdPayload); err != nil {
+		t.Fatal(err)
+	}
+	if !createdPayload.Data.OnboardingRequired {
+		t.Fatalf("new admin onboarding_required = false, want true: %+v", createdPayload.Data)
+	}
+
+	newAdminLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    "onboarding-admin@example.com",
+		"password": "password123",
+	}, nil)
+	if newAdminLogin.Code != http.StatusOK {
+		t.Fatalf("new admin login = %d: %s", newAdminLogin.Code, newAdminLogin.Body.String())
+	}
+	newAdminHeaders := sessionHeaders(newAdminLogin)
+	status := perform(router, http.MethodGet, "/api/user/onboarding", nil, newAdminHeaders)
+	if status.Code != http.StatusOK {
+		t.Fatalf("get admin onboarding = %d: %s", status.Code, status.Body.String())
+	}
+	var statusPayload testEnvelope[userOnboardingStatus]
+	if err := json.Unmarshal(status.Body.Bytes(), &statusPayload); err != nil {
+		t.Fatal(err)
+	}
+	if !statusPayload.Data.Enabled || !statusPayload.Data.Required {
+		t.Fatalf("admin onboarding status = %+v, want enabled required", statusPayload.Data)
+	}
+	if statusPayload.Data.CanComplete || statusPayload.Data.NextStep != "mailbox" {
+		t.Fatalf("admin onboarding progress = %+v, want blocked at mailbox", statusPayload.Data)
+	}
+
+	ownerID := createdPayload.Data.ID
+	domain := models.Domain{
+		Domain:     "onboarding-admin.test",
+		Mode:       models.DomainModePublic,
+		OwnerID:    &ownerID,
+		Active:     true,
+		MXVerified: true,
+	}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Mailbox{
+		OwnerID:   ownerID,
+		Email:     "first@onboarding-admin.test",
+		LocalPart: "first",
+		Host:      "onboarding-admin.test",
+		DomainID:  domain.ID,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	readyStatus := perform(router, http.MethodGet, "/api/user/onboarding", nil, newAdminHeaders)
+	if readyStatus.Code != http.StatusOK {
+		t.Fatalf("get ready admin onboarding = %d: %s", readyStatus.Code, readyStatus.Body.String())
+	}
+	var readyPayload testEnvelope[userOnboardingStatus]
+	if err := json.Unmarshal(readyStatus.Body.Bytes(), &readyPayload); err != nil {
+		t.Fatal(err)
+	}
+	if !readyPayload.Data.CanComplete || readyPayload.Data.NextStep != "advanced" || readyPayload.Data.HasAPIKey {
+		t.Fatalf("ready admin onboarding = %+v, want completable without API key", readyPayload.Data)
+	}
+
+	completed := perform(router, http.MethodPatch, "/api/user/onboarding", map[string]any{
+		"completed": true,
+	}, newAdminHeaders)
+	if completed.Code != http.StatusOK {
+		t.Fatalf("complete admin onboarding = %d: %s", completed.Code, completed.Body.String())
 	}
 }
 

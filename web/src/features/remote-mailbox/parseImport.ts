@@ -25,7 +25,8 @@ export type ParsedImportLine = {
  * Parse batch import lines.
  * Gmail: email----AppPassword
  * Outlook: email----client_id----refresh_token
- *          or email----password----client_id----refresh_token (password ignored; take last two)
+ *          or email----password----client_id----refresh_token (password ignored)
+ *          or six-segment with auxiliary mailbox/password (take parts 3–4, drop rest)
  */
 export function parseImportLines(
   text: string,
@@ -66,15 +67,15 @@ export function parseImportLines(
       return;
     }
 
-    // Outlook fixed formats only — no length-based token guessing.
+    // Outlook: 3 段邮箱----应用编号----令牌；4 段中间多密码；6 段再加辅助，固定取第 3、4 段。
     let clientId: string;
     let refreshToken: string;
-    if (parts.length >= 4) {
-      clientId = parts[parts.length - 2];
-      refreshToken = parts[parts.length - 1];
-    } else if (parts.length === 3) {
+    if (parts.length === 3) {
       clientId = parts[1];
       refreshToken = parts[2];
+    } else if (parts.length === 4 || parts.length === 6) {
+      clientId = parts[2];
+      refreshToken = parts[3];
     } else {
       rows.push({
         ...line,

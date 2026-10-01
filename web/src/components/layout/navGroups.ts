@@ -1,7 +1,6 @@
 import {
   Activity,
   BookOpen,
-  Cloud,
   Globe2,
   Inbox,
   KeyRound,
@@ -10,11 +9,14 @@ import {
   Mail,
   Mails,
   Megaphone,
+  MessageSquare,
   Network,
   ReceiptText,
   ScanSearch,
   Settings,
   Share2,
+  Ticket,
+  Unplug,
   UserCog,
   Wallet,
   Webhook,
@@ -33,23 +35,43 @@ export function isNavBranch(item: NavItem): item is NavBranchItem {
   return 'items' in item;
 }
 
-export function navGroups(user: User, text = currentText()): { title: string; items: NavItem[] }[] {
+export type MailPlaneNavFlags = {
+  domainEnabled?: boolean;
+  advancedEnabled?: boolean;
+  publicEnabled?: boolean;
+};
+
+export function navGroups(
+  user: User,
+  text = currentText(),
+  planes: MailPlaneNavFlags = {}
+): { title: string; items: NavItem[] }[] {
+  const domainEnabled = planes.domainEnabled !== false;
+  const advancedEnabled = planes.advancedEnabled !== false;
+  const publicEnabled = planes.publicEnabled !== false;
+  const mailItems: NavItem[] = [
+    { page: 'dashboard' as Page, label: text.page.dashboard, icon: LayoutDashboard }
+  ];
+  if (domainEnabled) {
+    mailItems.push({ page: 'inbox' as Page, label: text.page.inbox, icon: Inbox });
+  }
+  if (advancedEnabled) {
+    mailItems.push({ page: 'advanced-mailboxes' as Page, label: text.page['advanced-mailboxes'], icon: Mail });
+  }
+  if (publicEnabled) {
+    mailItems.push({ page: 'public-mailboxes' as Page, label: text.page['public-mailboxes'], icon: Mails });
+  }
+  mailItems.push(
+    { page: 'domain-management' as Page, label: text.page['domain-management'], icon: Globe2 },
+    { page: 'share-links' as Page, label: text.page['share-links'], icon: Share2 },
+    { page: 'external-accounts' as Page, label: text.page['external-accounts'], icon: Unplug },
+    { page: 'feedback' as Page, label: text.page.feedback, icon: MessageSquare }
+  );
+
   const groups: { title: string; items: NavItem[] }[] = [
     {
       title: text.nav.mail,
-      items: [
-        { page: 'dashboard' as Page, label: text.page.dashboard, icon: LayoutDashboard },
-        { page: 'inbox' as Page, label: text.page.inbox, icon: Inbox },
-        { page: 'gmail-mailboxes' as Page, label: text.page['gmail-mailboxes'] || 'Gmail 邮箱管理', icon: Mail },
-        { page: 'outlook-mailboxes' as Page, label: text.page['outlook-mailboxes'] || 'Outlook 邮箱管理', icon: Mails },
-        { page: 'share-links' as Page, label: text.page['share-links'], icon: Share2 }
-      ]
-    },
-    {
-      title: text.nav.domains,
-      items: [
-        { page: 'domain-management' as Page, label: text.page['domain-management'], icon: Globe2 }
-      ]
+      items: mailItems
     },
     {
       title: text.nav.automation,
@@ -57,7 +79,6 @@ export function navGroups(user: User, text = currentText()): { title: string; it
         { page: 'api-keys' as Page, label: text.page['api-keys'], icon: KeyRound },
         { page: 'webhooks' as Page, label: text.page.webhooks, icon: Webhook },
         { page: 'extractor-rules' as Page, label: text.page['extractor-rules'] || '提取规则', icon: ScanSearch },
-        { page: 'dns-providers' as Page, label: text.page['dns-providers'] || 'DNS 管理', icon: Cloud },
         { page: 'api-docs' as Page, label: text.page['api-docs'], icon: BookOpen }
       ]
     },
@@ -65,7 +86,8 @@ export function navGroups(user: User, text = currentText()): { title: string; it
       title: text.nav.billing,
       items: [
         { page: 'pricing' as Page, label: text.page.pricing, icon: Wallet },
-        { page: 'billing' as Page, label: text.page.billing, icon: ReceiptText }
+        { page: 'billing' as Page, label: text.page.billing, icon: ReceiptText },
+        { page: 'redeem' as Page, label: text.page.redeem, icon: Ticket }
       ]
     }
   ];
@@ -76,20 +98,33 @@ export function navGroups(user: User, text = currentText()): { title: string; it
       items: [
         adminSections.overview,
         {
+          label: text.nav.adminMailResources,
+          icon: Inbox,
+          defaultOpen: false,
+          items: [
+            adminSections.mailPlanes,
+            adminSections.remotePools,
+            adminSections.siteDomains,
+            adminSections.domainRewards,
+            adminSections.tempMailSources
+          ]
+        },
+        {
           label: text.nav.adminAccounts,
           icon: UserCog,
-          defaultOpen: true,
+          defaultOpen: false,
           items: [
             { page: 'users' as Page, label: text.page.users, icon: UserCog },
             adminSections.quotaAlerts,
             adminSections.plans,
-            adminSections.orders
+            adminSections.orders,
+            adminSections.cdk
           ]
         },
         {
           label: text.nav.adminOperations,
           icon: Activity,
-          defaultOpen: true,
+          defaultOpen: false,
           items: [
             adminSections.dns,
             adminSections.domains,
@@ -99,14 +134,17 @@ export function navGroups(user: User, text = currentText()): { title: string; it
         {
           label: text.nav.adminGovernance,
           icon: Network,
+          defaultOpen: false,
           items: [
             adminSections.shareLinks,
-            adminSections.webhooks
+            adminSections.webhooks,
+            adminSections.feedback
           ]
         },
         {
           label: text.nav.adminSettings,
           icon: Settings,
+          defaultOpen: false,
           items: [
             { page: 'admin-oauth' as Page, label: text.page['admin-oauth'], icon: LogIn },
             { page: 'announcements' as Page, label: text.page.announcements, icon: Megaphone }

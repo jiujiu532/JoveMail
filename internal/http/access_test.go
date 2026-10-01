@@ -4816,7 +4816,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{},
 		&models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{},
 		&models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{},
-		&models.AuditLog{}, &models.SystemQuotaSettings{}, &models.LoginSettings{},
+		&models.AuditLog{}, &models.SystemQuotaSettings{}, &models.SystemMailPlaneSettings{}, &models.LoginSettings{},
 		&models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{},
 		&models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{},
 		&models.RemoteConnectionTagJoin{}, &models.RemoteAlias{},

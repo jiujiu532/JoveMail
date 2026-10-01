@@ -23,6 +23,7 @@ export function DomainManagementPage({ user }: { user: User }) {
   const queryClient = useQueryClient();
   const text = useText();
   const language = useAppStore((state) => state.language);
+  const setPage = useAppStore((state) => state.setPage);
   const pageDescription = user.role === 'admin' ? text.domains.adminDesc : text.domains.manageDesc;
   const [addOpen, setAddOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -210,6 +211,9 @@ export function DomainManagementPage({ user }: { user: User }) {
             <p>{pageDescription}</p>
           </div>
           <div className="admin-table-page-actions domain-management-actions">
+            <button className="btn-ghost" type="button" onClick={() => setPage('dns-providers')}>
+              {text.domains.openDnsProviders}
+            </button>
             <button className="btn-primary" data-onboarding-target="add-domain" onClick={() => setAddOpen(true)}>
               <Plus size={16} />
               {text.domains.addButton}

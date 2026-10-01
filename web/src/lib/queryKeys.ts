@@ -5,6 +5,8 @@ export const queryKeys = {
   userOnboarding: ['user-onboarding'] as const,
   plans: ['plans'] as const,
   quotaUsage: ['quota-usage'] as const,
+  mailPlanes: ['mail-planes'] as const,
+  advancedCatalog: ['advanced-catalog'] as const,
   billing: {
     ordersRoot: ['billing-orders'] as const,
     orders: (page: number, perPage: number) => ['billing-orders', page, perPage] as const,

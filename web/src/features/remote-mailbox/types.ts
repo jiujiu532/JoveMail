@@ -23,6 +23,7 @@ export type RemoteConnectionGroup = {
 export type RemoteConnection = {
   id: number;
   owner_id?: number;
+  access_mode?: 'self_bound' | 'pool' | string;
   provider_kind: string;
   address: string;
   display_name?: string;

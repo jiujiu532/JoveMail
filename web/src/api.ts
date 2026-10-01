@@ -470,6 +470,29 @@ export type SystemQuotaSettings = {
   updated_at: string;
 };
 
+export type MailPlaneFamily = {
+  family: string;
+  sell_enabled: boolean;
+  reclaim_hours: number;
+};
+
+export type MailPlanes = {
+  domain_enabled: boolean;
+  advanced_enabled: boolean;
+  public_enabled: boolean;
+  families: MailPlaneFamily[];
+};
+
+export type AdvancedCatalogItem = {
+  family: string;
+  sell_enabled: boolean;
+  available: number;
+};
+
+export type AdvancedCatalog = {
+  items: AdvancedCatalogItem[];
+};
+
 export type UserOnboardingStatus = {
   enabled: boolean;
   required: boolean;
@@ -478,7 +501,7 @@ export type UserOnboardingStatus = {
   has_mailbox: boolean;
   has_api_key: boolean;
   can_complete: boolean;
-  next_step?: 'domain' | 'mailbox' | 'api-key' | 'api-docs' | OpenString;
+  next_step?: 'domain' | 'mailbox' | 'advanced' | 'api-key' | 'api-docs' | OpenString;
   completed: boolean;
   skipped: boolean;
   completed_at?: string;

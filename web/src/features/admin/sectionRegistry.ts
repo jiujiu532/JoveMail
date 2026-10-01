@@ -2,12 +2,19 @@ import {
   Activity,
   BarChart3,
   Database,
+  Gift,
   Globe2,
+  Inbox,
+  Layers,
+  Mail,
+  MessageSquare,
   Package,
   ReceiptText,
   ScrollText,
   Share2,
   Shield,
+  SlidersHorizontal,
+  Ticket,
   Webhook,
   type LucideIcon
 } from 'lucide-react';
@@ -27,6 +34,13 @@ type LocaleText = typeof zhCN;
 type AdminLazyComponent = LazyExoticComponent<ComponentType>;
 
 const AdminOverviewPage = lazy(() => import('./pages/AdminOverviewPage').then((module) => ({ default: module.AdminOverviewPage })));
+const AdminMailPlanesPage = lazy(() => import('./pages/AdminMailPlanesPage').then((module) => ({ default: module.AdminMailPlanesPage })));
+const AdminRemotePoolsPage = lazy(() => import('./pages/AdminRemotePoolsPage').then((module) => ({ default: module.AdminRemotePoolsPage })));
+const AdminSiteDomainsPage = lazy(() => import('./pages/AdminSiteDomainsPage').then((module) => ({ default: module.AdminSiteDomainsPage })));
+const AdminDomainRewardsPage = lazy(() => import('./pages/AdminDomainRewardsPage').then((module) => ({ default: module.AdminDomainRewardsPage })));
+const AdminTempMailSourcesPage = lazy(() => import('./pages/AdminTempMailSourcesPage').then((module) => ({ default: module.AdminTempMailSourcesPage })));
+const AdminCdkPage = lazy(() => import('./pages/AdminCdkPage').then((module) => ({ default: module.AdminCdkPage })));
+const AdminFeedbackPage = lazy(() => import('./pages/AdminFeedbackPage').then((module) => ({ default: module.AdminFeedbackPage })));
 const AdminDnsPage = lazy(() => import('./pages/AdminDnsPage').then((module) => ({ default: module.AdminDnsPage })));
 const AdminDomainsPage = lazy(() => import('./pages/AdminDomainsPage').then((module) => ({ default: module.AdminDomainsPage })));
 const AdminQuotaAlertsPage = lazy(() => import('./pages/AdminQuotaAlertsPage').then((module) => ({ default: module.AdminQuotaAlertsPage })));
@@ -48,6 +62,13 @@ type AdminSectionDefinition = {
 
 export const adminSections = [
   { page: 'admin-overview', labelKey: 'admin-overview', icon: Shield, requiredRole: 'admin', navGroup: 'admin', component: AdminOverviewPage },
+  { page: 'admin-mail-planes', labelKey: 'admin-mail-planes', icon: SlidersHorizontal, requiredRole: 'admin', navGroup: 'admin', component: AdminMailPlanesPage },
+  { page: 'admin-remote-pools', labelKey: 'admin-remote-pools', icon: Inbox, requiredRole: 'admin', navGroup: 'admin', component: AdminRemotePoolsPage },
+  { page: 'admin-site-domains', labelKey: 'admin-site-domains', icon: Layers, requiredRole: 'admin', navGroup: 'admin', component: AdminSiteDomainsPage },
+  { page: 'admin-domain-rewards', labelKey: 'admin-domain-rewards', icon: Gift, requiredRole: 'admin', navGroup: 'admin', component: AdminDomainRewardsPage },
+  { page: 'admin-temp-mail-sources', labelKey: 'admin-temp-mail-sources', icon: Mail, requiredRole: 'admin', navGroup: 'admin', component: AdminTempMailSourcesPage },
+  { page: 'admin-cdk', labelKey: 'admin-cdk', icon: Ticket, requiredRole: 'admin', navGroup: 'admin', component: AdminCdkPage },
+  { page: 'admin-feedback', labelKey: 'admin-feedback', icon: MessageSquare, requiredRole: 'admin', navGroup: 'admin', component: AdminFeedbackPage },
   { page: 'admin-dns', labelKey: 'admin-dns', icon: Database, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'dns', component: AdminDnsPage },
   { page: 'admin-domains', labelKey: 'admin-domains', icon: Globe2, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'domainHealth', component: AdminDomainsPage },
   { page: 'admin-quota-alerts', labelKey: 'admin-quota-alerts', icon: BarChart3, requiredRole: 'admin', navGroup: 'admin', legacyTab: 'quotaAlerts', component: AdminQuotaAlertsPage },
@@ -78,10 +99,34 @@ export function adminNavItems(text: LocaleText) {
 }
 
 export function adminNavSectionItems(text: LocaleText) {
-  const [overview, dns, domains, quotaAlerts, plans, orders, shareLinks, webhooks, audit] = adminNavItems(text);
+  const [
+    overview,
+    mailPlanes,
+    remotePools,
+    siteDomains,
+    domainRewards,
+    tempMailSources,
+    cdk,
+    feedback,
+    dns,
+    domains,
+    quotaAlerts,
+    plans,
+    orders,
+    shareLinks,
+    webhooks,
+    audit
+  ] = adminNavItems(text);
 
   return {
     overview,
+    mailPlanes,
+    remotePools,
+    siteDomains,
+    domainRewards,
+    tempMailSources,
+    cdk,
+    feedback,
     dns,
     domains,
     quotaAlerts,

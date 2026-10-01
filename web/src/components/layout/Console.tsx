@@ -22,9 +22,11 @@ const UsersPage = lazy(() => import('../../pages/UsersPage').then(m => ({ defaul
 const LoginSettingsPage = lazy(() => import('../../pages/LoginSettingsPage').then(m => ({ default: m.LoginSettingsPage })));
 const AnnouncementsPage = lazy(() => import('../../pages/AnnouncementsPage').then(m => ({ default: m.AnnouncementsPage })));
 const ExtractorRulesPage = lazy(() => import('../../pages/ExtractorRulesPage').then(m => ({ default: m.ExtractorRulesPage })));
-const GmailMailboxesPage = lazy(() => import('../../pages/GmailMailboxesPage').then(m => ({ default: m.GmailMailboxesPage })));
-const OutlookMailboxesPage = lazy(() => import('../../pages/OutlookMailboxesPage').then(m => ({ default: m.OutlookMailboxesPage })));
-const RemoteConnectionsPage = lazy(() => import('../../pages/RemoteConnectionsPage').then(m => ({ default: m.RemoteConnectionsPage })));
+const AdvancedMailboxesPage = lazy(() => import('../../pages/AdvancedMailboxesPage').then(m => ({ default: m.AdvancedMailboxesPage })));
+const PublicMailboxesPage = lazy(() => import('../../pages/PublicMailboxesPage').then(m => ({ default: m.PublicMailboxesPage })));
+const ExternalAccountsPage = lazy(() => import('../../pages/ExternalAccountsPage').then(m => ({ default: m.ExternalAccountsPage })));
+const FeedbackPage = lazy(() => import('../../pages/FeedbackPage').then(m => ({ default: m.FeedbackPage })));
+const RedeemPage = lazy(() => import('../../pages/RedeemPage').then(m => ({ default: m.RedeemPage })));
 const PricingPage = lazy(() => import('../../pages/PricingPage').then(m => ({ default: m.PricingPage })));
 const BillingPage = lazy(() => import('../../pages/BillingPage').then(m => ({ default: m.BillingPage })));
 const DNSProvidersPage = lazy(() => import('../../pages/DNSProvidersPage').then(m => ({ default: m.DNSProvidersPage })));
@@ -114,17 +116,19 @@ export function Console({ user }: { user: User }) {
                   <PageTransition className="page-transition-wrapper" key={visiblePage}>
                     {visiblePage === 'dashboard' && <Dashboard user={user} />}
                     {visiblePage === 'inbox' && <InboxPage />}
+                    {visiblePage === 'advanced-mailboxes' && <AdvancedMailboxesPage />}
+                    {visiblePage === 'public-mailboxes' && <PublicMailboxesPage />}
                     {visiblePage === 'share-links' && <ShareLinksPage />}
                     {visiblePage === 'domain-management' && <DomainManagementPage user={user} />}
+                    {visiblePage === 'external-accounts' && <ExternalAccountsPage />}
+                    {visiblePage === 'feedback' && <FeedbackPage />}
                     {visiblePage === 'api-keys' && <ApiKeysFeature user={user} />}
                     {visiblePage === 'webhooks' && <WebhooksFeature />}
                     {visiblePage === 'extractor-rules' && <ExtractorRulesPage />}
-                    {visiblePage === 'gmail-mailboxes' && <GmailMailboxesPage />}
-                    {visiblePage === 'outlook-mailboxes' && <OutlookMailboxesPage />}
-                    {visiblePage === 'remote-connections' && <RemoteConnectionsPage />}
                     {visiblePage === 'dns-providers' && <DNSProvidersPage />}
                     {visiblePage === 'pricing' && <PricingPage />}
                     {visiblePage === 'billing' && <BillingPage />}
+                    {visiblePage === 'redeem' && <RedeemPage />}
                     {visiblePage === 'api-docs' && <APIDocsPage />}
                     {visiblePage === 'users' && <UsersPage currentUser={user} />}
                     {visiblePage === 'admin-oauth' && <LoginSettingsPage />}

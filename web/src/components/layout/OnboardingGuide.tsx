@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, CheckCircle2, CircleHelp, FileText, Globe2, KeyRound, MailPlus } from 'lucide-react';
+import { ArrowRight, CheckCircle2, CircleHelp, Globe2, Inbox, Mail, MailPlus, SlidersHorizontal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { User, UserOnboardingStatus } from '../../api';
@@ -10,7 +10,7 @@ import type { Page } from '../../store';
 import { useAppStore } from '../../store';
 
 type OnboardingStep = {
-  id: 'welcome' | 'domain' | 'mailbox' | 'api-key' | 'api-docs';
+  id: 'welcome' | 'domain' | 'mailbox' | 'advanced' | 'admin-planes' | 'admin-pools';
   page?: Page;
   target?: string;
   title: string;
@@ -20,47 +20,82 @@ type OnboardingStep = {
 };
 
 const ACTIVE_TARGET_ATTR = 'data-onboarding-active';
+const ADMIN_GUIDE_STORAGE_PREFIX = 'jovemail.admin-mail-guide.';
 
-type GuideMode = 'required' | 'replay' | null;
+type GuideMode = 'required' | 'replay' | 'admin' | null;
+
+function adminGuideStorageKey(userId: number) {
+  return `${ADMIN_GUIDE_STORAGE_PREFIX}${userId}`;
+}
+
+function readAdminGuideDone(userId: number) {
+  try {
+    return window.localStorage.getItem(adminGuideStorageKey(userId)) === 'done';
+  } catch {
+    return false;
+  }
+}
+
+function writeAdminGuideDone(userId: number) {
+  try {
+    window.localStorage.setItem(adminGuideStorageKey(userId), 'done');
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
 
 export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey?: number }) {
   const text = useText();
   const queryClient = useQueryClient();
+  const page = useAppStore((state) => state.page);
   const setPage = useAppStore((state) => state.setPage);
   const [mode, setMode] = useState<GuideMode>(null);
   const [stepIndex, setStepIndex] = useState(0);
+  const [adminGuideDone, setAdminGuideDone] = useState(() => readAdminGuideDone(user.id));
 
   const onboarding = useQuery({
     queryKey: ['user-onboarding', user.id],
     queryFn: () => api<UserOnboardingStatus>('/api/user/onboarding'),
-    enabled: user.role === 'user',
+    enabled: true,
     retry: false,
     staleTime: 30_000
   });
 
-  const steps = useMemo(
-    () => buildSteps(text, Boolean(onboarding.data?.require_public_domain_for_quota)),
+  const userComplete = Boolean(
+    onboarding.data && (onboarding.data.completed || onboarding.data.skipped || !onboarding.data.required)
+  );
+  const inAdminArea = page.startsWith('admin-') || page === 'users' || page === 'announcements';
+  const adminSteps = useMemo(() => buildAdminSteps(text), [text]);
+  const userSteps = useMemo(
+    () => buildUserSteps(text, Boolean(onboarding.data?.require_public_domain_for_quota)),
     [onboarding.data?.require_public_domain_for_quota, text]
   );
+  const steps = mode === 'admin' ? adminSteps : userSteps;
   const nextStepIndex = useMemo(() => {
     const nextStep = onboarding.data?.next_step;
-    const index = steps.findIndex((step) => step.id === nextStep);
-    return index >= 0 ? index : Math.min(1, steps.length - 1);
-  }, [onboarding.data?.next_step, steps]);
+    const index = userSteps.findIndex((step) => step.id === nextStep);
+    return index >= 0 ? index : Math.min(1, userSteps.length - 1);
+  }, [onboarding.data?.next_step, userSteps]);
   const activeStep = steps[Math.min(stepIndex, steps.length - 1)];
   const isWelcomeStep = activeStep?.id === 'welcome';
-  const isLastStep = activeStep?.id === 'api-docs';
-  const canFinish = isLastStep && Boolean(onboarding.data?.can_complete);
+  const isLastUserStep = activeStep?.id === 'advanced';
+  const isLastAdminStep = activeStep?.id === 'admin-pools';
+  const canFinish = isLastUserStep && Boolean(onboarding.data?.can_complete);
   const visible = mode !== null;
   const isReplayMode = mode === 'replay';
+  const isAdminMode = mode === 'admin';
+
+  useEffect(() => {
+    setAdminGuideDone(readAdminGuideDone(user.id));
+  }, [user.id]);
 
   useEffect(() => {
     if (onboarding.data?.required) {
       setMode('required');
       setStepIndex(0);
-    } else {
-      setMode((current) => (current === 'replay' ? current : null));
+      return;
     }
+    setMode((current) => (current === 'replay' || current === 'admin' ? current : null));
   }, [onboarding.data?.required, user.id]);
 
   useEffect(() => {
@@ -69,10 +104,17 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   }, [isWelcomeStep, mode, nextStepIndex, visible]);
 
   useEffect(() => {
-    if (!replayKey || user.role !== 'user' || !onboarding.data?.enabled) return;
+    if (!replayKey || !onboarding.data?.enabled) return;
     setMode('replay');
     setStepIndex(0);
   }, [onboarding.data?.enabled, replayKey, user.role]);
+
+  useEffect(() => {
+    if (user.role !== 'admin' || adminGuideDone || !userComplete || inAdminArea === false) return;
+    if (mode === 'required' || mode === 'replay' || mode === 'admin') return;
+    setMode('admin');
+    setStepIndex(0);
+  }, [adminGuideDone, inAdminArea, mode, user.role, userComplete]);
 
   useEffect(() => {
     if (!visible || !activeStep?.page) return;
@@ -118,17 +160,24 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
     setMode(null);
     document.documentElement.removeAttribute(ACTIVE_TARGET_ATTR);
   };
+  const finishAdminGuide = () => {
+    writeAdminGuideDone(user.id);
+    setAdminGuideDone(true);
+    closeGuide();
+  };
   const skip = () => {
-    if (isReplayMode) {
-      closeGuide();
+    if (isReplayMode || isAdminMode) {
+      if (isAdminMode) finishAdminGuide();
+      else closeGuide();
       return;
     }
     updateOnboarding.mutate({ skipped: true });
   };
   const next = () => {
-    if (isReplayMode) {
-      if (isLastStep) {
-        closeGuide();
+    if (isReplayMode || isAdminMode) {
+      if ((isAdminMode && isLastAdminStep) || (!isAdminMode && isLastUserStep)) {
+        if (isAdminMode) finishAdminGuide();
+        else closeGuide();
         return;
       }
       setStepIndex((index) => Math.min(index + 1, steps.length - 1));
@@ -146,8 +195,8 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   };
   const primaryLabel = updateOnboarding.isPending || onboarding.isRefetching
     ? text.common.loading
-    : isReplayMode
-      ? isLastStep
+    : isReplayMode || isAdminMode
+      ? (isAdminMode ? isLastAdminStep : isLastUserStep)
         ? text.onboarding.finish
         : activeStep.action
       : isWelcomeStep
@@ -155,7 +204,11 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
         : canFinish
           ? text.onboarding.finish
           : text.onboarding.checkProgress;
-  const showCompletionIcon = isReplayMode ? isLastStep : canFinish;
+  const showCompletionIcon = isReplayMode
+    ? isLastUserStep
+    : isAdminMode
+      ? isLastAdminStep
+      : canFinish;
 
   return (
     <div className="onboarding-guide" aria-live="polite">
@@ -183,7 +236,7 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
         </div>
         <div className="onboarding-guide-actions">
           <button className="btn-ghost" type="button" onClick={skip} disabled={updateOnboarding.isPending}>
-            {isReplayMode ? text.onboarding.close : text.onboarding.skip}
+            {isReplayMode || isAdminMode ? text.onboarding.close : text.onboarding.skip}
           </button>
           <button className="btn-primary" type="button" onClick={next} disabled={updateOnboarding.isPending || onboarding.isRefetching}>
             {primaryLabel}
@@ -195,7 +248,7 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   );
 }
 
-function buildSteps(text: ReturnType<typeof useText>, requirePublicDomainForQuota: boolean): OnboardingStep[] {
+function buildUserSteps(text: ReturnType<typeof useText>, requirePublicDomainForQuota: boolean): OnboardingStep[] {
   return [
     {
       id: 'welcome',
@@ -219,26 +272,37 @@ function buildSteps(text: ReturnType<typeof useText>, requirePublicDomainForQuot
       target: 'create-mailbox',
       title: text.onboarding.mailboxTitle,
       body: text.onboarding.mailboxBody,
-      action: text.onboarding.nextApiKey,
+      action: text.onboarding.nextAdvanced,
       icon: MailPlus
     },
     {
-      id: 'api-key',
-      page: 'api-keys',
-      target: 'create-api-key',
-      title: text.onboarding.apiKeyTitle,
-      body: text.onboarding.apiKeyBody,
-      action: text.onboarding.nextDocs,
-      icon: KeyRound
+      id: 'advanced',
+      page: 'advanced-mailboxes',
+      title: text.onboarding.advancedTitle,
+      body: text.onboarding.advancedBody,
+      action: text.onboarding.finish,
+      icon: Mail
+    }
+  ];
+}
+
+function buildAdminSteps(text: ReturnType<typeof useText>): OnboardingStep[] {
+  return [
+    {
+      id: 'admin-planes',
+      page: 'admin-mail-planes',
+      title: text.onboarding.adminPlanesTitle,
+      body: text.onboarding.adminPlanesBody,
+      action: text.onboarding.nextAdminPools,
+      icon: SlidersHorizontal
     },
     {
-      id: 'api-docs',
-      page: 'api-docs',
-      target: 'api-docs-explorer',
-      title: text.onboarding.apiDocsTitle,
-      body: text.onboarding.apiDocsBody,
+      id: 'admin-pools',
+      page: 'admin-remote-pools',
+      title: text.onboarding.adminPoolsTitle,
+      body: text.onboarding.adminPoolsBody,
       action: text.onboarding.finish,
-      icon: FileText
+      icon: Inbox
     }
   ];
 }

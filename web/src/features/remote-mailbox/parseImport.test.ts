@@ -37,7 +37,7 @@ describe('parseImportLines', () => {
     });
   });
 
-  it('parses outlook 4-part format taking last two segments', () => {
+  it('parses outlook 4-part format taking client_id and token after password', () => {
     const rows = parseImportLines(
       'user@outlook.com----password----my-client----my-refresh',
       'outlook',
@@ -50,6 +50,33 @@ describe('parseImportLines', () => {
       client_id: 'my-client',
       secret: 'my-refresh'
     });
+  });
+
+  it('parses outlook 6-part format taking parts 3 and 4, not the last two', () => {
+    const rows = parseImportLines(
+      'user@outlook.com----password----my-client----my-refresh----aux@outlook.com----aux-pass',
+      'outlook',
+      'microsoft_graph'
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].error).toBeUndefined();
+    expect(rows[0].input).toMatchObject({
+      address: 'user@outlook.com',
+      client_id: 'my-client',
+      secret: 'my-refresh'
+    });
+    expect(rows[0].input?.secret).not.toBe('aux-pass');
+    expect(rows[0].input?.client_id).not.toBe('aux@outlook.com');
+  });
+
+  it('rejects outlook 5-part lines', () => {
+    const rows = parseImportLines(
+      'user@outlook.com----password----my-client----my-refresh----extra',
+      'outlook',
+      'microsoft_graph'
+    );
+    expect(rows[0].input).toBeUndefined();
+    expect(rows[0].error).toMatch(/client_id/);
   });
 
   it('does not guess token order by string length for 3-part lines', () => {

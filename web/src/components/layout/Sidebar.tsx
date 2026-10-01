@@ -16,6 +16,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useText } from '../../locales';
 import type { User } from '../../api';
 import { useAppStore, type Page } from '../../store';
+import { mailPlaneNavFlags, useMailPlanes } from '../../hooks/useMailPlanes';
 import { isMobileNavigationViewport } from '../../lib/navigationBreakpoint';
 import { isNavBranch, navGroups, type NavBranchItem, type NavLeafItem } from './navGroups';
 
@@ -223,7 +224,9 @@ export function Sidebar({ user }: { user: User }) {
     }))
   );
   const text = useText();
-  const groups = useMemo(() => navGroups(user, text), [text, user]);
+  const mailPlanes = useMailPlanes();
+  const planeFlags = mailPlaneNavFlags(mailPlanes.data);
+  const groups = useMemo(() => navGroups(user, text, planeFlags), [planeFlags, text, user]);
   const visuallyCollapsed = sidebarCollapsed && !mobileSidebarOpen;
   const sidebarTitle = sidebarCollapsed ? text.nav.expandSidebar : text.nav.collapseSidebar;
   const [openBranches, setOpenBranches] = useState<Record<string, boolean>>({});

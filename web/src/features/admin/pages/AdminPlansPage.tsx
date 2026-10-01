@@ -243,6 +243,9 @@ export function AdminPlansPage() {
         </div>
       )}
     >
+      <section className="panel p-4 text-sm text-[var(--muted)]">
+        {text.adminPlaceholders.planeHint}
+      </section>
       <section className="panel admin-table-panel" id="admin-plans">
         <DataTable
           ariaLabel={text.admin.plans.title}

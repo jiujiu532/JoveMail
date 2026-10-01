@@ -60,7 +60,7 @@ export const remoteHelp: HelpBlock = gmailHelp;
 export const dnsHelp: HelpBlock = {
   title: 'DNS 管理',
   summary:
-    '完整对接 Cloudflare / Spaceship：校验凭据、列 Zone、读现网记录、diff 预览 create/update/delete，再 Apply。域名登记仍在「域名管理」。',
+    '完整对接 Cloudflare / Spaceship：校验凭据、列 Zone、读现网记录、diff 预览 create/update/delete，再 Apply。域名登记仍在「我的域名」。',
   steps: [
     '添加账号：CF 可用 API Token 或 Global API Key+Email；Spaceship 用 API Key+Secret。',
     '选中账号后「校验凭据」「刷新 Zone」，选择或手填域名 / Zone ID。',
@@ -70,7 +70,7 @@ export const dnsHelp: HelpBlock = {
   tips: [
     '不负责 Spaceship→Cloudflare 迁站。',
     'Apply 按 diff 执行，含删除操作时请仔细看预览。',
-    'Token 需 DNS 读/写权限；与「域名管理」配合才完整收信。'
+    'Token 需 DNS 读/写权限；与「我的域名」配合才完整收信。'
   ]
 };
 
@@ -82,16 +82,16 @@ export const automationGuideSteps = [
     body: '给本地收信加正则规则。例如 \\d{6} 可从主题或正文抓 6 位验证码。'
   },
   {
-    id: 'gmail-mailboxes' as const,
-    page: 'gmail-mailboxes' as const,
-    title: 'Gmail 邮箱管理',
-    body: '批量导入：邮箱----AppPassword。绑定 Gmail IMAP 后同步。'
+    id: 'external-accounts' as const,
+    page: 'external-accounts' as const,
+    title: '外部邮箱：绑定自己的号',
+    body: '在外部邮箱导入或绑定自己的 Gmail / Outlook。读信请到「高级邮箱 · 我的高级」，这里不承担收件箱。'
   },
   {
-    id: 'outlook-mailboxes' as const,
-    page: 'outlook-mailboxes' as const,
-    title: 'Outlook 邮箱管理',
-    body: '批量导入：邮箱----client_id----refresh_token。手动维护凭证。'
+    id: 'advanced-mailboxes' as const,
+    page: 'advanced-mailboxes' as const,
+    title: '高级邮箱：读外部真号',
+    body: '本站高级要等管理员开售。现在只能看自己绑过的号。'
   },
   {
     id: 'dns-providers' as const,

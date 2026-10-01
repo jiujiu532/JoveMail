@@ -850,6 +850,25 @@ func Schemas() map[string]Schema {
 			},
 			"entries": schemaRef("LedgerEntryPage"),
 		}),
+		"MailPlaneFamily": objectSchema([]string{"family", "sell_enabled", "reclaim_hours"}, map[string]any{
+			"family":        stringSchema(""),
+			"sell_enabled":  boolSchema(),
+			"reclaim_hours": integerSchema("int32"),
+		}),
+		"MailPlanesData": objectSchema([]string{"domain_enabled", "advanced_enabled", "public_enabled", "families"}, map[string]any{
+			"domain_enabled":   boolSchema(),
+			"advanced_enabled": boolSchema(),
+			"public_enabled":   boolSchema(),
+			"families":         arraySchema(schemaRef("MailPlaneFamily")),
+		}),
+		"AdvancedCatalogItem": objectSchema([]string{"family", "sell_enabled", "available"}, map[string]any{
+			"family":       stringSchema(""),
+			"sell_enabled": boolSchema(),
+			"available":    integerSchema("int64"),
+		}),
+		"AdvancedCatalogData": objectSchema([]string{"items"}, map[string]any{
+			"items": arraySchema(schemaRef("AdvancedCatalogItem")),
+		}),
 	}
 }
 
@@ -901,6 +920,8 @@ func EnvelopeSchemas() map[string]Schema {
 	out["EnvelopeRemoteGroups"] = envelopeSchema(arraySchema(schemaRef("RemoteConnectionGroup")))
 	out["EnvelopeRemoteTags"] = envelopeSchema(arraySchema(schemaRef("RemoteConnectionTag")))
 	out["EnvelopeQuotaUsage"] = envelopeSchema(arraySchema(schemaRef("QuotaUsageItem")))
+	out["EnvelopeMailPlanes"] = envelopeSchema(schemaRef("MailPlanesData"))
+	out["EnvelopeAdvancedCatalog"] = envelopeSchema(schemaRef("AdvancedCatalogData"))
 	out["EnvelopePlanList"] = envelopeSchema(schemaRef("PlanListData"))
 	out["EnvelopeCheckout"] = envelopeSchema(schemaRef("CheckoutData"))
 	out["EnvelopeBillingOrder"] = envelopeSchema(schemaRef("BillingOrder"))

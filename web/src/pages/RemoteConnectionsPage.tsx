@@ -26,7 +26,7 @@ export function RemoteConnectionsPage() {
             </span>
             <span className="remote-handoff-title">Gmail 邮箱管理</span>
             <span className="remote-handoff-desc">Gmail IMAP 与高级通用 IMAP、同步状态、导入邮件与本地查询别名。</span>
-            <Button variant="primary" size="sm" onClick={() => setPage('gmail-mailboxes')}>
+            <Button variant="primary" size="sm" onClick={() => setPage('advanced-mailboxes')}>
               进入 Gmail
             </Button>
           </div>
@@ -37,7 +37,7 @@ export function RemoteConnectionsPage() {
             </span>
             <span className="remote-handoff-title">Outlook 邮箱管理</span>
             <span className="remote-handoff-desc">Microsoft Graph / IMAP、client_id 凭证更新、同步状态与导入邮件。</span>
-            <Button variant="primary" size="sm" onClick={() => setPage('outlook-mailboxes')}>
+            <Button variant="primary" size="sm" onClick={() => setPage('advanced-mailboxes')}>
               进入 Outlook
             </Button>
           </div>

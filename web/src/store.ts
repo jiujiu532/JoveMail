@@ -4,19 +4,20 @@ import { adminLegacyTabAliases, adminPageIds, defaultAdminPageId } from './featu
 const basePages = [
   'dashboard',
   'inbox',
+  'advanced-mailboxes',
+  'public-mailboxes',
   'share-links',
   'domain-management',
+  'external-accounts',
+  'feedback',
   'api-keys',
   'webhooks',
   'api-docs',
   'extractor-rules',
-  'gmail-mailboxes',
-  'outlook-mailboxes',
-  // Legacy hash handoff only — not a product navigation entry.
-  'remote-connections',
   'dns-providers',
   'pricing',
   'billing',
+  'redeem',
   'users',
   'admin-oauth',
   'announcements'
@@ -77,7 +78,10 @@ const pageSet = new Set<Page>(pages);
 const pageAliases: Record<string, Page> = {
   'domain-settings': 'domain-management',
   domains: 'domain-management',
-  admin: defaultAdminPageId
+  admin: defaultAdminPageId,
+  'gmail-mailboxes': 'advanced-mailboxes',
+  'outlook-mailboxes': 'advanced-mailboxes',
+  'remote-connections': 'advanced-mailboxes'
 };
 const legacyAdminTabAliases: Record<string, Page> = adminLegacyTabAliases();
 

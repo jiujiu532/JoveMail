@@ -140,6 +140,19 @@ func AllRemoteProviderKinds() []string {
 	return kinds
 }
 
+func AllRemoteFamilies() []string {
+	seen := make(map[string]struct{}, len(remoteProviderCatalog))
+	out := make([]string, 0, len(remoteProviderCatalog))
+	for _, row := range remoteProviderCatalog {
+		if _, ok := seen[row.Family]; ok {
+			continue
+		}
+		seen[row.Family] = struct{}{}
+		out = append(out, row.Family)
+	}
+	return out
+}
+
 func IsRemoteProviderKind(kind string) bool {
 	_, ok := RemoteProviderCapabilityByKind(kind)
 	return ok

@@ -38,19 +38,25 @@ describe('page hash routing for mailbox modules', () => {
     window.location.hash = '';
   });
 
-  it('keeps legacy remote-connections as an explicit handoff page, not dashboard', async () => {
+  it('aliases legacy remote-connections to advanced-mailboxes', async () => {
     window.location.hash = '#/remote-connections';
     const { pageFromHash } = await importFreshStore();
-    expect(pageFromHash()).toBe('remote-connections');
+    expect(pageFromHash()).toBe('advanced-mailboxes');
   });
 
-  it('routes the new provider family pages', async () => {
+  it('aliases legacy Gmail and Outlook hashes to advanced-mailboxes', async () => {
     window.location.hash = '#/gmail-mailboxes';
     const { pageFromHash: pageFromHashGmail } = await importFreshStore();
-    expect(pageFromHashGmail()).toBe('gmail-mailboxes');
+    expect(pageFromHashGmail()).toBe('advanced-mailboxes');
 
     window.location.hash = '#/outlook-mailboxes';
     const { pageFromHash: pageFromHashOutlook } = await importFreshStore();
-    expect(pageFromHashOutlook()).toBe('outlook-mailboxes');
+    expect(pageFromHashOutlook()).toBe('advanced-mailboxes');
+  });
+
+  it('keeps inbox as the domain-mail plane', async () => {
+    window.location.hash = '#/inbox';
+    const { pageFromHash } = await importFreshStore();
+    expect(pageFromHash()).toBe('inbox');
   });
 });
