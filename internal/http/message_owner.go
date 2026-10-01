@@ -84,27 +84,31 @@ func (h *Handler) scopeInboxMessagesForUser(query *gorm.DB, user *models.User, r
 }
 
 func (h *Handler) scopeInboxMessagesForMailbox(query *gorm.DB, mailbox models.Mailbox) *gorm.DB {
-	return query.Where("mailbox_id = ? AND remote_connection_id IS NULL", mailbox.ID)
+	return query.Where("mailbox_id = ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", mailbox.ID)
 }
 
 func (h *Handler) scopeInboxMessagesForOwner(query *gorm.DB, recipient string, owner messageOwnerInfo) *gorm.DB {
-	// First-party inbox never includes remote-imported rows, even when a local mailbox exists.
+	// First-party inbox never includes remote-imported or public-plane rows.
 	if owner.MailboxID != nil {
-		return query.Where("mailbox_id = ? AND remote_connection_id IS NULL", *owner.MailboxID)
+		return query.Where("mailbox_id = ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", *owner.MailboxID)
 	}
-	return query.Where("owner_id = ? AND recipient = ? AND mailbox_id IS NULL AND remote_connection_id IS NULL", owner.OwnerID, recipient)
+	return query.Where("owner_id = ? AND recipient = ? AND mailbox_id IS NULL AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", owner.OwnerID, recipient)
 }
 
 func isRemoteImportedMessage(msg models.Message) bool {
 	return msg.RemoteConnectionID != nil
 }
 
+func isPublicMailboxMessage(msg models.Message) bool {
+	return msg.PublicMailboxID != nil
+}
+
 func (h *Handler) actorCanAccessMessage(actor *requestActor, msg models.Message) (bool, error) {
 	if actor == nil {
 		return false, nil
 	}
-	// Direct-ID first-party routes share this guard; remote-imported mail must use remote reader APIs.
-	if isRemoteImportedMessage(msg) {
+	// Direct-ID first-party routes share this guard; remote/public mail must use their own reader APIs.
+	if isRemoteImportedMessage(msg) || isPublicMailboxMessage(msg) {
 		return false, nil
 	}
 	ownerID, ok := actor.ownerID()

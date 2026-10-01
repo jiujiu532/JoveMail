@@ -118,6 +118,50 @@ func TestActorCanAccessMessageRejectsRemoteImported(t *testing.T) {
 	}
 }
 
+func TestScopeInboxAndActorRejectPublicMailboxMessages(t *testing.T) {
+	db := httpTestDB(t)
+	user := models.User{Email: "owner@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := user.ID
+	box := models.PublicMailbox{OwnerID: ownerID, SourceID: models.PublicSourceGuerrilla, Address: "temp@guerrillamail.com"}
+	if err := db.Create(&box).Error; err != nil {
+		t.Fatal(err)
+	}
+	local := models.Message{ID: "local-message", OwnerID: &ownerID, Recipient: "owner@private.test"}
+	publicMsg := models.Message{ID: "public-message", OwnerID: &ownerID, Recipient: "owner@private.test", PublicMailboxID: &box.ID}
+	if err := db.Create(&local).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&publicMsg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	handler := &Handler{DB: db}
+	owner := messagekit.OwnerInfo{OwnerID: ownerID, Source: messagekit.OwnerSourcePrivateDomain}
+	var messages []models.Message
+	if err := handler.scopeInboxMessagesForOwner(db, local.Recipient, owner).Find(&messages).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0].ID != local.ID {
+		t.Fatalf("owner inbox = %#v, want only %q", messages, local.ID)
+	}
+
+	actor := &requestActor{User: &user}
+	okLocal, err := handler.actorCanAccessMessage(actor, local)
+	if err != nil || !okLocal {
+		t.Fatalf("local access = %v err=%v, want true", okLocal, err)
+	}
+	okPublic, err := handler.actorCanAccessMessage(actor, publicMsg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if okPublic {
+		t.Fatal("public mailbox message must not pass first-party actorCanAccessMessage")
+	}
+}
+
 func TestDeleteMailboxLeavesRemoteImportedMessages(t *testing.T) {
 	db := httpTestDB(t)
 	user := models.User{Email: "owner@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
