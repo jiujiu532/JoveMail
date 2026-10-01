@@ -718,6 +718,10 @@ func Schemas() map[string]Schema {
 				"type":     "string",
 				"format":   "date-time",
 			},
+			"accounting_ready": Schema{
+				"type":        "boolean",
+				"description": "仅 storage_bytes：false 表示旧信占用字节还在补，用量条显示空间统计中。",
+			},
 		}),
 		"QuotaDimensionUsage": objectSchema([]string{"name", "used", "limit"}, map[string]any{
 			"name": stringSchema(""),

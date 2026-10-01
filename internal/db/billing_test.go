@@ -97,6 +97,7 @@ func TestEnsureBillingSchemaSeedsFreePlanIdempotently(t *testing.T) {
 		"mailbox_retention_days":   7,
 		"message_size_mb":          5,
 		"webhook_deliveries_daily": 100,
+		"storage_bytes":           0,
 	}
 	if len(quota) != len(want) {
 		t.Fatalf("free plan quota dimensions = %d (%v), want %d", len(quota), quota, len(want))
@@ -116,7 +117,7 @@ func TestEnsureBillingSchemaInsertsPaidPlansWithoutTouchingFree(t *testing.T) {
 	if err := database.Where("code <> ?", models.PlanCodeFree).Delete(&models.Plan{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	customFreeQuota := `{"mailboxes_total":11,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100}`
+	customFreeQuota := `{"mailboxes_total":11,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100,"storage_bytes":0}`
 	if err := database.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Update("quota_json", customFreeQuota).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +244,7 @@ func TestFreePlanQuotaFloorsCoverLegacyUsage(t *testing.T) {
 		"mailbox_retention_days":   7,
 		"message_size_mb":          5,
 		"webhook_deliveries_daily": 100,
+		"storage_bytes":           0,
 	}
 	if len(quotaMap) != len(floors) {
 		t.Fatalf("FreePlanQuotaJSON has %d dimensions (%v), want %d", len(quotaMap), quotaMap, len(floors))

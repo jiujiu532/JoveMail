@@ -406,6 +406,7 @@ const enUS: typeof zhCN = {
     apiCalls: 'API calls today',
     quotaCardTitle: 'Quota overview',
     quotaCardDesc: 'Usage and limits for core quotas under your current plan. Upgrade or wait for a reset when exhausted.',
+    storageAccounting: 'Measuring storage',
     quotaPlanLabel: 'Current plan',
     quotaPlanFree: 'Free',
     planExpired: 'Plan expired',
@@ -1211,7 +1212,7 @@ const enUS: typeof zhCN = {
       fieldDuration: 'Duration (days, 0 = permanent)',
       fieldQuotaJson: 'QuotaJSON',
       durationHint: 'Expired periodic plans fall back to Free automatically; 0 means permanent.',
-      quotaJsonInvalid: 'QuotaJSON must be an object like {"api_call_daily": 200}: keys limited to the 12 standard dimensions (e.g. mailboxes_total, api_call_daily), values non-negative integers (0 = unlimited)',
+      quotaJsonInvalid: 'QuotaJSON must be an object like {"api_call_daily": 200}: keys limited to the 13 standard dimensions (e.g. mailboxes_total, api_call_daily), values non-negative integers (0 = unlimited)',
       priceInvalid: 'Prices must be non-negative amounts (up to 2 decimals); sort order and duration must be non-negative integers',
       codeRequired: 'Plan code is required (1-40 characters)',
       save: 'Save',
@@ -1651,7 +1652,8 @@ const enUS: typeof zhCN = {
       remoteConnections: 'Remote connections',
       mailboxRetentionDays: 'Message retention (days)',
       messageSizeMb: 'Max message size (MB)',
-      webhookDeliveriesDaily: 'Webhook deliveries / day'
+      webhookDeliveriesDaily: 'Webhook deliveries / day',
+      storageBytes: 'Total storage'
     },
     freeNoCheckout: 'The Free tier is free to use — nothing to purchase',
     checkoutLoginRequired: 'Sign in to purchase a plan',

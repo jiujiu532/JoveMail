@@ -13,14 +13,20 @@ type UsageItem struct {
 	// Limit 为 0 表示无上限。
 	Limit int64 `json:"limit"`
 	// Remaining 为 -1 表示无上限。
-	Remaining int64      `json:"remaining"`
+	Remaining int64 `json:"remaining"`
 	ResetAt   *time.Time `json:"reset_at,omitempty"`
+	// AccountingReady 仅 storage_bytes：false 表示旧信占用字节还在补。
+	AccountingReady *bool `json:"accounting_ready,omitempty"`
 }
 
 // UsageSnapshot 汇总全部维度的 {name, used, limit, remaining, reset_at}，
 // 供前端配额仪表盘直接渲染。
 func UsageSnapshot(db *gorm.DB, userID uint) ([]UsageItem, error) {
 	effective, err := Resolve(db, userID)
+	if err != nil {
+		return nil, err
+	}
+	ready, err := AccountingReady(db, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -35,6 +41,10 @@ func UsageSnapshot(db *gorm.DB, userID uint) ([]UsageItem, error) {
 		if !eff.ResetAt.IsZero() {
 			resetAt := eff.ResetAt
 			item.ResetAt = &resetAt
+		}
+		if eff.Dimension == DimStorageBytes {
+			value := ready
+			item.AccountingReady = &value
 		}
 		items = append(items, item)
 	}

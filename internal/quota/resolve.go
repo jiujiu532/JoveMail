@@ -20,7 +20,7 @@ type resolutionContext struct {
 	settingsCap int64 // SystemQuotaSettings.UserDailyPublicMailboxLimit；0=不限
 }
 
-// Resolve 计算用户全部 12 维的有效配额视图（含 Used 统计）。
+// Resolve 计算用户全部维度的有效配额视图（含 Used 统计）。
 // 角色豁免不在包内收敛：调用方维持既有 admin 分支，行为与现状等价。
 func Resolve(db *gorm.DB, userID uint) ([]Effective, error) {
 	ctx, err := loadResolutionContext(db, userID, time.Now())
@@ -161,6 +161,9 @@ func dimensionLimit(ctx *resolutionContext, dim Dimension) int64 {
 func effectiveFor(db *gorm.DB, ctx *resolutionContext, dim Dimension) (Effective, error) {
 	now := time.Now()
 	limit := dimensionLimit(ctx, dim)
+	if dim == DimStorageBytes && limit > 0 {
+		limit += extraStorageBytes(db, ctx.user.ID)
+	}
 	used, err := usedFor(db, ctx, dim, now)
 	if err != nil {
 		return Effective{}, err
@@ -220,6 +223,8 @@ func usedFor(db *gorm.DB, ctx *resolutionContext, dim Dimension, now time.Time) 
 			return 0, fmt.Errorf("quota: count webhook deliveries: %w", err)
 		}
 		return count, nil
+	case DimStorageBytes:
+		return countedUsedBytes(db, user.ID)
 	default:
 		// mailbox_retention_days / message_size_mb 是静态型旋钮，暂无用量计数器。
 		return 0, nil

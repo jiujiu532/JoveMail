@@ -404,6 +404,7 @@ const zhCN = {
     apiCalls: '今日 API 调用次数',
     quotaCardTitle: '配额总览',
     quotaCardDesc: '当前套餐下核心配额的用量与上限，达限后需升级或等待重置。',
+    storageAccounting: '空间统计中',
     quotaPlanLabel: '当前套餐',
     quotaPlanFree: 'Free',
     planExpired: '套餐已过期',
@@ -1212,7 +1213,7 @@ const zhCN = {
       fieldDuration: '有效期（天，0=永久）',
       fieldQuotaJson: 'QuotaJSON',
       durationHint: '周期套餐到期后自动回落 Free 档；0 表示永久生效。',
-      quotaJsonInvalid: 'QuotaJSON 必须是形如 {"api_call_daily": 200} 的对象：键名限于 12 个标准维度（如 mailboxes_total、api_call_daily），值为非负整数（0=不限）',
+      quotaJsonInvalid: 'QuotaJSON 必须是形如 {"api_call_daily": 200} 的对象：键名限于 13 个标准维度（如 mailboxes_total、api_call_daily），值为非负整数（0=不限）',
       priceInvalid: '价格须为非负金额（最多两位小数）；排序与有效期必须是非负整数',
       codeRequired: '请填写套餐标识（1-40 字符）',
       save: '保存',
@@ -1652,7 +1653,8 @@ const zhCN = {
       remoteConnections: '远程邮箱连接',
       mailboxRetentionDays: '邮件保留天数',
       messageSizeMb: '单邮件上限 (MB)',
-      webhookDeliveriesDaily: '每日 Webhook 投递'
+      webhookDeliveriesDaily: '每日 Webhook 投递',
+      storageBytes: '总存储'
     },
     freeNoCheckout: 'Free 档免费使用，无需开通',
     checkoutLoginRequired: '请先登录后再开通套餐',

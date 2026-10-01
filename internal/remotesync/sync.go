@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/secret"
 
 	"github.com/google/uuid"
@@ -210,6 +211,15 @@ func (r *Runner) syncGraph(ctx context.Context, access *models.RemoteAccessConte
 		if r.shouldSkipRemoteImport(ctx, access, providerMsgID, remoteImportMode{}) {
 			continue
 		}
+		if conn.IsSelfBoundAccess() {
+			stopped, err := r.checkStorageGate(conn.ID, remoteImportMode{ApplyStorageGate: true})
+			if err != nil {
+				return imported, err
+			}
+			if stopped != "" {
+				return imported, nil
+			}
+		}
 		var count int64
 		_, _, generation := remoteMessageGrant(access)
 		// Legacy headers_json compatibility for rows imported before provider_message_key.
@@ -249,6 +259,8 @@ func (r *Runner) syncGraph(ctx context.Context, access *models.RemoteAccessConte
 			HTMLContent:        bodyHTML,
 			HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":["microsoft_graph"]}`, providerMsgID),
 			Seen:               gm.IsRead,
+			OccupiedBytes:      quota.OccupiedOf("", 0, bodyText, bodyHTML, 0),
+			OccupiedBytesReady: true,
 			ExpiresAt:          now.Add(72 * time.Hour),
 		}
 		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
@@ -464,6 +476,15 @@ func (r *Runner) importIMAPMessages(ctx context.Context, access *models.RemoteAc
 		if r.shouldSkipRemoteImport(ctx, access, providerMsgID, remoteImportMode{}) {
 			continue
 		}
+		if conn.IsSelfBoundAccess() {
+			stopped, err := r.checkStorageGate(conn.ID, remoteImportMode{ApplyStorageGate: true})
+			if err != nil {
+				return imported, err
+			}
+			if stopped != "" {
+				return imported, nil
+			}
+		}
 		var count int64
 		_, _, generation := remoteMessageGrant(access)
 		// Legacy headers_json compatibility for rows imported before provider_message_key.
@@ -490,6 +511,8 @@ func (r *Runner) importIMAPMessages(ctx context.Context, access *models.RemoteAc
 			Subject:            im.Subject,
 			TextContent:        im.Body,
 			HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":[%q],"date":[%q]}`, providerMsgID, conn.ProviderKind, im.Date),
+			OccupiedBytes:      quota.OccupiedOf("", 0, im.Body, "", 0),
+			OccupiedBytesReady: true,
 			ExpiresAt:          now.Add(72 * time.Hour),
 		}
 		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {

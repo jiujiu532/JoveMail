@@ -77,7 +77,7 @@ function parseNonNegativeInt(value: string): number | null {
 }
 
 // 与 internal/quota 白名单同源的合法维度键（quotaDimensionLabelKey 已逐一枚举
-// 12 维，复用它避免第二份键清单）。
+// 13 维，复用它避免第二份键清单）。
 function isKnownQuotaDimension(key: string): boolean {
   return quotaDimensionLabelKey(key) != null;
 }

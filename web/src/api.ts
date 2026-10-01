@@ -30,6 +30,7 @@ export type QuotaUsageItem = {
   used: number;
   remaining: number;
   reset_at?: string | null;
+  accounting_ready?: boolean | null;
 };
 
 export type QuotaExhaustedInfo = {
@@ -838,6 +839,7 @@ export function quotaDimensionLabelKey(name: string): QuotaDimensionLabelKey | n
     case 'mailbox_retention_days': return 'mailboxRetentionDays';
     case 'message_size_mb': return 'messageSizeMb';
     case 'webhook_deliveries_daily': return 'webhookDeliveriesDaily';
+    case 'storage_bytes': return 'storageBytes';
     default: return null;
   }
 }

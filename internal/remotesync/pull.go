@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -286,6 +287,8 @@ func (r *Runner) importGraphMessage(ctx context.Context, access *models.RemoteAc
 		HTMLContent:        bodyHTML,
 		HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":["microsoft_graph"]}`, providerMsgID),
 		Seen:               gm.IsRead,
+		OccupiedBytes:      quota.OccupiedOf("", 0, bodyText, bodyHTML, 0),
+		OccupiedBytesReady: true,
 		ExpiresAt:          now.Add(72 * time.Hour),
 	}
 	if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
@@ -326,6 +329,8 @@ func (r *Runner) importIMAPMessage(ctx context.Context, access *models.RemoteAcc
 		Subject:            im.Subject,
 		TextContent:        im.Body,
 		HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":[%q],"date":[%q]}`, providerMsgID, conn.ProviderKind, im.Date),
+		OccupiedBytes:      quota.OccupiedOf("", 0, im.Body, "", 0),
+		OccupiedBytesReady: true,
 		ExpiresAt:          now.Add(72 * time.Hour),
 	}
 	if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {

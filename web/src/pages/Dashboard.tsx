@@ -17,7 +17,8 @@ const CORE_QUOTA_DIMENSIONS = [
   'public_mailbox_daily',
   'domains',
   'api_keys',
-  'remote_connections'
+  'remote_connections',
+  'storage_bytes'
 ] as const;
 
 export function Dashboard({ user }: { user: User }) {
@@ -148,7 +149,11 @@ export function Dashboard({ user }: { user: User }) {
                   <span className="text-sm text-[var(--muted)]">
                     {(labelKey && text.pricing.dimension[labelKey]) || dimension}
                   </span>
-                  <QuotaBadge used={item.used} limit={item.limit} />
+                  {dimension === 'storage_bytes' && item.accounting_ready === false ? (
+                    <span className="text-sm text-[var(--muted)]">{text.dashboard.storageAccounting}</span>
+                  ) : (
+                    <QuotaBadge used={item.used} limit={item.limit} />
+                  )}
                 </div>
               );
             })}

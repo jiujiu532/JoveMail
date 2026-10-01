@@ -32,7 +32,8 @@ const DIMENSION_KEYS = [
   'remote_connections',
   'mailbox_retention_days',
   'message_size_mb',
-  'webhook_deliveries_daily'
+  'webhook_deliveries_daily',
+  'storage_bytes'
 ] as const;
 
 const DIMENSION_LOCALE_KEYS = DIMENSION_KEYS.map((key) => quotaDimensionLabelKey(key));
@@ -68,7 +69,8 @@ const FALLBACK_QUOTA_MATRIX: Array<{ key: DimensionKey; values: Record<FallbackT
   { key: 'remote_connections', values: { free: 1, plus: 5, pro: 30, max: 200 } },
   { key: 'mailbox_retention_days', values: { free: 7, plus: 30, pro: 90, max: 365 } },
   { key: 'message_size_mb', values: { free: 5, plus: 10, pro: 25, max: 50 } },
-  { key: 'webhook_deliveries_daily', values: { free: 100, plus: 2000, pro: 10000, max: 0 } }
+  { key: 'webhook_deliveries_daily', values: { free: 100, plus: 2000, pro: 10000, max: 0 } },
+  { key: 'storage_bytes', values: { free: 0, plus: 0, pro: 0, max: 0 } }
 ];
 
 type PricingTier = {

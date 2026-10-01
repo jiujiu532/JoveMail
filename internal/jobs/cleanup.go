@@ -75,6 +75,12 @@ func RunCleanupWithConfigAndStore(db *gorm.DB, now time.Time, cfg config.Config,
 	if err := RunExpiredPoolLeaseReclaim(db, now); err != nil {
 		return err
 	}
+	if _, err := RunOccupiedBytesBackfill(db, store, now, 0); err != nil {
+		slog.Warn("occupied bytes backfill failed", "error", err)
+	}
+	if err := RunStorageWarnNotifications(db, now); err != nil {
+		slog.Warn("storage warn notifications failed", "error", err)
+	}
 	if store != nil {
 		if _, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge); err != nil {
 			slog.Warn("orphan blob cleanup failed", "error", err)

@@ -28,6 +28,7 @@ const (
 	DimMailboxRetentionDays   Dimension = "mailbox_retention_days"
 	DimMessageSizeMB          Dimension = "message_size_mb"
 	DimWebhookDeliveriesDaily Dimension = "webhook_deliveries_daily"
+	DimStorageBytes           Dimension = "storage_bytes"
 
 	// DimAPICallTotal 是遗留 per-user 总量旋钮（users.total_limit），不在
 	// plans.QuotaJSON 白名单内；仅用于结构化 429 信封命名。
@@ -48,6 +49,7 @@ var dimensions = map[Dimension]bool{
 	DimMailboxRetentionDays:   true,
 	DimMessageSizeMB:          true,
 	DimWebhookDeliveriesDaily: true,
+	DimStorageBytes:           true,
 }
 
 // AllDimensions 返回白名单全量维度（稳定顺序）。
@@ -65,6 +67,7 @@ func AllDimensions() []Dimension {
 		DimMailboxRetentionDays,
 		DimMessageSizeMB,
 		DimWebhookDeliveriesDaily,
+		DimStorageBytes,
 	}
 }
 

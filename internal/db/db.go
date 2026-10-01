@@ -897,7 +897,8 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 		return nil, err
 	}
 	settings = models.SystemQuotaSettings{
-		ID: 1,
+		ID:                 1,
+		StorageWarnPercent: 80,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		// race: another request may have created it
@@ -1078,7 +1079,7 @@ func normalizeBillingSettings(db *gorm.DB, settings *models.SystemBillingSetting
 
 // EnsureBillingSchema 幂等补齐缺失套餐行（free/plus/pro/max）。
 // 已有 code 永不 UPDATE，避免覆盖管理员改过的价格或配额。
-// QuotaJSON 十二维取值见 design.md §9（0 = 无限）。
+// QuotaJSON 十三维取值见 design.md §9（0 = 无限）；storage_bytes 缺键/0 = 无限。
 func EnsureBillingSchema(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -1170,10 +1171,10 @@ func defaultBillingPlans() []models.Plan {
 	}
 }
 
-const FreePlanQuotaJSON = `{"mailboxes_total":10,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100}`
+const FreePlanQuotaJSON = `{"mailboxes_total":10,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100,"storage_bytes":0}`
 
-const PlusPlanQuotaJSON = `{"mailboxes_total":100,"public_mailbox_daily":100,"domains":3,"api_keys":10,"api_call_daily":5000,"api_call_monthly":100000,"webhooks":5,"share_links":20,"remote_connections":5,"mailbox_retention_days":30,"message_size_mb":10,"webhook_deliveries_daily":2000}`
+const PlusPlanQuotaJSON = `{"mailboxes_total":100,"public_mailbox_daily":100,"domains":3,"api_keys":10,"api_call_daily":5000,"api_call_monthly":100000,"webhooks":5,"share_links":20,"remote_connections":5,"mailbox_retention_days":30,"message_size_mb":10,"webhook_deliveries_daily":2000,"storage_bytes":0}`
 
-const ProPlanQuotaJSON = `{"mailboxes_total":500,"public_mailbox_daily":500,"domains":10,"api_keys":30,"api_call_daily":30000,"api_call_monthly":800000,"webhooks":20,"share_links":100,"remote_connections":30,"mailbox_retention_days":90,"message_size_mb":25,"webhook_deliveries_daily":10000}`
+const ProPlanQuotaJSON = `{"mailboxes_total":500,"public_mailbox_daily":500,"domains":10,"api_keys":30,"api_call_daily":30000,"api_call_monthly":800000,"webhooks":20,"share_links":100,"remote_connections":30,"mailbox_retention_days":90,"message_size_mb":25,"webhook_deliveries_daily":10000,"storage_bytes":0}`
 
-const MaxPlanQuotaJSON = `{"mailboxes_total":0,"public_mailbox_daily":0,"domains":50,"api_keys":0,"api_call_daily":0,"api_call_monthly":0,"webhooks":0,"share_links":0,"remote_connections":200,"mailbox_retention_days":365,"message_size_mb":50,"webhook_deliveries_daily":0}`
+const MaxPlanQuotaJSON = `{"mailboxes_total":0,"public_mailbox_daily":0,"domains":50,"api_keys":0,"api_call_daily":0,"api_call_monthly":0,"webhooks":0,"share_links":0,"remote_connections":200,"mailbox_retention_days":365,"message_size_mb":50,"webhook_deliveries_daily":0,"storage_bytes":0}`

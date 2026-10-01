@@ -13,6 +13,7 @@ import (
 	"jovemail/internal/extractor"
 	mailparser "jovemail/internal/mail"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -156,22 +157,24 @@ func (p *Processor) materialize(ctx context.Context, item *models.InboundSpoolIt
 		att.Content = nil
 	}
 	msg := models.Message{
-		ID:              messageID,
-		Recipient:       item.Recipient,
-		RecipientLocal:  localPart(item.Recipient),
-		RecipientDomain: domainPart(item.Recipient),
-		RootDomain:      p.rootDomainFor(item),
-		DomainID:        item.DomainID,
-		OwnerID:         item.OwnerID,
-		MailboxID:       item.MailboxID,
-		FromAddress:     parsed.FromAddress,
-		FromName:        parsed.FromName,
-		Subject:         parsed.Subject,
-		TextContent:     parsed.Text,
-		HTMLContent:     parsed.HTML,
-		HeadersJSON:     parsed.HeadersJSON,
-		RawStorageKey:   item.RawStorageKey,
-		ExpiresAt:       now.Add(retention),
+		ID:                 messageID,
+		Recipient:          item.Recipient,
+		RecipientLocal:     localPart(item.Recipient),
+		RecipientDomain:    domainPart(item.Recipient),
+		RootDomain:         p.rootDomainFor(item),
+		DomainID:           item.DomainID,
+		OwnerID:            item.OwnerID,
+		MailboxID:          item.MailboxID,
+		FromAddress:        parsed.FromAddress,
+		FromName:           parsed.FromName,
+		Subject:            parsed.Subject,
+		TextContent:        parsed.Text,
+		HTMLContent:        parsed.HTML,
+		HeadersJSON:        parsed.HeadersJSON,
+		RawStorageKey:      item.RawStorageKey,
+		OccupiedBytes:      quota.OccupiedOf(item.RawStorageKey, int64(len(raw)), parsed.Text, parsed.HTML, 0),
+		OccupiedBytesReady: true,
+		ExpiresAt:          now.Add(retention),
 	}
 	if msg.FromAddress == "" {
 		msg.FromAddress = "unknown@localhost"

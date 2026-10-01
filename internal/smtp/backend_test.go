@@ -483,12 +483,123 @@ func TestDataStoresPrivateCatchAllOwnerSnapshot(t *testing.T) {
 	}
 }
 
+func TestDataRejectsWhenStorageFullBeforeSpool(t *testing.T) {
+	session, db := newSMTPTestSession(t, config.Config{
+		MaxMessageBytes:  4096,
+		MessageRetention: time.Hour,
+	})
+	plan := models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50}`}
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	var mailbox models.Mailbox
+	if err := db.First(&mailbox, "email = ?", "demo@example.test").Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := mailbox.OwnerID
+	if err := db.Create(&models.Message{
+		ID:                 "full-storage",
+		Recipient:          "demo@example.test",
+		RecipientLocal:     "demo",
+		RecipientDomain:    "example.test",
+		RootDomain:         "example.test",
+		OwnerID:            &ownerID,
+		FromAddress:        "from@example.test",
+		Subject:            "already full",
+		OccupiedBytes:      50,
+		OccupiedBytesReady: true,
+		ExpiresAt:          time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var before int64
+	if err := db.Model(&models.Message{}).Count(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := session.Data(strings.NewReader("From: Sender <sender@example.test>\r\n" +
+		"To: demo@example.test\r\n" +
+		"Subject: Too large for remaining quota\r\n\r\n" +
+		"hello\r\n"))
+	smtpErr, ok := err.(*gosmtp.SMTPError)
+	if !ok {
+		t.Fatalf("error = %T %v, want SMTPError", err, err)
+	}
+	if smtpErr.Code != 452 || smtpErr.Message != "insufficient storage" {
+		t.Fatalf("smtp error = %d %q", smtpErr.Code, smtpErr.Message)
+	}
+	var after int64
+	if err := db.Model(&models.Message{}).Count(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("messages = %d, want %d (no new message after storage gate)", after, before)
+	}
+}
+
+func TestDataAllowsWhileOccupiedBytesNotReady(t *testing.T) {
+	session, db := newSMTPTestSession(t, config.Config{
+		MaxMessageBytes:  4096,
+		MessageRetention: time.Hour,
+	})
+	plan := models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50}`}
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	var mailbox models.Mailbox
+	if err := db.First(&mailbox, "email = ?", "demo@example.test").Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := mailbox.OwnerID
+	if err := db.Create(&models.Message{
+		ID:                 "pending-storage",
+		Recipient:          "demo@example.test",
+		RecipientLocal:     "demo",
+		RecipientDomain:    "example.test",
+		RootDomain:         "example.test",
+		OwnerID:            &ownerID,
+		FromAddress:        "from@example.test",
+		Subject:            "backfill pending",
+		OccupiedBytes:      0,
+		OccupiedBytesReady: false,
+		ExpiresAt:          time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Data(strings.NewReader("From: Sender <sender@example.test>\r\n" +
+		"To: demo@example.test\r\n" +
+		"Subject: Still accepted during backfill\r\n\r\n" +
+		"hello\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&models.Message{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("messages = %d, want 2", count)
+	}
+	var stored models.Message
+	if err := db.First(&stored, "subject = ?", "Still accepted during backfill").Error; err != nil {
+		t.Fatal(err)
+	}
+	if !stored.OccupiedBytesReady || stored.OccupiedBytes <= 0 {
+		t.Fatalf("new message occupied = %d ready=%v, want ready with bytes", stored.OccupiedBytes, stored.OccupiedBytesReady)
+	}
+}
+
 func newSMTPTestSession(t *testing.T, cfg config.Config) (*Session, *gorm.DB) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = sqlDB.Close()
+	})
 	if err := db.AutoMigrate(&models.User{}, &models.Plan{}, &models.UserQuotaOverride{}, &models.SystemQuotaSettings{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}

@@ -16838,6 +16838,10 @@
       "QuotaUsageItem": {
         "additionalProperties": false,
         "properties": {
+          "accounting_ready": {
+            "description": "仅 storage_bytes：false 表示旧信占用字节还在补，用量条显示空间统计中。",
+            "type": "boolean"
+          },
           "limit": {
             "description": "有效上限；0 表示无上限。",
             "format": "int64",

@@ -307,10 +307,12 @@ type Message struct {
 	TextContent        string                `gorm:"type:text" json:"text_content,omitempty"`
 	HTMLContent        string                `gorm:"type:text" json:"html_content,omitempty"`
 	HeadersJSON        string                `gorm:"type:text" json:"headers_json,omitempty"`
-	RawStorageKey      string                `gorm:"size:500" json:"raw_storage_key,omitempty"`
-	CreatedAt          time.Time             `gorm:"index:idx_messages_recipient_created,priority:2;index:idx_messages_mailbox_created,priority:2" json:"created_at"`
-	ExpiresAt          time.Time             `gorm:"index;not null" json:"expires_at"`
-	DeletedAt          gorm.DeletedAt        `gorm:"index" json:"-"`
+	RawStorageKey        string         `gorm:"size:500" json:"raw_storage_key,omitempty"`
+	OccupiedBytes        int64          `gorm:"not null;default:0" json:"occupied_bytes"`
+	OccupiedBytesReady   bool           `gorm:"not null;default:false" json:"occupied_bytes_ready"`
+	CreatedAt            time.Time      `gorm:"index:idx_messages_recipient_created,priority:2;index:idx_messages_mailbox_created,priority:2" json:"created_at"`
+	ExpiresAt            time.Time      `gorm:"index;not null" json:"expires_at"`
+	DeletedAt            gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 type MessageAttachment struct {
@@ -851,6 +853,8 @@ type SystemQuotaSettings struct {
 	UserDailyPublicMailboxLimit int64     `gorm:"not null;default:0" json:"user_daily_public_mailbox_limit"`
 	RequirePublicDomainForQuota bool      `gorm:"not null;default:false" json:"require_public_domain_for_quota"`
 	EnableUserOnboarding        bool      `gorm:"not null;default:false" json:"enable_user_onboarding"`
+	StorageWarnPercent          int       `gorm:"not null;default:80" json:"storage_warn_percent"`
+	StorageWarnMessage          string    `gorm:"type:text" json:"storage_warn_message,omitempty"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`
 }

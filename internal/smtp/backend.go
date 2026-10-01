@@ -17,6 +17,7 @@ import (
 	mailparser "jovemail/internal/mail"
 	"jovemail/internal/models"
 	"jovemail/internal/observability"
+	"jovemail/internal/quota"
 	"jovemail/internal/webhook"
 
 	gosmtp "github.com/emersion/go-smtp"
@@ -136,6 +137,18 @@ func (s *Session) Data(r io.Reader) error {
 		observability.ObserveSMTPMessageRejected("parse_error")
 		return &gosmtp.SMTPError{Code: 554, Message: "failed to parse message"}
 	}
+	// 总存储闸必须在 StoreEML / Create 之前：任一收件人超限整封 452，禁止先收再丢。
+	for _, recipient := range s.recipients {
+		if err := quota.AllowWrite(s.service.DB, recipient.OwnerID, int64(len(raw))); err != nil {
+			if quota.IsQuotaExhausted(err) {
+				observability.ObserveSMTPMessageRejected("storage_exhausted")
+				return &gosmtp.SMTPError{Code: 452, Message: "insufficient storage"}
+			}
+			slog.Warn("smtp storage gate failed", "recipient", recipient.Parts.Recipient, "error", err)
+			observability.ObserveSMTPMessageRejected("storage_check_error")
+			return &gosmtp.SMTPError{Code: 451, Message: "failed to store message"}
+		}
+	}
 	// Async durable path: require MailStore. Write EML + pending spool only; worker materializes message.
 	if s.service.MailStore != nil {
 		for _, recipient := range s.recipients {
@@ -175,21 +188,23 @@ func (s *Session) Data(r io.Reader) error {
 	for _, recipient := range s.recipients {
 		messageID := uuid.NewString()
 		msg := models.Message{
-			ID:              messageID,
-			Recipient:       recipient.Parts.Recipient,
-			RecipientLocal:  recipient.Parts.Local,
-			RecipientDomain: recipient.Parts.Host,
-			RootDomain:      recipient.Domain.Domain,
-			DomainID:        &recipient.Domain.ID,
-			OwnerID:         &recipient.OwnerID,
-			MailboxID:       recipient.MailboxID,
-			FromAddress:     parsed.FromAddress,
-			FromName:        parsed.FromName,
-			Subject:         parsed.Subject,
-			TextContent:     parsed.Text,
-			HTMLContent:     parsed.HTML,
-			HeadersJSON:     parsed.HeadersJSON,
-			ExpiresAt:       now.Add(s.service.Config.MessageRetention),
+			ID:                 messageID,
+			Recipient:          recipient.Parts.Recipient,
+			RecipientLocal:     recipient.Parts.Local,
+			RecipientDomain:    recipient.Parts.Host,
+			RootDomain:         recipient.Domain.Domain,
+			DomainID:           &recipient.Domain.ID,
+			OwnerID:            &recipient.OwnerID,
+			MailboxID:          recipient.MailboxID,
+			FromAddress:        parsed.FromAddress,
+			FromName:           parsed.FromName,
+			Subject:            parsed.Subject,
+			TextContent:        parsed.Text,
+			HTMLContent:        parsed.HTML,
+			HeadersJSON:        parsed.HeadersJSON,
+			OccupiedBytes:      quota.OccupiedOf("", 0, parsed.Text, parsed.HTML, sumAttachmentBytes(parsed.Attachments)),
+			OccupiedBytesReady: true,
+			ExpiresAt:          now.Add(s.service.Config.MessageRetention),
 		}
 		if msg.FromAddress == "" {
 			msg.FromAddress = s.from
@@ -295,6 +310,16 @@ func parseTargetFields(raw string) []extractor.TargetField {
 		}
 	}
 	return out
+}
+
+func sumAttachmentBytes(parsed []mailparser.ParsedAttachment) int64 {
+	var n int64
+	for _, attachment := range parsed {
+		if attachment.SizeBytes > 0 {
+			n += attachment.SizeBytes
+		}
+	}
+	return n
 }
 
 func createMessageAttachments(tx *gorm.DB, messageID string, parsed []mailparser.ParsedAttachment) error {

@@ -851,10 +851,12 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		return
 	}
 	var input struct {
-		PublicDomainMailboxLimit    *int64 `json:"public_domain_mailbox_limit"`
-		UserDailyPublicMailboxLimit *int64 `json:"user_daily_public_mailbox_limit"`
-		RequirePublicDomainForQuota *bool  `json:"require_public_domain_for_quota"`
-		EnableUserOnboarding        *bool  `json:"enable_user_onboarding"`
+		PublicDomainMailboxLimit    *int64  `json:"public_domain_mailbox_limit"`
+		UserDailyPublicMailboxLimit *int64  `json:"user_daily_public_mailbox_limit"`
+		RequirePublicDomainForQuota *bool   `json:"require_public_domain_for_quota"`
+		EnableUserOnboarding        *bool   `json:"enable_user_onboarding"`
+		StorageWarnPercent          *int    `json:"storage_warn_percent"`
+		StorageWarnMessage          *string `json:"storage_warn_message"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -880,6 +882,16 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 	if input.EnableUserOnboarding != nil {
 		settings.EnableUserOnboarding = *input.EnableUserOnboarding
 	}
+	if input.StorageWarnPercent != nil {
+		if *input.StorageWarnPercent < 0 || *input.StorageWarnPercent > 100 {
+			fail(c, http.StatusBadRequest, "storage_warn_percent must be between 0 and 100")
+			return
+		}
+		settings.StorageWarnPercent = *input.StorageWarnPercent
+	}
+	if input.StorageWarnMessage != nil {
+		settings.StorageWarnMessage = *input.StorageWarnMessage
+	}
 	if err := h.DB.Save(settings).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
@@ -887,7 +899,6 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 	h.audit("quota_settings.patch", actor(c), "system-quota-settings", "")
 	ok(c, settings)
 }
-
 
 func (h *Handler) mailboxStats(c *gin.Context) {
 	actor, allowed := h.requireActor(c)

@@ -3108,6 +3108,8 @@ export interface components {
             url: string;
         };
         QuotaUsageItem: {
+            /** @description 仅 storage_bytes：false 表示旧信占用字节还在补，用量条显示空间统计中。 */
+            accounting_ready?: boolean;
             /**
              * Format: int64
              * @description 有效上限；0 表示无上限。

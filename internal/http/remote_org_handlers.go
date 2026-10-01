@@ -765,6 +765,16 @@ func (h *Handler) newRemoteSyncRunner() *remotesync.Runner {
 			runner.Secrets = ciph
 		}
 	}
+	if runner.StorageGate == nil {
+		db := h.DB
+		runner.StorageGate = func(connectionID uint) error {
+			err := quota.GateForConnection(db, connectionID)
+			if quota.IsQuotaExhausted(err) {
+				return remotesync.ErrStorageExhausted
+			}
+			return err
+		}
+	}
 	if h.remoteSyncRunnerHook != nil {
 		h.remoteSyncRunnerHook(runner)
 	}

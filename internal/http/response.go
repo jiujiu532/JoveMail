@@ -108,6 +108,8 @@ func quotaExhaustedMessage(dim quota.Dimension) string {
 		return "user monthly quota exceeded"
 	case quota.DimPublicMailboxDaily:
 		return "公开邮箱每日创建额度已用完"
+	case quota.DimStorageBytes:
+		return "存储空间已用完"
 	default:
 		return "quota exceeded"
 	}

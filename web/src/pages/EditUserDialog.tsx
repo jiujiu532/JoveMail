@@ -15,7 +15,7 @@ import {
   validateOverrideRows
 } from './userFormHelpers';
 
-/** override 编辑行可选的 12 个白名单维度（internal/quota 同序）。 */
+/** override 编辑行可选的白名单维度（internal/quota 同序）。 */
 const OVERRIDE_DIMENSIONS: QuotaDimensionLabelKey[] = [
   'mailboxesTotal',
   'publicMailboxDaily',
@@ -28,7 +28,8 @@ const OVERRIDE_DIMENSIONS: QuotaDimensionLabelKey[] = [
   'remoteConnections',
   'mailboxRetentionDays',
   'messageSizeMb',
-  'webhookDeliveriesDaily'
+  'webhookDeliveriesDaily',
+  'storageBytes'
 ];
 
 export function EditUserDialog({
@@ -277,5 +278,6 @@ const DIMENSION_NAMES: Record<QuotaDimensionLabelKey, string> = {
   remoteConnections: 'remote_connections',
   mailboxRetentionDays: 'mailbox_retention_days',
   messageSizeMb: 'message_size_mb',
-  webhookDeliveriesDaily: 'webhook_deliveries_daily'
+  webhookDeliveriesDaily: 'webhook_deliveries_daily',
+  storageBytes: 'storage_bytes'
 };
