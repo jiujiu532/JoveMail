@@ -221,3 +221,76 @@ func TestListLiveMessagesRejectsGraphOnlyMicrosoftIMAP(t *testing.T) {
 		t.Fatalf("imapCalls=%d liveCalls=%d", imapCalls, liveCalls)
 	}
 }
+
+func TestListLiveMessagesDropsPoolMailBeforeAssignedAt(t *testing.T) {
+	db := openProviderWriteTestDB(t)
+	assignedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	pool := models.RemotePool{Family: models.RemoteFamilyOutlook, Name: "pool-" + t.Name(), Enabled: true}
+	if err := db.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	assigned := models.RemoteConnection{
+		OwnerID: 1, ProviderKind: "microsoft_graph", Address: "pool@outlook.com",
+		Status: "healthy", SecretCipher: "enc:refresh", SecretKind: "oauth_refresh", ClientID: "client",
+		AccessMode: models.RemoteAccessModePool, PoolID: &pool.ID, InventoryStatus: models.RemotePoolInventoryAssigned, AccessGeneration: 2,
+	}
+	if err := db.Create(&assigned).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemotePoolAssignment{
+		PoolID: pool.ID, RemoteConnectionID: assigned.ID, UserID: 9, Status: models.RemoteAssignmentStatusActive,
+		Generation: 2, AssignedAt: assignedAt,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	self := models.RemoteConnection{
+		OwnerID: 7, ProviderKind: "microsoft_graph", Address: "self@outlook.com",
+		Status: "healthy", SecretCipher: "enc:refresh", SecretKind: "oauth_refresh", ClientID: "client",
+		AccessMode: models.RemoteAccessModeSelfBound,
+	}
+	if err := db.Create(&self).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	providerMail := []LiveMessage{
+		{ProviderMessageID: "old", Subject: "old", ReceivedAt: assignedAt.Add(-time.Hour)},
+		{ProviderMessageID: "missing-ts", Subject: "missing"},
+		{ProviderMessageID: "boundary", Subject: "boundary", ReceivedAt: assignedAt},
+		{ProviderMessageID: "fresh", Subject: "fresh", ReceivedAt: assignedAt.Add(time.Minute)},
+	}
+	runner := &Runner{
+		DB: db,
+		LiveListFunc: func(ctx context.Context, liveConn *models.RemoteConnection, query LiveQuery) ([]LiveMessage, error) {
+			out := make([]LiveMessage, len(providerMail))
+			copy(out, providerMail)
+			return out, nil
+		},
+	}
+
+	poolResult, err := runner.ListLiveMessages(context.Background(), assigned.ID, 9, LiveQuery{Top: 10})
+	if err != nil {
+		t.Fatalf("pool live: %v", err)
+	}
+	if len(poolResult.Messages) != 2 {
+		t.Fatalf("pool live count=%d ids=%v, want boundary+fresh", len(poolResult.Messages), liveIDs(poolResult.Messages))
+	}
+	if poolResult.Messages[0].ProviderMessageID != "boundary" || poolResult.Messages[1].ProviderMessageID != "fresh" {
+		t.Fatalf("pool live ids=%v", liveIDs(poolResult.Messages))
+	}
+
+	selfResult, err := runner.ListLiveMessages(context.Background(), self.ID, 7, LiveQuery{Top: 10})
+	if err != nil {
+		t.Fatalf("self-bound live: %v", err)
+	}
+	if len(selfResult.Messages) != 4 {
+		t.Fatalf("self-bound must not filter live mail: count=%d ids=%v", len(selfResult.Messages), liveIDs(selfResult.Messages))
+	}
+}
+
+func liveIDs(msgs []LiveMessage) []string {
+	ids := make([]string, 0, len(msgs))
+	for _, msg := range msgs {
+		ids = append(ids, msg.ProviderMessageID)
+	}
+	return ids
+}

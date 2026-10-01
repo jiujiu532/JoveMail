@@ -1,23 +1,50 @@
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { EmptyState } from '../components/shared';
-import { Button } from '../components/ui';
+import { Button, Input } from '../components/ui';
+import { ConnectionMessagePanel, type MobileMailStage } from '../features/remote-mailbox/ConnectionMessagePanel';
+import {
+  listRemoteConnections,
+  purchaseAdvancedCatalog,
+  remoteMailboxKeys
+} from '../features/remote-mailbox/remoteMailboxApi';
+import type { RemoteConnection, RemoteFamily } from '../features/remote-mailbox/types';
 import { useAdvancedCatalog, useMailPlanes } from '../hooks/useMailPlanes';
+import { queryKeys } from '../lib/queryKeys';
 import { isSelfBoundConnection, remoteFamilyLabel } from '../lib/remoteFamilies';
 import { useText } from '../locales';
-import { listRemoteConnections, remoteMailboxKeys } from '../features/remote-mailbox/remoteMailboxApi';
-import type { RemoteConnection } from '../features/remote-mailbox/types';
 import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
 import '../styles/inbox.css';
 import '../styles/automation.css';
 
+const PURCHASABLE_FAMILY = 'outlook' as const;
+const DEFAULT_BUY_MIN = 1;
+const DEFAULT_BUY_MAX = 20;
+
+function hostedFamilyOf(connection: RemoteConnection): RemoteFamily {
+  return connection.provider_kind.startsWith('gmail') || connection.provider_kind === 'generic_imap'
+    ? 'gmail'
+    : 'outlook';
+}
+
+function formatLease(expiresAt: string | null | undefined, noExpiry: string, expiresLabel: string) {
+  if (!expiresAt) return noExpiry;
+  const stamp = new Date(expiresAt);
+  if (Number.isNaN(stamp.getTime())) return noExpiry;
+  return expiresLabel.replace('{time}', stamp.toLocaleString());
+}
+
 export function AdvancedMailboxesPage() {
   const text = useText();
+  const queryClient = useQueryClient();
   const planes = useMailPlanes();
   const catalog = useAdvancedCatalog(planes.data?.advanced_enabled !== false);
   const [source, setSource] = useState<'site' | 'mine'>('mine');
-  const [selectedFamily, setSelectedFamily] = useState<string | null>(null);
+  const [selectedSiteId, setSelectedSiteId] = useState<number | null>(null);
   const [selectedMineId, setSelectedMineId] = useState<number | null>(null);
+  const [buyCount, setBuyCount] = useState(1);
+  const [mobileStage, setMobileStage] = useState<MobileMailStage>('list');
 
   const gmailConnections = useQuery({
     queryKey: remoteMailboxKeys.connections('gmail'),
@@ -30,28 +57,91 @@ export function AdvancedMailboxesPage() {
     enabled: planes.data?.advanced_enabled !== false
   });
 
-  const mineRows = useMemo(() => {
-    const rows: RemoteConnection[] = [];
-    for (const row of gmailConnections.data ?? []) {
-      if (isSelfBoundConnection(row.access_mode)) rows.push(row);
-    }
-    for (const row of outlookConnections.data ?? []) {
-      if (isSelfBoundConnection(row.access_mode)) rows.push(row);
-    }
-    return rows;
-  }, [gmailConnections.data, outlookConnections.data]);
+  const allRows = useMemo(
+    () => [...(gmailConnections.data ?? []), ...(outlookConnections.data ?? [])],
+    [gmailConnections.data, outlookConnections.data]
+  );
+  const mineRows = useMemo(
+    () => allRows.filter((row) => isSelfBoundConnection(row.access_mode)),
+    [allRows]
+  );
+  const siteRows = useMemo(
+    () => allRows.filter((row) => row.access_mode === 'pool'),
+    [allRows]
+  );
 
   const catalogItems = catalog.data?.items ?? [];
-  const siteEnabled = catalogItems.length > 0;
+  const outlookCatalog = catalogItems.find((item) => item.family === PURCHASABLE_FAMILY);
+  const siteEnabled = Boolean(outlookCatalog?.sell_enabled);
+  const available = outlookCatalog?.available ?? 0;
+  const buyMin = Math.max(1, planes.data?.advanced_buy_min ?? DEFAULT_BUY_MIN);
+  const buyMax = Math.max(buyMin, planes.data?.advanced_buy_max ?? DEFAULT_BUY_MAX);
+  const maxPurchasable = Math.min(buyMax, available);
   const activeSource = source === 'site' && siteEnabled ? 'site' : 'mine';
-  const selectedCatalog = catalogItems.find((item) => item.family === selectedFamily) ?? catalogItems[0];
+  const selectedSite = siteRows.find((row) => row.id === selectedSiteId) ?? null;
+  const selectedMine = mineRows.find((row) => row.id === selectedMineId) ?? null;
+  const selected = activeSource === 'site' ? selectedSite : selectedMine;
+  const selectedFamily: RemoteFamily | null = selected ? hostedFamilyOf(selected) : null;
+
+  useEffect(() => {
+    const upper = Math.max(buyMin, maxPurchasable || buyMin);
+    setBuyCount((current) => Math.min(Math.max(current, buyMin), upper));
+  }, [buyMin, maxPurchasable]);
+
+  const countValid = buyCount >= buyMin && buyCount <= maxPurchasable && available > 0;
+
+  const purchase = useMutation({
+    mutationFn: (count: number) => purchaseAdvancedCatalog({ family: PURCHASABLE_FAMILY, count }),
+    onSuccess: async (result) => {
+      toast.success(text.placeholders.buySuccess.replace('{count}', String(result.items.length)));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.advancedCatalog }),
+        queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.connections('outlook') })
+      ]);
+      const first = result.items[0];
+      if (first) {
+        setSelectedSiteId(first.id);
+        setSource('site');
+        setMobileStage('list');
+      }
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || text.placeholders.buyWholeOrderFailed);
+    }
+  });
+  const buyDisabled = !siteEnabled || available <= 0 || !countValid || purchase.isPending;
 
   if (planes.data && !planes.data.advanced_enabled) {
     return <PlaneClosedNotice title={text.page['advanced-mailboxes']} description={text.placeholders.advancedDesc} />;
   }
 
+  const workspace =
+    selected && selectedFamily ? (
+      <ConnectionMessagePanel
+        key={`${activeSource}-${selected.id}`}
+        connection={selected}
+        family={selectedFamily}
+        mobileStage={mobileStage}
+        onMobileStageChange={setMobileStage}
+        onBackToAccounts={() => {
+          if (activeSource === 'site') setSelectedSiteId(null);
+          else setSelectedMineId(null);
+          setMobileStage('list');
+        }}
+      />
+    ) : (
+      <div className="remote-pane-empty remote-pane-empty-main" role="status">
+        <p className="remote-pane-empty-title">{text.inbox.selectMessage}</p>
+        <p className="remote-pane-empty-text">
+          {activeSource === 'site' ? text.placeholders.siteRentedEmpty : text.placeholders.advancedMineEmpty}
+        </p>
+      </div>
+    );
+
   return (
     <MailPlaneLayout
+      mobileStep={selected ? (mobileStage === 'detail' ? 'detail' : 'messages') : 'mailboxes'}
+      workspace={workspace}
       left={(
         <>
           <div className="panel-header inbox-column-header">
@@ -68,37 +158,101 @@ export function AdvancedMailboxesPage() {
               onClick={() => {
                 if (!siteEnabled) return;
                 setSource('site');
+                setMobileStage('list');
               }}
             >
               {text.placeholders.siteAdvanced}
             </Button>
             <Button
               variant={activeSource === 'mine' ? 'primary' : 'secondary'}
-              onClick={() => setSource('mine')}
+              onClick={() => {
+                setSource('mine');
+                setMobileStage('list');
+              }}
             >
               {text.placeholders.mineAdvanced}
             </Button>
           </div>
           {activeSource === 'site' ? (
-            catalogItems.length === 0 ? (
-              <EmptyState label={text.placeholders.siteNotOnSale} />
-            ) : (
-              <div className="grid gap-2">
-                {catalogItems.map((item) => (
-                  <div
-                    key={item.family}
-                    className={`mailbox-row mailbox-row-select-only ${selectedCatalog?.family === item.family ? 'mailbox-row-active' : ''}`}
-                  >
-                    <button type="button" className="mailbox-row-main" onClick={() => setSelectedFamily(item.family)}>
-                      <span className="min-w-0 flex-1 truncate font-medium">{remoteFamilyLabel(item.family, text)}</span>
-                      <span className="badge shrink-0">
-                        {text.placeholders.availableCount.replace('{count}', String(item.available))}
-                      </span>
-                    </button>
-                  </div>
-                ))}
+            <>
+              <div className="inbox-section-heading">
+                <p>{text.placeholders.siteRented}</p>
+                <span>{siteRows.length}</span>
               </div>
-            )
+              {siteRows.length === 0 ? (
+                <EmptyState label={text.placeholders.siteRentedEmpty} />
+              ) : (
+                <div className="grid gap-2">
+                  {siteRows.map((row) => (
+                    <div
+                      key={row.id}
+                      className={`mailbox-row mailbox-row-select-only ${selectedSiteId === row.id ? 'mailbox-row-active' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className="mailbox-row-main"
+                        onClick={() => {
+                          setSelectedSiteId(row.id);
+                          setMobileStage('list');
+                        }}
+                      >
+                        <span className="min-w-0 flex-1 truncate font-medium">{row.display_name || row.address}</span>
+                        <span className="badge shrink-0">
+                          {formatLease(row.expires_at, text.placeholders.leaseNoExpiry, text.placeholders.leaseExpires)}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="inbox-section-heading">
+                <p>{text.placeholders.siteShelf}</p>
+                <span>{remoteFamilyLabel(PURCHASABLE_FAMILY, text)}</span>
+              </div>
+              <div className="grid gap-2">
+                <p className="text-sm text-[var(--muted)]">
+                  {text.placeholders.availableCount.replace('{count}', String(available))}
+                </p>
+                <label className="grid gap-1 text-sm">
+                  <span className="text-[var(--muted)]">{text.placeholders.buyCount}</span>
+                  <Input
+                    controlSize="sm"
+                    type="number"
+                    min={buyMin}
+                    max={Math.max(buyMin, maxPurchasable)}
+                    value={String(buyCount)}
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
+                      setBuyCount(Number.isFinite(next) ? Math.trunc(next) : buyMin);
+                    }}
+                  />
+                </label>
+                <Button
+                  disabled={buyDisabled}
+                  loading={purchase.isPending}
+                  title={
+                    !siteEnabled
+                      ? text.placeholders.siteNotOnSale
+                      : available <= 0
+                        ? text.placeholders.buyWholeOrderFailed
+                        : !countValid
+                          ? text.placeholders.countOutOfRange
+                              .replace('{min}', String(buyMin))
+                              .replace('{max}', String(maxPurchasable))
+                          : undefined
+                  }
+                  onClick={() => {
+                    if (buyDisabled) return;
+                    purchase.mutate(buyCount);
+                  }}
+                >
+                  {text.placeholders.buySubmit.replace('{count}', String(buyCount))}
+                </Button>
+                <p className="text-xs text-[var(--muted)]">
+                  {text.placeholders.buyRange.replace('{max}', String(maxPurchasable))}
+                </p>
+              </div>
+            </>
           ) : mineRows.length === 0 ? (
             <EmptyState label={text.placeholders.advancedMineEmpty} />
           ) : (
@@ -108,7 +262,14 @@ export function AdvancedMailboxesPage() {
                   key={row.id}
                   className={`mailbox-row mailbox-row-select-only ${selectedMineId === row.id ? 'mailbox-row-active' : ''}`}
                 >
-                  <button type="button" className="mailbox-row-main" onClick={() => setSelectedMineId(row.id)}>
+                  <button
+                    type="button"
+                    className="mailbox-row-main"
+                    onClick={() => {
+                      setSelectedMineId(row.id);
+                      setMobileStage('list');
+                    }}
+                  >
                     <span className="min-w-0 flex-1 truncate font-medium">{row.display_name || row.address}</span>
                   </button>
                 </div>
@@ -117,35 +278,6 @@ export function AdvancedMailboxesPage() {
           )}
         </>
       )}
-      middle={(
-        <>
-          <div className="panel-header inbox-column-header">
-            <div>
-              <h2>{text.inbox.messages}</h2>
-              <p>
-                {activeSource === 'site'
-                  ? selectedCatalog
-                    ? remoteFamilyLabel(selectedCatalog.family, text)
-                    : text.placeholders.siteNotOnSale
-                  : mineRows.find((row) => row.id === selectedMineId)?.address || text.placeholders.advancedMineEmpty}
-              </p>
-            </div>
-          </div>
-          {activeSource === 'site' && selectedCatalog ? (
-            <div className="grid gap-2">
-              <p className="text-sm text-[var(--muted)]">
-                {text.placeholders.availableCount.replace('{count}', String(selectedCatalog.available))}
-              </p>
-              <Button disabled title={text.placeholders.buyDisabled}>
-                {text.placeholders.buyRange.replace('{max}', String(Math.max(0, selectedCatalog.available)))}
-              </Button>
-            </div>
-          ) : (
-            <EmptyState label={text.inbox.empty} />
-          )}
-        </>
-      )}
-      right={<EmptyState label={text.inbox.selectMessage} />}
     />
   );
 }

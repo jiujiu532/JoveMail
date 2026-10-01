@@ -37,6 +37,8 @@ type Runner struct {
 	LiveListFunc func(ctx context.Context, conn *models.RemoteConnection, query LiveQuery) ([]LiveMessage, error)
 	// PersistUpdateFunc 若设置则替代 DB Update 写 secret_cipher（测试注入失败）。
 	PersistUpdateFunc func(ctx context.Context, conn *models.RemoteConnection, ciphertext string) error
+	// StorageGate 在拉取全部写入本站副本前询问总存储闸口。nil 或返回 nil = 允许。
+	StorageGate StorageGate
 
 	// pendingRotated 存已 Seal 的轮换 RT 密文：DB 持久化重试仍失败时兜底，
 	// 下次 decrypt 优先使用；读写须在 connection 的 RefreshLocks 持锁期间进行。
@@ -205,15 +207,14 @@ func (r *Runner) syncGraph(ctx context.Context, access *models.RemoteAccessConte
 	imported := 0
 	for _, gm := range list {
 		providerMsgID := fmt.Sprintf("graph:%d:%s", conn.ID, gm.ID)
-		var count int64
-		if err := r.DB.WithContext(ctx).Model(&models.Message{}).
-			Where("remote_connection_id = ? AND provider_message_key = ?", conn.ID, providerMsgID).
-			Count(&count).Error; err == nil && count > 0 {
+		if r.shouldSkipRemoteImport(ctx, access, providerMsgID, remoteImportMode{}) {
 			continue
 		}
+		var count int64
+		_, _, generation := remoteMessageGrant(access)
 		// Legacy headers_json compatibility for rows imported before provider_message_key.
-		if err := r.DB.WithContext(ctx).Model(&models.Message{}).Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ?",
-			conn.Address, gm.Subject, graphFrom(gm), "%"+gm.ID+"%").Count(&count).Error; err == nil && count > 0 {
+		if err := r.DB.WithContext(ctx).Model(&models.Message{}).Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ? AND access_generation = ?",
+			conn.Address, gm.Subject, graphFrom(gm), "%"+gm.ID+"%", generation).Count(&count).Error; err == nil && count > 0 {
 			continue
 		}
 		fromAddr, fromName := graphFrom(gm), graphFromName(gm)
@@ -460,15 +461,14 @@ func (r *Runner) importIMAPMessages(ctx context.Context, access *models.RemoteAc
 	imported := 0
 	for _, im := range list {
 		providerMsgID := fmt.Sprintf("imap:%d:%s:%s", conn.ID, im.Date, im.Subject)
-		var count int64
-		if err := r.DB.WithContext(ctx).Model(&models.Message{}).
-			Where("remote_connection_id = ? AND provider_message_key = ?", conn.ID, providerMsgID).
-			Count(&count).Error; err == nil && count > 0 {
+		if r.shouldSkipRemoteImport(ctx, access, providerMsgID, remoteImportMode{}) {
 			continue
 		}
+		var count int64
+		_, _, generation := remoteMessageGrant(access)
 		// Legacy headers_json compatibility for rows imported before provider_message_key.
 		_ = r.DB.WithContext(ctx).Model(&models.Message{}).
-			Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ?", conn.Address, im.Subject, normalizeFrom(im.From), "%"+providerMsgID+"%").
+			Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ? AND access_generation = ?", conn.Address, im.Subject, normalizeFrom(im.From), "%"+providerMsgID+"%", generation).
 			Count(&count)
 		if count > 0 {
 			continue

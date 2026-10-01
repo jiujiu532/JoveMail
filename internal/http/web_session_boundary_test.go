@@ -51,6 +51,7 @@ func TestWebSessionOnlyRoutesRejectAPIKeyAndDoNotConsumeQuota(t *testing.T) {
 		{http.MethodPatch, "/api/announcements/" + uintPath(announcement.ID) + "/read"},
 		{http.MethodGet, "/api/mail-planes"},
 		{http.MethodGet, "/api/advanced-catalog"},
+		{http.MethodPost, "/api/advanced-catalog/purchase"},
 	} {
 		response := perform(router, request.method, request.path, nil, map[string]string{"X-API-Key": plain})
 		if response.Code != http.StatusUnauthorized {
@@ -120,6 +121,7 @@ func TestRemoteConnectionManagementRejectsAPIKeyAndDoesNotConsumeQuota(t *testin
 		body   any
 	}{
 		{http.MethodPost, "/api/remote-connections/1/sync?family=gmail", nil},
+		{http.MethodPost, "/api/remote-connections/1/pull-all?family=gmail", nil},
 		{http.MethodPost, "/api/remote-connections/bulk-sync?family=gmail", map[string]any{"connection_ids": []uint{1}}},
 		{http.MethodPost, "/api/remote-connections/refresh-jobs", map[string]any{"family": "gmail"}},
 	} {

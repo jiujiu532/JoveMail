@@ -35,7 +35,12 @@ func newRemoteHandlerTest(t *testing.T) (*Handler, *models.User, *models.User) {
 		&models.RemotePoolAssignment{},
 		&models.RemoteAlias{},
 		&models.Message{},
+		&models.MessageAttachment{},
+		&models.ExtractionResult{},
+		&models.ShareLink{},
+		&models.ShareLinkAccessLog{},
 		&models.RemoteLiveMailClaim{},
+		&models.RemoteMessageTombstone{},
 		&models.AuditLog{},
 		// quota 包 fail-closed：配额解析依赖的表必须存在。
 		&models.Plan{},

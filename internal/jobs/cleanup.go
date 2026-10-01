@@ -72,6 +72,9 @@ func RunCleanupWithConfigAndStore(db *gorm.DB, now time.Time, cfg config.Config,
 	if err := RunExpiredRemoteLiveMailClaimCleanup(db, now); err != nil {
 		return err
 	}
+	if err := RunExpiredPoolLeaseReclaim(db, now); err != nil {
+		return err
+	}
 	if store != nil {
 		if _, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge); err != nil {
 			slog.Warn("orphan blob cleanup failed", "error", err)
@@ -126,7 +129,7 @@ func RunExpiredMessageCleanup(db *gorm.DB, now time.Time) error {
 func RunExpiredMessageCleanupWithStore(db *gorm.DB, now time.Time, store BlobStore) error {
 	var blobKeys []string
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		expiredMessages := tx.Model(&models.Message{}).Where("expires_at < ?", now)
+		expiredMessages := tx.Model(&models.Message{}).Where("expires_at < ? AND remote_connection_id IS NULL", now)
 		if store != nil {
 			keys, err := collectExpiredMessageStorageKeys(tx, expiredMessages)
 			if err != nil {
@@ -150,7 +153,7 @@ func RunExpiredMessageCleanupWithStore(db *gorm.DB, now time.Time, store BlobSto
 		if err := tx.Where("message_id IN (?)", expiredMessages.Select("id")).Delete(&models.MessageAttachment{}).Error; err != nil {
 			return err
 		}
-		return tx.Unscoped().Where("expires_at < ?", now).Delete(&models.Message{}).Error
+		return tx.Unscoped().Where("expires_at < ? AND remote_connection_id IS NULL", now).Delete(&models.Message{}).Error
 	}); err != nil {
 		return err
 	}

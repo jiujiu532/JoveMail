@@ -40,6 +40,7 @@ export type RemoteConnection = {
   proxy_url_set?: boolean;
   proxy_url_display?: string;
   tags?: RemoteConnectionTag[];
+  expires_at?: string | null;
   created_at?: string;
   updated_at?: string;
 };

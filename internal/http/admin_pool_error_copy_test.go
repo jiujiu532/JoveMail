@@ -82,6 +82,15 @@ func TestAdminPoolErrorResponsesUsePublicCopy(t *testing.T) {
 	}
 	assertPublicPoolError(retAgain.Body.String())
 
+	// Clock B：return 后库存已是 available。再分配后 revoke 才进 quarantine。
+	reassign := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/assign", map[string]any{"user_id": first.ID}, headers)
+	if reassign.Code != http.StatusOK {
+		t.Fatalf("reassign = %d %s", reassign.Code, reassign.Body.String())
+	}
+	revoked := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/revoke", map[string]any{"reason": "copy-check"}, headers)
+	if revoked.Code != http.StatusOK {
+		t.Fatalf("revoke = %d %s", revoked.Code, revoked.Body.String())
+	}
 	// release：第一次 quarantine → available 合法；对 available 连接再 release → 409 pool is unavailable
 	firstRelease := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/release", nil, headers)
 	if firstRelease.Code != http.StatusOK {

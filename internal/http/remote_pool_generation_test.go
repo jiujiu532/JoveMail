@@ -76,21 +76,12 @@ func TestPoolGenerationRotationHidesPreviousMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 旧 assignee 在 quarantine 阶段立即失去访问。
+	// Return 立刻收回库存；旧 assignee 失去访问，leftover 消息仍可转租。
 	context, recorder := remoteContext(http.MethodGet, "/?family=gmail", nil, first)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
 	handler.listRemoteMessages(context)
 	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("revoked assignee status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
-
-	// 旧消息不清除则无法 release（quarantine 门禁）。
-	if err := pool.ReleaseQuarantine(conn.ID); err != remotepool.ErrQuarantineNotClean {
-		t.Fatalf("release with leftover message err=%v, want ErrQuarantineNotClean", err)
-	}
-	handler.DB.Unscoped().Delete(&models.Message{}, "id = ?", gen1Msg.ID)
-	if err := pool.ReleaseQuarantine(conn.ID); err != nil {
-		t.Fatal(err)
+		t.Fatalf("returned assignee status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 
 	var poolRow models.RemotePool
@@ -144,23 +135,6 @@ func TestPoolLiveClaimNewGenerationNotBlockedByOldClaim(t *testing.T) {
 
 	pool := remotepool.NewService(handler.DB)
 	if err := pool.Return(gen1.ID); err != nil {
-		t.Fatal(err)
-	}
-	// release 的 quarantine 门禁要求 claim 清零；但唯一键含 generation，
-	// 真正要回归的是「旧 generation 行不阻塞新 generation claim」。
-	// 为构造 gen2 领用场景，此处按测试前提放行 release（清 claim 后再回填旧行）。
-	var oldClaimRow models.RemoteLiveMailClaim
-	if err := handler.DB.Where("remote_connection_id = ? AND provider_message_id = ?", conn.ID, "pm-1").
-		First(&oldClaimRow).Error; err != nil {
-		t.Fatal(err)
-	}
-	claimsSnapshot := oldClaimRow
-	handler.DB.Delete(&models.RemoteLiveMailClaim{}, oldClaimRow.ID)
-	if err := pool.ReleaseQuarantine(conn.ID); err != nil {
-		t.Fatal(err)
-	}
-	// 回填 gen1 claim，验证唯一键 (connection, provider_message_id, generation) 不跨代冲突。
-	if err := handler.DB.Create(&claimsSnapshot).Error; err != nil {
 		t.Fatal(err)
 	}
 	var poolRow models.RemotePool

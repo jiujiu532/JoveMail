@@ -128,6 +128,119 @@
         "x-jovemail-auth": "cookie/session"
       }
     },
+    "/api/advanced-catalog/purchase": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "购买本站高级邮箱",
+        "description": "网页登录会话端点。第一期只接受 outlook。按数量整单抽号，库存不足则零成交。响应只有租客可见的 id、address、family、provider_kind、expires_at，不含密钥。",
+        "operationId": "purchaseAdvancedCatalog",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "购买数量与类型。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvancedPurchaseRequest"
+              },
+              "example": {
+                "count": 1,
+                "family": "outlook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdvancedPurchase"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
     "/api/billing/balance": {
       "get": {
         "tags": [
@@ -9543,6 +9656,127 @@
         "x-jovemail-auth": "cookie/session"
       }
     },
+    "/api/remote-connections/{id}/pull-all": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "拉取远程邮箱全部副本",
+        "description": "网页登录会话端点。仅自绑所有者可调用。从新到旧再导入本站副本，无视墓碑；接到存储闸则停，已写入留下。",
+        "operationId": "pullAllRemoteMessages",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "连接 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRemotePullAll"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
     "/api/remote-connections/{id}/sync": {
       "post": {
         "tags": [
@@ -12714,6 +12948,67 @@
         ],
         "type": "object"
       },
+      "AdvancedPurchaseData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdvancedPurchaseItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AdvancedPurchaseItem": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "family": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "provider_kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "family",
+          "provider_kind"
+        ],
+        "type": "object"
+      },
+      "AdvancedPurchaseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "family": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "family",
+          "count"
+        ],
+        "type": "object"
+      },
       "AttachmentMetadata": {
         "additionalProperties": false,
         "properties": {
@@ -13145,6 +13440,47 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdvancedCatalogData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdvancedPurchase": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdvancedPurchaseData"
           },
           "error": {
             "nullable": true,
@@ -14896,6 +15232,47 @@
         ],
         "type": "object"
       },
+      "EnvelopeRemotePullAll": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RemotePullAllResult"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeRemoteSyncResult": {
         "additionalProperties": false,
         "properties": {
@@ -15672,6 +16049,14 @@
       "MailPlanesData": {
         "additionalProperties": false,
         "properties": {
+          "advanced_buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "advanced_buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
           "advanced_enabled": {
             "type": "boolean"
           },
@@ -15692,6 +16077,8 @@
           "domain_enabled",
           "advanced_enabled",
           "public_enabled",
+          "advanced_buy_min",
+          "advanced_buy_max",
           "families"
         ],
         "type": "object"
@@ -17370,6 +17757,22 @@
         ],
         "type": "string"
       },
+      "RemotePullAllResult": {
+        "additionalProperties": false,
+        "properties": {
+          "imported": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "stopped_reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "imported"
+        ],
+        "type": "object"
+      },
       "RemoteRefreshJobCreateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -18394,6 +18797,14 @@
       "requestPath": "/api/remote-connections/1/messages/msg-uuid/read",
       "title": "标记远程邮件已读",
       "description": "Web 会话。"
+    },
+    {
+      "method": "POST",
+      "path": "/api/remote-connections/:id/pull-all",
+      "auth": "session",
+      "requestPath": "/api/remote-connections/1/pull-all",
+      "title": "拉取全部",
+      "description": "Web 会话。自绑号无视墓碑再导入。"
     },
     {
       "method": "POST",

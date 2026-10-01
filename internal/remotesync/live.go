@@ -100,7 +100,7 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 		if conn.ProviderKind == "microsoft_graph" {
 			source = "graph"
 		}
-		return LiveResult{ConnectionID: conn.ID, Folder: query.Folder, Messages: msgs, Source: source}, nil
+		return liveListResult(access, query.Folder, source, msgs), nil
 	}
 
 	// 同 SyncConnection:Microsoft 系连接在锁内重新读取最新 secret_cipher 再解密,
@@ -128,22 +128,50 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 		if err != nil {
 			return LiveResult{}, err
 		}
-		return LiveResult{ConnectionID: conn.ID, Folder: query.Folder, Messages: msgs, Source: "graph"}, nil
+		return liveListResult(access, query.Folder, "graph", msgs), nil
 	case "microsoft_imap":
 		msgs, err := r.liveMicrosoftIMAP(ctx, &conn, plain, extra, query)
 		if err != nil {
 			return LiveResult{}, err
 		}
-		return LiveResult{ConnectionID: conn.ID, Folder: query.Folder, Messages: msgs, Source: "imap"}, nil
+		return liveListResult(access, query.Folder, "imap", msgs), nil
 	case "gmail_imap", "generic_imap":
 		msgs, err := r.livePasswordIMAP(ctx, &conn, plain, extra, query)
 		if err != nil {
 			return LiveResult{}, err
 		}
-		return LiveResult{ConnectionID: conn.ID, Folder: query.Folder, Messages: msgs, Source: "imap"}, nil
+		return liveListResult(access, query.Folder, "imap", msgs), nil
 	default:
 		return LiveResult{}, UnsupportedProviderError(conn.ProviderKind)
 	}
+}
+
+func liveListResult(access *models.RemoteAccessContext, folder, source string, msgs []LiveMessage) LiveResult {
+	connectionID := uint(0)
+	if access != nil && access.Connection != nil {
+		connectionID = access.Connection.ID
+	}
+	return LiveResult{
+		ConnectionID: connectionID,
+		Folder:       folder,
+		Messages:     filterPoolLiveMessages(access, msgs),
+		Source:       source,
+	}
+}
+
+func filterPoolLiveMessages(access *models.RemoteAccessContext, msgs []LiveMessage) []LiveMessage {
+	if access == nil || access.Connection == nil || !access.Connection.IsPoolAccess() || access.Assignment == nil {
+		return msgs
+	}
+	assignedAt := access.Assignment.AssignedAt
+	out := make([]LiveMessage, 0, len(msgs))
+	for _, msg := range msgs {
+		if msg.ReceivedAt.IsZero() || msg.ReceivedAt.Before(assignedAt) {
+			continue
+		}
+		out = append(out, msg)
+	}
+	return out
 }
 
 func (r *Runner) requireManagedConnectionSecret(ctx context.Context, connectionID, actorID uint) (*models.RemoteConnection, extraConfig, error) {

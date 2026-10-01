@@ -160,7 +160,7 @@ func isSessionOnlyStatsPath(path string) bool {
 }
 
 func isSessionOnlyMailPlanePath(path string) bool {
-	return path == "/api/mail-planes" || path == "/api/advanced-catalog"
+	return path == "/api/mail-planes" || path == "/api/advanced-catalog" || path == "/api/advanced-catalog/purchase"
 }
 
 func isSessionOnlyDomainPath(path string) bool {

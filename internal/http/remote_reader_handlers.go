@@ -250,42 +250,26 @@ func (h *Handler) deleteRemoteMessage(c *gin.Context) {
 		return
 	}
 	connection := access.Connection
-	// Pool assignees may read imported mail but must not trigger provider-side delete.
+	// Pool assignees may read imported mail but must not delete (Q24=A: 我的高级 only).
 	if !access.CanManage() {
 		fail(c, http.StatusForbidden, remotesync.PublicErrorMessage(remotesync.ErrProviderWriteForbidden))
 		return
 	}
-	// Provider-side delete first (Graph). IMAP returns a clear unsupported error.
-	// Local cache is only removed after the provider call succeeds (or is a no-op 404).
-	if err := h.newRemoteSyncRunner().DeleteProviderMessage(
-		c.Request.Context(), connection.ID, h.currentRemoteActorID(c), message.ProviderMessageKey,
-	); err != nil {
-		remotesync.LogRemoteError("delete_message", connection.ID, err)
-		if errors.Is(err, remotesync.ErrProviderWriteForbidden) {
-			fail(c, http.StatusForbidden, remotesync.PublicErrorMessage(err))
-			return
-		}
-		public, status := remotesync.ClassifyRemoteError(err)
-		// Unsupported provider kinds are client errors, not reauth.
-		lower := strings.ToLower(err.Error())
-		if strings.Contains(lower, "not supported") || strings.Contains(lower, "unsupported provider") {
-			fail(c, http.StatusBadRequest, "provider-side delete is not supported for this connection kind")
-			return
-		}
-		if strings.Contains(lower, "provider message id missing") {
-			fail(c, http.StatusBadRequest, "remote provider message id is missing; re-sync and try again")
-			return
-		}
-		code := http.StatusBadRequest
-		if status == "reauthorization_required" {
-			code = http.StatusForbidden
-		}
-		fail(c, code, public)
+	if err := remotesync.UpsertMessageTombstone(h.DB, connection.ID, message.ProviderMessageKey); err != nil {
+		fail(c, http.StatusInternalServerError, "failed to delete remote message")
 		return
 	}
+	if err := h.deleteLocalRemoteMessageCopy(connection.ID, message.ID); err != nil {
+		fail(c, http.StatusInternalServerError, "failed to delete remote message")
+		return
+	}
+	ok(c, gin.H{"ok": true})
+}
+
+func (h *Handler) deleteLocalRemoteMessageCopy(connectionID uint, messageID string) error {
 	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
-		messageQuery := tx.Model(&models.Message{}).Where("id = ? AND remote_connection_id = ?", message.ID, connection.ID)
+		messageQuery := tx.Model(&models.Message{}).Where("id = ? AND remote_connection_id = ?", messageID, connectionID)
 		keys, err := collectMessageStorageKeys(tx, messageQuery)
 		if err != nil {
 			return err
@@ -294,13 +278,12 @@ func (h *Handler) deleteRemoteMessage(c *gin.Context) {
 		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
 			return err
 		}
-		return tx.Unscoped().Where("id = ? AND remote_connection_id = ?", message.ID, connection.ID).Delete(&models.Message{}).Error
+		return tx.Unscoped().Where("id = ? AND remote_connection_id = ?", messageID, connectionID).Delete(&models.Message{}).Error
 	}); err != nil {
-		fail(c, http.StatusInternalServerError, "failed to delete remote message")
-		return
+		return err
 	}
 	h.bestEffortDeleteMailBlobs(blobKeys)
-	ok(c, gin.H{"ok": true})
+	return nil
 }
 
 func (h *Handler) downloadRemoteMessageRaw(c *gin.Context) {

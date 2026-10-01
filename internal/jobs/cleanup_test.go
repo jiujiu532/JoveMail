@@ -283,6 +283,51 @@ func TestRunExpiredMessageCleanupDeletesBlobsAfterCommit(t *testing.T) {
 	}
 }
 
+func TestRunExpiredMessageCleanupSkipsRemoteMessages(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.MessageAttachment{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	firstParty := models.Message{
+		ID:        "expired-first-party",
+		Recipient: "demo@example.test",
+		ExpiresAt: now.Add(-time.Hour),
+	}
+	if err := db.Create(&firstParty).Error; err != nil {
+		t.Fatal(err)
+	}
+	conn := models.RemoteConnection{
+		OwnerID: 1, ProviderKind: "microsoft_graph", Address: "pool@outlook.com",
+		Status: "healthy", SecretKind: "oauth_refresh",
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	remoteExpired := models.Message{
+		ID:                 "expired-remote",
+		Recipient:          conn.Address,
+		RemoteConnectionID: &conn.ID,
+		ProviderMessageKey: "graph:expired-remote",
+		ExpiresAt:          now.Add(-time.Hour),
+	}
+	if err := db.Create(&remoteExpired).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := RunExpiredMessageCleanupWithStore(db, now, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&models.Message{}, "id = ?", firstParty.ID).Error; err == nil {
+		t.Fatal("expired first-party message should be deleted")
+	}
+	if err := db.First(&models.Message{}, "id = ?", remoteExpired.ID).Error; err != nil {
+		t.Fatalf("expired remote message must remain: %v", err)
+	}
+}
+
 func TestRunOrphanBlobCleanupKeepsReferencedAndSpoolKeys(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {

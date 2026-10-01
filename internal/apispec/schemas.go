@@ -855,10 +855,12 @@ func Schemas() map[string]Schema {
 			"sell_enabled":  boolSchema(),
 			"reclaim_hours": integerSchema("int32"),
 		}),
-		"MailPlanesData": objectSchema([]string{"domain_enabled", "advanced_enabled", "public_enabled", "families"}, map[string]any{
+		"MailPlanesData": objectSchema([]string{"domain_enabled", "advanced_enabled", "public_enabled", "advanced_buy_min", "advanced_buy_max", "families"}, map[string]any{
 			"domain_enabled":   boolSchema(),
 			"advanced_enabled": boolSchema(),
 			"public_enabled":   boolSchema(),
+			"advanced_buy_min": integerSchema("int32"),
+			"advanced_buy_max": integerSchema("int32"),
 			"families":         arraySchema(schemaRef("MailPlaneFamily")),
 		}),
 		"AdvancedCatalogItem": objectSchema([]string{"family", "sell_enabled", "available"}, map[string]any{
@@ -868,6 +870,24 @@ func Schemas() map[string]Schema {
 		}),
 		"AdvancedCatalogData": objectSchema([]string{"items"}, map[string]any{
 			"items": arraySchema(schemaRef("AdvancedCatalogItem")),
+		}),
+		"AdvancedPurchaseRequest": objectSchema([]string{"family", "count"}, map[string]any{
+			"family": stringSchema(""),
+			"count":  integerSchema("int32"),
+		}),
+		"AdvancedPurchaseItem": objectSchema([]string{"id", "address", "family", "provider_kind"}, map[string]any{
+			"id":            integerSchema("uint64"),
+			"address":       stringSchema(""),
+			"family":        stringSchema(""),
+			"provider_kind": stringSchema(""),
+			"expires_at":    stringSchema("date-time"),
+		}),
+		"AdvancedPurchaseData": objectSchema([]string{"items"}, map[string]any{
+			"items": arraySchema(schemaRef("AdvancedPurchaseItem")),
+		}),
+		"RemotePullAllResult": objectSchema([]string{"imported"}, map[string]any{
+			"imported":       integerSchema("int32"),
+			"stopped_reason": stringSchema(""),
 		}),
 	}
 }
@@ -922,6 +942,8 @@ func EnvelopeSchemas() map[string]Schema {
 	out["EnvelopeQuotaUsage"] = envelopeSchema(arraySchema(schemaRef("QuotaUsageItem")))
 	out["EnvelopeMailPlanes"] = envelopeSchema(schemaRef("MailPlanesData"))
 	out["EnvelopeAdvancedCatalog"] = envelopeSchema(schemaRef("AdvancedCatalogData"))
+	out["EnvelopeAdvancedPurchase"] = envelopeSchema(schemaRef("AdvancedPurchaseData"))
+	out["EnvelopeRemotePullAll"] = envelopeSchema(schemaRef("RemotePullAllResult"))
 	out["EnvelopePlanList"] = envelopeSchema(schemaRef("PlanListData"))
 	out["EnvelopeCheckout"] = envelopeSchema(schemaRef("CheckoutData"))
 	out["EnvelopeBillingOrder"] = envelopeSchema(schemaRef("BillingOrder"))

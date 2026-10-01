@@ -244,6 +244,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.RemoteAutoAuthJob{},
 		&models.RemoteAutoAuthItem{},
 		&models.RemoteLiveMailClaim{},
+		&models.RemoteMessageTombstone{},
 		&models.DNSProviderAccount{},
 		&models.DNSChangeSet{},
 		&models.DNSChangeOperation{},
@@ -339,21 +340,8 @@ WHERE remote_connection_id IS NOT NULL
   AND headers_json LIKE '%x-jovemail-provider-id%'`).Error; err != nil {
 				return fmt.Errorf("backfill provider_message_key: %w", err)
 			}
-			if err := db.Exec(`
-DELETE FROM messages
-WHERE id IN (
-  SELECT m.id
-  FROM messages m
-  INNER JOIN messages keeper
-    ON keeper.remote_connection_id = m.remote_connection_id
-   AND keeper.provider_message_key = m.provider_message_key
-   AND keeper.provider_message_key <> ''
-   AND keeper.id > m.id
-  WHERE m.remote_connection_id IS NOT NULL
-    AND m.provider_message_key IS NOT NULL
-    AND m.provider_message_key <> ''
-)`).Error; err != nil {
-				return fmt.Errorf("dedupe remote messages: %w", err)
+			if err := dedupeRemoteMessagesSQLite(db); err != nil {
+				return err
 			}
 		}
 		// AutoMigrate 可能先建同名非唯一索引；去重后必须 DROP 再装 UNIQUE。
@@ -361,15 +349,8 @@ WHERE id IN (
 		if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_connection_owner_address ON remote_connections(owner_id, address)`).Error; err != nil {
 			return fmt.Errorf("create remote connection unique index: %w", err)
 		}
-		// Drop non-partial unique index GORM may have created, then install partial form.
-		_ = db.Exec(`DROP INDEX IF EXISTS idx_messages_remote_provider_key`).Error
-		if err := db.Exec(`
-CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_remote_provider_key
-  ON messages(remote_connection_id, provider_message_key)
-  WHERE remote_connection_id IS NOT NULL
-    AND provider_message_key IS NOT NULL
-    AND provider_message_key <> ''`).Error; err != nil {
-			return fmt.Errorf("create remote provider key unique index: %w", err)
+		if err := ensureRemoteProviderKeyUniqueIndex(db); err != nil {
+			return err
 		}
 		return nil
 	case "postgres":
@@ -393,16 +374,8 @@ WHERE remote_connection_id IS NOT NULL
   AND headers_json LIKE '%x-jovemail-provider-id%'`).Error; err != nil {
 				return fmt.Errorf("backfill provider_message_key: %w", err)
 			}
-			if err := db.Exec(`
-DELETE FROM messages m
-USING messages keeper
-WHERE m.remote_connection_id IS NOT NULL
-  AND m.provider_message_key IS NOT NULL
-  AND m.provider_message_key <> ''
-  AND keeper.remote_connection_id = m.remote_connection_id
-  AND keeper.provider_message_key = m.provider_message_key
-  AND keeper.id > m.id`).Error; err != nil {
-				return fmt.Errorf("dedupe remote messages: %w", err)
+			if err := dedupeRemoteMessagesPostgres(db); err != nil {
+				return err
 			}
 		}
 		// AutoMigrate 可能先建同名非唯一索引；去重后必须 DROP 再装 UNIQUE。
@@ -410,19 +383,98 @@ WHERE m.remote_connection_id IS NOT NULL
 		if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_connection_owner_address ON remote_connections(owner_id, address)`).Error; err != nil {
 			return fmt.Errorf("create remote connection unique index: %w", err)
 		}
-		_ = db.Exec(`DROP INDEX IF EXISTS idx_messages_remote_provider_key`).Error
-		if err := db.Exec(`
-CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_remote_provider_key
-  ON messages(remote_connection_id, provider_message_key)
-  WHERE remote_connection_id IS NOT NULL
-    AND provider_message_key IS NOT NULL
-    AND provider_message_key <> ''`).Error; err != nil {
-			return fmt.Errorf("create remote provider key unique index: %w", err)
+		if err := ensureRemoteProviderKeyUniqueIndex(db); err != nil {
+			return err
 		}
 		return nil
 	default:
 		return nil
 	}
+}
+
+func dedupeRemoteMessagesSQLite(db *gorm.DB) error {
+	hasGeneration := db.Migrator().HasColumn(&models.Message{}, "access_generation")
+	sql := `
+DELETE FROM messages
+WHERE id IN (
+  SELECT m.id
+  FROM messages m
+  INNER JOIN messages keeper
+    ON keeper.remote_connection_id = m.remote_connection_id
+   AND keeper.provider_message_key = m.provider_message_key
+   AND keeper.provider_message_key <> ''
+   AND keeper.id > m.id
+  WHERE m.remote_connection_id IS NOT NULL
+    AND m.provider_message_key IS NOT NULL
+    AND m.provider_message_key <> ''
+)`
+	if hasGeneration {
+		sql = `
+DELETE FROM messages
+WHERE id IN (
+  SELECT m.id
+  FROM messages m
+  INNER JOIN messages keeper
+    ON keeper.remote_connection_id = m.remote_connection_id
+   AND keeper.provider_message_key = m.provider_message_key
+   AND keeper.access_generation = m.access_generation
+   AND keeper.provider_message_key <> ''
+   AND keeper.id > m.id
+  WHERE m.remote_connection_id IS NOT NULL
+    AND m.provider_message_key IS NOT NULL
+    AND m.provider_message_key <> ''
+)`
+	}
+	if err := db.Exec(sql).Error; err != nil {
+		return fmt.Errorf("dedupe remote messages: %w", err)
+	}
+	return nil
+}
+
+func dedupeRemoteMessagesPostgres(db *gorm.DB) error {
+	hasGeneration := db.Migrator().HasColumn(&models.Message{}, "access_generation")
+	sql := `
+DELETE FROM messages m
+USING messages keeper
+WHERE m.remote_connection_id IS NOT NULL
+  AND m.provider_message_key IS NOT NULL
+  AND m.provider_message_key <> ''
+  AND keeper.remote_connection_id = m.remote_connection_id
+  AND keeper.provider_message_key = m.provider_message_key
+  AND keeper.id > m.id`
+	if hasGeneration {
+		sql = `
+DELETE FROM messages m
+USING messages keeper
+WHERE m.remote_connection_id IS NOT NULL
+  AND m.provider_message_key IS NOT NULL
+  AND m.provider_message_key <> ''
+  AND keeper.remote_connection_id = m.remote_connection_id
+  AND keeper.provider_message_key = m.provider_message_key
+  AND keeper.access_generation = m.access_generation
+  AND keeper.id > m.id`
+	}
+	if err := db.Exec(sql).Error; err != nil {
+		return fmt.Errorf("dedupe remote messages: %w", err)
+	}
+	return nil
+}
+
+func ensureRemoteProviderKeyUniqueIndex(db *gorm.DB) error {
+	if !db.Migrator().HasColumn(&models.Message{}, "access_generation") {
+		return nil
+	}
+	// Drop non-partial unique index GORM may have created, then install partial form.
+	_ = db.Exec(`DROP INDEX IF EXISTS idx_messages_remote_provider_key`).Error
+	if err := db.Exec(`
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_remote_provider_key
+  ON messages(remote_connection_id, provider_message_key, access_generation)
+  WHERE remote_connection_id IS NOT NULL
+    AND provider_message_key IS NOT NULL
+    AND provider_message_key <> ''`).Error; err != nil {
+		return fmt.Errorf("create remote provider key unique index: %w", err)
+	}
+	return nil
 }
 
 func EnsureShareLinkMailboxShareSchema(db *gorm.DB) error {
@@ -857,7 +909,6 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 	return &settings, nil
 }
 
-
 func EnsureSystemMailPlaneSettings(db *gorm.DB) (*models.SystemMailPlaneSettings, error) {
 	var settings models.SystemMailPlaneSettings
 	err := db.First(&settings).Error
@@ -872,6 +923,8 @@ func EnsureSystemMailPlaneSettings(db *gorm.DB) (*models.SystemMailPlaneSettings
 		DomainEnabled:   true,
 		AdvancedEnabled: true,
 		PublicEnabled:   true,
+		AdvancedBuyMin:  1,
+		AdvancedBuyMax:  20,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		if err2 := db.First(&settings).Error; err2 != nil {
@@ -891,10 +944,28 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 	if err != nil {
 		return nil, err
 	}
-	if encoded == settings.FamilySettingsJSON {
+	changed := encoded != settings.FamilySettingsJSON
+	settings.FamilySettingsJSON = encoded
+
+	buyMin := settings.AdvancedBuyMin
+	buyMax := settings.AdvancedBuyMax
+	if buyMin < 1 {
+		buyMin = 1
+	}
+	if buyMax < buyMin {
+		buyMax = 20
+	}
+	if buyMax < buyMin {
+		buyMax = buyMin
+	}
+	if buyMin != settings.AdvancedBuyMin || buyMax != settings.AdvancedBuyMax {
+		settings.AdvancedBuyMin = buyMin
+		settings.AdvancedBuyMax = buyMax
+		changed = true
+	}
+	if !changed {
 		return settings, nil
 	}
-	settings.FamilySettingsJSON = encoded
 	if err := db.Save(settings).Error; err != nil {
 		return nil, err
 	}

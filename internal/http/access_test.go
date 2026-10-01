@@ -4818,6 +4818,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{},
 		&models.AuditLog{}, &models.SystemQuotaSettings{}, &models.SystemMailPlaneSettings{}, &models.LoginSettings{},
 		&models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{},
+		&models.RemoteMessageTombstone{},
 		&models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{},
 		&models.RemoteConnectionTagJoin{}, &models.RemoteAlias{},
 		&models.RemoteRefreshJob{}, &models.RemoteRefreshLog{},

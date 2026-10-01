@@ -56,6 +56,9 @@ func (h *Handler) attachmentMetadataForMessage(messageID string) ([]AttachmentMe
 }
 
 func deleteAttachmentsForMessageQuery(tx *gorm.DB, query *gorm.DB) error {
+	if tx == nil || !tx.Migrator().HasTable(&models.MessageAttachment{}) {
+		return nil
+	}
 	return tx.Where("message_id IN (?)", query.Select("id")).Delete(&models.MessageAttachment{}).Error
 }
 
@@ -68,6 +71,9 @@ func redactWebhookDeliveriesForDeletedMailboxMessages(tx *gorm.DB, query *gorm.D
 }
 
 func deleteShareLinksForMessageQuery(tx *gorm.DB, query *gorm.DB) error {
+	if tx == nil || !tx.Migrator().HasTable(&models.ShareLink{}) {
+		return nil
+	}
 	shareLinks := tx.Model(&models.ShareLink{}).Where("resource_type = ? AND message_id IN (?)", models.ShareResourceTypeMessage, query.Select("id"))
 	if err := tx.Where("share_link_id IN (?)", shareLinks.Select("id")).Delete(&models.ShareLinkAccessLog{}).Error; err != nil {
 		return err
@@ -76,6 +82,9 @@ func deleteShareLinksForMessageQuery(tx *gorm.DB, query *gorm.DB) error {
 }
 
 func deleteExtractionResultsForMessageQuery(tx *gorm.DB, query *gorm.DB) error {
+	if tx == nil || !tx.Migrator().HasTable(&models.ExtractionResult{}) {
+		return nil
+	}
 	return tx.Where("message_id IN (?)", query.Select("id")).Delete(&models.ExtractionResult{}).Error
 }
 

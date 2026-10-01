@@ -157,6 +157,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	authAPI.GET("/quota/usage", h.quotaUsage)
 	authAPI.GET("/mail-planes", h.getMailPlanes)
 	authAPI.GET("/advanced-catalog", h.getAdvancedCatalog)
+	authAPI.POST("/advanced-catalog/purchase", h.purchaseAdvancedCatalog)
 
 	mailGroup := api.Group("", h.perAPIRateLimit(2, 20))
 	mailGroup.GET("/emails", h.listEmails)
@@ -243,6 +244,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	extGroup.PATCH("/remote-connections/:id", h.patchRemoteConnectionMeta)
 	extGroup.DELETE("/remote-connections/:id", h.deleteRemoteConnection)
 	extGroup.POST("/remote-connections/:id/sync", h.syncRemoteConnection)
+	extGroup.POST("/remote-connections/:id/pull-all", h.pullAllRemoteMessages)
 	extGroup.GET("/remote-connections/:id/messages", h.listRemoteMessages)
 	extGroup.POST("/remote-connections/:id/messages/bulk-read", h.bulkMarkRemoteMessagesRead)
 	extGroup.GET("/remote-connections/:id/live-messages", h.listRemoteLiveMessages)
@@ -348,6 +350,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	adminGroup.POST("/admin/remote-inventory/:id/return", h.returnAdminRemoteInventory)
 	adminGroup.POST("/admin/remote-inventory/:id/revoke", h.revokeAdminRemoteInventory)
 	adminGroup.POST("/admin/remote-inventory/:id/release", h.releaseAdminRemoteInventory)
+	adminGroup.DELETE("/admin/remote-inventory/:id/messages/:message_id", h.deleteAdminRemoteInventoryMessage)
 
 	embeddedFrontend, hasEmbeddedFrontend := frontend.Embedded()
 	mountFrontend(router, h.Config.FrontendDist, embeddedFrontend, hasEmbeddedFrontend)

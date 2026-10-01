@@ -13,11 +13,12 @@ import (
 )
 
 var (
-	ErrInvalidAssignment  = errors.New("invalid pool assignment")
-	ErrPoolUnavailable    = errors.New("pool is unavailable")
-	ErrConnectionBusy     = errors.New("connection is already assigned")
-	ErrAssignmentNotFound = gorm.ErrRecordNotFound
-	// ErrQuarantineNotClean 表示本地旧邮件/附件/live claim 仍在，禁止重新 available。
+	ErrInvalidAssignment     = errors.New("invalid pool assignment")
+	ErrPoolUnavailable       = errors.New("pool is unavailable")
+	ErrConnectionBusy        = errors.New("connection is already assigned")
+	ErrAssignmentNotFound    = gorm.ErrRecordNotFound
+	ErrInsufficientInventory = errors.New("not enough available inventory")
+	// ErrQuarantineNotClean 保留给旧调用方；ReleaseQuarantine 不再因 leftover 拒放号。
 	ErrQuarantineNotClean = errors.New("quarantine cannot be released until leftover messages, attachments, and live claims are cleaned")
 )
 
@@ -110,8 +111,96 @@ func (s *Service) Assign(poolID, connectionID, userID uint) (*models.RemotePoolA
 	return &out, nil
 }
 
+// AssignMany 按 family 随机抽 n 只启用池 available 号；不足或任一只失败则整单回滚。
+func (s *Service) AssignMany(userID uint, family string, n int, expiresAt *time.Time) ([]models.RemotePoolAssignment, error) {
+	kinds := models.ProviderKindsForFamily(family)
+	if s == nil || s.DB == nil || userID == 0 || n <= 0 || len(kinds) == 0 {
+		return nil, ErrInvalidAssignment
+	}
+	var out []models.RemotePoolAssignment
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		var conns []models.RemoteConnection
+		if err := tx.Model(&models.RemoteConnection{}).
+			Select("remote_connections.*").
+			Joins("JOIN remote_pools ON remote_pools.id = remote_connections.pool_id").
+			Where("remote_connections.access_mode = ?", models.RemoteAccessModePool).
+			Where("remote_connections.inventory_status = ?", models.RemotePoolInventoryAvailable).
+			Where("remote_connections.provider_kind IN ?", kinds).
+			Where("remote_pools.enabled = ?", true).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Order("RANDOM()").
+			Limit(n).
+			Find(&conns).Error; err != nil {
+			return err
+		}
+		if len(conns) < n {
+			return ErrInsufficientInventory
+		}
+		now := time.Now()
+		out = make([]models.RemotePoolAssignment, 0, n)
+		for i := range conns {
+			assignment, err := createActiveAssignment(tx, conns[i], userID, now, expiresAt)
+			if err != nil {
+				return err
+			}
+			out = append(out, assignment)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func createActiveAssignment(tx *gorm.DB, conn models.RemoteConnection, userID uint, now time.Time, expiresAt *time.Time) (models.RemotePoolAssignment, error) {
+	if conn.PoolID == nil || !conn.IsPoolAccess() {
+		return models.RemotePoolAssignment{}, ErrInvalidAssignment
+	}
+	if conn.InventoryStatus != models.RemotePoolInventoryAvailable {
+		return models.RemotePoolAssignment{}, ErrPoolUnavailable
+	}
+	var active int64
+	if err := tx.Model(&models.RemotePoolAssignment{}).
+		Where("remote_connection_id = ? AND status = ?", conn.ID, models.RemoteAssignmentStatusActive).
+		Count(&active).Error; err != nil {
+		return models.RemotePoolAssignment{}, err
+	}
+	if active != 0 {
+		return models.RemotePoolAssignment{}, ErrConnectionBusy
+	}
+	generation := conn.AccessGeneration + 1
+	if generation == 0 {
+		generation = 1
+	}
+	assignment := models.RemotePoolAssignment{
+		PoolID:             *conn.PoolID,
+		RemoteConnectionID: conn.ID,
+		UserID:             userID,
+		Status:             models.RemoteAssignmentStatusActive,
+		Generation:         generation,
+		AssignedAt:         now,
+		ExpiresAt:          expiresAt,
+	}
+	if err := tx.Create(&assignment).Error; err != nil {
+		return models.RemotePoolAssignment{}, err
+	}
+	if err := tx.Model(&models.RemoteConnection{}).Where("id = ?", conn.ID).Updates(map[string]any{
+		"inventory_status":  models.RemotePoolInventoryAssigned,
+		"access_generation": generation,
+	}).Error; err != nil {
+		return models.RemotePoolAssignment{}, err
+	}
+	return assignment, nil
+}
+
 func (s *Service) Return(assignmentID uint) error {
-	return s.transition(assignmentID, models.RemoteAssignmentStatusReturned, "returned")
+	return s.transition(assignmentID, models.RemoteAssignmentStatusReturned, "returned", models.RemotePoolInventoryAvailable)
+}
+
+// Reclaim 到期收回：assignment 非 active，库存回 available，不进 quarantine、不扫 leftover。
+func (s *Service) Reclaim(assignmentID uint) error {
+	return s.transition(assignmentID, models.RemoteAssignmentStatusReturned, "reclaimed", models.RemotePoolInventoryAvailable)
 }
 
 func (s *Service) Revoke(assignmentID uint, reason string) error {
@@ -119,10 +208,10 @@ func (s *Service) Revoke(assignmentID uint, reason string) error {
 	if reason == "" {
 		reason = "revoked"
 	}
-	return s.transition(assignmentID, models.RemoteAssignmentStatusRevoked, reason)
+	return s.transition(assignmentID, models.RemoteAssignmentStatusRevoked, reason, models.RemotePoolInventoryQuarantine)
 }
 
-func (s *Service) transition(assignmentID uint, status, reason string) error {
+func (s *Service) transition(assignmentID uint, status, reason, inventory string) error {
 	if s == nil || s.DB == nil || assignmentID == 0 {
 		return ErrInvalidAssignment
 	}
@@ -147,7 +236,7 @@ func (s *Service) transition(assignmentID uint, status, reason string) error {
 		}
 		return tx.Model(&models.RemoteConnection{}).
 			Where("id = ?", assignment.RemoteConnectionID).
-			Update("inventory_status", models.RemotePoolInventoryQuarantine).Error
+			Update("inventory_status", inventory).Error
 	})
 }
 
@@ -189,12 +278,8 @@ func (s *Service) RevokeForUser(userID uint, reason string) (int, error) {
 	return count, err
 }
 
-// ReleaseQuarantine is deliberately explicit: the caller must only invoke it
-// after provider/local cleanup has been confirmed by the operations workflow.
-// Leftover imported messages occupy the connection-scoped provider_message_key
-// unique index, so a new assignee would be blocked from re-importing the same
-// mail. Leftover attachments/raw keys and live claims are local consumption
-// state and must also be gone before reuse.
+// ReleaseQuarantine 把 quarantine 库存放回 available。有 active assignment 仍拒；
+// leftover 消息/附件/live claim 不再挡放号（不删信即可转租）。
 func (s *Service) ReleaseQuarantine(connectionID uint) error {
 	if s == nil || s.DB == nil || connectionID == 0 {
 		return ErrInvalidAssignment
@@ -215,13 +300,6 @@ func (s *Service) ReleaseQuarantine(connectionID uint) error {
 		}
 		if active != 0 {
 			return ErrConnectionBusy
-		}
-		leftover, err := hasLeftoverPoolLocalResources(tx, connectionID)
-		if err != nil {
-			return err
-		}
-		if leftover {
-			return ErrQuarantineNotClean
 		}
 		return tx.Model(&conn).Update("inventory_status", models.RemotePoolInventoryAvailable).Error
 	})

@@ -20,6 +20,8 @@ type mailPlaneSettingsDTO struct {
 	DomainEnabled   bool                 `json:"domain_enabled"`
 	AdvancedEnabled bool                 `json:"advanced_enabled"`
 	PublicEnabled   bool                 `json:"public_enabled"`
+	AdvancedBuyMin  int                  `json:"advanced_buy_min"`
+	AdvancedBuyMax  int                  `json:"advanced_buy_max"`
 	Families        []mailPlaneFamilyDTO `json:"families"`
 }
 
@@ -38,6 +40,8 @@ func toMailPlaneSettingsDTO(settings *models.SystemMailPlaneSettings, families [
 		DomainEnabled:   settings.DomainEnabled,
 		AdvancedEnabled: settings.AdvancedEnabled,
 		PublicEnabled:   settings.PublicEnabled,
+		AdvancedBuyMin:  settings.AdvancedBuyMin,
+		AdvancedBuyMax:  settings.AdvancedBuyMax,
 		Families:        make([]mailPlaneFamilyDTO, 0, len(families)),
 	}
 	for _, row := range families {
@@ -87,6 +91,8 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		DomainEnabled   *bool                `json:"domain_enabled"`
 		AdvancedEnabled *bool                `json:"advanced_enabled"`
 		PublicEnabled   *bool                `json:"public_enabled"`
+		AdvancedBuyMin  *int                 `json:"advanced_buy_min"`
+		AdvancedBuyMax  *int                 `json:"advanced_buy_max"`
 		Families        []mailPlaneFamilyDTO `json:"families"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -101,6 +107,22 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 	}
 	if input.PublicEnabled != nil {
 		settings.PublicEnabled = *input.PublicEnabled
+	}
+	if input.AdvancedBuyMin != nil || input.AdvancedBuyMax != nil {
+		buyMin := settings.AdvancedBuyMin
+		buyMax := settings.AdvancedBuyMax
+		if input.AdvancedBuyMin != nil {
+			buyMin = *input.AdvancedBuyMin
+		}
+		if input.AdvancedBuyMax != nil {
+			buyMax = *input.AdvancedBuyMax
+		}
+		if buyMin < 1 || buyMax < buyMin {
+			fail(c, http.StatusBadRequest, "advanced buy range must satisfy min>=1 and max>=min")
+			return
+		}
+		settings.AdvancedBuyMin = buyMin
+		settings.AdvancedBuyMax = buyMax
 	}
 	if input.Families != nil {
 		existing, err := appdb.DecodeMailPlaneFamilySettings(settings.FamilySettingsJSON)

@@ -86,6 +86,9 @@ type graphMessage struct {
 	} `json:"body"`
 }
 
+// GraphMessage is the exported Graph list item so tests can inject GraphListFunc.
+type GraphMessage = graphMessage
+
 // GraphListQuery describes Graph message list options.
 type GraphListQuery struct {
 	Folder  string

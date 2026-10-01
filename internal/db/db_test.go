@@ -308,6 +308,80 @@ func TestEnsureRemoteSafetySchemaDedupesOwnerAddressBeforeUniqueIndex(t *testing
 	}
 }
 
+func TestEnsureRemoteSafetySchemaKeepsDifferentAccessGenerations(t *testing.T) {
+	database := openSQLiteTestDB(t)
+	if err := AutoMigrate(database); err != nil {
+		t.Fatal(err)
+	}
+	owner := models.User{Email: "gen-owner@example.test", PasswordHash: "hash", Role: models.UserRoleUser, Enabled: true}
+	if err := database.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	conn := models.RemoteConnection{
+		OwnerID: owner.ID, ProviderKind: "microsoft_graph", Address: "lease@outlook.com",
+		Status: "healthy", SecretKind: "oauth_refresh", AccessMode: models.RemoteAccessModePool,
+	}
+	if err := database.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	gen0 := models.Message{
+		ID: "gen-0", Recipient: conn.Address, RecipientLocal: "lease", RecipientDomain: "outlook.com",
+		RootDomain: "outlook.com", RemoteConnectionID: &conn.ID, ProviderMessageKey: "graph:same-key",
+		AccessGeneration: 0, FromAddress: "s@example.test", Subject: "gen0", ExpiresAt: now.Add(time.Hour),
+	}
+	gen1 := models.Message{
+		ID: "gen-1", Recipient: conn.Address, RecipientLocal: "lease", RecipientDomain: "outlook.com",
+		RootDomain: "outlook.com", RemoteConnectionID: &conn.ID, ProviderMessageKey: "graph:same-key",
+		AccessGeneration: 1, FromAddress: "s@example.test", Subject: "gen1", ExpiresAt: now.Add(time.Hour),
+	}
+	if err := database.Create(&[]models.Message{gen0, gen1}).Error; err != nil {
+		t.Fatalf("same key different generation must coexist: %v", err)
+	}
+
+	dup := models.Message{
+		ID: "gen-0-dup", Recipient: conn.Address, RecipientLocal: "lease", RecipientDomain: "outlook.com",
+		RootDomain: "outlook.com", RemoteConnectionID: &conn.ID, ProviderMessageKey: "graph:same-key",
+		AccessGeneration: 0, FromAddress: "s@example.test", Subject: "dup", ExpiresAt: now.Add(time.Hour),
+	}
+	if err := database.Create(&dup).Error; err == nil {
+		t.Fatal("expected unique index to reject same connection+key+generation")
+	}
+
+	_ = database.Exec(`DROP INDEX IF EXISTS idx_messages_remote_provider_key`).Error
+	if err := database.Exec(
+		`INSERT INTO messages (id, recipient, recipient_local, recipient_domain, root_domain, remote_connection_id, provider_message_key, access_generation, from_address, subject, expires_at, created_at)
+		 VALUES ('gen-1-dup', ?, 'lease', 'outlook.com', 'outlook.com', ?, 'graph:same-key', 1, 's@example.test', 'dup-sql', ?, ?)`,
+		conn.Address, conn.ID, now.Add(time.Hour), now,
+	).Error; err != nil {
+		t.Fatal(err)
+	}
+	var beforeSameGen int64
+	if err := database.Model(&models.Message{}).Where("remote_connection_id = ? AND provider_message_key = ? AND access_generation = ?", conn.ID, "graph:same-key", 1).Count(&beforeSameGen).Error; err != nil {
+		t.Fatal(err)
+	}
+	if beforeSameGen != 2 {
+		t.Fatalf("fixture same-generation duplicates = %d, want 2", beforeSameGen)
+	}
+	if err := EnsureRemoteSafetySchema(database); err != nil {
+		t.Fatal(err)
+	}
+	var afterGen0, afterGen1 int64
+	if err := database.Model(&models.Message{}).Where("remote_connection_id = ? AND provider_message_key = ? AND access_generation = ?", conn.ID, "graph:same-key", 0).Count(&afterGen0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Model(&models.Message{}).Where("remote_connection_id = ? AND provider_message_key = ? AND access_generation = ?", conn.ID, "graph:same-key", 1).Count(&afterGen1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterGen0 != 1 {
+		t.Fatalf("generation 0 count = %d, want 1", afterGen0)
+	}
+	if afterGen1 != 1 {
+		t.Fatalf("dedupe must not collapse different generations: gen1=%d, want 1", afterGen1)
+	}
+	assertIndex(t, database, "messages", "idx_messages_remote_provider_key")
+}
+
 func TestAutoMigrateCreatesIntegrityConstraints(t *testing.T) {
 	database, err := Open(config.Config{
 		DatabaseDriver: "sqlite",

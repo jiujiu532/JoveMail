@@ -71,17 +71,17 @@ type User struct {
 	PublicMailboxDate     string     `gorm:"size:10;not null;default:''" json:"public_mailbox_date"`
 	PrivateMailboxCreated int64      `gorm:"not null;default:0" json:"private_mailbox_created"`
 	// 月度配额桶：month_key 为 "2006-01" 本地月键，跨月首用即重置（不等月首日）。
-	MonthUsed int64  `gorm:"not null;default:0" json:"month_used"`
-	MonthKey  string `gorm:"size:7;not null;default:''" json:"month_key"`
+	MonthUsed             int64      `gorm:"not null;default:0" json:"month_used"`
+	MonthKey              string     `gorm:"size:7;not null;default:''" json:"month_key"`
 	OnboardingRequired    bool       `gorm:"not null;default:false" json:"onboarding_required"`
 	OnboardingCompletedAt *time.Time `json:"onboarding_completed_at,omitempty"`
 	OnboardingSkippedAt   *time.Time `json:"onboarding_skipped_at,omitempty"`
 	PlanID                *uint      `json:"plan_id,omitempty"`
 	PlanExpiresAt         *time.Time `json:"plan_expires_at,omitempty"`
 	// PlanName 由查询侧填充（不入库），随 DTO 透出套餐显示名。
-	PlanName string `gorm:"-" json:"-"`
-	CreatedAt             time.Time  `json:"created_at"`
-	UpdatedAt             time.Time  `json:"updated_at"`
+	PlanName  string    `gorm:"-" json:"-"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (u User) MarshalJSON() ([]byte, error) {
@@ -444,6 +444,7 @@ type RemotePoolAssignment struct {
 	Status             string           `gorm:"size:20;index;not null" json:"status"`
 	Generation         uint             `gorm:"not null;default:1" json:"generation"`
 	AssignedAt         time.Time        `gorm:"not null" json:"assigned_at"`
+	ExpiresAt          *time.Time       `json:"expires_at,omitempty"`
 	ReturnedAt         *time.Time       `json:"returned_at,omitempty"`
 	RevokeReason       string           `gorm:"size:120" json:"revoke_reason,omitempty"`
 	CreatedAt          time.Time        `json:"created_at"`
@@ -865,6 +866,8 @@ type SystemMailPlaneSettings struct {
 	DomainEnabled      bool      `gorm:"not null;default:true" json:"domain_enabled"`
 	AdvancedEnabled    bool      `gorm:"not null;default:true" json:"advanced_enabled"`
 	PublicEnabled      bool      `gorm:"not null;default:true" json:"public_enabled"`
+	AdvancedBuyMin     int       `gorm:"not null;default:1" json:"advanced_buy_min"`
+	AdvancedBuyMax     int       `gorm:"not null;default:20" json:"advanced_buy_max"`
 	FamilySettingsJSON string    `gorm:"type:text" json:"-"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`

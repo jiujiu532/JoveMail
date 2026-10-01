@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/advanced-catalog/purchase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 购买本站高级邮箱
+         * @description 网页登录会话端点。第一期只接受 outlook。按数量整单抽号，库存不足则零成交。响应只有租客可见的 id、address、family、provider_kind、expires_at，不含密钥。
+         */
+        post: operations["purchaseAdvancedCatalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/billing/balance": {
         parameters: {
             query?: never;
@@ -1416,6 +1436,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-connections/{id}/pull-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 拉取远程邮箱全部副本
+         * @description 网页登录会话端点。仅自绑所有者可调用。从新到旧再导入本站副本，无视墓碑；接到存储闸则停，已写入留下。
+         */
+        post: operations["pullAllRemoteMessages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-connections/{id}/sync": {
         parameters: {
             query?: never;
@@ -1889,6 +1929,23 @@ export interface components {
             family: string;
             sell_enabled: boolean;
         };
+        AdvancedPurchaseData: {
+            items: components["schemas"]["AdvancedPurchaseItem"][];
+        };
+        AdvancedPurchaseItem: {
+            address: string;
+            /** Format: date-time */
+            expires_at?: string;
+            family: string;
+            /** Format: uint64 */
+            id: number;
+            provider_kind: string;
+        };
+        AdvancedPurchaseRequest: {
+            /** Format: int32 */
+            count: number;
+            family: string;
+        };
         AttachmentMetadata: {
             content_id?: string;
             content_type?: string;
@@ -2030,6 +2087,18 @@ export interface components {
             /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["AdvancedCatalogData"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeAdvancedPurchase: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdvancedPurchaseData"];
             error: string | null;
             quota?: components["schemas"]["QuotaDimensionUsage"];
             /** Format: date-time */
@@ -2533,6 +2602,18 @@ export interface components {
             upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
+        EnvelopeRemotePullAll: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["RemotePullAllResult"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
         EnvelopeRemoteSyncResult: {
             /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -2767,6 +2848,10 @@ export interface components {
             sell_enabled: boolean;
         };
         MailPlanesData: {
+            /** Format: int32 */
+            advanced_buy_max: number;
+            /** Format: int32 */
+            advanced_buy_min: number;
             advanced_enabled: boolean;
             domain_enabled: boolean;
             families: components["schemas"]["MailPlaneFamily"][];
@@ -3324,6 +3409,11 @@ export interface components {
          * @enum {string}
          */
         RemoteProviderKind: "gmail_imap" | "generic_imap" | "microsoft_graph" | "microsoft_imap";
+        RemotePullAllResult: {
+            /** Format: int32 */
+            imported: number;
+            stopped_reason?: string;
+        };
         RemoteRefreshJobCreateRequest: {
             /** Format: int */
             concurrency?: number;
@@ -3565,6 +3655,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeAdvancedCatalog"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    purchaseAdvancedCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 购买数量与类型。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "count": 1,
+                 *       "family": "outlook"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdvancedPurchaseRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdvancedPurchase"];
                 };
             };
             /** @description 请求参数错误 */
@@ -11130,6 +11314,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeMarkRead"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pullAllRemoteMessages: {
+        parameters: {
+            query: {
+                /**
+                 * @description 产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 连接 ID。
+                 * @example 1
+                 */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemotePullAll"];
                 };
             };
             /** @description 请求参数错误 */

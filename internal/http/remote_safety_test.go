@@ -162,13 +162,13 @@ func TestRemoteDeleteMessageCleansDependents(t *testing.T) {
 	if err := handler.DB.Create(&models.ExtractionResult{MessageID: msg.ID, RuleID: 1, RuleName: "r", Label: "l", SourceField: "subject", Value: "v"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	var deletedID string
+	deleteCalls := 0
 	handler.remoteSyncRunnerHook = func(runner *remotesync.Runner) {
 		runner.GraphTokenFunc = func(ctx context.Context, clientID, refreshToken, scope string) (remotesync.TokenRefreshResult, error) {
 			return remotesync.TokenRefreshResult{AccessToken: "access"}, nil
 		}
 		runner.GraphDeleteFunc = func(ctx context.Context, accessToken, messageID string) error {
-			deletedID = messageID
+			deleteCalls++
 			return nil
 		}
 	}
@@ -181,14 +181,21 @@ func TestRemoteDeleteMessageCleansDependents(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
-	if deletedID != "graph-msg-1" {
-		t.Fatalf("provider delete id=%q", deletedID)
+	if deleteCalls != 0 {
+		t.Fatalf("GraphDeleteFunc calls=%d", deleteCalls)
 	}
 	var msgCount, extractCount int64
 	handler.DB.Unscoped().Model(&models.Message{}).Where("id = ?", msg.ID).Count(&msgCount)
 	handler.DB.Model(&models.ExtractionResult{}).Where("message_id = ?", msg.ID).Count(&extractCount)
 	if msgCount != 0 || extractCount != 0 {
 		t.Fatalf("msg=%d extract=%d", msgCount, extractCount)
+	}
+	var tombs int64
+	handler.DB.Model(&models.RemoteMessageTombstone{}).
+		Where("remote_connection_id = ? AND provider_message_key = ?", conn.ID, providerKey).
+		Count(&tombs)
+	if tombs != 1 {
+		t.Fatalf("tombstones=%d", tombs)
 	}
 }
 
@@ -213,16 +220,13 @@ func TestRemoteDeleteMessageIMAPUnsupported(t *testing.T) {
 		{Key: "message_id", Value: msg.ID},
 	}
 	handler.deleteRemoteMessage(context)
-	if recorder.Code != http.StatusBadRequest {
+	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
-	if !strings.Contains(recorder.Body.String(), "not supported") {
-		t.Fatalf("body=%s", recorder.Body.String())
 	}
 	var msgCount int64
 	handler.DB.Model(&models.Message{}).Where("id = ?", msg.ID).Count(&msgCount)
-	if msgCount != 1 {
-		t.Fatalf("local message should remain, count=%d", msgCount)
+	if msgCount != 0 {
+		t.Fatalf("local message should be deleted, count=%d", msgCount)
 	}
 }
 
@@ -263,15 +267,17 @@ func TestRemoteDeleteMessageWritePermissionPublicError(t *testing.T) {
 		{Key: "message_id", Value: msg.ID},
 	}
 	handler.deleteRemoteMessage(context)
-	if recorder.Code != http.StatusForbidden {
+	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	body := recorder.Body.String()
-	if !strings.Contains(body, "reauthorization required for write access") {
-		t.Fatalf("body=%s", body)
-	}
 	if strings.Contains(strings.ToLower(body), "access is denied") || strings.Contains(body, "ErrorAccessDenied") {
 		t.Fatalf("leaked provider detail: %s", body)
+	}
+	var msgCount int64
+	handler.DB.Model(&models.Message{}).Where("id = ?", msg.ID).Count(&msgCount)
+	if msgCount != 0 {
+		t.Fatalf("local message should be deleted, count=%d", msgCount)
 	}
 }
 

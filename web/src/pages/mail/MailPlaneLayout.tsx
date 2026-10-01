@@ -8,8 +8,9 @@ export type MailPlaneMobileStep = 'mailboxes' | 'messages' | 'detail';
 
 type MailPlaneLayoutProps = {
   left: ReactNode;
-  middle: ReactNode;
-  right: ReactNode;
+  middle?: ReactNode;
+  right?: ReactNode;
+  workspace?: ReactNode;
   mobileStep?: MailPlaneMobileStep;
 };
 
@@ -17,23 +18,32 @@ export function MailPlaneLayout({
   left,
   middle,
   right,
+  workspace,
   mobileStep = 'mailboxes'
 }: MailPlaneLayoutProps) {
   return (
-    <div className="inbox-layout">
+    <div className={`inbox-layout ${workspace ? 'inbox-layout-workspace' : ''}`}>
       <section
         className={`panel inbox-column inbox-mailbox-column ${mobileStep !== 'mailboxes' ? 'inbox-drilldown-hidden' : ''}`}
       >
         {left}
       </section>
-      <section
-        className={`panel inbox-column inbox-message-column ${mobileStep !== 'messages' ? 'inbox-drilldown-hidden' : ''}`}
-      >
-        {middle}
-      </section>
-      <div className={`inbox-detail-pane ${mobileStep !== 'detail' ? 'inbox-drilldown-hidden' : ''}`}>
-        {right}
-      </div>
+      {workspace ? (
+        <div className={`inbox-workspace-pane ${mobileStep === 'mailboxes' ? 'inbox-drilldown-hidden' : ''}`}>
+          {workspace}
+        </div>
+      ) : (
+        <>
+          <section
+            className={`panel inbox-column inbox-message-column ${mobileStep !== 'messages' ? 'inbox-drilldown-hidden' : ''}`}
+          >
+            {middle ?? <EmptyState label="" />}
+          </section>
+          <div className={`inbox-detail-pane ${mobileStep !== 'detail' ? 'inbox-drilldown-hidden' : ''}`}>
+            {right ?? <EmptyState label="" />}
+          </div>
+        </>
+      )}
     </div>
   );
 }

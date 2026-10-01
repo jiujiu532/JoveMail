@@ -35,11 +35,13 @@ func collectMessageStorageKeys(tx *gorm.DB, query *gorm.DB) ([]string, error) {
 		seen[key] = struct{}{}
 	}
 	var attKeys []string
-	if err := tx.Model(&models.MessageAttachment{}).
-		Where("message_id IN (?)", query.Select("id")).
-		Where("storage_key IS NOT NULL AND storage_key <> ''").
-		Pluck("storage_key", &attKeys).Error; err != nil {
-		return nil, err
+	if tx.Migrator().HasTable(&models.MessageAttachment{}) {
+		if err := tx.Model(&models.MessageAttachment{}).
+			Where("message_id IN (?)", query.Select("id")).
+			Where("storage_key IS NOT NULL AND storage_key <> ''").
+			Pluck("storage_key", &attKeys).Error; err != nil {
+			return nil, err
+		}
 	}
 	for _, key := range attKeys {
 		key = strings.TrimSpace(key)

@@ -102,6 +102,9 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	if !planes.Data.DomainEnabled || !planes.Data.AdvancedEnabled || !planes.Data.PublicEnabled {
 		t.Fatalf("default planes = %+v, want all enabled", planes.Data)
 	}
+	if planes.Data.AdvancedBuyMin != 1 || planes.Data.AdvancedBuyMax != 20 {
+		t.Fatalf("default buy range = %d-%d, want 1-20", planes.Data.AdvancedBuyMin, planes.Data.AdvancedBuyMax)
+	}
 	if strings.Contains(status.Body.String(), "secret") || strings.Contains(status.Body.String(), "@outlook.com") {
 		t.Fatalf("mail-planes leaked inventory: %s", status.Body.String())
 	}

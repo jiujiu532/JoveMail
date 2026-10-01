@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearPendingGetRequests } from '../../api';
 import {
+  deleteAdminRemoteInventoryMessage,
   getRemoteRefreshJob,
+  listAdminRemoteInventory,
   listRemoteRefreshJobs,
   listRemoteRefreshLogs,
+  pullAllRemoteMessages,
+  purchaseAdvancedCatalog,
   remoteMailboxKeys,
   stopRemoteRefreshJob,
   streamRemoteRefreshJob
@@ -184,5 +188,74 @@ describe('remote refresh wrappers send family', () => {
     expect(streamUrl).toContain('family=gmail');
     // Wrong-family job frame is dropped; matching job + done remain.
     expect(events).toEqual(['job:gmail', 'done:gmail']);
+  });
+});
+
+describe('advanced purchase / pull-all / admin inventory', () => {
+  beforeEach(() => {
+    clearPendingGetRequests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearPendingGetRequests();
+  });
+
+  it('posts outlook purchase without secrets in the body', async () => {
+    const fetchMock = vi.fn<Window['fetch']>(async () =>
+      jsonResponse({
+        success: true,
+        data: {
+          items: [{ id: 9, address: 'a@outlook.com', family: 'outlook', provider_kind: 'microsoft_graph' }]
+        }
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await purchaseAdvancedCatalog({ family: 'outlook', count: 2 });
+    expect(result.items).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toMatch(/secret|refresh|cipher/i);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('/api/advanced-catalog/purchase');
+    expect(init?.method).toBe('POST');
+    expect(String(init?.body)).toBe(JSON.stringify({ family: 'outlook', count: 2 }));
+    expect(String(init?.body)).not.toMatch(/secret|refresh|cipher/i);
+  });
+
+  it('posts pull-all with family on the query string', async () => {
+    const fetchMock = vi.fn<Window['fetch']>(async () =>
+      jsonResponse({ success: true, data: { imported: 3, stopped_reason: 'storage_limit' } })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await pullAllRemoteMessages('outlook', 12);
+    expect(result.imported).toBe(3);
+    expect(result.stopped_reason).toBe('storage_limit');
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/remote-connections/12/pull-all?family=outlook');
+  });
+
+  it('lists admin inventory and deletes with delete_provider flag', async () => {
+    const fetchMock = vi.fn<Window['fetch']>(async (input) => {
+      const url = typeof input === 'string' ? input : String((input as Request).url ?? input);
+      if (url.includes('/messages/')) {
+        return jsonResponse({ success: true, data: { freed: true } });
+      }
+      return jsonResponse({
+        success: true,
+        data: { items: [{ id: 4, address: 'pool@outlook.com', provider_kind: 'microsoft_graph' }], page: 1, per_page: 20, total: 1, total_pages: 1 }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listAdminRemoteInventory({ family: 'outlook', page: 1, perPage: 20 });
+    await deleteAdminRemoteInventoryMessage(4, 'm1', { delete_provider: true });
+
+    const urls = fetchMock.mock.calls.map((call) => requestUrl(call));
+    expect(urls[0]).toContain('/api/admin/remote-inventory?');
+    expect(urls[0]).toContain('family=outlook');
+    expect(urls[1]).toBe('/api/admin/remote-inventory/4/messages/m1');
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE');
+    expect(String(fetchMock.mock.calls[1][1]?.body)).toBe(JSON.stringify({ delete_provider: true }));
   });
 });

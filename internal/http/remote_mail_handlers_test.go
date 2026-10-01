@@ -195,6 +195,7 @@ func TestNextRemoteMailPoolAssigneeClaimsWithoutMarkRead(t *testing.T) {
 				Subject:           "unread",
 				FromAddress:       "a@b.c",
 				IsRead:            false,
+				ReceivedAt:        assignment.AssignedAt.Add(time.Minute),
 			}}, nil
 		}
 		runner.GraphMarkReadFunc = func(ctx context.Context, accessToken, messageID string) error {

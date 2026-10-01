@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { ConfirmModal, EmptyState, PaginationControls, StatusPill } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { buildEmailSrcDoc } from '../../lib/emailHtml';
+import { isSelfBoundConnection } from '../../lib/remoteFamilies';
 import { useText } from '../../locales';
 import { useDebouncedValue } from './debounce';
 import { resolveLiveMessageBodyMode, resolveRemoteMessageBodyMode } from './messageBodyMode';
@@ -14,7 +15,9 @@ import {
   listRemoteLiveMessages,
   listRemoteMessages,
   markRemoteMessageRead,
+  pullAllRemoteMessages,
   remoteMailboxKeys,
+  syncRemoteConnection,
   type LiveRemoteMessage
 } from './remoteMailboxApi';
 import type { RemoteConnection, RemoteFamily } from './types';
@@ -49,6 +52,7 @@ export function ConnectionMessagePanel({
 }: Props) {
   const text = useText();
   const queryClient = useQueryClient();
+  const canManage = isSelfBoundConnection(connection.access_mode);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [sourceMode, setSourceMode] = useState<'imported' | 'live'>('imported');
@@ -140,10 +144,33 @@ export function ConnectionMessagePanel({
   const removeMessage = useMutation({
     mutationFn: (messageId: string) => deleteRemoteMessage(family, connection.id, messageId),
     onSuccess: async () => {
-      toast.success('已删除服务商侧邮件与本地导入记录');
+      toast.success(text.placeholders.deleteLocalCopyDone);
       setPendingDeleteId(null);
       setSelectedId(null);
       onMobileStageChange('list');
+      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const syncNow = useMutation({
+    mutationFn: () => syncRemoteConnection(family, connection.id),
+    onSuccess: async () => {
+      toast.success(text.placeholders.syncDone);
+      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
+    },
+    onError: (err: Error) => toast.error(err.message)
+  });
+
+  const pullAll = useMutation({
+    mutationFn: () => pullAllRemoteMessages(family, connection.id),
+    onSuccess: async (result) => {
+      const count = String(result.imported);
+      toast.success(
+        result.stopped_reason
+          ? text.placeholders.pullAllStopped.replace('{count}', count)
+          : text.placeholders.pullAllDone.replace('{count}', count)
+      );
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
     },
     onError: (err: Error) => toast.error(err.message)
@@ -214,6 +241,26 @@ export function ConnectionMessagePanel({
             placeholder="搜索主题/发件人/关键词"
             aria-label="搜索"
           />
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={syncNow.isPending}
+            title={text.placeholders.syncHint}
+            onClick={() => syncNow.mutate()}
+          >
+            {text.placeholders.syncNew}
+          </Button>
+          {canManage ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={pullAll.isPending}
+              title={text.placeholders.pullAllHint}
+              onClick={() => pullAll.mutate()}
+            >
+              {text.placeholders.pullAll}
+            </Button>
+          ) : null}
         </div>
 
         {messages.isError ? (
@@ -359,7 +406,7 @@ export function ConnectionMessagePanel({
                 </p>
                 <p className="automation-muted-cell">收件：{detail.data.recipient}</p>
               </div>
-              {connection.provider_kind === 'microsoft_graph' ? (
+              {canManage && sourceMode === 'imported' ? (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -367,7 +414,7 @@ export function ConnectionMessagePanel({
                   disabled={removeMessage.isPending}
                   onClick={() => setPendingDeleteId(detail.data.id)}
                 >
-                  删除
+                  {text.placeholders.deleteLocalCopy}
                 </Button>
               ) : null}
             </header>
@@ -391,10 +438,10 @@ export function ConnectionMessagePanel({
 
       <ConfirmModal
         open={Boolean(pendingDeleteId)}
-        title="删除远程邮件"
-        description="将从 Microsoft 邮箱删除该邮件，并清理本连接的导入记录。此操作不可撤销，需要 Mail.ReadWrite 授权。"
-        confirmText="删除"
-        cancelText="取消"
+        title={text.placeholders.deleteLocalCopy}
+        description={text.placeholders.deleteLocalCopyDesc}
+        confirmText={text.common.delete}
+        cancelText={text.common.cancel}
         danger
         confirmLoading={removeMessage.isPending}
         onCancel={() => setPendingDeleteId(null)}

@@ -1,4 +1,11 @@
-import { api, postJSON, type MessageDetail, type MessageSummary } from '../../api';
+import {
+  api,
+  postJSON,
+  type AdvancedPurchaseResult,
+  type MessageDetail,
+  type MessageSummary,
+  type PaginatedResponse
+} from '../../api';
 import { streamRemoteRefreshJob, type StreamRemoteRefreshJobHandlers } from './refreshJobStream';
 import {
   assertRefreshJobFamily,
@@ -32,7 +39,11 @@ export const remoteMailboxKeys = {
   refreshJob: (family: RemoteFamily, jobId: number) => ['remote-refresh-job', family, jobId] as const,
   refreshLogs: (family: RemoteFamily, jobId: number) => ['remote-refresh-logs', family, jobId] as const,
   autoAuthJobs: (family: RemoteFamily) => ['remote-auto-auth-jobs', family] as const,
-  autoAuthJob: (family: RemoteFamily, jobId: number) => ['remote-auto-auth-job', family, jobId] as const
+  autoAuthJob: (family: RemoteFamily, jobId: number) => ['remote-auto-auth-job', family, jobId] as const,
+  adminInventory: (filters?: { family?: string; page?: number; perPage?: number }) =>
+    ['admin-remote-inventory', filters?.family ?? '', filters?.page ?? 1, filters?.perPage ?? 20] as const,
+  adminInventoryMessages: (connectionId: number, page?: number) =>
+    ['admin-remote-inventory-messages', connectionId, page ?? 1] as const
 };
 
 function jsonHeaders(): HeadersInit {
@@ -240,6 +251,93 @@ export function deleteRemoteMessage(family: RemoteFamily, connectionId: number, 
   return api<{ ok: boolean }>(
     `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}?family=${encodeURIComponent(family)}`,
     { method: 'DELETE' }
+  );
+}
+
+export function purchaseAdvancedCatalog(body: { family: 'outlook'; count: number }) {
+  return postJSON<AdvancedPurchaseResult>('/api/advanced-catalog/purchase', body);
+}
+
+export type PullAllRemoteMessagesResult = {
+  imported: number;
+  stopped_reason?: string;
+};
+
+export function pullAllRemoteMessages(family: RemoteFamily, connectionId: number) {
+  return postJSON<PullAllRemoteMessagesResult>(
+    `/api/remote-connections/${connectionId}/pull-all?family=${encodeURIComponent(family)}`,
+    {}
+  );
+}
+
+export type AdminRemoteInventoryItem = {
+  id: number;
+  pool_id: number;
+  family: string;
+  provider_kind: string;
+  address: string;
+  display_name?: string;
+  status: string;
+  inventory_status: string;
+  access_mode: string;
+  access_generation: number;
+  has_secret: boolean;
+  last_sync_at?: string | null;
+  last_error?: string;
+  assignee_user_id?: number | null;
+  assignment_id?: number | null;
+  assignment_status?: string;
+  assigned_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export function listAdminRemoteInventory(filters?: {
+  family?: string;
+  pool_id?: number;
+  inventory_status?: string;
+  user_id?: number;
+  page?: number;
+  perPage?: number;
+}) {
+  const params = new URLSearchParams();
+  if (filters?.family) params.set('family', filters.family);
+  if (filters?.pool_id) params.set('pool_id', String(filters.pool_id));
+  if (filters?.inventory_status) params.set('inventory_status', filters.inventory_status);
+  if (filters?.user_id) params.set('user_id', String(filters.user_id));
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.perPage) params.set('per_page', String(filters.perPage));
+  const query = params.toString();
+  return api<PaginatedResponse<AdminRemoteInventoryItem>>(
+    `/api/admin/remote-inventory${query ? `?${query}` : ''}`
+  );
+}
+
+export function listAdminRemoteInventoryMessages(
+  connectionId: number,
+  filters?: { page?: number; perPage?: number }
+) {
+  const params = new URLSearchParams();
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.perPage) params.set('per_page', String(filters.perPage));
+  const query = params.toString();
+  return api<PaginatedResponse<MessageSummary> | MessageSummary[]>(
+    `/api/admin/remote-inventory/${connectionId}/messages${query ? `?${query}` : ''}`
+  );
+}
+
+export function deleteAdminRemoteInventoryMessage(
+  connectionId: number,
+  messageId: string,
+  body: { delete_provider: boolean }
+) {
+  return api<{ freed: boolean }>(
+    `/api/admin/remote-inventory/${connectionId}/messages/${encodeURIComponent(messageId)}`,
+    {
+      method: 'DELETE',
+      headers: jsonHeaders(),
+      body: JSON.stringify(body)
+    }
   );
 }
 

@@ -481,6 +481,8 @@ export type MailPlanes = {
   advanced_enabled: boolean;
   public_enabled: boolean;
   families: MailPlaneFamily[];
+  advanced_buy_min?: number;
+  advanced_buy_max?: number;
 };
 
 export type AdvancedCatalogItem = {
@@ -491,6 +493,18 @@ export type AdvancedCatalogItem = {
 
 export type AdvancedCatalog = {
   items: AdvancedCatalogItem[];
+};
+
+export type AdvancedPurchaseItem = {
+  id: number;
+  address: string;
+  family: string;
+  provider_kind: string;
+  expires_at?: string | null;
+};
+
+export type AdvancedPurchaseResult = {
+  items: AdvancedPurchaseItem[];
 };
 
 export type UserOnboardingStatus = {
