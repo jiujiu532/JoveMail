@@ -15,7 +15,7 @@ func testMessageDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.Message{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.PublicMailbox{}, &models.Message{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -33,6 +33,29 @@ func TestScopeOwnedMessagesExcludesRemoteMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.Create(&remote).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var messages []models.Message
+	query := ScopeOwnedMessages(db, db.Model(&models.Message{}), ownerID)
+	if err := query.Find(&messages).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0].ID != local.ID {
+		t.Fatalf("ScopeOwnedMessages = %#v, want only %q", messages, local.ID)
+	}
+}
+
+func TestScopeOwnedMessagesExcludesPublicMailboxMessages(t *testing.T) {
+	db := testMessageDB(t)
+	ownerID := uint(1)
+	publicMailboxID := uint(9)
+	local := models.Message{ID: "local-message", OwnerID: &ownerID, Recipient: "owner@private.test"}
+	publicMsg := models.Message{ID: "public-message", OwnerID: &ownerID, Recipient: "temp@guerrillamail.com", PublicMailboxID: &publicMailboxID}
+	if err := db.Create(&local).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&publicMsg).Error; err != nil {
 		t.Fatal(err)
 	}
 

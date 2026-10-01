@@ -54,7 +54,7 @@ func (h *Handler) computePublicStats() gin.H {
 
 	// 第一方总量：历史走日表 SUM，今日走 live COUNT。
 	// 不复用 adminMessageCountBefore：那条路径会对历史 messages 再扫一遍全表 COUNT。
-	// 远程导入邮件（remote_connection_id 非空）不得计入。
+	// 远程导入邮件与公共代取信不得计入公开 messages。
 	var messages int64
 	if h.DB.Migrator().HasTable(&models.MessageDailyStat{}) {
 		h.DB.Model(&models.MessageDailyStat{}).
@@ -64,7 +64,7 @@ func (h *Handler) computePublicStats() gin.H {
 	}
 	var todayLive int64
 	h.DB.Unscoped().Model(&models.Message{}).
-		Where("remote_connection_id IS NULL AND created_at >= ?", today).
+		Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND created_at >= ?", today).
 		Count(&todayLive)
 	messages += todayLive
 

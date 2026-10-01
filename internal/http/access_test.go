@@ -4810,6 +4810,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&models.User{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{},
 		&models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{},
+		&models.PublicSourceSetting{}, &models.PublicUserCredential{}, &models.PublicMailbox{},
 		&models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{},
 		&models.ExtractorRule{}, &models.ExtractionResult{},
 		&models.ShareLink{}, &models.ShareLinkAccessLog{},

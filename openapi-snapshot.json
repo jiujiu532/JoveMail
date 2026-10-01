@@ -4122,6 +4122,884 @@
         "x-jovemail-auth": "public"
       }
     },
+    "/api/public-catalog/purchase": {
+      "post": {
+        "tags": [
+          "API Key 自动化"
+        ],
+        "summary": "购买公共邮箱",
+        "description": "API Key 或登录会话。按来源整单代开 1 到上限个空箱。站点密钥耗尽不得回落到用户密钥。空箱仍可买；满仓不挡购买。响应只有 id、source_id、address、credential_origin、expires_at，不含密钥。",
+        "operationId": "purchasePublicCatalog",
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "description": "来源、数量、TTL 与凭证通道。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicPurchaseRequest"
+              },
+              "example": {
+                "count": 1,
+                "credential": "none",
+                "source_id": "guerrilla",
+                "ttl_hours": 24
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopePublicPurchase"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "X-API-Key"
+      }
+    },
+    "/api/public-mail": {
+      "get": {
+        "tags": [
+          "API Key 自动化"
+        ],
+        "summary": "公共邮箱邮件列表",
+        "description": "API Key 或登录会话。先代取再列出该公共邮箱已落库邮件。满仓停写返回配额超限。",
+        "operationId": "listPublicMail",
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "mailbox_id",
+            "in": "query",
+            "required": true,
+            "description": "公共邮箱 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 12
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopePublicMailList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "X-API-Key"
+      }
+    },
+    "/api/public-mail/messages/{id}": {
+      "get": {
+        "tags": [
+          "API Key 自动化"
+        ],
+        "summary": "读取公共邮箱邮件",
+        "description": "API Key 或登录会话。按 ID 读取属主名下 public_mailbox_id 非空的邮件。",
+        "operationId": "getPublicMailMessage",
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "邮件 ID。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "msg-uuid"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeMessageDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "X-API-Key"
+      }
+    },
+    "/api/public-mail/next": {
+      "get": {
+        "tags": [
+          "API Key 自动化"
+        ],
+        "summary": "下一封公共邮箱未读邮件",
+        "description": "API Key 或登录会话。先代取再返回最新未读并标记已读。没有未读时 has_email=false。",
+        "operationId": "nextPublicMail",
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "mailbox_id",
+            "in": "query",
+            "required": true,
+            "description": "公共邮箱 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 12
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeNextEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "X-API-Key"
+      }
+    },
+    "/api/public-mailboxes": {
+      "get": {
+        "tags": [
+          "API Key 自动化"
+        ],
+        "summary": "公共邮箱列表",
+        "description": "API Key 或登录会话。列出当前属主已代开的公共邮箱。不含密钥。",
+        "operationId": "listPublicMailboxes",
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopePublicMailboxes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "X-API-Key"
+      }
+    },
+    "/api/public-mailboxes/{id}": {
+      "delete": {
+        "tags": [
+          "API Key 自动化"
+        ],
+        "summary": "删除公共邮箱",
+        "description": "API Key 或登录会话。删除属主名下的公共邮箱及其已落库邮件。",
+        "operationId": "deletePublicMailbox",
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "公共邮箱 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 12
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeDeleted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "X-API-Key"
+      }
+    },
+    "/api/public-sources": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "公共邮箱来源",
+        "description": "网页登录会话端点。返回五源目录、凭证模式与购买/TTL 范围。不含站点密钥或密文。site_or_user 在站点密钥未写入时对外表现为 user_only。",
+        "operationId": "listPublicSources",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopePublicSources"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/public-sources/{id}/credential": {
+      "put": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "保存公共源用户密钥",
+        "description": "网页登录会话端点。写入当前用户对该来源的密钥。空 secret 清除已保存密钥。响应只有 configured，不含密文。",
+        "operationId": "putPublicSourceCredential",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "来源 ID。",
+            "schema": {
+              "$ref": "#/components/schemas/PublicSourceID"
+            },
+            "example": "gptmail"
+          }
+        ],
+        "requestBody": {
+          "description": "用户密钥。空串表示清除。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicSourceCredentialRequest"
+              },
+              "example": {
+                "secret": ""
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopePublicCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
     "/api/public-stats": {
       "get": {
         "tags": [
@@ -14333,6 +15211,170 @@
         ],
         "type": "object"
       },
+      "EnvelopePublicCredential": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PublicCredentialStatus"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopePublicMailList": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PublicMailListData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopePublicMailboxes": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PublicMailboxListData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopePublicPurchase": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PublicPurchaseData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopePublicShared": {
         "additionalProperties": false,
         "properties": {
@@ -14431,6 +15473,47 @@
           },
           "data": {
             "$ref": "#/components/schemas/MessagePage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopePublicSources": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PublicSourcesData"
           },
           "error": {
             "nullable": true,
@@ -16069,8 +17152,24 @@
             },
             "type": "array"
           },
+          "public_buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "public_buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
           "public_enabled": {
             "type": "boolean"
+          },
+          "public_ttl_max_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "public_ttl_min_hours": {
+            "format": "int32",
+            "type": "integer"
           }
         },
         "required": [
@@ -16079,6 +17178,10 @@
           "public_enabled",
           "advanced_buy_min",
           "advanced_buy_max",
+          "public_buy_min",
+          "public_buy_max",
+          "public_ttl_min_hours",
+          "public_ttl_max_hours",
           "families"
         ],
         "type": "object"
@@ -16525,6 +17628,142 @@
         ],
         "type": "object"
       },
+      "PublicCredentialMode": {
+        "description": "凭证模式。site_or_user 在站点密钥未写入时对外表现为 user_only。",
+        "enum": [
+          "none",
+          "site_or_user",
+          "user_only"
+        ],
+        "type": "string"
+      },
+      "PublicCredentialOrigin": {
+        "enum": [
+          "none",
+          "site",
+          "user"
+        ],
+        "type": "string"
+      },
+      "PublicCredentialStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "type": "object"
+      },
+      "PublicMailListData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MessageSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PublicMailboxItem": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "format": "email",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "credential_origin": {
+            "$ref": "#/components/schemas/PublicCredentialOrigin"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "source_id": {
+            "$ref": "#/components/schemas/PublicSourceID"
+          }
+        },
+        "required": [
+          "id",
+          "source_id",
+          "address",
+          "credential_origin",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PublicMailboxListData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicMailboxItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PublicPurchaseData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicMailboxItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PublicPurchaseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "credential": {
+            "type": "string"
+          },
+          "source_id": {
+            "$ref": "#/components/schemas/PublicSourceID"
+          },
+          "ttl_hours": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_id",
+          "count"
+        ],
+        "type": "object"
+      },
       "PublicSharedLocked": {
         "additionalProperties": false,
         "properties": {
@@ -16673,6 +17912,86 @@
           "email",
           "message_count",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "PublicSourceCredentialRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "secret": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "type": "object"
+      },
+      "PublicSourceID": {
+        "description": "公共邮箱来源。不含 cloudflare 或 duckmail。",
+        "enum": [
+          "gptmail",
+          "yyds",
+          "mailtm",
+          "guerrilla",
+          "tempmaillol"
+        ],
+        "type": "string"
+      },
+      "PublicSourceItem": {
+        "additionalProperties": false,
+        "properties": {
+          "credential_mode": {
+            "$ref": "#/components/schemas/PublicCredentialMode"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "source_id": {
+            "$ref": "#/components/schemas/PublicSourceID"
+          },
+          "user_configured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source_id",
+          "enabled",
+          "credential_mode",
+          "user_configured"
+        ],
+        "type": "object"
+      },
+      "PublicSourcesData": {
+        "additionalProperties": false,
+        "properties": {
+          "buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicSourceItem"
+            },
+            "type": "array"
+          },
+          "ttl_max_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "ttl_min_hours": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "buy_min",
+          "buy_max",
+          "ttl_min_hours",
+          "ttl_max_hours"
         ],
         "type": "object"
       },
@@ -18561,6 +19880,75 @@
       "requestPath": "/api/openapi.yaml",
       "title": "OpenAPI YAML",
       "description": "读取 YAML 格式的机器可读 OpenAPI 文档。"
+    },
+    {
+      "method": "POST",
+      "path": "/api/public-catalog/purchase",
+      "auth": "apiKey",
+      "requestPath": "/api/public-catalog/purchase",
+      "bodyTemplate": "{\n  \"source_id\": \"guerrilla\",\n  \"count\": 1,\n  \"ttl_hours\": 24,\n  \"credential\": \"none\"\n}",
+      "title": "购买公共邮箱",
+      "description": "按来源整单代开空箱。"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public-mail",
+      "auth": "apiKey",
+      "requestPath": "/api/public-mail",
+      "queryTemplate": "mailbox_id=12",
+      "title": "公共邮箱邮件",
+      "description": "代取并列出公共邮箱邮件。"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public-mail/messages/:id",
+      "auth": "apiKey",
+      "requestPath": "/api/public-mail/messages/msg-uuid",
+      "title": "公共邮箱邮件详情",
+      "description": "按 ID 读取公共邮箱邮件。"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public-mail/next",
+      "auth": "apiKey",
+      "requestPath": "/api/public-mail/next",
+      "queryTemplate": "mailbox_id=12",
+      "title": "下一封公共未读",
+      "description": "轮询公共邮箱最新未读。"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public-mailboxes",
+      "auth": "apiKey",
+      "requestPath": "/api/public-mailboxes",
+      "title": "公共邮箱列表",
+      "description": "列出已代开的公共邮箱。"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/public-mailboxes/:id",
+      "auth": "apiKey",
+      "requestPath": "/api/public-mailboxes/12",
+      "dangerous": true,
+      "title": "删除公共邮箱",
+      "description": "删除一个公共邮箱及其已存储邮件。"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public-sources",
+      "auth": "session",
+      "requestPath": "/api/public-sources",
+      "title": "公共邮箱来源",
+      "description": "列出可用公共邮箱来源与购买范围。"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/public-sources/:id/credential",
+      "auth": "session",
+      "requestPath": "/api/public-sources/gptmail/credential",
+      "bodyTemplate": "{\n  \"secret\": \"\"\n}",
+      "title": "保存公共源密钥",
+      "description": "写入或清除当前用户对该来源的密钥。"
     },
     {
       "method": "GET",

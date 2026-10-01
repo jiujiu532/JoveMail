@@ -234,6 +234,9 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.RemoteConnectionTagJoin{},
 		&models.RemoteAlias{},
 		&models.Mailbox{},
+		&models.PublicSourceSetting{},
+		&models.PublicUserCredential{},
+		&models.PublicMailbox{},
 		&models.Message{},
 		&models.MessageAttachment{},
 		&models.InboundSpoolItem{},
@@ -301,7 +304,10 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := BackfillMailboxCounters(db); err != nil {
 		return err
 	}
-	return BackfillDomainFirstVerifiedAt(db)
+	if err := BackfillDomainFirstVerifiedAt(db); err != nil {
+		return err
+	}
+	return EnsurePublicSourceSettings(db)
 }
 
 // EnsureRemoteSafetySchema dedupes remote connections/messages and creates
@@ -920,12 +926,16 @@ func EnsureSystemMailPlaneSettings(db *gorm.DB) (*models.SystemMailPlaneSettings
 		return nil, err
 	}
 	settings = models.SystemMailPlaneSettings{
-		ID:              1,
-		DomainEnabled:   true,
-		AdvancedEnabled: true,
-		PublicEnabled:   true,
-		AdvancedBuyMin:  1,
-		AdvancedBuyMax:  20,
+		ID:                1,
+		DomainEnabled:     true,
+		AdvancedEnabled:   true,
+		PublicEnabled:     true,
+		AdvancedBuyMin:    1,
+		AdvancedBuyMax:    20,
+		PublicBuyMin:      1,
+		PublicBuyMax:      20,
+		PublicTTLMinHours: 0,
+		PublicTTLMaxHours: 72,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		if err2 := db.First(&settings).Error; err2 != nil {
@@ -962,6 +972,37 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 	if buyMin != settings.AdvancedBuyMin || buyMax != settings.AdvancedBuyMax {
 		settings.AdvancedBuyMin = buyMin
 		settings.AdvancedBuyMax = buyMax
+		changed = true
+	}
+
+	publicBuyMin := settings.PublicBuyMin
+	publicBuyMax := settings.PublicBuyMax
+	if publicBuyMin < 1 {
+		publicBuyMin = 1
+	}
+	if publicBuyMax < publicBuyMin {
+		publicBuyMax = 20
+	}
+	if publicBuyMax < publicBuyMin {
+		publicBuyMax = publicBuyMin
+	}
+	ttlMin := settings.PublicTTLMinHours
+	ttlMax := settings.PublicTTLMaxHours
+	if ttlMin < 0 {
+		ttlMin = 0
+	}
+	if ttlMax < ttlMin {
+		ttlMax = 72
+	}
+	if ttlMax < ttlMin {
+		ttlMax = ttlMin
+	}
+	if publicBuyMin != settings.PublicBuyMin || publicBuyMax != settings.PublicBuyMax ||
+		ttlMin != settings.PublicTTLMinHours || ttlMax != settings.PublicTTLMaxHours {
+		settings.PublicBuyMin = publicBuyMin
+		settings.PublicBuyMax = publicBuyMax
+		settings.PublicTTLMinHours = ttlMin
+		settings.PublicTTLMaxHours = ttlMax
 		changed = true
 	}
 	if !changed {

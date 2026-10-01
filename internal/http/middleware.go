@@ -160,7 +160,11 @@ func isSessionOnlyStatsPath(path string) bool {
 }
 
 func isSessionOnlyMailPlanePath(path string) bool {
-	return path == "/api/mail-planes" || path == "/api/advanced-catalog" || path == "/api/advanced-catalog/purchase"
+	if path == "/api/mail-planes" || path == "/api/advanced-catalog" || path == "/api/advanced-catalog/purchase" {
+		return true
+	}
+	// 源目录与用户密钥是控制台会话面；购买/代取走 actor，不要拦 API Key。
+	return path == "/api/public-sources" || strings.HasPrefix(path, "/api/public-sources/")
 }
 
 func isSessionOnlyDomainPath(path string) bool {
@@ -396,7 +400,7 @@ func (h *Handler) cors() gin.HandlerFunc {
 			c.Header("Access-Control-Allow-Credentials", "true")
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Headers", h.corsAllowedHeaders())
-			c.Header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			if c.Request.Method == http.MethodOptions {
 				c.AbortWithStatus(http.StatusNoContent)
 				return

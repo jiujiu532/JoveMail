@@ -7,6 +7,10 @@ export const queryKeys = {
   quotaUsage: ['quota-usage'] as const,
   mailPlanes: ['mail-planes'] as const,
   advancedCatalog: ['advanced-catalog'] as const,
+  publicSources: ['public-sources'] as const,
+  publicMailboxes: ['public-mailboxes'] as const,
+  publicMail: (mailboxId: number) => ['public-mail', mailboxId] as const,
+  publicMailMessage: (mailboxId: number, messageId: string) => ['public-mail-message', mailboxId, messageId] as const,
   billing: {
     ordersRoot: ['billing-orders'] as const,
     orders: (page: number, perPage: number) => ['billing-orders', page, perPage] as const,

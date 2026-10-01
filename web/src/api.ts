@@ -484,6 +484,10 @@ export type MailPlanes = {
   families: MailPlaneFamily[];
   advanced_buy_min?: number;
   advanced_buy_max?: number;
+  public_buy_min?: number;
+  public_buy_max?: number;
+  public_ttl_min_hours?: number;
+  public_ttl_max_hours?: number;
 };
 
 export type AdvancedCatalogItem = {

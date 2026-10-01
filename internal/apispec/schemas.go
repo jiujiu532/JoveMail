@@ -860,13 +860,17 @@ func Schemas() map[string]Schema {
 			"sell_enabled":  boolSchema(),
 			"reclaim_hours": integerSchema("int32"),
 		}),
-		"MailPlanesData": objectSchema([]string{"domain_enabled", "advanced_enabled", "public_enabled", "advanced_buy_min", "advanced_buy_max", "families"}, map[string]any{
-			"domain_enabled":   boolSchema(),
-			"advanced_enabled": boolSchema(),
-			"public_enabled":   boolSchema(),
-			"advanced_buy_min": integerSchema("int32"),
-			"advanced_buy_max": integerSchema("int32"),
-			"families":         arraySchema(schemaRef("MailPlaneFamily")),
+		"MailPlanesData": objectSchema([]string{"domain_enabled", "advanced_enabled", "public_enabled", "advanced_buy_min", "advanced_buy_max", "public_buy_min", "public_buy_max", "public_ttl_min_hours", "public_ttl_max_hours", "families"}, map[string]any{
+			"domain_enabled":       boolSchema(),
+			"advanced_enabled":     boolSchema(),
+			"public_enabled":       boolSchema(),
+			"advanced_buy_min":     integerSchema("int32"),
+			"advanced_buy_max":     integerSchema("int32"),
+			"public_buy_min":       integerSchema("int32"),
+			"public_buy_max":       integerSchema("int32"),
+			"public_ttl_min_hours": integerSchema("int32"),
+			"public_ttl_max_hours": integerSchema("int32"),
+			"families":             arraySchema(schemaRef("MailPlaneFamily")),
 		}),
 		"AdvancedCatalogItem": objectSchema([]string{"family", "sell_enabled", "available"}, map[string]any{
 			"family":       stringSchema(""),
@@ -893,6 +897,63 @@ func Schemas() map[string]Schema {
 		"RemotePullAllResult": objectSchema([]string{"imported"}, map[string]any{
 			"imported":       integerSchema("int32"),
 			"stopped_reason": stringSchema(""),
+		}),
+		"PublicSourceID": Schema{
+			"type":        "string",
+			"enum":        []any{"gptmail", "yyds", "mailtm", "guerrilla", "tempmaillol"},
+			"description": "公共邮箱来源。不含 cloudflare 或 duckmail。",
+		},
+		"PublicCredentialMode": Schema{
+			"type":        "string",
+			"enum":        []any{"none", "site_or_user", "user_only"},
+			"description": "凭证模式。site_or_user 在站点密钥未写入时对外表现为 user_only。",
+		},
+		"PublicCredentialOrigin": Schema{
+			"type": "string",
+			"enum": []any{"none", "site", "user"},
+		},
+		"PublicSourceItem": objectSchema([]string{"source_id", "enabled", "credential_mode", "user_configured"}, map[string]any{
+			"source_id":       schemaRef("PublicSourceID"),
+			"enabled":         boolSchema(),
+			"credential_mode": schemaRef("PublicCredentialMode"),
+			"user_configured": boolSchema(),
+		}),
+		"PublicSourcesData": objectSchema([]string{"items", "buy_min", "buy_max", "ttl_min_hours", "ttl_max_hours"}, map[string]any{
+			"items":         arraySchema(schemaRef("PublicSourceItem")),
+			"buy_min":       integerSchema("int32"),
+			"buy_max":       integerSchema("int32"),
+			"ttl_min_hours": integerSchema("int32"),
+			"ttl_max_hours": integerSchema("int32"),
+		}),
+		"PublicSourceCredentialRequest": objectSchema(nil, map[string]any{
+			"secret": writeOnlyStringSchema(""),
+		}),
+		"PublicCredentialStatus": objectSchema([]string{"configured"}, map[string]any{
+			"configured": boolSchema(),
+		}),
+		"PublicMailboxItem": objectSchema([]string{"id", "source_id", "address", "credential_origin", "created_at"}, map[string]any{
+			"id":                integerSchema("uint64"),
+			"source_id":         schemaRef("PublicSourceID"),
+			"address":           stringSchema("email"),
+			"credential_origin": schemaRef("PublicCredentialOrigin"),
+			"expires_at":        stringSchema("date-time"),
+			"last_error":        stringSchema(""),
+			"created_at":        stringSchema("date-time"),
+		}),
+		"PublicPurchaseRequest": objectSchema([]string{"source_id", "count"}, map[string]any{
+			"source_id":  schemaRef("PublicSourceID"),
+			"count":      integerSchema("int32"),
+			"ttl_hours":  integerSchema("int32"),
+			"credential": stringSchema(""),
+		}),
+		"PublicPurchaseData": objectSchema([]string{"items"}, map[string]any{
+			"items": arraySchema(schemaRef("PublicMailboxItem")),
+		}),
+		"PublicMailboxListData": objectSchema([]string{"items"}, map[string]any{
+			"items": arraySchema(schemaRef("PublicMailboxItem")),
+		}),
+		"PublicMailListData": objectSchema([]string{"items"}, map[string]any{
+			"items": arraySchema(schemaRef("MessageSummary")),
 		}),
 	}
 }
@@ -948,6 +1009,11 @@ func EnvelopeSchemas() map[string]Schema {
 	out["EnvelopeMailPlanes"] = envelopeSchema(schemaRef("MailPlanesData"))
 	out["EnvelopeAdvancedCatalog"] = envelopeSchema(schemaRef("AdvancedCatalogData"))
 	out["EnvelopeAdvancedPurchase"] = envelopeSchema(schemaRef("AdvancedPurchaseData"))
+	out["EnvelopePublicSources"] = envelopeSchema(schemaRef("PublicSourcesData"))
+	out["EnvelopePublicCredential"] = envelopeSchema(schemaRef("PublicCredentialStatus"))
+	out["EnvelopePublicPurchase"] = envelopeSchema(schemaRef("PublicPurchaseData"))
+	out["EnvelopePublicMailboxes"] = envelopeSchema(schemaRef("PublicMailboxListData"))
+	out["EnvelopePublicMailList"] = envelopeSchema(schemaRef("PublicMailListData"))
 	out["EnvelopeRemotePullAll"] = envelopeSchema(schemaRef("RemotePullAllResult"))
 	out["EnvelopePlanList"] = envelopeSchema(schemaRef("PlanListData"))
 	out["EnvelopeCheckout"] = envelopeSchema(schemaRef("CheckoutData"))

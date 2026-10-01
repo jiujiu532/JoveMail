@@ -69,7 +69,7 @@ func OwnerForRecipient(db *gorm.DB, recipient string, d *models.Domain) (OwnerIn
 }
 
 func ScopeOwnedMessages(db *gorm.DB, query *gorm.DB, ownerID uint) *gorm.DB {
-	// 首方统计口径必须与首方 inbox 口径一致：排除远程（Gmail/Outlook）导入邮件，
+	// 首方统计口径必须与首方 inbox 口径一致：排除远程导入邮件和公共代取信。
 	// 参见 http.scopeInboxMessagesForOwner / scopeInboxMessagesForMailbox 的同款处理。
-	return query.Where("owner_id = ? AND remote_connection_id IS NULL", ownerID)
+	return query.Where("owner_id = ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", ownerID)
 }

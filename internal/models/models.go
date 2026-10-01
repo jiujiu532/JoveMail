@@ -50,7 +50,32 @@ const (
 	EmailDeliveryStatusRetry      = "retry"
 	EmailDeliveryStatusSucceeded  = "succeeded"
 	EmailDeliveryStatusFailed     = "failed"
+
+	PublicSourceGPTMail     = "gptmail"
+	PublicSourceYYDS        = "yyds"
+	PublicSourceMailTM      = "mailtm"
+	PublicSourceGuerrilla   = "guerrilla"
+	PublicSourceTempMailLol = "tempmaillol"
+
+	PublicCredentialModeNone       = "none"
+	PublicCredentialModeSiteOrUser = "site_or_user"
+	PublicCredentialModeUserOnly   = "user_only"
+
+	PublicCredentialOriginNone = "none"
+	PublicCredentialOriginSite = "site"
+	PublicCredentialOriginUser = "user"
 )
+
+// AllPublicSourceIDs 是本刀公共源目录，不含 Cloudflare Temp Email / DuckMail。
+func AllPublicSourceIDs() []string {
+	return []string{
+		PublicSourceGPTMail,
+		PublicSourceYYDS,
+		PublicSourceMailTM,
+		PublicSourceGuerrilla,
+		PublicSourceTempMailLol,
+	}
+}
 
 type User struct {
 	ID                    uint       `gorm:"primaryKey" json:"id"`
@@ -281,17 +306,19 @@ type SessionToken struct {
 }
 
 type Message struct {
-	ID              string   `gorm:"primaryKey;size:36;not null" json:"id"`
-	Recipient       string   `gorm:"index:idx_messages_recipient_created,priority:1;size:320;not null" json:"recipient"`
-	RecipientLocal  string   `gorm:"size:160;not null" json:"recipient_local"`
-	RecipientDomain string   `gorm:"index;size:255;not null" json:"recipient_domain"`
-	RootDomain      string   `gorm:"index;size:255;not null" json:"root_domain"`
-	DomainID        *uint    `gorm:"index" json:"domain_id,omitempty"`
-	DomainRef       *Domain  `gorm:"foreignKey:DomainID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
-	OwnerID         *uint    `gorm:"index" json:"owner_id,omitempty"`
-	Owner           *User    `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
-	MailboxID       *uint    `gorm:"index;index:idx_messages_mailbox_created,priority:1" json:"mailbox_id,omitempty"`
-	Mailbox         *Mailbox `gorm:"foreignKey:MailboxID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	ID              string         `gorm:"primaryKey;size:36;not null" json:"id"`
+	Recipient       string         `gorm:"index:idx_messages_recipient_created,priority:1;size:320;not null" json:"recipient"`
+	RecipientLocal  string         `gorm:"size:160;not null" json:"recipient_local"`
+	RecipientDomain string         `gorm:"index;size:255;not null" json:"recipient_domain"`
+	RootDomain      string         `gorm:"index;size:255;not null" json:"root_domain"`
+	DomainID        *uint          `gorm:"index" json:"domain_id,omitempty"`
+	DomainRef       *Domain        `gorm:"foreignKey:DomainID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	OwnerID         *uint          `gorm:"index" json:"owner_id,omitempty"`
+	Owner           *User          `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	MailboxID       *uint          `gorm:"index;index:idx_messages_mailbox_created,priority:1" json:"mailbox_id,omitempty"`
+	Mailbox         *Mailbox       `gorm:"foreignKey:MailboxID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+	PublicMailboxID *uint          `gorm:"index" json:"public_mailbox_id,omitempty"`
+	PublicMailbox   *PublicMailbox `gorm:"foreignKey:PublicMailboxID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 	// Provider-key uniqueness is a partial index from EnsureRemoteSafetySchema.
 	RemoteConnectionID *uint             `gorm:"index" json:"remote_connection_id,omitempty"`
 	RemoteConnection   *RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
@@ -307,12 +334,12 @@ type Message struct {
 	TextContent        string                `gorm:"type:text" json:"text_content,omitempty"`
 	HTMLContent        string                `gorm:"type:text" json:"html_content,omitempty"`
 	HeadersJSON        string                `gorm:"type:text" json:"headers_json,omitempty"`
-	RawStorageKey        string         `gorm:"size:500" json:"raw_storage_key,omitempty"`
-	OccupiedBytes        int64          `gorm:"not null;default:0" json:"occupied_bytes"`
-	OccupiedBytesReady   bool           `gorm:"not null;default:false" json:"occupied_bytes_ready"`
-	CreatedAt            time.Time      `gorm:"index:idx_messages_recipient_created,priority:2;index:idx_messages_mailbox_created,priority:2" json:"created_at"`
-	ExpiresAt            time.Time      `gorm:"index;not null" json:"expires_at"`
-	DeletedAt            gorm.DeletedAt `gorm:"index" json:"-"`
+	RawStorageKey      string                `gorm:"size:500" json:"raw_storage_key,omitempty"`
+	OccupiedBytes      int64                 `gorm:"not null;default:0" json:"occupied_bytes"`
+	OccupiedBytesReady bool                  `gorm:"not null;default:false" json:"occupied_bytes_ready"`
+	CreatedAt          time.Time             `gorm:"index:idx_messages_recipient_created,priority:2;index:idx_messages_mailbox_created,priority:2" json:"created_at"`
+	ExpiresAt          time.Time             `gorm:"index;not null" json:"expires_at"`
+	DeletedAt          gorm.DeletedAt        `gorm:"index" json:"-"`
 }
 
 type MessageAttachment struct {
@@ -743,6 +770,45 @@ type Mailbox struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// PublicMailbox 是第三条平面的独立箱，不进第一方 Mailbox / Domain。
+type PublicMailbox struct {
+	ID                   uint       `gorm:"primaryKey" json:"id"`
+	OwnerID              uint       `gorm:"uniqueIndex:idx_public_mailbox_owner_source_address,priority:1;index;not null" json:"owner_id"`
+	Owner                User       `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	SourceID             string     `gorm:"uniqueIndex:idx_public_mailbox_owner_source_address,priority:2;size:40;index;not null" json:"source_id"`
+	Address              string     `gorm:"uniqueIndex:idx_public_mailbox_owner_source_address,priority:3;size:320;not null" json:"address"`
+	CredentialOrigin     string     `gorm:"size:20;not null" json:"credential_origin"`
+	UserCredentialID     *uint      `json:"user_credential_id,omitempty"`
+	ProviderSecretCipher string     `gorm:"type:text" json:"-"`
+	ProviderMetaJSON     string     `gorm:"type:text" json:"-"`
+	ExpiresAt            *time.Time `json:"expires_at,omitempty"`
+	LastError            string     `gorm:"type:text" json:"last_error,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
+}
+
+// PublicSourceSetting 是管理员源目录行。站点密钥只写不回读。
+type PublicSourceSetting struct {
+	SourceID         string    `gorm:"primaryKey;size:40" json:"source_id"`
+	Enabled          bool      `gorm:"not null;default:true" json:"enabled"`
+	CredentialMode   string    `gorm:"size:20;not null" json:"credential_mode"`
+	SiteSecretCipher string    `gorm:"type:text" json:"-"`
+	BaseURL          string    `gorm:"type:text" json:"base_url,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// PublicUserCredential 是用户自备的源密钥，GET 只回 configured。
+type PublicUserCredential struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	OwnerID      uint      `gorm:"uniqueIndex:idx_public_user_credential_owner_source,priority:1;index;not null" json:"owner_id"`
+	Owner        User      `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	SourceID     string    `gorm:"uniqueIndex:idx_public_user_credential_owner_source,priority:2;size:40;not null" json:"source_id"`
+	SecretCipher string    `gorm:"type:text" json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
 type APIUsageLog struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	APIKeyID  *uint     `gorm:"index" json:"api_key_id,omitempty"`
@@ -872,6 +938,10 @@ type SystemMailPlaneSettings struct {
 	PublicEnabled      bool      `gorm:"not null;default:true" json:"public_enabled"`
 	AdvancedBuyMin     int       `gorm:"not null;default:1" json:"advanced_buy_min"`
 	AdvancedBuyMax     int       `gorm:"not null;default:20" json:"advanced_buy_max"`
+	PublicBuyMin       int       `gorm:"not null;default:1" json:"public_buy_min"`
+	PublicBuyMax       int       `gorm:"not null;default:20" json:"public_buy_max"`
+	PublicTTLMinHours  int       `gorm:"not null;default:0" json:"public_ttl_min_hours"`
+	PublicTTLMaxHours  int       `gorm:"not null;default:72" json:"public_ttl_max_hours"`
 	FamilySettingsJSON string    `gorm:"type:text" json:"-"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
