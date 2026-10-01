@@ -16,6 +16,40 @@ type adminRemoteMessageDeleteRequest struct {
 	DeleteProvider bool `json:"delete_provider"`
 }
 
+func (h *Handler) listAdminRemoteInventoryMessages(c *gin.Context) {
+	if _, okSession := h.requireAdminSession(c); !okSession {
+		return
+	}
+	conn, okConn := h.loadAdminPoolConnection(c)
+	if !okConn {
+		return
+	}
+	query := h.DB.Model(&models.Message{}).Where("remote_connection_id = ?", conn.ID)
+	page := parsePage(c.Query("page"))
+	perPage := parseLimit(c.Query("per_page"), 20, 100)
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "failed to list remote messages")
+		return
+	}
+	totalPages := pageCount(total, perPage)
+	if page > totalPages {
+		page = totalPages
+	}
+	var messages []models.Message
+	if err := query.Session(&gorm.Session{}).Order("created_at desc").Limit(perPage).Offset((page - 1) * perPage).Find(&messages).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "failed to list remote messages")
+		return
+	}
+	ok(c, paginatedResponse[messageSummary]{
+		Items:      messageSummaries(messages),
+		Page:       page,
+		PerPage:    perPage,
+		Total:      total,
+		TotalPages: totalPages,
+	})
+}
+
 func (h *Handler) deleteAdminRemoteInventoryMessage(c *gin.Context) {
 	if _, okSession := h.requireAdminSession(c); !okSession {
 		return

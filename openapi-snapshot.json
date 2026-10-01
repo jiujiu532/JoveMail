@@ -17257,6 +17257,11 @@
           "display_name": {
             "type": "string"
           },
+          "expires_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "group_id": {
             "format": "uint64",
             "nullable": true,

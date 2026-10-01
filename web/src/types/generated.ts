@@ -3248,6 +3248,8 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             display_name?: string;
+            /** Format: date-time */
+            expires_at?: string | null;
             /** Format: uint64 */
             group_id?: number | null;
             has_secret?: boolean;

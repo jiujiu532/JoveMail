@@ -341,3 +341,58 @@ func TestAdminRemoteMessageIMAPProviderDeleteRejected(t *testing.T) {
 		t.Fatalf("local message should remain, count=%d", msgCount)
 	}
 }
+func TestAdminRemoteInventoryMessagesListsAllGenerations(t *testing.T) {
+	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
+	admin := &models.User{Email: "admin-list@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	if err := handler.DB.Create(admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	conn, assignment := seedAssignedPoolConnection(t, handler, inventoryOwner, assignee, models.RemoteConnection{
+		ProviderKind: "microsoft_graph",
+		Address:      "pool-admin-list@outlook.com",
+		SecretKind:   "oauth_refresh",
+		SecretCipher: "enc:refresh",
+		ClientID:     "client",
+	}, 2)
+	assigneeID := assignee.ID
+	assignmentID := assignment.ID
+	oldGen := uint(1)
+	oldMsg := models.Message{
+		ID: "admin-list-old", OwnerID: &assigneeID, RemoteConnectionID: &conn.ID,
+		AccessGeneration: oldGen,
+		Recipient:        conn.Address, RecipientLocal: "pool", RecipientDomain: "outlook.com", RootDomain: "outlook.com",
+		FromAddress: "old@example.test", Subject: "old-gen",
+		ProviderMessageKey: "graph:" + strconv.FormatUint(uint64(conn.ID), 10) + ":old",
+	}
+	currentMsg := models.Message{
+		ID: "admin-list-current", OwnerID: &assigneeID, RemoteConnectionID: &conn.ID,
+		RemoteAssignmentID: &assignmentID, AccessGeneration: assignment.Generation,
+		Recipient: conn.Address, RecipientLocal: "pool", RecipientDomain: "outlook.com", RootDomain: "outlook.com",
+		FromAddress: "now@example.test", Subject: "current-gen",
+		ProviderMessageKey: "graph:" + strconv.FormatUint(uint64(conn.ID), 10) + ":current",
+	}
+	if err := handler.DB.Create(&oldMsg).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.DB.Create(&currentMsg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	context, recorder := remoteContext(http.MethodGet, "/?page=1&per_page=20", nil, admin)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
+	handler.listAdminRemoteInventoryMessages(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("admin list status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "admin-list-old") || !strings.Contains(body, "admin-list-current") {
+		t.Fatalf("admin list should include both generations: %s", body)
+	}
+
+	context, recorder = remoteContext(http.MethodGet, "/", nil, assignee)
+	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
+	handler.listAdminRemoteInventoryMessages(context)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("assignee list status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}

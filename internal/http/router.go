@@ -350,6 +350,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	adminGroup.POST("/admin/remote-inventory/:id/return", h.returnAdminRemoteInventory)
 	adminGroup.POST("/admin/remote-inventory/:id/revoke", h.revokeAdminRemoteInventory)
 	adminGroup.POST("/admin/remote-inventory/:id/release", h.releaseAdminRemoteInventory)
+	adminGroup.GET("/admin/remote-inventory/:id/messages", h.listAdminRemoteInventoryMessages)
 	adminGroup.DELETE("/admin/remote-inventory/:id/messages/:message_id", h.deleteAdminRemoteInventoryMessage)
 
 	embeddedFrontend, hasEmbeddedFrontend := frontend.Embedded()

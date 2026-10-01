@@ -58,6 +58,8 @@ func TestAdminRemotePoolSessionOnlyAndInventoryIsolation(t *testing.T) {
 		{http.MethodPost, "/api/admin/remote-inventory/1/return", nil},
 		{http.MethodPost, "/api/admin/remote-inventory/1/revoke", nil},
 		{http.MethodPost, "/api/admin/remote-inventory/1/release", nil},
+		{http.MethodGet, "/api/admin/remote-inventory/1/messages", nil},
+		{http.MethodDelete, "/api/admin/remote-inventory/1/messages/x", nil},
 	}
 	for _, route := range forbiddenPaths {
 		response := perform(router, route.method, route.path, route.body, userHeaders)

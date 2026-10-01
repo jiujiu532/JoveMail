@@ -501,6 +501,7 @@ func Schemas() map[string]Schema {
 			"has_secret":        boolSchema(),
 			"proxy_url_set":     boolSchema(),
 			"proxy_url_display": stringSchema(""),
+			"expires_at":        nullable(stringSchema("date-time")),
 		}),
 		"RemoteExportVerifyRequest": objectSchema([]string{"login_password"}, map[string]any{
 			"login_password": Schema{

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
@@ -69,6 +70,7 @@ type remoteConnectionDTO struct {
 	HasSecret       bool                         `json:"has_secret,omitempty"`
 	ProxyURLSet     bool                         `json:"proxy_url_set,omitempty"`
 	ProxyURLDisplay string                       `json:"proxy_url_display,omitempty"`
+	ExpiresAt       *time.Time                   `json:"expires_at,omitempty"`
 }
 
 type remoteBatchItemResult struct {
@@ -118,6 +120,14 @@ func (h *Handler) toRemoteConnectionDTO(row models.RemoteConnection) remoteConne
 			// Display is host-safe only; never return password or sealed cipher.
 			dto.ProxyURLDisplay = remotesync.MaskProxyURL(h.openSecret(row.ProxyURLCipher))
 		}
+	}
+	return dto
+}
+
+func (h *Handler) toRemoteConnectionDTOWithLease(row models.RemoteConnection, assignment *models.RemotePoolAssignment) remoteConnectionDTO {
+	dto := h.toRemoteConnectionDTO(row)
+	if assignment != nil && row.IsPoolAccess() {
+		dto.ExpiresAt = assignment.ExpiresAt
 	}
 	return dto
 }

@@ -244,9 +244,10 @@ func (h *Handler) listRemoteConnections(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	assignments := loadActiveAssignmentsByConnection(h.DB, rows)
 	out := make([]remoteConnectionDTO, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, h.toRemoteConnectionDTO(row))
+		out = append(out, h.toRemoteConnectionDTOWithLease(row, assignments[row.ID]))
 	}
 	ok(c, out)
 }

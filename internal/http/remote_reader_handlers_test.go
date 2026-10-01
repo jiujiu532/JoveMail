@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -110,6 +111,50 @@ func seedAssignedPoolConnection(t *testing.T, h *Handler, inventoryOwner, assign
 		t.Fatal(err)
 	}
 	return conn, assignment
+}
+
+func TestPoolAssigneeConnectionListIncludesLeaseExpiry(t *testing.T) {
+	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
+	conn, assignment := seedAssignedPoolConnection(t, handler, inventoryOwner, assignee, models.RemoteConnection{
+		ProviderKind: "microsoft_graph",
+		Address:      "leased@outlook.com",
+		SecretKind:   "oauth_refresh",
+		SecretCipher: "enc:refresh-secret",
+		ClientID:     "client",
+	}, 1)
+	expires := time.Now().UTC().Add(3 * time.Hour).Truncate(time.Second)
+	if err := handler.DB.Model(&assignment).Update("expires_at", expires).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	context, recorder := remoteContext(http.MethodGet, "/?family=outlook", nil, assignee)
+	handler.listRemoteConnections(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if strings.Contains(body, "enc:refresh-secret") || strings.Contains(body, `"owner_id"`) {
+		t.Fatalf("pool list leaked owner/secret: %s", body)
+	}
+	var envelope struct {
+		Data []remoteConnectionDTO `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if len(envelope.Data) != 1 {
+		t.Fatalf("got %d connections, body=%s", len(envelope.Data), body)
+	}
+	item := envelope.Data[0]
+	if item.ID != conn.ID {
+		t.Fatalf("id=%d want %d", item.ID, conn.ID)
+	}
+	if item.ExpiresAt == nil {
+		t.Fatalf("expires_at missing: %s", body)
+	}
+	if item.ExpiresAt.Unix() != expires.Unix() {
+		t.Fatalf("expires_at=%v want %v", item.ExpiresAt, expires)
+	}
 }
 
 func TestRemoteReaderRejectsWrongConnectionMessage(t *testing.T) {
