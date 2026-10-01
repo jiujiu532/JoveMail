@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -55,6 +56,30 @@ type adminPublicSourceDTO struct {
 	CredentialMode string `json:"credential_mode"`
 	BaseURL        string `json:"base_url,omitempty"`
 	SiteConfigured bool   `json:"site_configured"`
+}
+
+type publicRemoteDelete struct {
+	box     models.PublicMailbox
+	setting models.PublicSourceSetting
+	cred    publicmail.Credential
+}
+
+func (h *Handler) preparePublicRemoteDelete(box models.PublicMailbox) publicRemoteDelete {
+	setting, _ := h.loadPublicSourceSetting(box.SourceID)
+	cred, _ := h.credentialForPublicBox(box, setting)
+	return publicRemoteDelete{box: box, setting: setting, cred: cred}
+}
+
+func (h *Handler) bestEffortDeletePreparedPublicRemote(c *gin.Context, item publicRemoteDelete) {
+	adapter, err := h.publicAdapter(c, item.setting)
+	if err != nil {
+		return
+	}
+	ctx := context.Background()
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	_ = adapter.DeleteRemote(ctx, h.createdBoxFrom(item.box), item.cred)
 }
 
 func (h *Handler) requirePublicOwner(c *gin.Context) (*requestActor, uint, bool) {

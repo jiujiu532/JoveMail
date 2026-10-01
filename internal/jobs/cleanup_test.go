@@ -1072,3 +1072,45 @@ func (l *sqlQueryLog) Reset() {
 func (l *sqlQueryLog) Statements() []string {
 	return append([]string(nil), l.statements...)
 }
+
+func TestRunExpiredMessageCleanupSkipsPublicMailboxMessages(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.User{}, &models.PublicMailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	owner := models.User{Email: "public-ttl-skip@example.test", PasswordHash: "hash", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	box := models.PublicMailbox{
+		OwnerID: owner.ID, SourceID: models.PublicSourceGuerrilla, Address: "temp@guerrillamail.com",
+		CredentialOrigin: models.PublicCredentialOriginNone,
+	}
+	if err := db.Create(&box).Error; err != nil {
+		t.Fatal(err)
+	}
+	firstParty := models.Message{ID: "expired-first-party", Recipient: "demo@example.test", ExpiresAt: now.Add(-time.Hour)}
+	if err := db.Create(&firstParty).Error; err != nil {
+		t.Fatal(err)
+	}
+	publicExpired := models.Message{
+		ID: "expired-public", Recipient: box.Address, OwnerID: &owner.ID, PublicMailboxID: &box.ID,
+		ExpiresAt: now.Add(-time.Hour),
+	}
+	if err := db.Create(&publicExpired).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := RunExpiredMessageCleanupWithStore(db, now, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&models.Message{}, "id = ?", firstParty.ID).Error; err == nil {
+		t.Fatal("expired first-party message should be deleted")
+	}
+	if err := db.First(&models.Message{}, "id = ?", publicExpired.ID).Error; err != nil {
+		t.Fatalf("expired public mailbox message must remain for public TTL job: %v", err)
+	}
+}

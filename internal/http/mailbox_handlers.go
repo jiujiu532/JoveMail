@@ -165,7 +165,7 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 		}
 		// Never cascade-delete remote-imported mail when removing a first-party mailbox.
 		messageQuery := tx.Model(&models.Message{}).Where(
-			"remote_connection_id IS NULL AND (mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?))",
+			"remote_connection_id IS NULL AND public_mailbox_id IS NULL AND (mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?))",
 			mailbox.ID, mailbox.OwnerID, mailbox.Email, mailbox.Email,
 		)
 		keys, err := collectMessageStorageKeys(tx, messageQuery)

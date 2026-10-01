@@ -181,16 +181,13 @@ func (h *Handler) persistPublicMessages(c *gin.Context, box models.PublicMailbox
 		text := raw.Text
 		html := mailhtml.Sanitize(raw.HTML)
 		id := uuid.New().String()
-		rawKey := ""
-		emlSize := int64(0)
-		if len(raw.Raw) > 0 && h.MailStore != nil {
-			key, err := h.MailStore.StoreEML(id, raw.Raw)
-			if err == nil {
-				rawKey = key
-				emlSize = int64(len(raw.Raw))
-			}
+		emlSize := int64(len(raw.Raw))
+		// OccupiedOf 只在 key 非空时按 EML 计；闸前用占位 key 估 EML，避免 429 后再落孤儿 blob。
+		occupiedKey := ""
+		if emlSize > 0 {
+			occupiedKey = "eml"
 		}
-		occupied := quota.OccupiedOf(rawKey, emlSize, text, html, 0)
+		occupied := quota.OccupiedOf(occupiedKey, emlSize, text, html, 0)
 		if err := quota.AllowWrite(h.DB, ownerID, occupied); err != nil {
 			var exhausted *quota.ErrQuotaExhausted
 			if errors.As(err, &exhausted) {
@@ -200,6 +197,14 @@ func (h *Handler) persistPublicMessages(c *gin.Context, box models.PublicMailbox
 			fail(c, http.StatusInternalServerError, err.Error())
 			return err
 		}
+		rawKey := ""
+		if emlSize > 0 && h.MailStore != nil {
+			key, err := h.MailStore.StoreEML(id, raw.Raw)
+			if err == nil {
+				rawKey = key
+			}
+		}
+		occupied = quota.OccupiedOf(rawKey, emlSize, text, html, 0)
 		local, host := splitPublicAddress(box.Address)
 		fromAddr, fromName := parsePublicFrom(raw.From)
 		msg := models.Message{

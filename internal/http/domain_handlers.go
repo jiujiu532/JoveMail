@@ -438,7 +438,7 @@ func (h *Handler) deleteDomainWithDependents(d models.Domain) error {
 		}
 		// Domain teardown is first-party only; remote imports may share root_domain labels.
 		messageQuery := tx.Model(&models.Message{}).Where(
-			"remote_connection_id IS NULL AND (domain_id = ? OR (domain_id IS NULL AND root_domain = ?))",
+			"remote_connection_id IS NULL AND public_mailbox_id IS NULL AND (domain_id = ? OR (domain_id IS NULL AND root_domain = ?))",
 			d.ID, d.Domain,
 		)
 		keys, err := collectMessageStorageKeys(tx, messageQuery)

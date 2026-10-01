@@ -560,3 +560,24 @@ func createWebhookTestDelivery(t *testing.T, db *gorm.DB, endpoint models.Webhoo
 	}
 	return delivery
 }
+
+func TestEnqueueMessageSkipsPublicMailboxMessages(t *testing.T) {
+	db := webhookTestDB(t)
+	_ = createWebhookTestEndpoint(t, db, 1, "https://example.com/hook", "super-secret")
+	ownerID := uint(1)
+	boxID := uint(9)
+	msg := models.Message{
+		ID: "public-webhook-skip", OwnerID: &ownerID, PublicMailboxID: &boxID,
+		Recipient: "temp@guerrillamail.com", Subject: "hi",
+	}
+	if err := EnqueueMessage(db, config.Config{WebhooksEnabled: true}, msg); err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	if err := db.Model(&models.WebhookDelivery{}).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("webhook deliveries = %d, want 0", n)
+	}
+}

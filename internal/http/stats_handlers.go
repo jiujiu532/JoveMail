@@ -354,7 +354,7 @@ func (h *Handler) adminMessageCountBefore(cutoff time.Time) int64 {
 			Scan(&statTotal)
 	}
 	var liveTotal int64
-	h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND created_at < ?", cutoff).Count(&liveTotal)
+	h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND created_at < ?", cutoff).Count(&liveTotal)
 	if liveTotal > statTotal {
 		return liveTotal
 	}
@@ -389,7 +389,7 @@ func (h *Handler) adminMessageCountsByDay(earliest time.Time, days int) []int64 
 		dayStart := earliest.AddDate(0, 0, i)
 		dayEnd := dayStart.AddDate(0, 0, 1)
 		var liveCount int64
-		h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&liveCount)
+		h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&liveCount)
 		if liveCount > counts[i] {
 			counts[i] = liveCount
 		}
@@ -398,7 +398,7 @@ func (h *Handler) adminMessageCountsByDay(earliest time.Time, days int) []int64 
 }
 
 func firstPartyMessageScope(db *gorm.DB) *gorm.DB {
-	return db.Model(&models.Message{}).Where("remote_connection_id IS NULL")
+	return db.Model(&models.Message{}).Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL")
 }
 
 func remoteMessageScope(db *gorm.DB) *gorm.DB {

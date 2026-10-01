@@ -560,6 +560,17 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		}
 	}
 	var blobKeys []string
+	var publicRemotes []publicRemoteDelete
+	if h.DB.Migrator().HasTable(&models.PublicMailbox{}) {
+		var publicBoxes []models.PublicMailbox
+		if err := h.DB.Where("owner_id = ?", user.ID).Find(&publicBoxes).Error; err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for i := range publicBoxes {
+			publicRemotes = append(publicRemotes, h.preparePublicRemoteDelete(publicBoxes[i]))
+		}
+	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		// 私有域归用户所有，可完整清理；公有域是共享资源，禁止因 owner 删除而级联。
 		var privateDomainIDs []uint
@@ -585,16 +596,16 @@ func (h *Handler) deleteUser(c *gin.Context) {
 				return err
 			}
 		}
-		// 第一方消息范围：用户拥有 / 自有 mailbox / 私有域；始终排除远程导入。
-		messageQuery := tx.Model(&models.Message{}).Where("remote_connection_id IS NULL AND owner_id = ?", user.ID)
+		// 第一方消息范围：用户拥有 / 自有 mailbox / 私有域；始终排除远程导入与公共代取信。
+		messageQuery := tx.Model(&models.Message{}).Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND owner_id = ?", user.ID)
 		if len(mailboxIDs) > 0 {
-			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND mailbox_id IN ?", mailboxIDs)
+			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND mailbox_id IN ?", mailboxIDs)
 		}
 		if len(mailboxEmails) > 0 {
-			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND recipient IN ?", mailboxEmails)
+			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND recipient IN ?", mailboxEmails)
 		}
 		if len(privateDomainIDs) > 0 {
-			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND domain_id IN ?", privateDomainIDs)
+			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND domain_id IN ?", privateDomainIDs)
 		}
 		keys, err := collectMessageStorageKeys(tx, messageQuery)
 		if err != nil {
@@ -606,6 +617,35 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		}
 		if err := messageQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
 			return err
+		}
+		if tx.Migrator().HasTable(&models.PublicMailbox{}) {
+			var publicBoxes []models.PublicMailbox
+			if err := tx.Where("owner_id = ?", user.ID).Find(&publicBoxes).Error; err != nil {
+				return err
+			}
+			for i := range publicBoxes {
+				box := publicBoxes[i]
+				query := tx.Model(&models.Message{}).Where("public_mailbox_id = ?", box.ID)
+				keys, err := collectMessageStorageKeys(tx, query)
+				if err != nil {
+					return err
+				}
+				blobKeys = append(blobKeys, keys...)
+				if err := deleteMessageDependentsForQuery(tx, query); err != nil {
+					return err
+				}
+				if err := tx.Unscoped().Where("public_mailbox_id = ?", box.ID).Delete(&models.Message{}).Error; err != nil {
+					return err
+				}
+				if err := tx.Delete(&box).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if tx.Migrator().HasTable(&models.PublicUserCredential{}) {
+			if err := tx.Where("owner_id = ?", user.ID).Delete(&models.PublicUserCredential{}).Error; err != nil {
+				return err
+			}
 		}
 		if _, err := remotepool.NewService(tx).RevokeForUser(user.ID, "user_deleted"); err != nil {
 			return err
@@ -711,6 +751,9 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		return
 	}
 	h.bestEffortDeleteMailBlobs(blobKeys)
+	for _, item := range publicRemotes {
+		h.bestEffortDeletePreparedPublicRemote(c, item)
+	}
 	h.audit("user.delete", actor(c), user.Email, "")
 	ok(c, gin.H{"deleted": true})
 }

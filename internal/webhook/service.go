@@ -36,6 +36,9 @@ func EnqueueMessage(db *gorm.DB, cfg config.Config, msg models.Message) error {
 	if !cfg.WebhooksEnabled {
 		return nil
 	}
+	if msg.PublicMailboxID != nil {
+		return nil
+	}
 	owner, exists, err := messagekit.OwnerForMessage(db, msg)
 	if err != nil || !exists {
 		return err

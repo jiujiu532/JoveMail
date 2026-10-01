@@ -490,8 +490,8 @@ func messageCountsByDomain(db *gorm.DB, domains []models.Domain) map[string]int6
 	var counts []countResult
 	db.Model(&models.Message{}).
 		Select("root_domain, COUNT(*) as count").
-		// 域名计数只统计第一方消息；remote 导入邮件走连接级统计。
-		Where("root_domain IN ? AND remote_connection_id IS NULL", domainNames(domains)).
+		// 域名计数只统计第一方消息；remote 导入与公共代取信走各自平面。
+		Where("root_domain IN ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", domainNames(domains)).
 		Group("root_domain").
 		Scan(&counts)
 	countMap := make(map[string]int64, len(counts))
@@ -610,7 +610,7 @@ func domainsWithCountsOrEmpty(db *gorm.DB, domains []models.Domain) []domainDTO 
 
 func domainWithCount(db *gorm.DB, d models.Domain) domainDTO {
 	var count int64
-	db.Model(&models.Message{}).Where("root_domain = ?", d.Domain).Count(&count)
+	db.Model(&models.Message{}).Where("root_domain = ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", d.Domain).Count(&count)
 	dto := domainDTO{Domain: d, MessageCount: count}
 	return dto
 }

@@ -191,7 +191,7 @@ func TestDeleteMailboxLeavesRemoteImportedMessages(t *testing.T) {
 
 	// Replicate the deleteMailbox message predicate used in production.
 	messageQuery := db.Model(&models.Message{}).Where(
-		"remote_connection_id IS NULL AND (mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?))",
+		"remote_connection_id IS NULL AND public_mailbox_id IS NULL AND (mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?))",
 		mailbox.ID, mailbox.OwnerID, mailbox.Email, mailbox.Email,
 	)
 	if err := messageQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
