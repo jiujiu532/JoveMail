@@ -110,6 +110,34 @@ func TestCountedStorageExcludesPoolMessages(t *testing.T) {
 	}
 }
 
+func TestCountedStorageIncludesEmptyAccessModeAsSelfBound(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"storage_bytes":10}`)
+	user := quotaUser(t, db, nil)
+	legacy := models.RemoteConnection{
+		OwnerID:      user.ID,
+		AccessMode:   "",
+		ProviderKind: "microsoft_graph",
+		Address:      "legacy@example.test",
+		Status:       "active",
+	}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	msg := storageMessage("legacy-self", user.ID, 6, true)
+	msg.RemoteConnectionID = &legacy.ID
+	if err := db.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	used, err := countedUsedBytes(db, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used != 6 {
+		t.Fatalf("used = %d, want 6 (empty access_mode is self-bound)", used)
+	}
+}
+
 func TestAllowWriteStopsImmediatelyWhenAddOnDrops(t *testing.T) {
 	db := openQuotaTestDB(t)
 	seedPlan(t, db, models.PlanCodeFree, `{"storage_bytes":50}`)

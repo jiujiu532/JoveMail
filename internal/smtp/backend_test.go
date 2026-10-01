@@ -536,6 +536,72 @@ func TestDataRejectsWhenStorageFullBeforeSpool(t *testing.T) {
 	}
 }
 
+type recordingEMLStore struct {
+	calls int
+}
+
+func (s *recordingEMLStore) StoreEML(string, []byte) (string, error) {
+	s.calls++
+	return "eml/should-not-write.eml", nil
+}
+
+func TestDataRejectsStorageFullBeforeMailStore(t *testing.T) {
+	session, db := newSMTPTestSession(t, config.Config{
+		MaxMessageBytes:  4096,
+		MessageRetention: time.Hour,
+	})
+	if err := db.AutoMigrate(&models.InboundSpoolItem{}); err != nil {
+		t.Fatal(err)
+	}
+	store := &recordingEMLStore{}
+	session.service.MailStore = store
+	plan := models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50}`}
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	var mailbox models.Mailbox
+	if err := db.First(&mailbox, "email = ?", "demo@example.test").Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := mailbox.OwnerID
+	if err := db.Create(&models.Message{
+		ID:                 "full-storage-eml",
+		Recipient:          "demo@example.test",
+		RecipientLocal:     "demo",
+		RecipientDomain:    "example.test",
+		RootDomain:         "example.test",
+		OwnerID:            &ownerID,
+		FromAddress:        "from@example.test",
+		Subject:            "already full",
+		OccupiedBytes:      50,
+		OccupiedBytesReady: true,
+		ExpiresAt:          time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := session.Data(strings.NewReader("From: Sender <sender@example.test>\r\n" +
+		"To: demo@example.test\r\n" +
+		"Subject: Must not spool\r\n\r\n" +
+		"hello\r\n"))
+	smtpErr, ok := err.(*gosmtp.SMTPError)
+	if !ok {
+		t.Fatalf("error = %T %v, want SMTPError", err, err)
+	}
+	if smtpErr.Code != 452 || smtpErr.Message != "insufficient storage" {
+		t.Fatalf("smtp error = %d %q", smtpErr.Code, smtpErr.Message)
+	}
+	if store.calls != 0 {
+		t.Fatalf("StoreEML calls = %d, want 0", store.calls)
+	}
+	var spool int64
+	if err := db.Model(&models.InboundSpoolItem{}).Count(&spool).Error; err != nil {
+		t.Fatal(err)
+	}
+	if spool != 0 {
+		t.Fatalf("spool rows = %d, want 0", spool)
+	}
+}
+
 func TestDataAllowsWhileOccupiedBytesNotReady(t *testing.T) {
 	session, db := newSMTPTestSession(t, config.Config{
 		MaxMessageBytes:  4096,

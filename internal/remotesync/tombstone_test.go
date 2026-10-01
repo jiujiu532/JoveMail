@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/secret"
 
 	"github.com/glebarez/sqlite"
@@ -163,6 +164,55 @@ func TestPullAllStopsOnStorageGateAndKeepsImported(t *testing.T) {
 	db.Model(&models.Message{}).Where("remote_connection_id = ?", conn.ID).Count(&msgs)
 	if msgs != 1 {
 		t.Fatalf("kept=%d", msgs)
+	}
+}
+
+func TestSyncStopsOnQuotaExhaustedWithoutLastError(t *testing.T) {
+	db, ciph := newTombstoneSyncDB(t)
+	sealed, _ := ciph.Seal("refresh")
+	conn := models.RemoteConnection{
+		OwnerID: 12, ProviderKind: "microsoft_graph", Address: "quota-sync@outlook.com",
+		SecretCipher: sealed, SecretKind: "oauth_refresh", AccessMode: models.RemoteAccessModeSelfBound,
+		Status: "healthy",
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	runner := &Runner{
+		DB: db, Secrets: ciph,
+		GraphTokenFunc: func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error) {
+			return TokenRefreshResult{AccessToken: "access"}, nil
+		},
+		GraphListFunc: func(ctx context.Context, accessToken string, top int) ([]graphMessage, error) {
+			var gm graphMessage
+			gm.ID, gm.Subject = "mid-1", "blocked"
+			return []graphMessage{gm}, nil
+		},
+		StorageGate: func(connectionID uint) error {
+			return &quota.ErrQuotaExhausted{Dimension: quota.DimStorageBytes, Used: 50, Limit: 50}
+		},
+	}
+	res, err := runner.SyncConnection(context.Background(), conn.ID, 12)
+	if err != nil {
+		t.Fatalf("storage stop must not fail the sync: %v", err)
+	}
+	if res.Imported != 0 {
+		t.Fatalf("imported=%d, want 0", res.Imported)
+	}
+	var reloaded models.RemoteConnection
+	if err := db.First(&reloaded, conn.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.LastError != "" {
+		t.Fatalf("LastError=%q, want empty (no provider/quota prose)", reloaded.LastError)
+	}
+	if reloaded.Status != "healthy" {
+		t.Fatalf("status=%q, want healthy after storage skip", reloaded.Status)
+	}
+	var msgs int64
+	db.Model(&models.Message{}).Where("remote_connection_id = ?", conn.ID).Count(&msgs)
+	if msgs != 0 {
+		t.Fatalf("messages=%d, want 0", msgs)
 	}
 }
 

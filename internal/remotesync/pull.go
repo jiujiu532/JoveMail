@@ -353,7 +353,9 @@ func (r *Runner) checkStorageGate(connectionID uint, mode remoteImportMode) (str
 	if err == nil {
 		return "", nil
 	}
-	if errors.Is(err, ErrStorageExhausted) {
+	// GateForConnection 直接返回 *quota.ErrQuotaExhausted；HTTP 包装层也会转成
+	// ErrStorageExhausted。两种都是停写，不得走 syncFailure / LastError。
+	if errors.Is(err, ErrStorageExhausted) || quota.IsQuotaExhausted(err) {
 		return pullAllStoppedStorage, nil
 	}
 	return "", err

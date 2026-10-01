@@ -38,13 +38,13 @@ func OccupiedOf(rawStorageKey string, emlSize int64, text, html string, attachme
 	return n
 }
 
-// CountedStorageQuery 域名第一方 + 我的高级（self_bound）。本站高级 pool 不计。
+// CountedStorageQuery 域名第一方 + 我的高级（非 pool；空 access_mode 当自绑）。本站高级 pool 不计。
 func CountedStorageQuery(db *gorm.DB, userID uint) *gorm.DB {
 	return db.Model(&models.Message{}).
 		Where("owner_id = ?", userID).
 		Where(`remote_connection_id IS NULL OR remote_connection_id IN (
-			SELECT id FROM remote_connections WHERE owner_id = ? AND access_mode = ?
-		)`, userID, models.RemoteAccessModeSelfBound)
+			SELECT id FROM remote_connections WHERE owner_id = ? AND (access_mode IS NULL OR lower(trim(access_mode)) <> ?)
+		)`, userID, models.RemoteAccessModePool)
 }
 
 // AccountingReady 报告该用户计入集合是否都已补完占用字节。

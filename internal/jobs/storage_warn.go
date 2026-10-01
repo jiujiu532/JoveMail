@@ -111,8 +111,8 @@ func countedStorageOwnerIDs(db *gorm.DB) ([]uint, error) {
 	query := db.Model(&models.Message{}).Where("owner_id IS NOT NULL")
 	if db.Migrator().HasTable(&models.RemoteConnection{}) {
 		query = query.Where(`remote_connection_id IS NULL OR remote_connection_id IN (
-			SELECT id FROM remote_connections WHERE access_mode = ?
-		)`, models.RemoteAccessModeSelfBound)
+			SELECT id FROM remote_connections WHERE access_mode IS NULL OR lower(trim(access_mode)) <> ?
+		)`, models.RemoteAccessModePool)
 	} else {
 		query = query.Where("remote_connection_id IS NULL")
 	}
