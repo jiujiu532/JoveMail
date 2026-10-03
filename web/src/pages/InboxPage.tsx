@@ -23,7 +23,7 @@ import { useMailboxGeneration } from './inbox/useMailboxGeneration';
 import { useMailboxSelection } from './inbox/useMailboxSelection';
 import { domainAvailabilityGroups } from './inbox/utils';
 import { useMailPlanes } from '../hooks/useMailPlanes';
-import { OneTimeLinkCard } from './ShareLinksPage';
+import { OneTimeLinkCard, shareErrorMessage } from './ShareLinksPage';
 import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
 import '../styles/inbox.css';
 
@@ -119,7 +119,7 @@ export function InboxPage() {
       queryClient.invalidateQueries({ queryKey: ['share-links'] });
       toast.success(text.shareLinks.mailboxCreatedFromInbox);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(shareErrorMessage(error, text))
   });
 
   useActiveMailboxStream({

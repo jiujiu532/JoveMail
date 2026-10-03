@@ -20,6 +20,22 @@ import '../styles/inbox.css';
 
 const SHARE_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
+export function shareErrorMessage(error: unknown, text: ReturnType<typeof useText>) {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'mailbox_id is required') return text.shareLinks.mailboxIdRequired;
+  if (message === 'remote_connection_id is required') return text.shareLinks.remoteConnectionIdRequired;
+  if (message === 'mailbox not found') return text.shareLinks.mailboxNotFound;
+  if (message === 'mailbox access denied') return text.shareLinks.mailboxAccessDenied;
+  if (message === 'unsupported resource_type' || message === 'only mailbox and remote_connection sharing is supported') {
+    return text.shareLinks.unsupportedResource;
+  }
+  if (message === 'message_id is no longer supported for share creation') return text.shareLinks.messageShareUnsupported;
+  if (message === 'invalid json') return text.shareLinks.invalidJSON;
+  if (message === 'expires_at must be an RFC3339 time') return text.shareLinks.expiresAtInvalid;
+  if (message === 'expires_at must be in the future') return text.shareLinks.expiresAtPast;
+  return message || text.shareLinks.createFailed;
+}
+
 export function ShareLinksPage() {
   const text = useText();
   const queryClient = useQueryClient();
@@ -61,7 +77,7 @@ export function ShareLinksPage() {
       queryClient.invalidateQueries({ queryKey: ['share-links'] });
       toast.success(text.shareLinks.tokenRotated);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(shareErrorMessage(error, text))
   });
   const deletingLinkId = deleteLink.isPending ? deleteLink.variables?.id : null;
   const rotatingLinkId = rotate.isPending ? rotate.variables?.id : null;
@@ -247,7 +263,7 @@ function CreateShareLinkDialog({ onClose, onCreated }: { onClose: () => void; on
       toast.success(text.shareLinks.createdToast);
       onCreated(data);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(shareErrorMessage(error, text))
   });
 
   const submit = (event: FormEvent) => {

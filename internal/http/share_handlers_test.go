@@ -878,6 +878,36 @@ func TestShareLinkExpiredReturnsGone(t *testing.T) {
 	}
 }
 
+func TestCreateShareLinkRequiresMailboxID(t *testing.T) {
+	db := httpTestDB(t)
+	owner := createShareTestUser(t, db, "share-empty@example.test")
+	router := testRouter(t, db)
+	login := loginShareTestUser(t, router, owner.Email)
+	headers := cookieHeaders(login.Result().Cookies())
+
+	cases := []map[string]any{
+		{},
+		{"mailbox_id": 0},
+		{"resource_type": "mailbox"},
+	}
+	for _, body := range cases {
+		rec := perform(router, http.MethodPost, "/api/share-links", body, headers)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body=%v status=%d %s", body, rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Success bool   `json:"success"`
+			Error   string `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Error != "mailbox_id is required" {
+			t.Fatalf("body=%v error=%q", body, payload.Error)
+		}
+	}
+}
+
 type shareEnvelope[T any] struct {
 	Success bool `json:"success"`
 	Data    T    `json:"data"`

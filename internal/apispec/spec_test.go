@@ -95,6 +95,28 @@ func TestShareAndWebhookManagementAreSessionOnly(t *testing.T) {
 	}
 }
 
+func TestDNSProviderManagementIsWebSessionNotAutomation(t *testing.T) {
+	found := 0
+	for _, op := range Operations() {
+		if !strings.HasPrefix(op.Path, "/api/dns-providers") && !strings.HasPrefix(op.Path, "/api/dns-change-sets") {
+			continue
+		}
+		found++
+		if op.Auth != AuthSession {
+			t.Fatalf("%s %s auth = %s, want session", op.Method, op.Path, op.Auth)
+		}
+		if !hasTag(op.Tags, TagWebSession) {
+			t.Fatalf("%s %s missing web session tag", op.Method, op.Path)
+		}
+		if op.IsAutomation() {
+			t.Fatalf("%s %s leaked into automation", op.Method, op.Path)
+		}
+	}
+	if found == 0 {
+		t.Fatal("missing DNS provider OpenAPI operations")
+	}
+}
+
 func TestPublicShareSurfaceIsMailboxOnly(t *testing.T) {
 	doc := OpenAPIDocument(Config{BaseURL: "https://mail.example.com", Version: "test"})
 	data, err := json.Marshal(doc)

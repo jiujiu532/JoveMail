@@ -199,6 +199,10 @@ func isSessionOnlyManagementPath(path string) bool {
 		"/api/share-links",
 		"/api/api-keys",
 		"/api/admin",
+		// DNS provider credentials stay on /api/dns-* (OpenAPI + AuthSession) but
+		// are admin-session gated. Ignore X-API-Key so non-admin 404s do not burn quota.
+		"/api/dns-providers",
+		"/api/dns-change-sets",
 		// Remote connection management is console-session only. Automation fetch
 		// stays on /api/remote-mail and must still consume API-key quota.
 		"/api/remote-connections",

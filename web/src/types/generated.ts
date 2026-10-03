@@ -193,7 +193,7 @@ export interface paths {
         };
         /**
          * DNS change-set 列表
-         * @description 网页登录会话端点。列出 DNS 变更预览记录。
+         * @description 管理员网页登录会话端点。列出当前管理员自己的 DNS 变更预览记录。非管理员返回 404。
          */
         get: operations["listDNSChangeSets"];
         put?: never;
@@ -215,7 +215,7 @@ export interface paths {
         put?: never;
         /**
          * 应用 DNS change-set
-         * @description 网页登录会话端点。调用 Cloudflare/Spaceship API 应用变更。
+         * @description 管理员网页登录会话端点。调用 Cloudflare/Spaceship API 应用当前管理员自己的变更。非管理员返回 404。
          */
         post: operations["applyDNSChangeSet"];
         delete?: never;
@@ -233,13 +233,13 @@ export interface paths {
         };
         /**
          * DNS Provider 列表
-         * @description 网页登录会话端点。列出 Cloudflare/Spaceship 账号。
+         * @description 管理员网页登录会话端点。列出当前管理员自己的 Cloudflare/Spaceship 账号。非管理员返回 404。
          */
         get: operations["listDNSProviders"];
         put?: never;
         /**
          * 创建 DNS Provider
-         * @description 网页登录会话端点。保存 DNS 提供商凭据。
+         * @description 管理员网页登录会话端点。保存当前管理员自己的 DNS 提供商凭据。非管理员返回 404。
          */
         post: operations["createDNSProvider"];
         delete?: never;
@@ -259,7 +259,7 @@ export interface paths {
         put?: never;
         /**
          * 创建 DNS change-set
-         * @description 网页登录会话端点。对比现网记录与期望记录，生成 create/update/delete 预览。
+         * @description 管理员网页登录会话端点。对比现网记录与期望记录，生成 create/update/delete 预览。非管理员返回 404。
          */
         post: operations["createDNSChangeSet"];
         delete?: never;
@@ -277,7 +277,7 @@ export interface paths {
         };
         /**
          * 列出 Zone 下 DNS 记录
-         * @description 网页登录会话端点。查询 zone_id/zone_name 下现网 DNS 记录。
+         * @description 管理员网页登录会话端点。查询当前管理员自己账号下 zone_id/zone_name 的现网 DNS 记录。非管理员返回 404。
          */
         get: operations["listDNSProviderRecords"];
         put?: never;
@@ -299,7 +299,7 @@ export interface paths {
         put?: never;
         /**
          * 校验 DNS 账号凭据
-         * @description 网页登录会话端点。调用 Cloudflare/Spaceship 校验 API 凭据是否可用。
+         * @description 管理员网页登录会话端点。调用 Cloudflare/Spaceship 校验当前管理员自己的 API 凭据是否可用。非管理员返回 404。
          */
         post: operations["validateDNSProvider"];
         delete?: never;
@@ -317,7 +317,7 @@ export interface paths {
         };
         /**
          * 列出 DNS 账号下的 Zone
-         * @description 网页登录会话端点。调用 Cloudflare/Spaceship API 列出 zone/域名。
+         * @description 管理员网页登录会话端点。调用 Cloudflare/Spaceship API 列出当前管理员自己账号下的 zone/域名。非管理员返回 404。
          */
         get: operations["listDNSProviderZones"];
         put?: never;
