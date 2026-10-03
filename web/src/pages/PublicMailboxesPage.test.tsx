@@ -141,4 +141,22 @@ describe('PublicMailboxesPage', () => {
     expect(container.textContent).not.toContain('先保存我的密钥再买');
     expect(container.textContent).toContain('抽取 1 只');
   });
+
+  it('keeps buy disabled and explains the missing key for gptmail', async () => {
+    await renderPage();
+    const gptmail = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('GPTMail')
+    );
+    expect(gptmail).toBeTruthy();
+    await act(async () => {
+      gptmail?.click();
+    });
+    await flush();
+    expect(container.textContent).toContain('先保存我的密钥再买');
+    const buy = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('抽取')
+    );
+    expect(buy).toBeTruthy();
+    expect(buy?.hasAttribute('disabled') || (buy as HTMLButtonElement | undefined)?.disabled).toBe(true);
+  });
 });

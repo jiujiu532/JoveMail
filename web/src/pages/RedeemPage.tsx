@@ -12,6 +12,14 @@ import '../styles/automation.css';
 
 const PAGE_SIZE = 20;
 
+export function redeemErrorMessage(message: string, text: ReturnType<typeof useText>) {
+  if (message === 'invalid code') return text.redeem.invalid;
+  if (message === 'code is required') return text.redeem.required;
+  if (message === 'already redeemed') return text.redeem.already;
+  if (message === 'code fully redeemed') return text.redeem.full;
+  return message;
+}
+
 export function RedeemPage() {
   const text = useText();
   const queryClient = useQueryClient();
@@ -33,7 +41,7 @@ export function RedeemPage() {
       queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
       queryClient.invalidateQueries({ queryKey: queryKeys.me });
     },
-    onError: (error: Error) => toast.error(error.message)
+    onError: (error: Error) => toast.error(redeemErrorMessage(error.message, text))
   });
 
   const submit = (event: FormEvent) => {

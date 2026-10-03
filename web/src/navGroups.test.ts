@@ -86,6 +86,11 @@ describe('navGroups three mail planes', () => {
     expect(zhCN.page['admin-domains']).toBe('域名健康');
     expect(zhCN.domains.adminDesc).toContain('跨用户健康');
     expect(zhCN.domains.adminDesc).not.toMatch(/病情/);
+    expect(zhCN.dashboard.messagesTotal).toBe('存储邮件数量');
+    expect(zhCN.dashboard.messagesTotal).not.toMatch(/储存/);
+    expect(zhCN.admin.plans.desc).not.toMatch(/QuotaJSON|后续会按/);
+    expect(zhCN.admin.plans.fieldQuotaJson).toBe('配额 JSON');
+    expect(zhCN.adminPlaceholders.inventoryEmpty).toMatch(/Gmail/);
   });
 });
 

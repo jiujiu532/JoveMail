@@ -41,6 +41,10 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if strings.TrimSpace(input.Name) == "" {
+		fail(c, http.StatusBadRequest, "name is required")
+		return
+	}
 	dailyLimit := h.Config.APIKeyDefaultDailyCap
 	if input.DailyLimit != nil {
 		dailyLimit = *input.DailyLimit

@@ -114,7 +114,13 @@ export function Dashboard({ user }: { user: User }) {
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Metric icon={Inbox} label={text.dashboard.mailboxesTotal} value={stats.data?.mailboxes ?? 0} loading={stats.isLoading} />
-        <Metric icon={Globe2} label={text.dashboard.publicMailboxes} value={stats.data?.public_domains ?? 0} loading={stats.isLoading} />
+        <Metric
+          icon={Globe2}
+          label={text.dashboard.publicMailboxes}
+          value={stats.data?.public_domains ?? 0}
+          loading={stats.isLoading}
+          hint={!stats.isLoading && (stats.data?.public_domains ?? 0) === 0 ? text.dashboard.publicDomainsHint : undefined}
+        />
         <Metric icon={MailPlus} label={text.dashboard.messagesTotal} value={stats.data?.messages ?? 0} loading={stats.isLoading} />
         <Metric icon={Activity} label={text.dashboard.apiCalls} value={stats.data?.api_calls_today ?? 0} loading={stats.isLoading} />
       </div>

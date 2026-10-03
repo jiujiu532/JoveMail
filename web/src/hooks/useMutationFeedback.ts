@@ -8,6 +8,7 @@ export interface MutationFeedbackOptions<TData = unknown, TError = Error, TVaria
   extends Omit<UseMutationOptions<TData, TError, TVariables, TContext>, 'onSuccess' | 'onError'> {
   successMessage?: string;
   errorMessage?: string;
+  mapError?: (error: TError) => string;
   invalidateQueries?: QueryKey[];
   onSuccess?: (data: TData, variables: TVariables, context: TContext) => void;
   onError?: (error: TError, variables: TVariables, context: TContext | undefined) => void;
@@ -31,6 +32,7 @@ export function useMutationFeedback<TData = unknown, TError = Error, TVariables 
   const {
     successMessage,
     errorMessage,
+    mapError,
     invalidateQueries,
     onSuccessFeedback,
     onSuccess: userOnSuccess,
@@ -67,7 +69,7 @@ export function useMutationFeedback<TData = unknown, TError = Error, TVariables 
       }
 
       // Show error toast
-      const message = errorMessage || (error instanceof Error ? error.message : 'Operation failed');
+      const message = errorMessage || mapError?.(error) || (error instanceof Error ? error.message : 'Operation failed');
       toast.error(message);
 
       // Call original onError if provided

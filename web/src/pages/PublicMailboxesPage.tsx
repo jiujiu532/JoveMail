@@ -335,6 +335,9 @@ export function PublicMailboxesPage() {
               >
                 {text.placeholders.buySubmit.replace('{count}', String(buyCount))}
               </Button>
+              {!credentialReady ? (
+                <p className="text-xs text-[var(--muted)]">{text.placeholders.publicNeedMyCredential}</p>
+              ) : null}
               <p className="text-xs text-[var(--muted)]">
                 {text.placeholders.buyRange.replace('{max}', String(maxPurchasable))}
                 {' · '}

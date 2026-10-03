@@ -81,7 +81,7 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   const isLastUserStep = activeStep?.id === 'advanced';
   const isLastAdminStep = activeStep?.id === 'admin-pools';
   const canFinish = isLastUserStep && Boolean(onboarding.data?.can_complete);
-  const visible = mode !== null;
+  const visible = mode !== null && !(mode === 'admin' && !inAdminArea);
   const isReplayMode = mode === 'replay';
   const isAdminMode = mode === 'admin';
 
@@ -110,6 +110,10 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   }, [onboarding.data?.enabled, replayKey]);
 
   useEffect(() => {
+    if (mode === 'admin' && !inAdminArea) {
+      setMode(null);
+      return;
+    }
     if (user.role !== 'admin' || adminGuideDone || !userComplete || inAdminArea === false) return;
     if (mode === 'required' || mode === 'replay' || mode === 'admin') return;
     setMode('admin');
@@ -118,8 +122,9 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
 
   useEffect(() => {
     if (!visible || !activeStep?.page) return;
+    if (mode === 'admin' && !inAdminArea) return;
     setPage(activeStep.page);
-  }, [activeStep?.page, setPage, visible]);
+  }, [activeStep?.page, inAdminArea, mode, setPage, visible]);
 
   useEffect(() => {
     document.documentElement.removeAttribute(ACTIVE_TARGET_ATTR);

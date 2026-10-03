@@ -402,6 +402,7 @@ const enUS: typeof zhCN = {
     mailboxesTotal: 'Workspace mailboxes',
     publicMailboxes: 'Site public domains',
     publicMailboxDaily: 'Domain boxes today',
+    publicDomainsHint: 'With no public domains you cannot roll a random box. Add one under My domains, or ask an admin to publish a domain.',
     messagesTotal: 'Stored messages',
     apiCalls: 'API calls today',
     quotaCardTitle: 'Quota overview',
@@ -562,7 +563,7 @@ const enUS: typeof zhCN = {
     rewardsEmpty: 'No reward ledgers yet.',
     poolsDesc: 'Turn families on for sale and reclaim them. Select inventory to delete the local copy, or the provider original on Graph.',
     inventory: 'Inventory',
-    inventoryEmpty: 'No pool inventory yet.',
+    inventoryEmpty: 'No pool inventory yet. Families that are off sale stay hidden from Site advanced; Gmail rental is not wired in this slice.',
     inventoryHint: 'Select a row, then screen-delete. Provider delete is Graph-only.',
     colAddress: 'Address',
     colProvider: 'Provider',
@@ -1256,7 +1257,7 @@ const enUS: typeof zhCN = {
 
     plans: {
       title: 'Plan management',
-      desc: 'Customize plan names, taglines, prices, quotas, public listing and featured highlight. QuotaJSON keys are dimension names; 0 means unlimited. Later splits will separate domain / advanced / public hold, daily create and rate. Total storage counts domain mail, public mail and my advanced; site-rented advanced never counts against the user.',
+      desc: 'Customize plan names, taglines, prices, quotas, public listing and featured highlight. Quota keys are dimension names; 0 means unlimited. Total storage counts domain mail, public mail and my advanced; site-rented advanced never counts against the user.',
       empty: 'No plans yet',
       create: 'New plan',
       edit: 'Edit',
@@ -1275,9 +1276,9 @@ const enUS: typeof zhCN = {
       fieldPriceYearly: 'Yearly price (yuan)',
       priceYuanHint: 'Enter the amount in yuan, e.g. 1.00; smallest unit 0.01.',
       fieldDuration: 'Duration (days, 0 = permanent)',
-      fieldQuotaJson: 'QuotaJSON',
+      fieldQuotaJson: 'Quota JSON',
       durationHint: 'Expired periodic plans fall back to Free automatically; 0 means permanent.',
-      quotaJsonInvalid: 'QuotaJSON must be an object like {"api_call_daily": 200}: keys limited to the 13 standard dimensions (e.g. mailboxes_total, api_call_daily), values non-negative integers (0 = unlimited)',
+      quotaJsonInvalid: 'Quota must be an object like {"api_call_daily": 200}: keys limited to the 13 standard dimensions (e.g. mailboxes_total, api_call_daily), values non-negative integers (0 = unlimited)',
       priceInvalid: 'Prices must be non-negative amounts (up to 2 decimals); sort order and duration must be non-negative integers',
       codeRequired: 'Plan code is required (1-40 characters)',
       save: 'Save',
@@ -1887,7 +1888,11 @@ const enUS: typeof zhCN = {
     typeBalance: 'Balance',
     typePlan: 'Plan',
     typeAddon: 'Add-on',
-    quotaHint: 'You can also redeem a code when quota runs out; upgrades still go to pricing.'
+    quotaHint: 'You can also redeem a code when quota runs out; upgrades still go to pricing.',
+    required: 'Enter a code',
+    invalid: 'This code is invalid or no longer active',
+    already: 'You already redeemed this code',
+    full: 'This code has no redemptions left'
   },
   adminCdk: {
     desc: 'Issue codes. The full code is shown once and cannot be recovered after you close the dialog.',
@@ -1949,7 +1954,12 @@ const enUS: typeof zhCN = {
     reply: 'Follow-up',
     replyPlaceholder: 'Add details or a question',
     sendReply: 'Send',
-    closedHint: 'This ticket is closed. Replies are blocked.'
+    closedHint: 'This ticket is closed. Replies are blocked.',
+    subjectRequired: 'Subject is required',
+    bodyRequired: 'Description is required',
+    subjectTooLong: 'Subject is too long',
+    bodyTooLong: 'Description is too long',
+    submitFailed: 'Could not submit'
   },
   donate: {
     pool: 'Site pool',

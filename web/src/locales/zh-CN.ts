@@ -400,7 +400,8 @@ const zhCN = {
     mailboxesTotal: '工作区邮箱数量',
     publicMailboxes: '站点公开域',
     publicMailboxDaily: '今日本域开箱',
-    messagesTotal: '储存邮件数量',
+    publicDomainsHint: '没有公开域时不能在域名邮箱随机开箱。去「我的域名」接入，或让管理员开放公开域。',
+    messagesTotal: '存储邮件数量',
     apiCalls: '今日 API 调用次数',
     quotaCardTitle: '配额总览',
     quotaCardDesc: '当前套餐下核心配额的用量与上限，达限后需升级或等待重置。',
@@ -560,7 +561,7 @@ const zhCN = {
     rewardsEmpty: '还没有奖励账本。',
     poolsDesc: '按类型开售与回收；选中库存后可筛删本站副本，Graph 号还能连原件。',
     inventory: '库存',
-    inventoryEmpty: '还没有号池库存。',
+    inventoryEmpty: '还没有号池库存。未开售的类型不会出现在用户「本站高级」；Gmail 本轮仍不接售卖。',
     inventoryHint: '选中一行后再筛删。连原件只对 Microsoft Graph 开放。',
     colAddress: '地址',
     colProvider: '接入',
@@ -1257,7 +1258,7 @@ const zhCN = {
 
     plans: {
       title: '套餐管理',
-      desc: '维护套餐目录：显示名、短句、价格、配额、在售/上架与推荐档均可自定义。QuotaJSON 键为配额维度名，0 表示不限。后续会按域名 / 高级 / 公共拆开持有、日创建和速率；总存储计入域名邮箱、公共邮箱和我的高级，本站高级不计入用户额度。',
+      desc: '维护套餐目录：显示名、短句、价格、配额、在售/上架与推荐档。配额键名是维度名，0 表示不限。总存储计入域名邮箱、公共邮箱和我的高级；本站高级不计入用户额度。',
       empty: '暂无套餐',
       create: '新建套餐',
       edit: '编辑',
@@ -1276,9 +1277,9 @@ const zhCN = {
       fieldPriceYearly: '年价（元）',
       priceYuanHint: '填写金额（元），如 1.00；最小单位 0.01 元。',
       fieldDuration: '有效期（天，0=永久）',
-      fieldQuotaJson: 'QuotaJSON',
+      fieldQuotaJson: '配额 JSON',
       durationHint: '周期套餐到期后自动回落 Free 档；0 表示永久生效。',
-      quotaJsonInvalid: 'QuotaJSON 必须是形如 {"api_call_daily": 200} 的对象：键名限于 13 个标准维度（如 mailboxes_total、api_call_daily），值为非负整数（0=不限）',
+      quotaJsonInvalid: '配额必须是形如 {"api_call_daily": 200} 的对象：键名限于 13 个标准维度（如 mailboxes_total、api_call_daily），值为非负整数（0=不限）',
       priceInvalid: '价格须为非负金额（最多两位小数）；排序与有效期必须是非负整数',
       codeRequired: '请填写套餐标识（1-40 字符）',
       save: '保存',
@@ -1888,7 +1889,11 @@ const zhCN = {
     typeBalance: '余额',
     typePlan: '套餐',
     typeAddon: '加油包',
-    quotaHint: '额度用尽也可以来兑码；升级仍走套餐定价。'
+    quotaHint: '额度用尽也可以来兑码；升级仍走套餐定价。',
+    required: '请输入兑换码',
+    invalid: '兑换码无效或已失效',
+    already: '这张码你已经兑过了',
+    full: '这张码兑换次数已满'
   },
   adminCdk: {
     desc: '生成兑换码。完整码只出现一次，关闭后无法再看。',
@@ -1950,7 +1955,12 @@ const zhCN = {
     reply: '追加说明',
     replyPlaceholder: '补充细节或追问',
     sendReply: '发送',
-    closedHint: '这张工单已关闭，不能再回复。'
+    closedHint: '这张工单已关闭，不能再回复。',
+    subjectRequired: '请填写标题',
+    bodyRequired: '请填写说明',
+    subjectTooLong: '标题太长',
+    bodyTooLong: '说明太长',
+    submitFailed: '提交失败'
   },
   donate: {
     pool: '站点池',

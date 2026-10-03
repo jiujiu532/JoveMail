@@ -167,6 +167,30 @@ func TestAPIKeyQuotaBlocksCreate(t *testing.T) {
 	assertQuotaExhausted(t, second, "api_keys")
 }
 
+func TestAPIKeyCreateRejectsEmptyName(t *testing.T) {
+	db := httpTestDB(t)
+	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_keys":0,"api_call_daily":0}`)
+	owner := quotaEnforcementUser(t, db, "key-empty@example.com", &plan, models.UserRoleUser)
+	router := testRouter(t, db)
+	headers := quotaLogin(t, router, owner.Email)
+
+	empty := perform(router, http.MethodPost, "/api/api-keys", map[string]any{"name": "   "}, headers)
+	if empty.Code != http.StatusBadRequest || !strings.Contains(empty.Body.String(), "name is required") {
+		t.Fatalf("empty name = %d %s", empty.Code, empty.Body.String())
+	}
+	missing := perform(router, http.MethodPost, "/api/api-keys", map[string]any{}, headers)
+	if missing.Code != http.StatusBadRequest || !strings.Contains(missing.Body.String(), "name is required") {
+		t.Fatalf("missing name = %d %s", missing.Code, missing.Body.String())
+	}
+	var count int64
+	if err := db.Model(&models.APIKey{}).Where("owner_id = ?", owner.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("empty name still created %d keys", count)
+	}
+}
+
 func TestAPIKeyCountQuotaExemptsAdmin(t *testing.T) {
 	db := httpTestDB(t)
 	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_keys":1,"api_call_daily":0}`)

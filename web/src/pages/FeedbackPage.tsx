@@ -10,6 +10,15 @@ import { queryKeys } from '../lib/queryKeys';
 import { useText } from '../locales';
 import '../styles/automation.css';
 
+export function feedbackErrorMessage(error: unknown, text: ReturnType<typeof useText>) {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'subject is required') return text.feedback.subjectRequired;
+  if (message === 'body is required') return text.feedback.bodyRequired;
+  if (message === 'subject too long') return text.feedback.subjectTooLong;
+  if (message === 'body too long') return text.feedback.bodyTooLong;
+  return message || text.feedback.submitFailed;
+}
+
 export function FeedbackPage() {
   const text = useText();
   const [subject, setSubject] = useState('');
@@ -30,6 +39,7 @@ export function FeedbackPage() {
   const create = useMutationFeedback({
     mutationFn: createFeedbackTicket,
     successMessage: text.feedback.submitted,
+    mapError: (error) => feedbackErrorMessage(error, text),
     invalidateQueries: [queryKeys.feedback.tickets],
     onSuccess: (ticket) => {
       setSubject('');
@@ -41,6 +51,7 @@ export function FeedbackPage() {
   const sendReply = useMutationFeedback({
     mutationFn: ({ id, body: value }: { id: number; body: string }) => replyFeedbackTicket(id, { body: value }),
     successMessage: text.feedback.replied,
+    mapError: (error) => feedbackErrorMessage(error, text),
     invalidateQueries: [queryKeys.feedback.tickets, queryKeys.feedback.ticket(selectedId ?? 0)],
     onSuccess: () => setReply('')
   });
