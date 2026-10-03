@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, CircleHelp, X } from 'lucide-react';
 import { AUTOMATION_GUIDE_KEY, automationGuideSteps } from '../../lib/automationHelp';
+import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import type { Page } from '../../store';
 
@@ -26,47 +27,82 @@ function markDone() {
 }
 
 export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
+  const text = useText();
   const setPage = useAppStore((s) => s.setPage);
   const page = useAppStore((s) => s.page);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const pendingSync = useRef(false);
+  const followPages = useRef(false);
+  const pinnedPage = useRef<Page | null>(null);
 
-  const steps = useMemo(() => automationGuideSteps, []);
+  const steps = useMemo(
+    () =>
+      automationGuideSteps.map((item) => {
+        switch (item.id) {
+          case 'extractor-rules':
+            return { ...item, title: text.automationGuide.extractorTitle, body: text.automationGuide.extractorBody };
+          case 'external-accounts':
+            return { ...item, title: text.automationGuide.externalTitle, body: text.automationGuide.externalBody };
+          case 'advanced-mailboxes':
+            return { ...item, title: text.automationGuide.advancedTitle, body: text.automationGuide.advancedBody };
+          case 'api-keys':
+            return { ...item, title: text.automationGuide.apiKeysTitle, body: text.automationGuide.apiKeysBody };
+          default:
+            return item;
+        }
+      }),
+    [text]
+  );
   const current = steps[Math.min(step, steps.length - 1)];
 
   const close = (persist: boolean) => {
     if (persist) markDone();
     pendingSync.current = false;
+    followPages.current = false;
+    pinnedPage.current = null;
     setOpen(false);
   };
 
-  const moveToStep = (index: number) => {
+  const moveToStep = (index: number, hijack: boolean) => {
     const next = Math.min(Math.max(index, 0), steps.length - 1);
     const target = steps[next];
-    pendingSync.current = true;
+    followPages.current = hijack;
+    pendingSync.current = hijack;
     setStep(next);
-    if (target?.page) setPage(target.page as Page);
+    if (hijack && target?.page) setPage(target.page as Page);
   };
 
   useEffect(() => {
     if (!enabled) return;
     if (replayKey > 0) {
+      pinnedPage.current = null;
       setOpen(true);
-      moveToStep(0);
+      moveToStep(0, true);
       return;
     }
     if (!readDone()) {
+      pinnedPage.current = null;
       setOpen(true);
-      moveToStep(0);
+      moveToStep(0, false);
     }
     // 只在开关/重放变化时打开；步骤跳转走 moveToStep。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, replayKey]);
 
-  // 打开或切步时先跟页；跟页完成后再把「侧栏离开」当成退出，避免首帧 page 未切就把引导关掉。
+  // 重放或点下一步才跟页。首次 overlay 停在落地页；侧栏离开仍关掉。
   useEffect(() => {
     if (!open || !current) return;
+    if (!followPages.current) {
+      if (pinnedPage.current == null) {
+        pinnedPage.current = page;
+        return;
+      }
+      if (page !== pinnedPage.current) {
+        close(true);
+      }
+      return;
+    }
     if (pendingSync.current) {
       if (page === current.page) {
         pendingSync.current = false;
@@ -85,14 +121,16 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   const isLast = step >= steps.length - 1;
 
   return (
-    <div className="automation-guide-overlay" role="dialog" aria-modal="true" aria-label="自动化功能引导">
+    <div className="automation-guide-overlay" role="dialog" aria-modal="true" aria-label={text.automationGuide.title}>
       <div className="automation-guide-card">
         <div className="automation-guide-top">
           <div className="automation-guide-badge">
             <CircleHelp size={15} />
-            功能引导 {step + 1}/{steps.length}
+            {text.automationGuide.badge
+              .replace('{current}', String(step + 1))
+              .replace('{total}', String(steps.length))}
           </div>
-          <button type="button" className="btn-ghost automation-guide-close" onClick={() => close(true)} aria-label="关闭">
+          <button type="button" className="btn-ghost automation-guide-close" onClick={() => close(true)} aria-label={text.common.close}>
             <X size={16} />
           </button>
         </div>
@@ -105,12 +143,12 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
         </div>
         <div className="automation-guide-actions">
           <button type="button" className="btn-ghost" onClick={() => close(true)}>
-            跳过引导
+            {text.automationGuide.skip}
           </button>
           <div className="automation-guide-actions-right">
             {step > 0 ? (
-              <button type="button" className="btn-secondary" onClick={() => moveToStep(step - 1)}>
-                上一步
+              <button type="button" className="btn-secondary" onClick={() => moveToStep(step - 1, true)}>
+                {text.automationGuide.prev}
               </button>
             ) : null}
             <button
@@ -121,17 +159,21 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
                   close(true);
                   return;
                 }
-                moveToStep(step + 1);
+                if (!followPages.current) {
+                  moveToStep(step, true);
+                  return;
+                }
+                moveToStep(step + 1, true);
               }}
             >
               {isLast ? (
                 <>
                   <CheckCircle2 size={16} />
-                  知道了
+                  {text.automationGuide.done}
                 </>
               ) : (
                 <>
-                  下一步
+                  {text.automationGuide.next}
                   <ArrowRight size={16} />
                 </>
               )}

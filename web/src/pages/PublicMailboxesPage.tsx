@@ -65,6 +65,27 @@ function purchaseCredentialFor(source: PublicSource | null, choice: PublicCreden
   return choice === 'user' ? 'user' : 'site';
 }
 
+export function publicSourceErrorMessage(message: string, text: ReturnType<typeof useText>) {
+  switch (message) {
+    case 'source credential rejected':
+      return text.placeholders.publicErrCredentialRejected;
+    case 'captcha required':
+      return text.placeholders.publicErrCaptcha;
+    case 'source busy':
+      return text.placeholders.publicErrBusy;
+    case 'source is not supported':
+      return text.placeholders.publicErrUnsupported;
+    case 'source request failed':
+      return text.placeholders.publicErrRequestFailed;
+    case 'site credential is not configured':
+      return text.placeholders.publicNeedSiteCredential;
+    case 'user credential is not configured':
+      return text.placeholders.publicNeedMyCredential;
+    default:
+      return message;
+  }
+}
+
 export function PublicMailboxesPage() {
   const text = useText();
   const queryClient = useQueryClient();
@@ -114,7 +135,9 @@ export function PublicMailboxesPage() {
   const selectedBox = boxes.find((row) => row.id === selectedMailboxId) ?? null;
   const credential = purchaseCredentialFor(selectedSource, credentialChoice);
   const needsUserKey = credential === 'user';
+  const needsSiteKey = credential === 'site';
   const userConfigured = Boolean(selectedSource?.user_configured);
+  const siteConfigured = Boolean(selectedSource?.site_configured);
 
   useEffect(() => {
     setBuyCount((current) => clampBuyCount(current, buyMin, maxPurchasable));
@@ -152,7 +175,7 @@ export function PublicMailboxesPage() {
       toast.success(text.placeholders.publicCredentialConfigured);
       await queryClient.invalidateQueries({ queryKey: queryKeys.publicSources });
     },
-    onError: (error: Error) => toast.error(error.message)
+    onError: (error: Error) => toast.error(publicSourceErrorMessage(error.message, text))
   });
 
   const purchase = useMutation({
@@ -177,7 +200,7 @@ export function PublicMailboxesPage() {
         setMobileStep('messages');
       }
     },
-    onError: (error: Error) => toast.error(error.message)
+    onError: (error: Error) => toast.error(publicSourceErrorMessage(error.message, text))
   });
 
   const removeBox = useMutation({
@@ -191,7 +214,7 @@ export function PublicMailboxesPage() {
       }
       await queryClient.invalidateQueries({ queryKey: queryKeys.publicMailboxes });
     },
-    onError: (error: Error) => toast.error(error.message)
+    onError: (error: Error) => toast.error(publicSourceErrorMessage(error.message, text))
   });
 
   if (planes.data && !planes.data.public_enabled) {
@@ -200,7 +223,14 @@ export function PublicMailboxesPage() {
 
   const countValid = buyCount >= buyMin && buyCount <= maxPurchasable;
   const ttlValid = ttlHours >= ttlMin && ttlHours <= ttlMax;
-  const credentialReady = !needsUserKey || userConfigured;
+  const userKeyReady = !needsUserKey || userConfigured;
+  const siteKeyReady = !needsSiteKey || siteConfigured;
+  const credentialReady = userKeyReady && siteKeyReady;
+  const credentialHint = !userKeyReady
+    ? text.placeholders.publicNeedMyCredential
+    : !siteKeyReady
+      ? text.placeholders.publicNeedSiteCredential
+      : undefined;
   const buyDisabled =
     !selectedSource || !countValid || !ttlValid || !credentialReady || purchase.isPending;
 
@@ -327,7 +357,7 @@ export function PublicMailboxesPage() {
               <Button
                 disabled={buyDisabled}
                 loading={purchase.isPending}
-                title={!credentialReady ? text.placeholders.publicNeedMyCredential : undefined}
+                title={credentialHint}
                 onClick={() => {
                   if (buyDisabled) return;
                   purchase.mutate();
@@ -335,8 +365,8 @@ export function PublicMailboxesPage() {
               >
                 {text.placeholders.buySubmit.replace('{count}', String(buyCount))}
               </Button>
-              {!credentialReady ? (
-                <p className="text-xs text-[var(--muted)]">{text.placeholders.publicNeedMyCredential}</p>
+              {credentialHint ? (
+                <p className="text-xs text-[var(--muted)]">{credentialHint}</p>
               ) : null}
               <p className="text-xs text-[var(--muted)]">
                 {text.placeholders.buyRange.replace('{max}', String(maxPurchasable))}

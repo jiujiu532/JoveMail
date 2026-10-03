@@ -64,7 +64,8 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   const userComplete = Boolean(
     onboarding.data && (onboarding.data.completed || onboarding.data.skipped || !onboarding.data.required)
   );
-  const inAdminArea = page.startsWith('admin-') || page === 'users' || page === 'announcements';
+  const inAdminArea =
+    page.startsWith('admin-') || page === 'users' || page === 'announcements' || page === 'dns-providers';
   const adminSteps = useMemo(() => buildAdminSteps(text), [text]);
   const userSteps = useMemo(
     () => buildUserSteps(text, Boolean(onboarding.data?.require_public_domain_for_quota)),
@@ -122,7 +123,11 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
 
   useEffect(() => {
     if (!visible || !activeStep?.page) return;
-    if (mode === 'admin' && !inAdminArea) return;
+    if (mode === 'admin') {
+      if (!inAdminArea) return;
+      // 管理区只在当前步对应页时跟页；用户点了别的管理页就别拽回去。
+      return;
+    }
     setPage(activeStep.page);
   }, [activeStep?.page, inAdminArea, mode, setPage, visible]);
 
@@ -185,6 +190,8 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
         else closeGuide();
         return;
       }
+      const upcoming = steps[Math.min(stepIndex + 1, steps.length - 1)];
+      if (upcoming?.page) setPage(upcoming.page);
       setStepIndex((index) => Math.min(index + 1, steps.length - 1));
       return;
     }

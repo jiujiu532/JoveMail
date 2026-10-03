@@ -40,6 +40,7 @@ type publicSourceItemDTO struct {
 	Enabled        bool   `json:"enabled"`
 	CredentialMode string `json:"credential_mode"`
 	UserConfigured bool   `json:"user_configured"`
+	SiteConfigured bool   `json:"site_configured"`
 }
 
 type publicSourcesDTO struct {
@@ -107,13 +108,14 @@ func isCatalogPublicSource(sourceID string) bool {
 
 func effectivePublicCredentialMode(setting models.PublicSourceSetting) string {
 	mode := strings.ToLower(strings.TrimSpace(setting.CredentialMode))
-	if mode == models.PublicCredentialModeSiteOrUser && strings.TrimSpace(setting.SiteSecretCipher) == "" {
-		return models.PublicCredentialModeUserOnly
-	}
 	if mode == "" {
 		return models.PublicCredentialModeUserOnly
 	}
 	return mode
+}
+
+func publicSiteConfigured(setting models.PublicSourceSetting) bool {
+	return strings.TrimSpace(setting.SiteSecretCipher) != ""
 }
 
 func publicBuyRange(settings *models.SystemMailPlaneSettings) (int, int) {

@@ -19366,7 +19366,7 @@
         "type": "object"
       },
       "PublicCredentialMode": {
-        "description": "凭证模式。site_or_user 在站点密钥未写入时对外表现为 user_only。",
+        "description": "凭证模式。空站点密钥不下发密文，只靠 site_configured 布尔表达；不得把 site_or_user 伪装成 user_only。",
         "enum": [
           "none",
           "site_or_user",
@@ -19682,6 +19682,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "site_configured": {
+            "type": "boolean"
+          },
           "source_id": {
             "$ref": "#/components/schemas/PublicSourceID"
           },
@@ -19693,7 +19696,8 @@
           "source_id",
           "enabled",
           "credential_mode",
-          "user_configured"
+          "user_configured",
+          "site_configured"
         ],
         "type": "object"
       },

@@ -71,6 +71,7 @@ func (h *Handler) listPublicSources(c *gin.Context) {
 			Enabled:        row.Enabled,
 			CredentialMode: effectivePublicCredentialMode(row),
 			UserConfigured: configured,
+			SiteConfigured: publicSiteConfigured(row),
 		})
 	}
 	ok(c, out)
@@ -196,6 +197,6 @@ func (h *Handler) patchAdminPublicSource(c *gin.Context) {
 		Enabled:        setting.Enabled,
 		CredentialMode: setting.CredentialMode,
 		BaseURL:        setting.BaseURL,
-		SiteConfigured: strings.TrimSpace(setting.SiteSecretCipher) != "",
+		SiteConfigured: publicSiteConfigured(setting),
 	})
 }

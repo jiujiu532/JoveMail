@@ -89,6 +89,7 @@ describe('navGroups three mail planes', () => {
     expect(zhCN.dashboard.messagesTotal).toBe('存储邮件数量');
     expect(zhCN.dashboard.messagesTotal).not.toMatch(/储存/);
     expect(zhCN.admin.plans.desc).not.toMatch(/QuotaJSON|后续会按/);
+    expect(zhCN.admin.plans.fieldQuota).toBe('配额');
     expect(zhCN.admin.plans.fieldQuotaJson).toBe('配额 JSON');
     expect(zhCN.adminPlaceholders.inventoryEmpty).toMatch(/Gmail/);
   });

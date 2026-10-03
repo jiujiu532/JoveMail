@@ -75,6 +75,7 @@ describe('AutomationGuide', () => {
   });
 
   it('does not auto-dismiss first-run when landing on another page', async () => {
+    window.location.hash = '#/dashboard';
     const { AutomationGuide, useAppStore } = await importFresh();
     useAppStore.setState({ page: 'dashboard' });
 
@@ -85,6 +86,56 @@ describe('AutomationGuide', () => {
 
     const dialog = container.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('提取规则：自动抓验证码');
+    expect(useAppStore.getState().page).toBe('dashboard');
+    expect(localStorage.getItem(AUTOMATION_GUIDE_KEY)).not.toBe('done');
+  });
+
+  it('keeps the landing page after skipping first-run', async () => {
+    window.location.hash = '#/dashboard';
+    const { AutomationGuide, useAppStore } = await importFresh();
+    useAppStore.setState({ page: 'dashboard' });
+
+    await act(async () => {
+      root.render(<AutomationGuide enabled replayKey={0} />);
+    });
+    await flush();
+
+    const skip = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('跳过引导')
+    );
+    expect(skip).toBeTruthy();
+    await act(async () => {
+      skip?.click();
+    });
+    await flush();
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(useAppStore.getState().page).toBe('dashboard');
+    expect(localStorage.getItem(AUTOMATION_GUIDE_KEY)).toBe('done');
+  });
+
+  it('starts following pages only after the first next click', async () => {
+    window.location.hash = '#/dashboard';
+    const { AutomationGuide, useAppStore } = await importFresh();
+    useAppStore.setState({ page: 'dashboard' });
+
+    await act(async () => {
+      root.render(<AutomationGuide enabled replayKey={0} />);
+    });
+    await flush();
+    expect(useAppStore.getState().page).toBe('dashboard');
+
+    const next = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('下一步')
+    );
+    expect(next).toBeTruthy();
+    await act(async () => {
+      next?.click();
+    });
+    await flush();
+
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     expect(useAppStore.getState().page).toBe('extractor-rules');
     expect(localStorage.getItem(AUTOMATION_GUIDE_KEY)).not.toBe('done');
   });

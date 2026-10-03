@@ -3619,7 +3619,7 @@ export interface components {
             plans: components["schemas"]["Plan"][];
         };
         /**
-         * @description 凭证模式。site_or_user 在站点密钥未写入时对外表现为 user_only。
+         * @description 凭证模式。空站点密钥不下发密文，只靠 site_configured 布尔表达；不得把 site_or_user 伪装成 user_only。
          * @enum {string}
          */
         PublicCredentialMode: "none" | "site_or_user" | "user_only";
@@ -3718,6 +3718,7 @@ export interface components {
         PublicSourceItem: {
             credential_mode: components["schemas"]["PublicCredentialMode"];
             enabled: boolean;
+            site_configured: boolean;
             source_id: components["schemas"]["PublicSourceID"];
             user_configured: boolean;
         };

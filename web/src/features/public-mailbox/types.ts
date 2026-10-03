@@ -11,6 +11,7 @@ export type PublicSource = {
   enabled: boolean;
   credential_mode: PublicCredentialMode;
   user_configured: boolean;
+  site_configured: boolean;
 };
 
 export type PublicSourcesResponse = {

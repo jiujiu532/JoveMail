@@ -24,11 +24,11 @@ const SOURCE_CATALOG: PublicSourcesResponse = {
   ttl_min_hours: 0,
   ttl_max_hours: 72,
   items: [
-    { source_id: 'guerrilla', enabled: true, credential_mode: 'none', user_configured: false },
-    { source_id: 'gptmail', enabled: true, credential_mode: 'user_only', user_configured: false },
-    { source_id: 'yyds', enabled: false, credential_mode: 'site_or_user', user_configured: false },
-    { source_id: 'mailtm', enabled: true, credential_mode: 'none', user_configured: false },
-    { source_id: 'tempmaillol', enabled: true, credential_mode: 'user_only', user_configured: false }
+    { source_id: 'guerrilla', enabled: true, credential_mode: 'none', user_configured: false, site_configured: false },
+    { source_id: 'gptmail', enabled: true, credential_mode: 'user_only', user_configured: false, site_configured: false },
+    { source_id: 'yyds', enabled: false, credential_mode: 'site_or_user', user_configured: false, site_configured: false },
+    { source_id: 'mailtm', enabled: true, credential_mode: 'none', user_configured: false, site_configured: false },
+    { source_id: 'tempmaillol', enabled: true, credential_mode: 'user_only', user_configured: false, site_configured: false }
   ]
 };
 

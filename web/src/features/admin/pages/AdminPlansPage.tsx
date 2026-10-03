@@ -200,7 +200,7 @@ export function AdminPlansPage() {
     { key: 'duration', header: text.admin.plans.fieldDuration, align: 'right', width: '10rem' },
     { key: 'active', header: text.admin.plans.fieldActive, align: 'center', width: '7rem' },
     { key: 'listed', header: text.admin.plans.fieldListed, align: 'center', width: '7rem' },
-    { key: 'quota', header: text.admin.plans.fieldQuotaJson, minWidth: '9rem' },
+    { key: 'quota', header: text.admin.plans.fieldQuota, minWidth: '9rem' },
     { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '6rem' }
   ];
 

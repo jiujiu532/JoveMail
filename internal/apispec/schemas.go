@@ -906,17 +906,18 @@ func Schemas() map[string]Schema {
 		"PublicCredentialMode": Schema{
 			"type":        "string",
 			"enum":        []any{"none", "site_or_user", "user_only"},
-			"description": "凭证模式。site_or_user 在站点密钥未写入时对外表现为 user_only。",
+			"description": "凭证模式。空站点密钥不下发密文，只靠 site_configured 布尔表达；不得把 site_or_user 伪装成 user_only。",
 		},
 		"PublicCredentialOrigin": Schema{
 			"type": "string",
 			"enum": []any{"none", "site", "user"},
 		},
-		"PublicSourceItem": objectSchema([]string{"source_id", "enabled", "credential_mode", "user_configured"}, map[string]any{
+		"PublicSourceItem": objectSchema([]string{"source_id", "enabled", "credential_mode", "user_configured", "site_configured"}, map[string]any{
 			"source_id":       schemaRef("PublicSourceID"),
 			"enabled":         boolSchema(),
 			"credential_mode": schemaRef("PublicCredentialMode"),
 			"user_configured": boolSchema(),
+			"site_configured": boolSchema(),
 		}),
 		"PublicSourcesData": objectSchema([]string{"items", "buy_min", "buy_max", "ttl_min_hours", "ttl_max_hours"}, map[string]any{
 			"items":         arraySchema(schemaRef("PublicSourceItem")),

@@ -44,7 +44,7 @@ describe('publicMailboxApi', () => {
         return jsonResponse({
           success: true,
           data: {
-            items: [{ source_id: 'guerrilla', enabled: true, credential_mode: 'none', user_configured: false }],
+            items: [{ source_id: 'guerrilla', enabled: true, credential_mode: 'none', user_configured: false, site_configured: false }],
             buy_min: 1,
             buy_max: 20,
             ttl_min_hours: 0,

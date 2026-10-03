@@ -199,8 +199,8 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
             <button
               className="app-header-tutorial"
               type="button"
-              title="自动化功能引导"
-              aria-label="自动化功能引导"
+              title={text.automationGuide.replay}
+              aria-label={text.automationGuide.replay}
               onClick={onReplayAutomationGuide}
             >
               <CircleHelp size={16} />

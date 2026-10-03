@@ -163,6 +163,35 @@ func TestPublicSourcesHideSiteWhenCipherEmpty(t *testing.T) {
 	if gptmail.CredentialMode != models.PublicCredentialModeUserOnly {
 		t.Fatalf("gptmail mode = %s, want user_only", gptmail.CredentialMode)
 	}
+	if gptmail.SiteConfigured {
+		t.Fatal("gptmail site_configured = true, want false")
+	}
+
+	modeOnly := perform(engine, http.MethodPatch, "/api/admin/public-sources/gptmail", map[string]any{
+		"credential_mode": models.PublicCredentialModeSiteOrUser,
+	}, adminHeaders)
+	if modeOnly.Code != http.StatusOK {
+		t.Fatalf("admin patch mode = %d %s", modeOnly.Code, modeOnly.Body.String())
+	}
+	listedMode := perform(engine, http.MethodGet, "/api/public-sources", nil, userHeaders)
+	if listedMode.Code != http.StatusOK {
+		t.Fatalf("list after mode patch = %d %s", listedMode.Code, listedMode.Body.String())
+	}
+	var payloadMode testEnvelope[publicSourcesDTO]
+	if err := json.Unmarshal(listedMode.Body.Bytes(), &payloadMode); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range payloadMode.Data.Items {
+		if item.SourceID != models.PublicSourceGPTMail {
+			continue
+		}
+		if item.CredentialMode != models.PublicCredentialModeSiteOrUser {
+			t.Fatalf("gptmail empty-site mode = %s, want site_or_user", item.CredentialMode)
+		}
+		if item.SiteConfigured {
+			t.Fatal("gptmail empty-site still reports site_configured")
+		}
+	}
 
 	patched := perform(engine, http.MethodPatch, "/api/admin/public-sources/gptmail", map[string]any{
 		"credential_mode": models.PublicCredentialModeSiteOrUser,
@@ -182,8 +211,14 @@ func TestPublicSourcesHideSiteWhenCipherEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range payload2.Data.Items {
-		if item.SourceID == models.PublicSourceGPTMail && item.CredentialMode != models.PublicCredentialModeSiteOrUser {
+		if item.SourceID != models.PublicSourceGPTMail {
+			continue
+		}
+		if item.CredentialMode != models.PublicCredentialModeSiteOrUser {
 			t.Fatalf("gptmail mode after site secret = %s", item.CredentialMode)
+		}
+		if !item.SiteConfigured {
+			t.Fatal("gptmail site_configured = false after site secret")
 		}
 	}
 }

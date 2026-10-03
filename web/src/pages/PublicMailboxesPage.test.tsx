@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MailPlanes } from '../api';
 import type { PublicSourcesResponse } from '../features/public-mailbox/types';
 import { queryKeys } from '../lib/queryKeys';
-import { PublicMailboxesPage } from './PublicMailboxesPage';
+import { PublicMailboxesPage, publicSourceErrorMessage } from './PublicMailboxesPage';
+import zhCN from '../locales/zh-CN';
+import enUS from '../locales/en-US';
 
 const listPublicSources = vi.fn();
 const listPublicMailboxes = vi.fn();
@@ -50,9 +52,9 @@ const SOURCE_CATALOG: PublicSourcesResponse = {
   ttl_min_hours: 0,
   ttl_max_hours: 72,
   items: [
-    { source_id: 'guerrilla', enabled: true, credential_mode: 'none', user_configured: false },
-    { source_id: 'gptmail', enabled: true, credential_mode: 'user_only', user_configured: false },
-    { source_id: 'yyds', enabled: true, credential_mode: 'site_or_user', user_configured: true }
+    { source_id: 'guerrilla', enabled: true, credential_mode: 'none', user_configured: false, site_configured: false },
+    { source_id: 'gptmail', enabled: true, credential_mode: 'user_only', user_configured: false, site_configured: false },
+    { source_id: 'yyds', enabled: true, credential_mode: 'site_or_user', user_configured: true, site_configured: false }
   ]
 };
 
@@ -158,5 +160,29 @@ describe('PublicMailboxesPage', () => {
     );
     expect(buy).toBeTruthy();
     expect(buy?.hasAttribute('disabled') || (buy as HTMLButtonElement | undefined)?.disabled).toBe(true);
+  });
+
+  it('keeps site-key draw disabled when the site credential is missing', async () => {
+    await renderPage();
+    const yyds = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('YYDS')
+    );
+    expect(yyds).toBeTruthy();
+    await act(async () => {
+      yyds?.click();
+    });
+    await flush();
+    expect(container.textContent).toContain('本站密钥未配置');
+    const buy = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('抽取')
+    );
+    expect(buy).toBeTruthy();
+    expect(buy?.hasAttribute('disabled') || (buy as HTMLButtonElement | undefined)?.disabled).toBe(true);
+  });
+
+  it('maps public source contract errors to the current locale', () => {
+    expect(publicSourceErrorMessage('source credential rejected', zhCN)).toBe(zhCN.placeholders.publicErrCredentialRejected);
+    expect(publicSourceErrorMessage('source credential rejected', enUS)).toBe(enUS.placeholders.publicErrCredentialRejected);
+    expect(publicSourceErrorMessage('site credential is not configured', zhCN)).toBe(zhCN.placeholders.publicNeedSiteCredential);
   });
 });

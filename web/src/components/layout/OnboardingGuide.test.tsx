@@ -108,4 +108,19 @@ describe('OnboardingGuide admin overlay', () => {
     await flush();
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
+
+  it('does not yank other admin pages back to feature access', async () => {
+    useAppStore.setState({ page: 'admin-mail-planes' });
+    await renderGuide();
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+
+    act(() => {
+      useAppStore.getState().setPage('dns-providers');
+    });
+    await flush();
+
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(useAppStore.getState().page).toBe('dns-providers');
+    expect(container.textContent).toContain('打开功能开放');
+  });
 });
