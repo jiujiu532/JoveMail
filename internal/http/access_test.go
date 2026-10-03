@@ -614,10 +614,12 @@ func TestAPIKeyCanGenerateAndReadOwnedMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
-		Domain:     "public.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "public.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	if err := db.Create(&publicDomain).Error; err != nil {
 		t.Fatal(err)
@@ -1003,10 +1005,12 @@ func TestDeleteMailboxRemovesStoredMessagesBeforeAddressReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
-		Domain:     "reuse.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "reuse.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	if err := db.Create(&publicDomain).Error; err != nil {
 		t.Fatal(err)
@@ -1162,10 +1166,12 @@ func TestRecreatedMailboxDoesNotSeeLegacyUnownedMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
-		Domain:     "legacy-reuse.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "legacy-reuse.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	if err := db.Create(&publicDomain).Error; err != nil {
 		t.Fatal(err)
@@ -1624,10 +1630,12 @@ func TestPublicMailboxDailyQuotaDoesNotAffectPrivateDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
-		Domain:     "public-quota.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "public-quota.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	privateDomain := models.Domain{
 		Domain:     "private-quota.test",
@@ -1713,10 +1721,12 @@ func TestUserDailyLimitAppliesOnlyToPublicMailboxCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
-		Domain:     "user-public-quota.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "user-public-quota.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	privateDomain := models.Domain{
 		Domain:     "user-private-quota.test",
@@ -1792,10 +1802,12 @@ func TestAdminSessionBypassesPublicMailboxDailyQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
-		Domain:     "admin-public-quota.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "admin-public-quota.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	if err := db.Create(&publicDomain).Error; err != nil {
 		t.Fatal(err)
@@ -1869,10 +1881,12 @@ func TestAdminAPIKeyUsesPublicMailboxDailyQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
-		Domain:     "admin-api-public-quota.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "admin-api-public-quota.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	if err := db.Create(&publicDomain).Error; err != nil {
 		t.Fatal(err)
@@ -1921,10 +1935,12 @@ func TestPublicDomainMailboxLimitFiltersAndEnforces(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicDomain := models.Domain{
-		Domain:     "capped.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "capped.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	if err := db.Create(&publicDomain).Error; err != nil {
 		t.Fatal(err)
@@ -2077,6 +2093,8 @@ func TestInboxPaginationAndMailboxSearch(t *testing.T) {
 		Active:          true,
 		MXVerified:      true,
 		WildcardEnabled: true,
+		PoolMembership:  models.PoolMembershipIn,
+		PoolOrigin:      models.PoolOriginSite,
 	}
 	if err := db.Create(&domain).Error; err != nil {
 		t.Fatal(err)
@@ -4087,11 +4105,13 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 		}
 	}
 	publicDomain := models.Domain{
-		Domain:     "shared-public.test",
-		Mode:       models.DomainModePublic,
-		OwnerID:    &victim.ID,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "shared-public.test",
+		Mode:           models.DomainModePublic,
+		OwnerID:        &victim.ID,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	if err := db.Create(&publicDomain).Error; err != nil {
 		t.Fatal(err)
@@ -4819,6 +4839,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{},
 		&models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{},
 		&models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{},
+		&models.FeedbackTicket{}, &models.FeedbackMessage{},
 		&models.AuditLog{}, &models.SystemQuotaSettings{}, &models.SystemMailPlaneSettings{}, &models.LoginSettings{},
 		&models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{},
 		&models.RemoteMessageTombstone{},

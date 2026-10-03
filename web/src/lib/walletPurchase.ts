@@ -14,3 +14,14 @@ export function clampPurchasable(buyMax: number, ...caps: Array<number | null | 
   }
   return max;
 }
+
+export function clampBuyCount(value: number, buyMin: number, maxPurchasable: number): number {
+  if (!Number.isFinite(value)) {
+    return maxPurchasable >= buyMin ? buyMin : Math.max(0, maxPurchasable);
+  }
+  const next = Math.trunc(value);
+  if (maxPurchasable < buyMin) {
+    return Math.min(Math.max(0, next), Math.max(0, maxPurchasable));
+  }
+  return Math.min(Math.max(next, buyMin), maxPurchasable);
+}

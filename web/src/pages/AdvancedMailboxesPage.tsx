@@ -12,7 +12,7 @@ import {
 import type { RemoteConnection, RemoteFamily } from '../features/remote-mailbox/types';
 import { useAdvancedCatalog, useMailPlanes } from '../hooks/useMailPlanes';
 import { queryKeys } from '../lib/queryKeys';
-import { clampPurchasable, walletRemaining } from '../lib/walletPurchase';
+import { clampBuyCount, clampPurchasable, walletRemaining } from '../lib/walletPurchase';
 import { isSelfBoundConnection, remoteFamilyLabel } from '../lib/remoteFamilies';
 import { useText } from '../locales';
 import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
@@ -94,8 +94,7 @@ export function AdvancedMailboxesPage() {
   const selectedFamily: RemoteFamily | null = selected ? hostedFamilyOf(selected) : null;
 
   useEffect(() => {
-    const upper = Math.max(buyMin, maxPurchasable || buyMin);
-    setBuyCount((current) => Math.min(Math.max(current, buyMin), upper));
+    setBuyCount((current) => clampBuyCount(current, buyMin, maxPurchasable));
   }, [buyMin, maxPurchasable]);
 
   const countValid = buyCount >= buyMin && buyCount <= maxPurchasable && available > 0;
@@ -229,12 +228,12 @@ export function AdvancedMailboxesPage() {
                   <Input
                     controlSize="sm"
                     type="number"
-                    min={buyMin}
-                    max={Math.max(buyMin, maxPurchasable)}
+                    min={Math.min(buyMin, Math.max(0, maxPurchasable))}
+                    max={Math.max(0, maxPurchasable)}
                     value={String(buyCount)}
                     onChange={(event) => {
                       const next = Number(event.target.value);
-                      setBuyCount(Number.isFinite(next) ? Math.trunc(next) : buyMin);
+                      setBuyCount(clampBuyCount(next, buyMin, maxPurchasable));
                     }}
                   />
                 </label>

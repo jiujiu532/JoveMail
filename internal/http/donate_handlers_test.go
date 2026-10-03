@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"jovemail/internal/auth"
 	"jovemail/internal/domainpool"
 	"jovemail/internal/models"
 
@@ -188,6 +189,91 @@ func TestPatchInPoolPrivateRejected(t *testing.T) {
 	handler.patchDomain(c)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestKeepPrivatePublicDomainIsMineNotSite(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "keep-admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	owner := models.User{Email: "keep-owner@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, DailyLimit: 1000}
+	other := models.User{Email: "keep-other@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, DailyLimit: 1000}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	keep := models.Domain{
+		Domain: "keep-private.example.test", Mode: models.DomainModePublic, OwnerID: &owner.ID,
+		Active: true, MXVerified: true, WildcardEnabled: true, WildcardRequested: true,
+		PoolMembership: models.PoolMembershipNone,
+	}
+	site := models.Domain{
+		Domain: "site-pool.example.test", Mode: models.DomainModePublic, OwnerID: &other.ID,
+		Active: true, MXVerified: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite,
+	}
+	if err := db.Create(&keep).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+
+	loginOwner := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "keep-owner@example.com", "password": "password123",
+	}, nil)
+	if loginOwner.Code != http.StatusOK {
+		t.Fatalf("owner login = %d: %s", loginOwner.Code, loginOwner.Body.String())
+	}
+	loginOther := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "keep-other@example.com", "password": "password123",
+	}, nil)
+	if loginOther.Code != http.StatusOK {
+		t.Fatalf("other login = %d: %s", loginOther.Code, loginOther.Body.String())
+	}
+
+	ownerAvail := perform(router, http.MethodGet, "/api/domains/available", nil, sessionHeaders(loginOwner))
+	if ownerAvail.Code != http.StatusOK {
+		t.Fatalf("owner available = %d: %s", ownerAvail.Code, ownerAvail.Body.String())
+	}
+	publicNames, privateNames := decodeAvailableDomainNames(t, ownerAvail.Body.Bytes())
+	if publicNames["keep-private.example.test"] || !publicNames["site-pool.example.test"] {
+		t.Fatalf("keep-private must not enter site catalog: public=%v", publicNames)
+	}
+	if !privateNames["keep-private.example.test"] {
+		t.Fatalf("keep-private must appear in mine: private=%v", privateNames)
+	}
+
+	otherAvail := perform(router, http.MethodGet, "/api/domains/available", nil, sessionHeaders(loginOther))
+	if otherAvail.Code != http.StatusOK {
+		t.Fatalf("other available = %d: %s", otherAvail.Code, otherAvail.Body.String())
+	}
+	otherPublic, otherPrivate := decodeAvailableDomainNames(t, otherAvail.Body.Bytes())
+	if otherPublic["keep-private.example.test"] || otherPrivate["keep-private.example.test"] {
+		t.Fatalf("other user must not see keep-private: public=%v private=%v", otherPublic, otherPrivate)
+	}
+
+	ownerCreate := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
+		"prefix": "mine",
+		"domain": "keep-private.example.test",
+	}, sessionHeaders(loginOwner))
+	if ownerCreate.Code != http.StatusCreated {
+		t.Fatalf("owner generate keep-private = %d: %s", ownerCreate.Code, ownerCreate.Body.String())
+	}
+	otherCreate := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
+		"prefix": "stolen",
+		"domain": "keep-private.example.test",
+	}, sessionHeaders(loginOther))
+	if otherCreate.Code != http.StatusBadRequest {
+		t.Fatalf("other generate keep-private = %d: %s", otherCreate.Code, otherCreate.Body.String())
 	}
 }
 

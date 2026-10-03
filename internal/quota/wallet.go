@@ -16,12 +16,11 @@ const (
 )
 
 // CanBuy 检查平面持有 + 日创建是否还能买 n 只。管理员豁免在 HTTP 层，本函数不跳过。
-// 持有 Used 走 Count 辅助（排除过期），不依赖 usedFor 是否已接线。
+// 持有 Used 走 ResolveDimension（域名含未过期 Count + QuotaForfeitMailboxes）。
 func CanBuy(db *gorm.DB, userID uint, plane string, n int64) error {
 	if n <= 0 {
 		n = 1
 	}
-	now := time.Now()
 	var user models.User
 	if err := db.First(&user, "id = ?", userID).Error; err != nil {
 		return fmt.Errorf("quota: load user %d: %w", userID, err)
@@ -31,40 +30,29 @@ func CanBuy(db *gorm.DB, userID uint, plane string, n int64) error {
 	}
 
 	var holdingDim, dailyDim Dimension
-	var holdingUsed, dailyUsed int64
-	var err error
 	switch plane {
 	case PlaneDomain:
 		holdingDim, dailyDim = DimMailboxesTotal, DimDomainMailboxDaily
-		holdingUsed, err = CountUnexpiredMailboxes(db, userID, now)
-		dailyUsed = UsedDomainMailboxDaily(&user, now)
 	case PlaneAdvancedSite, "advanced":
 		holdingDim, dailyDim = DimAdvancedLeaseTotal, DimAdvancedLeaseDaily
-		holdingUsed, err = CountActiveUnexpiredLeases(db, userID, now)
-		dailyUsed = UsedAdvancedLeaseDaily(&user, now)
 	case PlanePublic:
 		holdingDim, dailyDim = DimPublicBoxTotal, DimPublicBoxDaily
-		holdingUsed, err = CountUnexpiredPublicBoxes(db, userID, now)
-		dailyUsed = UsedPublicBoxDaily(&user, now)
 	default:
 		return fmt.Errorf("quota: unknown wallet plane %q", plane)
-	}
-	if err != nil {
-		return err
 	}
 
 	holding, err := ResolveDimension(db, userID, holdingDim)
 	if err != nil {
 		return err
 	}
-	if err := CheckRemaining(holdingDim, holding.Limit, holdingUsed, n, holding.ResetAt); err != nil {
+	if err := CheckRemaining(holdingDim, holding.Limit, holding.Used, n, holding.ResetAt); err != nil {
 		return err
 	}
 	daily, err := ResolveDimension(db, userID, dailyDim)
 	if err != nil {
 		return err
 	}
-	return CheckRemaining(dailyDim, daily.Limit, dailyUsed, n, daily.ResetAt)
+	return CheckRemaining(dailyDim, daily.Limit, daily.Used, n, daily.ResetAt)
 }
 
 // CheckRemaining 在 Limit>0 且剩余 < n 时返回 *ErrQuotaExhausted。

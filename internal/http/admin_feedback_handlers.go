@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type adminFeedbackTicketView struct {
@@ -105,7 +107,7 @@ func (h *Handler) replyAdminFeedbackTicket(c *gin.Context) {
 	}
 	message, err := h.appendFeedbackMessage(ticket, admin.ID, models.FeedbackAuthorAdmin, body)
 	if err != nil {
-		if err == errFeedbackTicketClosed {
+		if errors.Is(err, errFeedbackTicketClosed) {
 			fail(c, http.StatusConflict, "ticket closed")
 			return
 		}
@@ -136,7 +138,7 @@ func (h *Handler) closeAdminFeedbackTicket(c *gin.Context) {
 	closedNow := false
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var current models.FeedbackTicket
-		if err := tx.First(&current, "id = ?", ticket.ID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", ticket.ID).Error; err != nil {
 			return err
 		}
 		if current.Status == models.FeedbackStatusClosed {

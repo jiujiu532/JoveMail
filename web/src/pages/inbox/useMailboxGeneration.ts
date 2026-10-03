@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { api, postJSON, type QuotaUsageItem } from '../../api';
 import { useMailPlanes } from '../../hooks/useMailPlanes';
 import { queryKeys } from '../../lib/queryKeys';
-import { clampPurchasable, walletRemaining } from '../../lib/walletPurchase';
+import { clampBuyCount, clampPurchasable, walletRemaining } from '../../lib/walletPurchase';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import { notifySuccess } from '../../lib/feedback';
@@ -73,7 +73,7 @@ export function useMailboxGeneration({ apiKey, onGenerated }: MailboxGenerationO
   const ttlMax = Math.max(ttlMin, planes.data?.domain_ttl_max_hours ?? DEFAULT_TTL_MAX);
   const holdingRemain = walletRemaining(quotaUsage.data, 'mailboxes_total');
   const dailyRemain = walletRemaining(quotaUsage.data, 'domain_mailbox_daily');
-  const maxPurchasable = Math.max(buyMin, clampPurchasable(buyMax, holdingRemain, dailyRemain));
+  const maxPurchasable = clampPurchasable(buyMax, holdingRemain, dailyRemain);
 
   const applyGenerated = (email: string, reuse?: boolean) => {
     setEmail(email);
@@ -88,7 +88,7 @@ export function useMailboxGeneration({ apiKey, onGenerated }: MailboxGenerationO
   const generate = useMutation({
     mutationFn: async () => {
       const payload: GenerateEmailRequest = generateRequestRef.current;
-      const nextCount = clamp(count, buyMin, maxPurchasable);
+      const nextCount = clampBuyCount(count, buyMin, maxPurchasable);
       const nextTTL = clamp(ttlHours, ttlMin, ttlMax);
       if (nextCount === 1 && nextTTL === 0) {
         return postJSON<GenerateEmailResponse>('/api/generate-email', payload, { apiKey });
@@ -139,7 +139,7 @@ export function useMailboxGeneration({ apiKey, onGenerated }: MailboxGenerationO
     setDomainName,
     setAddressType,
     setSubdomain,
-    setCount: (value: number) => setCount(clamp(value, buyMin, maxPurchasable)),
+    setCount: (value: number) => setCount(clampBuyCount(value, buyMin, maxPurchasable)),
     setTtlHours: (value: number) => setTtlHours(clamp(value, ttlMin, ttlMax))
   };
 }

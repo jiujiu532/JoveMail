@@ -130,6 +130,24 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 		t.Fatalf("void idempotent = %d %s", again.Code, again.Body.String())
 	}
 
+	afterVoid := httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(afterVoid)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/cdks", nil)
+	c.Set(userContext, &admin)
+	h.listAdminCDKs(c)
+	if afterVoid.Code != http.StatusOK {
+		t.Fatalf("list after void = %d %s", afterVoid.Code, afterVoid.Body.String())
+	}
+	if strings.Contains(afterVoid.Body.String(), plain) {
+		t.Fatal("admin list after void leaked full code")
+	}
+	if !strings.Contains(afterVoid.Body.String(), createdEnv.Data.Items[0].Prefix) {
+		t.Fatal("voided code disappeared from list")
+	}
+	if !strings.Contains(afterVoid.Body.String(), `"void"`) {
+		t.Fatal("voided code missing void status in list")
+	}
+
 	missing := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(missing)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/cdks/99999/void", nil)

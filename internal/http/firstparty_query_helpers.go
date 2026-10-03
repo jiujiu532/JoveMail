@@ -38,6 +38,11 @@ func publicReadyDomainQuery(query *gorm.DB) *gorm.DB {
 	return query.Where(rootReadyDomainSQL+" AND pool_membership = ?", append(publicReadyDomainArgs(), models.PoolMembershipIn)...)
 }
 
+func ownerKeepPrivatePublicDomainQuery(query *gorm.DB, ownerID uint) *gorm.DB {
+	args := append([]interface{}{ownerID, models.PoolMembershipNone}, mailboxCapableDomainArgs(models.DomainModePublic)...)
+	return query.Where("owner_id = ? AND pool_membership = ? AND "+mailboxCapableDomainSQL, args...)
+}
+
 func privateReadyDomainQuery(query *gorm.DB) *gorm.DB {
 	return query.Where(rootReadyDomainSQL, rootReadyDomainArgs(models.DomainModePrivate)...)
 }
@@ -317,6 +322,9 @@ func (h *Handler) selectDomainForActor(input string, actor *requestActor) (*mode
 			}
 			return nil, fmt.Errorf("该私有域名仅域名所有者可使用")
 		}
+		if !h.actorMayUseSpecifiedPublicDomain(d, actor) {
+			return nil, fmt.Errorf("域名不存在或当前 API key 无权使用该域名")
+		}
 		return &d, nil
 	}
 	var domains []models.Domain
@@ -357,6 +365,9 @@ func (h *Handler) selectWildcardDomainForActor(input string, actor *requestActor
 			}
 			return nil, fmt.Errorf("private domain can only be used by the domain owner")
 		}
+		if !h.actorMayUseSpecifiedPublicDomain(d, actor) {
+			return nil, fmt.Errorf("domain does not exist or current API key cannot use it")
+		}
 		return &d, nil
 	}
 
@@ -367,6 +378,11 @@ func (h *Handler) selectWildcardDomainForActor(input string, actor *requestActor
 			return nil, err
 		}
 		candidates = append(candidates, privateDomains...)
+		var keepPrivate []models.Domain
+		if err := ownerKeepPrivatePublicDomainQuery(h.DB.Order("domain asc"), ownerID).Where("wildcard_enabled = ?", true).Find(&keepPrivate).Error; err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, keepPrivate...)
 	}
 
 	var publicDomains []models.Domain
@@ -383,6 +399,13 @@ func (h *Handler) selectWildcardDomainForActor(input string, actor *requestActor
 	}
 	index := randomIndex(len(candidates))
 	return &candidates[index], nil
+}
+
+func (h *Handler) actorMayUseSpecifiedPublicDomain(d models.Domain, actor *requestActor) bool {
+	if d.PoolMembership == models.PoolMembershipIn {
+		return true
+	}
+	return h.canViewDomain(actor, d)
 }
 
 func (h *Handler) mailboxOwnerID(actor *requestActor) (uint, error) {

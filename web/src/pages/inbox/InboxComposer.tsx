@@ -130,7 +130,7 @@ export function InboxComposer({
           onChange={(event) => onTtlHoursChange(Number(event.target.value))}
         />
       </label>
-      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || noDomainsAvailable}>
+      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || noDomainsAvailable || count < buyMin || count > buyMax}>
         {isGenerating ? <Loader2 size={16} className="animate-spin" /> : <MailPlus size={16} />}
         {text.inbox.generate}
       </button>

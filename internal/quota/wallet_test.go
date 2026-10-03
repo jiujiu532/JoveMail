@@ -72,6 +72,18 @@ func TestCanBuyRejectsOverRemainingWithoutConsume(t *testing.T) {
 	}
 }
 
+func TestCanBuyCountsForfeitMailboxes(t *testing.T) {
+	db := openQuotaTestDB(t)
+	if err := db.AutoMigrate(&models.RemotePoolAssignment{}, &models.PublicMailbox{}); err != nil {
+		t.Fatal(err)
+	}
+	seedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":2,"domain_mailbox_daily":10}`)
+	user := quotaUser(t, db, func(u *models.User) {
+		u.QuotaForfeitMailboxes = 2
+	})
+	requireExhausted(t, CanBuy(db, user.ID, PlaneDomain, 1), DimMailboxesTotal)
+}
+
 func TestCountUnexpiredMailboxesSkipsExpired(t *testing.T) {
 	db := openQuotaTestDB(t)
 	user := quotaUser(t, db, nil)

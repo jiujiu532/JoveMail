@@ -8,7 +8,6 @@ import (
 
 	"jovemail/internal/config"
 	"jovemail/internal/models"
-	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 )
@@ -97,7 +96,7 @@ func TestEnsureBillingSchemaSeedsFreePlanIdempotently(t *testing.T) {
 		"mailbox_retention_days":   7,
 		"message_size_mb":          5,
 		"webhook_deliveries_daily": 100,
-		"storage_bytes":           0,
+		"storage_bytes":            0,
 	}
 	if len(quota) != len(want) {
 		t.Fatalf("free plan quota dimensions = %d (%v), want %d", len(quota), quota, len(want))
@@ -226,11 +225,8 @@ func TestFreePlanQuotaFloorsCoverLegacyUsage(t *testing.T) {
 	if err := json.Unmarshal([]byte(FreePlanQuotaJSON), &quotaMap); err != nil {
 		t.Fatalf("FreePlanQuotaJSON invalid: %v", err)
 	}
-	for _, dim := range quota.AllDimensions() {
-		if _, ok := quotaMap[string(dim)]; !ok {
-			t.Fatalf("FreePlanQuotaJSON missing dimension %q", dim)
-		}
-	}
+	// 钱包新维缺键=无限；EnsureBillingSchema 不 UPDATE 已有套餐行。
+	// Free JSON 只保证存量基线维，不要求覆盖 AllDimensions。
 	floors := map[string]int64{
 		"mailboxes_total":          10,
 		"public_mailbox_daily":     15,
@@ -244,7 +240,7 @@ func TestFreePlanQuotaFloorsCoverLegacyUsage(t *testing.T) {
 		"mailbox_retention_days":   7,
 		"message_size_mb":          5,
 		"webhook_deliveries_daily": 100,
-		"storage_bytes":           0,
+		"storage_bytes":            0,
 	}
 	if len(quotaMap) != len(floors) {
 		t.Fatalf("FreePlanQuotaJSON has %d dimensions (%v), want %d", len(quotaMap), quotaMap, len(floors))

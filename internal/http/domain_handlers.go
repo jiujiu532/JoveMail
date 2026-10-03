@@ -272,6 +272,12 @@ func (h *Handler) availableDomains(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	var keepPrivate []models.Domain
+	if err := ownerKeepPrivatePublicDomainQuery(h.DB.Order("domain asc"), ownerID).Find(&keepPrivate).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	privateDomains = append(privateDomains, keepPrivate...)
 	ok(c, availableDomainsResponse{
 		Domains:                 domainNames(legacyPublicDomains),
 		PublicDomains:           availableDomainDTOsWithCountsOrEmpty(h.DB, publicDomains),

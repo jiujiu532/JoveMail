@@ -75,6 +75,40 @@ func TestGenerateEmailStillCreatesOneRow(t *testing.T) {
 	}
 }
 
+func TestGenerateEmailIgnoresCountField(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{Email: "wallet-gen-count@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "wallet-count.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	handler, engine := domainPurchaseTestHandler(t, db)
+	headers := purchaseSessionHeaders(t, handler, user)
+	resp := perform(engine, http.MethodPost, "/api/generate-email", map[string]any{
+		"prefix": "alpha", "domain": "wallet-count.test", "count": 5,
+	}, headers)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("generate = %d %s", resp.Code, resp.Body.String())
+	}
+	if countFirstPartyMailboxes(t, db) != 1 {
+		t.Fatalf("mailbox rows = %d, want 1 when count is ignored", countFirstPartyMailboxes(t, db))
+	}
+	var reloaded models.User
+	if err := db.First(&reloaded, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.DomainMailboxToday != 1 {
+		t.Fatalf("DomainMailboxToday = %d, want 1", reloaded.DomainMailboxToday)
+	}
+}
+
 func TestGenerateEmailPublicDomainStillCountsPublicMailboxDaily(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
@@ -155,6 +189,58 @@ func TestDomainCatalogPurchaseCreatesNAndConsumesDaily(t *testing.T) {
 	}
 	if reloaded.DomainMailboxToday != 3 {
 		t.Fatalf("DomainMailboxToday = %d, want 3", reloaded.DomainMailboxToday)
+	}
+}
+
+func TestDomainCatalogPurchasePublicDomainConsumesPublicMailboxDaily(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{Email: "wallet-batch-public@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	plan := models.Plan{Code: "wallet-public-mx", Name: "wallet-public-mx", IsActive: true, QuotaJSON: `{"mailboxes_total":10,"domain_mailbox_daily":10,"public_mailbox_daily":2}`}
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(24 * time.Hour)
+	if err := db.Model(&user).Updates(map[string]any{"plan_id": plan.ID, "plan_expires_at": expires}).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{
+		Domain: "wallet-batch-public.test", Mode: models.DomainModePublic, Active: true, MXVerified: true,
+		PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite,
+	}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	handler, engine := domainPurchaseTestHandler(t, db)
+	headers := purchaseSessionHeaders(t, handler, user)
+	okResp := perform(engine, http.MethodPost, "/api/domain-catalog/purchase", map[string]any{
+		"domain": "wallet-batch-public.test", "count": 2, "ttl_hours": 0,
+	}, headers)
+	if okResp.Code != http.StatusCreated {
+		t.Fatalf("public batch = %d %s", okResp.Code, okResp.Body.String())
+	}
+	var reloaded models.User
+	if err := db.First(&reloaded, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.PublicMailboxToday != 2 {
+		t.Fatalf("PublicMailboxToday = %d, want 2", reloaded.PublicMailboxToday)
+	}
+	if reloaded.DomainMailboxToday != 2 {
+		t.Fatalf("DomainMailboxToday = %d, want 2", reloaded.DomainMailboxToday)
+	}
+	over := perform(engine, http.MethodPost, "/api/domain-catalog/purchase", map[string]any{
+		"domain": "wallet-batch-public.test", "count": 1, "ttl_hours": 0,
+	}, headers)
+	assertQuotaExhausted(t, over, "public_mailbox_daily")
+	if countFirstPartyMailboxes(t, db) != 2 {
+		t.Fatalf("over public daily created extra rows: %d", countFirstPartyMailboxes(t, db))
 	}
 }
 

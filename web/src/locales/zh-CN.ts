@@ -1887,7 +1887,8 @@ const zhCN = {
     colTime: '时间',
     typeBalance: '余额',
     typePlan: '套餐',
-    typeAddon: '加油包'
+    typeAddon: '加油包',
+    quotaHint: '额度用尽也可以来兑码；升级仍走套餐定价。'
   },
   adminCdk: {
     desc: '生成兑换码。完整码只出现一次，关闭后无法再看。',

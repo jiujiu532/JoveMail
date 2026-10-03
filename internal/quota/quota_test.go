@@ -594,6 +594,25 @@ func TestStorageExtraAppliesAfterCap(t *testing.T) {
 	}
 }
 
+func TestStorageOverrideDoesNotCoverExtra(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"storage_bytes":50}`)
+	user := quotaUser(t, db, nil)
+	if err := db.Create(&models.UserQuotaOverride{UserID: user.ID, Dimension: string(DimStorageBytes), Limit: 50}).Error; err != nil {
+		t.Fatal(err)
+	}
+	SetStorageAddOn(func(_ *gorm.DB, _ uint) int64 { return 100 })
+	t.Cleanup(func() { SetStorageAddOn(nil) })
+
+	storage, err := ResolveDimension(db, user.ID, DimStorageBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage.Limit != 150 {
+		t.Fatalf("storage_bytes = %d, want override 50 + extra 100", storage.Limit)
+	}
+}
+
 func TestMailboxesUsedExcludesExpiredAndAddsForfeit(t *testing.T) {
 	db := openQuotaTestDB(t)
 	seedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":10,"domains":5}`)

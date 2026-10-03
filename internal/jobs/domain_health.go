@@ -51,7 +51,11 @@ type domainCheckOutcome struct {
 }
 
 func NewDomainHealthJob(db *gorm.DB, checker domain.DNSChecker, hub *events.Hub) *DomainHealthJob {
-	return &DomainHealthJob{DB: db, Checker: checker, Hub: hub}
+	return NewDomainHealthJobWithStore(db, checker, hub, nil)
+}
+
+func NewDomainHealthJobWithStore(db *gorm.DB, checker domain.DNSChecker, hub *events.Hub, store domainpool.BlobStore) *DomainHealthJob {
+	return &DomainHealthJob{DB: db, Checker: checker, Hub: hub, MailStore: store}
 }
 
 func StartDomainHealthMonitor(ctx context.Context, job *DomainHealthJob) {

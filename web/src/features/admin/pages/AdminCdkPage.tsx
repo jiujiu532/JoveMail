@@ -244,7 +244,7 @@ function IssueCDKDialog({
   const [dimension, setDimension] = useState('storage_bytes');
   const [extra, setExtra] = useState('104857600');
   const [deadlineHours, setDeadlineHours] = useState('24');
-  const [maxUses, setMaxUses] = useState('1');
+  const [maxUses, setMaxUses] = useState('100');
   const [count, setCount] = useState('1');
   const [batch, setBatch] = useState('');
   const [expiresNever, setExpiresNever] = useState(true);
@@ -272,7 +272,7 @@ function IssueCDKDialog({
     setDimension('storage_bytes');
     setExtra('104857600');
     setDeadlineHours('24');
-    setMaxUses('1');
+    setMaxUses('100');
     setCount('1');
     setBatch('');
     setExpiresNever(true);

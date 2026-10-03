@@ -1886,7 +1886,8 @@ const enUS: typeof zhCN = {
     colTime: 'Time',
     typeBalance: 'Balance',
     typePlan: 'Plan',
-    typeAddon: 'Add-on'
+    typeAddon: 'Add-on',
+    quotaHint: 'You can also redeem a code when quota runs out; upgrades still go to pricing.'
   },
   adminCdk: {
     desc: 'Issue codes. The full code is shown once and cannot be recovered after you close the dialog.',

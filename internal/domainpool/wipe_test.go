@@ -396,6 +396,72 @@ func TestWipeWrongIDDoesNotDeleteOtherDomain(t *testing.T) {
 	}
 }
 
+func TestGrantPrizePlanSetsExpiresAt(t *testing.T) {
+	db := donateTestDB(t)
+	user := models.User{Email: "prize@example.test", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	plan := models.Plan{Code: models.PlanCodePlus, Name: "plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10}`}
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	ledger := models.DonateDomainLedger{
+		UserID: user.ID, Domain: "prize.example.test", Stage: models.DonateStageJunior,
+		Status: models.DonateLedgerActive, EligibleFrom: time.Now(),
+	}
+	if err := db.Create(&ledger).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	timed := models.DonateDomainDraw{
+		LedgerID: ledger.ID, UserID: user.ID, Stage: models.DonateStageJunior,
+		PrizeID: "plus-7", PrizeKind: models.DonatePrizePlan, Granted: true,
+	}
+	if err := db.Create(&timed).Error; err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	if err := grantPrize(db, &ledger, timed, PrizeSpec{
+		ID: "plus-7", Kind: models.DonatePrizePlan, PlanID: plan.ID, PlanDays: 7,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+	var grant models.DonateRewardGrant
+	if err := db.Where("draw_id = ?", timed.ID).First(&grant).Error; err != nil {
+		t.Fatal(err)
+	}
+	if grant.ExpiresAt == nil {
+		t.Fatal("PlanDays>0 must set ExpiresAt")
+	}
+	wantMin := before.AddDate(0, 0, 7).Add(-time.Second)
+	wantMax := after.AddDate(0, 0, 7).Add(time.Second)
+	if grant.ExpiresAt.Before(wantMin) || grant.ExpiresAt.After(wantMax) {
+		t.Fatalf("expires=%s want between %s and %s", grant.ExpiresAt, wantMin, wantMax)
+	}
+
+	permanent := models.DonateDomainDraw{
+		LedgerID: ledger.ID, UserID: user.ID, Stage: models.DonateStageJunior,
+		PrizeID: "plus-perm", PrizeKind: models.DonatePrizePlan, Granted: true,
+	}
+	if err := db.Create(&permanent).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := grantPrize(db, &ledger, permanent, PrizeSpec{
+		ID: "plus-perm", Kind: models.DonatePrizePlan, PlanID: plan.ID, PlanDays: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var forever models.DonateRewardGrant
+	if err := db.Where("draw_id = ?", permanent.ID).First(&forever).Error; err != nil {
+		t.Fatal(err)
+	}
+	if forever.ExpiresAt != nil {
+		t.Fatalf("PlanDays=0 must be permanent, got %v", forever.ExpiresAt)
+	}
+}
+
 func TestUsedHelpersDocumentForfeit(t *testing.T) {
 	user := models.User{QuotaForfeitMailboxes: 2, QuotaForfeitDomains: 1}
 	if got := UsedMailboxesTotal(3, user); got != 5 {

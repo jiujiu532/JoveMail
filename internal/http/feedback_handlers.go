@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -123,6 +125,10 @@ func (h *Handler) createFeedbackTicket(c *gin.Context) {
 	}
 	var message models.FeedbackMessage
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var owner models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&owner, "id = ?", user.ID).Error; err != nil {
+			return err
+		}
 		var openCount int64
 		if err := tx.Model(&models.FeedbackTicket{}).
 			Where("user_id = ? AND status = ?", user.ID, models.FeedbackStatusOpen).
@@ -145,7 +151,7 @@ func (h *Handler) createFeedbackTicket(c *gin.Context) {
 		return tx.Create(&message).Error
 	})
 	if err != nil {
-		if err == errTooManyOpenFeedbackTickets {
+		if errors.Is(err, errTooManyOpenFeedbackTickets) {
 			fail(c, http.StatusBadRequest, "too many open tickets")
 			return
 		}
@@ -189,7 +195,7 @@ func (h *Handler) replyFeedbackTicket(c *gin.Context) {
 	}
 	message, err := h.appendFeedbackMessage(ticket, user.ID, models.FeedbackAuthorUser, body)
 	if err != nil {
-		if err == errFeedbackTicketClosed {
+		if errors.Is(err, errFeedbackTicketClosed) {
 			fail(c, http.StatusConflict, "ticket closed")
 			return
 		}
@@ -210,7 +216,7 @@ func (h *Handler) loadOwnedFeedbackTicket(c *gin.Context, userID uint, withMessa
 	var ticket models.FeedbackTicket
 	err = h.DB.Where("id = ? AND user_id = ?", id, userID).First(&ticket).Error
 	if err != nil {
-		fail(c, http.StatusNotFound, "not_found")
+		fail(c, http.StatusNotFound, "ticket not found")
 		return nil, nil, false
 	}
 	if !withMessages {
@@ -232,7 +238,7 @@ func (h *Handler) loadFeedbackTicketByID(c *gin.Context, withMessages bool) (*mo
 	}
 	var ticket models.FeedbackTicket
 	if err := h.DB.Preload("User").First(&ticket, "id = ?", id).Error; err != nil {
-		fail(c, http.StatusNotFound, "not_found")
+		fail(c, http.StatusNotFound, "ticket not found")
 		return nil, nil, false
 	}
 	if !withMessages {
@@ -277,7 +283,7 @@ func (h *Handler) appendFeedbackMessage(ticket *models.FeedbackTicket, authorID 
 	}
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var current models.FeedbackTicket
-		if err := tx.First(&current, "id = ?", ticket.ID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", ticket.ID).Error; err != nil {
 			return err
 		}
 		if current.Status != models.FeedbackStatusOpen {
@@ -298,8 +304,8 @@ func (h *Handler) appendFeedbackMessage(ticket *models.FeedbackTicket, authorID 
 		ticket.Status = current.Status
 		return nil
 	})
-	if err == errFeedbackTicketClosed {
-		return models.FeedbackMessage{}, err
+	if errors.Is(err, errFeedbackTicketClosed) {
+		return models.FeedbackMessage{}, errFeedbackTicketClosed
 	}
 	return message, err
 }

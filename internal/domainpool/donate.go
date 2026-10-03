@@ -13,12 +13,12 @@ import (
 )
 
 var (
-	ErrAlreadyInPool   = errors.New("domain is already in the site pool")
-	ErrDonateBlocked   = errors.New("donate blocked")
-	ErrDomainUnready   = errors.New("domain is not verified")
-	ErrActiveLedger    = errors.New("an active donate ledger already exists")
-	ErrLedgerNotFound  = errors.New("ledger not found")
-	ErrLedgerNotOwned  = errors.New("ledger not found")
+	ErrAlreadyInPool  = errors.New("domain is already in the site pool")
+	ErrDonateBlocked  = errors.New("donate blocked")
+	ErrDomainUnready  = errors.New("domain is not verified")
+	ErrActiveLedger   = errors.New("an active donate ledger already exists")
+	ErrLedgerNotFound = errors.New("ledger not found")
+	ErrLedgerNotOwned = errors.New("ledger not found")
 )
 
 // DonateDomain 把属主域名捐入站点池。private 会改成 public。封禁 409。
@@ -88,10 +88,10 @@ func DonateDomain(tx *gorm.DB, user models.User, domain models.Domain) (models.D
 }
 
 type DrawResult struct {
-	Draw     models.DonateDomainDraw
-	Prize    PrizeSpec
-	Ledger   models.DonateDomainLedger
-	Granted  bool
+	Draw    models.DonateDomainDraw
+	Prize   PrizeSpec
+	Ledger  models.DonateDomainLedger
+	Granted bool
 }
 
 func DrawOnce(tx *gorm.DB, userID, ledgerID uint) (DrawResult, error) {
@@ -200,12 +200,18 @@ func grantPrize(tx *gorm.DB, ledger *models.DonateDomainLedger, draw models.Dona
 		}).Error
 	case models.DonatePrizePlan:
 		planID := prize.PlanID
+		var expires *time.Time
+		if prize.PlanDays > 0 {
+			at := now.AddDate(0, 0, prize.PlanDays)
+			expires = &at
+		}
 		return tx.Create(&models.DonateRewardGrant{
-			UserID:   ledger.UserID,
-			DrawID:   draw.ID,
-			Kind:     models.DonateRewardKindPlan,
-			PlanID:   &planID,
-			PlanDays: prize.PlanDays,
+			UserID:    ledger.UserID,
+			DrawID:    draw.ID,
+			Kind:      models.DonateRewardKindPlan,
+			PlanID:    &planID,
+			PlanDays:  prize.PlanDays,
+			ExpiresAt: expires,
 		}).Error
 	case models.DonatePrizeRedraw:
 		ledger.DrawsAvailable++

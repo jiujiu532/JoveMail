@@ -19,7 +19,7 @@ import type { PublicCredentialOrigin, PublicSource, PublicSourceId } from '../fe
 import { useMailPlanes } from '../hooks/useMailPlanes';
 import { buildEmailSrcDoc } from '../lib/emailHtml';
 import { queryKeys } from '../lib/queryKeys';
-import { clampPurchasable, walletRemaining } from '../lib/walletPurchase';
+import { clampBuyCount, clampPurchasable, walletRemaining } from '../lib/walletPurchase';
 import { useText } from '../locales';
 import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
 import '../styles/inbox.css';
@@ -109,7 +109,7 @@ export function PublicMailboxesPage() {
   const ttlMax = Math.max(ttlMin, sourcesQuery.data?.ttl_max_hours ?? DEFAULT_TTL_MAX);
   const holdingRemain = walletRemaining(quotaUsage.data, 'public_box_total');
   const dailyRemain = walletRemaining(quotaUsage.data, 'public_box_daily');
-  const maxPurchasable = Math.max(buyMin, clampPurchasable(buyMax, holdingRemain, dailyRemain));
+  const maxPurchasable = clampPurchasable(buyMax, holdingRemain, dailyRemain);
   const boxes = boxesQuery.data ?? [];
   const selectedBox = boxes.find((row) => row.id === selectedMailboxId) ?? null;
   const credential = purchaseCredentialFor(selectedSource, credentialChoice);
@@ -117,7 +117,7 @@ export function PublicMailboxesPage() {
   const userConfigured = Boolean(selectedSource?.user_configured);
 
   useEffect(() => {
-    setBuyCount((current) => clamp(current, buyMin, maxPurchasable));
+    setBuyCount((current) => clampBuyCount(current, buyMin, maxPurchasable));
   }, [buyMin, maxPurchasable]);
 
   useEffect(() => {
@@ -307,10 +307,10 @@ export function PublicMailboxesPage() {
                 <Input
                   controlSize="sm"
                   type="number"
-                  min={buyMin}
-                  max={maxPurchasable}
+                  min={Math.min(buyMin, Math.max(0, maxPurchasable))}
+                  max={Math.max(0, maxPurchasable)}
                   value={String(buyCount)}
-                  onChange={(event) => setBuyCount(clamp(Number(event.target.value), buyMin, maxPurchasable))}
+                  onChange={(event) => setBuyCount(clampBuyCount(Number(event.target.value), buyMin, maxPurchasable))}
                 />
               </label>
               <label className="grid gap-1 text-sm">

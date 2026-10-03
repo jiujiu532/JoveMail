@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"jovemail/internal/auth"
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -115,7 +116,7 @@ func TestFeedbackCreateListGetIsolation(t *testing.T) {
 	if otherGet.Code != http.StatusNotFound {
 		t.Fatalf("other get = %d, want 404", otherGet.Code)
 	}
-	if !strings.Contains(otherGet.Body.String(), "not_found") {
+	if !strings.Contains(otherGet.Body.String(), "ticket not found") {
 		t.Fatalf("other get error = %s", otherGet.Body.String())
 	}
 
@@ -238,5 +239,57 @@ func TestFeedbackReplyClosedConflict(t *testing.T) {
 	}
 	if !strings.Contains(reply.Body.String(), "ticket closed") {
 		t.Fatalf("closed reply error = %s", reply.Body.String())
+	}
+}
+
+func TestFeedbackAPIKeyRejectedAndDoesNotConsumeQuota(t *testing.T) {
+	db := httpTestDB(t)
+	migrateFeedbackDesk(t, db)
+	owner := createShareTestUser(t, db, "feedback-key-owner@example.test")
+	key, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "feedback-session-key", 10, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+
+	for _, request := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/api/feedback/tickets", nil},
+		{http.MethodPost, "/api/feedback/tickets", map[string]any{"subject": "API Key", "body": "should not create"}},
+		{http.MethodGet, "/api/feedback/tickets/1", nil},
+		{http.MethodPost, "/api/feedback/tickets/1/replies", map[string]any{"body": "should not reply"}},
+	} {
+		response := perform(router, request.method, request.path, request.body, map[string]string{"X-API-Key": plain})
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s with API key only = %d, want 401: %s", request.method, request.path, response.Code, response.Body.String())
+		}
+		if !strings.Contains(response.Body.String(), "login required") {
+			t.Fatalf("%s %s response did not require login: %s", request.method, request.path, response.Body.String())
+		}
+	}
+
+	var tickets int64
+	if err := db.Model(&models.FeedbackTicket{}).Count(&tickets).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tickets != 0 {
+		t.Fatalf("API key created %d feedback tickets", tickets)
+	}
+	var refreshed models.APIKey
+	if err := db.First(&refreshed, key.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.UsedToday != 0 || refreshed.TotalUsed != 0 || refreshed.LastUsedAt != nil {
+		t.Fatalf("feedback API key requests consumed quota: used_today=%d total_used=%d last_used_at=%v", refreshed.UsedToday, refreshed.TotalUsed, refreshed.LastUsedAt)
+	}
+	var usageLogs int64
+	if err := db.Model(&models.APIUsageLog{}).Where("api_key_id = ?", key.ID).Count(&usageLogs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if usageLogs != 0 {
+		t.Fatalf("feedback API key requests wrote %d APIUsageLog rows", usageLogs)
 	}
 }

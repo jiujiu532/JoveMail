@@ -14,6 +14,7 @@ import (
 
 func TestWebSessionOnlyRoutesRejectAPIKeyAndDoNotConsumeQuota(t *testing.T) {
 	db := httpTestDB(t)
+	migrateCDKHTTPTables(t, db)
 	owner := createShareTestUser(t, db, "web-session-owner@example.test")
 	domain := models.Domain{
 		Domain:     "web-session.test",
@@ -52,6 +53,8 @@ func TestWebSessionOnlyRoutesRejectAPIKeyAndDoNotConsumeQuota(t *testing.T) {
 		{http.MethodGet, "/api/mail-planes"},
 		{http.MethodGet, "/api/advanced-catalog"},
 		{http.MethodPost, "/api/advanced-catalog/purchase"},
+		{http.MethodPost, "/api/cdk/redeem"},
+		{http.MethodGet, "/api/cdk/redemptions"},
 	} {
 		response := perform(router, request.method, request.path, nil, map[string]string{"X-API-Key": plain})
 		if response.Code != http.StatusUnauthorized {
@@ -93,6 +96,7 @@ func TestWebSessionOnlyRoutesRejectAPIKeyAndDoNotConsumeQuota(t *testing.T) {
 		{http.MethodPatch, "/api/announcements/" + uintPath(announcement.ID) + "/read"},
 		{http.MethodGet, "/api/mail-planes"},
 		{http.MethodGet, "/api/advanced-catalog"},
+		{http.MethodGet, "/api/cdk/redemptions"},
 	} {
 		response := perform(router, request.method, request.path, nil, headers)
 		if response.Code != http.StatusOK {

@@ -34,6 +34,9 @@ func openCDKTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&models.User{},
 		&models.Plan{},
+		&models.UserQuotaOverride{},
+		&models.SystemQuotaSettings{},
+		&models.Message{},
 		&models.CDK{},
 		&models.CDKRedemption{},
 		&models.UserPlanGrant{},
@@ -197,6 +200,69 @@ func TestRedeemSamePlanDoesNotTouchUserPlanSlot(t *testing.T) {
 	}
 }
 
+func TestRedeemOtherPlanStacksWithoutWritingPaymentSlot(t *testing.T) {
+	db := openCDKTestDB(t)
+	plus := models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10,"api_call_daily":1000}`}
+	if err := db.Create(&plus).Error; err != nil {
+		t.Fatal(err)
+	}
+	pro := models.Plan{Code: models.PlanCodePro, Name: "Pro", IsActive: true, QuotaJSON: `{"mailboxes_total":40,"api_call_daily":5000}`}
+	if err := db.Create(&pro).Error; err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(10 * 24 * time.Hour)
+	user := models.User{
+		Email:         "stack@example.test",
+		PasswordHash:  "x",
+		Role:          models.UserRoleUser,
+		Enabled:       true,
+		PlanID:        &plus.ID,
+		PlanExpiresAt: &expires,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(planPayload{PlanID: pro.ID, DurationDays: 1})
+	issued, err := Issue(db, IssueSpec{Type: models.CDKTypePlan, Payload: payload, MaxUses: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Redeem(db, user.ID, issued.Plain); err != nil {
+		t.Fatal(err)
+	}
+
+	var fresh models.User
+	if err := db.First(&fresh, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fresh.PlanID == nil || *fresh.PlanID != plus.ID {
+		t.Fatalf("plan_id changed to %v", fresh.PlanID)
+	}
+	if fresh.PlanExpiresAt == nil || !fresh.PlanExpiresAt.Equal(expires) {
+		t.Fatalf("plan_expires_at changed")
+	}
+
+	boxes, err := quota.ResolveDimension(db, user.ID, quota.DimMailboxesTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxes.Limit != 40 {
+		t.Fatalf("mailboxes_total = %d, want max(plus 10, pro grant 40)", boxes.Limit)
+	}
+
+	past := time.Now().Add(-time.Minute)
+	if err := db.Model(&models.UserPlanGrant{}).Where("user_id = ? AND plan_id = ?", user.ID, pro.ID).Update("expires_at", past).Error; err != nil {
+		t.Fatal(err)
+	}
+	boxes, err = quota.ResolveDimension(db, user.ID, quota.DimMailboxesTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxes.Limit != 10 {
+		t.Fatalf("after pro grant expiry mailboxes_total = %d, want plus 10", boxes.Limit)
+	}
+}
+
 func TestRedeemPermanentSamePlanDoesNotExtend(t *testing.T) {
 	db := openCDKTestDB(t)
 	plan := models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10}`}
@@ -305,10 +371,129 @@ func TestAddonInsertsMultipleRowsAndStorageSum(t *testing.T) {
 	}
 }
 
+func TestStorageAddonSurvivesPaidPlanExpiry(t *testing.T) {
+	db := openCDKTestDB(t)
+	free := models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50,"mailboxes_total":2}`}
+	if err := db.Create(&free).Error; err != nil {
+		t.Fatal(err)
+	}
+	plus := models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"storage_bytes":80,"mailboxes_total":10}`}
+	if err := db.Create(&plus).Error; err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(24 * time.Hour)
+	user := models.User{
+		Email:         "addon-after-plan@example.test",
+		PasswordHash:  "x",
+		Role:          models.UserRoleUser,
+		Enabled:       true,
+		PlanID:        &plus.ID,
+		PlanExpiresAt: &expires,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(addonPayload{
+		Dimension:     string(quota.DimStorageBytes),
+		Extra:         100,
+		DeadlineHours: 24,
+	})
+	issued, err := Issue(db, IssueSpec{Type: models.CDKTypeAddon, Payload: payload, MaxUses: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Redeem(db, user.ID, issued.Plain); err != nil {
+		t.Fatal(err)
+	}
+	quota.SetStorageAddOn(SumUnexpiredStorageExtra)
+	t.Cleanup(func() { quota.SetStorageAddOn(nil) })
+
+	storage, err := quota.ResolveDimension(db, user.ID, quota.DimStorageBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage.Limit != 180 {
+		t.Fatalf("storage_bytes = %d, want plus 80 + extra 100", storage.Limit)
+	}
+
+	past := time.Now().Add(-time.Minute)
+	if err := db.Model(&models.User{}).Where("id = ?", user.ID).Update("plan_expires_at", past).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := SumUnexpiredStorageExtra(db, user.ID); got != 100 {
+		t.Fatalf("storage extra after plan expiry = %d, want 100", got)
+	}
+	storage, err = quota.ResolveDimension(db, user.ID, quota.DimStorageBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage.Limit != 150 {
+		t.Fatalf("storage_bytes after plan expiry = %d, want free 50 + extra 100", storage.Limit)
+	}
+}
+
 func TestIssueRejectsUnknownType(t *testing.T) {
 	db := openCDKTestDB(t)
 	_, err := Issue(db, IssueSpec{Type: "gift", Payload: []byte(`{"cents":1}`), MaxUses: 1})
 	if err == nil {
 		t.Fatal("expected unknown type error")
+	}
+}
+
+func TestRedeemStorageAddonDropStopsWriteImmediately(t *testing.T) {
+	db := openCDKTestDB(t)
+	plan := models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50}`}
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	user := createUser(t, db, "storage-addon@example.test")
+	msg := models.Message{
+		ID:                 "cdk-addon-used",
+		Recipient:          "cdk-addon-used@example.test",
+		RecipientLocal:     "cdk-addon-used",
+		RecipientDomain:    "example.test",
+		RootDomain:         "example.test",
+		OwnerID:            &user.ID,
+		FromAddress:        "from@example.test",
+		Subject:            "cdk-addon-used",
+		OccupiedBytes:      120,
+		OccupiedBytesReady: true,
+		ExpiresAt:          time.Now().Add(time.Hour),
+	}
+	if err := db.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota.SetStorageAddOn(SumUnexpiredStorageExtra)
+	t.Cleanup(func() { quota.SetStorageAddOn(nil) })
+
+	grant := models.UserAddonGrant{
+		UserID:    user.ID,
+		Dimension: string(quota.DimStorageBytes),
+		Extra:     100,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := db.Create(&grant).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := quota.AllowWrite(db, user.ID, 1); err != nil {
+		t.Fatalf("plan 50 + extra 100 with used 120 should allow, got %v", err)
+	}
+
+	past := time.Now().Add(-time.Minute)
+	if err := db.Model(&grant).Update("expires_at", past).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := quota.AllowWrite(db, user.ID, 1); err == nil {
+		t.Fatal("expired storage addon should exhaust immediately")
+	} else if !quota.IsQuotaExhausted(err) {
+		t.Fatalf("want quota exhausted, got %v", err)
+	}
+
+	var still int64
+	if err := db.Model(&models.Message{}).Where("id = ?", msg.ID).Count(&still).Error; err != nil {
+		t.Fatal(err)
+	}
+	if still != 1 {
+		t.Fatalf("expired addon must not delete mail, messages = %d", still)
 	}
 }

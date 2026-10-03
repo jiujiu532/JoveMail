@@ -68,6 +68,7 @@ export function RedeemPage() {
           <Button type="submit" loading={redeem.isPending} disabled={!code.trim()}>
             {text.redeem.submit}
           </Button>
+          <p className="text-xs text-[var(--muted)]">{text.redeem.quotaHint}</p>
         </form>
       </Panel>
       <Panel className="automation-panel">

@@ -22,6 +22,9 @@ func (h *Handler) downloadEmailAttachment(c *gin.Context) {
 	if _, _, allowed := h.authorizeInbox(c, msg.Recipient); !allowed {
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
+		return
+	}
 	canAccess, err := h.actorCanAccessMessage(h.currentActor(c), msg)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -68,6 +71,9 @@ func (h *Handler) downloadEmailRaw(c *gin.Context) {
 		return
 	}
 	if _, _, allowed := h.authorizeInbox(c, msg.Recipient); !allowed {
+		return
+	}
+	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
 		return
 	}
 	canAccess, err := h.actorCanAccessMessage(h.currentActor(c), msg)

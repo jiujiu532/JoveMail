@@ -74,12 +74,11 @@ func Run(ctx context.Context) error {
 	hub := events.NewHub()
 	resolver := domain.Resolver{DB: database}
 	checker := domain.DNSChecker{DB: database, Config: cfg, ProbeRunner: domain.MiekgDNSProbeRunner{}}
-	healthJob := jobs.NewDomainHealthJob(database, checker, hub)
-
 	store, storeErr := mailstore.New(cfg.MailStorageRoot)
 	if storeErr != nil {
 		return fmt.Errorf("mail storage init failed: %w", storeErr)
 	}
+	healthJob := jobs.NewDomainHealthJobWithStore(database, checker, hub, store)
 	jobs.StartCleanupWithStore(runCtx, database, cfg, store)
 	jobs.StartDomainHealthMonitor(runCtx, healthJob)
 	jobs.StartMXAutoRetry(runCtx, checker)
