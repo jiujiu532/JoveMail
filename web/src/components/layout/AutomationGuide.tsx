@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, CircleHelp, X } from 'lucide-react';
 import { AUTOMATION_GUIDE_KEY, automationGuideSteps } from '../../lib/automationHelp';
 import { useAppStore } from '../../store';
+import type { Page } from '../../store';
 
 type Props = {
   enabled: boolean;
@@ -29,27 +30,51 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   const page = useAppStore((s) => s.page);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
+  const pendingSync = useRef(false);
 
   const steps = useMemo(() => automationGuideSteps, []);
   const current = steps[Math.min(step, steps.length - 1)];
+
+  const close = (persist: boolean) => {
+    if (persist) markDone();
+    pendingSync.current = false;
+    setOpen(false);
+  };
+
+  const moveToStep = (index: number) => {
+    const next = Math.min(Math.max(index, 0), steps.length - 1);
+    const target = steps[next];
+    pendingSync.current = true;
+    setStep(next);
+    if (target?.page) setPage(target.page as Page);
+  };
 
   useEffect(() => {
     if (!enabled) return;
     if (replayKey > 0) {
       setOpen(true);
-      setStep(0);
+      moveToStep(0);
       return;
     }
     if (!readDone()) {
       setOpen(true);
-      setStep(0);
+      moveToStep(0);
     }
+    // 只在开关/重放变化时打开；步骤跳转走 moveToStep。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, replayKey]);
 
-  // 引导展示期间跟随步骤切换页面；但用户主动点侧边栏离开时应放行并退出引导，
-  // 而不是把用户弹回引导页（原实现会锁死导航，只能关闭引导才能走）。
+  // 打开或切步时先跟页；跟页完成后再把「侧栏离开」当成退出，避免首帧 page 未切就把引导关掉。
   useEffect(() => {
     if (!open || !current) return;
+    if (pendingSync.current) {
+      if (page === current.page) {
+        pendingSync.current = false;
+        return;
+      }
+      if (current.page) setPage(current.page as Page);
+      return;
+    }
     if (page !== current.page) {
       close(true);
     }
@@ -58,10 +83,6 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   if (!enabled || !open || !current) return null;
 
   const isLast = step >= steps.length - 1;
-  const close = (persist: boolean) => {
-    if (persist) markDone();
-    setOpen(false);
-  };
 
   return (
     <div className="automation-guide-overlay" role="dialog" aria-modal="true" aria-label="自动化功能引导">
@@ -88,7 +109,7 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
           </button>
           <div className="automation-guide-actions-right">
             {step > 0 ? (
-              <button type="button" className="btn-secondary" onClick={() => setStep((v) => Math.max(0, v - 1))}>
+              <button type="button" className="btn-secondary" onClick={() => moveToStep(step - 1)}>
                 上一步
               </button>
             ) : null}
@@ -100,7 +121,7 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
                   close(true);
                   return;
                 }
-                setStep((v) => v + 1);
+                moveToStep(step + 1);
               }}
             >
               {isLast ? (
