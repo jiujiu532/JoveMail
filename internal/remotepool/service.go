@@ -118,7 +118,7 @@ func (s *Service) AssignMany(userID uint, family string, n int, expiresAt *time.
 		return nil, ErrInvalidAssignment
 	}
 	var out []models.RemotePoolAssignment
-	err := s.DB.Transaction(func(tx *gorm.DB) error {
+	err := s.withTx(func(tx *gorm.DB) error {
 		var conns []models.RemoteConnection
 		if err := tx.Model(&models.RemoteConnection{}).
 			Select("remote_connections.*").

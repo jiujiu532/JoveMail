@@ -35,7 +35,7 @@ func publicReadyDomainArgs() []interface{} {
 }
 
 func publicReadyDomainQuery(query *gorm.DB) *gorm.DB {
-	return query.Where(rootReadyDomainSQL, publicReadyDomainArgs()...)
+	return query.Where(rootReadyDomainSQL+" AND pool_membership = ?", append(publicReadyDomainArgs(), models.PoolMembershipIn)...)
 }
 
 func privateReadyDomainQuery(query *gorm.DB) *gorm.DB {
@@ -47,7 +47,7 @@ func wildcardReadyDomainArgs(mode string) []interface{} {
 }
 
 func publicWildcardReadyDomainQuery(query *gorm.DB) *gorm.DB {
-	return query.Where(wildcardReadyDomainSQL, wildcardReadyDomainArgs(models.DomainModePublic)...)
+	return query.Where(wildcardReadyDomainSQL+" AND pool_membership = ?", append(wildcardReadyDomainArgs(models.DomainModePublic), models.PoolMembershipIn)...)
 }
 
 func privateWildcardReadyDomainQuery(query *gorm.DB) *gorm.DB {
@@ -59,7 +59,7 @@ func mailboxCapableDomainArgs(mode string) []interface{} {
 }
 
 func publicMailboxCapableDomainQuery(query *gorm.DB) *gorm.DB {
-	return query.Where(mailboxCapableDomainSQL, mailboxCapableDomainArgs(models.DomainModePublic)...)
+	return query.Where(mailboxCapableDomainSQL+" AND pool_membership = ?", append(mailboxCapableDomainArgs(models.DomainModePublic), models.PoolMembershipIn)...)
 }
 
 func ownerRootReadyPublicDomainQuery(query *gorm.DB, ownerID uint) *gorm.DB {
@@ -446,6 +446,9 @@ type webDomainDTO struct {
 	MessageCount      int64      `json:"message_count"`
 	FirstVerifiedAt   *time.Time `json:"first_verified_at,omitempty"`
 	PendingDeleteAt   *time.Time `json:"pending_delete_at,omitempty"`
+	PoolMembership    string     `json:"pool_membership"`
+	PoolOrigin        string     `json:"pool_origin,omitempty"`
+	DonatedAt         *time.Time `json:"donated_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 }
@@ -580,6 +583,9 @@ func webDomainsWithCounts(db *gorm.DB, domains []models.Domain) []webDomainDTO {
 			MessageCount:      countMap[d.Domain],
 			FirstVerifiedAt:   d.FirstVerifiedAt,
 			PendingDeleteAt:   d.PendingDeleteAt,
+			PoolMembership:    d.PoolMembership,
+			PoolOrigin:        d.PoolOrigin,
+			DonatedAt:         d.DonatedAt,
 			CreatedAt:         d.CreatedAt,
 			UpdatedAt:         d.UpdatedAt,
 		}

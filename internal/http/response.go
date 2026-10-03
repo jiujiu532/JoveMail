@@ -110,6 +110,24 @@ func quotaExhaustedMessage(dim quota.Dimension) string {
 		return "公开邮箱每日创建额度已用完"
 	case quota.DimStorageBytes:
 		return "存储空间已用完"
+	case quota.DimMailboxesTotal:
+		return "邮箱总数已达上限"
+	case quota.DimDomainMailboxDaily:
+		return "今日域名开箱额度已用完"
+	case quota.DimDomainRPS:
+		return "域名邮箱请求过快"
+	case quota.DimAdvancedLeaseTotal:
+		return "本站高级租约已满"
+	case quota.DimAdvancedLeaseDaily:
+		return "今日本站高级租约额度已用完"
+	case quota.DimAdvancedRPS:
+		return "本站高级请求过快"
+	case quota.DimPublicBoxTotal:
+		return "公共邮箱持有已满"
+	case quota.DimPublicBoxDaily:
+		return "今日公共邮箱额度已用完"
+	case quota.DimPublicRPS:
+		return "公共邮箱请求过快"
 	default:
 		return "quota exceeded"
 	}

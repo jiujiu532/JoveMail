@@ -148,7 +148,10 @@ func isSessionOnlyWebPath(path string) bool {
 		isSessionOnlyStatsPath(path) ||
 		isSessionOnlyMailPlanePath(path) ||
 		isSessionOnlyDomainPath(path) ||
-		isSessionOnlyVersionCheckPath(path)
+		isSessionOnlyVersionCheckPath(path) ||
+		isSessionOnlyCDKPath(path) ||
+		isSessionOnlyFeedbackPath(path) ||
+		isSessionOnlyDonateRewardPath(path)
 }
 
 func isSessionOnlyAnnouncementPath(path string) bool {
@@ -176,6 +179,18 @@ func isSessionOnlyDomainPath(path string) bool {
 
 func isSessionOnlyVersionCheckPath(path string) bool {
 	return path == "/api/version/check"
+}
+
+func isSessionOnlyCDKPath(path string) bool {
+	return path == "/api/cdk" || strings.HasPrefix(path, "/api/cdk/")
+}
+
+func isSessionOnlyFeedbackPath(path string) bool {
+	return path == "/api/feedback" || strings.HasPrefix(path, "/api/feedback/")
+}
+
+func isSessionOnlyDonateRewardPath(path string) bool {
+	return path == "/api/donate-rewards" || strings.HasPrefix(path, "/api/donate-rewards/")
 }
 
 func isSessionOnlyManagementPath(path string) bool {

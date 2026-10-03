@@ -15,6 +15,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/billing"
+	"jovemail/internal/cdk"
 	"jovemail/internal/config"
 	"jovemail/internal/db"
 	"jovemail/internal/domain"
@@ -24,6 +25,7 @@ import (
 	"jovemail/internal/jobs"
 	"jovemail/internal/mailstore"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/ratelimit"
 	"jovemail/internal/secret"
 	smtpserver "jovemail/internal/smtp"
@@ -54,6 +56,7 @@ func Run(ctx context.Context) error {
 	if err := db.AutoMigrate(database); err != nil {
 		return fmt.Errorf("database migration failed: %w", err)
 	}
+	quota.SetStorageAddOn(cdk.SumUnexpiredStorageExtra)
 	var adminCount int64
 	if err := database.Model(&models.User{}).Where("role = ? AND enabled = ?", models.UserRoleAdmin, true).Count(&adminCount).Error; err != nil {
 		return fmt.Errorf("install status check failed: %w", err)

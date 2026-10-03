@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AtSign, Check, ChevronDown, Globe2, Loader2, MailPlus, Network, Sparkles, ShieldCheck } from 'lucide-react';
 import type { PublicDomainItem } from '../../api';
+import { Input } from '../../components/ui';
 import type { Language } from '../../store';
 import { domainModeLabel } from '../../lib/display';
 import type { InboxText } from './types';
@@ -13,6 +14,12 @@ type InboxComposerProps = {
   domainName: string;
   addressType: MailboxAddressType;
   subdomain: string;
+  count: number;
+  ttlHours: number;
+  buyMin: number;
+  buyMax: number;
+  ttlMin: number;
+  ttlMax: number;
   availabilityGroups: {
     publicDomains: PublicDomainItem[];
     privateDomains: PublicDomainItem[];
@@ -23,6 +30,8 @@ type InboxComposerProps = {
   onDomainChange: (value: string) => void;
   onAddressTypeChange: (value: MailboxAddressType) => void;
   onSubdomainChange: (value: string) => void;
+  onCountChange: (value: number) => void;
+  onTtlHoursChange: (value: number) => void;
   onGenerate: () => void;
 };
 
@@ -33,6 +42,12 @@ export function InboxComposer({
   domainName,
   addressType,
   subdomain,
+  count,
+  ttlHours,
+  buyMin,
+  buyMax,
+  ttlMin,
+  ttlMax,
   availabilityGroups,
   isGenerating,
   generateButtonRef,
@@ -40,6 +55,8 @@ export function InboxComposer({
   onDomainChange,
   onAddressTypeChange,
   onSubdomainChange,
+  onCountChange,
+  onTtlHoursChange,
   onGenerate
 }: InboxComposerProps) {
   // 无任何可用域名（公开列表为空且自己没有私有域）时禁用生成并给出指引，
@@ -91,6 +108,28 @@ export function InboxComposer({
           {text.inbox.noAvailableDomainHint}
         </p>
       ) : null}
+      <label className="grid gap-1 text-sm">
+        <span className="text-[var(--muted)]">{text.inbox.buyCount}</span>
+        <Input
+          controlSize="sm"
+          type="number"
+          min={buyMin}
+          max={buyMax}
+          value={String(count)}
+          onChange={(event) => onCountChange(Number(event.target.value))}
+        />
+      </label>
+      <label className="grid gap-1 text-sm">
+        <span className="text-[var(--muted)]">{text.inbox.ttlHours}</span>
+        <Input
+          controlSize="sm"
+          type="number"
+          min={ttlMin}
+          max={ttlMax}
+          value={String(ttlHours)}
+          onChange={(event) => onTtlHoursChange(Number(event.target.value))}
+        />
+      </label>
       <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || noDomainsAvailable}>
         {isGenerating ? <Loader2 size={16} className="animate-spin" /> : <MailPlus size={16} />}
         {text.inbox.generate}

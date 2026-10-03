@@ -55,6 +55,9 @@ export type Domain = {
   id: number;
   domain: string;
   mode: 'public' | 'private';
+  pool_membership?: 'none' | 'in' | string;
+  pool_origin?: 'site' | 'user' | string;
+  donated_at?: string | null;
   owner_id?: number;
   active: boolean;
   mx_verified: boolean;
@@ -372,6 +375,8 @@ export type User = {
   plan_name?: string;
   plan_expires_at?: string;
   quota_overrides?: QuotaOverrideItem[];
+  donate_blocked?: boolean;
+  donate_exit_count?: number;
   last_used_at?: string;
   created_at: string;
 };
@@ -488,6 +493,10 @@ export type MailPlanes = {
   public_buy_max?: number;
   public_ttl_min_hours?: number;
   public_ttl_max_hours?: number;
+  domain_buy_min?: number;
+  domain_buy_max?: number;
+  domain_ttl_min_hours?: number;
+  domain_ttl_max_hours?: number;
 };
 
 export type AdvancedCatalogItem = {
@@ -844,6 +853,14 @@ export function quotaDimensionLabelKey(name: string): QuotaDimensionLabelKey | n
     case 'message_size_mb': return 'messageSizeMb';
     case 'webhook_deliveries_daily': return 'webhookDeliveriesDaily';
     case 'storage_bytes': return 'storageBytes';
+    case 'domain_mailbox_daily': return 'domainMailboxDaily';
+    case 'domain_rps': return 'domainRps';
+    case 'advanced_lease_total': return 'advancedLeaseTotal';
+    case 'advanced_lease_daily': return 'advancedLeaseDaily';
+    case 'advanced_rps': return 'advancedRps';
+    case 'public_box_total': return 'publicBoxTotal';
+    case 'public_box_daily': return 'publicBoxDaily';
+    case 'public_rps': return 'publicRps';
     default: return null;
   }
 }

@@ -321,6 +321,10 @@ func (h *Handler) patchDomain(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if d.PoolMembership == models.PoolMembershipIn && input.Mode == models.DomainModePrivate {
+		fail(c, http.StatusBadRequest, "leave the site domain pool before switching to private")
+		return
+	}
 	applyDomainPatch(&d, input, false)
 	if err := h.DB.Save(&d).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -501,6 +505,11 @@ func (h *Handler) upsertDomain(rawDomain, mode string, wildcard bool, ownerID *u
 			WildcardRequested: wildcard,
 			VerificationToken: verificationToken,
 			OwnerID:           ownerID,
+			PoolMembership:    models.PoolMembershipNone,
+		}
+		if shouldEnterSitePool(h.DB, ownerID) {
+			d.PoolMembership = models.PoolMembershipIn
+			d.PoolOrigin = models.PoolOriginSite
 		}
 	} else if err != nil {
 		return nil, domaindb.DNSInstructions{}, err
@@ -547,4 +556,18 @@ func (h *Handler) upsertDomain(rawDomain, mode string, wildcard bool, ownerID *u
 	h.audit("domain.request", actorName, d.Domain, mode)
 	dns := domaindb.Instructions(d.Domain, h.Config.ExpectedMX)
 	return &d, dns, nil
+}
+
+func shouldEnterSitePool(db *gorm.DB, ownerID *uint) bool {
+	if ownerID == nil {
+		return true
+	}
+	if db == nil {
+		return false
+	}
+	var owner models.User
+	if err := db.Select("id", "role").First(&owner, *ownerID).Error; err != nil {
+		return false
+	}
+	return owner.Role == models.UserRoleAdmin
 }

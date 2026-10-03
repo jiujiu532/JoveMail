@@ -26,6 +26,10 @@ type mailPlaneSettingsDTO struct {
 	PublicBuyMax      int                  `json:"public_buy_max"`
 	PublicTTLMinHours int                  `json:"public_ttl_min_hours"`
 	PublicTTLMaxHours int                  `json:"public_ttl_max_hours"`
+	DomainBuyMin      int                  `json:"domain_buy_min"`
+	DomainBuyMax      int                  `json:"domain_buy_max"`
+	DomainTTLMinHours int                  `json:"domain_ttl_min_hours"`
+	DomainTTLMaxHours int                  `json:"domain_ttl_max_hours"`
 	Families          []mailPlaneFamilyDTO `json:"families"`
 }
 
@@ -42,6 +46,8 @@ type advancedCatalogDTO struct {
 func toMailPlaneSettingsDTO(settings *models.SystemMailPlaneSettings, families []models.MailPlaneFamilySetting) mailPlaneSettingsDTO {
 	buyMin, buyMax := publicBuyRange(settings)
 	ttlMin, ttlMax := publicTTLRange(settings)
+	domainBuyMin, domainBuyMax := domainBuyRange(settings)
+	domainTTLMin, domainTTLMax := domainTTLRange(settings)
 	out := mailPlaneSettingsDTO{
 		DomainEnabled:     settings.DomainEnabled,
 		AdvancedEnabled:   settings.AdvancedEnabled,
@@ -52,6 +58,10 @@ func toMailPlaneSettingsDTO(settings *models.SystemMailPlaneSettings, families [
 		PublicBuyMax:      buyMax,
 		PublicTTLMinHours: ttlMin,
 		PublicTTLMaxHours: ttlMax,
+		DomainBuyMin:      domainBuyMin,
+		DomainBuyMax:      domainBuyMax,
+		DomainTTLMinHours: domainTTLMin,
+		DomainTTLMaxHours: domainTTLMax,
 		Families:          make([]mailPlaneFamilyDTO, 0, len(families)),
 	}
 	for _, row := range families {
@@ -107,6 +117,10 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		PublicBuyMax      *int                 `json:"public_buy_max"`
 		PublicTTLMinHours *int                 `json:"public_ttl_min_hours"`
 		PublicTTLMaxHours *int                 `json:"public_ttl_max_hours"`
+		DomainBuyMin      *int                 `json:"domain_buy_min"`
+		DomainBuyMax      *int                 `json:"domain_buy_max"`
+		DomainTTLMinHours *int                 `json:"domain_ttl_min_hours"`
+		DomainTTLMaxHours *int                 `json:"domain_ttl_max_hours"`
 		Families          []mailPlaneFamilyDTO `json:"families"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -169,6 +183,38 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		}
 		settings.PublicTTLMinHours = ttlMin
 		settings.PublicTTLMaxHours = ttlMax
+	}
+	if input.DomainBuyMin != nil || input.DomainBuyMax != nil {
+		buyMin := settings.DomainBuyMin
+		buyMax := settings.DomainBuyMax
+		if input.DomainBuyMin != nil {
+			buyMin = *input.DomainBuyMin
+		}
+		if input.DomainBuyMax != nil {
+			buyMax = *input.DomainBuyMax
+		}
+		if buyMin < 1 || buyMax < buyMin {
+			fail(c, http.StatusBadRequest, "domain buy range must satisfy min>=1 and max>=min")
+			return
+		}
+		settings.DomainBuyMin = buyMin
+		settings.DomainBuyMax = buyMax
+	}
+	if input.DomainTTLMinHours != nil || input.DomainTTLMaxHours != nil {
+		ttlMin := settings.DomainTTLMinHours
+		ttlMax := settings.DomainTTLMaxHours
+		if input.DomainTTLMinHours != nil {
+			ttlMin = *input.DomainTTLMinHours
+		}
+		if input.DomainTTLMaxHours != nil {
+			ttlMax = *input.DomainTTLMaxHours
+		}
+		if ttlMin < 0 || ttlMax < ttlMin {
+			fail(c, http.StatusBadRequest, "domain ttl range must satisfy min>=0 and max>=min")
+			return
+		}
+		settings.DomainTTLMinHours = ttlMin
+		settings.DomainTTLMaxHours = ttlMax
 	}
 	if input.Families != nil {
 		existing, err := appdb.DecodeMailPlaneFamilySettings(settings.FamilySettingsJSON)

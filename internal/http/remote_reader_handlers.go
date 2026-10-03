@@ -107,6 +107,9 @@ func (h *Handler) listRemoteMessages(c *gin.Context) {
 	if !authorized {
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
+		return
+	}
 	query := models.ScopeAccessibleRemoteMessages(h.DB, access)
 	if q := strings.TrimSpace(c.Query("q")); q != "" {
 		like := "%" + strings.ToLower(q) + "%"
@@ -157,6 +160,9 @@ func (h *Handler) listRemoteMessages(c *gin.Context) {
 func (h *Handler) listRemoteLiveMessages(c *gin.Context) {
 	connection, authorized := h.ownedRemoteConnection(c)
 	if !authorized {
+		return
+	}
+	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
 		return
 	}
 	top, _ := strconv.Atoi(c.Query("top"))

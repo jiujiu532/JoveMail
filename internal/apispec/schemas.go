@@ -955,6 +955,79 @@ func Schemas() map[string]Schema {
 		"PublicMailListData": objectSchema([]string{"items"}, map[string]any{
 			"items": arraySchema(schemaRef("MessageSummary")),
 		}),
+		"CDKRedeemRequest": objectSchema([]string{"code"}, map[string]any{
+			"code": stringSchema(""),
+		}),
+		"CDKRedemption": objectSchema([]string{"id", "code_prefix", "code_type", "created_at"}, map[string]any{
+			"id":          integerSchema("uint64"),
+			"code_prefix": stringSchema(""),
+			"code_type":   stringSchema(""),
+			"created_at":  stringSchema("date-time"),
+		}),
+		"CDKRedemptionPage": pageSchema(schemaRef("CDKRedemption")),
+		"FeedbackTicketRequest": objectSchema([]string{"subject", "body"}, map[string]any{
+			"subject": stringSchema(""),
+			"body":    stringSchema(""),
+		}),
+		"FeedbackReplyRequest": objectSchema([]string{"body"}, map[string]any{
+			"body": stringSchema(""),
+		}),
+		"FeedbackMessage": objectSchema([]string{"id", "author_id", "author_role", "body", "created_at"}, map[string]any{
+			"id":          integerSchema("uint64"),
+			"author_id":   integerSchema("uint64"),
+			"author_role": stringSchema(""),
+			"body":        stringSchema(""),
+			"created_at":  stringSchema("date-time"),
+		}),
+		"FeedbackTicket": objectSchema([]string{"id", "subject", "status", "last_author_role", "created_at"}, map[string]any{
+			"id":               integerSchema("uint64"),
+			"subject":          stringSchema(""),
+			"status":           stringSchema(""),
+			"last_message_at":  stringSchema("date-time"),
+			"last_author_role": stringSchema(""),
+			"closed_at":        stringSchema("date-time"),
+			"created_at":       stringSchema("date-time"),
+			"messages":         arraySchema(schemaRef("FeedbackMessage")),
+		}),
+		"FeedbackTicketPage": pageSchema(schemaRef("FeedbackTicket")),
+		"DonateDrawRequest": objectSchema([]string{"ledger_id"}, map[string]any{
+			"ledger_id": integerSchema("uint64"),
+		}),
+		"DonateRewardsMeData": objectSchema([]string{"donate_blocked", "donate_exit_count", "exit_limit", "min_stay_days"}, map[string]any{
+			"donate_blocked":    boolSchema(),
+			"donate_exit_count": integerSchema("int32"),
+			"exit_limit":        integerSchema("int32"),
+			"min_stay_days":     integerSchema("int32"),
+			"ledgers":           arraySchema(Schema{"type": "object", "additionalProperties": true}),
+			"history":           arraySchema(Schema{"type": "object", "additionalProperties": true}),
+			"machine_json":      stringSchema(""),
+		}),
+		"DonateDrawData": objectSchema([]string{"prize_id", "prize_kind", "granted", "draws_available", "stage", "growth_days", "draw_id"}, map[string]any{
+			"prize_id":        stringSchema(""),
+			"prize_kind":      stringSchema(""),
+			"label":           stringSchema(""),
+			"granted":         boolSchema(),
+			"draws_available": integerSchema("int32"),
+			"stage":           stringSchema(""),
+			"growth_days":     integerSchema("int32"),
+			"draw_id":         integerSchema("uint64"),
+		}),
+		"DomainPurchaseRequest": objectSchema([]string{"count"}, map[string]any{
+			"prefix":       stringSchema(""),
+			"domain":       stringSchema(""),
+			"address_type": stringSchema(""),
+			"subdomain":    stringSchema(""),
+			"count":        integerSchema("int32"),
+			"ttl_hours":    integerSchema("int32"),
+		}),
+		"DomainPurchaseItem": objectSchema([]string{"id", "email"}, map[string]any{
+			"id":         integerSchema("uint64"),
+			"email":      stringSchema("email"),
+			"expires_at": stringSchema("date-time"),
+		}),
+		"DomainPurchaseData": objectSchema([]string{"items"}, map[string]any{
+			"items": arraySchema(schemaRef("DomainPurchaseItem")),
+		}),
 	}
 }
 
@@ -995,6 +1068,14 @@ func EnvelopeSchemas() map[string]Schema {
 		"EnvelopeRemoteGroup":         "RemoteConnectionGroup",
 		"EnvelopeRemoteTag":           "RemoteConnectionTag",
 		"EnvelopeGeneric":             "GenericData",
+		"EnvelopeCDKRedemption":       "CDKRedemption",
+		"EnvelopeCDKRedemptionPage":   "CDKRedemptionPage",
+		"EnvelopeFeedbackTicketPage":  "FeedbackTicketPage",
+		"EnvelopeFeedbackTicket":      "FeedbackTicket",
+		"EnvelopeFeedbackMessage":     "FeedbackMessage",
+		"EnvelopeDonateRewardsMe":     "DonateRewardsMeData",
+		"EnvelopeDonateDraw":          "DonateDrawData",
+		"EnvelopeDomainPurchase":      "DomainPurchaseData",
 	}
 	out := map[string]Schema{}
 	for envelopeName, dataName := range dataSchemas {

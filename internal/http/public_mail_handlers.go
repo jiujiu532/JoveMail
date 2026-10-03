@@ -22,6 +22,9 @@ func (h *Handler) listPublicMail(c *gin.Context) {
 	if !allowed {
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlanePublic) {
+		return
+	}
 	box, okBox := h.requireOwnedPublicMailboxQuery(c, ownerID)
 	if !okBox {
 		return
@@ -40,6 +43,9 @@ func (h *Handler) listPublicMail(c *gin.Context) {
 func (h *Handler) nextPublicMail(c *gin.Context) {
 	_, ownerID, allowed := h.requirePublicOwner(c)
 	if !allowed {
+		return
+	}
+	if !h.allowWalletRPS(c, walletRPSPlanePublic) {
 		return
 	}
 	box, okBox := h.requireOwnedPublicMailboxQuery(c, ownerID)
@@ -89,6 +95,9 @@ func (h *Handler) nextPublicMail(c *gin.Context) {
 func (h *Handler) getPublicMailMessage(c *gin.Context) {
 	_, ownerID, allowed := h.requirePublicOwner(c)
 	if !allowed {
+		return
+	}
+	if !h.allowWalletRPS(c, walletRPSPlanePublic) {
 		return
 	}
 	var msg models.Message

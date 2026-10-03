@@ -95,6 +95,18 @@ type User struct {
 	PublicMailboxToday    int64      `gorm:"not null;default:0" json:"public_mailbox_today"`
 	PublicMailboxDate     string     `gorm:"size:10;not null;default:''" json:"public_mailbox_date"`
 	PrivateMailboxCreated int64      `gorm:"not null;default:0" json:"private_mailbox_created"`
+	// 钱包拆维：三平面日创建桶。不要复用 public_mailbox_* 去卡公共代开。
+	DomainMailboxToday int64  `gorm:"not null;default:0" json:"domain_mailbox_today"`
+	DomainMailboxDate  string `gorm:"size:10;not null;default:''" json:"domain_mailbox_date"`
+	AdvancedLeaseToday int64  `gorm:"not null;default:0" json:"advanced_lease_today"`
+	AdvancedLeaseDate  string `gorm:"size:10;not null;default:''" json:"advanced_lease_date"`
+	PublicBoxToday     int64  `gorm:"not null;default:0" json:"public_box_today"`
+	PublicBoxDate      string `gorm:"size:10;not null;default:''" json:"public_box_date"`
+	// 捐域：仅 MX 自动出池 +1；解封清零。罚没加在 used，不退配额。
+	DonateExitCount       int   `gorm:"not null;default:0" json:"donate_exit_count"`
+	DonateBlocked         bool  `gorm:"not null;default:false" json:"donate_blocked"`
+	QuotaForfeitMailboxes int64 `gorm:"not null;default:0" json:"quota_forfeit_mailboxes"`
+	QuotaForfeitDomains   int64 `gorm:"not null;default:0" json:"quota_forfeit_domains"`
 	// 月度配额桶：month_key 为 "2006-01" 本地月键，跨月首用即重置（不等月首日）。
 	MonthUsed             int64      `gorm:"not null;default:0" json:"month_used"`
 	MonthKey              string     `gorm:"size:7;not null;default:''" json:"month_key"`
@@ -247,8 +259,13 @@ type Domain struct {
 	LastHealthRun        *DomainCheckRun `gorm:"foreignKey:LastHealthRunID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
 	LastHealthyAt        *time.Time      `json:"last_healthy_at,omitempty"`
 	LastUnhealthyAt      *time.Time      `json:"last_unhealthy_at,omitempty"`
-	CreatedAt            time.Time       `json:"created_at"`
-	UpdatedAt            time.Time       `json:"updated_at"`
+	// 站点域名池与 SMTP mode 分列：none|in。origin 仅 in 有意义。
+	PoolMembership string     `gorm:"size:16;index;not null;default:none" json:"pool_membership"`
+	PoolOrigin     string     `gorm:"size:16;not null;default:''" json:"pool_origin"`
+	DonatedAt      *time.Time `json:"donated_at,omitempty"`
+	PoolEnteredBy  *uint      `json:"pool_entered_by,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 func (d Domain) HasCompleteVerification() bool {
@@ -758,16 +775,17 @@ type EmailDelivery struct {
 }
 
 type Mailbox struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	OwnerID   uint      `gorm:"index;not null" json:"owner_id"`
-	Owner     User      `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
-	Email     string    `gorm:"uniqueIndex;size:320;not null" json:"email"`
-	LocalPart string    `gorm:"size:160;not null" json:"local_part"`
-	Host      string    `gorm:"index;size:255;not null" json:"host"`
-	DomainID  uint      `gorm:"index;not null" json:"domain_id"`
-	DomainRef Domain    `gorm:"foreignKey:DomainID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        uint       `gorm:"primaryKey" json:"id"`
+	OwnerID   uint       `gorm:"index;not null" json:"owner_id"`
+	Owner     User       `gorm:"foreignKey:OwnerID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	Email     string     `gorm:"uniqueIndex;size:320;not null" json:"email"`
+	LocalPart string     `gorm:"size:160;not null" json:"local_part"`
+	Host      string     `gorm:"index;size:255;not null" json:"host"`
+	DomainID  uint       `gorm:"index;not null" json:"domain_id"`
+	DomainRef Domain     `gorm:"foreignKey:DomainID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // PublicMailbox 是第三条平面的独立箱，不进第一方 Mailbox / Domain。
@@ -942,6 +960,10 @@ type SystemMailPlaneSettings struct {
 	PublicBuyMax       int       `gorm:"not null;default:20" json:"public_buy_max"`
 	PublicTTLMinHours  int       `gorm:"not null;default:0" json:"public_ttl_min_hours"`
 	PublicTTLMaxHours  int       `gorm:"not null;default:72" json:"public_ttl_max_hours"`
+	DomainBuyMin       int       `gorm:"not null;default:1" json:"domain_buy_min"`
+	DomainBuyMax       int       `gorm:"not null;default:20" json:"domain_buy_max"`
+	DomainTTLMinHours  int       `gorm:"not null;default:0" json:"domain_ttl_min_hours"`
+	DomainTTLMaxHours  int       `gorm:"not null;default:72" json:"domain_ttl_max_hours"`
 	FamilySettingsJSON string    `gorm:"type:text" json:"-"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`

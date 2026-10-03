@@ -11,13 +11,18 @@ import { useAppStore } from '../store';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { boolBadge, domainModeLabel, formatDomainExpiry } from '../lib/display';
-import { DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip } from '../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../components/shared';
+import { donateDomain, drawDonateReward, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
+import { DonateSlotMachine } from '../features/donate/DonateSlotMachine';
+import type { DonateDrawResult } from '../features/donate/types';
+import { parseMachineJSON } from '../features/donate/types';
 import { AddDomainDialog } from './AddDomainDialog';
 import { formatRelativeTime, invalidateDomainQueries, isCheckReady, localizedCheckMessage, pendingDeleteAt } from './domainPageUtils';
 import type { InstallStatus } from '../api';
 import '../styles/admin.css';
 import '../styles/domains.css';
+import '../features/donate/donate.css';
 
 export function DomainManagementPage({ user }: { user: User }) {
   const queryClient = useQueryClient();
@@ -34,8 +39,13 @@ export function DomainManagementPage({ user }: { user: User }) {
   const [waitingSortState, setWaitingSortState] = useState<DataTableSortState | null>(null);
   const [inactiveSortState, setInactiveSortState] = useState<DataTableSortState | null>(null);
   const [pendingModeDomainIds, setPendingModeDomainIds] = useState<number[]>([]);
+  const [pendingPoolId, setPendingPoolId] = useState<number | null>(null);
+  const [donateTarget, setDonateTarget] = useState<Domain | null>(null);
+  const [leaveTarget, setLeaveTarget] = useState<Domain | null>(null);
+  const [lastDraw, setLastDraw] = useState<Record<number, DonateDrawResult>>({});
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
-  const domains = useQuery({ queryKey: ['domains-all'], queryFn: () => api<Domain[]>('/api/domains'), retry: false, staleTime: 30_000 });
+  const domains = useQuery({ queryKey: queryKeys.domains.all, queryFn: () => api<Domain[]>('/api/domains'), retry: false, staleTime: 30_000 });
+  const donateMe = useQuery({ queryKey: queryKeys.donate.me, queryFn: fetchDonateMe, retry: false, staleTime: 30_000 });
   // UX-10：本地化 MX 检查提示需要 expected_mx（填进模板 [[mx]]）。
   const installStatus = useQuery({
     queryKey: ['install-status'],
@@ -61,8 +71,9 @@ export function DomainManagementPage({ user }: { user: User }) {
     { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '14rem', hideable: false, sortable: true, mobileTitle: true },
     { key: 'effective', header: text.domains.effective, viewLabel: text.domains.effective, align: 'center', width: '8rem', mobileBadge: true },
     { key: 'mode', header: text.domains.mode, viewLabel: text.domains.mode, align: 'center', width: '10rem', mobilePriority: 1 },
-    { key: 'expiry', header: text.domains.expiry, viewLabel: text.domains.expiry, sortLabel: text.domains.expiry, width: '8rem', sortable: true, mobilePriority: 2 },
-    { key: 'mail', header: text.domains.mail, viewLabel: text.domains.mail, sortLabel: text.domains.mail, align: 'right', width: '6rem', sortable: true, mobilePriority: 3 },
+    { key: 'pool', header: text.donate.pool, viewLabel: text.donate.pool, align: 'center', width: '11rem', mobilePriority: 2 },
+    { key: 'expiry', header: text.domains.expiry, viewLabel: text.domains.expiry, sortLabel: text.domains.expiry, width: '8rem', sortable: true, mobilePriority: 3 },
+    { key: 'mail', header: text.domains.mail, viewLabel: text.domains.mail, sortLabel: text.domains.mail, align: 'right', width: '6rem', sortable: true, mobilePriority: 4 },
   ], [text]);
   const waitingColumns = useMemo<DataTableColumn[]>(() => [
     { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '14rem', hideable: false, sortable: true, mobileTitle: true },
@@ -155,6 +166,10 @@ export function DomainManagementPage({ user }: { user: User }) {
   });
   const updateDomainMode = async (domain: Domain, mode: Domain['mode'], origin: HTMLElement | null) => {
     if (pendingModeDomainIds.includes(domain.id)) return;
+    if (domain.pool_membership === 'in' && mode === 'private') {
+      toast.error(text.donate.leaveBeforePrivate);
+      return;
+    }
     feedbackOriginRef.current = origin;
     setPendingModeDomainIds((current) => current.includes(domain.id) ? current : [...current, domain.id]);
     try {
@@ -165,6 +180,43 @@ export function DomainManagementPage({ user }: { user: User }) {
       setPendingModeDomainIds((current) => current.filter((id) => id !== domain.id));
     }
   };
+  const donateMutation = useMutation({
+    mutationFn: (id: number) => donateDomain(id),
+    onSuccess: () => {
+      invalidateDomainQueries(queryClient);
+      notifySuccess(text.donate.donated, { origin: feedbackOriginRef.current });
+      setDonateTarget(null);
+      feedbackOriginRef.current = null;
+    },
+    onError: (error) => {
+      feedbackOriginRef.current = null;
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  });
+  const leaveMutation = useMutation({
+    mutationFn: (id: number) => leavePoolDomain(id),
+    onSuccess: () => {
+      invalidateDomainQueries(queryClient);
+      notifySuccess(text.donate.left, { origin: feedbackOriginRef.current });
+      setLeaveTarget(null);
+      feedbackOriginRef.current = null;
+    },
+    onError: (error) => {
+      feedbackOriginRef.current = null;
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  });
+  const drawMutation = useMutation({
+    mutationFn: (ledgerId: number) => drawDonateReward(ledgerId),
+    onSuccess: (result, ledgerId) => {
+      setLastDraw((current) => ({ ...current, [ledgerId]: result }));
+      queryClient.invalidateQueries({ queryKey: queryKeys.donate.me });
+      notifySuccess(text.donate.drawOk.replace('{label}', result.label || result.prize_kind));
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : String(error))
+  });
+  const donateBlocked = Boolean(donateMe.data?.donate_blocked);
+  const machine = parseMachineJSON(donateMe.data?.machine_json || '');
   const checkWaitingMX = useMutation({
     mutationFn: (domain: string) => postJSON<DomainCheckResult>('/api/domains/check-mx', { domain }),
     onSuccess: (result) => {
@@ -260,13 +312,15 @@ export function DomainManagementPage({ user }: { user: User }) {
             rows={sortedManagedDomains.map((domain) => {
               const canEdit = domain.owner_id === user.id;
               const modeBusy = pendingModeDomainIds.includes(domain.id);
+              const inPool = domain.pool_membership === 'in';
+              const poolBusy = pendingPoolId === domain.id;
               return {
                 key: domain.id,
                 cells: [
                   <span className="domain-name-cell font-medium" style={{ display: 'inline-block', maxWidth: '100%' }}>{domain.domain}</span>,
                   domainHealthBadge(domain, text),
                   <div className="segmented-control">
-                    <button type="button" className={`segment-choice ${domain.mode === 'private' ? 'segment-choice-active' : ''}`} style={{ fontSize: '0.75rem' }} disabled={!canEdit || modeBusy} onClick={(event) => {
+                    <button type="button" className={`segment-choice ${domain.mode === 'private' ? 'segment-choice-active' : ''}`} style={{ fontSize: '0.75rem' }} disabled={!canEdit || modeBusy || inPool} onClick={(event) => {
                       if (domain.mode === 'private' || modeBusy) return;
                       void updateDomainMode(domain, 'private', event.currentTarget);
                     }}>
@@ -277,6 +331,33 @@ export function DomainManagementPage({ user }: { user: User }) {
                       void updateDomainMode(domain, 'public', event.currentTarget);
                     }}>
                       {text.domains.modePublic}
+                    </button>
+                  </div>,
+                  <div className="segmented-control">
+                    <button
+                      type="button"
+                      className={`segment-choice ${!inPool ? 'segment-choice-active' : ''}`}
+                      style={{ fontSize: '0.75rem' }}
+                      disabled={!canEdit || poolBusy || !inPool}
+                      onClick={() => {
+                        if (!inPool) return;
+                        setLeaveTarget(domain);
+                      }}
+                    >
+                      {text.donate.keepPrivate}
+                    </button>
+                    <button
+                      type="button"
+                      className={`segment-choice ${inPool ? 'segment-choice-active' : ''}`}
+                      style={{ fontSize: '0.75rem' }}
+                      disabled={!canEdit || poolBusy || inPool || donateBlocked}
+                      title={donateBlocked ? text.donate.blockedHint : undefined}
+                      onClick={() => {
+                        if (inPool || donateBlocked) return;
+                        setDonateTarget(domain);
+                      }}
+                    >
+                      {inPool ? text.donate.inPool : text.donate.donateIn}
                     </button>
                   </div>,
                   formatDomainExpiry(domain.domain_expires_at, language),
@@ -428,10 +509,84 @@ export function DomainManagementPage({ user }: { user: User }) {
           />
         </section>
       )}
+      <section className="panel admin-table-panel">
+        <DataTableToolbar>
+          <div className="admin-table-toolbar-copy">
+            <h2>{text.donate.growthTitle}</h2>
+            <p>
+              {donateBlocked ? text.donate.blockedHint : text.donate.minStay.replace('{days}', String(donateMe.data?.min_stay_days ?? 7))}
+              {' · '}
+              {text.donate.exitCount
+                .replace('{count}', String(donateMe.data?.donate_exit_count ?? 0))
+                .replace('{limit}', String(donateMe.data?.exit_limit ?? 3))}
+            </p>
+          </div>
+        </DataTableToolbar>
+        {(donateMe.data?.ledgers || []).length === 0 ? (
+          <EmptyState label={text.donate.growthEmpty} />
+        ) : (
+          <div className="donate-growth">
+            {(donateMe.data?.ledgers || []).map((ledger) => {
+              const stage = machine[ledger.stage];
+              return (
+                <DonateSlotMachine
+                  key={ledger.id}
+                  stage={ledger.stage}
+                  theme={stage?.style?.theme}
+                  label={`${ledger.domain} · ${stage?.style?.label || stageLabel(ledger.stage, text)} · ${text.donate.growthDays.replace('{days}', String(ledger.growth_days))}`}
+                  draws={ledger.draws_available}
+                  pending={drawMutation.isPending}
+                  last={lastDraw[ledger.id] || null}
+                  onDraw={() => drawMutation.mutate(ledger.id)}
+                />
+              );
+            })}
+          </div>
+        )}
+      </section>
       </div>
       <AddDomainDialog open={addOpen} initialMode={addDomainInitialMode} onClose={() => setAddOpen(false)} />
+      <ConfirmModal
+        open={donateTarget != null}
+        title={text.donate.donateConfirmTitle}
+        description={text.donate.donateConfirmDesc}
+        confirmText={text.donate.donateIn}
+        cancelText={text.common.cancel}
+        confirmLoading={donateMutation.isPending}
+        onConfirm={() => {
+          if (!donateTarget) return;
+          setPendingPoolId(donateTarget.id);
+          donateMutation.mutate(donateTarget.id, {
+            onSettled: () => setPendingPoolId(null)
+          });
+        }}
+        onCancel={() => setDonateTarget(null)}
+      />
+      <ConfirmModal
+        open={leaveTarget != null}
+        title={text.donate.leaveConfirmTitle}
+        description={text.donate.leaveConfirmDesc}
+        confirmText={text.donate.leavePool}
+        cancelText={text.common.cancel}
+        danger
+        confirmLoading={leaveMutation.isPending}
+        onConfirm={() => {
+          if (!leaveTarget) return;
+          setPendingPoolId(leaveTarget.id);
+          leaveMutation.mutate(leaveTarget.id, {
+            onSettled: () => setPendingPoolId(null)
+          });
+        }}
+        onCancel={() => setLeaveTarget(null)}
+      />
     </>
   );
+}
+
+function stageLabel(stage: string, text: ReturnType<typeof useText>) {
+  if (stage === 'middle') return text.donate.stageMiddle;
+  if (stage === 'senior') return text.donate.stageSenior;
+  return text.donate.stageJunior;
 }
 
 function isReadyDomain(domain: Domain) {

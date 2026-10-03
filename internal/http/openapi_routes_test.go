@@ -132,6 +132,8 @@ func undocumentedExactAllowlistEntries() map[routeKey]bool {
 		{method: http.MethodGet, path: "/api/domains/{id}"}:                true,
 		{method: http.MethodPatch, path: "/api/domains/{id}"}:              true,
 		{method: http.MethodPost, path: "/api/domains/{id}/mx-auto-retry"}: true,
+		{method: http.MethodPost, path: "/api/domains/{id}/donate"}:        true,
+		{method: http.MethodPost, path: "/api/domains/{id}/leave-pool"}:    true,
 		{method: http.MethodDelete, path: "/api/domains/{id}"}:             true,
 		{method: http.MethodGet, path: "/api/notifications"}:               true,
 		{method: http.MethodGet, path: "/api/notifications/unread-count"}:  true,

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { MessageDetail, MessageSummary } from '../api';
+import type { MessageDetail, MessageSummary, QuotaUsageItem } from '../api';
+import { api } from '../api';
 import { EmptyState, IconButton } from '../components/shared';
 import { Button, Input } from '../components/ui';
 import {
@@ -18,6 +19,7 @@ import type { PublicCredentialOrigin, PublicSource, PublicSourceId } from '../fe
 import { useMailPlanes } from '../hooks/useMailPlanes';
 import { buildEmailSrcDoc } from '../lib/emailHtml';
 import { queryKeys } from '../lib/queryKeys';
+import { clampPurchasable, walletRemaining } from '../lib/walletPurchase';
 import { useText } from '../locales';
 import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
 import '../styles/inbox.css';
@@ -68,6 +70,12 @@ export function PublicMailboxesPage() {
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
   const planeOpen = planes.data?.public_enabled !== false;
+  const quotaUsage = useQuery({
+    queryKey: queryKeys.quotaUsage,
+    queryFn: () => api<QuotaUsageItem[]>('/api/quota/usage'),
+    staleTime: 15_000,
+    enabled: planeOpen
+  });
   const [selectedSourceId, setSelectedSourceId] = useState<PublicSourceId | null>(null);
   const [selectedMailboxId, setSelectedMailboxId] = useState<number | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
@@ -99,6 +107,9 @@ export function PublicMailboxesPage() {
   const buyMax = Math.max(buyMin, sourcesQuery.data?.buy_max ?? DEFAULT_BUY_MAX);
   const ttlMin = Math.max(0, sourcesQuery.data?.ttl_min_hours ?? DEFAULT_TTL_MIN);
   const ttlMax = Math.max(ttlMin, sourcesQuery.data?.ttl_max_hours ?? DEFAULT_TTL_MAX);
+  const holdingRemain = walletRemaining(quotaUsage.data, 'public_box_total');
+  const dailyRemain = walletRemaining(quotaUsage.data, 'public_box_daily');
+  const maxPurchasable = Math.max(buyMin, clampPurchasable(buyMax, holdingRemain, dailyRemain));
   const boxes = boxesQuery.data ?? [];
   const selectedBox = boxes.find((row) => row.id === selectedMailboxId) ?? null;
   const credential = purchaseCredentialFor(selectedSource, credentialChoice);
@@ -106,8 +117,8 @@ export function PublicMailboxesPage() {
   const userConfigured = Boolean(selectedSource?.user_configured);
 
   useEffect(() => {
-    setBuyCount((current) => clamp(current, buyMin, buyMax));
-  }, [buyMin, buyMax]);
+    setBuyCount((current) => clamp(current, buyMin, maxPurchasable));
+  }, [buyMin, maxPurchasable]);
 
   useEffect(() => {
     setTtlHours((current) => clamp(current, ttlMin, ttlMax));
@@ -156,7 +167,10 @@ export function PublicMailboxesPage() {
     },
     onSuccess: async (result) => {
       toast.success(text.placeholders.publicBuySuccess.replace('{count}', String(result.items.length)));
-      await queryClient.invalidateQueries({ queryKey: queryKeys.publicMailboxes });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.publicMailboxes }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage })
+      ]);
       const first = result.items[0];
       if (first) {
         setSelectedMailboxId(first.id);
@@ -184,7 +198,7 @@ export function PublicMailboxesPage() {
     return <PlaneClosedNotice title={text.page['public-mailboxes']} description={text.placeholders.publicDesc} />;
   }
 
-  const countValid = buyCount >= buyMin && buyCount <= buyMax;
+  const countValid = buyCount >= buyMin && buyCount <= maxPurchasable;
   const ttlValid = ttlHours >= ttlMin && ttlHours <= ttlMax;
   const credentialReady = !needsUserKey || userConfigured;
   const buyDisabled =
@@ -294,9 +308,9 @@ export function PublicMailboxesPage() {
                   controlSize="sm"
                   type="number"
                   min={buyMin}
-                  max={buyMax}
+                  max={maxPurchasable}
                   value={String(buyCount)}
-                  onChange={(event) => setBuyCount(clamp(Number(event.target.value), buyMin, buyMax))}
+                  onChange={(event) => setBuyCount(clamp(Number(event.target.value), buyMin, maxPurchasable))}
                 />
               </label>
               <label className="grid gap-1 text-sm">
@@ -322,7 +336,7 @@ export function PublicMailboxesPage() {
                 {text.placeholders.buySubmit.replace('{count}', String(buyCount))}
               </Button>
               <p className="text-xs text-[var(--muted)]">
-                {text.placeholders.buyRange.replace('{max}', String(buyMax))}
+                {text.placeholders.buyRange.replace('{max}', String(maxPurchasable))}
                 {' · '}
                 {text.placeholders.publicTtlRange
                   .replace('{min}', String(ttlMin))

@@ -1,0 +1,27 @@
+.donate-slot {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 10px;
+  min-width: 9rem;
+}
+.donate-slot-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.75rem;
+}
+.donate-slot-result {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.donate-slot-bronze { background: color-mix(in srgb, #b87333 12%, var(--panel)); }
+.donate-slot-silver { background: color-mix(in srgb, #c0c0c0 14%, var(--panel)); }
+.donate-slot-gold { background: color-mix(in srgb, #d4af37 14%, var(--panel)); }
+.donate-growth {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}

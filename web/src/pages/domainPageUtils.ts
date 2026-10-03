@@ -9,6 +9,7 @@ export function invalidateDomainQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: queryKeys.domains.available });
   queryClient.invalidateQueries({ queryKey: queryKeys.userOnboarding });
   queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainHealthRoot });
+  queryClient.invalidateQueries({ queryKey: queryKeys.donate.me });
 }
 
 export function pendingDeleteAt(domain: Domain) {

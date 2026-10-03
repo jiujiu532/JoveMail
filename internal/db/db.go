@@ -271,6 +271,16 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.Order{},
 		&models.CreditLedger{},
 		&models.SystemBillingSettings{},
+		&models.CDK{},
+		&models.CDKRedemption{},
+		&models.UserPlanGrant{},
+		&models.UserAddonGrant{},
+		&models.DonateDomainLedger{},
+		&models.DonateDomainDraw{},
+		&models.DonateRewardGrant{},
+		&models.DonateRewardSettings{},
+		&models.FeedbackTicket{},
+		&models.FeedbackMessage{},
 	); err != nil {
 		return err
 	}
@@ -307,7 +317,10 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := BackfillDomainFirstVerifiedAt(db); err != nil {
 		return err
 	}
-	return EnsurePublicSourceSettings(db)
+	if err := EnsurePublicSourceSettings(db); err != nil {
+		return err
+	}
+	return EnsureDonatePoolSchema(db)
 }
 
 // EnsureRemoteSafetySchema dedupes remote connections/messages and creates
@@ -936,6 +949,10 @@ func EnsureSystemMailPlaneSettings(db *gorm.DB) (*models.SystemMailPlaneSettings
 		PublicBuyMax:      20,
 		PublicTTLMinHours: 0,
 		PublicTTLMaxHours: 72,
+		DomainBuyMin:      1,
+		DomainBuyMax:      20,
+		DomainTTLMinHours: 0,
+		DomainTTLMaxHours: 72,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		if err2 := db.First(&settings).Error; err2 != nil {
@@ -1003,6 +1020,37 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 		settings.PublicBuyMax = publicBuyMax
 		settings.PublicTTLMinHours = ttlMin
 		settings.PublicTTLMaxHours = ttlMax
+		changed = true
+	}
+
+	domainBuyMin := settings.DomainBuyMin
+	domainBuyMax := settings.DomainBuyMax
+	if domainBuyMin < 1 {
+		domainBuyMin = 1
+	}
+	if domainBuyMax < domainBuyMin {
+		domainBuyMax = 20
+	}
+	if domainBuyMax < domainBuyMin {
+		domainBuyMax = domainBuyMin
+	}
+	domainTTLMin := settings.DomainTTLMinHours
+	domainTTLMax := settings.DomainTTLMaxHours
+	if domainTTLMin < 0 {
+		domainTTLMin = 0
+	}
+	if domainTTLMax < domainTTLMin {
+		domainTTLMax = 72
+	}
+	if domainTTLMax < domainTTLMin {
+		domainTTLMax = domainTTLMin
+	}
+	if domainBuyMin != settings.DomainBuyMin || domainBuyMax != settings.DomainBuyMax ||
+		domainTTLMin != settings.DomainTTLMinHours || domainTTLMax != settings.DomainTTLMaxHours {
+		settings.DomainBuyMin = domainBuyMin
+		settings.DomainBuyMax = domainBuyMax
+		settings.DomainTTLMinHours = domainTTLMin
+		settings.DomainTTLMaxHours = domainTTLMax
 		changed = true
 	}
 	if !changed {

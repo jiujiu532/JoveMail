@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"jovemail/internal/domain"
+	"jovemail/internal/domainpool"
 	"jovemail/internal/events"
 	"jovemail/internal/models"
 	"jovemail/internal/scheduler"
@@ -35,9 +36,10 @@ const (
 var ErrDomainCheckAlreadyRunning = errors.New("domain check run already running")
 
 type DomainHealthJob struct {
-	DB      *gorm.DB
-	Checker domain.DNSChecker
-	Hub     *events.Hub
+	DB        *gorm.DB
+	Checker   domain.DNSChecker
+	Hub       *events.Hub
+	MailStore domainpool.BlobStore
 }
 
 type domainCheckOutcome struct {
@@ -332,6 +334,11 @@ func (j *DomainHealthJob) applyHealthResult(d models.Domain, result domain.Check
 		message := fmt.Sprintf("Domain %s MX checks failed %d times. Current MX: %s. Expected: %s", d.Domain, failureCount, current, j.Checker.Config.ExpectedMX)
 		j.notifyDomain(d, d.OwnerID, "MX_FAILED", message)
 		j.notifyDomain(d, nil, "MX_FAILED", message)
+		if d.PoolMembership == models.PoolMembershipIn && d.PoolOrigin == models.PoolOriginUser {
+			if _, err := domainpool.ExecuteWipe(j.DB, j.MailStore, d, models.DonateWipeReasonMX); err != nil && !errors.Is(err, domainpool.ErrDomainGone) && !errors.Is(err, domainpool.ErrNotInPool) {
+				slog.Warn("donate mx wipe failed", "domain", d.Domain, "error", err)
+			}
+		}
 	}
 }
 

@@ -14,13 +14,15 @@ import (
 // Consume 原子消费 n 个单位的指定维度配额；超限时返回 *ErrQuotaExhausted，
 // 用户被禁用时返回 *ErrUserDisabled。
 //
-// Batch 2 可消费维度：
+// 可消费维度：
 //   - DimAPICallDaily：日额度 + 月桶 + 遗留总量三条件合并在单条 UPDATE 内，
 //     保持既有「要么全记账、要么全不动」的原子语义。
-//   - DimPublicMailboxDaily：公开邮箱日额度（上限 = min(plan/override, 全局帽)）。
+//   - DimPublicMailboxDaily：今日本域开箱（公开 MX 域日额度）。
+//   - DimDomainMailboxDaily / DimAdvancedLeaseDaily / DimPublicBoxDaily：
+//     三平面日创建；n 必须是整单只数，禁止循环 Consume(1) 以免半扣。
 //
-// 其余数量型维度（mailboxes_total / domains / ...）由 Batch 3 的创建路径
-// Count 检查接入，此处显式拒绝以免半成品执法。
+// 持有维（mailboxes_total / advanced_lease_total / public_box_total /
+// domains / ...）不可 Consume：购买路径用 Count + CanBuy，避免计数器与行数双源。
 func Consume(db *gorm.DB, userID uint, dim Dimension, n int64) error {
 	if n <= 0 {
 		n = 1
@@ -30,9 +32,31 @@ func Consume(db *gorm.DB, userID uint, dim Dimension, n int64) error {
 		return consumeAPICall(db, userID, n)
 	case DimPublicMailboxDaily:
 		return consumePublicMailboxDaily(db, userID, n)
+	case DimDomainMailboxDaily:
+		return consumeNamedDaily(db, userID, n, DimDomainMailboxDaily, "domain_mailbox_today", "domain_mailbox_date")
+	case DimAdvancedLeaseDaily:
+		return consumeNamedDaily(db, userID, n, DimAdvancedLeaseDaily, "advanced_lease_today", "advanced_lease_date")
+	case DimPublicBoxDaily:
+		return consumeNamedDaily(db, userID, n, DimPublicBoxDaily, "public_box_today", "public_box_date")
 	default:
 		return fmt.Errorf("quota: dimension %q is not consumable", dim)
 	}
+}
+
+// Pair 是 ConsumeMany 的一项。
+type Pair struct {
+	Dimension Dimension
+	N         int64
+}
+
+// ConsumeMany 按序消费多维；任一条失败即返回（调用方回滚事务）。
+func ConsumeMany(db *gorm.DB, userID uint, pairs []Pair) error {
+	for _, pair := range pairs {
+		if err := Consume(db, userID, pair.Dimension, pair.N); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type apiCallLimits struct {
@@ -190,6 +214,57 @@ func publicMailboxDailyLimit(db *gorm.DB, userID uint, now time.Time) (int64, er
 		return 0, err
 	}
 	return dimensionLimit(ctx, DimPublicMailboxDaily), nil
+}
+
+// consumeNamedDaily 消费平面日创建计数器（与 public_mailbox_daily 同构，不含累计列）。
+func consumeNamedDaily(db *gorm.DB, userID uint, n int64, dim Dimension, todayCol, dateCol string) error {
+	now := time.Now()
+	today := now.Local().Format("2006-01-02")
+	ctx, err := loadResolutionContext(db, userID, now)
+	if err != nil {
+		return err
+	}
+	if !ctx.user.Enabled {
+		return &ErrUserDisabled{UserID: userID}
+	}
+	limit := dimensionLimit(ctx, dim)
+	dateMismatch := fmt.Sprintf("%s <> ?", dateCol)
+	underLimit := fmt.Sprintf("%s + ? <= ?", todayCol)
+	result := db.Model(&models.User{}).
+		Where("id = ? AND enabled = ?", userID, true).
+		Where("(? = 0 OR "+dateMismatch+" OR "+underLimit+")", limit, today, n, limit).
+		Updates(map[string]interface{}{
+			todayCol: gorm.Expr("CASE WHEN "+dateCol+" = ? THEN "+todayCol+" + ? ELSE ? END", today, n, n),
+			dateCol:  today,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("quota: consume %s for user %d: %w", dim, userID, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		used := int64(0)
+		var fresh models.User
+		if err := db.First(&fresh, "id = ?", userID).Error; err == nil {
+			if !fresh.Enabled {
+				return &ErrUserDisabled{UserID: userID}
+			}
+			switch dim {
+			case DimDomainMailboxDaily:
+				if fresh.DomainMailboxDate == today {
+					used = fresh.DomainMailboxToday
+				}
+			case DimAdvancedLeaseDaily:
+				if fresh.AdvancedLeaseDate == today {
+					used = fresh.AdvancedLeaseToday
+				}
+			case DimPublicBoxDaily:
+				if fresh.PublicBoxDate == today {
+					used = fresh.PublicBoxToday
+				}
+			}
+		}
+		return &ErrQuotaExhausted{Dimension: dim, Used: used, Limit: limit, ResetAt: nextLocalMidnight(now)}
+	}
+	return nil
 }
 
 // IsQuotaExhausted 报告 err 是否为配额超限错误。

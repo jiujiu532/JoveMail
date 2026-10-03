@@ -41,6 +41,11 @@ func openQuotaTestDB(t *testing.T) *gorm.DB {
 		&models.WebhookDelivery{},
 		&models.RemoteConnection{},
 		&models.Message{},
+		&models.UserPlanGrant{},
+		&models.UserAddonGrant{},
+		&models.DonateRewardGrant{},
+		&models.RemotePoolAssignment{},
+		&models.PublicMailbox{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -476,5 +481,201 @@ func TestResolveHonorsDeactivatedAssignedPlan(t *testing.T) {
 	}
 	if daily.Limit != 5000 {
 		t.Fatalf("deactivated plan limit = %d, want 5000 (deactivation must not strip paying users)", daily.Limit)
+	}
+}
+
+func TestPaidPlanGrantDoesNotMaxWithFree(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200,"mailboxes_total":2,"webhooks":0}`)
+	pro := seedPlan(t, db, models.PlanCodePro, `{"api_call_daily":5000,"mailboxes_total":10,"webhooks":5}`)
+	user := quotaUser(t, db, nil)
+	expires := time.Now().Add(24 * time.Hour).UTC()
+	if err := db.Create(&models.UserPlanGrant{UserID: user.ID, PlanID: pro.ID, ExpiresAt: &expires}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	daily, err := ResolveDimension(db, user.ID, DimAPICallDaily)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if daily.Limit != 5000 {
+		t.Fatalf("api_call_daily = %d, want 5000 from pro grant (free must not join max)", daily.Limit)
+	}
+	boxes, err := ResolveDimension(db, user.ID, DimMailboxesTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxes.Limit != 10 {
+		t.Fatalf("mailboxes_total = %d, want 10 from pro grant", boxes.Limit)
+	}
+}
+
+func TestAddonSkippedOnUnlimitedDimension(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"webhooks":0,"mailboxes_total":4}`)
+	user := quotaUser(t, db, nil)
+	if err := db.Create(&models.UserAddonGrant{
+		UserID:    user.ID,
+		Dimension: string(DimWebhooks),
+		Extra:     3,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.UserAddonGrant{
+		UserID:    user.ID,
+		Dimension: string(DimMailboxesTotal),
+		Extra:     2,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	webhooks, err := ResolveDimension(db, user.ID, DimWebhooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if webhooks.Limit != 0 || webhooks.Remaining != -1 {
+		t.Fatalf("webhooks = %+v, want unlimited (addon must not apply on 0)", webhooks)
+	}
+	boxes, err := ResolveDimension(db, user.ID, DimMailboxesTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxes.Limit != 6 {
+		t.Fatalf("mailboxes_total = %d, want 4+2 addon", boxes.Limit)
+	}
+}
+
+func TestOverrideCoversPlanAndAddon(t *testing.T) {
+	db := openQuotaTestDB(t)
+	plus := seedPlan(t, db, models.PlanCodePlus, `{"mailboxes_total":10}`)
+	seedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":2}`)
+	expires := time.Now().Add(24 * time.Hour).UTC()
+	user := quotaUser(t, db, func(u *models.User) {
+		planID := plus.ID
+		u.PlanID = &planID
+		u.PlanExpiresAt = &expires
+	})
+	if err := db.Create(&models.UserAddonGrant{
+		UserID:    user.ID,
+		Dimension: string(DimMailboxesTotal),
+		Extra:     5,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.UserQuotaOverride{UserID: user.ID, Dimension: string(DimMailboxesTotal), Limit: 3}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	boxes, err := ResolveDimension(db, user.ID, DimMailboxesTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxes.Limit != 3 {
+		t.Fatalf("mailboxes_total = %d, want override 3 covering plan+addon", boxes.Limit)
+	}
+}
+
+func TestStorageExtraAppliesAfterCap(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"storage_bytes":50}`)
+	user := quotaUser(t, db, nil)
+	SetStorageAddOn(func(_ *gorm.DB, _ uint) int64 { return 100 })
+	t.Cleanup(func() { SetStorageAddOn(nil) })
+
+	storage, err := ResolveDimension(db, user.ID, DimStorageBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage.Limit != 150 {
+		t.Fatalf("storage_bytes = %d, want 50+100 extra after cap", storage.Limit)
+	}
+}
+
+func TestMailboxesUsedExcludesExpiredAndAddsForfeit(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":10,"domains":5}`)
+	user := quotaUser(t, db, func(u *models.User) {
+		u.QuotaForfeitMailboxes = 3
+		u.QuotaForfeitDomains = 2
+	})
+	domain := models.Domain{Domain: "stack.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	alive := time.Now().Add(time.Hour)
+	dead := time.Now().Add(-time.Hour)
+	if err := db.Create(&models.Mailbox{OwnerID: user.ID, Email: "a@stack.test", LocalPart: "a", Host: "stack.test", DomainID: domain.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Mailbox{OwnerID: user.ID, Email: "b@stack.test", LocalPart: "b", Host: "stack.test", DomainID: domain.ID, ExpiresAt: &alive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Mailbox{OwnerID: user.ID, Email: "c@stack.test", LocalPart: "c", Host: "stack.test", DomainID: domain.ID, ExpiresAt: &dead}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	boxes, err := ResolveDimension(db, user.ID, DimMailboxesTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxes.Used != 5 {
+		t.Fatalf("mailboxes_total used = %d, want 2 live + 3 forfeit", boxes.Used)
+	}
+	domains, err := ResolveDimension(db, user.ID, DimDomains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if domains.Used != 3 {
+		t.Fatalf("domains used = %d, want 1 live + 2 forfeit", domains.Used)
+	}
+}
+
+func TestDonatePlanGrantMaxAndQuotaDeltaAdd(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200,"mailboxes_total":2}`)
+	plus := seedPlan(t, db, models.PlanCodePlus, `{"api_call_daily":1000,"mailboxes_total":10}`)
+	pro := seedPlan(t, db, models.PlanCodePro, `{"api_call_daily":5000,"mailboxes_total":8}`)
+	expires := time.Now().Add(24 * time.Hour).UTC()
+	user := quotaUser(t, db, func(u *models.User) {
+		planID := plus.ID
+		u.PlanID = &planID
+		u.PlanExpiresAt = &expires
+	})
+	if err := db.Create(&models.DonateRewardGrant{
+		UserID:    user.ID,
+		DrawID:    1,
+		Kind:      models.DonateRewardKindPlan,
+		PlanID:    &pro.ID,
+		ExpiresAt: &expires,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.DonateRewardGrant{
+		UserID:    user.ID,
+		DrawID:    2,
+		Kind:      models.DonateRewardKindQuotaDelta,
+		Dimension: string(DimMailboxesTotal),
+		Delta:     4,
+		ExpiresAt: &expires,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	daily, err := ResolveDimension(db, user.ID, DimAPICallDaily)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if daily.Limit != 5000 {
+		t.Fatalf("api_call_daily = %d, want max(plus 1000, donate pro 5000)", daily.Limit)
+	}
+	boxes, err := ResolveDimension(db, user.ID, DimMailboxesTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxes.Limit != 14 {
+		t.Fatalf("mailboxes_total = %d, want max(10,8)+delta 4 = 14", boxes.Limit)
 	}
 }

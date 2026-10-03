@@ -17,12 +17,19 @@ export const queryKeys = {
     balanceRoot: ['billing-balance'] as const,
     balance: (page: number, perPage: number) => ['billing-balance', page, perPage] as const
   },
+  cdk: {
+    redemptionsRoot: ['cdk-redemptions'] as const,
+    redemptions: (page: number, perPage: number) => ['cdk-redemptions', page, perPage] as const
+  },
   oauthProviders: ['oauth-providers'] as const,
   loginSettings: ['login-settings'] as const,
   loginSettingsEmailDelivery: (deliveryId: number | string | null) => ['login-settings', 'email-delivery', deliveryId] as const,
   domains: {
     all: ['domains-all'] as const,
     available: ['domains-available'] as const
+  },
+  donate: {
+    me: ['donate-rewards-me'] as const
   },
   apiKeys: {
     all: ['api-keys'] as const,
@@ -42,8 +49,15 @@ export const queryKeys = {
     quotaAlertsRoot: ['admin-quota-alerts'] as const,
     quotaAlerts: (page: number, perPage: number) => ['admin-quota-alerts', page, perPage] as const,
     plansRoot: ['admin-plans'] as const,
+    cdksRoot: ['admin-cdks'] as const,
+    cdks: (type: string, status: string, page: number, perPage: number) => ['admin-cdks', type, status, page, perPage] as const,
     ordersRoot: ['admin-orders'] as const,
     orders: (status: string, page: number, perPage: number) => ['admin-orders', status, page, perPage] as const,
+    siteDomainsRoot: ['admin-site-domains'] as const,
+    siteDomains: (origin: string, q: string, page: number, perPage: number) => ['admin-site-domains', origin, q, page, perPage] as const,
+    donateSettings: ['admin-donate-rewards-settings'] as const,
+    donateLedgersRoot: ['admin-donate-rewards-ledgers'] as const,
+    donateLedgers: (status: string, q: string, page: number, perPage: number) => ['admin-donate-rewards-ledgers', status, q, page, perPage] as const,
     domainCheckSettings: ['admin-domain-check-settings'] as const,
     domainCheckRunsRoot: ['admin-domain-check-runs'] as const,
     domainCheckRuns: (page: number, perPage: number) => ['admin-domain-check-runs', page, perPage] as const,
@@ -56,7 +70,14 @@ export const queryKeys = {
     webhooksRoot: ['admin-webhooks'] as const,
     webhooks: (query: string) => ['admin-webhooks', query] as const,
     webhookDeliveriesRoot: (endpointId: number) => ['admin-webhook-deliveries', endpointId] as const,
-    webhookDeliveries: (endpointId: number, page: number) => ['admin-webhook-deliveries', endpointId, page] as const
+    webhookDeliveries: (endpointId: number, page: number) => ['admin-webhook-deliveries', endpointId, page] as const,
+    feedbackTicketsRoot: ['admin-feedback-tickets'] as const,
+    feedbackTickets: (page: number, perPage: number, search: string, filters: object) => ['admin-feedback-tickets', page, perPage, search, filters] as const,
+    feedbackTicket: (id: number) => ['admin-feedback-ticket', id] as const
+  },
+  feedback: {
+    tickets: ['feedback-tickets'] as const,
+    ticket: (id: number) => ['feedback-ticket', id] as const
   },
   webhooks: {
     all: ['webhooks'] as const,

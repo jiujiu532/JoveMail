@@ -198,6 +198,7 @@ export function AddDomainDialog({
                   {text.domains.modePublicShort}
                 </button>
               </div>
+              <p className="dns-note">{text.domains.smtpNotDonateHint}</p>
 
               {/* Results summary (after submit) */}
               {submitted && (

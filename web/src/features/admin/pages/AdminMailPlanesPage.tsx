@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { MailPlanes } from '../../../api';
 import { patchJSON } from '../../../api';
-import { Button, Switch } from '../../../components/ui';
+import { Button, Input, Switch } from '../../../components/ui';
 import { useMailPlanes } from '../../../hooks/useMailPlanes';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
@@ -16,12 +16,20 @@ export function AdminMailPlanesPage() {
   const [domainEnabled, setDomainEnabled] = useState(true);
   const [advancedEnabled, setAdvancedEnabled] = useState(true);
   const [publicEnabled, setPublicEnabled] = useState(true);
+  const [domainBuyMin, setDomainBuyMin] = useState(1);
+  const [domainBuyMax, setDomainBuyMax] = useState(20);
+  const [domainTtlMin, setDomainTtlMin] = useState(0);
+  const [domainTtlMax, setDomainTtlMax] = useState(72);
 
   useEffect(() => {
     if (!planes.data) return;
     setDomainEnabled(planes.data.domain_enabled);
     setAdvancedEnabled(planes.data.advanced_enabled);
     setPublicEnabled(planes.data.public_enabled);
+    setDomainBuyMin(planes.data.domain_buy_min ?? 1);
+    setDomainBuyMax(planes.data.domain_buy_max ?? 20);
+    setDomainTtlMin(planes.data.domain_ttl_min_hours ?? 0);
+    setDomainTtlMax(planes.data.domain_ttl_max_hours ?? 72);
   }, [planes.data]);
 
   const save = useMutation({
@@ -29,7 +37,11 @@ export function AdminMailPlanesPage() {
       patchJSON<MailPlanes>('/api/admin/mail-planes', {
         domain_enabled: domainEnabled,
         advanced_enabled: advancedEnabled,
-        public_enabled: publicEnabled
+        public_enabled: publicEnabled,
+        domain_buy_min: domainBuyMin,
+        domain_buy_max: domainBuyMax,
+        domain_ttl_min_hours: domainTtlMin,
+        domain_ttl_max_hours: domainTtlMax
       }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.mailPlanes, data);
@@ -65,6 +77,24 @@ export function AdminMailPlanesPage() {
           <span>{text.adminPlaceholders.publicPlane}</span>
           <Switch checked={publicEnabled} onCheckedChange={setPublicEnabled} />
         </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm">
+            <span className="text-[var(--muted)]">{text.adminPlaceholders.domainBuyMin}</span>
+            <Input type="number" min={1} value={String(domainBuyMin)} onChange={(event) => setDomainBuyMin(Number(event.target.value) || 1)} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span className="text-[var(--muted)]">{text.adminPlaceholders.domainBuyMax}</span>
+            <Input type="number" min={1} value={String(domainBuyMax)} onChange={(event) => setDomainBuyMax(Number(event.target.value) || 1)} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span className="text-[var(--muted)]">{text.adminPlaceholders.domainTtlMin}</span>
+            <Input type="number" min={0} value={String(domainTtlMin)} onChange={(event) => setDomainTtlMin(Number(event.target.value) || 0)} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span className="text-[var(--muted)]">{text.adminPlaceholders.domainTtlMax}</span>
+            <Input type="number" min={0} value={String(domainTtlMax)} onChange={(event) => setDomainTtlMax(Number(event.target.value) || 0)} />
+          </label>
+        </div>
       </section>
     </AdminPageFrame>
   );

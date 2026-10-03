@@ -2,7 +2,8 @@
 // user_quota_overrides，一律经本包取得有效上限与结构化超限错误。
 //
 // 上限语义：0 = 无限（与 User.DailyLimit 既有语义一致）。
-// 优先级：user_quota_overrides > user.plan（到期惰性回落 free）> 兜底（无 free 行时全 0=无限）。
+// 优先级：override > 付费套餐取高（支付单槽 + CDK/捐域 plan grant，不把 free 混进 max）
+// + 非存储加油包/捐域 delta > 遗留帽 > 存储 extra；无付费来源才回落 free。
 package quota
 
 import (
@@ -29,6 +30,14 @@ const (
 	DimMessageSizeMB          Dimension = "message_size_mb"
 	DimWebhookDeliveriesDaily Dimension = "webhook_deliveries_daily"
 	DimStorageBytes           Dimension = "storage_bytes"
+	DimDomainMailboxDaily     Dimension = "domain_mailbox_daily"
+	DimDomainRPS              Dimension = "domain_rps"
+	DimAdvancedLeaseTotal     Dimension = "advanced_lease_total"
+	DimAdvancedLeaseDaily     Dimension = "advanced_lease_daily"
+	DimAdvancedRPS            Dimension = "advanced_rps"
+	DimPublicBoxTotal         Dimension = "public_box_total"
+	DimPublicBoxDaily         Dimension = "public_box_daily"
+	DimPublicRPS              Dimension = "public_rps"
 
 	// DimAPICallTotal 是遗留 per-user 总量旋钮（users.total_limit），不在
 	// plans.QuotaJSON 白名单内；仅用于结构化 429 信封命名。
@@ -50,6 +59,14 @@ var dimensions = map[Dimension]bool{
 	DimMessageSizeMB:          true,
 	DimWebhookDeliveriesDaily: true,
 	DimStorageBytes:           true,
+	DimDomainMailboxDaily:     true,
+	DimDomainRPS:              true,
+	DimAdvancedLeaseTotal:     true,
+	DimAdvancedLeaseDaily:     true,
+	DimAdvancedRPS:            true,
+	DimPublicBoxTotal:         true,
+	DimPublicBoxDaily:         true,
+	DimPublicRPS:              true,
 }
 
 // AllDimensions 返回白名单全量维度（稳定顺序）。
@@ -68,6 +85,14 @@ func AllDimensions() []Dimension {
 		DimMessageSizeMB,
 		DimWebhookDeliveriesDaily,
 		DimStorageBytes,
+		DimDomainMailboxDaily,
+		DimDomainRPS,
+		DimAdvancedLeaseTotal,
+		DimAdvancedLeaseDaily,
+		DimAdvancedRPS,
+		DimPublicBoxTotal,
+		DimPublicBoxDaily,
+		DimPublicRPS,
 	}
 }
 
@@ -130,7 +155,8 @@ func nextLocalMonthStart(t time.Time) time.Time {
 // resetAtFor 返回维度的下一次重置时刻；不重置的维度返回零值。
 func resetAtFor(dim Dimension, now time.Time) time.Time {
 	switch dim {
-	case DimAPICallDaily, DimPublicMailboxDaily, DimWebhookDeliveriesDaily:
+	case DimAPICallDaily, DimPublicMailboxDaily, DimWebhookDeliveriesDaily,
+		DimDomainMailboxDaily, DimAdvancedLeaseDaily, DimPublicBoxDaily:
 		return nextLocalMidnight(now)
 	case DimAPICallMonthly:
 		return nextLocalMonthStart(now)

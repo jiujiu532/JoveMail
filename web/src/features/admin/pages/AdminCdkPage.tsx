@@ -1,21 +1,542 @@
-import { EmptyState } from '../../../components/shared';
-import { Button } from '../../../components/ui';
+import { useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Copy, Plus, RefreshCw, X } from 'lucide-react';
+import { toast } from 'sonner';
+import type { PlanDTO } from '../../../api';
+import { api, quotaDimensionLabelKey } from '../../../api';
+import {
+  ConfirmModal,
+  DataTable,
+  DialogShell,
+  IconButton,
+  PaginationControls,
+  SelectDropdown,
+  SegmentedTabs
+} from '../../../components/shared';
+import type { DataTableColumn, DataTableRow } from '../../../components/shared';
+import { Button, Input } from '../../../components/ui';
+import { copy } from '../../../lib/clipboard';
+import { relativeTime } from '../../../lib/display';
+import { queryKeys } from '../../../lib/queryKeys';
+import { cn } from '../../../lib/utils';
 import { useText } from '../../../locales';
+import { createAdminCDKs, listAdminCDKs, voidAdminCDK } from '../../cdk/api';
+import type { AdminCDKCreatedDTO, CDKCodeType, CreateCDKPayload } from '../../cdk/types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
+
+const PAGE_SIZE = 20;
+const QUOTA_DIMENSIONS = [
+  'mailboxes_total',
+  'public_mailbox_daily',
+  'domains',
+  'api_keys',
+  'api_call_daily',
+  'api_call_monthly',
+  'webhooks',
+  'share_links',
+  'remote_connections',
+  'mailbox_retention_days',
+  'message_size_mb',
+  'webhook_deliveries_daily',
+  'storage_bytes',
+  'domain_mailbox_daily',
+  'domain_rps',
+  'advanced_lease_total',
+  'advanced_lease_daily',
+  'advanced_rps',
+  'public_box_total',
+  'public_box_daily',
+  'public_rps'
+] as const;
+
+type TypeFilter = '' | CDKCodeType;
+type StatusFilter = '' | 'active' | 'void';
 
 export function AdminCdkPage() {
   const text = useText();
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [voiding, setVoiding] = useState<number | null>(null);
+
+  const list = useQuery({
+    queryKey: queryKeys.admin.cdks(typeFilter, statusFilter, page, PAGE_SIZE),
+    queryFn: () => listAdminCDKs(page, PAGE_SIZE, typeFilter, statusFilter)
+  });
+
+  const voidCode = useMutation({
+    mutationFn: (id: number) => voidAdminCDK(id),
+    onSuccess: () => {
+      toast.success(text.adminCdk.voided);
+      setVoiding(null);
+      queryClient.invalidateQueries({ queryKey: queryKeys.admin.cdksRoot });
+    },
+    onError: (error: Error) => toast.error(error.message)
+  });
+
+  const typeLabel = (type: string) => {
+    if (type === 'balance') return text.adminCdk.typeBalance;
+    if (type === 'plan') return text.adminCdk.typePlan;
+    if (type === 'addon') return text.adminCdk.typeAddon;
+    return type;
+  };
+
+  const statusLabel = (status: string) => {
+    if (status === 'void') return text.adminCdk.statusVoid;
+    return text.adminCdk.statusActive;
+  };
+
+  const columns: DataTableColumn[] = [
+    { key: 'prefix', header: text.adminCdk.colPrefix, minWidth: '12rem' },
+    { key: 'type', header: text.adminCdk.colType, width: '7rem' },
+    { key: 'status', header: text.adminCdk.colStatus, width: '7rem' },
+    { key: 'uses', header: text.adminCdk.colUses, align: 'right', width: '8rem' },
+    { key: 'batch', header: text.adminCdk.colBatch, width: '8rem' },
+    { key: 'expires', header: text.adminCdk.colExpires, width: '9rem' },
+    { key: 'created', header: text.adminCdk.colCreated, align: 'right', width: '9rem' },
+    { key: 'actions', role: 'actions', header: text.adminCdk.colAction, align: 'right', width: '7rem' }
+  ];
+
+  const rows: DataTableRow[] = (list.data?.items || []).map((row) => ({
+    key: row.id,
+    cells: [
+      <code key="prefix">{row.prefix}</code>,
+      typeLabel(row.type),
+      statusLabel(row.status),
+      <span className="tabular-nums" key="uses">{row.redeem_count} / {row.max_uses}</span>,
+      row.batch || '-',
+      row.expires_at ? relativeTime(row.expires_at) : text.adminCdk.never,
+      relativeTime(row.created_at),
+      row.status === 'void' ? (
+        '-'
+      ) : (
+        <button
+          className="btn-ghost"
+          type="button"
+          onClick={() => setVoiding(row.id)}
+          aria-label={text.adminCdk.void}
+        >
+          {text.adminCdk.void}
+        </button>
+      )
+    ]
+  }));
+
   return (
     <AdminPageFrame
       title={text.page['admin-cdk']}
-      description={text.adminPlaceholders.comingSoon}
+      description={text.adminCdk.desc}
       actions={(
-        <Button disabled title={text.adminPlaceholders.cdkIssueDisabled}>
-          {text.adminPlaceholders.cdkIssue}
-        </Button>
+        <div className="flex items-center gap-2">
+          <button
+            className="btn-secondary"
+            onClick={() => list.refetch()}
+            disabled={list.isFetching}
+            aria-label={text.common.refresh}
+            type="button"
+          >
+            <RefreshCw size={16} className={list.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+            {text.common.refresh}
+          </button>
+          <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setIssueOpen(true)}>
+            {text.adminCdk.issue}
+          </Button>
+        </div>
       )}
     >
-      <EmptyState label={text.adminPlaceholders.empty} />
+      <section className="panel admin-table-panel" id="admin-cdks">
+        <div className="panel-header admin-panel-header">
+          <div>
+            <h2>{text.page['admin-cdk']}</h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedTabs
+              value={typeFilter}
+              items={[
+                { value: '', label: text.adminCdk.filterAll },
+                { value: 'balance', label: text.adminCdk.typeBalance },
+                { value: 'plan', label: text.adminCdk.typePlan },
+                { value: 'addon', label: text.adminCdk.typeAddon }
+              ]}
+              onValueChange={(value) => {
+                setTypeFilter(value as TypeFilter);
+                setPage(1);
+              }}
+              ariaLabel={text.adminCdk.type}
+              size="sm"
+            />
+            <SegmentedTabs
+              value={statusFilter}
+              items={[
+                { value: '', label: text.adminCdk.filterAll },
+                { value: 'active', label: text.adminCdk.statusActive },
+                { value: 'void', label: text.adminCdk.statusVoid }
+              ]}
+              onValueChange={(value) => {
+                setStatusFilter(value as StatusFilter);
+                setPage(1);
+              }}
+              ariaLabel={text.adminCdk.status}
+              size="sm"
+            />
+          </div>
+        </div>
+        <DataTable
+          ariaLabel={text.page['admin-cdk']}
+          density="compact"
+          emptyLabel={text.adminCdk.empty}
+          loading={list.isLoading}
+          loadingLabel={text.common.loading}
+          error={list.isError}
+          errorLabel={list.error instanceof Error ? list.error.message : text.adminCdk.empty}
+          retryLabel={text.common.retry}
+          onRetry={() => list.refetch()}
+          retryPending={list.isFetching}
+          columns={columns}
+          rows={rows}
+        />
+        <PaginationControls
+          page={list.data?.page || page}
+          totalPages={list.data?.total_pages || 1}
+          onPageChange={setPage}
+        />
+      </section>
+
+      <IssueCDKDialog
+        open={issueOpen}
+        onClose={() => setIssueOpen(false)}
+        onCreated={() => queryClient.invalidateQueries({ queryKey: queryKeys.admin.cdksRoot })}
+      />
+      <ConfirmModal
+        open={voiding != null}
+        title={text.adminCdk.voidTitle}
+        description={text.adminCdk.voidDesc}
+        confirmText={text.adminCdk.void}
+        cancelText={text.common.cancel}
+        danger
+        confirmLoading={voidCode.isPending}
+        onConfirm={() => {
+          if (voiding != null) voidCode.mutate(voiding);
+        }}
+        onCancel={() => setVoiding(null)}
+      />
     </AdminPageFrame>
   );
+}
+
+function IssueCDKDialog({
+  open,
+  onClose,
+  onCreated
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const text = useText();
+  const [type, setType] = useState<CDKCodeType>('balance');
+  const [cents, setCents] = useState('100');
+  const [planID, setPlanID] = useState('');
+  const [durationDays, setDurationDays] = useState('30');
+  const [dimension, setDimension] = useState('storage_bytes');
+  const [extra, setExtra] = useState('104857600');
+  const [deadlineHours, setDeadlineHours] = useState('24');
+  const [maxUses, setMaxUses] = useState('1');
+  const [count, setCount] = useState('1');
+  const [batch, setBatch] = useState('');
+  const [expiresNever, setExpiresNever] = useState(true);
+  const [expiresAt, setExpiresAt] = useState('');
+  const [created, setCreated] = useState<AdminCDKCreatedDTO[]>([]);
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+
+  const plans = useQuery({
+    queryKey: queryKeys.admin.plansRoot,
+    queryFn: () => api<{ plans: PlanDTO[] }>('/api/admin/plans'),
+    enabled: open,
+    staleTime: 60_000
+  });
+
+  const planOptions = useMemo(
+    () => (plans.data?.plans || []).filter((plan) => plan.is_active),
+    [plans.data]
+  );
+
+  const resetForm = () => {
+    setType('balance');
+    setCents('100');
+    setPlanID('');
+    setDurationDays('30');
+    setDimension('storage_bytes');
+    setExtra('104857600');
+    setDeadlineHours('24');
+    setMaxUses('1');
+    setCount('1');
+    setBatch('');
+    setExpiresNever(true);
+    setExpiresAt('');
+    setCreated([]);
+    setCopiedIndex(null);
+  };
+
+  const handleClose = () => {
+    resetForm();
+    onClose();
+  };
+
+  const buildPayload = (): CreateCDKPayload => {
+    const uses = Number(maxUses);
+    const howMany = Number(count);
+    if (!Number.isInteger(uses) || uses < 1) throw new Error(text.adminCdk.payloadInvalid);
+    if (!Number.isInteger(howMany) || howMany < 1 || howMany > 50) throw new Error(text.adminCdk.payloadInvalid);
+    let payload: Record<string, unknown>;
+    if (type === 'balance') {
+      const value = Number(cents);
+      if (!Number.isInteger(value) || value < 1) throw new Error(text.adminCdk.payloadInvalid);
+      payload = { cents: value };
+    } else if (type === 'plan') {
+      const id = Number(planID);
+      const days = Number(durationDays);
+      if (!Number.isInteger(id) || id < 1 || !Number.isInteger(days) || days < 0) {
+        throw new Error(text.adminCdk.payloadInvalid);
+      }
+      payload = { plan_id: id, duration_days: days };
+    } else {
+      const extraValue = Number(extra);
+      const hours = Number(deadlineHours);
+      if (!quotaDimensionLabelKey(dimension) || !Number.isInteger(extraValue) || extraValue < 1 || !Number.isInteger(hours) || hours < 1) {
+        throw new Error(text.adminCdk.payloadInvalid);
+      }
+      payload = { dimension, extra: extraValue, deadline_hours: hours };
+    }
+    const body: CreateCDKPayload = {
+      type,
+      payload,
+      max_uses: uses,
+      count: howMany
+    };
+    if (batch.trim()) body.batch = batch.trim();
+    if (!expiresNever) {
+      const date = new Date(expiresAt);
+      if (!expiresAt || Number.isNaN(date.getTime())) throw new Error(text.adminCdk.payloadInvalid);
+      body.expires_at = date.toISOString();
+    }
+    return body;
+  };
+
+  const issue = useMutation({
+    mutationFn: () => createAdminCDKs(buildPayload()),
+    onSuccess: (data) => {
+      setCreated(data.items || []);
+      setCopiedIndex(null);
+      toast.success(text.adminCdk.created.replace('{count}', String(data.items?.length || 0)));
+      onCreated();
+    },
+    onError: (error: Error) => toast.error(error.message)
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (issue.isPending) return;
+    try {
+      buildPayload();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : text.adminCdk.payloadInvalid);
+      return;
+    }
+    issue.mutate();
+  };
+
+  if (!open) return null;
+
+  return (
+    <DialogShell
+      open={open}
+      className="modal-panel"
+      titleId="issue-cdk-title"
+      descriptionId="issue-cdk-desc"
+      onClose={handleClose}
+    >
+      <div className="modal-header">
+        <div>
+          <h2 id="issue-cdk-title">{created.length > 0 ? text.adminCdk.createdTitle : text.adminCdk.issueTitle}</h2>
+          <p id="issue-cdk-desc">{created.length > 0 ? text.adminCdk.createdHint : text.adminCdk.issueDesc}</p>
+        </div>
+        <IconButton title={text.common.close} onClick={handleClose}>
+          <X size={16} />
+        </IconButton>
+      </div>
+      {created.length > 0 ? (
+        <div className="grid gap-3">
+          {created.map((item, index) => (
+            <div key={item.id} className="created-key-copy">
+              <span>
+                <b>{item.prefix}</b>
+                <small>{typeLabelFor(item.type, text)}</small>
+              </span>
+              <Button
+                variant="secondary"
+                type="button"
+                leadingIcon={<Copy size={15} />}
+                onClick={(event) => {
+                  void copy(item.code, {
+                    celebrate: true,
+                    event,
+                    label: text.adminCdk.copied,
+                    toastMessage: text.adminCdk.copied
+                  }).then((ok) => {
+                    if (ok) setCopiedIndex(index);
+                  });
+                }}
+              >
+                {copiedIndex === index ? text.adminCdk.copied : text.adminCdk.copyCode}
+              </Button>
+              <Input
+                className="created-key-value"
+                value={item.code}
+                readOnly
+                autoComplete="off"
+                spellCheck={false}
+                aria-label={text.adminCdk.copyCode}
+                onFocus={(event) => event.currentTarget.select()}
+                onClick={(event) => event.currentTarget.select()}
+              />
+            </div>
+          ))}
+          <div className="confirm-modal-actions">
+            <Button variant="primary" type="button" onClick={handleClose}>
+              {text.common.close}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form className="grid gap-3" onSubmit={submit}>
+          <label className="grid gap-1 text-sm">
+            <span>{text.adminCdk.type}</span>
+            <SelectDropdown
+              value={type}
+              onChange={(value) => setType(value as CDKCodeType)}
+              ariaLabel={text.adminCdk.type}
+              options={[
+                { value: 'balance', label: text.adminCdk.typeBalance },
+                { value: 'plan', label: text.adminCdk.typePlan },
+                { value: 'addon', label: text.adminCdk.typeAddon }
+              ]}
+            />
+          </label>
+          {type === 'balance' ? (
+            <label className="grid gap-1 text-sm">
+              <span>{text.adminCdk.cents}</span>
+              <Input type="number" min="1" step="1" value={cents} onChange={(event) => setCents(event.target.value)} required />
+            </label>
+          ) : null}
+          {type === 'plan' ? (
+            <>
+              <label className="grid gap-1 text-sm">
+                <span>{text.adminCdk.plan}</span>
+                <SelectDropdown
+                  value={planID}
+                  onChange={setPlanID}
+                  ariaLabel={text.adminCdk.plan}
+                  placeholder={text.adminCdk.plan}
+                  options={planOptions.map((plan) => ({
+                    value: String(plan.id),
+                    label: plan.name || plan.code
+                  }))}
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span>{text.adminCdk.durationDays}</span>
+                <Input type="number" min="0" step="1" value={durationDays} onChange={(event) => setDurationDays(event.target.value)} required />
+              </label>
+            </>
+          ) : null}
+          {type === 'addon' ? (
+            <>
+              <label className="grid gap-1 text-sm">
+                <span>{text.adminCdk.dimension}</span>
+                <SelectDropdown
+                  value={dimension}
+                  onChange={setDimension}
+                  ariaLabel={text.adminCdk.dimension}
+                  options={QUOTA_DIMENSIONS.map((name) => {
+                    const key = quotaDimensionLabelKey(name);
+                    return { value: name, label: key ? text.pricing.dimension[key] : name };
+                  })}
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span>{text.adminCdk.extra}</span>
+                <Input type="number" min="1" step="1" value={extra} onChange={(event) => setExtra(event.target.value)} required />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span>{text.adminCdk.deadlineHours}</span>
+                <Input type="number" min="1" step="1" value={deadlineHours} onChange={(event) => setDeadlineHours(event.target.value)} required />
+              </label>
+            </>
+          ) : null}
+          <label className="grid gap-1 text-sm">
+            <span>{text.adminCdk.maxUses}</span>
+            <Input type="number" min="1" step="1" value={maxUses} onChange={(event) => setMaxUses(event.target.value)} required />
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span>{text.adminCdk.count}</span>
+            <Input type="number" min="1" max="50" step="1" value={count} onChange={(event) => setCount(event.target.value)} required />
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span>{text.adminCdk.batch}</span>
+            <Input value={batch} onChange={(event) => setBatch(event.target.value)} />
+          </label>
+          <div className="api-key-limit-grid">
+            <label className="grid gap-1 text-sm">
+              <span>{text.adminCdk.expiresAt}</span>
+              <Input
+                type="datetime-local"
+                value={expiresAt}
+                disabled={expiresNever}
+                onChange={(event) => setExpiresAt(event.target.value)}
+                required={!expiresNever}
+              />
+            </label>
+            <div className="segmented-control">
+              <button
+                type="button"
+                className={cn('segment-choice', !expiresNever && 'segment-choice-active')}
+                onClick={() => setExpiresNever(false)}
+              >
+                {text.adminCdk.expires}
+              </button>
+              <button
+                type="button"
+                className={cn('segment-choice', expiresNever && 'segment-choice-active')}
+                onClick={() => {
+                  setExpiresNever(true);
+                  setExpiresAt('');
+                }}
+              >
+                {text.adminCdk.never}
+              </button>
+            </div>
+          </div>
+          <div className="confirm-modal-actions">
+            <Button variant="secondary" type="button" onClick={handleClose} disabled={issue.isPending}>
+              {text.common.cancel}
+            </Button>
+            <Button variant="primary" type="submit" loading={issue.isPending}>
+              {text.adminCdk.issue}
+            </Button>
+          </div>
+        </form>
+      )}
+    </DialogShell>
+  );
+}
+
+function typeLabelFor(type: string, text: ReturnType<typeof useText>) {
+  if (type === 'balance') return text.adminCdk.typeBalance;
+  if (type === 'plan') return text.adminCdk.typePlan;
+  if (type === 'addon') return text.adminCdk.typeAddon;
+  return type;
 }

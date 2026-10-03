@@ -8,6 +8,7 @@ import (
 
 	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/remotepool"
 
 	"github.com/gin-gonic/gin"
@@ -79,6 +80,26 @@ func (h *Handler) purchaseAdvancedCatalog(c *gin.Context) {
 		fail(c, http.StatusConflict, "not enough available inventory")
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
+		return
+	}
+	n := int64(input.Count)
+	if user.Role != models.UserRoleAdmin {
+		if err := quota.CanBuy(h.DB, user.ID, quota.PlaneAdvancedSite, n); err != nil {
+			var exhausted *quota.ErrQuotaExhausted
+			if errors.As(err, &exhausted) {
+				failQuota(c, exhausted)
+				return
+			}
+			var disabled *quota.ErrUserDisabled
+			if errors.As(err, &disabled) {
+				fail(c, http.StatusForbidden, "user disabled")
+				return
+			}
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 
 	var expiresAt *time.Time
 	reclaimHours := 0
@@ -93,17 +114,35 @@ func (h *Handler) purchaseAdvancedCatalog(c *gin.Context) {
 		expiresAt = &t
 	}
 
-	assignments, err := h.poolService().AssignMany(user.ID, family, input.Count, expiresAt)
-	if err != nil {
-		if errors.Is(err, remotepool.ErrInsufficientInventory) || errors.Is(err, remotepool.ErrPoolUnavailable) {
+	var assignments []models.RemotePoolAssignment
+	txErr := h.DB.Transaction(func(tx *gorm.DB) error {
+		if user.Role != models.UserRoleAdmin {
+			if err := quota.Consume(tx, user.ID, quota.DimAdvancedLeaseDaily, n); err != nil {
+				return err
+			}
+		}
+		rows, err := remotepool.NewService(tx).AssignMany(user.ID, family, input.Count, expiresAt)
+		if err != nil {
+			return err
+		}
+		assignments = rows
+		return nil
+	})
+	if txErr != nil {
+		if errors.Is(txErr, remotepool.ErrInsufficientInventory) || errors.Is(txErr, remotepool.ErrPoolUnavailable) {
 			fail(c, http.StatusConflict, "not enough available inventory")
 			return
 		}
-		if errors.Is(err, remotepool.ErrInvalidAssignment) {
+		if errors.Is(txErr, remotepool.ErrInvalidAssignment) {
 			fail(c, http.StatusBadRequest, "invalid purchase")
 			return
 		}
-		fail(c, http.StatusInternalServerError, err.Error())
+		var exhausted *quota.ErrQuotaExhausted
+		if errors.As(txErr, &exhausted) {
+			failQuota(c, exhausted)
+			return
+		}
+		fail(c, http.StatusInternalServerError, txErr.Error())
 		return
 	}
 

@@ -1,0 +1,205 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"jovemail/internal/domainpool"
+	"jovemail/internal/models"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+func TestPublicReadyPoolExcludesMembershipNone(t *testing.T) {
+	db := httpTestDB(t)
+	inPool := models.Domain{Domain: "in.example.test", Mode: models.DomainModePublic, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite}
+	outPool := models.Domain{Domain: "out.example.test", Mode: models.DomainModePublic, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipNone}
+	if err := db.Create(&inPool).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&outPool).Error; err != nil {
+		t.Fatal(err)
+	}
+	var found []models.Domain
+	if err := publicReadyDomainQuery(db).Find(&found).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].Domain != "in.example.test" {
+		t.Fatalf("publicReady = %+v", found)
+	}
+}
+
+func TestDonateBlockedReturns409(t *testing.T) {
+	db := httpTestDB(t)
+	user := models.User{Email: "blocked@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true, DonateBlocked: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	d := models.Domain{Domain: "blocked.example.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipNone}
+	if err := db.Create(&d).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := invokeDonate(t, db, &user, d.ID)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDonateWrongUserIsNotFound(t *testing.T) {
+	db := httpTestDB(t)
+	owner := models.User{Email: "owner@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
+	other := models.User{Email: "other@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	d := models.Domain{Domain: "owned.example.test", Mode: models.DomainModePublic, OwnerID: &owner.ID, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipNone}
+	if err := db.Create(&d).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := invokeDonate(t, db, &other, d.ID)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDonateDrawRejectsClientPrizeAndNoDraws(t *testing.T) {
+	db := httpTestDB(t)
+	user := models.User{Email: "draw@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	ledger := models.DonateDomainLedger{
+		UserID: user.ID, Domain: "draw.example.test", Stage: models.DonateStageJunior,
+		DrawsAvailable: 0, Status: models.DonateLedgerActive, EligibleFrom: now,
+	}
+	if err := db.Create(&ledger).Error; err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{DB: db}
+	gin.SetMode(gin.ReleaseMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	body := []byte(`{"ledger_id":` + strconv.FormatUint(uint64(ledger.ID), 10) + `,"prize_id":"credit_100"}`)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/donate-rewards/draws", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(userContext, &user)
+	handler.donateRewardDraw(c)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if bytes.Contains(rec.Body.Bytes(), []byte("credit_100")) && bytes.Contains(rec.Body.Bytes(), []byte(`"prize_id":"credit_100"`)) && rec.Code == http.StatusOK {
+		t.Fatal("client prize_id must not decide the result")
+	}
+}
+
+func TestSiteDomainKickDoesNotIncrementExitCount(t *testing.T) {
+	db := httpTestDB(t)
+	admin := models.User{Email: "admin-kick@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	owner := models.User{Email: "kick-user@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true, DonateExitCount: 1}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	d := models.Domain{Domain: "kick-http.example.test", Mode: models.DomainModePublic, OwnerID: &owner.ID, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginUser, DonatedAt: &now}
+	if err := db.Create(&d).Error; err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{DB: db}
+	gin.SetMode(gin.ReleaseMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/site-domains/1/kick", nil)
+	c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(d.ID), 10)}}
+	c.Set(userContext, &admin)
+	handler.kickAdminSiteDomain(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var updated models.User
+	if err := db.First(&updated, owner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.DonateExitCount != 1 {
+		t.Fatalf("kick +1 leaked: %d", updated.DonateExitCount)
+	}
+	if bytes.Contains(rec.Body.Bytes(), []byte("cipher")) || bytes.Contains(rec.Body.Bytes(), []byte("secret")) {
+		t.Fatalf("kick response leaked secret: %s", rec.Body.String())
+	}
+}
+
+func TestPutDonateSettingsRejectsIllegalPrize(t *testing.T) {
+	db := httpTestDB(t)
+	admin := models.User{Email: "admin-settings@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domainpool.LoadSettings(db); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{DB: db}
+	gin.SetMode(gin.ReleaseMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	payload := map[string]any{
+		"machine_json": `{"junior":{"style":{"theme":"bronze","label":"初级"},"promote_after_days":14,"draw_every_days":7,"prizes":[{"id":"admin","kind":"role","weight":10,"role":"admin"}]},"middle":{"style":{"theme":"silver","label":"中级"},"promote_after_days":30,"draw_every_days":7,"prizes":[{"id":"empty","kind":"empty","weight":1}]},"senior":{"style":{"theme":"gold","label":"高级"},"promote_after_days":0,"draw_every_days":7,"prizes":[{"id":"empty","kind":"empty","weight":1}]}}`,
+	}
+	raw, _ := json.Marshal(payload)
+	c.Request = httptest.NewRequest(http.MethodPut, "/api/admin/donate-rewards/settings", bytes.NewReader(raw))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(userContext, &admin)
+	handler.putAdminDonateRewardSettings(c)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPatchInPoolPrivateRejected(t *testing.T) {
+	db := httpTestDB(t)
+	user := models.User{Email: "patch@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	d := models.Domain{Domain: "patch.example.test", Mode: models.DomainModePublic, OwnerID: &user.ID, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginUser, DonatedAt: &now}
+	if err := db.Create(&d).Error; err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{DB: db}
+	gin.SetMode(gin.ReleaseMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPatch, "/api/domains/1", bytes.NewReader([]byte(`{"mode":"private"}`)))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(d.ID), 10)}}
+	c.Set(userContext, &user)
+	handler.patchDomain(c)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func invokeDonate(t *testing.T, db *gorm.DB, user *models.User, domainID uint) *httptest.ResponseRecorder {
+	t.Helper()
+	handler := &Handler{DB: db}
+	gin.SetMode(gin.ReleaseMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/domains/1/donate", nil)
+	c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(domainID), 10)}}
+	c.Set(userContext, user)
+	handler.donateDomain(c)
+	return rec
+}

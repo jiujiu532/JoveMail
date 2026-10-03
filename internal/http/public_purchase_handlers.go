@@ -8,6 +8,7 @@ import (
 
 	"jovemail/internal/models"
 	"jovemail/internal/publicmail"
+	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -25,7 +26,7 @@ type publicPurchaseDTO struct {
 }
 
 func (h *Handler) purchasePublicCatalog(c *gin.Context) {
-	_, ownerID, allowed := h.requirePublicOwner(c)
+	actor, ownerID, allowed := h.requirePublicOwner(c)
 	if !allowed {
 		return
 	}
@@ -67,6 +68,26 @@ func (h *Handler) purchasePublicCatalog(c *gin.Context) {
 		fail(c, http.StatusConflict, "ttl is outside the allowed range")
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlanePublic) {
+		return
+	}
+	n := int64(input.Count)
+	if !actor.isAdmin() {
+		if err := quota.CanBuy(h.DB, ownerID, quota.PlanePublic, n); err != nil {
+			var exhausted *quota.ErrQuotaExhausted
+			if errors.As(err, &exhausted) {
+				failQuota(c, exhausted)
+				return
+			}
+			var disabled *quota.ErrUserDisabled
+			if errors.As(err, &disabled) {
+				fail(c, http.StatusForbidden, "user disabled")
+				return
+			}
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	cred, userCredID, err := h.resolvePurchaseCredential(ownerID, setting, input.Credential)
 	if err != nil {
 		var client publicClientError
@@ -95,6 +116,11 @@ func (h *Handler) purchasePublicCatalog(c *gin.Context) {
 	}
 	rows := make([]models.PublicMailbox, 0, len(boxes))
 	txErr := h.DB.Transaction(func(tx *gorm.DB) error {
+		if !actor.isAdmin() {
+			if err := quota.Consume(tx, ownerID, quota.DimPublicBoxDaily, n); err != nil {
+				return err
+			}
+		}
 		for _, box := range boxes {
 			sealed, err := h.sealSecret(box.Secret)
 			if err != nil {
@@ -123,6 +149,11 @@ func (h *Handler) purchasePublicCatalog(c *gin.Context) {
 		}
 		_ = h.DB.Where("owner_id = ? AND source_id = ? AND address IN ?", ownerID, setting.SourceID, createdAddresses(boxes)).
 			Delete(&models.PublicMailbox{})
+		var exhausted *quota.ErrQuotaExhausted
+		if errors.As(txErr, &exhausted) {
+			failQuota(c, exhausted)
+			return
+		}
 		fail(c, http.StatusInternalServerError, txErr.Error())
 		return
 	}

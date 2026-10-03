@@ -74,6 +74,9 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
+		return
+	}
 	connection, resolved, okConn := h.resolveRemoteConnectionForActor(c, user)
 	if !okConn {
 		return
@@ -120,6 +123,9 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		return
 	}
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
+		return
+	}
+	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
 		return
 	}
 	connection, resolved, okConn := h.resolveRemoteConnectionForActor(c, user)
@@ -292,6 +298,9 @@ func (h *Handler) getRemoteMailMessage(c *gin.Context) {
 		return
 	}
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
+		return
+	}
+	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
 		return
 	}
 	var message models.Message

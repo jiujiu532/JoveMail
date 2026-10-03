@@ -203,6 +203,12 @@ export function InboxPage() {
           domainName={generation.domainName}
           addressType={generation.addressType}
           subdomain={generation.subdomain}
+          count={generation.count}
+          ttlHours={generation.ttlHours}
+          buyMin={generation.buyMin}
+          buyMax={generation.buyMax}
+          ttlMin={generation.ttlMin}
+          ttlMax={generation.ttlMax}
           availabilityGroups={availabilityGroups}
           isGenerating={generation.generate.isPending}
           generateButtonRef={generation.generateButtonRef}
@@ -210,6 +216,8 @@ export function InboxPage() {
           onDomainChange={generation.setDomainName}
           onAddressTypeChange={generation.setAddressType}
           onSubdomainChange={generation.setSubdomain}
+          onCountChange={generation.setCount}
+          onTtlHoursChange={generation.setTtlHours}
           onGenerate={() => generation.generate.mutate()}
         />
 

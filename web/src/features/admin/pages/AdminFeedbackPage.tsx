@@ -1,5 +1,336 @@
-import { AdminPlaceholderPage } from './AdminPlaceholderPage';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
+import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, X } from 'lucide-react';
+import { toast } from 'sonner';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
+import type { DataTableColumn } from '../../../components/shared';
+import { Button } from '../../../components/ui';
+import { closeAdminFeedbackTicket, getAdminFeedbackTicket, listAdminFeedbackTickets, replyAdminFeedbackTicket } from '../../feedback/feedbackApi';
+import type { AdminFeedbackTicket } from '../../feedback/types';
+import { useTableUrlState } from '../../../hooks/useTableUrlState';
+import { relativeTime } from '../../../lib/display';
+import { queryKeys } from '../../../lib/queryKeys';
+import { useText } from '../../../locales';
+import { AdminPageFrame } from '../components/AdminPageFrame';
+import { queryErrorMessage } from '../utils/adminFormatting';
+import '../../../styles/automation.css';
+
+const ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+const ADMIN_FEEDBACK_STATUS_OPTIONS = ['all', 'open', 'closed'] as const;
+const ADMIN_FEEDBACK_WAITING_OPTIONS = ['all', 'admin', 'user'] as const;
+
+type AdminFeedbackFilters = {
+  status: (typeof ADMIN_FEEDBACK_STATUS_OPTIONS)[number];
+  waiting: (typeof ADMIN_FEEDBACK_WAITING_OPTIONS)[number];
+};
+
+const DEFAULT_ADMIN_FEEDBACK_FILTERS: AdminFeedbackFilters = {
+  status: 'all',
+  waiting: 'all'
+};
 
 export function AdminFeedbackPage() {
-  return <AdminPlaceholderPage page="admin-feedback" />;
+  const text = useText();
+  return (
+    <AdminPageFrame title={text.page['admin-feedback']} description={text.admin.feedback.desc}>
+      <AdminFeedbackPanel />
+    </AdminPageFrame>
+  );
+}
+
+function AdminFeedbackPanel() {
+  const text = useText();
+  const queryClient = useQueryClient();
+  const [detailId, setDetailId] = useState<number | null>(null);
+  const [closeTarget, setCloseTarget] = useState<AdminFeedbackTicket | null>(null);
+  const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
+  const urlState = useTableUrlState<AdminFeedbackFilters>({
+    defaultPageSize: 10,
+    defaultSearch: '',
+    defaultFilters: DEFAULT_ADMIN_FEEDBACK_FILTERS,
+    pageParam: 'feedbackPage',
+    pageSizeParam: 'feedbackPageSize',
+    searchParam: 'feedbackSearch',
+    filterParams: { status: 'feedbackStatus', waiting: 'feedbackWaiting' },
+    filterOptions: { status: ADMIN_FEEDBACK_STATUS_OPTIONS, waiting: ADMIN_FEEDBACK_WAITING_OPTIONS },
+    pageSizeOptions: ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS
+  });
+  const { page, pageSize, search, filters } = urlState;
+  const tickets = useQuery({
+    queryKey: queryKeys.admin.feedbackTickets(page, pageSize, search, filters),
+    queryFn: () => listAdminFeedbackTickets({
+      page,
+      per_page: pageSize,
+      search,
+      status: filters.status,
+      waiting: filters.waiting
+    }),
+    retry: false,
+    staleTime: 30_000
+  });
+  const list = tickets.data?.items || [];
+  const columns = useMemo<DataTableColumn[]>(() => [
+    { key: 'subject', header: text.admin.feedback.colSubject, minWidth: '14rem', hideable: false, mobileTitle: true },
+    { key: 'user', header: text.admin.feedback.colUser, minWidth: '13rem', mobileSubtitle: true },
+    { key: 'status', header: text.admin.feedback.colStatus, align: 'center', width: '7rem', mobileBadge: true },
+    { key: 'waiting', header: text.admin.feedback.colWaiting, width: '8rem', mobilePriority: 1 },
+    { key: 'updated', header: text.admin.feedback.colUpdated, width: '8rem', mobilePriority: 2 },
+    { key: 'actions', role: 'actions', header: text.shareLinks.actions, align: 'right', width: '7rem', hideable: false }
+  ], [text]);
+  const resultCount = text.admin.feedback.resultCount
+    .replace('{shown}', String(list.length))
+    .replace('{total}', String(tickets.data?.total ?? 0));
+
+  return (
+    <section className="panel admin-table-panel" id="admin-feedback">
+      <div className="panel-header admin-panel-header">
+        <div>
+          <h2>{text.admin.feedback.title}</h2>
+          <p>{text.admin.feedback.desc}</p>
+        </div>
+        <button className="btn-secondary" type="button" onClick={() => tickets.refetch()} disabled={tickets.isFetching}>
+          <RefreshCw size={14} className={tickets.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+          {text.common.refresh}
+        </button>
+      </div>
+      <DataTableToolbar
+        className="admin-domain-health-toolbar"
+        search={(
+          <label className="admin-domain-health-search" aria-label={text.admin.feedback.search}>
+            <Search size={15} aria-hidden="true" />
+            <input
+              value={search}
+              onChange={(event) => urlState.setSearch(event.target.value, 'replace')}
+              placeholder={text.admin.feedback.searchPlaceholder}
+            />
+          </label>
+        )}
+        filters={(
+          <div className="admin-domain-health-filters">
+            <SelectDropdown
+              size="sm"
+              value={filters.status}
+              ariaLabel={text.admin.feedback.filterStatus}
+              onChange={(value) => urlState.setFilter('status', value as AdminFeedbackFilters['status'])}
+              options={[
+                { value: 'all', label: text.admin.feedback.filterStatusAll },
+                { value: 'open', label: text.admin.feedback.statusOpen },
+                { value: 'closed', label: text.admin.feedback.statusClosed }
+              ]}
+            />
+            <SelectDropdown
+              size="sm"
+              value={filters.waiting}
+              ariaLabel={text.admin.feedback.filterWaiting}
+              onChange={(value) => urlState.setFilter('waiting', value as AdminFeedbackFilters['waiting'])}
+              options={[
+                { value: 'all', label: text.admin.feedback.filterWaitingAll },
+                { value: 'admin', label: text.admin.feedback.waitingAdmin },
+                { value: 'user', label: text.admin.feedback.waitingUser }
+              ]}
+            />
+          </div>
+        )}
+        state={<span className="admin-domain-health-count">{resultCount}</span>}
+        viewOptions={(
+          <DataTableViewOptions
+            columns={columns}
+            hiddenColumnKeys={hiddenColumnKeys}
+            onHiddenColumnKeysChange={setHiddenColumnKeys}
+            label={text.common.view}
+            menuLabel={text.common.toggleColumns}
+            resetLabel={text.common.reset}
+            emptyLabel={text.common.noToggleColumns}
+          />
+        )}
+      />
+      <DataTable
+        ariaLabel={text.admin.feedback.title}
+        emptyLabel={text.admin.feedback.empty}
+        loading={tickets.isLoading}
+        loadingLabel={text.common.loading}
+        error={tickets.isError}
+        errorLabel={queryErrorMessage(tickets.error, text.admin.feedback.empty)}
+        retryLabel={text.common.retry}
+        onRetry={() => tickets.refetch()}
+        retryPending={tickets.isFetching}
+        columns={columns}
+        hiddenColumnKeys={hiddenColumnKeys}
+        onHiddenColumnKeysChange={setHiddenColumnKeys}
+        hiddenLabel={text.common.noColumnsSelected}
+        showAllColumnsLabel={text.common.showAllColumns}
+        rows={list.map((ticket) => ({
+          key: ticket.id,
+          cells: [
+            ticket.subject,
+            ticket.user_email || `#${ticket.user_id}`,
+            <span className={`status-pill ${ticket.status === 'open' ? 'status-ok' : 'status-bad'}`}>
+              {ticket.status === 'open' ? text.admin.feedback.statusOpen : text.admin.feedback.statusClosed}
+            </span>,
+            waitingLabel(ticket, text),
+            relativeTime(ticket.last_message_at || ticket.created_at),
+            <div className="table-actions">
+              <IconButton title={text.admin.feedback.open} ariaLabel={`${text.admin.feedback.open} ${ticket.subject}`} onClick={() => setDetailId(ticket.id)}>
+                <MessageSquare size={14} aria-hidden="true" />
+              </IconButton>
+              <IconButton
+                title={text.admin.feedback.close}
+                ariaLabel={`${text.admin.feedback.close} ${ticket.subject}`}
+                onClick={() => setCloseTarget(ticket)}
+                disabled={ticket.status === 'closed'}
+              >
+                <CheckCircle2 size={14} aria-hidden="true" />
+              </IconButton>
+            </div>
+          ]
+        }))}
+      />
+      <PaginationControls
+        page={tickets.data?.page || page}
+        totalPages={tickets.data?.total_pages || 1}
+        onPageChange={urlState.setPage}
+        rowsPerPage={pageSize}
+        rowsPerPageOptions={[...ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS]}
+        onRowsPerPageChange={urlState.setPageSize}
+        rowsPerPageLabel={text.common.rowsPerPage}
+      />
+      {detailId != null && (
+        <AdminFeedbackDetailModal
+          ticketId={detailId}
+          onClose={() => setDetailId(null)}
+          onAskClose={(ticket) => setCloseTarget(ticket)}
+        />
+      )}
+      <ConfirmModal
+        open={closeTarget !== null}
+        title={text.admin.feedback.close}
+        description={closeTarget ? text.admin.feedback.closeConfirm.replace('{subject}', closeTarget.subject) : ''}
+        confirmText={text.admin.feedback.close}
+        cancelText={text.common.cancel}
+        danger
+        onConfirm={async () => {
+          if (!closeTarget) return;
+          try {
+            await closeAdminFeedbackTicket(closeTarget.id);
+            await queryClient.invalidateQueries({ queryKey: queryKeys.admin.feedbackTicketsRoot });
+            await queryClient.invalidateQueries({ queryKey: queryKeys.admin.feedbackTicket(closeTarget.id) });
+            setCloseTarget(null);
+            toast.success(text.admin.feedback.closedToast);
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : text.admin.feedback.empty);
+          }
+        }}
+        onCancel={() => setCloseTarget(null)}
+      />
+    </section>
+  );
+}
+
+function AdminFeedbackDetailModal({
+  ticketId,
+  onClose,
+  onAskClose
+}: {
+  ticketId: number;
+  onClose: () => void;
+  onAskClose: (ticket: AdminFeedbackTicket) => void;
+}) {
+  const text = useText();
+  const queryClient = useQueryClient();
+  const [reply, setReply] = useState('');
+  const [replyPending, setReplyPending] = useState(false);
+  const detail = useQuery({
+    queryKey: queryKeys.admin.feedbackTicket(ticketId),
+    queryFn: () => getAdminFeedbackTicket(ticketId),
+    retry: false
+  });
+  const ticket = detail.data;
+
+  return (
+    <DialogShell
+      className="modal-panel automation-log-modal"
+      titleId="admin-feedback-detail-title"
+      descriptionId="admin-feedback-detail-desc"
+      onClose={onClose}
+    >
+      <div className="modal-header">
+        <div>
+          <h2 id="admin-feedback-detail-title">{ticket?.subject || text.admin.feedback.title}</h2>
+          <p id="admin-feedback-detail-desc">{ticket?.user_email || ''}</p>
+        </div>
+        <IconButton title={text.common.close} onClick={onClose}>
+          <X size={16} />
+        </IconButton>
+      </div>
+      <div className="automation-modal-body grid gap-3">
+        {detail.isLoading ? (
+          <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
+        ) : ticket ? (
+          <>
+            <ol className="grid gap-3">
+              {(ticket.messages ?? []).map((message) => (
+                <li key={message.id} className="rounded-lg border border-[var(--line)] px-3 py-2">
+                  <div className="mb-1 flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
+                    <span>{message.author_role === 'admin' ? text.admin.feedback.adminRole : ticket.user_email}</span>
+                    <span>{relativeTime(message.created_at)}</span>
+                  </div>
+                  <p className="whitespace-pre-wrap text-sm">{message.body}</p>
+                </li>
+              ))}
+            </ol>
+            {ticket.status === 'open' ? (
+              <form
+                className="grid gap-3"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const next = reply.trim();
+                  if (!next || replyPending) return;
+                  setReplyPending(true);
+                  try {
+                    await replyAdminFeedbackTicket(ticket.id, { body: next });
+                    setReply('');
+                    await queryClient.invalidateQueries({ queryKey: queryKeys.admin.feedbackTicketsRoot });
+                    await queryClient.invalidateQueries({ queryKey: queryKeys.admin.feedbackTicket(ticket.id) });
+                    toast.success(text.admin.feedback.repliedToast);
+                  } catch (error) {
+                    toast.error(error instanceof Error ? error.message : text.admin.feedback.empty);
+                  } finally {
+                    setReplyPending(false);
+                  }
+                }}
+              >
+                <textarea
+                  className="ui-input ui-input-md min-h-20"
+                  value={reply}
+                  onChange={(event) => setReply(event.target.value)}
+                  placeholder={text.admin.feedback.replyPlaceholder}
+                  maxLength={5000}
+                />
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => onAskClose(ticket)}>
+                    {text.admin.feedback.close}
+                  </Button>
+                  <Button type="submit" disabled={replyPending || !reply.trim()}>
+                    {replyPending ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : null}
+                    {text.admin.feedback.sendReply}
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <p className="text-sm text-[var(--muted)]">{text.admin.feedback.closedHint}</p>
+            )}
+          </>
+        ) : (
+          <p className="text-sm text-[var(--muted)]">{queryErrorMessage(detail.error, text.admin.feedback.empty)}</p>
+        )}
+      </div>
+    </DialogShell>
+  );
+}
+
+function waitingLabel(ticket: AdminFeedbackTicket, text: ReturnType<typeof useText>) {
+  if (ticket.status !== 'open') return '-';
+  if (ticket.waiting === 'admin' || ticket.last_author_role === 'user') return text.admin.feedback.waitingAdmin;
+  if (ticket.waiting === 'user' || ticket.last_author_role === 'admin') return text.admin.feedback.waitingUser;
+  return '-';
 }

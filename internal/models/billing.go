@@ -27,6 +27,8 @@ const (
 
 	CreditReasonOrderPaid    = "order_paid"
 	CreditReasonManualAdjust = "manual_adjust"
+	CreditReasonCdkRedeem    = "cdk_redeem"
+	CreditReasonDonateReward = "donate_reward"
 )
 
 // SystemBillingSettings 是计费通道单例配置（ID=1）。

@@ -712,8 +712,8 @@ func TestAdminRegularStatsAreOwnerScopedAndAdminStatsStayGlobal(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	adminDomain := models.Domain{Domain: "admin-stats.test", Mode: models.DomainModePublic, OwnerID: &admin.ID, Active: true, MXVerified: true, CreatedAt: now.AddDate(0, 0, -2)}
-	otherDomain := models.Domain{Domain: "other-stats.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, MXVerified: true, CreatedAt: now.AddDate(0, 0, -1)}
+	adminDomain := models.Domain{Domain: "admin-stats.test", Mode: models.DomainModePublic, OwnerID: &admin.ID, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite, CreatedAt: now.AddDate(0, 0, -2)}
+	otherDomain := models.Domain{Domain: "other-stats.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite, CreatedAt: now.AddDate(0, 0, -1)}
 	if err := db.Create(&adminDomain).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -1980,10 +1980,12 @@ func TestRequirePublicDomainQuotaUsesRootReadyForListAndCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	poolDomain := models.Domain{
-		Domain:     "pool-quota.test",
-		Mode:       models.DomainModePublic,
-		Active:     true,
-		MXVerified: true,
+		Domain:         "pool-quota.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
 	}
 	ownedPublic := models.Domain{
 		Domain:     "owned-unverified-public.test",
@@ -2561,10 +2563,10 @@ func TestAvailableDomainsRequiresActorAndSeparatesModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	domains := []models.Domain{
-		{Domain: "public-ready.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, MXVerified: true},
-		{Domain: "public-wildcard-only.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, WildcardEnabled: true, WildcardRequested: true},
-		{Domain: "public-pending.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true},
-		{Domain: "public-wildcard-pending.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, MXVerified: true, WildcardRequested: true},
+		{Domain: "public-ready.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, MXVerified: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite},
+		{Domain: "public-wildcard-only.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, WildcardEnabled: true, WildcardRequested: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite},
+		{Domain: "public-pending.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite},
+		{Domain: "public-wildcard-pending.test", Mode: models.DomainModePublic, OwnerID: &other.ID, Active: true, MXVerified: true, WildcardRequested: true, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite},
 		{Domain: "owner-ready.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true},
 		{Domain: "owner-wildcard-only.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, WildcardEnabled: true, WildcardRequested: true},
 		{Domain: "owner-pending.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true},
@@ -4826,6 +4828,8 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.RemoteAutoAuthJob{}, &models.RemoteAutoAuthItem{},
 		&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
 		&models.Plan{}, &models.UserQuotaOverride{}, &models.Order{}, &models.CreditLedger{},
+		&models.InboundSpoolItem{},
+		&models.DonateDomainLedger{}, &models.DonateDomainDraw{}, &models.DonateRewardGrant{}, &models.DonateRewardSettings{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -4835,6 +4839,9 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	if err := jovedb.EnsureRemotePoolSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := jovedb.EnsureDonatePoolSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	return db

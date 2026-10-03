@@ -29,7 +29,15 @@ const OVERRIDE_DIMENSIONS: QuotaDimensionLabelKey[] = [
   'mailboxRetentionDays',
   'messageSizeMb',
   'webhookDeliveriesDaily',
-  'storageBytes'
+  'storageBytes',
+  'domainMailboxDaily',
+  'domainRps',
+  'advancedLeaseTotal',
+  'advancedLeaseDaily',
+  'advancedRps',
+  'publicBoxTotal',
+  'publicBoxDaily',
+  'publicRps'
 ];
 
 export function EditUserDialog({
@@ -279,5 +287,13 @@ const DIMENSION_NAMES: Record<QuotaDimensionLabelKey, string> = {
   mailboxRetentionDays: 'mailbox_retention_days',
   messageSizeMb: 'message_size_mb',
   webhookDeliveriesDaily: 'webhook_deliveries_daily',
-  storageBytes: 'storage_bytes'
+  storageBytes: 'storage_bytes',
+  domainMailboxDaily: 'domain_mailbox_daily',
+  domainRps: 'domain_rps',
+  advancedLeaseTotal: 'advanced_lease_total',
+  advancedLeaseDaily: 'advanced_lease_daily',
+  advancedRps: 'advanced_rps',
+  publicBoxTotal: 'public_box_total',
+  publicBoxDaily: 'public_box_daily',
+  publicRps: 'public_rps'
 };

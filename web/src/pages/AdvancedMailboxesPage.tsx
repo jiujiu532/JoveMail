@@ -12,9 +12,11 @@ import {
 import type { RemoteConnection, RemoteFamily } from '../features/remote-mailbox/types';
 import { useAdvancedCatalog, useMailPlanes } from '../hooks/useMailPlanes';
 import { queryKeys } from '../lib/queryKeys';
+import { clampPurchasable, walletRemaining } from '../lib/walletPurchase';
 import { isSelfBoundConnection, remoteFamilyLabel } from '../lib/remoteFamilies';
 import { useText } from '../locales';
 import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
+import { api, type QuotaUsageItem } from '../api';
 import '../styles/inbox.css';
 import '../styles/automation.css';
 
@@ -40,6 +42,12 @@ export function AdvancedMailboxesPage() {
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
   const catalog = useAdvancedCatalog(planes.data?.advanced_enabled !== false);
+  const quotaUsage = useQuery({
+    queryKey: queryKeys.quotaUsage,
+    queryFn: () => api<QuotaUsageItem[]>('/api/quota/usage'),
+    staleTime: 15_000,
+    enabled: planes.data?.advanced_enabled !== false
+  });
   const [source, setSource] = useState<'site' | 'mine'>('mine');
   const [selectedSiteId, setSelectedSiteId] = useState<number | null>(null);
   const [selectedMineId, setSelectedMineId] = useState<number | null>(null);
@@ -76,7 +84,9 @@ export function AdvancedMailboxesPage() {
   const available = outlookCatalog?.available ?? 0;
   const buyMin = Math.max(1, planes.data?.advanced_buy_min ?? DEFAULT_BUY_MIN);
   const buyMax = Math.max(buyMin, planes.data?.advanced_buy_max ?? DEFAULT_BUY_MAX);
-  const maxPurchasable = Math.min(buyMax, available);
+  const leaseRemain = walletRemaining(quotaUsage.data, 'advanced_lease_total');
+  const dailyRemain = walletRemaining(quotaUsage.data, 'advanced_lease_daily');
+  const maxPurchasable = Math.min(buyMax, available, clampPurchasable(buyMax, leaseRemain, dailyRemain));
   const activeSource = source === 'site' && siteEnabled ? 'site' : 'mine';
   const selectedSite = siteRows.find((row) => row.id === selectedSiteId) ?? null;
   const selectedMine = mineRows.find((row) => row.id === selectedMineId) ?? null;
@@ -96,6 +106,7 @@ export function AdvancedMailboxesPage() {
       toast.success(text.placeholders.buySuccess.replace('{count}', String(result.items.length)));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.advancedCatalog }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage }),
         queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.connections('outlook') })
       ]);
       const first = result.items[0];

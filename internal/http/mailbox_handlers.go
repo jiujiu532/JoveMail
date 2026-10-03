@@ -192,70 +192,84 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 }
 
 func (h *Handler) createMailboxWithAccounting(ownerID uint, d *models.Domain, email, local, host string, requireWildcard bool, actor *requestActor, share *pendingMailboxShare) (models.Mailbox, *models.ShareLink, error) {
-	if !actor.isAdmin() {
-		// 数量维度执法：邮箱总数上限（public/private 均计入）。重用已有邮箱
-		// 的路径不进入本函数，不受影响；超限以 ErrQuotaExhausted 返回，由
-		// generateEmail 统一映射为结构化 429 信封。
-		if err := h.checkQuotaDimension(ownerID, quota.DimMailboxesTotal); err != nil {
-			return models.Mailbox{}, nil, err
-		}
-	}
 	var mailbox models.Mailbox
 	var link *models.ShareLink
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		var freshDomain models.Domain
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&freshDomain, "id = ?", d.ID).Error; err != nil {
-			return err
-		}
-		if requireWildcard {
-			if !freshDomain.IsWildcardReady() {
-				return httpStatusError{Status: http.StatusBadRequest, Message: "domain wildcard MX is not enabled"}
-			}
-			if err := ensureSubdomainHostAvailable(tx, host, &freshDomain); err != nil {
+		if !actor.isAdmin() {
+			if err := quota.CanBuy(tx, ownerID, quota.PlaneDomain, 1); err != nil {
 				return err
 			}
-		} else if !freshDomain.IsRootMailboxReady() {
-			return httpStatusError{Status: http.StatusBadRequest, Message: "domain is not active or MX verified"}
 		}
-		if freshDomain.Mode == models.DomainModePrivate {
-			if freshDomain.OwnerID == nil || *freshDomain.OwnerID != ownerID {
-				return httpStatusError{Status: http.StatusForbidden, Message: "该域名是私有域名，只有域名的所有者才能使用"}
-			}
-		}
-		mailbox = models.Mailbox{
-			OwnerID:   ownerID,
-			Email:     email,
-			LocalPart: local,
-			Host:      host,
-			DomainID:  freshDomain.ID,
-		}
-		if err := tx.Create(&mailbox).Error; err != nil {
+		created, createdLink, err := h.insertMailboxWithAccounting(tx, ownerID, d, email, local, host, requireWildcard, actor, share, nil)
+		if err != nil {
 			return err
 		}
-		if err := h.applyMailboxAccounting(tx, ownerID, freshDomain, actor); err != nil {
-			return err
-		}
-		if share != nil {
-			createdLink := models.ShareLink{
-				OwnerID:       mailbox.OwnerID,
-				TokenHash:     share.TokenHash,
-				TokenPrefix:   share.TokenPrefix,
-				ResourceType:  models.ShareResourceTypeMailbox,
-				MailboxID:     &mailbox.ID,
-				AccessKeyHash: share.AccessKeyHash,
-				ExpiresAt:     share.ExpiresAt,
-			}
-			if err := tx.Create(&createdLink).Error; err != nil {
+		if !actor.isAdmin() {
+			if err := quota.Consume(tx, ownerID, quota.DimDomainMailboxDaily, 1); err != nil {
 				return err
 			}
-			link = &createdLink
 		}
-		*d = freshDomain
+		mailbox = created
+		link = createdLink
 		return nil
 	})
 	if err != nil {
 		return models.Mailbox{}, nil, err
 	}
+	return mailbox, link, nil
+}
+
+func (h *Handler) insertMailboxWithAccounting(tx *gorm.DB, ownerID uint, d *models.Domain, email, local, host string, requireWildcard bool, actor *requestActor, share *pendingMailboxShare, expiresAt *time.Time) (models.Mailbox, *models.ShareLink, error) {
+	var freshDomain models.Domain
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&freshDomain, "id = ?", d.ID).Error; err != nil {
+		return models.Mailbox{}, nil, err
+	}
+	if requireWildcard {
+		if !freshDomain.IsWildcardReady() {
+			return models.Mailbox{}, nil, httpStatusError{Status: http.StatusBadRequest, Message: "domain wildcard MX is not enabled"}
+		}
+		if err := ensureSubdomainHostAvailable(tx, host, &freshDomain); err != nil {
+			return models.Mailbox{}, nil, err
+		}
+	} else if !freshDomain.IsRootMailboxReady() {
+		return models.Mailbox{}, nil, httpStatusError{Status: http.StatusBadRequest, Message: "domain is not active or MX verified"}
+	}
+	if freshDomain.Mode == models.DomainModePrivate {
+		if freshDomain.OwnerID == nil || *freshDomain.OwnerID != ownerID {
+			return models.Mailbox{}, nil, httpStatusError{Status: http.StatusForbidden, Message: "该域名是私有域名，只有域名的所有者才能使用"}
+		}
+	}
+	mailbox := models.Mailbox{
+		OwnerID:   ownerID,
+		Email:     email,
+		LocalPart: local,
+		Host:      host,
+		DomainID:  freshDomain.ID,
+		ExpiresAt: expiresAt,
+	}
+	if err := tx.Create(&mailbox).Error; err != nil {
+		return models.Mailbox{}, nil, err
+	}
+	if err := h.applyMailboxAccounting(tx, ownerID, freshDomain, actor); err != nil {
+		return models.Mailbox{}, nil, err
+	}
+	var link *models.ShareLink
+	if share != nil {
+		createdLink := models.ShareLink{
+			OwnerID:       mailbox.OwnerID,
+			TokenHash:     share.TokenHash,
+			TokenPrefix:   share.TokenPrefix,
+			ResourceType:  models.ShareResourceTypeMailbox,
+			MailboxID:     &mailbox.ID,
+			AccessKeyHash: share.AccessKeyHash,
+			ExpiresAt:     share.ExpiresAt,
+		}
+		if err := tx.Create(&createdLink).Error; err != nil {
+			return models.Mailbox{}, nil, err
+		}
+		link = &createdLink
+	}
+	*d = freshDomain
 	return mailbox, link, nil
 }
 

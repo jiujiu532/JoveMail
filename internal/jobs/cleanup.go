@@ -78,6 +78,12 @@ func RunCleanupWithConfigAndStore(db *gorm.DB, now time.Time, cfg config.Config,
 	if err := RunExpiredPublicMailboxCleanup(db, now, store); err != nil {
 		return err
 	}
+	if err := RunExpiredMailboxCleanup(db, now, store); err != nil {
+		return err
+	}
+	if err := RunDonateGrowth(db, now); err != nil {
+		slog.Warn("donate growth accounting failed", "error", err)
+	}
 	if _, err := RunOccupiedBytesBackfill(db, store, now, 0); err != nil {
 		slog.Warn("occupied bytes backfill failed", "error", err)
 	}

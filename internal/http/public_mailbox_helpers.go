@@ -146,6 +146,36 @@ func publicTTLRange(settings *models.SystemMailPlaneSettings) (int, int) {
 	return ttlMin, ttlMax
 }
 
+func domainBuyRange(settings *models.SystemMailPlaneSettings) (int, int) {
+	if settings == nil {
+		return 1, 20
+	}
+	buyMin := settings.DomainBuyMin
+	buyMax := settings.DomainBuyMax
+	if buyMin < 1 {
+		buyMin = 1
+	}
+	if buyMax < buyMin {
+		buyMax = 20
+	}
+	return buyMin, buyMax
+}
+
+func domainTTLRange(settings *models.SystemMailPlaneSettings) (int, int) {
+	if settings == nil {
+		return 0, 72
+	}
+	ttlMin := settings.DomainTTLMinHours
+	ttlMax := settings.DomainTTLMaxHours
+	if ttlMin < 0 {
+		ttlMin = 0
+	}
+	if ttlMax < ttlMin {
+		ttlMax = 72
+	}
+	return ttlMin, ttlMax
+}
+
 func parsePublicUint(raw string) (uint, bool) {
 	n, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
 	if err != nil || n == 0 {

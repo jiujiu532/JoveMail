@@ -12,6 +12,9 @@ describe('queryKeys factories', () => {
   it('nests domain/apiKeys namespaces', () => {
     expect(queryKeys.domains.all).toEqual(['domains-all']);
     expect(queryKeys.apiKeys.all).toEqual(['api-keys']);
+    expect(queryKeys.donate.me).toEqual(['donate-rewards-me']);
+    expect(queryKeys.admin.siteDomainsRoot).toEqual(['admin-site-domains']);
+    expect(queryKeys.admin.donateSettings).toEqual(['admin-donate-rewards-settings']);
   });
 
   it('builds parameterised cache keys deterministically', () => {

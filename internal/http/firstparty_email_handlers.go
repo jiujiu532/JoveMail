@@ -62,6 +62,9 @@ func (h *Handler) generateEmail(c *gin.Context) {
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
+		return
+	}
 	var input generateEmailRequest
 	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -350,6 +353,9 @@ func (h *Handler) listEmails(c *gin.Context) {
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
+		return
+	}
 	messageQuery, err := h.scopeInboxMessages(h.DB.Model(&models.Message{}), h.currentActor(c), parts.Recipient, d)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -416,6 +422,9 @@ func (h *Handler) nextEmail(c *gin.Context) {
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
+	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
+		return
+	}
 	messageQuery, err := h.scopeInboxMessages(h.DB.Model(&models.Message{}), h.currentActor(c), parts.Recipient, d)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -465,6 +474,9 @@ func (h *Handler) getEmail(c *gin.Context) {
 		return
 	}
 	if _, _, allowed := h.authorizeInbox(c, msg.Recipient); !allowed {
+		return
+	}
+	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
 		return
 	}
 	canAccess, err := h.actorCanAccessMessage(h.currentActor(c), msg)
