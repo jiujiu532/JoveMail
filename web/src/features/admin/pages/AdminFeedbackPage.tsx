@@ -174,10 +174,10 @@ function AdminFeedbackPanel() {
                 <MessageSquare size={14} aria-hidden="true" />
               </IconButton>
               <IconButton
-                title={text.admin.feedback.close}
+                title={canCloseAdminFeedbackTicket(ticket) ? text.admin.feedback.close : text.admin.feedback.closeNeedsReply}
                 ariaLabel={`${text.admin.feedback.close} ${ticket.subject}`}
                 onClick={() => setCloseTarget(ticket)}
-                disabled={ticket.status === 'closed'}
+                disabled={!canCloseAdminFeedbackTicket(ticket)}
               >
                 <CheckCircle2 size={14} aria-hidden="true" />
               </IconButton>
@@ -217,7 +217,7 @@ function AdminFeedbackPanel() {
             setCloseTarget(null);
             toast.success(text.admin.feedback.closedToast);
           } catch (error) {
-            toast.error(error instanceof Error ? error.message : text.admin.feedback.empty);
+            toast.error(adminFeedbackCloseErrorMessage(error, text));
           }
         }}
         onCancel={() => setCloseTarget(null)}
@@ -307,7 +307,13 @@ function AdminFeedbackDetailModal({
                   maxLength={5000}
                 />
                 <div className="flex justify-end gap-2">
-                  <Button type="button" variant="secondary" onClick={() => onAskClose(ticket)}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => onAskClose(ticket)}
+                    disabled={!canCloseAdminFeedbackTicket(ticket)}
+                    title={canCloseAdminFeedbackTicket(ticket) ? undefined : text.admin.feedback.closeNeedsReply}
+                  >
                     {text.admin.feedback.close}
                   </Button>
                   <Button type="submit" disabled={replyPending || !reply.trim()}>
@@ -326,6 +332,19 @@ function AdminFeedbackDetailModal({
       </div>
     </DialogShell>
   );
+}
+
+export function canCloseAdminFeedbackTicket(ticket: Pick<AdminFeedbackTicket, 'status' | 'last_author_role' | 'waiting' | 'messages' | 'has_admin_reply'>) {
+  if (ticket.status !== 'open') return false;
+  if (ticket.has_admin_reply) return true;
+  if (ticket.messages?.some((message) => message.author_role === 'admin')) return true;
+  return ticket.last_author_role === 'admin' || ticket.waiting === 'user';
+}
+
+export function adminFeedbackCloseErrorMessage(error: unknown, text: ReturnType<typeof useText>) {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'reply before closing') return text.admin.feedback.closeNeedsReply;
+  return message || text.admin.feedback.empty;
 }
 
 function waitingLabel(ticket: AdminFeedbackTicket, text: ReturnType<typeof useText>) {

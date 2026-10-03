@@ -263,9 +263,11 @@ export function DomainManagementPage({ user }: { user: User }) {
             <p>{pageDescription}</p>
           </div>
           <div className="admin-table-page-actions domain-management-actions">
-            <button className="btn-ghost" type="button" onClick={() => setPage('dns-providers')}>
-              {text.domains.openDnsProviders}
-            </button>
+            {user.role === 'admin' ? (
+              <button className="btn-ghost" type="button" onClick={() => setPage('dns-providers')}>
+                {text.domains.openDnsProviders}
+              </button>
+            ) : null}
             <button className="btn-primary" data-onboarding-target="add-domain" onClick={() => setAddOpen(true)}>
               <Plus size={16} />
               {text.domains.addButton}

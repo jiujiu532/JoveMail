@@ -264,7 +264,7 @@ func TestAdminStatsSplitFirstPartyAndRemotePlanes(t *testing.T) {
 		"domains":   1,
 	})
 	userAdmin := perform(router, http.MethodGet, "/api/admin/stats", nil, otherHeaders)
-	if userAdmin.Code != http.StatusForbidden {
-		t.Fatalf("regular user admin stats = %d, want 403: %s", userAdmin.Code, userAdmin.Body.String())
+	if userAdmin.Code != http.StatusNotFound {
+		t.Fatalf("regular user admin stats = %d, want 404: %s", userAdmin.Code, userAdmin.Body.String())
 	}
 }

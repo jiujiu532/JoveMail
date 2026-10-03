@@ -441,4 +441,5 @@ func (e feedbackSentinelError) Error() string { return string(e) }
 const (
 	errTooManyOpenFeedbackTickets feedbackSentinelError = "too many open tickets"
 	errFeedbackTicketClosed       feedbackSentinelError = "ticket closed"
+	errFeedbackCloseNeedsReply    feedbackSentinelError = "reply before closing"
 )

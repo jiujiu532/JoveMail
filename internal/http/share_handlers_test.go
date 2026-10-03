@@ -348,7 +348,7 @@ func TestAdminShareLinksGlobalManagement(t *testing.T) {
 	ownerMailbox := createShareTestMailbox(t, db, owner, ownerDomain, "owner@global-owner.test")
 	adminMailbox := createShareTestMailbox(t, db, admin, adminDomain, "admin@global-admin.test")
 	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
-			})
+	})
 	ownerLogin := loginShareTestUser(t, router, owner.Email)
 	adminLogin := loginShareTestUser(t, router, admin.Email)
 
@@ -368,7 +368,7 @@ func TestAdminShareLinksGlobalManagement(t *testing.T) {
 	adminShare := decodeShareEnvelope[ShareLinkDTO](t, adminCreate.Body.Bytes()).Data
 
 	userGlobalList := perform(router, http.MethodGet, "/api/admin/share-links", nil, cookieHeaders(ownerLogin.Result().Cookies()))
-	if userGlobalList.Code != http.StatusForbidden {
+	if userGlobalList.Code != http.StatusNotFound {
 		t.Fatalf("non-admin global share list = %d: %s", userGlobalList.Code, userGlobalList.Body.String())
 	}
 	for _, attempt := range []struct {
@@ -381,7 +381,7 @@ func TestAdminShareLinksGlobalManagement(t *testing.T) {
 		{"delete", http.MethodDelete, "/api/admin/share-links/" + uintPath(ownerShare.ID)},
 	} {
 		response := perform(router, attempt.method, attempt.path, nil, cookieHeaders(ownerLogin.Result().Cookies()))
-		if response.Code != http.StatusForbidden {
+		if response.Code != http.StatusNotFound {
 			t.Fatalf("non-admin global share %s = %d: %s", attempt.name, response.Code, response.Body.String())
 		}
 	}
@@ -396,7 +396,7 @@ func TestAdminShareLinksGlobalManagement(t *testing.T) {
 		{"delete", http.MethodDelete, "/api/admin/share-links/" + uintPath(ownerShare.ID)},
 	} {
 		response := perform(router, attempt.method, attempt.path, nil, map[string]string{"X-Admin-Token": "test-admin-token"})
-		if response.Code != http.StatusForbidden {
+		if response.Code != http.StatusNotFound {
 			t.Fatalf("admin token-only global share %s = %d: %s", attempt.name, response.Code, response.Body.String())
 		}
 	}

@@ -105,8 +105,8 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(userContext, &user)
 	h.createAdminCDKs(c)
-	if forbidden.Code != http.StatusForbidden {
-		t.Fatalf("non-admin = %d, want 403", forbidden.Code)
+	if forbidden.Code != http.StatusNotFound {
+		t.Fatalf("non-admin = %d, want 404", forbidden.Code)
 	}
 
 	id := createdEnv.Data.Items[0].ID

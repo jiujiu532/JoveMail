@@ -399,8 +399,8 @@ func TestManualClaimAndAdminApproveFlow(t *testing.T) {
 
 	// 用户会话不能审批。
 	forbidden := perform(router, http.MethodPost, fmt.Sprintf("/api/admin/orders/%d/manual-approve", claimed.ID), nil, userHeaders)
-	if forbidden.Code != http.StatusForbidden {
-		t.Fatalf("non-admin approve = %d, want 403", forbidden.Code)
+	if forbidden.Code != http.StatusNotFound {
+		t.Fatalf("non-admin approve = %d, want 404", forbidden.Code)
 	}
 
 	approve := perform(router, http.MethodPost, fmt.Sprintf("/api/admin/orders/%d/manual-approve", claimed.ID), nil, adminHeaders)
@@ -444,8 +444,8 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 	userHeaders := billingLogin(t, router, user.Email)
 
 	denied := perform(router, http.MethodGet, "/api/admin/plans", nil, userHeaders)
-	if denied.Code != http.StatusForbidden {
-		t.Fatalf("user admin plans = %d, want 403", denied.Code)
+	if denied.Code != http.StatusNotFound {
+		t.Fatalf("user admin plans = %d, want 404", denied.Code)
 	}
 
 	created := perform(router, http.MethodPost, "/api/admin/plans", map[string]any{

@@ -146,8 +146,8 @@ func TestRequireAdminRejectsAdminTokenHeader(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/admin-only", nil)
 	request.Header.Set("X-Admin-Token", "test-admin-token")
 	router.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("admin token response = %d, want %d: %s", recorder.Code, http.StatusForbidden, recorder.Body.String())
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("admin token response = %d, want %d: %s", recorder.Code, http.StatusNotFound, recorder.Body.String())
 	}
 }
 

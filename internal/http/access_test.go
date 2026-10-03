@@ -486,19 +486,19 @@ func TestAdminUserAPIKeysEndpointListsSearchesAndReveals(t *testing.T) {
 	headers := sessionHeaders(login)
 
 	apiKeyOnly := perform(router, http.MethodGet, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys", nil, map[string]string{"X-API-Key": deployPlain})
-	if apiKeyOnly.Code != http.StatusForbidden {
+	if apiKeyOnly.Code != http.StatusNotFound {
 		t.Fatalf("api key-only user api key list = %d: %s", apiKeyOnly.Code, apiKeyOnly.Body.String())
 	}
 	apiKeyOnlyReveal := perform(router, http.MethodPost, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys/"+strconv.Itoa(int(deployKey.ID))+"/reveal", map[string]any{}, map[string]string{"X-API-Key": deployPlain})
-	if apiKeyOnlyReveal.Code != http.StatusForbidden {
+	if apiKeyOnlyReveal.Code != http.StatusNotFound {
 		t.Fatalf("api key-only user api key reveal = %d: %s", apiKeyOnlyReveal.Code, apiKeyOnlyReveal.Body.String())
 	}
 	adminTokenOnly := perform(router, http.MethodGet, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys", nil, map[string]string{"X-Admin-Token": "test-admin-token"})
-	if adminTokenOnly.Code != http.StatusForbidden {
+	if adminTokenOnly.Code != http.StatusNotFound {
 		t.Fatalf("admin token-only user api key list = %d: %s", adminTokenOnly.Code, adminTokenOnly.Body.String())
 	}
 	adminTokenOnlyReveal := perform(router, http.MethodPost, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys/"+strconv.Itoa(int(deployKey.ID))+"/reveal", map[string]any{}, map[string]string{"X-Admin-Token": "test-admin-token"})
-	if adminTokenOnlyReveal.Code != http.StatusForbidden {
+	if adminTokenOnlyReveal.Code != http.StatusNotFound {
 		t.Fatalf("admin token-only user api key reveal = %d: %s", adminTokenOnlyReveal.Code, adminTokenOnlyReveal.Body.String())
 	}
 	ownerLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
@@ -509,7 +509,7 @@ func TestAdminUserAPIKeysEndpointListsSearchesAndReveals(t *testing.T) {
 		t.Fatalf("owner login = %d: %s", ownerLogin.Code, ownerLogin.Body.String())
 	}
 	nonAdminSession := perform(router, http.MethodGet, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys", nil, sessionHeaders(ownerLogin))
-	if nonAdminSession.Code != http.StatusForbidden {
+	if nonAdminSession.Code != http.StatusNotFound {
 		t.Fatalf("non-admin user api key list = %d: %s", nonAdminSession.Code, nonAdminSession.Body.String())
 	}
 
@@ -3013,12 +3013,12 @@ func TestSessionOnlyRoutesIgnoreAPIKeyQuota(t *testing.T) {
 		"/api/api-keys":               http.StatusUnauthorized,
 		"/api/auth/me":                http.StatusOK,
 		"/api/user/passkeys":          http.StatusUnauthorized,
-		"/api/admin/stats":            http.StatusForbidden,
-		"/api/admin/stats/timeseries": http.StatusForbidden,
-		"/api/admin/share-links":      http.StatusForbidden,
-		"/api/admin/users":            http.StatusForbidden,
+		"/api/admin/stats":            http.StatusNotFound,
+		"/api/admin/stats/timeseries": http.StatusNotFound,
+		"/api/admin/share-links":      http.StatusNotFound,
+		"/api/admin/users":            http.StatusNotFound,
 		"/api/users":                  http.StatusNotFound,
-		"/api/version/check":          http.StatusForbidden,
+		"/api/version/check":          http.StatusNotFound,
 		"/api/oauth/providers":        http.StatusOK,
 		"/api/auth/login-settings":    http.StatusOK,
 		"/api/auth/logout":            http.StatusOK,
@@ -3085,8 +3085,8 @@ func TestAdminRoutesRejectAdminTokenOnly(t *testing.T) {
 	}
 	for _, route := range routes {
 		response := perform(router, route.method, route.path, route.body, headers)
-		if response.Code != http.StatusForbidden {
-			t.Fatalf("%s %s with admin token only = %d, want %d: %s", route.method, route.path, response.Code, http.StatusForbidden, response.Body.String())
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("%s %s with admin token only = %d, want %d: %s", route.method, route.path, response.Code, http.StatusNotFound, response.Body.String())
 		}
 	}
 }
@@ -4317,7 +4317,7 @@ func TestInstallLoginAndAdminGate(t *testing.T) {
 	}
 	userAdminResponse := httptest.NewRecorder()
 	router.ServeHTTP(userAdminResponse, userAdminRequest)
-	if userAdminResponse.Code != http.StatusForbidden {
+	if userAdminResponse.Code != http.StatusNotFound {
 		t.Fatalf("user admin stats = %d: %s", userAdminResponse.Code, userAdminResponse.Body.String())
 	}
 }

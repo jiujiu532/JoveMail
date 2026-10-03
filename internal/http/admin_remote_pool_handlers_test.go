@@ -63,10 +63,10 @@ func TestAdminRemotePoolSessionOnlyAndInventoryIsolation(t *testing.T) {
 	}
 	for _, route := range forbiddenPaths {
 		response := perform(router, route.method, route.path, route.body, userHeaders)
-		if response.Code != http.StatusForbidden {
-			t.Fatalf("user %s %s = %d, want 403: %s", route.method, route.path, response.Code, response.Body.String())
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("user %s %s = %d, want 404: %s", route.method, route.path, response.Code, response.Body.String())
 		}
-		if !strings.Contains(response.Body.String(), "admin login required") {
+		if !strings.Contains(response.Body.String(), "api route not found") {
 			t.Fatalf("user %s %s body = %s", route.method, route.path, response.Body.String())
 		}
 	}
@@ -77,8 +77,8 @@ func TestAdminRemotePoolSessionOnlyAndInventoryIsolation(t *testing.T) {
 	}
 	for _, route := range forbiddenPaths {
 		response := perform(router, route.method, route.path, route.body, map[string]string{"X-API-Key": plain})
-		if response.Code != http.StatusForbidden {
-			t.Fatalf("api key %s %s = %d, want 403: %s", route.method, route.path, response.Code, response.Body.String())
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("api key %s %s = %d, want 404: %s", route.method, route.path, response.Code, response.Body.String())
 		}
 	}
 	var refreshed models.APIKey

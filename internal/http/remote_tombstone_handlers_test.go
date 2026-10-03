@@ -392,7 +392,7 @@ func TestAdminRemoteInventoryMessagesListsAllGenerations(t *testing.T) {
 	context, recorder = remoteContext(http.MethodGet, "/", nil, assignee)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
 	handler.listAdminRemoteInventoryMessages(context)
-	if recorder.Code != http.StatusForbidden {
+	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("assignee list status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 }

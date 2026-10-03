@@ -1247,6 +1247,7 @@ const enUS: typeof zhCN = {
       open: 'Open',
       close: 'Close',
       closeConfirm: 'Close "{subject}"? Replies will be blocked afterwards.',
+      closeNeedsReply: 'Reply before closing',
       closedToast: 'Ticket closed',
       repliedToast: 'Reply sent',
       sendReply: 'Reply',

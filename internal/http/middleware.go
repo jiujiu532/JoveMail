@@ -554,7 +554,7 @@ func (h *Handler) requireAdmin(c *gin.Context) bool {
 	if user := currentUser(c); user != nil && user.Role == models.UserRoleAdmin {
 		return true
 	}
-	fail(c, http.StatusForbidden, "admin session required")
+	apiRouteNotFound(c)
 	return false
 }
 
@@ -571,7 +571,7 @@ func (h *Handler) requireAdminSession(c *gin.Context) (*models.User, bool) {
 	if user != nil && user.Role == models.UserRoleAdmin {
 		return user, true
 	}
-	fail(c, http.StatusForbidden, "admin login required")
+	apiRouteNotFound(c)
 	return nil, false
 }
 

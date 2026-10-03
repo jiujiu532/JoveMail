@@ -25,6 +25,7 @@ export type AdminFeedbackTicket = FeedbackTicket & {
   user_id: number;
   user_email: string;
   waiting?: FeedbackWaiting;
+  has_admin_reply?: boolean;
 };
 
 export type FeedbackTicketInput = {

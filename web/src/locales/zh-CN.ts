@@ -1248,6 +1248,7 @@ const zhCN = {
       open: '打开',
       close: '结单',
       closeConfirm: '确定关闭“{subject}”吗？关闭后不能再回复。',
+      closeNeedsReply: '先回复用户再结单',
       closedToast: '工单已关闭',
       repliedToast: '回复已发送',
       sendReply: '回复',

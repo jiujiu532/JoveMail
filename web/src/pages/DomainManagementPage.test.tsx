@@ -117,5 +117,23 @@ describe('DomainManagementPage donate axis', () => {
       button.textContent?.includes('仅自己用')
     );
     expect(keepBtn).toBeTruthy();
+    expect(container.textContent).not.toContain('管理我的 DNS 提供商');
+  });
+
+  it('shows DNS provider entry for admins', async () => {
+    const admin: User = { ...USER, role: 'admin' };
+    client.setQueryData(['user-onboarding', admin.id], { required: false });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DomainManagementPage user={admin} />
+        </QueryClientProvider>
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('管理我的 DNS 提供商');
   });
 });

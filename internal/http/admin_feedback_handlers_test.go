@@ -57,8 +57,8 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/feedback/tickets", nil)
 	c.Set(userContext, &other)
 	h.listAdminFeedbackTickets(c)
-	if forbidden.Code != http.StatusForbidden {
-		t.Fatalf("non-admin list = %d, want 403", forbidden.Code)
+	if forbidden.Code != http.StatusNotFound {
+		t.Fatalf("non-admin list = %d, want 404", forbidden.Code)
 	}
 
 	listRec := httptest.NewRecorder()
@@ -100,6 +100,24 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 	}
 	if !strings.Contains(detailRec.Body.String(), "alice@example.test") {
 		t.Fatalf("admin detail missing user_email: %s", detailRec.Body.String())
+	}
+
+	emptyClose := httptest.NewRecorder()
+	c = feedbackIDContext(emptyClose, http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", ticketID, nil)
+	c.Set(userContext, &admin)
+	h.closeAdminFeedbackTicket(c)
+	if emptyClose.Code != http.StatusBadRequest {
+		t.Fatalf("empty close = %d, want 400: %s", emptyClose.Code, emptyClose.Body.String())
+	}
+	if !strings.Contains(emptyClose.Body.String(), "reply before closing") {
+		t.Fatalf("empty close body = %s", emptyClose.Body.String())
+	}
+	var stillOpen models.FeedbackTicket
+	if err := db.First(&stillOpen, ticketID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stillOpen.Status != models.FeedbackStatusOpen {
+		t.Fatalf("empty close mutated status = %s", stillOpen.Status)
 	}
 
 	replyRec := httptest.NewRecorder()
@@ -158,8 +176,8 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 	c = feedbackIDContext(userClose, http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", ticketID, nil)
 	c.Set(userContext, &owner)
 	h.closeAdminFeedbackTicket(c)
-	if userClose.Code != http.StatusForbidden {
-		t.Fatalf("user close = %d, want 403", userClose.Code)
+	if userClose.Code != http.StatusNotFound {
+		t.Fatalf("user close = %d, want 404", userClose.Code)
 	}
 
 	assertNoAnnouncementNotification(t, db)

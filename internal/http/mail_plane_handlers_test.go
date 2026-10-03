@@ -139,8 +139,8 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	userPatch := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
 		"families": []map[string]any{{"family": "outlook", "sell_enabled": true, "reclaim_hours": 24}},
 	}, userHeaders)
-	if userPatch.Code != http.StatusForbidden {
-		t.Fatalf("user patch mail-planes = %d, want 403", userPatch.Code)
+	if userPatch.Code != http.StatusNotFound {
+		t.Fatalf("user patch mail-planes = %d, want 404", userPatch.Code)
 	}
 
 	patched := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{

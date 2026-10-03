@@ -998,7 +998,7 @@ func TestPatchUserPlanRequiresAdmin(t *testing.T) {
 	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(target.ID), map[string]any{
 		"plan_id": 1,
 	}, sessionHeaders(userLogin))
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("non-admin patch = %d, want %d: %s", response.Code, http.StatusForbidden, response.Body.String())
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("non-admin patch = %d, want %d: %s", response.Code, http.StatusNotFound, response.Body.String())
 	}
 }

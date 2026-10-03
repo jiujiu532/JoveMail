@@ -236,7 +236,7 @@ func TestAdminWebhookGlobalManagement(t *testing.T) {
 	createShareTestMailbox(t, db, owner, ownerDomain, "owner@global-webhook-owner.test")
 	createShareTestMailbox(t, db, admin, adminDomain, "admin@global-webhook-admin.test")
 	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
-			})
+	})
 	ownerLogin := loginShareTestUser(t, router, owner.Email)
 	regularLogin := loginShareTestUser(t, router, regular.Email)
 	adminLogin := loginShareTestUser(t, router, admin.Email)
@@ -272,7 +272,7 @@ func TestAdminWebhookGlobalManagement(t *testing.T) {
 	}
 
 	userGlobalList := perform(router, http.MethodGet, "/api/admin/webhooks", nil, cookieHeaders(regularLogin.Result().Cookies()))
-	if userGlobalList.Code != http.StatusForbidden {
+	if userGlobalList.Code != http.StatusNotFound {
 		t.Fatalf("non-admin global webhook list = %d: %s", userGlobalList.Code, userGlobalList.Body.String())
 	}
 	for _, attempt := range []struct {
@@ -286,7 +286,7 @@ func TestAdminWebhookGlobalManagement(t *testing.T) {
 		{"delete", http.MethodDelete, "/api/admin/webhooks/" + uintPath(ownerWebhook.ID)},
 	} {
 		response := perform(router, attempt.method, attempt.path, nil, map[string]string{"X-Admin-Token": "test-admin-token"})
-		if response.Code != http.StatusForbidden {
+		if response.Code != http.StatusNotFound {
 			t.Fatalf("admin token-only global webhook %s = %d: %s", attempt.name, response.Code, response.Body.String())
 		}
 	}

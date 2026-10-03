@@ -16,9 +16,10 @@ import (
 
 type adminFeedbackTicketView struct {
 	feedbackTicketView
-	UserID    uint   `json:"user_id"`
-	UserEmail string `json:"user_email"`
-	Waiting   string `json:"waiting,omitempty"`
+	UserID        uint   `json:"user_id"`
+	UserEmail     string `json:"user_email"`
+	Waiting       string `json:"waiting,omitempty"`
+	HasAdminReply bool   `json:"has_admin_reply"`
 }
 
 func (h *Handler) listAdminFeedbackTickets(c *gin.Context) {
@@ -64,9 +65,18 @@ func (h *Handler) listAdminFeedbackTickets(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	ids := make([]uint, 0, len(tickets))
+	for _, ticket := range tickets {
+		ids = append(ids, ticket.ID)
+	}
+	replied, err := h.feedbackTicketAdminReplySet(ids)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
 	items := make([]adminFeedbackTicketView, 0, len(tickets))
 	for _, ticket := range tickets {
-		items = append(items, adminFeedbackTicketToView(ticket, nil))
+		items = append(items, adminFeedbackTicketToView(ticket, nil, replied[ticket.ID]))
 	}
 	ok(c, paginatedResponse[adminFeedbackTicketView]{
 		Items:      items,
@@ -85,7 +95,7 @@ func (h *Handler) getAdminFeedbackTicket(c *gin.Context) {
 	if !loaded {
 		return
 	}
-	ok(c, adminFeedbackTicketToView(*ticket, messages))
+	ok(c, adminFeedbackTicketToView(*ticket, messages, feedbackHasAdminReply(messages)))
 }
 
 func (h *Handler) replyAdminFeedbackTicket(c *gin.Context) {
@@ -130,7 +140,7 @@ func (h *Handler) closeAdminFeedbackTicket(c *gin.Context) {
 		return
 	}
 	if ticket.Status == models.FeedbackStatusClosed {
-		ok(c, adminFeedbackTicketToView(*ticket, nil))
+		ok(c, adminFeedbackTicketToView(*ticket, nil, true))
 		return
 	}
 	now := time.Now()
@@ -145,6 +155,15 @@ func (h *Handler) closeAdminFeedbackTicket(c *gin.Context) {
 			current.User = ticket.User
 			*ticket = current
 			return nil
+		}
+		var adminReplies int64
+		if err := tx.Model(&models.FeedbackMessage{}).
+			Where("ticket_id = ? AND author_role = ?", current.ID, models.FeedbackAuthorAdmin).
+			Count(&adminReplies).Error; err != nil {
+			return err
+		}
+		if adminReplies == 0 {
+			return errFeedbackCloseNeedsReply
 		}
 		updates := map[string]any{
 			"status":       models.FeedbackStatusClosed,
@@ -163,6 +182,10 @@ func (h *Handler) closeAdminFeedbackTicket(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errFeedbackCloseNeedsReply) {
+			fail(c, http.StatusBadRequest, "reply before closing")
+			return
+		}
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -171,14 +194,46 @@ func (h *Handler) closeAdminFeedbackTicket(c *gin.Context) {
 		h.notifyFeedback(&ownerID, models.NotificationTypeFeedbackClosed, "工单已关闭："+truncateRunes(ticket.Subject, feedbackNoticeTitleRunes))
 		h.audit("feedback.close", actor(c), strconv.FormatUint(uint64(ticket.ID), 10), "")
 	}
-	ok(c, adminFeedbackTicketToView(*ticket, nil))
+	ok(c, adminFeedbackTicketToView(*ticket, nil, true))
 }
 
-func adminFeedbackTicketToView(ticket models.FeedbackTicket, messages []models.FeedbackMessage) adminFeedbackTicketView {
+func (h *Handler) feedbackTicketAdminReplySet(ids []uint) (map[uint]bool, error) {
+	out := make(map[uint]bool, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var replied []uint
+	err := h.DB.Model(&models.FeedbackMessage{}).
+		Where("ticket_id IN ? AND author_role = ?", ids, models.FeedbackAuthorAdmin).
+		Distinct("ticket_id").
+		Pluck("ticket_id", &replied).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range replied {
+		out[id] = true
+	}
+	return out, nil
+}
+
+func feedbackHasAdminReply(messages []models.FeedbackMessage) bool {
+	for _, message := range messages {
+		if message.AuthorRole == models.FeedbackAuthorAdmin {
+			return true
+		}
+	}
+	return false
+}
+
+func adminFeedbackTicketToView(ticket models.FeedbackTicket, messages []models.FeedbackMessage, hasAdminReply bool) adminFeedbackTicketView {
+	if !hasAdminReply {
+		hasAdminReply = feedbackHasAdminReply(messages)
+	}
 	return adminFeedbackTicketView{
 		feedbackTicketView: feedbackTicketToView(ticket, messages),
 		UserID:             ticket.UserID,
 		UserEmail:          ticket.User.Email,
 		Waiting:            feedbackWaiting(ticket),
+		HasAdminReply:      hasAdminReply,
 	}
 }

@@ -54,7 +54,7 @@ export function Console({ user }: { user: User }) {
   );
   const [tutorialReplayKey, setTutorialReplayKey] = useState(0);
   const [automationGuideReplayKey, setAutomationGuideReplayKey] = useState(0);
-  const adminPages = new Set<Page>([...adminPageSet, 'users', 'admin-oauth', 'announcements']);
+  const adminPages = new Set<Page>([...adminPageSet, 'users', 'admin-oauth', 'announcements', 'dns-providers']);
   const visiblePage: Page = user.role !== 'admin' && adminPages.has(page) ? 'inbox' : page;
   const shouldReduceMotion = useReducedMotion();
   const text = useText();
@@ -112,7 +112,7 @@ export function Console({ user }: { user: User }) {
           <AppInset>
             <ErrorBoundary variant="inline">
               <Suspense fallback={<div className="page-transition-wrapper"><LoadingState label={text.common.loading} /></div>}>
-                <AnimatePresence mode="wait" initial={!shouldReduceMotion}>
+                <AnimatePresence initial={!shouldReduceMotion}>
                   <PageTransition className="page-transition-wrapper" key={visiblePage}>
                     {visiblePage === 'dashboard' && <Dashboard user={user} />}
                     {visiblePage === 'inbox' && <InboxPage />}
