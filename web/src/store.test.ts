@@ -59,4 +59,10 @@ describe('page hash routing for mailbox modules', () => {
     const { pageFromHash } = await importFreshStore();
     expect(pageFromHash()).toBe('inbox');
   });
+
+  it('aliases #/orders to billing instead of silently falling to dashboard', async () => {
+    window.location.hash = '#/orders';
+    const { pageFromHash } = await importFreshStore();
+    expect(pageFromHash()).toBe('billing');
+  });
 });

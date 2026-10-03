@@ -84,6 +84,8 @@ describe('navGroups three mail planes', () => {
     expect(zhCN.page['domain-management']).toBe('我的域名');
     expect(zhCN.page['admin-site-domains']).toBe('域名管理');
     expect(zhCN.page['admin-domains']).toBe('域名健康');
+    expect(zhCN.domains.adminDesc).toContain('跨用户健康');
+    expect(zhCN.domains.adminDesc).not.toMatch(/病情/);
   });
 });
 

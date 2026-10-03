@@ -656,7 +656,7 @@ const zhCN = {
   },
   domains: {
     addTitle: '添加域名',
-    adminDesc: '这里只管理你自己的域名。整站库存请到管理员「域名管理」；跨用户病情请到「域名健康」。',
+    adminDesc: '这里只管理你自己的域名。整站库存请到管理员「域名管理」；跨用户健康请到「域名健康」。',
     userDesc: '普通用户只能管理自己的域名',
     submitPublic: '提交公开域名',
     addPrivate: '添加私有域名',

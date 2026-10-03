@@ -94,10 +94,10 @@ export const automationGuideSteps = [
     body: '本站高级要等管理员开售。现在只能看自己绑过的号。'
   },
   {
-    id: 'dns-providers' as const,
-    page: 'dns-providers' as const,
-    title: 'DNS 管理：diff 预览并 Apply',
-    body: '校验 Cloudflare/Spaceship 凭据，列 Zone 与现网记录，预览 create/update/delete 后再 Apply。'
+    id: 'api-keys' as const,
+    page: 'api-keys' as const,
+    title: 'API 密钥：给脚本用的口令',
+    body: '在自动化组创建密钥。明文只出现一次，之后列表只留前缀。'
   }
 ];
 

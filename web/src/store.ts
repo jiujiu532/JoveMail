@@ -81,7 +81,8 @@ const pageAliases: Record<string, Page> = {
   admin: defaultAdminPageId,
   'gmail-mailboxes': 'advanced-mailboxes',
   'outlook-mailboxes': 'advanced-mailboxes',
-  'remote-connections': 'advanced-mailboxes'
+  'remote-connections': 'advanced-mailboxes',
+  orders: 'billing'
 };
 const legacyAdminTabAliases: Record<string, Page> = adminLegacyTabAliases();
 

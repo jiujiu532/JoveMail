@@ -88,4 +88,10 @@ describe('AutomationGuide', () => {
     expect(useAppStore.getState().page).toBe('extractor-rules');
     expect(localStorage.getItem(AUTOMATION_GUIDE_KEY)).not.toBe('done');
   });
+
+  it('does not send the last step to DNS management', async () => {
+    const { automationGuideSteps } = await import('../../lib/automationHelp');
+    expect(automationGuideSteps.map((step) => step.page)).not.toContain('dns-providers');
+    expect(automationGuideSteps.at(-1)?.page).toBe('api-keys');
+  });
 });
