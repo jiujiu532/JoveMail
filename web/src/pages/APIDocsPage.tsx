@@ -171,11 +171,11 @@ export function APIDocsPage() {
 
   useEffect(() => {
     if (storageError) {
-      toast.warning('History storage is full or unavailable. Recent requests may not be saved.', {
+      toast.warning(text.apiDocs.historyStorageUnavailable, {
         id: 'history-storage-error',
       });
     }
-  }, [storageError]);
+  }, [storageError, text]);
 
   useEffect(() => {
     if (!endpointMenuOpen) return;

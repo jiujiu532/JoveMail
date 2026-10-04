@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, ScanSearch, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { api, postJSON } from '../api';
 import { EmptyState, InfoTip, StatusPill, TitleWithHelp } from '../components/shared';
 import { Button, PageHeader, Panel } from '../components/ui';
-import { extractorHelp } from '../lib/automationHelp';
+import type { HelpBlock } from '../lib/automationHelp';
 import { useText } from '../locales';
 import '../styles/automation.css';
 
@@ -21,13 +21,35 @@ type ExtractorRule = {
   subject_contains?: string;
 };
 
+export function extractorErrorMessage(message: string, text: ReturnType<typeof useText>) {
+  if (message === 'name and pattern are required') {
+    return `${text.extractorRules.nameRequired} / ${text.extractorRules.patternRequired}`;
+  }
+  return message;
+}
+
 export function ExtractorRulesPage() {
   const text = useText();
   const queryClient = useQueryClient();
-  const [name, setName] = useState('验证码');
+  const [name, setName] = useState(text.extractorRules.defaultName);
   const [pattern, setPattern] = useState('\\d{6}');
   const [senderContains, setSenderContains] = useState('');
   const [subjectContains, setSubjectContains] = useState('');
+
+  const help = useMemo<HelpBlock>(
+    () => ({
+      title: text.extractorRules.title,
+      summary: text.extractorRules.helpSummary,
+      steps: [
+        text.extractorRules.helpStep1,
+        text.extractorRules.helpStep2,
+        text.extractorRules.helpStep3,
+        text.extractorRules.helpStep4
+      ],
+      tips: [text.extractorRules.helpTip1, text.extractorRules.helpTip2]
+    }),
+    [text]
+  );
 
   const rules = useQuery({
     queryKey: ['extractor-rules'],
@@ -47,39 +69,40 @@ export function ExtractorRulesPage() {
         subject_contains: subjectContains.trim() || undefined
       }),
     onSuccess: async () => {
-      toast.success('规则已创建');
+      toast.success(text.extractorRules.created);
       setSenderContains('');
       setSubjectContains('');
       await queryClient.invalidateQueries({ queryKey: ['extractor-rules'] });
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: (err: Error) => toast.error(extractorErrorMessage(err.message, text))
   });
 
   const deleteRule = useMutation({
     mutationFn: (id: number) => api(`/api/extractor-rules/${id}`, { method: 'DELETE' }),
     onSuccess: async () => {
-      toast.success('已删除');
+      toast.success(text.extractorRules.deleted);
       await queryClient.invalidateQueries({ queryKey: ['extractor-rules'] });
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: (err: Error) => toast.error(extractorErrorMessage(err.message, text))
   });
 
   const list = Array.isArray(rules.data) ? rules.data : [];
+  const canCreate = Boolean(name.trim() && pattern.trim());
 
   return (
     <div className="automation-page">
       <Panel className="automation-panel">
         <PageHeader
-          title={<TitleWithHelp title="提取规则" help={extractorHelp} />}
-          description="从本地 SMTP 邮件中自动提取验证码、链接等字段。收信后按规则匹配并写入提取结果。"
+          title={<TitleWithHelp title={text.extractorRules.title} help={help} />}
+          description={text.extractorRules.desc}
           actions={
             <Button
               variant="primary"
               leadingIcon={<Plus size={16} />}
-              disabled={createRule.isPending || !name.trim() || !pattern.trim()}
+              disabled={createRule.isPending || !canCreate}
               onClick={() => createRule.mutate()}
             >
-              新增规则
+              {text.extractorRules.add}
             </Button>
           }
         />
@@ -87,40 +110,60 @@ export function ExtractorRulesPage() {
         <section className="automation-compose panel-inset">
           <div className="automation-compose-title">
             <ScanSearch size={16} />
-            <span>快速添加</span>
-            <InfoTip text="创建后的规则会对之后入库的本地邮件自动生效。" />
+            <span>{text.extractorRules.compose}</span>
+            <InfoTip text={text.extractorRules.composeHint} />
           </div>
           <div className="automation-form-grid">
             <label className="api-key-field">
               <span className="field-label-with-tip">
-                规则名称
-                <InfoTip text="方便你识别规则用途，例如「GitHub 验证码」。" />
+                {text.extractorRules.name}
+                <InfoTip text={text.extractorRules.nameTip} />
               </span>
-              <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：验证码" />
+              <input
+                className="input"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={text.extractorRules.namePlaceholder}
+              />
             </label>
             <label className="api-key-field">
               <span className="field-label-with-tip">
-                正则 Pattern
-                <InfoTip text="JavaScript 风格正则。\\d{6} 表示连续 6 位数字。" />
+                {text.extractorRules.pattern}
+                <InfoTip text={text.extractorRules.patternTip} />
               </span>
-              <input className="input mono-input" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="\\d{6}" />
+              <input
+                className="input mono-input"
+                value={pattern}
+                onChange={(e) => setPattern(e.target.value)}
+                placeholder={text.extractorRules.patternPlaceholder}
+              />
             </label>
             <label className="api-key-field">
               <span className="field-label-with-tip">
-                发件人包含（可选）
-                <InfoTip text="仅当发件人地址包含该字符串时才匹配，可降低误抓。" />
+                {text.extractorRules.sender}
+                <InfoTip text={text.extractorRules.senderTip} />
               </span>
-              <input className="input" value={senderContains} onChange={(e) => setSenderContains(e.target.value)} placeholder="github.com" />
+              <input
+                className="input"
+                value={senderContains}
+                onChange={(e) => setSenderContains(e.target.value)}
+                placeholder={text.extractorRules.senderPlaceholder}
+              />
             </label>
             <label className="api-key-field">
               <span className="field-label-with-tip">
-                主题包含（可选）
-                <InfoTip text="仅当邮件主题包含该关键词时才匹配。" />
+                {text.extractorRules.subject}
+                <InfoTip text={text.extractorRules.subjectTip} />
               </span>
-              <input className="input" value={subjectContains} onChange={(e) => setSubjectContains(e.target.value)} placeholder="验证码" />
+              <input
+                className="input"
+                value={subjectContains}
+                onChange={(e) => setSubjectContains(e.target.value)}
+                placeholder={text.extractorRules.subjectPlaceholder}
+              />
             </label>
           </div>
-          <p className="automation-hint">默认匹配主题 / 纯文本 / HTML。可用 `\\d{6}` 快速测试 6 位验证码。</p>
+          <p className="automation-hint">{text.extractorRules.formHint}</p>
         </section>
 
         {rules.isError ? (
@@ -128,16 +171,16 @@ export function ExtractorRulesPage() {
         ) : rules.isLoading ? (
           <EmptyState label={text.common.loading} />
         ) : list.length === 0 ? (
-          <EmptyState label="暂无规则。添加一条 6 位验证码规则试一下。" />
+          <EmptyState label={text.extractorRules.empty} />
         ) : (
           <div className="data-table-wrap automation-table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>名称</th>
-                  <th>Pattern</th>
-                  <th>范围</th>
-                  <th>状态</th>
+                  <th>{text.extractorRules.colName}</th>
+                  <th>{text.extractorRules.colPattern}</th>
+                  <th>{text.extractorRules.colScope}</th>
+                  <th>{text.extractorRules.colStatus}</th>
                   <th />
                 </tr>
               </thead>
@@ -152,13 +195,20 @@ export function ExtractorRulesPage() {
                     </td>
                     <td>
                       <span className="automation-muted-cell">
-                        {[rule.sender_contains && `发件人:${rule.sender_contains}`, rule.subject_contains && `主题:${rule.subject_contains}`]
+                        {[
+                          rule.sender_contains &&
+                            text.extractorRules.senderPrefix.replace('{value}', rule.sender_contains),
+                          rule.subject_contains &&
+                            text.extractorRules.subjectPrefix.replace('{value}', rule.subject_contains)
+                        ]
                           .filter(Boolean)
-                          .join(' · ') || '全文默认字段'}
+                          .join(' · ') || text.extractorRules.defaultFields}
                       </span>
                     </td>
                     <td>
-                      <StatusPill ok={rule.enabled}>{rule.enabled ? '启用' : '停用'}</StatusPill>
+                      <StatusPill ok={rule.enabled}>
+                        {rule.enabled ? text.extractorRules.enabled : text.extractorRules.disabled}
+                      </StatusPill>
                     </td>
                     <td className="table-actions">
                       <Button
@@ -168,7 +218,7 @@ export function ExtractorRulesPage() {
                         disabled={deleteRule.isPending}
                         onClick={() => deleteRule.mutate(rule.id)}
                       >
-                        删除
+                        {text.common.delete}
                       </Button>
                     </td>
                   </tr>

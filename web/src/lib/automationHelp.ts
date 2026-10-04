@@ -5,10 +5,15 @@ export type HelpBlock = {
   tips: string[];
 };
 
-export function formatHelpBlock(block: HelpBlock): string {
+export function formatHelpBlock(
+  block: HelpBlock,
+  labels: { howTo?: string; notes?: string } = {}
+): string {
+  const howTo = labels.howTo || '怎么用';
+  const notes = labels.notes || '注意';
   const steps = block.steps.map((step, index) => `${index + 1}. ${step}`).join('\n');
   const tips = block.tips.map((tip) => `• ${tip}`).join('\n');
-  return `${block.summary}\n\n怎么用：\n${steps}\n\n注意：\n${tips}`;
+  return `${block.summary}\n\n${howTo}：\n${steps}\n\n${notes}：\n${tips}`;
 }
 
 export const extractorHelp: HelpBlock = {

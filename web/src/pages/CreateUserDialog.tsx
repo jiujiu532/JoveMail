@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import type { User } from '../api';
 import { useText } from '../locales';
 import { DialogShell, IconButton, InfoTip, LoadingIndicator, SelectDropdown } from '../components/shared';
+import { normalizeNicknameInput, validateNicknameInput } from '../lib/userDisplay';
 import { type UserForm, emptyCreateForm, validateEmail } from './userFormHelpers';
 
 export function CreateUserDialog({
@@ -27,9 +28,20 @@ export function CreateUserDialog({
       setEmailError(validateEmail(value as string, text));
     }
   };
+  const nicknameError = validateNicknameInput(normalizeNicknameInput(form.nickname), {
+    required: text.users.nicknameRequired,
+    tooLong: text.users.nicknameTooLong,
+    invalid: text.users.nicknameInvalid
+  });
+  const canCreate =
+    !emailError &&
+    !validateEmail(form.email, text) &&
+    !nicknameError &&
+    form.password.length >= 8;
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!isPending) onSubmit(form, submitButtonRef.current);
+    if (!isPending && canCreate) onSubmit(form, submitButtonRef.current);
   };
 
   return (
@@ -58,6 +70,7 @@ export function CreateUserDialog({
           <label className="user-form-field">
             <span>{text.users.nickname}</span>
             <input className="input" value={form.nickname} onChange={(event) => set('nickname', event.target.value)} placeholder={text.users.nicknamePlaceholder} autoComplete="nickname" />
+            {nicknameError && form.nickname.trim() ? <span className="field-error">{nicknameError}</span> : null}
           </label>
           <label className="user-form-field">
             <span>{text.users.password}</span>
@@ -89,7 +102,7 @@ export function CreateUserDialog({
           <div className="flex items-center gap-1"><InfoTip text={text.users.quotaNote} /></div>
           <div className="modal-actions">
             <button className="btn-secondary" type="button" onClick={onClose}>{text.common.cancel}</button>
-            <button ref={submitButtonRef} className="btn-primary" type="submit" disabled={isPending}>
+            <button ref={submitButtonRef} className="btn-primary" type="submit" disabled={isPending || !canCreate}>
               {isPending && <LoadingIndicator />}
               {text.users.createTitle}
             </button>

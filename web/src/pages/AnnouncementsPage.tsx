@@ -12,6 +12,12 @@ import { ConfirmModal, DataTable, InfoTip } from '../components/shared';
 import { simpleMarkdownToHTML } from '../lib/markdown';
 import '../styles/admin.css';
 
+export function announcementErrorMessage(message: string, text: ReturnType<typeof useText>) {
+  if (message === 'title is required' || message === 'Title is required') return text.announcements.titleRequired;
+  if (message === 'content is required') return text.announcements.contentRequired;
+  return message || text.announcements.createError;
+}
+
 export function AnnouncementsPage() {
   const queryClient = useQueryClient();
   const text = useText();
@@ -30,7 +36,8 @@ export function AnnouncementsPage() {
 
   const createAnnouncement = useMutation({
     mutationFn: () => {
-      if (!title.trim()) throw new Error('Title is required');
+      if (!title.trim()) throw new Error(text.announcements.titleRequired);
+      if (!content.trim()) throw new Error(text.announcements.contentRequired);
       return postJSON<AdminAnnouncement>('/api/admin/announcements', {
         title: title.trim(),
         content: content.trim()
@@ -45,7 +52,7 @@ export function AnnouncementsPage() {
       queryClient.invalidateQueries({ queryKey: ['announcements-unread-count'] });
       notifySuccess(text.announcements.created, { origin: createButtonRef.current });
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(announcementErrorMessage(error.message, text))
   });
 
   const deleteAnnouncement = useMutation({
@@ -143,7 +150,7 @@ export function AnnouncementsPage() {
               className="btn-secondary"
               type="button"
               onClick={() => createAnnouncement.mutate()}
-              disabled={!title.trim() || createAnnouncement.isPending}
+              disabled={!title.trim() || !content.trim() || createAnnouncement.isPending}
               aria-label={text.announcements.createAnnouncement}
             >
               <Megaphone size={14} aria-hidden="true" />

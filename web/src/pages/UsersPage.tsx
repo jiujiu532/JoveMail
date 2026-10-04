@@ -23,7 +23,6 @@ const USER_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 const USER_API_KEY_PAGE_SIZE_OPTIONS = [5, 10, 20];
 const USER_ROLE_FILTER_OPTIONS = ['all', 'admin', 'user'] as const;
 const USER_STATUS_FILTER_OPTIONS = ['all', 'enabled', 'disabled'] as const;
-const INVALID_QUOTA_MESSAGE = 'Quota values must be whole numbers greater than or equal to 0.';
 
 type UserTableFilters = {
   role: 'all' | User['role'];
@@ -148,7 +147,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     require_public_domain_for_quota: false,
     enable_user_onboarding: false
   });
-  const quotaValidationError = validateQuotaForm(quotaForm);
+  const quotaValidationError = validateQuotaForm(quotaForm, text.admin.quotaSettings.invalid);
   useEffect(() => {
     const qs = quotaSettings.data;
     if (!qs || quotaDirty) return;
@@ -162,8 +161,8 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
 
   const saveQuotaSettings = useMutation({
     mutationFn: () => patchJSON<SystemQuotaSettings>('/api/admin/quota-settings', {
-      public_domain_mailbox_limit: parseNonNegativeInteger(quotaForm.public_domain_mailbox_limit),
-      user_daily_public_mailbox_limit: parseNonNegativeInteger(quotaForm.user_daily_public_mailbox_limit),
+      public_domain_mailbox_limit: parseNonNegativeInteger(quotaForm.public_domain_mailbox_limit, text.admin.quotaSettings.invalid),
+      user_daily_public_mailbox_limit: parseNonNegativeInteger(quotaForm.user_daily_public_mailbox_limit, text.admin.quotaSettings.invalid),
       require_public_domain_for_quota: quotaForm.require_public_domain_for_quota,
       enable_user_onboarding: quotaForm.enable_user_onboarding
     }),
@@ -673,18 +672,21 @@ function UserApiKeysPanel({ user }: { user: User }) {
   );
 }
 
-function validateQuotaForm(form: {
-  public_domain_mailbox_limit: string;
-  user_daily_public_mailbox_limit: string;
-}) {
+export function validateQuotaForm(
+  form: {
+    public_domain_mailbox_limit: string;
+    user_daily_public_mailbox_limit: string;
+  },
+  invalidMessage: string
+) {
   return isNonNegativeIntegerInput(form.public_domain_mailbox_limit) &&
     isNonNegativeIntegerInput(form.user_daily_public_mailbox_limit)
     ? ''
-    : INVALID_QUOTA_MESSAGE;
+    : invalidMessage;
 }
 
-function parseNonNegativeInteger(value: string) {
-  if (!isNonNegativeIntegerInput(value)) throw new Error(INVALID_QUOTA_MESSAGE);
+export function parseNonNegativeInteger(value: string, invalidMessage: string) {
+  if (!isNonNegativeIntegerInput(value)) throw new Error(invalidMessage);
   return Number.parseInt(value.trim(), 10);
 }
 

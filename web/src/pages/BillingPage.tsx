@@ -194,7 +194,12 @@ export function BillingPage() {
             <Input value={claimNote} placeholder={text.billing.claimNotePlaceholder} onChange={(event) => setClaimNote(event.target.value)} required />
           </label>
           <div>
-            <Button variant="primary" type="submit" loading={claim.isPending}>
+            <Button
+              variant="primary"
+              type="submit"
+              loading={claim.isPending}
+              disabled={claim.isPending || !claimOrderNo.trim() || !claimNote.trim()}
+            >
               {text.billing.claimSubmit}
             </Button>
           </div>

@@ -41,8 +41,6 @@ type RegistrationForm = {
   smtp_from_email: string;
 };
 
-const INVALID_SMTP_PORT_MESSAGE = 'SMTP port must be a whole number between 1 and 65535.';
-
 export function LoginSettingsPage() {
   const text = useText();
   const queryClient = useQueryClient();
@@ -200,7 +198,11 @@ export function LoginSettingsPage() {
   });
 
   const saveRegistrationSettings = useMutation({
-    mutationFn: (form: RegistrationForm) => patchJSON<LoginSettings>('/api/admin/login-settings', registrationPayload(form)),
+    mutationFn: (form: RegistrationForm) =>
+      patchJSON<LoginSettings>(
+        '/api/admin/login-settings',
+        registrationPayload(form, text.loginSettings.smtpPortInvalid)
+      ),
     onSuccess: (settings) => {
       queryClient.setQueryData<LoginSettings>(queryKeys.admin.loginSettings, settings);
       queryClient.invalidateQueries({ queryKey: queryKeys.admin.loginSettings });
@@ -221,7 +223,7 @@ export function LoginSettingsPage() {
       if (!recipient) throw new Error(text.loginSettings.testEmailRequired);
       return postJSON<LoginSettingsTestEmailResponse>('/api/admin/login-settings/test-email', {
         recipient,
-        settings: registrationPayload(registrationForm)
+        settings: registrationPayload(registrationForm, text.loginSettings.smtpPortInvalid)
       });
     },
     onSuccess: (settings) => {
@@ -314,7 +316,7 @@ export function LoginSettingsPage() {
   const turnstileReplacesTextCaptcha = turnstileForm.enabled;
   const hasRegistrationChanges = registrationChanged(registrationForm, registrationInitial);
   const smtpPortValidationError = registrationForm.email_verification_mode === 'smtp' && !isValidSMTPPortInput(registrationForm.smtp_port)
-    ? INVALID_SMTP_PORT_MESSAGE
+    ? text.loginSettings.smtpPortInvalid
     : '';
   const currentRegistrationKey = registrationTestKey(registrationForm);
   const initialRegistrationKey = registrationTestKey(registrationInitial);
@@ -939,14 +941,14 @@ function turnstileChanged(form: TurnstileForm, initial: TurnstileForm): boolean 
   );
 }
 
-function registrationPayload(form: RegistrationForm): Record<string, unknown> {
+function registrationPayload(form: RegistrationForm, smtpPortInvalid: string): Record<string, unknown> {
   const body: Record<string, unknown> = {
     registration_open: form.registration_open,
     email_registration_enabled: form.email_registration_enabled,
     email_verification_mode: form.email_verification_mode,
     internal_sender_prefix: form.internal_sender_prefix.trim(),
     smtp_host: form.smtp_host.trim(),
-    smtp_port: parseSMTPPort(form.smtp_port, form.email_verification_mode === 'smtp'),
+    smtp_port: parseSMTPPort(form.smtp_port, form.email_verification_mode === 'smtp', smtpPortInvalid),
     smtp_security: form.smtp_security,
     smtp_username: form.smtp_username.trim(),
     smtp_from_name: form.smtp_from_name.trim(),
@@ -988,10 +990,10 @@ function registrationChanged(form: RegistrationForm, initial: RegistrationForm):
   );
 }
 
-function parseSMTPPort(value: string, required: boolean) {
+export function parseSMTPPort(value: string, required: boolean, invalidMessage: string) {
   const trimmed = value.trim();
   if (!trimmed && !required) return 587;
-  if (!isValidSMTPPortInput(value)) throw new Error(INVALID_SMTP_PORT_MESSAGE);
+  if (!isValidSMTPPortInput(value)) throw new Error(invalidMessage);
   return Number.parseInt(trimmed, 10);
 }
 
