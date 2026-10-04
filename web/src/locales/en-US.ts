@@ -992,7 +992,10 @@ const enUS: typeof zhCN = {
     removeParam: 'Remove this parameter',
     confirmDangerTitle: 'Dangerous operation',
     confirmDangerDesc: 'You are about to send a destructive request. Type the endpoint path to confirm.',
-    historyStorageUnavailable: 'History storage is full or unavailable. Recent requests may not be saved.'
+    historyStorageUnavailable: 'History storage is full or unavailable. Recent requests may not be saved.',
+    endpointCount: '{count} endpoints',
+    externalKeyConfirm: 'You are about to send an API key to an external origin: {origin}\n\nOnly continue if this service is trusted.',
+    externalKeyCanceled: 'Canceled: the API key was not sent to an external origin.'
   },
   users: {
     createTitle: 'Create User',
@@ -1384,6 +1387,9 @@ const enUS: typeof zhCN = {
       publicDailyUnlimited: 'No public daily limit',
       totalUnlimited: 'No total limit',
       goToUsers: 'Users',
+      kindUser: 'User',
+      kindAPIKey: 'API Key',
+      kindAPIKeyWithOwner: 'API Key / {owner}',
       reason: {
         dailyExceeded: 'Daily exceeded',
         dailyWarning: 'Daily near limit',

@@ -991,7 +991,10 @@ const zhCN = {
     removeParam: '删除此参数',
     confirmDangerTitle: '危险操作',
     confirmDangerDesc: '你即将发送一个会删除数据的请求，请输入接口路径以确认。',
-    historyStorageUnavailable: '请求历史存储已满或不可用，最近的请求可能不会被保存。'
+    historyStorageUnavailable: '请求历史存储已满或不可用，最近的请求可能不会被保存。',
+    endpointCount: '{count} 个接口',
+    externalKeyConfirm: '你正在把 API Key 发送到外部地址：{origin}\n\n请确认这是可信服务。',
+    externalKeyCanceled: '已取消：API Key 没有发送到外部地址。'
   },
   users: {
     createTitle: '创建用户',
@@ -1385,6 +1388,9 @@ const zhCN = {
       publicDailyUnlimited: '公开日不限',
       totalUnlimited: '总不限',
       goToUsers: '去用户页',
+      kindUser: '用户',
+      kindAPIKey: 'API Key',
+      kindAPIKeyWithOwner: 'API Key / {owner}',
       reason: {
         dailyExceeded: '日额度已满',
         dailyWarning: '日额度接近',

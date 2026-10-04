@@ -75,7 +75,7 @@ export function AdminQuotaAlertsPage() {
             cells: [
               <div className="admin-domain-cell">
                 <b>{alert.label}</b>
-                <small>{alert.kind === 'api_key' ? `API Key${alert.owner ? ` / ${alert.owner}` : ''}` : 'User'}</small>
+                <small>{quotaAlertKindLabel(alert.kind, alert.owner, text)}</small>
               </div>,
               <SeverityPill severity={alert.severity}>{quotaReasonLabel(alert)}</SeverityPill>,
               quotaSummary(alert),
@@ -95,4 +95,17 @@ export function AdminQuotaAlertsPage() {
       </section>
     </AdminPageFrame>
   );
+}
+
+export function quotaAlertKindLabel(
+  kind: string,
+  owner: string | undefined,
+  text: ReturnType<typeof useText>
+) {
+  if (kind === 'api_key') {
+    return owner
+      ? text.admin.quotaAlerts.kindAPIKeyWithOwner.replace('{owner}', owner)
+      : text.admin.quotaAlerts.kindAPIKey;
+  }
+  return text.admin.quotaAlerts.kindUser;
 }

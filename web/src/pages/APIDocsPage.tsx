@@ -317,12 +317,10 @@ export function APIDocsPage() {
     }
     if (sendsAPIKey && !isSameOriginURL(url)) {
       const confirmed = window.confirm(
-        language === 'zh-CN'
-          ? `你正在把 API Key 发送到外部地址：${url.origin}\n\n请确认这是可信服务。`
-          : `You are about to send an API key to an external origin: ${url.origin}\n\nOnly continue if this service is trusted.`
+        text.apiDocs.externalKeyConfirm.replace('{origin}', url.origin)
       );
       if (!confirmed) {
-        setCallError(language === 'zh-CN' ? '已取消：API Key 没有发送到外部地址。' : 'Canceled: the API key was not sent to an external origin.');
+        setCallError(text.apiDocs.externalKeyCanceled);
         return;
       }
     }
@@ -440,7 +438,7 @@ export function APIDocsPage() {
             <div className="api-docs-field api-docs-field-wide">
               <div className="api-docs-field-head">
                 <span>{text.apiDocs.endpointsTitle}</span>
-                <small>{language === 'zh-CN' ? `${endpoints.length} 个接口` : `${endpoints.length} endpoints`}</small>
+                <small>{text.apiDocs.endpointCount.replace('{count}', String(endpoints.length))}</small>
               </div>
               <div className="api-docs-endpoint-select" ref={endpointSelectRef}>
                 <button

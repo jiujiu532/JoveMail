@@ -364,8 +364,13 @@ export function AdminPlansPage() {
               <Button variant="secondary" type="button" onClick={() => setForm(null)} disabled={save.isPending}>
                 {text.common.cancel}
               </Button>
-              <Button variant="primary" type="submit" loading={save.isPending}>
-                {text.common.create}
+              <Button
+                variant="primary"
+                type="submit"
+                loading={save.isPending}
+                disabled={!form.code.trim()}
+              >
+                {form.id == null ? text.admin.plans.create : text.admin.plans.save}
               </Button>
             </div>
           </>
