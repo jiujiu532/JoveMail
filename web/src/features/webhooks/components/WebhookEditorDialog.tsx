@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import { Webhook, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { WebhookEndpointDTO, WebhookFormErrors, WebhookFormState, WebhookScope } from '../types';
-import { formFromEndpoint, useSaveWebhookMutation, validateWebhookForm } from '../queries';
+import { formFromEndpoint, useSaveWebhookMutation, validateWebhookForm, webhookErrorMessage } from '../queries';
 import { useText } from '../../../locales';
 import { DialogShell, IconButton } from '../../../components/shared';
 import { Button, Input, Switch } from '../../../components/ui';
@@ -34,6 +34,7 @@ export function WebhookEditorDialog({ endpoint, onClose, onSaved }: WebhookEdito
       urlRequired: text.webhooks.urlRequired,
       urlInvalid: text.webhooks.urlInvalid,
       urlHttps: text.webhooks.urlHttps,
+      urlHostBlocked: text.webhooks.urlHostBlocked,
       eventRequired: text.webhooks.eventRequired,
       domainIdRequired: text.webhooks.domainIdRequired,
       mailboxIdRequired: text.webhooks.mailboxIdRequired
@@ -48,7 +49,7 @@ export function WebhookEditorDialog({ endpoint, onClose, onSaved }: WebhookEdito
       toast.success(isEdit ? text.webhooks.saved : text.webhooks.created);
       onSaved(data);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(webhookErrorMessage(error.message, validationMessages))
   });
 
   useEffect(() => {
@@ -235,6 +236,7 @@ export function WebhookEditorDialog({ endpoint, onClose, onSaved }: WebhookEdito
         <Button
           type="submit"
           variant="primary"
+          disabled={!canSave}
           loading={save.isPending}
           leadingIcon={<Webhook size={16} />}
         >

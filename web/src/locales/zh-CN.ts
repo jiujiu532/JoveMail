@@ -1649,6 +1649,7 @@ const zhCN = {
     urlRequired: '请输入目标 URL',
     urlInvalid: '请输入有效的 URL',
     urlHttps: 'Webhook URL 请使用 HTTPS',
+    urlHostBlocked: 'Webhook URL 不能指向 localhost、127.0.0.1 或内网地址',
     eventRequired: '请至少选择一个事件',
     domainIdRequired: '请输入有效的域名 ID',
     mailboxIdRequired: '请输入有效的邮箱 ID',

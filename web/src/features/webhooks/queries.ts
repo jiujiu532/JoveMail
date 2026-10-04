@@ -21,11 +21,12 @@ export const webhookKeys = queryKeys.webhooks;
 
 type MutationOptions<TData, TVariables> = UseMutationOptions<TData, Error, TVariables>;
 
-type WebhookValidationMessages = Record<
+export type WebhookValidationMessages = Record<
   | 'nameRequired'
   | 'urlRequired'
   | 'urlInvalid'
   | 'urlHttps'
+  | 'urlHostBlocked'
   | 'eventRequired'
   | 'domainIdRequired'
   | 'mailboxIdRequired',
@@ -195,8 +196,12 @@ export function validateWebhookForm(form: WebhookFormState, messages: WebhookVal
   } else {
     try {
       const parsed = new URL(url);
-      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !parsed.hostname || isBlockedWebhookHost(parsed.hostname)) {
-        errors.url = webhookURLPolicyMessage(messages);
+      if (parsed.protocol !== 'https:') {
+        errors.url = messages.urlHttps;
+      } else if (parsed.username || parsed.password || !parsed.hostname) {
+        errors.url = messages.urlInvalid;
+      } else if (isBlockedWebhookHost(parsed.hostname)) {
+        errors.url = messages.urlHostBlocked;
       }
     } catch {
       errors.url = messages.urlInvalid;
@@ -210,10 +215,23 @@ export function validateWebhookForm(form: WebhookFormState, messages: WebhookVal
   return errors;
 }
 
-function webhookURLPolicyMessage(messages: WebhookValidationMessages) {
-  return /[\u3400-\u9fff]/.test(messages.urlHttps)
-    ? 'Webhook URL 请使用 HTTPS 公网地址，不能指向 localhost、127.0.0.1 或内网地址'
-    : 'Use a public HTTPS webhook URL; localhost, 127.0.0.1, and private/internal addresses are not allowed';
+export function webhookErrorMessage(message: string, messages: WebhookValidationMessages): string {
+  switch (message) {
+    case 'url is required':
+      return messages.urlRequired;
+    case 'invalid url':
+    case 'webhook url host is required':
+    case 'webhook url must not include userinfo':
+    case 'invalid webhook host address':
+      return messages.urlInvalid;
+    case 'webhook url must use https':
+      return messages.urlHttps;
+    case 'webhook host is not allowed':
+    case 'webhook host address is not allowed':
+      return messages.urlHostBlocked;
+    default:
+      return message;
+  }
 }
 
 function isBlockedWebhookHost(hostname: string) {

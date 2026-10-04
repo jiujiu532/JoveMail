@@ -1648,6 +1648,7 @@ const enUS: typeof zhCN = {
     urlRequired: 'Enter a target URL',
     urlInvalid: 'Enter a valid URL',
     urlHttps: 'Use HTTPS for webhook URLs',
+    urlHostBlocked: 'Webhook URLs cannot target localhost, 127.0.0.1, or private/internal addresses',
     eventRequired: 'Select at least one event',
     domainIdRequired: 'Enter a valid domain ID',
     mailboxIdRequired: 'Enter a valid mailbox ID',
