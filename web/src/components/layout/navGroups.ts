@@ -78,7 +78,7 @@ export function navGroups(
       items: [
         { page: 'api-keys' as Page, label: text.page['api-keys'], icon: KeyRound },
         { page: 'webhooks' as Page, label: text.page.webhooks, icon: Webhook },
-        { page: 'extractor-rules' as Page, label: text.page['extractor-rules'] || '提取规则', icon: ScanSearch },
+        { page: 'extractor-rules' as Page, label: text.page['extractor-rules'], icon: ScanSearch },
         { page: 'api-docs' as Page, label: text.page['api-docs'], icon: BookOpen }
       ]
     },

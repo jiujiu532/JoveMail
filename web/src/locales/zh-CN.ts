@@ -101,7 +101,10 @@ const zhCN = {
     copyMdLink: '复制 MD 链接',
     retry: '重试',
     loadFailed: '加载失败',
-    unknownPage: '没有这个页面，已回到仪表盘'
+    unknownPage: '没有这个页面，已回到仪表盘',
+    pageLoadFailed: '页面加载失败',
+    pageError: '页面发生错误',
+    reloadPage: '刷新页面'
   },
   settings: {
     open: '设置',
@@ -943,6 +946,24 @@ const zhCN = {
     copySkillPrompt: '复制 AI 提示',
     skillLinkCopied: 'Skill 链接已复制',
     skillPromptCopied: 'AI 提示已复制',
+    skillPrompt: '请使用这个 JoveMail Skill：\n{skillURL}\n\n然后读取这里的 API 参考：\n{docsURL}\n\n默认只使用文档中列出的 /api/ 端点。调用受保护接口前，先向我索要 X-API-Key 和目标邮箱/域名。验证码场景中，每 3 秒调用一次 GET /api/emails/next?email=MAILBOX，最多等待 120 秒。若 has_email=false 就继续轮询；若 has_email=true，就从 message.subject、message.text_content 或 message.html_content 中提取验证码。该端点会自动将返回邮件标记为已读。',
+    sessionAuth: 'Cookie/会话',
+    mdTitle: 'JoveMail API 助手指南',
+    mdFallbackLead: '本文档由 OpenAPI projection fallback 生成。可访问时，以服务端 `/api/docs.md` 为准。',
+    mdBaseUrl: 'API 基础 URL: `{base}`',
+    mdMarkdownLink: 'Markdown 文档: `{url}`',
+    mdOpenapiLink: 'OpenAPI JSON: `{url}`',
+    mdAuthBody: 'API Key 自动化调用使用请求头：',
+    mdConsoleNote: '域名创建、MX 验证、登录和 API Key 创建都属于 Web Console 任务。',
+    mdPrivateDomainTitle: '私有域名流程',
+    mdPrivateDomainBody: '让用户先在 Web Console 中添加并验证域名，然后调用 `POST /api/generate-email` 并传入该域名。',
+    mdReadMailTitle: '读取邮件',
+    mdReadMailBody: '验证码自动化建议每 3 秒调用一次 `GET /api/emails/next?email=MAILBOX`，最多等待 120 秒。拿到 `has_email=true` 后停止；该端点会自动将返回邮件标记为已读。',
+    mdTableMethod: '方法',
+    mdTablePath: '路径',
+    mdTableAuth: '认证',
+    mdTablePurpose: '用途',
+    mdEnvelopeTitle: '响应信封',
     authTitle: '认证方式',
     authDesc: '外部 API 自动化只使用 X-API-Key。域名添加、MX 检查和 API key 创建请让用户在 Web 控制台完成。',
     responseTitle: '统一返回',
@@ -2259,6 +2280,15 @@ const zhCN = {
     exportedAll: '已导出 {count} 个连接凭据',
     exportedPartial: '已导出 {exported}/{total} 个连接凭据',
     exportFailed: '导出失败',
+    handoffTitle: '选择邮箱管理模块',
+    handoffHelp: '此兼容入口已拆分为 Gmail 与 Outlook 两个独立管理模块。',
+    handoffDesc: '请选择要进入的管理页面。旧链接 #/remote-connections 仅作兼容跳转引导，不会自动进入任一模块。',
+    handoffGmailTitle: 'Gmail 邮箱管理',
+    handoffGmailDesc: 'Gmail IMAP 与高级通用 IMAP、同步状态、导入邮件与本地查询别名。',
+    handoffGmailCta: '进入 Gmail',
+    handoffOutlookTitle: 'Outlook 邮箱管理',
+    handoffOutlookDesc: 'Microsoft Graph / IMAP、client_id 凭证更新、同步状态与导入邮件。',
+    handoffOutlookCta: '进入 Outlook',
     gmailHelpSummary: '连接 Gmail IMAP（高级可选通用 IMAP）。导入邮件按连接隔离阅读，不进入本地域名收件箱授权。',
     gmailHelpStep1: '批量导入账号格式（每行一条）：邮箱----AppPassword',
     gmailHelpStep2: '示例：you@gmail.com----xxxx xxxx xxxx xxxx',
@@ -2560,6 +2590,8 @@ const zhCN = {
     to: '收件人',
     attachments: '附件',
     attachment: '附件',
+    downloadable: '可下载',
+    metadataOnly: '仅元数据',
     noContent: '此邮件没有可显示内容'
   },
   time: {
@@ -2803,6 +2835,79 @@ const zhCN = {
     unblocked: '已解封',
     userId: '用户 ID'
   },
+  legal: {
+    back: '返回',
+    termsTitle: '服务条款',
+    privacyTitle: '隐私政策',
+    termsBody: `# JoveMail 服务条款
+
+**最后更新日期：2026年6月2日**
+
+欢迎使用 JoveMail。JoveMail 是一个自托管的邮件收信、域名管理、API 与 Webhook 自动化平台。继续使用即表示你同意遵守这些条款。
+
+---
+
+## 1. 服务概述
+
+- 收信地址创建与邮件接收
+- 私有域名邮件接收
+- API Key 自动化访问
+- Webhook 事件推送
+- 邮件分享链接与 Web 控制台
+
+## 2. 账户与凭证
+
+用户应妥善保管账户密码、Passkey、OAuth 账户和 API Key。发现账户或凭证泄露时，应尽快轮换凭证并通知实例管理员。
+
+## 3. 可接受使用
+
+你可以将本服务用于软件开发、测试、自动化流程、团队内部的域名邮件管理和必要的服务通知接收。
+
+不得将本服务用于垃圾邮件、钓鱼、欺诈、攻击、绕过访问控制或安全限制、规避第三方服务规则、批量创建或交易第三方账号、侵犯他人权益或违反适用法律法规的活动。
+
+## 4. 服务限制
+
+本服务按“现状”和“可用”提供。邮件、审计日志、活动日志和 Webhook 投递记录会按实例配置自动清理。自托管用户应自行负责服务器安全、DNS、SSL、备份和升级验证。
+
+## 5. 条款变更
+
+项目维护者或实例管理员可根据安全、合规和功能变化更新这些条款。继续使用服务即表示接受更新后的条款。
+`,
+    privacyBody: `# JoveMail 隐私政策
+
+**最后更新日期：2026年6月2日**
+
+本隐私政策说明 JoveMail 如何在自托管邮件收信服务中收集、使用、存储和保护数据。不同实例的实际配置可能不同，请同时参考你所使用实例的管理员说明。
+
+---
+
+## 1. 收集的信息
+
+| 信息类别 | 具体内容 |
+| --- | --- |
+| 账户信息 | 邮箱地址、密码哈希、头像 URL、角色、配额 |
+| 身份凭证 | OAuth 身份标识、Passkey 凭证、API Key 哈希和前缀 |
+| 邮件数据 | 发件人、收件人、主题、正文、附件元数据、时间戳 |
+| 配置数据 | 域名、Mailbox、分享链接、Webhook 端点和事件类型 |
+| 安全日志 | IP 地址、User-Agent、请求路径、操作结果、API 调用记录 |
+
+## 2. 使用目的
+
+这些信息用于账户验证、邮件处理、配置管理、配额控制、权限校验、安全审计、故障排查和防止滥用。
+
+## 3. 存储与保留
+
+自托管实例的数据存储在部署者管理的服务器和数据库中。邮件内容、日志和 Webhook 投递记录按实例配置清理。API Key 明文仅在创建时显示一次，服务端保存哈希、前缀和元数据。
+
+## 4. 信息共享
+
+除用户授权、服务必要、依法依规、安全事件处理或故障排查所需外，JoveMail 不会主动向第三方出售或共享用户个人信息。
+
+## 5. 用户控制
+
+用户可根据实例权限查看和修改账户资料，删除或轮换 API Key，管理 Webhook、邮箱、邮件、分享链接和域名配置，并联系管理员处理账户关闭、数据导出或异常访问问题。
+`
+  }
 };
 
 export default zhCN;

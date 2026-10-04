@@ -66,7 +66,7 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
   const allEndpoints = useMemo(() => allDocEndpointsFromOpenAPI(openapi.data), [openapi.data]);
   const slimmedMarkdown = useMemo(() => (docs.data ? slimPublicDocsMarkdown(docs.data) : ''), [docs.data]);
   const activeId = useScrollSpy(PUBLIC_SPY_IDS);
-  const prompt = apiSkillPrompt(skillURL, markdownURL);
+  const prompt = apiSkillPrompt(skillURL, markdownURL, language);
 
   return (
     <PublicChrome signedIn={signedIn} active="docs">

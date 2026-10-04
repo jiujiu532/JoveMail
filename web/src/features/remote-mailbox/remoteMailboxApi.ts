@@ -6,6 +6,7 @@ import {
   type MessageSummary,
   type PaginatedResponse
 } from '../../api';
+import { currentText } from '../../locales';
 import { streamRemoteRefreshJob, type StreamRemoteRefreshJobHandlers } from './refreshJobStream';
 import {
   assertRefreshJobFamily,
@@ -110,7 +111,7 @@ export async function exportSelectedRemoteConnections(
   );
   const raw = await response.text();
   if (!response.ok) {
-    let message = `导出失败 (HTTP ${response.status})`;
+    let message = `${currentText().remoteMailbox.exportFailed} (HTTP ${response.status})`;
     try {
       const envelope = JSON.parse(raw) as { error?: unknown; success?: boolean };
       if (envelope && envelope.error != null) {

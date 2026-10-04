@@ -1,6 +1,7 @@
 import type { InstallStatus } from '../api';
 import { currentText } from '../locales';
 import type { Language } from '../store';
+import { localizeEndpointTitles } from './apiDocsTitles';
 
 export const API_DOCS_MD_PATH = '/api/docs.md';
 export const API_SKILL_MD_PATH = '/api/skill.md';
@@ -262,6 +263,7 @@ function endpointsFromProjection(
     if (!options.includeSession && auth === 'session') continue;
     const title = item.title || fallbackTitle(method, path);
     const description = item.description || title;
+    const localized = localizeEndpointTitles(method, path, title, description);
     endpoints.push({
       method,
       path,
@@ -270,10 +272,10 @@ function endpointsFromProjection(
       queryTemplate: item.queryTemplate || undefined,
       bodyTemplate: item.bodyTemplate || undefined,
       dangerous: Boolean(item.dangerous),
-      enTitle: title,
-      enDesc: description,
-      zhTitle: title,
-      zhDesc: description
+      enTitle: localized.enTitle,
+      enDesc: localized.enDesc,
+      zhTitle: localized.zhTitle,
+      zhDesc: localized.zhDesc
     });
   }
   return endpoints;
@@ -294,16 +296,19 @@ function deriveEndpointsFromPaths(
       const typedMethod = method.toUpperCase() as DocMethod;
       const path = normalizePathTemplate(rawPath);
       if (!path.startsWith('/api/')) continue;
+      const title = operation.summary || fallbackTitle(typedMethod, path);
+      const description = operation.description || operation.summary || title;
+      const localized = localizeEndpointTitles(typedMethod, path, title, description);
       endpoints.push({
         method: typedMethod,
         path,
         auth,
         requestPath: requestPathFromTemplate(path, operation),
         queryTemplate: queryTemplateFromParameters(operation.parameters),
-        enTitle: operation.summary || fallbackTitle(typedMethod, path),
-        enDesc: operation.description || operation.summary || fallbackTitle(typedMethod, path),
-        zhTitle: operation.summary || fallbackTitle(typedMethod, path),
-        zhDesc: operation.description || operation.summary || fallbackTitle(typedMethod, path)
+        enTitle: localized.enTitle,
+        enDesc: localized.enDesc,
+        zhTitle: localized.zhTitle,
+        zhDesc: localized.zhDesc
       });
     }
   }
@@ -368,16 +373,17 @@ function fallbackTitle(method: DocMethod, path: string) {
   return `${method} ${path}`;
 }
 
-function markdownAuthLabel(auth: DocAuth) {
+function markdownAuthLabel(auth: DocAuth, language: Language) {
+  const text = currentText(language);
   return {
-    public: '公开',
+    public: text.apiDocs.publicAuth,
     apiKey: 'API Key',
-    session: 'Cookie/会话'
+    session: text.apiDocs.sessionAuth
   }[auth];
 }
 
-function endpointMarkdownRow(endpoint: DocEndpoint) {
-  return `| \`${endpoint.method}\` | \`${endpoint.path}\` | ${markdownAuthLabel(endpoint.auth)} | ${endpoint.zhDesc || endpoint.enDesc} |`;
+function endpointMarkdownRow(endpoint: DocEndpoint, language: Language) {
+  return `| \`${endpoint.method}\` | \`${endpoint.path}\` | ${markdownAuthLabel(endpoint.auth, language)} | ${endpointDesc(endpoint, language)} |`;
 }
 
 export function endpointTitle(endpoint: DocEndpoint, language: Language) {
@@ -392,7 +398,7 @@ export function authLabel(auth: DocAuth, text = currentText()) {
   return {
     public: text.apiDocs.publicAuth,
     apiKey: text.apiDocs.apiKeyAuth,
-    session: 'cookie/session'
+    session: text.apiDocs.sessionAuth
   }[auth];
 }
 
@@ -404,60 +410,61 @@ export function explorerDefaults(endpoint: DocEndpoint) {
   };
 }
 
-export function apiSkillPrompt(skillURL: string, docsURL: string) {
-  return [
-    '请使用这个 JoveMail Skill：',
-    skillURL,
-    '',
-    '然后读取这里的 API 参考：',
-    docsURL,
-    '',
-    '默认只使用文档中列出的 /api/ 端点。调用受保护接口前，先向我索要 X-API-Key 和目标邮箱/域名。验证码场景中，每 3 秒调用一次 GET /api/emails/next?email=MAILBOX，最多等待 120 秒。若 has_email=false 就继续轮询；若 has_email=true，就从 message.subject、message.text_content 或 message.html_content 中提取验证码。该端点会自动将返回邮件标记为已读。'
-  ].join('\n');
+export function apiSkillPrompt(skillURL: string, docsURL: string, language?: Language) {
+  return currentText(language)
+    .apiDocs.skillPrompt.replaceAll('{skillURL}', skillURL)
+    .replaceAll('{docsURL}', docsURL);
 }
 
-export function apiDocMarkdown(baseURL: string, config?: InstallStatus['config'], endpoints: DocEndpoint[] = API_DOC_ENDPOINTS_FALLBACK) {
+export function apiDocMarkdown(
+  baseURL: string,
+  config?: InstallStatus['config'],
+  endpoints: DocEndpoint[] = API_DOC_ENDPOINTS_FALLBACK,
+  language?: Language
+) {
+  const text = currentText(language);
+  const languageValue: Language = language ?? (text === currentText('en-US') ? 'en-US' : 'zh-CN');
   const base = (config?.public_base_url || baseURL).replace(/\/$/, '');
   const expectedMX = (config?.expected_mx || config?.mail_hostname || 'mail.example.com').replace(/\.$/, '');
   return [
-    '# JoveMail API 助手指南',
+    `# ${text.apiDocs.mdTitle}`,
     '',
-    '本文档由 OpenAPI projection fallback 生成。可访问时，以服务端 `/api/docs.md` 为准。',
+    text.apiDocs.mdFallbackLead,
     '',
-    `API 基础 URL: \`${base}\``,
-    `Markdown 文档: \`${base}${API_DOCS_MD_PATH}\``,
-    `OpenAPI JSON: \`${base}${API_OPENAPI_JSON_PATH}\``,
+    text.apiDocs.mdBaseUrl.replace('{base}', base),
+    text.apiDocs.mdMarkdownLink.replace('{url}', `${base}${API_DOCS_MD_PATH}`),
+    text.apiDocs.mdOpenapiLink.replace('{url}', `${base}${API_OPENAPI_JSON_PATH}`),
     '',
-    '## 认证',
+    `## ${text.apiDocs.authTitle}`,
     '',
-    'API Key 自动化调用使用请求头：',
+    text.apiDocs.mdAuthBody,
     '',
     '```http',
     'X-API-Key: YOUR_KEY',
     '```',
     '',
-    '域名创建、MX 验证、登录和 API Key 创建都属于 Web Console 任务。',
+    text.apiDocs.mdConsoleNote,
     '',
-    '## 私有域名流程',
+    `## ${text.apiDocs.mdPrivateDomainTitle}`,
     '',
-    '让用户先在 Web Console 中添加并验证域名，然后调用 `POST /api/generate-email` 并传入该域名。',
+    text.apiDocs.mdPrivateDomainBody,
     '',
     '```dns',
     `example.com.    MX  10 ${expectedMX}.`,
     `*.example.com.  MX  10 ${expectedMX}.`,
     '```',
     '',
-    '## 读取邮件',
+    `## ${text.apiDocs.mdReadMailTitle}`,
     '',
-    '验证码自动化建议每 3 秒调用一次 `GET /api/emails/next?email=MAILBOX`，最多等待 120 秒。拿到 `has_email=true` 后停止；该端点会自动将返回邮件标记为已读。',
+    text.apiDocs.mdReadMailBody,
     '',
-    '## API 端点',
+    `## ${text.apiDocs.endpointsTitle}`,
     '',
-    '| 方法 | 路径 | 认证 | 用途 |',
+    `| ${text.apiDocs.mdTableMethod} | ${text.apiDocs.mdTablePath} | ${text.apiDocs.mdTableAuth} | ${text.apiDocs.mdTablePurpose} |`,
     '| --- | --- | --- | --- |',
-    ...endpoints.map(endpointMarkdownRow),
+    ...endpoints.map((endpoint) => endpointMarkdownRow(endpoint, languageValue)),
     '',
-    '## 响应信封',
+    `## ${text.apiDocs.mdEnvelopeTitle}`,
     '',
     '```json',
     '{',

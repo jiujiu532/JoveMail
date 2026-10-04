@@ -140,7 +140,7 @@ function MessageAttachmentList({ attachments }: { attachments: AttachmentMetadat
             </span>
             <span className="text-xs text-[var(--muted)]">
               {formatBytes(attachment.size_bytes)}
-              {href ? ' · 可下载' : ' · 仅元数据'}
+              {href ? ` · ${text.shared.downloadable}` : ` · ${text.shared.metadataOnly}`}
             </span>
           </div>
         );

@@ -103,7 +103,10 @@ const enUS: typeof zhCN = {
     copyMdLink: 'Copy MD link',
     retry: 'Retry',
     loadFailed: 'Failed to load',
-    unknownPage: 'That page does not exist. You are back on the dashboard.'
+    unknownPage: 'That page does not exist. You are back on the dashboard.',
+    pageLoadFailed: 'This page failed to load',
+    pageError: 'This page ran into an error',
+    reloadPage: 'Reload page'
   },
   settings: {
     open: 'Settings',
@@ -944,6 +947,24 @@ const enUS: typeof zhCN = {
     copySkillPrompt: 'Copy AI prompt',
     skillLinkCopied: 'Skill link copied',
     skillPromptCopied: 'AI prompt copied',
+    skillPrompt: 'Use this JoveMail Skill:\n{skillURL}\n\nThen read the API reference here:\n{docsURL}\n\nCall only the /api/ endpoints listed in the docs. Before calling protected endpoints, ask me for the X-API-Key and the target mailbox or domain. For verification codes, call GET /api/emails/next?email=MAILBOX every 3 seconds and wait at most 120 seconds. If has_email=false, keep polling. If has_email=true, extract the code from message.subject, message.text_content, or message.html_content. That endpoint auto-marks the returned message as read.',
+    sessionAuth: 'Cookie/session',
+    mdTitle: 'JoveMail API assistant guide',
+    mdFallbackLead: 'This document is generated from the OpenAPI projection fallback. Prefer the live `/api/docs.md` when the server is reachable.',
+    mdBaseUrl: 'API base URL: `{base}`',
+    mdMarkdownLink: 'Markdown docs: `{url}`',
+    mdOpenapiLink: 'OpenAPI JSON: `{url}`',
+    mdAuthBody: 'API Key automation uses this request header:',
+    mdConsoleNote: 'Domain creation, MX checks, sign-in, and API Key creation are web-console tasks.',
+    mdPrivateDomainTitle: 'Private-domain flow',
+    mdPrivateDomainBody: 'Have the user add and verify the domain in the web console, then call `POST /api/generate-email` with that domain.',
+    mdReadMailTitle: 'Read mail',
+    mdReadMailBody: 'For verification-code automation, call `GET /api/emails/next?email=MAILBOX` every 3 seconds and wait at most 120 seconds. Stop when `has_email=true`; that endpoint auto-marks the returned message as read.',
+    mdTableMethod: 'Method',
+    mdTablePath: 'Path',
+    mdTableAuth: 'Auth',
+    mdTablePurpose: 'Purpose',
+    mdEnvelopeTitle: 'Response envelope',
     authTitle: 'Authentication',
     authDesc: 'External API automation uses X-API-Key only. Ask the user to add domains, check MX, and create API keys in the web console.',
     responseTitle: 'Response envelope',
@@ -2259,6 +2280,15 @@ const enUS: typeof zhCN = {
     exportedAll: 'Exported {count} connection credentials',
     exportedPartial: 'Exported {exported}/{total} connection credentials',
     exportFailed: 'Export failed',
+    handoffTitle: 'Choose a mailbox module',
+    handoffHelp: 'This compatibility entry is now split into separate Gmail and Outlook modules.',
+    handoffDesc: 'Pick which management page to open. The old #/remote-connections link only guides you here and does not enter a module automatically.',
+    handoffGmailTitle: 'Gmail mailbox management',
+    handoffGmailDesc: 'Gmail IMAP and advanced generic IMAP, sync status, imported mail, and local query aliases.',
+    handoffGmailCta: 'Open Gmail',
+    handoffOutlookTitle: 'Outlook mailbox management',
+    handoffOutlookDesc: 'Microsoft Graph / IMAP, client_id credential updates, sync status, and imported mail.',
+    handoffOutlookCta: 'Open Outlook',
     gmailHelpSummary: 'Connect Gmail IMAP (generic IMAP is an advanced option). Imported mail is read per connection and does not enter first-party inbox authorization.',
     gmailHelpStep1: 'Batch import format (one account per line): email----AppPassword',
     gmailHelpStep2: 'Example: you@gmail.com----xxxx xxxx xxxx xxxx',
@@ -2560,6 +2590,8 @@ const enUS: typeof zhCN = {
     to: 'To',
     attachments: 'Attachments',
     attachment: 'Attachment',
+    downloadable: 'Downloadable',
+    metadataOnly: 'Metadata only',
     noContent: 'This message has no displayable content'
   },
   time: {
@@ -2802,6 +2834,79 @@ const enUS: typeof zhCN = {
     unblockDesc: 'Clears the donate block and resets the MX exit count. Ledger history stays.',
     unblocked: 'Unblocked',
     userId: 'User ID'
+  },
+  legal: {
+    back: 'Back',
+    termsTitle: 'Terms of Service',
+    privacyTitle: 'Privacy Policy',
+    termsBody: `# JoveMail Terms of Service
+
+**Last updated: 2 June 2026**
+
+Welcome to JoveMail. JoveMail is a self-hosted mail intake, domain management, API, and webhook automation platform. By continuing to use it, you agree to these terms.
+
+---
+
+## 1. Service overview
+
+- Mailbox creation and inbound mail
+- Private-domain mail intake
+- API Key automation
+- Webhook event delivery
+- Mail share links and the web console
+
+## 2. Accounts and credentials
+
+Keep account passwords, passkeys, OAuth accounts, and API keys safe. If an account or credential is leaked, rotate it promptly and notify the instance administrator.
+
+## 3. Acceptable use
+
+You may use this service for software development, testing, automation, internal domain-mail management, and necessary service notifications.
+
+Do not use this service for spam, phishing, fraud, attacks, bypassing access controls or security limits, evading third-party service rules, bulk-creating or trading third-party accounts, infringing others’ rights, or violating applicable law.
+
+## 4. Service limits
+
+The service is provided “as is” and “as available”. Mail, audit logs, activity logs, and webhook delivery records are cleaned up according to instance configuration. Self-hosted operators are responsible for server security, DNS, SSL, backups, and upgrade verification.
+
+## 5. Changes
+
+Project maintainers or instance administrators may update these terms for security, compliance, or product changes. Continued use means you accept the updated terms.
+`,
+    privacyBody: `# JoveMail Privacy Policy
+
+**Last updated: 2 June 2026**
+
+This privacy policy explains how JoveMail collects, uses, stores, and protects data in a self-hosted mail intake service. Actual configuration can differ by instance; also follow the administrator notes for the instance you use.
+
+---
+
+## 1. Information collected
+
+| Category | Details |
+| --- | --- |
+| Account | Email address, password hash, avatar URL, role, quotas |
+| Credentials | OAuth identity, passkey credentials, API Key hashes and prefixes |
+| Mail | Sender, recipient, subject, body, attachment metadata, timestamps |
+| Configuration | Domains, mailboxes, share links, webhook endpoints and event types |
+| Security logs | IP address, User-Agent, request path, operation result, API call records |
+
+## 2. Purpose
+
+This information is used for account verification, mail processing, configuration, quota control, authorization, security audit, troubleshooting, and abuse prevention.
+
+## 3. Storage and retention
+
+Data for a self-hosted instance lives on servers and databases managed by the operator. Mail content, logs, and webhook delivery records are cleaned up according to instance configuration. API Key plaintext is shown only at creation; the server stores hashes, prefixes, and metadata.
+
+## 4. Sharing
+
+JoveMail does not sell or share personal information with third parties except with user authorization, as needed to run the service, as required by law, or to handle security incidents and troubleshooting.
+
+## 5. User control
+
+Users may view and update account profiles, delete or rotate API keys, manage webhooks, mailboxes, mail, share links, and domain settings according to instance permissions, and contact an administrator about account closure, data export, or unusual access.
+`
   }
 };
 

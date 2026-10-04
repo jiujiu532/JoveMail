@@ -132,7 +132,7 @@ export function APIDocsPage() {
     },
     retry: false
   });
-  const markdown = docs.data || apiDocMarkdown(configuredBaseURL, config, endpoints);
+  const markdown = docs.data || apiDocMarkdown(configuredBaseURL, config, endpoints, language);
 
   const defaultEndpoint = endpoints[0] || API_DOC_ENDPOINTS_FALLBACK[0];
   const defaultRequest = explorerDefaults(defaultEndpoint);
@@ -392,7 +392,7 @@ export function APIDocsPage() {
     }
   }
 
-  const prompt = apiSkillPrompt(skillURL, markdownURL);
+  const prompt = apiSkillPrompt(skillURL, markdownURL, language);
   const sendDisabled = isCalling || (selectedEndpoint.auth === 'apiKey' && apiKeyStatus.revealLoading);
   const sendLabel = apiKeyStatus.revealLoading ? text.apiDocs.apiKeyRevealing : isCalling ? text.apiDocs.sending : text.apiDocs.send;
 

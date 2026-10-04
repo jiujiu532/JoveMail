@@ -562,7 +562,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   return (
     <div ref={pageRef} className={`landing-page${isAuthPage ? ' login-page' : ''}`}>
       <a href={isAuthPage ? '#auth-panel' : '#home-main'} className="skip-to-content">
-        {text.login.skipToContent ?? '跳到主要内容'}
+        {text.login.skipToContent}
       </a>
       <header ref={headerRef} className="landing-header">
         <a className="landing-brand" href="/" aria-label={text.publicNav.home}>

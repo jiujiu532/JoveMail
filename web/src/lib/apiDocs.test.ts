@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  API_DOC_ENDPOINTS_FALLBACK,
   allDocEndpointsFromOpenAPI,
+  apiDocMarkdown,
+  apiSkillPrompt,
   docEndpointsFromOpenAPI,
+  endpointTitle,
   resourceGroup,
   type OpenAPIDocument
 } from './apiDocs';
+
+const CJK = /[一-鿿]/;
 
 const sampleSpec: OpenAPIDocument = {
   'x-jovemail-frontend': [
@@ -60,6 +66,15 @@ describe('docEndpointsFromOpenAPI', () => {
     expect(endpoints.some((item) => item.auth === 'session')).toBe(false);
     expect(endpoints.some((item) => item.path === '/api/domains/available')).toBe(true);
   });
+
+  it('keeps Chinese titles for zh-CN and English overlay for en-US', () => {
+    const endpoints = docEndpointsFromOpenAPI(sampleSpec);
+    const available = endpoints.find((item) => item.path === '/api/domains/available');
+    expect(available?.zhTitle).toBe('可用域名');
+    expect(endpointTitle(available!, 'zh-CN')).toBe('可用域名');
+    expect(endpointTitle(available!, 'en-US')).toBe('Available domains');
+    expect(endpointTitle(available!, 'en-US')).not.toMatch(CJK);
+  });
 });
 
 describe('allDocEndpointsFromOpenAPI', () => {
@@ -69,6 +84,45 @@ describe('allDocEndpointsFromOpenAPI', () => {
     expect(endpoints.some((item) => item.path === '/api/remote-connections')).toBe(true);
     expect(endpoints.some((item) => item.path === '/api/share-links')).toBe(true);
     expect(endpoints.some((item) => item.path === '/api/health')).toBe(true);
+  });
+
+  it('does not freeze Chinese onto enTitle when OpenAPI copy is Chinese', () => {
+    const endpoints = allDocEndpointsFromOpenAPI(sampleSpec);
+    for (const endpoint of endpoints) {
+      expect(endpoint.enTitle).not.toMatch(CJK);
+      expect(endpoint.enDesc).not.toMatch(CJK);
+    }
+    const health = endpoints.find((item) => item.path === '/api/health');
+    expect(endpointTitle(health!, 'en-US')).toBe('Health');
+  });
+});
+
+describe('API_DOC_ENDPOINTS_FALLBACK', () => {
+  it('exposes English titles for the generated projection', () => {
+    expect(API_DOC_ENDPOINTS_FALLBACK.length).toBeGreaterThan(0);
+    for (const endpoint of API_DOC_ENDPOINTS_FALLBACK) {
+      expect(endpoint.enTitle).not.toMatch(CJK);
+      expect(endpoint.enDesc).not.toMatch(CJK);
+    }
+  });
+});
+
+describe('apiSkillPrompt and apiDocMarkdown', () => {
+  it('renders English copy when language is en-US', () => {
+    const prompt = apiSkillPrompt('https://example.com/skill.md', 'https://example.com/docs.md', 'en-US');
+    expect(prompt).toContain('Use this JoveMail Skill');
+    expect(prompt).not.toMatch(CJK);
+
+    const markdown = apiDocMarkdown('https://example.com', undefined, API_DOC_ENDPOINTS_FALLBACK, 'en-US');
+    expect(markdown).toContain('JoveMail API assistant guide');
+    expect(markdown).not.toMatch(CJK);
+  });
+
+  it('keeps Chinese copy when language is zh-CN', () => {
+    const prompt = apiSkillPrompt('https://example.com/skill.md', 'https://example.com/docs.md', 'zh-CN');
+    expect(prompt).toContain('请使用这个 JoveMail Skill');
+    const markdown = apiDocMarkdown('https://example.com', undefined, API_DOC_ENDPOINTS_FALLBACK.slice(0, 1), 'zh-CN');
+    expect(markdown).toContain('JoveMail API 助手指南');
   });
 });
 

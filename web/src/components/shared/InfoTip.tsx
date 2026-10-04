@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useCallback, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { useText } from '../../locales';
 
 interface InfoTipProps {
   text: string;
@@ -23,6 +24,7 @@ const FALLBACK_WIDE_TOOLTIP_WIDTH = 360;
 const FALLBACK_WIDE_TOOLTIP_HEIGHT = 160;
 
 export function InfoTip({ text, label, wide = false }: InfoTipProps) {
+  const copy = useText();
   const [visible, setVisible] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [pos, setPos] = useState<InfoTipPosition>({});
@@ -31,7 +33,7 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
   const popupRef = useRef<HTMLDivElement | null>(null);
   const hoverRef = useRef(false);
   const tooltipId = useId();
-  const accessibleLabel = label || text.split('\n')[0] || '帮助';
+  const accessibleLabel = label || text.split('\n')[0] || copy.common.help;
 
   const recalc = useCallback(() => {
     if (!iconRef.current) return;

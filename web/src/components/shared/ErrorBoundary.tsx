@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { currentText } from '../../locales';
 import { captureException } from '../../lib/monitoring';
 
 interface Props {
@@ -32,6 +33,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.error) {
+      const text = currentText();
       if (this.props.variant === 'inline') {
         return (
           <div className="flex items-center justify-center p-8 min-h-[200px]">
@@ -40,10 +42,10 @@ export class ErrorBoundary extends Component<Props, State> {
                    style={{ background: 'color-mix(in srgb, var(--bad) 10%, transparent)' }}>
                 <AlertTriangle size={20} style={{ color: 'var(--bad)' }} />
               </div>
-              <h3 className="text-sm font-semibold mb-1">页面加载失败</h3>
+              <h3 className="text-sm font-semibold mb-1">{text.common.pageLoadFailed}</h3>
               <p className="text-xs text-[var(--muted)] mb-3">{this.state.error.message}</p>
               <button className="btn-primary btn-sm" onClick={() => this.setState({ error: null })}>
-                <RefreshCw size={14} /> 重试
+                <RefreshCw size={14} /> {text.common.retry}
               </button>
             </div>
           </div>
@@ -55,7 +57,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="mx-auto mb-4 w-12 h-12 rounded-full flex items-center justify-center" style={{ background: 'color-mix(in srgb, var(--bad) 10%, transparent)' }}>
               <AlertTriangle size={24} className="w-6 h-6" style={{ color: 'var(--bad)' }} />
             </div>
-            <h2 className="text-lg font-semibold mb-2">页面发生错误</h2>
+            <h2 className="text-lg font-semibold mb-2">{text.common.pageError}</h2>
             <p className="text-sm text-[var(--muted)] mb-4">{this.state.error.message}</p>
             <button
               className="btn-primary"
@@ -65,7 +67,7 @@ export class ErrorBoundary extends Component<Props, State> {
               }}
             >
               <RefreshCw size={16} />
-              刷新页面
+              {text.common.reloadPage}
             </button>
           </div>
         </div>
