@@ -813,3 +813,41 @@ func TestBillingBalanceEndpoint(t *testing.T) {
 		t.Fatalf("entries total = %v, want 2", page["total"])
 	}
 }
+
+func TestUserBillingOrdersIncludePlanNameAfterUnlist(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	billingSeedAccount(t, database, "orders-admin@example.com", models.UserRoleAdmin)
+	user := billingSeedAccount(t, database, "orders-user@example.com", models.UserRoleUser)
+	plan := billingSeedPlan(t, database, "plus", 990, true)
+	plan.Name = "Plus 自定义名"
+	if err := database.Save(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, database)
+	userHeaders := billingLogin(t, router, user.Email)
+
+	checkout := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+		"plan_id": plan.ID, "duration": "monthly",
+	}, userHeaders)
+	if checkout.Code != http.StatusCreated {
+		t.Fatalf("checkout = %d: %s", checkout.Code, checkout.Body.String())
+	}
+
+	if err := database.Model(&plan).Updates(map[string]any{"listed": false, "is_active": false}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	listed := perform(router, http.MethodGet, "/api/billing/orders", nil, userHeaders)
+	if listed.Code != http.StatusOK {
+		t.Fatalf("orders = %d: %s", listed.Code, listed.Body.String())
+	}
+	data := decodeEnvelope(t, listed.Body.Bytes())
+	items, _ := data["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("orders items = %d, want 1", len(items))
+	}
+	row, _ := items[0].(map[string]any)
+	if row["plan_name"] != "Plus 自定义名" {
+		t.Fatalf("plan_name = %v, want Plus 自定义名 after unlist", row["plan_name"])
+	}
+}

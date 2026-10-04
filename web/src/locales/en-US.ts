@@ -1357,18 +1357,25 @@ const enUS: typeof zhCN = {
       priceYuanHint: 'Enter the amount in yuan, e.g. 1.00; smallest unit 0.01.',
       fieldDuration: 'Duration (days, 0 = permanent)',
       fieldQuota: 'Quotas',
-      fieldQuotaJson: 'Quota JSON',
-      durationHint: 'Expired periodic plans fall back to Free automatically; 0 means permanent.',
-      quotaJsonInvalid: 'Quota must be an object like {"api_call_daily": 200}: keys limited to the 13 standard dimensions (e.g. mailboxes_total, api_call_daily), values non-negative integers (0 = unlimited)',
-      priceInvalid: 'Prices must be non-negative amounts (up to 2 decimals); sort order and duration must be non-negative integers',
+      fieldQuotaJson: 'Quota details',
+      durationHint: 'CDK plan grants set duration on the CDK page; checkout uses monthly/quarterly/yearly and ignores this field.',
+      quotaJsonHint: 'Keys must be whitelist dimensions (mailboxes, domains, API, three-plane hold/daily/RPS, etc.); values are non-negative integers, 0 = unlimited.',
+      quotaJsonInvalid: 'Quota must be a JSON object: keys limited to plan whitelist dimensions, values non-negative integers (0 = unlimited)',
+      priceInvalid: 'Prices must be non-negative amounts (up to 2 decimals); sort order must be a non-negative integer',
       codeRequired: 'Plan code is required (1-40 characters)',
+      codeExists: 'Plan code already exists',
+      taglineTooLong: 'Pricing tagline cannot exceed 160 characters',
+      invalidJSON: 'Request body is not valid JSON',
+      notFound: 'Plan not found',
+      invalidID: 'Invalid plan id',
+      saveFailed: 'Failed to save the plan',
       save: 'Save',
       saveSuccess: 'Plan saved',
       quotaSummary: '{count} quotas'
     },
     orders: {
       title: 'Order management',
-      desc: 'All orders and manual payment review; approve manual_review orders after confirming payment.',
+      desc: 'All orders and manual payment review; approve claims after confirming payment.',
       empty: 'No orders yet',
       filterAll: 'All',
       colUser: 'User',
@@ -1377,7 +1384,11 @@ const enUS: typeof zhCN = {
       approveConfirmTitle: 'Approve manual claim?',
       approveConfirmDesc: 'Confirm payment for order {order_no} was received. Approving activates the plan and books the credit immediately — this cannot be undone.',
       claimNoteLabel: 'Payment evidence submitted by the user',
-      approveSuccess: 'Order approved and activated'
+      approveSuccess: 'Order approved and activated',
+      notFound: 'Order not found',
+      invalidID: 'Invalid order id',
+      notAwaitingReview: 'This order is not awaiting manual review',
+      approveFailed: 'Failed to approve the claim'
     },
     quotaAlerts: {
       title: 'Quota Alerts',
@@ -1872,6 +1883,14 @@ const enUS: typeof zhCN = {
     freeNoCheckout: 'The Free tier is free to use — nothing to purchase',
     checkoutLoginRequired: 'Sign in to purchase a plan',
     checkoutFailed: 'Failed to start checkout',
+    checkoutUnavailable: 'Plan catalog failed to load — checkout is unavailable',
+    durationInvalid: 'Choose monthly, quarterly, or yearly',
+    planNotFound: 'Plan not found',
+    planNotAvailable: 'This plan is not for sale',
+    planNotPurchasable: 'This plan cannot be purchased',
+    providerUnavailable: 'Payment is not available right now',
+    unsupportedProvider: 'Unsupported payment method',
+    invalidJSON: 'Request body is not valid JSON',
     manualTitle: 'Manual payment instructions',
     manualOrderNo: 'Order no.',
     manualGotoBilling: 'Go to submit the claim',
@@ -1900,6 +1919,17 @@ const enUS: typeof zhCN = {
       quarterly: 'Quarterly',
       yearly: 'Yearly'
     } as Record<string, string>,
+    providerLabels: {
+      epay: 'Epay',
+      manual: 'Manual transfer',
+      epusdt: 'USDT'
+    } as Record<string, string>,
+    reasonLabels: {
+      order_paid: 'Order paid',
+      cdk_redeem: 'Redeem code',
+      manual_adjust: 'Manual adjustment',
+      donate_reward: 'Domain donation reward'
+    } as Record<string, string>,
     balanceTitle: 'Balance',
     ledgerTitle: 'Balance ledger',
     ledgerEmpty: 'No ledger entries yet',
@@ -1915,7 +1945,12 @@ const enUS: typeof zhCN = {
     claimNotePlaceholder: 'e.g. transferred, receipt tail 1234',
     claimSubmit: 'Submit claim',
     claimSuccess: 'Claim submitted — waiting for admin approval',
-    claimRequired: 'Order number and proof note are required'
+    claimRequired: 'Order number and proof note are required',
+    claimFailed: 'Failed to submit the claim',
+    noteTooLong: 'Proof note is too long',
+    orderNotFound: 'Order not found',
+    notAwaitingPayment: 'This order is not awaiting payment',
+    invalidJSON: 'Request body is not valid JSON'
   },
   shared: {
     title: 'Shared mailbox',

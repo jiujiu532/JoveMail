@@ -1358,18 +1358,25 @@ const zhCN = {
       priceYuanHint: '填写金额（元），如 1.00；最小单位 0.01 元。',
       fieldDuration: '有效期（天，0=永久）',
       fieldQuota: '配额',
-      fieldQuotaJson: '配额 JSON',
-      durationHint: '周期套餐到期后自动回落 Free 档；0 表示永久生效。',
-      quotaJsonInvalid: '配额必须是形如 {"api_call_daily": 200} 的对象：键名限于 13 个标准维度（如 mailboxes_total、api_call_daily），值为非负整数（0=不限）',
-      priceInvalid: '价格须为非负金额（最多两位小数）；排序与有效期必须是非负整数',
+      fieldQuotaJson: '配额明细',
+      durationHint: '兑换码开通天数在 CDK 页填写；购买开通按月/季/年周期计算，不读此字段。',
+      quotaJsonHint: '键名必须是白名单维度（邮箱、域名、API、三平面持有/日创建/速率等），值为非负整数，0 表示不限。',
+      quotaJsonInvalid: '配额必须是合法 JSON 对象：键名限于套餐白名单维度，值为非负整数（0=不限）',
+      priceInvalid: '价格须为非负金额（最多两位小数）；排序必须是非负整数',
       codeRequired: '请填写套餐标识（1-40 字符）',
+      codeExists: '套餐标识已存在',
+      taglineTooLong: '定价卡短句不能超过 160 字',
+      invalidJSON: '请求格式无效',
+      notFound: '套餐不存在',
+      invalidID: '套餐编号无效',
+      saveFailed: '套餐保存失败',
       save: '保存',
       saveSuccess: '套餐已保存',
       quotaSummary: '{count} 项配额'
     },
     orders: {
       title: '订单管理',
-      desc: '全量订单查询与人工核销审核；manual_review 订单确认收款后开通。',
+      desc: '全量订单查询与人工核销审核；待人工审核的订单确认收款后开通。',
       empty: '暂无订单',
       filterAll: '全部',
       colUser: '用户',
@@ -1378,7 +1385,11 @@ const zhCN = {
       approveConfirmTitle: '确认人工核销？',
       approveConfirmDesc: '确认已收到订单 {order_no} 的付款。通过后将立即为用户开通套餐并入账，该操作不可撤销。',
       claimNoteLabel: '用户提交的付款凭证',
-      approveSuccess: '订单已核销开通'
+      approveSuccess: '订单已核销开通',
+      notFound: '订单不存在',
+      invalidID: '订单编号无效',
+      notAwaitingReview: '这笔订单不在待人工审核状态',
+      approveFailed: '核销失败'
     },
     quotaAlerts: {
       title: '额度预警',
@@ -1873,6 +1884,14 @@ const zhCN = {
     freeNoCheckout: 'Free 档免费使用，无需开通',
     checkoutLoginRequired: '请先登录后再开通套餐',
     checkoutFailed: '发起开通失败',
+    checkoutUnavailable: '套餐目录加载失败，暂不能开通',
+    durationInvalid: '请选择月付、季付或年付',
+    planNotFound: '套餐不存在',
+    planNotAvailable: '该套餐已停售',
+    planNotPurchasable: '该套餐不可购买',
+    providerUnavailable: '当前支付通道不可用',
+    unsupportedProvider: '不支持该支付方式',
+    invalidJSON: '请求格式无效',
     manualTitle: '人工核销指引',
     manualOrderNo: '订单号',
     manualGotoBilling: '去提交核销申请',
@@ -1901,6 +1920,17 @@ const zhCN = {
       quarterly: '季付',
       yearly: '年付'
     } as Record<string, string>,
+    providerLabels: {
+      epay: '易支付',
+      manual: '人工转账',
+      epusdt: 'USDT'
+    } as Record<string, string>,
+    reasonLabels: {
+      order_paid: '订单入账',
+      cdk_redeem: '兑换码',
+      manual_adjust: '人工调整',
+      donate_reward: '捐域奖励'
+    } as Record<string, string>,
     balanceTitle: '余额',
     ledgerTitle: '余额流水',
     ledgerEmpty: '暂无流水记录',
@@ -1916,7 +1946,12 @@ const zhCN = {
     claimNotePlaceholder: '例如：已转账，凭证尾号 1234',
     claimSubmit: '提交申请',
     claimSuccess: '核销申请已提交，等待管理员审核',
-    claimRequired: '请填写订单号与凭证备注'
+    claimRequired: '请填写订单号与凭证备注',
+    claimFailed: '核销申请提交失败',
+    noteTooLong: '凭证备注过长',
+    orderNotFound: '订单不存在',
+    notAwaitingPayment: '这笔订单不是待支付状态',
+    invalidJSON: '请求格式无效'
   },
   shared: {
     title: '共享邮箱',

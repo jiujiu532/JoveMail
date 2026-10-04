@@ -5,6 +5,7 @@ import { Copy, Plus, RefreshCw, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO } from '../../../api';
 import { api, quotaDimensionLabelKey } from '../../../api';
+import { QUOTA_DIMENSION_KEYS } from '../../../lib/quotaDimensions';
 import {
   ConfirmModal,
   DataTable,
@@ -26,29 +27,7 @@ import type { AdminCDKCreatedDTO, CDKCodeType, CreateCDKPayload } from '../../cd
 import { AdminPageFrame } from '../components/AdminPageFrame';
 
 const PAGE_SIZE = 20;
-const QUOTA_DIMENSIONS = [
-  'mailboxes_total',
-  'public_mailbox_daily',
-  'domains',
-  'api_keys',
-  'api_call_daily',
-  'api_call_monthly',
-  'webhooks',
-  'share_links',
-  'remote_connections',
-  'mailbox_retention_days',
-  'message_size_mb',
-  'webhook_deliveries_daily',
-  'storage_bytes',
-  'domain_mailbox_daily',
-  'domain_rps',
-  'advanced_lease_total',
-  'advanced_lease_daily',
-  'advanced_rps',
-  'public_box_total',
-  'public_box_daily',
-  'public_rps'
-] as const;
+const QUOTA_DIMENSIONS = QUOTA_DIMENSION_KEYS;
 
 type TypeFilter = '' | CDKCodeType;
 type StatusFilter = '' | 'active' | 'void';

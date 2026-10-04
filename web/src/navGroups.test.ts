@@ -90,7 +90,9 @@ describe('navGroups three mail planes', () => {
     expect(zhCN.dashboard.messagesTotal).not.toMatch(/储存/);
     expect(zhCN.admin.plans.desc).not.toMatch(/QuotaJSON|后续会按/);
     expect(zhCN.admin.plans.fieldQuota).toBe('配额');
-    expect(zhCN.admin.plans.fieldQuotaJson).toBe('配额 JSON');
+    expect(zhCN.admin.plans.fieldQuotaJson).toBe('配额明细');
+    expect(zhCN.admin.plans.fieldQuotaJson).not.toMatch(/JSON/);
+    expect(zhCN.admin.orders.desc).not.toMatch(/manual_review/);
     expect(zhCN.adminPlaceholders.inventoryEmpty).toMatch(/Gmail/);
   });
 });

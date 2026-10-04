@@ -4,7 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, RefreshCw, SquarePen } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO, PlanQuotaValues } from '../../../api';
-import { api, patchJSON, postJSON, quotaDimensionLabelKey } from '../../../api';
+import { api, patchJSON, postJSON } from '../../../api';
+import { planSaveErrorMessage } from '../../../lib/billingErrors';
+import { isQuotaDimensionKey } from '../../../lib/quotaDimensions';
 import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { Button, Switch } from '../../../components/ui';
@@ -76,10 +78,8 @@ function parseNonNegativeInt(value: string): number | null {
   return Number(trimmed);
 }
 
-// 与 internal/quota 白名单同源的合法维度键（quotaDimensionLabelKey 已逐一枚举
-// 13 维，复用它避免第二份键清单）。
 function isKnownQuotaDimension(key: string): boolean {
-  return quotaDimensionLabelKey(key) != null;
+  return isQuotaDimensionKey(key);
 }
 
 // F10：键名必须落在 quota 白名单、值必须为非负整数（0=无限，负值拒绝）。
@@ -158,7 +158,7 @@ export function AdminPlansPage() {
       // 公开定价页与管理端共用同一份套餐目录。
       queryClient.invalidateQueries({ queryKey: queryKeys.plans });
     },
-    onError: (error) => toast.error(error instanceof Error ? error.message : String(error))
+    onError: (error) => toast.error(planSaveErrorMessage(error, text))
   });
 
   const openCreate = () => {
@@ -181,7 +181,7 @@ export function AdminPlansPage() {
     if (priceFields.some((value) => yuanInputToCents(value) == null)) {
       errors.prices = text.admin.plans.priceInvalid;
     }
-    if (parseNonNegativeInt(form.sort_order) == null || parseNonNegativeInt(form.duration_days) == null) {
+    if (parseNonNegativeInt(form.sort_order) == null) {
       errors.prices = text.admin.plans.priceInvalid;
     }
     const quota = validatePlanQuotaJSON(form.quota_json);
@@ -197,7 +197,6 @@ export function AdminPlansPage() {
     { key: 'sort', header: text.admin.plans.fieldSort, align: 'right', width: '7rem' },
     { key: 'monthly', header: text.admin.plans.fieldPriceMonthly, align: 'right', width: '10rem' },
     { key: 'yearly', header: text.admin.plans.fieldPriceYearly, align: 'right', width: '10rem' },
-    { key: 'duration', header: text.admin.plans.fieldDuration, align: 'right', width: '10rem' },
     { key: 'active', header: text.admin.plans.fieldActive, align: 'center', width: '7rem' },
     { key: 'listed', header: text.admin.plans.fieldListed, align: 'center', width: '7rem' },
     { key: 'quota', header: text.admin.plans.fieldQuota, minWidth: '9rem' },
@@ -212,7 +211,6 @@ export function AdminPlansPage() {
       <span className="tabular-nums" key="sort">{plan.sort_order}</span>,
       <span className="tabular-nums" key="monthly">¥{(plan.price_monthly_cents / 100).toFixed(2)}</span>,
       <span className="tabular-nums" key="yearly">¥{(plan.price_yearly_cents / 100).toFixed(2)}</span>,
-      <span className="tabular-nums" key="duration">{plan.duration_days === 0 ? '∞' : `${plan.duration_days}d`}</span>,
       <span key="active">{plan.is_active ? text.common.enabled : text.common.disabled}</span>,
       <span key="listed">{plan.listed === false ? text.common.disabled : text.common.enabled}</span>,
       quotaSummaryLabel(plan, text),
@@ -243,9 +241,6 @@ export function AdminPlansPage() {
         </div>
       )}
     >
-      <section className="panel p-4 text-sm text-[var(--muted)]">
-        {text.adminPlaceholders.planeHint}
-      </section>
       <section className="panel admin-table-panel" id="admin-plans">
         <DataTable
           ariaLabel={text.admin.plans.title}
@@ -314,11 +309,6 @@ export function AdminPlansPage() {
                   <input className="input" type="number" min="0" step="1" value={form.sort_order} onChange={(event) => setForm({ ...form, sort_order: event.target.value })} />
                 </label>
                 <label className="grid gap-1">
-                  <span className="text-[var(--muted)]">{text.admin.plans.fieldDuration}</span>
-                  <input className="input" type="number" min="0" step="1" value={form.duration_days} onChange={(event) => setForm({ ...form, duration_days: event.target.value })} />
-                  <span className="text-xs leading-5 text-[var(--muted)]">{text.admin.plans.durationHint}</span>
-                </label>
-                <label className="grid gap-1">
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldPriceMonthly}</span>
                   <input className="input" type="number" min="0" step="0.01" value={form.price_monthly_cents} onChange={(event) => setForm({ ...form, price_monthly_cents: event.target.value })} />
                   <span className="text-xs leading-5 text-[var(--muted)]">{text.admin.plans.priceYuanHint}</span>
@@ -349,6 +339,7 @@ export function AdminPlansPage() {
               {formErrors.prices && <span className="field-error" role="alert">{formErrors.prices}</span>}
               <label className="grid gap-1">
                 <span className="text-[var(--muted)]">{text.admin.plans.fieldQuotaJson}</span>
+                <span className="text-xs leading-5 text-[var(--muted)]">{text.admin.plans.quotaJsonHint}</span>
                 <textarea
                   className="input-textarea"
                   rows={8}
@@ -368,7 +359,16 @@ export function AdminPlansPage() {
                 variant="primary"
                 type="submit"
                 loading={save.isPending}
-                disabled={!form.code.trim()}
+                disabled={
+                  save.isPending
+                  || !form.code.trim()
+                  || form.code.trim().length > 40
+                  || yuanInputToCents(form.price_monthly_cents) == null
+                  || yuanInputToCents(form.price_quarterly_cents) == null
+                  || yuanInputToCents(form.price_yearly_cents) == null
+                  || parseNonNegativeInt(form.sort_order) == null
+                  || validatePlanQuotaJSON(form.quota_json) == null
+                }
               >
                 {form.id == null ? text.admin.plans.create : text.admin.plans.save}
               </Button>

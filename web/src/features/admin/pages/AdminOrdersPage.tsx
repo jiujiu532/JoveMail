@@ -4,6 +4,7 @@ import { CheckCircle2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { BillingOrderDTO, PaginatedResponse, PlanDTO } from '../../../api';
 import { api, postJSON } from '../../../api';
+import { billingProviderLabel, orderApproveErrorMessage } from '../../../lib/billingErrors';
 import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { relativeTime } from '../../../lib/display';
@@ -50,7 +51,7 @@ export function AdminOrdersPage() {
       queryClient.invalidateQueries({ queryKey: queryKeys.me });
       queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
     },
-    onError: (error) => toast.error(error instanceof Error ? error.message : String(error))
+    onError: (error) => toast.error(orderApproveErrorMessage(error, text))
   });
 
   const planNameById = new Map<number, string>(
@@ -78,10 +79,10 @@ export function AdminOrdersPage() {
     cells: [
       <code key="no">{order.order_no}</code>,
       <span key="user" className="font-medium">{order.user_email || `#${order.user_id}`}</span>,
-      planNameById.get(order.plan_id) || order.plan_name || `#${order.plan_id}`,
+      order.plan_name || planNameById.get(order.plan_id) || `#${order.plan_id}`,
       <span className="tabular-nums" key="amount">¥{(order.amount_cents / 100).toFixed(2)}</span>,
       <OrderStatusPill key="status" status={order.status} />,
-      order.provider,
+      billingProviderLabel(order.provider, text),
       relativeTime(order.created_at),
       order.status === 'manual_review' ? (
         <button

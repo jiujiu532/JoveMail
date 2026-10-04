@@ -15099,6 +15099,10 @@
             "format": "uint64",
             "type": "integer"
           },
+          "plan_name": {
+            "description": "下单时套餐显示名；套餐下架后仍按当前名称回填，空则回退 code。",
+            "type": "string"
+          },
           "provider": {
             "type": "string"
           },
@@ -15107,6 +15111,10 @@
           },
           "status": {
             "description": "pending / paid / expired / cancelled / manual_review。",
+            "type": "string"
+          },
+          "user_email": {
+            "description": "管理员订单列表附带的下单用户邮箱；用户本人列表不返回。",
             "type": "string"
           },
           "user_id": {

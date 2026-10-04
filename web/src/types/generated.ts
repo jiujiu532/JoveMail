@@ -2330,10 +2330,14 @@ export interface components {
             paid_at?: string | null;
             /** Format: uint64 */
             plan_id: number;
+            /** @description 下单时套餐显示名；套餐下架后仍按当前名称回填，空则回退 code。 */
+            plan_name?: string;
             provider: string;
             provider_trade_no: string;
             /** @description pending / paid / expired / cancelled / manual_review。 */
             status: string;
+            /** @description 管理员订单列表附带的下单用户邮箱；用户本人列表不返回。 */
+            user_email?: string;
             /** Format: uint64 */
             user_id: number;
         };

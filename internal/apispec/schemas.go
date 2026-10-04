@@ -806,6 +806,14 @@ func Schemas() map[string]Schema {
 				"type":        "string",
 				"description": "人工核销申请时用户提交的付款凭证备注；未申请核销时为空串。",
 			},
+			"plan_name": Schema{
+				"type":        "string",
+				"description": "下单时套餐显示名；套餐下架后仍按当前名称回填，空则回退 code。",
+			},
+			"user_email": Schema{
+				"type":        "string",
+				"description": "管理员订单列表附带的下单用户邮箱；用户本人列表不返回。",
+			},
 		}),
 		"BillingOrderPage": pageSchema(schemaRef("BillingOrder")),
 		"CheckoutRequest": objectSchema([]string{"plan_id", "duration"}, map[string]any{

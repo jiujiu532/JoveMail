@@ -5,6 +5,8 @@ import { toast } from 'sonner';
 import type { PlanDTO, PlanQuotaValues } from '../api';
 import { api, postJSON, quotaDimensionLabelKey } from '../api';
 import type { CheckoutResultDTO } from '../api';
+import { checkoutErrorMessage } from '../lib/billingErrors';
+import { QUOTA_DIMENSION_KEYS } from '../lib/quotaDimensions';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
 import { queryKeys } from '../lib/queryKeys';
@@ -20,21 +22,7 @@ const CYCLE_MONTHS: Record<Exclude<BillingCycle, 'monthly'>, number> = {
   yearly: 12
 };
 
-const DIMENSION_KEYS = [
-  'mailboxes_total',
-  'public_mailbox_daily',
-  'domains',
-  'api_keys',
-  'api_call_daily',
-  'api_call_monthly',
-  'webhooks',
-  'share_links',
-  'remote_connections',
-  'mailbox_retention_days',
-  'message_size_mb',
-  'webhook_deliveries_daily',
-  'storage_bytes'
-] as const;
+const DIMENSION_KEYS = QUOTA_DIMENSION_KEYS;
 
 const DIMENSION_LOCALE_KEYS = DIMENSION_KEYS.map((key) => quotaDimensionLabelKey(key));
 
@@ -231,7 +219,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
         goToLoginForConsolePricing();
         return;
       }
-      toast.error(error instanceof Error ? error.message : text.pricing.checkoutFailed);
+      toast.error(checkoutErrorMessage(error, text));
     }
   });
 
@@ -245,7 +233,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
       return;
     }
     if (tier.id == null) {
-      toast.error(text.pricing.checkoutFailed);
+      toast.error(text.pricing.checkoutUnavailable);
       return;
     }
     checkout.mutate(tier);
@@ -319,10 +307,15 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                 <Button
                   variant={tier.highlight ? 'primary' : 'secondary'}
                   className="pricing-tier-cta"
-                  disabled={checkout.isPending && checkout.variables?.id === tier.id}
+                  disabled={
+                    (checkout.isPending && checkout.variables?.id === tier.id)
+                    || (tier.monthlyCents > 0 && tier.id == null)
+                  }
                   onClick={() => handleSubscribe(tier)}
                 >
-                  {tier.monthlyCents <= 0 ? text.pricing.startFree : text.pricing.subscribe}
+                  {tier.monthlyCents <= 0
+                    ? text.pricing.startFree
+                    : (tier.id == null ? text.pricing.checkoutUnavailable : text.pricing.subscribe)}
                 </Button>
                 <ul className="pricing-tier-features">
                   {DIMENSION_KEYS.map((key, index) => {

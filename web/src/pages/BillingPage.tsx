@@ -5,6 +5,7 @@ import { Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import type { BillingBalanceDTO, BillingOrderDTO, ManualClaimInput, PaginatedResponse, PlanDTO } from '../api';
 import { api, postJSON } from '../api';
+import { billingReasonLabel, claimErrorMessage } from '../lib/billingErrors';
 import { useText } from '../locales';
 import { queryKeys } from '../lib/queryKeys';
 import { relativeTime } from '../lib/display';
@@ -55,7 +56,7 @@ export function BillingPage() {
       setClaimNote('');
       queryClient.invalidateQueries({ queryKey: queryKeys.billing.ordersRoot });
     },
-    onError: (error) => toast.error(error instanceof Error ? error.message : text.pricing.checkoutFailed)
+    onError: (error) => toast.error(claimErrorMessage(error, text))
   });
 
   const submitClaim = (event: FormEvent) => {
@@ -82,7 +83,7 @@ export function BillingPage() {
     key: order.id,
     cells: [
       <code key="no">{order.order_no}</code>,
-      planNameById.get(order.plan_id) || `#${order.plan_id}`,
+      order.plan_name || planNameById.get(order.plan_id) || `#${order.plan_id}`,
       <span key="duration">{text.billing.durationLabels[order.duration] || order.duration}</span>,
       <span className="tabular-nums" key="amount">{formatCents(order.amount_cents)}</span>,
       <OrderStatusPill key="status" status={order.status} />,
@@ -101,7 +102,7 @@ export function BillingPage() {
     key: entry.id,
     cells: [
       relativeTime(entry.created_at),
-      entry.reason,
+      billingReasonLabel(entry.reason, text),
       entry.ref_id || '-',
       <span className={`tabular-nums ${entry.delta_cents < 0 ? 'text-[var(--bad)]' : ''}`} key="delta">
         {entry.delta_cents > 0 ? '+' : ''}
