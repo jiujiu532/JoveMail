@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { DialogShell } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { useText } from '../../locales';
 import { ConnectionAliasPanel } from './ConnectionAliasPanel';
 import { ConnectionCredentialsPanel } from './ConnectionCredentialsPanel';
 import { ConnectionMetaPanel } from './ConnectionMetaPanel';
@@ -16,10 +17,16 @@ type Props = {
 };
 
 export function ConnectionDetailDialog({ mode, connection, config, onClose }: Props) {
+  const text = useText();
+  const rm = text.remoteMailbox;
   if (!mode || !connection) return null;
 
   const title =
-    mode === 'aliases' ? 'JoveMail 本地查询别名' : mode === 'credentials' ? '更新 / 重新授权凭证' : '编辑连接信息';
+    mode === 'aliases'
+      ? rm.detailAliasesTitle
+      : mode === 'credentials'
+        ? rm.detailCredentialsTitle
+        : rm.detailMetaTitle;
 
   return (
     <DialogShell
@@ -34,8 +41,8 @@ export function ConnectionDetailDialog({ mode, connection, config, onClose }: Pr
           <h2 id="remote-detail-title">{title}</h2>
           <p>{connection.address}</p>
         </div>
-        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} aria-label="关闭">
-          关闭
+        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} aria-label={text.common.close}>
+          {text.common.close}
         </Button>
       </div>
 

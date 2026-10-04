@@ -30,6 +30,7 @@ export function buildPlusAlias(primary: string, tag: string): string | null {
 
 export function ConnectionAliasPanel({ connection, family, onClose }: Props) {
   const text = useText();
+  const rm = text.remoteMailbox;
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
   const [plusTag, setPlusTag] = useState('');
@@ -68,7 +69,7 @@ export function ConnectionAliasPanel({ connection, family, onClose }: Props) {
       return replaceRemoteAliases(family, connection.id, next);
     },
     onSuccess: async () => {
-      toast.success('本地查询别名已更新');
+      toast.success(rm.aliasUpdated);
       // 先清 dirty，再 invalidate，让后续 aliases.data 回流覆盖 draft
       setDirty(false);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.aliases(connection.id) });
@@ -78,7 +79,7 @@ export function ConnectionAliasPanel({ connection, family, onClose }: Props) {
 
   const appendPlusAlias = () => {
     if (!previewPlus) {
-      toast.error('请输入标签，例如 shop1');
+      toast.error(rm.aliasNeedTag);
       return;
     }
     const lines = draft
@@ -86,28 +87,30 @@ export function ConnectionAliasPanel({ connection, family, onClose }: Props) {
       .map((value) => value.trim())
       .filter(Boolean);
     if (lines.some((line) => line.toLowerCase() === previewPlus)) {
-      toast.message('该 plus 别名已在列表中');
+      toast.message(rm.aliasAlreadyListed);
       return;
     }
     setDraft(lines.length ? `${lines.join('\n')}\n${previewPlus}` : previewPlus);
     setDirty(true);
     setPlusTag('');
-    toast.success(`已加入 ${previewPlus}（保存后生效；取信时未保存也会按主号 plus 回退）`);
+    toast.success(rm.aliasAdded.replace('{address}', previewPlus));
   };
 
+  const localPart = connection.address.split('@')[0] || '';
+
   return (
-    <section className="panel-inset remote-alias-panel" aria-label="JoveMail 本地查询别名">
+    <section className="panel-inset remote-alias-panel" aria-label={rm.aliasPanelAria}>
       <div className="remote-reader-toolbar">
         <div className="remote-reader-heading">
           <Tags size={16} />
           <div>
-            <div className="automation-primary-cell">别名 / Plus 地址</div>
-            <div className="automation-muted-cell">主号 {connection.address}</div>
+            <div className="automation-primary-cell">{rm.aliasHeading}</div>
+            <div className="automation-muted-cell">{rm.aliasPrimary.replace('{address}', connection.address)}</div>
           </div>
         </div>
         <div className="table-actions">
           <Button variant="ghost" size="sm" onClick={onClose}>
-            关闭
+            {text.common.close}
           </Button>
           <Button
             variant="primary"
@@ -115,34 +118,33 @@ export function ConnectionAliasPanel({ connection, family, onClose }: Props) {
             disabled={saveAliases.isPending}
             onClick={() => saveAliases.mutate()}
           >
-            保存别名
+            {rm.saveAliases}
           </Button>
         </div>
       </div>
 
       <p className="automation-hint">
         <span className="field-label-with-tip">
-          商家只导入了主号也可以用 plus 取信：例如主号是 <code>123@outlook.com</code>，注册用
-          <code>123+shop1@outlook.com</code> 时，直接用 plus 地址调远程取信即可，邮件在主号收件箱里。
-          <InfoTip text="Plus 回退不依赖商家发货里的别名列表：系统会把 123+xxx@outlook.com 自动解析到主号 123@outlook.com。也可在此登记别名便于管理；不会在 Gmail/Microsoft 后台创建别名。" />
+          {rm.aliasHint.replace('{primary}', '123@outlook.com').replace('{plus}', '123+shop1@outlook.com')}
+          <InfoTip text={rm.aliasPlusTip} />
         </span>
       </p>
 
       <div className="remote-plus-generator flex flex-wrap items-end gap-2 mb-3">
         <label className="api-key-field min-w-[10rem] flex-1">
-          <span>基于主号生成 plus 别名</span>
+          <span>{rm.aliasGenerate}</span>
           <input
             className="input mono-input"
             value={plusTag}
             onChange={(event) => setPlusTag(event.target.value)}
-            placeholder="标签，如 shop1 / siteA"
+            placeholder={rm.aliasTagPlaceholder}
           />
         </label>
         <div className="automation-muted-cell mono-input px-2 py-2">
-          {previewPlus || `${connection.address.split('@')[0]}+标签@...`}
+          {previewPlus || rm.aliasPreviewFallback.replace('{local}', localPart)}
         </div>
         <Button variant="secondary" size="sm" onClick={appendPlusAlias}>
-          加入列表
+          {rm.aliasAddToList}
         </Button>
       </div>
 
@@ -152,7 +154,7 @@ export function ConnectionAliasPanel({ connection, family, onClose }: Props) {
         <EmptyState label={text.common.loading} />
       ) : (
         <label className="api-key-field">
-          <span>已登记的本地查询别名（每行一个，可选）</span>
+          <span>{rm.aliasRegistered}</span>
           <textarea
             className="input mono-input remote-alias-textarea"
             rows={6}

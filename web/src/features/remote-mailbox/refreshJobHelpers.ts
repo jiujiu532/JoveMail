@@ -51,35 +51,58 @@ export function refreshJobProgress(job: Pick<RemoteRefreshJob, 'total' | 'succee
   return { done: Math.min(done, total), total, percent: Math.min(100, Math.round((done / total) * 100)) };
 }
 
-export function refreshJobStatusLabel(status: RemoteRefreshJobStatus | undefined | null): string {
+export type RefreshJobStatusLabels = {
+  pending: string;
+  running: string;
+  completed: string;
+  stopped: string;
+  failed: string;
+  unknown: string;
+};
+
+export type RefreshLogStatusLabels = {
+  success: string;
+  error: string;
+  reauthorization_required: string;
+  degraded: string;
+  skipped: string;
+};
+
+export function refreshJobStatusLabel(
+  status: RemoteRefreshJobStatus | undefined | null,
+  labels: RefreshJobStatusLabels
+): string {
   switch (status) {
     case 'pending':
-      return '排队中';
+      return labels.pending;
     case 'running':
-      return '运行中';
+      return labels.running;
     case 'completed':
-      return '已完成';
+      return labels.completed;
     case 'stopped':
-      return '已停止';
+      return labels.stopped;
     case 'failed':
-      return '失败';
+      return labels.failed;
     default:
-      return status ? String(status) : '未知';
+      return status ? String(status) : labels.unknown;
   }
 }
 
-export function refreshLogStatusLabel(status: string | undefined | null): string {
+export function refreshLogStatusLabel(
+  status: string | undefined | null,
+  labels: RefreshLogStatusLabels
+): string {
   switch (status) {
     case 'success':
-      return '成功';
+      return labels.success;
     case 'error':
-      return '错误';
+      return labels.error;
     case 'reauthorization_required':
-      return '需重新授权';
+      return labels.reauthorization_required;
     case 'degraded':
-      return '降级';
+      return labels.degraded;
     case 'skipped':
-      return '跳过';
+      return labels.skipped;
     default:
       return status ? String(status) : '—';
   }

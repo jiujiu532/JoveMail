@@ -78,7 +78,6 @@ export type FamilyConfig = {
   defaultProvider: ProviderKind;
   addressPlaceholder: string;
   supportsCredentialsUpdate: boolean;
-  help: HelpBlock;
 };
 
 export type LocalizedFamily = Omit<FamilyConfig, 'providers'> & {
@@ -87,6 +86,7 @@ export type LocalizedFamily = Omit<FamilyConfig, 'providers'> & {
   emptyLabel: string;
   providers: LocalizedProviderOption[];
   secretLabel: (providerKind: string) => string;
+  help: HelpBlock;
 };
 
 export type CreateConnectionInput = {

@@ -3,6 +3,7 @@ import { KeyRound, Square } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge, Button } from '../../components/ui';
+import { useText } from '../../locales';
 import {
   createRemoteAutoAuthJob,
   getRemoteAutoAuthJob,
@@ -20,26 +21,33 @@ type Props = {
   family: RemoteFamily;
 };
 
+export type AutoAuthParseErrorCode = 'needEmailPassword' | 'emailPasswordRequired';
+
+export type AutoAuthParseError = {
+  line: number;
+  code: AutoAuthParseErrorCode;
+};
+
 /** Parse multi-line `email----password----client_id?----proxy?` rows.
  * Only `----` or tab are separators — never comma (passwords/proxies may contain `,`). */
 export function parseAutoAuthLines(text: string): {
   items: CreateRemoteAutoAuthItemInput[];
-  errors: string[];
+  errors: AutoAuthParseError[];
 } {
   const items: CreateRemoteAutoAuthItemInput[] = [];
-  const errors: string[] = [];
-  const lines = text.split(/\r?\n/);
-  lines.forEach((raw, index) => {
+  const errors: AutoAuthParseError[] = [];
+  const rows = text.split(/\r?\n/);
+  rows.forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
     const parts = (line.includes('----') ? line.split('----') : line.split('\t')).map((p) => p.trim());
     if (parts.length < 2) {
-      errors.push(`第 ${index + 1} 行：需要 email----password`);
+      errors.push({ line: index + 1, code: 'needEmailPassword' });
       return;
     }
     const [email, mailboxPassword, clientId, proxyUrl] = parts;
     if (!email || !mailboxPassword) {
-      errors.push(`第 ${index + 1} 行：邮箱与密码不能为空`);
+      errors.push({ line: index + 1, code: 'emailPasswordRequired' });
       return;
     }
     const item: CreateRemoteAutoAuthItemInput = { email, mailbox_password: mailboxPassword };
@@ -48,6 +56,15 @@ export function parseAutoAuthLines(text: string): {
     items.push(item);
   });
   return { items, errors };
+}
+
+function formatAutoAuthParseError(
+  error: AutoAuthParseError,
+  copy: { autoAuthNeedEmailPassword: string; autoAuthEmailPasswordRequired: string }
+): string {
+  const template =
+    error.code === 'needEmailPassword' ? copy.autoAuthNeedEmailPassword : copy.autoAuthEmailPasswordRequired;
+  return template.replace('{line}', String(error.line));
 }
 
 function statusVariant(
@@ -61,9 +78,11 @@ function statusVariant(
 }
 
 export function AutoAuthJobsPanel({ family }: Props) {
+  const text = useText();
+  const rm = text.remoteMailbox;
   const enabled = family === 'outlook';
   const queryClient = useQueryClient();
-  const [text, setText] = useState('');
+  const [lines, setLines] = useState('');
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
 
@@ -112,8 +131,8 @@ export function AutoAuthJobsPanel({ family }: Props) {
   const createMutation = useMutation({
     mutationFn: createRemoteAutoAuthJob,
     onSuccess: async (job) => {
-      toast.success(`已入队 ${job.total} 个账号`);
-      setText('');
+      toast.success(rm.autoAuthQueued.replace('{count}', String(job.total)));
+      setLines('');
       setParseErrors([]);
       setSelectedJobId(job.id);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.autoAuthJobs('outlook') });
@@ -124,7 +143,7 @@ export function AutoAuthJobsPanel({ family }: Props) {
   const stopMutation = useMutation({
     mutationFn: (jobId: number) => stopRemoteAutoAuthJob(jobId),
     onSuccess: async () => {
-      toast.success('已请求停止');
+      toast.success(rm.autoAuthStopRequested);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.autoAuthJobs('outlook') });
       if (selectedJobId) {
         await queryClient.invalidateQueries({
@@ -141,21 +160,22 @@ export function AutoAuthJobsPanel({ family }: Props) {
   }
 
   const onSubmit = () => {
-    const { items, errors } = parseAutoAuthLines(text);
-    setParseErrors(errors);
-    if (errors.length > 0) {
-      toast.error('解析失败，请检查格式');
+    const parsed = parseAutoAuthLines(lines);
+    const mapped = parsed.errors.map((error) => formatAutoAuthParseError(error, rm));
+    setParseErrors(mapped);
+    if (parsed.errors.length > 0) {
+      toast.error(rm.autoAuthParseFailed);
       return;
     }
-    if (items.length === 0) {
-      toast.error('请输入至少一行 email----password');
+    if (parsed.items.length === 0) {
+      toast.error(rm.autoAuthNeedLine);
       return;
     }
-    if (items.length > 50) {
-      toast.error('单次最多 50 条');
+    if (parsed.items.length > 50) {
+      toast.error(rm.autoAuthMax);
       return;
     }
-    createMutation.mutate({ items, concurrency: 5 });
+    createMutation.mutate({ items: parsed.items, concurrency: 5 });
   };
 
   const skippedCount =
@@ -168,17 +188,17 @@ export function AutoAuthJobsPanel({ family }: Props) {
         failed: selectedJob.failed + (isRefreshJobActive(selectedJob.status) ? 0 : skippedCount)
       }).percent
     : 0;
+  const jobStatusLabels = rm.refreshJobStatus;
 
   return (
-    <section className="remote-refresh-jobs" aria-label="Outlook 密码自动授权">
+    <section className="remote-refresh-jobs" aria-label={rm.autoAuthAria}>
       <div className="remote-refresh-jobs-header">
         <div className="remote-refresh-jobs-title">
           <KeyRound size={14} aria-hidden />
-          <span>密码自动授权</span>
+          <span>{rm.autoAuthTitle}</span>
         </div>
         <p className="muted text-sm" style={{ margin: 0 }}>
-          每行 <code>邮箱----密码----client_id(可选)----代理(可选)</code>
-          ；成功写入 Graph 连接（不落盘邮箱密码）。
+          {rm.autoAuthHint}
         </p>
       </div>
 
@@ -186,11 +206,9 @@ export function AutoAuthJobsPanel({ family }: Props) {
         <textarea
           className="input"
           rows={5}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={
-            'user@outlook.com----password\nuser2@outlook.com----password--------socks5://127.0.0.1:1080'
-          }
+          value={lines}
+          onChange={(e) => setLines(e.target.value)}
+          placeholder={rm.autoAuthPlaceholder}
           spellCheck={false}
           autoComplete="off"
         />
@@ -202,16 +220,16 @@ export function AutoAuthJobsPanel({ family }: Props) {
           </ul>
         ) : null}
         <div className="table-actions" style={{ marginTop: '0.5rem' }}>
-          <Button size="sm" disabled={createMutation.isPending || !text.trim()} onClick={onSubmit}>
-            {createMutation.isPending ? '入队中…' : '开始自动授权'}
+          <Button size="sm" disabled={createMutation.isPending || !lines.trim()} onClick={onSubmit}>
+            {createMutation.isPending ? rm.autoAuthEnqueueing : rm.autoAuthStart}
           </Button>
         </div>
 
         <div className="remote-refresh-jobs-list" style={{ marginTop: '1rem' }}>
-          <div className="remote-refresh-jobs-list-title">任务</div>
-          {jobsQuery.isLoading ? <p className="muted text-sm">加载中…</p> : null}
+          <div className="remote-refresh-jobs-list-title">{rm.autoAuthJobs}</div>
+          {jobsQuery.isLoading ? <p className="muted text-sm">{text.common.loading}</p> : null}
           {jobs.length === 0 && !jobsQuery.isLoading ? (
-            <p className="muted text-sm">暂无自动授权任务</p>
+            <p className="muted text-sm">{rm.autoAuthEmpty}</p>
           ) : null}
           <ul className="remote-refresh-job-rows">
             {jobs.map((job) => (
@@ -222,10 +240,12 @@ export function AutoAuthJobsPanel({ family }: Props) {
                   onClick={() => setSelectedJobId(job.id)}
                 >
                   <span>#{job.id}</span>
-                  <Badge variant={statusVariant(job.status)}>{refreshJobStatusLabel(job.status)}</Badge>
+                  <Badge variant={statusVariant(job.status)}>
+                    {refreshJobStatusLabel(job.status, jobStatusLabels)}
+                  </Badge>
                   <span className="muted text-sm">
                     {job.succeeded}/{job.total}
-                    {job.failed ? ` · 失败 ${job.failed}` : ''}
+                    {job.failed ? ` · ${rm.autoAuthFailedCount.replace('{count}', String(job.failed))}` : ''}
                   </span>
                 </button>
               </li>
@@ -237,9 +257,9 @@ export function AutoAuthJobsPanel({ family }: Props) {
           <div className="remote-refresh-job-detail" style={{ marginTop: '0.75rem' }}>
             <div className="remote-refresh-jobs-header">
               <div>
-                <strong>任务 #{selectedJob.id}</strong>{' '}
+                <strong>{rm.autoAuthJobTitle.replace('{id}', String(selectedJob.id))}</strong>{' '}
                 <Badge variant={statusVariant(selectedJob.status)}>
-                  {refreshJobStatusLabel(selectedJob.status)}
+                  {refreshJobStatusLabel(selectedJob.status, jobStatusLabels)}
                 </Badge>
               </div>
               {isRefreshJobStoppable(selectedJob.status) ? (
@@ -249,7 +269,7 @@ export function AutoAuthJobsPanel({ family }: Props) {
                   disabled={stopMutation.isPending || selectedJob.stop_requested}
                   onClick={() => stopMutation.mutate(selectedJob.id)}
                 >
-                  <Square size={12} aria-hidden /> 停止
+                  <Square size={12} aria-hidden /> {rm.refreshStop}
                 </Button>
               ) : null}
             </div>
@@ -262,8 +282,11 @@ export function AutoAuthJobsPanel({ family }: Props) {
               <div className="remote-refresh-progress-bar" style={{ width: `${progress}%` }} />
             </div>
             <p className="muted text-sm">
-              成功 {selectedJob.succeeded} · 失败 {selectedJob.failed} · 共 {selectedJob.total} · 并发{' '}
-              {selectedJob.concurrency}
+              {rm.autoAuthSummary
+                .replace('{ok}', String(selectedJob.succeeded))
+                .replace('{fail}', String(selectedJob.failed))
+                .replace('{total}', String(selectedJob.total))
+                .replace('{concurrency}', String(selectedJob.concurrency))}
             </p>
             {selectedJob.items && selectedJob.items.length > 0 ? (
               <ul className="remote-refresh-log-rows">

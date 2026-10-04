@@ -14,7 +14,7 @@ import { toast } from 'sonner';
 import { api, postJSON } from '../api';
 import { ConfirmModal, EmptyState, SelectDropdown, StatusPill, TitleWithHelp } from '../components/shared';
 import { Button, PageHeader, Panel } from '../components/ui';
-import { dnsHelp } from '../lib/automationHelp';
+import type { HelpBlock } from '../lib/automationHelp';
 import { dnsErrorMessage } from '../lib/dnsErrors';
 import { useText } from '../locales';
 import '../styles/automation.css';
@@ -59,6 +59,15 @@ const RECORD_TYPES = ['MX', 'A', 'AAAA', 'CNAME', 'TXT', 'NS', 'SRV'] as const;
 export function DNSProvidersPage() {
   const text = useText();
   const queryClient = useQueryClient();
+  const help = useMemo<HelpBlock>(
+    () => ({
+      title: text.dns.title,
+      summary: text.dns.helpSummary,
+      steps: [text.dns.helpStep1, text.dns.helpStep2, text.dns.helpStep3, text.dns.helpStep4],
+      tips: [text.dns.helpTip1, text.dns.helpTip2, text.dns.helpTip3]
+    }),
+    [text]
+  );
 
   const [provider, setProvider] = useState('cloudflare');
   const [authType, setAuthType] = useState('token');
@@ -261,7 +270,7 @@ export function DNSProvidersPage() {
     <div className="automation-page dns-page">
       <Panel className="automation-panel dns-panel">
         <PageHeader
-          title={<TitleWithHelp title={dns.title} help={dnsHelp} />}
+          title={<TitleWithHelp title={dns.title} help={help} />}
           description={dns.desc}
         />
 

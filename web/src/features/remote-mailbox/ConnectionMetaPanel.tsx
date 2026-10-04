@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { SelectDropdown } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { useText } from '../../locales';
 import { listRemoteGroups, listRemoteTags, patchRemoteConnectionMeta, remoteMailboxKeys } from './remoteMailboxApi';
 import type { FamilyConfig, RemoteConnection } from './types';
 
@@ -14,6 +15,8 @@ type Props = {
 };
 
 export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
+  const text = useText();
+  const rm = text.remoteMailbox;
   const queryClient = useQueryClient();
   const [displayName, setDisplayName] = useState(connection.display_name || '');
   const [note, setNote] = useState(connection.note || '');
@@ -57,7 +60,7 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
       });
     },
     onSuccess: async () => {
-      toast.success('连接信息已更新');
+      toast.success(rm.metaUpdated);
       await queryClient.invalidateQueries({ queryKey: ['remote-connections', config.family] });
       onClose();
     },
@@ -69,57 +72,62 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
   };
 
   return (
-    <section className="panel-inset remote-meta-panel" aria-label="编辑连接信息">
+    <section className="panel-inset remote-meta-panel" aria-label={rm.metaAria}>
       <div className="remote-reader-toolbar">
         <div className="remote-reader-heading">
           <Settings2 size={16} />
           <div>
-            <div className="automation-primary-cell">编辑连接信息</div>
+            <div className="automation-primary-cell">{rm.metaHeading}</div>
             <div className="automation-muted-cell">{connection.address}</div>
           </div>
         </div>
         <div className="table-actions">
           <Button variant="ghost" size="sm" onClick={onClose}>
-            取消
+            {text.common.cancel}
           </Button>
           <Button variant="primary" size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
-            保存
+            {rm.save}
           </Button>
         </div>
       </div>
 
       <div className="automation-form-grid">
         <label className="api-key-field">
-          <span>显示名称</span>
+          <span>{rm.displayName}</span>
           <input
             className="input"
             value={displayName}
             onChange={(event) => setDisplayName(event.target.value)}
-            placeholder="可选"
+            placeholder={rm.optionalPlaceholder}
           />
         </label>
         <label className="api-key-field">
-          <span>备注</span>
-          <input className="input" value={note} onChange={(event) => setNote(event.target.value)} placeholder="可选" />
+          <span>{rm.note}</span>
+          <input
+            className="input"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder={rm.optionalPlaceholder}
+          />
         </label>
         <label className="api-key-field">
-          <span>分组</span>
+          <span>{rm.groups}</span>
           <SelectDropdown
             className="form-select-dropdown"
             value={groupId === '' ? '' : String(groupId)}
-            ariaLabel="选择分组"
+            ariaLabel={rm.pickGroupAria}
             onChange={(value) => setGroupId(value ? Number(value) : '')}
             options={[
-              { value: '', label: '不分组' },
+              { value: '', label: rm.noGroup },
               ...(groups.data || []).map((group) => ({ value: String(group.id), label: group.name }))
             ]}
           />
         </label>
         <div className="api-key-field">
-          <span>标签</span>
+          <span>{rm.tags}</span>
           <div className="remote-tag-checklist">
             {(tags.data || []).length === 0 ? (
-              <span className="automation-muted-cell">暂无标签，可在左侧标签栏新建</span>
+              <span className="automation-muted-cell">{rm.noTagsHint}</span>
             ) : (
               (tags.data || []).map((tag) => (
                 <label key={tag.id} className="remote-checkbox-row">
@@ -135,13 +143,11 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
           </div>
         </div>
         <label className="api-key-field">
-          <span className="field-label-with-tip">
-            出站代理
-          </span>
+          <span className="field-label-with-tip">{rm.proxyLabel}</span>
           <div className="automation-muted-cell" style={{ marginBottom: 6 }}>
             {connection.proxy_url_set
-              ? `已配置：${connection.proxy_url_display || '（脱敏显示）'}`
-              : '未配置（直连）'}
+              ? rm.proxyConfigured.replace('{display}', connection.proxy_url_display || rm.proxyMasked)
+              : rm.proxyNotSet}
           </div>
           <input
             className="input mono-input"
@@ -150,7 +156,7 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
               setProxyUrl(event.target.value);
               if (event.target.value.trim()) setClearProxy(false);
             }}
-            placeholder="留空表示不修改；填写则覆盖。支持 {mail}"
+            placeholder={rm.proxyEditPlaceholder}
             autoComplete="off"
             disabled={clearProxy}
           />
@@ -163,7 +169,7 @@ export function ConnectionMetaPanel({ connection, config, onClose }: Props) {
                 if (event.target.checked) setProxyUrl('');
               }}
             />
-            <span>清除代理（改为直连）</span>
+            <span>{rm.clearProxy}</span>
           </label>
         </label>
       </div>

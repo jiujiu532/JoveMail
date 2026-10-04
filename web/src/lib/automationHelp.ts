@@ -31,54 +31,6 @@ export const extractorHelp: HelpBlock = {
   ]
 };
 
-export const gmailHelp: HelpBlock = {
-  title: 'Gmail 邮箱管理',
-  summary: '连接 Gmail IMAP（高级可选通用 IMAP）。导入邮件按连接隔离阅读，不进入本地域名收件箱授权。',
-  steps: [
-    '批量导入账号格式（每行一条）：邮箱----AppPassword',
-    '示例：you@gmail.com----xxxx xxxx xxxx xxxx',
-    '手动添加：默认 Gmail IMAP；高级选项可勾选「通用 IMAP」。',
-    '添加或导入后点「同步」，在连接行打开「邮件」阅读。'
-  ],
-  tips: [
-    '字段分隔必须是四个短横线 ----。',
-    'Gmail 使用 Google 应用专用密码（App Password）。',
-    '凭据加密保存，页面不会再次完整回显。'
-  ]
-};
-
-export const outlookHelp: HelpBlock = {
-  title: 'Outlook 邮箱管理',
-  summary: '连接 Microsoft Graph 或 Microsoft IMAP。手动填写 client_id 与 refresh_token。',
-  steps: [
-    '批量导入：邮箱----client_id----refresh_token（或带密码四段）。',
-    '手动添加后点同步；需重新授权时用「凭证」更新。'
-  ],
-  tips: [
-    '字段分隔必须是四个短横线 ----。',
-    '不支持交互式 OAuth 回调。'
-  ]
-};
-
-export const remoteHelp: HelpBlock = gmailHelp;
-
-export const dnsHelp: HelpBlock = {
-  title: 'DNS 管理',
-  summary:
-    '完整对接 Cloudflare / Spaceship：校验凭据、列 Zone、读现网记录、diff 预览 create/update/delete，再 Apply。域名登记仍在「我的域名」。',
-  steps: [
-    '添加账号：CF 可用 API Token 或 Global API Key+Email；Spaceship 用 API Key+Secret。',
-    '选中账号后「校验凭据」「刷新 Zone」，选择或手填域名 / Zone ID。',
-    '查看现网记录；编辑期望记录，或点「JoveMail MX 模板」。',
-    '「预览 Diff」生成 create/update/delete；确认后在 Change-sets 列表 Apply。勾选「替换全部 MX」才会删除多余 MX。'
-  ],
-  tips: [
-    '不负责 Spaceship→Cloudflare 迁站。',
-    'Apply 按 diff 执行，含删除操作时请仔细看预览。',
-    'Token 需 DNS 读/写权限；与「我的域名」配合才完整收信。'
-  ]
-};
-
 export const automationGuideSteps = [
   {
     id: 'extractor-rules' as const,

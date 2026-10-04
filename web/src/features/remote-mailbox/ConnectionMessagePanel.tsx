@@ -51,6 +51,7 @@ export function ConnectionMessagePanel({
   onBackToAccounts
 }: Props) {
   const text = useText();
+  const rm = text.remoteMailbox;
   const queryClient = useQueryClient();
   const canManage = isSelfBoundConnection(connection.access_mode);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -186,24 +187,27 @@ export function ConnectionMessagePanel({
   const liveHasMore =
     sourceMode === 'live' && messages.data?.kind === 'live' && messages.data.items.length >= LIVE_PAGE_SIZE;
   const liveHasPrev = liveSkip > 0;
+  const noSubject = text.common.noSubject;
+  const liveBodyTitle = rm.liveBodyTitle;
+  const importedBodyTitle = rm.importedBodyTitle;
 
   return (
     <section
       className="remote-mail-workspace"
       data-mobile-stage={mobileStage}
-      aria-label={`${connection.address} 邮件`}
+      aria-label={rm.mailAria.replace('{address}', connection.address)}
     >
       <div className="remote-mail-list-pane">
         <div className="remote-pane-header">
           {onBackToAccounts ? (
             <Button variant="ghost" size="sm" leadingIcon={<ArrowLeft size={14} />} onClick={onBackToAccounts}>
-              连接
+              {rm.backToConnections}
             </Button>
           ) : null}
           <div className="min-w-0">
             <div className="automation-primary-cell">{connection.address}</div>
             <div className="automation-muted-cell">
-              {sourceMode === 'live' ? '实时 Graph/IMAP' : '连接内导入邮件'}
+              {sourceMode === 'live' ? rm.liveSourceLabel : rm.importedSourceLabel}
             </div>
           </div>
         </div>
@@ -216,17 +220,17 @@ export function ConnectionMessagePanel({
               setSourceMode(e.target.value as 'imported' | 'live');
               setSelectedId(null);
             }}
-            aria-label="邮件来源"
+            aria-label={rm.sourceAria}
           >
-            <option value="imported">已导入</option>
-            <option value="live">实时</option>
+            <option value="imported">{rm.sourceImported}</option>
+            <option value="live">{rm.sourceLive}</option>
           </select>
           {sourceMode === 'live' ? (
             <select
               className="select-control"
               value={folder}
               onChange={(e) => setFolder(e.target.value)}
-              aria-label="文件夹"
+              aria-label={rm.folderAria}
             >
               <option value="inbox">Inbox</option>
               <option value="junk">Junk</option>
@@ -238,8 +242,8 @@ export function ConnectionMessagePanel({
             className="input-control min-w-[10rem] flex-1"
             value={searchQ}
             onChange={(e) => setSearchQ(e.target.value)}
-            placeholder="搜索主题/发件人/关键词"
-            aria-label="搜索"
+            placeholder={rm.mailSearchPlaceholder}
+            aria-label={rm.mailSearchAria}
           />
           <Button
             variant="secondary"
@@ -268,7 +272,7 @@ export function ConnectionMessagePanel({
         ) : messages.isLoading ? (
           <EmptyState label={text.common.loading} />
         ) : list.length === 0 ? (
-          <EmptyState label={sourceMode === 'live' ? '实时拉取无结果。' : '此连接暂无导入邮件。请先同步。'} />
+          <EmptyState label={sourceMode === 'live' ? rm.emptyLive : rm.emptyImported} />
         ) : (
           <ul className="remote-message-list">
             {list.map((item) => {
@@ -290,8 +294,8 @@ export function ConnectionMessagePanel({
                     }}
                   >
                     <div className="remote-message-item-top">
-                      <span className="automation-primary-cell">{subject || '(无主题)'}</span>
-                      <StatusPill ok={seen}>{seen ? '已读' : '未读'}</StatusPill>
+                      <span className="automation-primary-cell">{subject || noSubject}</span>
+                      <StatusPill ok={seen}>{seen ? rm.read : rm.unread}</StatusPill>
                     </div>
                     <div className="automation-muted-cell">{from}</div>
                     <div className="automation-muted-cell">{'preview' in item ? item.preview : ''}</div>
@@ -316,7 +320,7 @@ export function ConnectionMessagePanel({
               disabled={!liveHasPrev || messages.isFetching}
               onClick={() => setLiveSkip((value) => Math.max(0, value - LIVE_PAGE_SIZE))}
             >
-              上一页
+              {rm.prevPage}
             </Button>
             <Button
               variant="secondary"
@@ -324,12 +328,12 @@ export function ConnectionMessagePanel({
               disabled={!liveHasMore || messages.isFetching}
               onClick={() => setLiveSkip((value) => value + LIVE_PAGE_SIZE)}
             >
-              下一页
+              {rm.nextPage}
             </Button>
             <span className="automation-muted-cell">
-              偏移 {liveSkip}
+              {rm.liveOffset.replace('{skip}', String(liveSkip))}
               {liveSource ? ` · ${liveSource}` : ''}
-              （实时列表无总数）
+              {rm.liveNoTotal}
             </span>
           </div>
         ) : null}
@@ -343,52 +347,50 @@ export function ConnectionMessagePanel({
             leadingIcon={<ArrowLeft size={14} />}
             onClick={() => onMobileStageChange('list')}
           >
-            邮件列表
+            {rm.mailList}
           </Button>
         </div>
 
         {!selectedId ? (
-          <EmptyState label="选择邮件查看详情" />
+          <EmptyState label={rm.pickMessage} />
         ) : sourceMode === 'live' ? (
           selectedLive ? (
             <article className="remote-message-detail">
               <header className="remote-message-detail-header">
                 <div className="min-w-0">
-                  <h3>{selectedLive.subject || '(无主题)'}</h3>
+                  <h3>{selectedLive.subject || noSubject}</h3>
                   <p>
                     {selectedLive.from_name
                       ? `${selectedLive.from_name} <${selectedLive.from_address}>`
                       : selectedLive.from_address}
                   </p>
                   <p className="automation-muted-cell">
-                    实时 · {selectedLive.folder}
-                    {selectedLive.has_attachments ? ' · 含附件元数据' : ''}
-                    {liveIsImap ? ' · IMAP 只读（不可回写已读）' : ' · Graph 实时快照'}
+                    {rm.liveMeta.replace('{folder}', selectedLive.folder)}
+                    {selectedLive.has_attachments ? ` · ${rm.hasAttachments}` : ''}
+                    {liveIsImap ? ` · ${rm.imapReadonly}` : ` · ${rm.graphSnapshot}`}
                   </p>
-                  <p className="automation-hint">
-                    实时列表不写回已读状态；导入邮件点开后可本地标记已读。
-                  </p>
+                  <p className="automation-hint">{rm.liveNoWriteback}</p>
                 </div>
               </header>
               {liveBodyMode === 'html' ? (
                 <iframe
                   className="remote-message-frame"
-                  title={selectedLive.subject || '实时邮件正文'}
-                  aria-label={selectedLive.subject || '实时邮件正文'}
+                  title={selectedLive.subject || liveBodyTitle}
+                  aria-label={selectedLive.subject || liveBodyTitle}
                   sandbox="allow-downloads"
                   referrerPolicy="no-referrer"
                   srcDoc={buildEmailSrcDoc(selectedLive.body_html || '')}
                 />
               ) : liveBodyMode === 'text' ? (
                 <pre className="remote-message-body">
-                  {(selectedLive.body_text || selectedLive.preview || '').trim() || '(无正文)'}
+                  {(selectedLive.body_text || selectedLive.preview || '').trim() || rm.noBodyText}
                 </pre>
               ) : (
-                <EmptyState label="无正文内容" />
+                <EmptyState label={rm.noBody} />
               )}
             </article>
           ) : (
-            <EmptyState label="实时邮件未找到" />
+            <EmptyState label={rm.liveNotFound} />
           )
         ) : detail.isError ? (
           <EmptyState label={detail.error.message} />
@@ -398,13 +400,15 @@ export function ConnectionMessagePanel({
           <article className="remote-message-detail">
             <header className="remote-message-detail-header">
               <div className="min-w-0">
-                <h3>{detail.data.subject || '(无主题)'}</h3>
+                <h3>{detail.data.subject || noSubject}</h3>
                 <p>
                   {detail.data.from_name
                     ? `${detail.data.from_name} <${detail.data.from_address}>`
                     : detail.data.from_address}
                 </p>
-                <p className="automation-muted-cell">收件：{detail.data.recipient}</p>
+                <p className="automation-muted-cell">
+                  {rm.recipientPrefix.replace('{recipient}', detail.data.recipient)}
+                </p>
               </div>
               {canManage && sourceMode === 'imported' ? (
                 <Button
@@ -421,8 +425,8 @@ export function ConnectionMessagePanel({
             {selectedBodyMode === 'html' ? (
               <iframe
                 className="remote-message-frame"
-                title={detail.data.subject || '导入邮件正文'}
-                aria-label={detail.data.subject || '导入邮件正文'}
+                title={detail.data.subject || importedBodyTitle}
+                aria-label={detail.data.subject || importedBodyTitle}
                 sandbox="allow-downloads"
                 referrerPolicy="no-referrer"
                 srcDoc={buildEmailSrcDoc(detail.data.html_content || '')}
@@ -430,7 +434,7 @@ export function ConnectionMessagePanel({
             ) : selectedBodyMode === 'text' ? (
               <pre className="remote-message-body">{detail.data.text_content}</pre>
             ) : (
-              <EmptyState label="无正文内容" />
+              <EmptyState label={rm.noBody} />
             )}
           </article>
         )}

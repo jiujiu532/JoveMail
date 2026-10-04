@@ -38,6 +38,17 @@ describe('remote mailbox family config', () => {
     expect(gmail.pageTitle).toBe(enUS.remoteMailbox.gmailTitle);
     expect(gmail.pageTitle).not.toMatch(/邮箱管理/);
     expect(gmail.emptyLabel).toBe(enUS.remoteMailbox.gmailEmpty);
+    expect(gmail.help.summary).toBe(enUS.remoteMailbox.gmailHelpSummary);
+    expect(gmail.help.summary).not.toMatch(/连接 Gmail IMAP/);
+    expect(gmail.help.steps).toEqual([
+      enUS.remoteMailbox.gmailHelpStep1,
+      enUS.remoteMailbox.gmailHelpStep2,
+      enUS.remoteMailbox.gmailHelpStep3,
+      enUS.remoteMailbox.gmailHelpStep4
+    ]);
+    const outlook = localizeFamily(outlookFamilyConfig, enUS);
+    expect(outlook.help.summary).toBe(enUS.remoteMailbox.outlookHelpSummary);
+    expect(outlook.help.steps).toHaveLength(2);
     expect(providerLabel('generic_imap', zhCN)).toBe(zhCN.remoteMailbox.providerGenericImap);
     expect(providerLabel('microsoft_graph', enUS)).toBe(enUS.remoteMailbox.providerGraph);
   });

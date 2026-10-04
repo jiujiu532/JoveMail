@@ -248,7 +248,7 @@ export function ProviderMailboxManager({ config }: Props) {
     <div className="automation-page remote-workspace-page">
       <Panel className="automation-panel remote-workspace-panel">
         <PageHeader
-          title={<TitleWithHelp title={family.pageTitle} help={config.help} />}
+          title={<TitleWithHelp title={family.pageTitle} help={family.help} />}
           description={family.pageDescription}
           actions={
             <div className="table-actions">

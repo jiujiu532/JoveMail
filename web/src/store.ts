@@ -1,5 +1,8 @@
+import { toast } from 'sonner';
 import { create } from 'zustand';
 import { adminLegacyTabAliases, adminPageIds, defaultAdminPageId } from './features/admin/pageIds';
+import enUS from './locales/en-US';
+import zhCN from './locales/zh-CN';
 
 const basePages = [
   'dashboard',
@@ -114,30 +117,39 @@ const clearStoredAPIKeys = () => {
 
 const isPage = (value: string): value is Page => pageSet.has(value as Page);
 
-const pageFromHashValue = (hash: string): Page => {
+export function resolvePageFromHash(hash: string): { page: Page; unknown: boolean } {
   let value = hash.startsWith('#') ? hash.slice(1) : hash;
   value = value.startsWith('/') ? value.slice(1) : value;
   const queryIndex = value.indexOf('?');
   const hashPath = (queryIndex >= 0 ? value.slice(0, queryIndex) : value).trim();
   const hashSearch = queryIndex >= 0 ? value.slice(queryIndex + 1) : '';
 
+  let decoded: string;
   try {
-    value = decodeURIComponent(hashPath);
+    decoded = decodeURIComponent(hashPath);
   } catch {
-    return defaultPage;
+    return { page: defaultPage, unknown: hashPath.length > 0 };
   }
 
-  if (value === 'admin' && hashSearch) {
+  if (!decoded) {
+    return { page: defaultPage, unknown: false };
+  }
+
+  if (decoded === 'admin' && hashSearch) {
     const legacyTab = new URLSearchParams(hashSearch).get('tab');
-    if (legacyTab && legacyAdminTabAliases[legacyTab]) return legacyAdminTabAliases[legacyTab];
+    if (legacyTab && legacyAdminTabAliases[legacyTab]) {
+      return { page: legacyAdminTabAliases[legacyTab], unknown: false };
+    }
   }
 
-  return isPage(value) ? value : pageAliases[value] || defaultPage;
-};
+  if (isPage(decoded)) return { page: decoded, unknown: false };
+  if (pageAliases[decoded]) return { page: pageAliases[decoded], unknown: false };
+  return { page: defaultPage, unknown: true };
+}
 
 export const pageFromHash = (): Page => {
   if (typeof window === 'undefined') return defaultPage;
-  return pageFromHashValue(window.location.hash);
+  return resolvePageFromHash(window.location.hash).page;
 };
 
 const writePageHash = (page: Page) => {
@@ -263,17 +275,31 @@ export const useAppStore = create<AppState>((set, get) => ({
 
 let onHashChange: (() => void) | undefined;
 
+function unknownPageCopy() {
+  return useAppStore.getState().language === 'en-US' ? enUS : zhCN;
+}
+
+function syncPageFromLocation() {
+  if (typeof window === 'undefined') return;
+  const resolved = resolvePageFromHash(window.location.hash);
+  if (resolved.unknown) {
+    toast.info(unknownPageCopy().common.unknownPage);
+    writePageHash(defaultPage);
+  }
+  if (useAppStore.getState().page !== resolved.page) {
+    useAppStore.setState({ page: resolved.page });
+  }
+}
+
 function ensureHashSync() {
   if (typeof window === 'undefined') return;
   if (onHashChange) return;
   clearStoredAPIKeys();
   onHashChange = () => {
-    const page = pageFromHash();
-    if (useAppStore.getState().page !== page) {
-      useAppStore.setState({ page });
-    }
+    syncPageFromLocation();
   };
   window.addEventListener('hashchange', onHashChange);
+  syncPageFromLocation();
 }
 
 export function destroyHashSync() {

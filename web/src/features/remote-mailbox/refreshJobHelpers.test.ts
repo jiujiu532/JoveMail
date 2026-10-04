@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import enUS from '../../locales/en-US';
+import zhCN from '../../locales/zh-CN';
 import {
   assertRefreshJobFamily,
   filterRefreshJobsByFamily,
   isRefreshJobActive,
   isRefreshJobStoppable,
   refreshJobProgress,
-  refreshJobStatusLabel
+  refreshJobStatusLabel,
+  refreshLogStatusLabel
 } from './refreshJobHelpers';
 import type { RemoteRefreshJob } from './types';
 
@@ -71,9 +74,30 @@ describe('refreshJobHelpers', () => {
     expect(refreshJobProgress({ total: 2, succeeded: 2, failed: 1 }).percent).toBe(100);
   });
 
-  it('labels known statuses in Chinese', () => {
-    expect(refreshJobStatusLabel('running')).toBe('运行中');
-    expect(refreshJobStatusLabel('completed')).toBe('已完成');
-    expect(refreshJobStatusLabel('weird')).toBe('weird');
+  it('labels known job statuses from the locale maps', () => {
+    const zh = zhCN.remoteMailbox.refreshJobStatus;
+    const en = enUS.remoteMailbox.refreshJobStatus;
+    expect(refreshJobStatusLabel('running', zh)).toBe(zh.running);
+    expect(refreshJobStatusLabel('completed', zh)).toBe(zh.completed);
+    expect(refreshJobStatusLabel('pending', zh)).toBe(zh.pending);
+    expect(refreshJobStatusLabel('running', en)).toBe(en.running);
+    expect(refreshJobStatusLabel('completed', en)).toBe(en.completed);
+    expect(refreshJobStatusLabel('running', en)).not.toMatch(/[一-鿿]/);
+    expect(refreshJobStatusLabel('weird', zh)).toBe('weird');
+    expect(refreshJobStatusLabel('weird', en)).toBe('weird');
+    expect(refreshJobStatusLabel(undefined, zh)).toBe(zh.unknown);
+    expect(refreshJobStatusLabel(undefined, en)).toBe(en.unknown);
+  });
+
+  it('labels known log statuses from the locale maps', () => {
+    const zh = zhCN.remoteMailbox.refreshLogStatus;
+    const en = enUS.remoteMailbox.refreshLogStatus;
+    expect(refreshLogStatusLabel('success', zh)).toBe(zh.success);
+    expect(refreshLogStatusLabel('reauthorization_required', zh)).toBe(zh.reauthorization_required);
+    expect(refreshLogStatusLabel('success', en)).toBe(en.success);
+    expect(refreshLogStatusLabel('degraded', en)).toBe(en.degraded);
+    expect(refreshLogStatusLabel('success', en)).not.toMatch(/[一-鿿]/);
+    expect(refreshLogStatusLabel('weird', en)).toBe('weird');
+    expect(refreshLogStatusLabel(undefined, en)).toBe('—');
   });
 });

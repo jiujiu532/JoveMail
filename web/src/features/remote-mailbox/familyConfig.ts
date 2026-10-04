@@ -1,4 +1,4 @@
-import { gmailHelp, outlookHelp } from '../../lib/automationHelp';
+import type { HelpBlock } from '../../lib/automationHelp';
 import type zhCN from '../../locales/zh-CN';
 import type { FamilyConfig, LocalizedFamily, ProviderKind, RemoteFamily } from './types';
 
@@ -50,6 +50,24 @@ export function providerLabel(providerKind: string, text: Text): string {
   }
 }
 
+function gmailHelpFrom(copy: Text['remoteMailbox']): HelpBlock {
+  return {
+    title: copy.gmailTitle,
+    summary: copy.gmailHelpSummary,
+    steps: [copy.gmailHelpStep1, copy.gmailHelpStep2, copy.gmailHelpStep3, copy.gmailHelpStep4],
+    tips: [copy.gmailHelpTip1, copy.gmailHelpTip2, copy.gmailHelpTip3]
+  };
+}
+
+function outlookHelpFrom(copy: Text['remoteMailbox']): HelpBlock {
+  return {
+    title: copy.outlookTitle,
+    summary: copy.outlookHelpSummary,
+    steps: [copy.outlookHelpStep1, copy.outlookHelpStep2],
+    tips: [copy.outlookHelpTip1, copy.outlookHelpTip2]
+  };
+}
+
 export function localizeFamily(config: FamilyConfig, text: Text): LocalizedFamily {
   const copy = text.remoteMailbox;
   if (config.family === 'gmail') {
@@ -59,6 +77,7 @@ export function localizeFamily(config: FamilyConfig, text: Text): LocalizedFamil
       pageDescription: copy.gmailDesc,
       emptyLabel: copy.gmailEmpty,
       secretLabel: () => copy.secretAppPassword,
+      help: gmailHelpFrom(copy),
       providers: [
         { value: 'gmail_imap', label: copy.providerGmailImap, hint: copy.providerGmailImapHint },
         {
@@ -76,6 +95,7 @@ export function localizeFamily(config: FamilyConfig, text: Text): LocalizedFamil
     pageDescription: copy.outlookDesc,
     emptyLabel: copy.outlookEmpty,
     secretLabel: () => copy.secretRefreshToken,
+    help: outlookHelpFrom(copy),
     providers: [
       { value: 'microsoft_graph', label: copy.providerGraph, hint: copy.providerGraphHint },
       { value: 'microsoft_imap', label: copy.providerMsImap, hint: copy.providerMsImapHint }
@@ -88,8 +108,7 @@ export const gmailFamilyConfig: FamilyConfig = {
   providers: gmailProviders,
   defaultProvider: 'gmail_imap' satisfies ProviderKind,
   addressPlaceholder: 'you@gmail.com',
-  supportsCredentialsUpdate: false,
-  help: gmailHelp
+  supportsCredentialsUpdate: false
 };
 
 export const outlookFamilyConfig: FamilyConfig = {
@@ -97,8 +116,7 @@ export const outlookFamilyConfig: FamilyConfig = {
   providers: outlookProviders,
   defaultProvider: 'microsoft_graph' satisfies ProviderKind,
   addressPlaceholder: 'you@outlook.com',
-  supportsCredentialsUpdate: true,
-  help: outlookHelp
+  supportsCredentialsUpdate: true
 };
 
 export function familyConfigOf(family: RemoteFamily): FamilyConfig {
