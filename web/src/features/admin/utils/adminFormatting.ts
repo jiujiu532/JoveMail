@@ -18,7 +18,24 @@ export function percentage(value: number, total: number) {
 }
 
 export function queryErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error && error.message ? error.message : fallback;
+  const message = error instanceof Error ? error.message.trim() : '';
+  if (!message) return fallback;
+  const mapped = contractQueryErrorMessage(message);
+  return mapped || fallback;
+}
+
+export function contractQueryErrorMessage(message: string) {
+  const text = currentText();
+  switch (message) {
+    case 'api route not found':
+    case 'Internal Server Error':
+    case 'internal server error':
+    case 'Service Unavailable':
+    case 'Bad Gateway':
+      return text.common.loadFailed;
+    default:
+      return '';
+  }
 }
 
 export function domainCheckStatusLabel(status: string) {
@@ -93,9 +110,6 @@ export function configRisks(stats?: AdminStats) {
   const risks: ConfigRisk[] = [];
   if (stats.dev_mode) {
     risks.push({ level: 'warning', title: text.admin.risk.devMode, desc: text.admin.risk.devModeDesc });
-  }
-  if ((stats.failed_domains || 0) > 0) {
-    risks.push({ level: 'warning', title: text.admin.risk.failedDomains, desc: text.admin.risk.failedDomainsDesc });
   }
   return risks;
 }

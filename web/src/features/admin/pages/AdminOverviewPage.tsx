@@ -30,6 +30,8 @@ export function AdminOverviewPage() {
   const runRows = domainCheckRuns.data?.runs || domainCheckSettings.data?.recent_runs || [];
   const lastRun = domainCheckSettings.data?.last_run;
   const hasRunningCheck = runRows.some((run) => run.status === 'running') || lastRun?.status === 'running';
+  const quotaAlertsError = quotaAlerts.isError;
+  const dnsCheckError = domainCheckSettings.isError || domainCheckRuns.isError;
   const isRefreshing = stats.isFetching || timeseries.isFetching || quotaAlerts.isFetching || domainCheckSettings.isFetching || domainCheckRuns.isFetching;
 
   const refreshOverview = () => {
@@ -62,8 +64,10 @@ export function AdminOverviewPage() {
         onRetryTimeseries={() => timeseries.refetch()}
         range={dashboardRange}
         onRangeChange={setDashboardRange}
-        quotaAlertsTotal={quotaAlerts.data?.total ?? 0}
-        hasRunningCheck={hasRunningCheck}
+        quotaAlertsTotal={quotaAlertsError ? 0 : (quotaAlerts.data?.total ?? 0)}
+        quotaAlertsError={quotaAlertsError}
+        hasRunningCheck={dnsCheckError ? false : hasRunningCheck}
+        dnsCheckError={dnsCheckError}
         onOpenPage={setPage}
       />
     </AdminPageFrame>

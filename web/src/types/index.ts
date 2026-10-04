@@ -28,6 +28,8 @@ export type TimeseriesStats = {
 
 export type AdminGrowthCounts = {
   messages: number;
+  remote_messages?: number;
+  public_messages?: number;
   mailboxes: number;
   domains: number;
   users: number;
@@ -38,6 +40,7 @@ export type AdminStats = {
   messages: number;
   first_party_messages?: number;
   remote_messages?: number;
+  public_messages?: number;
   remote_connections?: number;
   remote_connections_healthy?: number;
   remote_connections_degraded?: number;

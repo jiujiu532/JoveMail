@@ -28,16 +28,58 @@ const auditActionOptions = [
   'user.delete',
   'user.patch',
   'user.create',
+  'user.plan_assign',
+  'user.profile.patch',
+  'user.onboarding.patch',
   'domain.delete',
   'domain.patch',
   'domain.request',
+  'domain.donate',
+  'domain.kick',
+  'domain.leave_pool',
   'oauth_provider.patch',
-  'domain_check_settings.patch',
-  'api_interface_settings.patch',
+  'login_settings.patch',
+  'login_settings.test_email',
+  'quota_settings.patch',
+  'mail_planes.patch',
+  'billing_settings.patch',
+  'billing.checkout',
+  'billing.checkout_superseded',
+  'billing.manual_claim',
+  'billing.order_approve',
+  'billing.order_paid',
+  'billing.plan_create',
+  'billing.plan_patch',
+  'cdk.create',
+  'cdk.redeem',
+  'cdk.void',
+  'feedback.create',
+  'feedback.reply',
+  'feedback.close',
+  'announcement.create',
+  'announcement.delete',
+  'passkey.register',
+  'passkey.login',
+  'passkey.delete',
+  'remote.export',
+  'remote.auto_auth',
+  'remote_inventory.import',
+  'remote_inventory.assign',
+  'remote_inventory.release',
+  'remote_inventory.return',
+  'remote_inventory.revoke',
+  'remote_pool.create',
+  'share_link.delete',
+  'share_link.revoke',
   'mailbox.create',
   'mailbox.reuse',
   'mailbox.delete',
+  'mailbox.batch_create',
   'oauth.login',
+  'oauth.bind',
+  'oauth.unbind',
+  'domain_check_settings.patch',
+  'api_interface_settings.patch',
   'domain_check_run.create'
 ] as const;
 
@@ -224,9 +266,7 @@ export function AdminAuditLog() {
               <b>{auditActionLabel(log.action)}</b>
               <small>
                 {auditCategoryLabel(log.category)}
-                {' / '}
-                <code>{log.action}</code>
-                {log.metadata ? ` / ${log.metadata}` : ''}
+                {auditMetadataLabel(log.action, log.metadata) ? ` / ${auditMetadataLabel(log.action, log.metadata)}` : ''}
               </small>
             </div>,
             <SeverityPill severity={auditSeverityLevel(log.severity)}>{auditSeverityLabel(log.severity)}</SeverityPill>,
@@ -272,8 +312,18 @@ function buildAuditLogQuery(filters: AuditLogFilters, search: string, page: numb
   return params.toString();
 }
 
-function auditActionLabel(action: string) {
-  return currentText().admin.auditLogs.actions[action] || action;
+export function auditActionLabel(action: string) {
+  const text = currentText().admin.auditLogs;
+  return text.actions[action] || text.unknownAction;
+}
+
+export function auditMetadataLabel(action: string, metadata?: string) {
+  const raw = metadata?.trim();
+  if (!raw) return '';
+  if (action.startsWith('billing.') || action.startsWith('cdk.') || action === 'user.plan_assign') {
+    return currentText().admin.auditLogs.metadataHidden;
+  }
+  return '';
 }
 
 function auditCategoryLabel(category: AuditLog['category']) {

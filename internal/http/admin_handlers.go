@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -504,7 +505,15 @@ func (h *Handler) adminQuotaAlerts(c *gin.Context) {
 		return
 	}
 	for _, user := range users {
-		if alert, ok := quotaAlert("user", user.ID, user.Email, "", user.Enabled, user.DailyLimit, user.PublicMailboxToday, user.TotalLimit, user.TotalUsed, user.LastUsedAt); ok {
+		dailyLimit := int64(0)
+		usedToday := int64(0)
+		if eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimPublicMailboxDaily); err != nil {
+			slog.Warn("admin quota alerts skip public-mailbox dimension", "user_id", user.ID, "error", err)
+		} else {
+			dailyLimit = eff.Limit
+			usedToday = eff.Used
+		}
+		if alert, ok := quotaAlert("user", user.ID, user.Email, "", user.Enabled, dailyLimit, usedToday, user.TotalLimit, user.TotalUsed, user.LastUsedAt); ok {
 			alerts = append(alerts, alert)
 		}
 	}

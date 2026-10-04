@@ -6,11 +6,33 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
 )
+
+func decodeQuotaAlertEnvelope(t *testing.T, body []byte) struct {
+	Items      []adminQuotaAlert `json:"items"`
+	Total      int64             `json:"total"`
+	Page       int               `json:"page"`
+	TotalPages int               `json:"total_pages"`
+} {
+	t.Helper()
+	var envelope struct {
+		Data struct {
+			Items      []adminQuotaAlert `json:"items"`
+			Total      int64             `json:"total"`
+			Page       int               `json:"page"`
+			TotalPages int               `json:"total_pages"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	return envelope.Data
+}
 
 // 回归缺陷 #7：GET /api/admin/quota-alerts 分页越界时不得回绕到第 1 页数据，
 // 否则响应 page 字段与实际返回的 items 不一致，靠空数组终止的客户端会无限循环。
@@ -20,14 +42,19 @@ func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&models.SystemQuotaSettings{UserDailyPublicMailboxLimit: 5}).Error; err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().Local().Format("2006-01-02")
 	for i := 0; i < 2; i++ {
 		user := models.User{
-			Email:               fmt.Sprintf("over-quota-%d@example.test", i),
-			PasswordHash:        "x",
-			Role:                models.UserRoleUser,
-			Enabled:             true,
-			DailyLimit:          5,
-			PublicMailboxToday:  5,
+			Email:              fmt.Sprintf("over-quota-%d@example.test", i),
+			PasswordHash:       "x",
+			Role:               models.UserRoleUser,
+			Enabled:            true,
+			DailyLimit:         0,
+			PublicMailboxToday: 5,
+			PublicMailboxDate:  today,
 		}
 		if err := db.Create(&user).Error; err != nil {
 			t.Fatal(err)
@@ -46,24 +73,87 @@ func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
-	var envelope struct {
-		Data struct {
-			Items      []adminQuotaAlert `json:"items"`
-			Total      int64             `json:"total"`
-			Page       int               `json:"page"`
-			TotalPages int               `json:"total_pages"`
-		} `json:"data"`
+	data := decodeQuotaAlertEnvelope(t, recorder.Body.Bytes())
+	if len(data.Items) != 0 {
+		t.Fatalf("items = %#v, want empty slice for out-of-range page", data.Items)
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+	if data.Page != 99 {
+		t.Fatalf("page = %d, want 99 (must echo requested page)", data.Page)
+	}
+	if data.Total != 2 {
+		t.Fatalf("total = %d, want 2", data.Total)
+	}
+}
+
+func TestAdminQuotaAlertsUserUsesPublicMailboxLedgerNotAPIDaily(t *testing.T) {
+	db := httpTestDB(t)
+	admin := models.User{Email: "admin-ledger@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(envelope.Data.Items) != 0 {
-		t.Fatalf("items = %#v, want empty slice for out-of-range page", envelope.Data.Items)
+	if err := db.Create(&models.SystemQuotaSettings{UserDailyPublicMailboxLimit: 5}).Error; err != nil {
+		t.Fatal(err)
 	}
-	if envelope.Data.Page != 99 {
-		t.Fatalf("page = %d, want 99 (must echo requested page)", envelope.Data.Page)
+	today := time.Now().Local().Format("2006-01-02")
+	exhausted := models.User{
+		Email:              "public-full@example.test",
+		PasswordHash:       "x",
+		Role:               models.UserRoleUser,
+		Enabled:            true,
+		DailyLimit:         0,
+		PublicMailboxToday: 5,
+		PublicMailboxDate:  today,
 	}
-	if envelope.Data.Total != 2 {
-		t.Fatalf("total = %d, want 2", envelope.Data.Total)
+	falsePositive := models.User{
+		Email:              "api-small@example.test",
+		PasswordHash:       "x",
+		Role:               models.UserRoleUser,
+		Enabled:            true,
+		DailyLimit:         1,
+		PublicMailboxToday: 0,
+		PublicMailboxDate:  today,
+	}
+	if err := db.Create(&exhausted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&falsePositive).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	handler := &Handler{DB: db}
+	gin.SetMode(gin.ReleaseMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/quota-alerts?page=1&per_page=20", nil)
+	c.Set(userContext, &admin)
+	handler.adminQuotaAlerts(c)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	data := decodeQuotaAlertEnvelope(t, recorder.Body.Bytes())
+
+	var sawPublicFull, sawAPIFalsePositive bool
+	for _, alert := range data.Items {
+		if alert.Kind != "user" {
+			continue
+		}
+		if alert.Label == exhausted.Email {
+			sawPublicFull = true
+			if alert.DailyLimit != 5 || alert.UsedToday != 5 {
+				t.Fatalf("public full alert = %#v, want daily 5/5 from public-mailbox ledger", alert)
+			}
+			if alert.Reason != "daily_exceeded" {
+				t.Fatalf("public full reason = %q, want daily_exceeded", alert.Reason)
+			}
+		}
+		if alert.Label == falsePositive.Email {
+			sawAPIFalsePositive = true
+		}
+	}
+	if !sawPublicFull {
+		t.Fatalf("missing public-mailbox exhausted alert in %#v", data.Items)
+	}
+	if sawAPIFalsePositive {
+		t.Fatalf("API DailyLimit must not invent a public-mailbox alert: %#v", data.Items)
 	}
 }

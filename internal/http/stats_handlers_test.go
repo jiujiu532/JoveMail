@@ -268,3 +268,82 @@ func TestAdminStatsSplitFirstPartyAndRemotePlanes(t *testing.T) {
 		t.Fatalf("regular user admin stats = %d, want 404: %s", userAdmin.Code, userAdmin.Body.String())
 	}
 }
+
+func TestAdminStatsSeparatesPublicMailboxMessages(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "admin-public-plane@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	owner := models.User{Email: "owner-public-plane@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "admin-public-plane.test", Mode: models.DomainModePublic, OwnerID: &owner.ID, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	mailbox := models.Mailbox{OwnerID: owner.ID, Email: "box@admin-public-plane.test", LocalPart: "box", Host: "admin-public-plane.test", DomainID: domain.ID}
+	if err := db.Create(&mailbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	firstParty := models.Message{
+		ID: "admin-public-first-party", OwnerID: &owner.ID, MailboxID: &mailbox.ID, DomainID: &domain.ID,
+		Recipient: mailbox.Email, RecipientLocal: mailbox.LocalPart, RecipientDomain: mailbox.Host, RootDomain: mailbox.Host,
+		FromAddress: "sender@example.com", Subject: "first party",
+	}
+	if err := db.Create(&firstParty).Error; err != nil {
+		t.Fatal(err)
+	}
+	connection := models.RemoteConnection{OwnerID: owner.ID, ProviderKind: "gmail_imap", Address: "remote@gmail.com", Status: "healthy"}
+	if err := db.Create(&connection).Error; err != nil {
+		t.Fatal(err)
+	}
+	remote := models.Message{
+		ID: "admin-public-remote", OwnerID: &owner.ID, RemoteConnectionID: &connection.ID,
+		Recipient: connection.Address, RecipientLocal: "remote", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+		FromAddress: "noreply@gmail.com", Subject: "remote import", ProviderMessageKey: "gmail:admin-public-1",
+	}
+	if err := db.Create(&remote).Error; err != nil {
+		t.Fatal(err)
+	}
+	publicBox := models.PublicMailbox{
+		OwnerID: owner.ID, SourceID: models.PublicSourceGuerrilla, Address: "temp@guerrillamail.com",
+		CredentialOrigin: models.PublicCredentialOriginNone,
+	}
+	if err := db.Create(&publicBox).Error; err != nil {
+		t.Fatal(err)
+	}
+	publicMsg := models.Message{
+		ID: "admin-public-plane", OwnerID: &owner.ID, PublicMailboxID: &publicBox.ID,
+		Recipient: publicBox.Address, RecipientLocal: "temp", RecipientDomain: "guerrillamail.com", RootDomain: "guerrillamail.com",
+		FromAddress: "noreply@example.com", Subject: "public fetch",
+	}
+	if err := db.Create(&publicMsg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    admin.Email,
+		"password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("admin login = %d: %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+	globalStats := perform(router, http.MethodGet, "/api/admin/stats", nil, headers)
+	if globalStats.Code != http.StatusOK {
+		t.Fatalf("admin global stats = %d: %s", globalStats.Code, globalStats.Body.String())
+	}
+	assertStatsCounts(t, globalStats.Body.Bytes(), map[string]int64{
+		"messages":             1,
+		"first_party_messages": 1,
+		"remote_messages":      1,
+		"public_messages":      1,
+	})
+}
