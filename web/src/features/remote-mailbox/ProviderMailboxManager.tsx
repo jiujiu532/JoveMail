@@ -15,6 +15,7 @@ import { ConnectionRail } from './ConnectionRail';
 import { ExportCredentialsDialog } from './ExportCredentialsDialog';
 import { useDebouncedValue } from './debounce';
 import { filterConnections, type ConnectionStatusFilter } from './filterConnections';
+import { localizeFamily } from './familyConfig';
 import { RefreshJobsPanel } from './RefreshJobsPanel';
 import {
   bulkDeleteRemoteConnections,
@@ -40,6 +41,8 @@ type Props = {
 
 export function ProviderMailboxManager({ config }: Props) {
   const text = useText();
+  const copy = text.remoteMailbox;
+  const family = localizeFamily(config, text);
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -96,7 +99,7 @@ export function ProviderMailboxManager({ config }: Props) {
   const syncConnection = useMutation({
     mutationFn: (id: number) => syncRemoteConnection(config.family, id),
     onSuccess: async (_, connectionId) => {
-      toast.success('同步完成');
+      toast.success(copy.synced);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connectionId) });
       await invalidateAll();
     },
@@ -107,7 +110,7 @@ export function ProviderMailboxManager({ config }: Props) {
     mutationFn: (id: number) => deleteRemoteConnection(config.family, id),
     // 一律用 mutation variables，避免请求中取消 modal 把 pendingDelete 置 null 后漏清选中态
     onSuccess: async (_, connectionId) => {
-      toast.success('已删除连接及其导入邮件');
+      toast.success(copy.deletedWithMail);
       setSelectedId((current) => {
         if (current === connectionId) {
           // 与清选中同步复位移动端分栏；Strict Mode 下重复调用无害
@@ -133,7 +136,7 @@ export function ProviderMailboxManager({ config }: Props) {
     onSuccess: async (data, ids) => {
       const rows = data.results || [];
       const okCount = rows.filter((row) => row.status === 'healthy' || row.status === 'ok').length;
-      toast.success(`批量同步完成：${okCount}/${rows.length}`);
+      toast.success(copy.bulkSynced.replace('{ok}', String(okCount)).replace('{total}', String(rows.length)));
       await Promise.all(ids.map((connectionId) => queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connectionId) })));
       await invalidateAll();
     },
@@ -146,7 +149,7 @@ export function ProviderMailboxManager({ config }: Props) {
     onSuccess: async (data, ids) => {
       const rows = data.results || [];
       const deleted = rows.filter((row) => row.status === 'deleted').length;
-      toast.success(`批量删除完成：${deleted}/${rows.length}`);
+      toast.success(copy.bulkDeleted.replace('{deleted}', String(deleted)).replace('{total}', String(rows.length)));
       setSelectedId((current) => {
         if (current && ids.includes(current)) {
           setMobileView('rail');
@@ -170,7 +173,7 @@ export function ProviderMailboxManager({ config }: Props) {
     mutationFn: () => createRemoteGroup(config.family, newGroupName.trim()),
     onSuccess: async () => {
       setNewGroupName('');
-      toast.success('分组已创建');
+      toast.success(copy.groupCreated);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.groups(config.family) });
     },
     onError: (err: Error) => toast.error(err.message)
@@ -181,7 +184,7 @@ export function ProviderMailboxManager({ config }: Props) {
     onSuccess: async () => {
       if (pendingGroupDelete && groupFilter === pendingGroupDelete.id) setGroupFilter(null);
       setPendingGroupDelete(null);
-      toast.success('分组已删除（连接保留，仅清空分组）');
+      toast.success(copy.groupDeleted);
       await invalidateAll();
     },
     onError: (err: Error) => toast.error(err.message)
@@ -191,7 +194,7 @@ export function ProviderMailboxManager({ config }: Props) {
     mutationFn: () => createRemoteTag(newTagName.trim()),
     onSuccess: async () => {
       setNewTagName('');
-      toast.success('标签已创建');
+      toast.success(copy.tagCreated);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.tags() });
     },
     onError: (err: Error) => toast.error(err.message)
@@ -202,7 +205,7 @@ export function ProviderMailboxManager({ config }: Props) {
     onSuccess: async () => {
       if (pendingTagDelete && tagFilter === pendingTagDelete.id) setTagFilter(null);
       setPendingTagDelete(null);
-      toast.success('标签已删除');
+      toast.success(copy.tagDeleted);
       await invalidateAll();
     },
     onError: (err: Error) => toast.error(err.message)
@@ -245,15 +248,15 @@ export function ProviderMailboxManager({ config }: Props) {
     <div className="automation-page remote-workspace-page">
       <Panel className="automation-panel remote-workspace-panel">
         <PageHeader
-          title={<TitleWithHelp title={config.pageTitle} help={config.help} />}
-          description={config.pageDescription}
+          title={<TitleWithHelp title={family.pageTitle} help={config.help} />}
+          description={family.pageDescription}
           actions={
             <div className="table-actions">
               <Button variant="secondary" leadingIcon={<Upload size={16} />} onClick={() => setImportOpen(true)}>
-                导入账号
+                {copy.importAccounts}
               </Button>
               <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
-                添加连接
+                {copy.addConnection}
               </Button>
             </div>
           }
@@ -269,18 +272,18 @@ export function ProviderMailboxManager({ config }: Props) {
         {config.family === 'outlook' ? <AutoAuthJobsPanel family={config.family} /> : null}
 
         <div className="remote-workspace remote-workspace-with-groups" data-mobile-view={mobileView}>
-          <aside className="remote-group-rail" aria-label="连接分组">
+          <aside className="remote-group-rail" aria-label={copy.groupsAria}>
             <section className="remote-group-section">
               <div className="remote-group-rail-title">
                 <FolderPlus size={13} aria-hidden />
-                <span>分组</span>
+                <span>{copy.groups}</span>
               </div>
               <button
                 type="button"
                 className={`remote-group-item ${groupFilter === null ? 'is-active' : ''}`}
                 onClick={() => setGroupFilter(null)}
               >
-                <span className="remote-group-item-label">全部连接</span>
+                <span className="remote-group-item-label">{copy.allConnections}</span>
                 <span className="remote-group-count">{list.length}</span>
               </button>
               {groupList.map((group) => (
@@ -292,7 +295,7 @@ export function ProviderMailboxManager({ config }: Props) {
                     type="button"
                     className="remote-group-delete"
                     onClick={() => setPendingGroupDelete(group)}
-                    aria-label={`删除分组 ${group.name}`}
+                    aria-label={copy.deleteGroupAria.replace('{name}', group.name)}
                   >
                     ×
                   </button>
@@ -303,7 +306,7 @@ export function ProviderMailboxManager({ config }: Props) {
                   className="input remote-group-input"
                   value={newGroupName}
                   onChange={(event) => setNewGroupName(event.target.value)}
-                  placeholder="新建分组"
+                  placeholder={copy.newGroup}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && newGroupName.trim() && !addGroup.isPending) addGroup.mutate();
                   }}
@@ -313,7 +316,7 @@ export function ProviderMailboxManager({ config }: Props) {
                   size="sm"
                   disabled={!newGroupName.trim() || addGroup.isPending}
                   onClick={() => addGroup.mutate()}
-                  aria-label="添加分组"
+                  aria-label={copy.addGroupAria}
                 >
                   +
                 </Button>
@@ -323,14 +326,14 @@ export function ProviderMailboxManager({ config }: Props) {
             <section className="remote-group-section">
               <div className="remote-group-rail-title">
                 <Tag size={13} aria-hidden />
-                <span>标签</span>
+                <span>{copy.tags}</span>
               </div>
               <button
                 type="button"
                 className={`remote-group-item ${tagFilter === null ? 'is-active' : ''}`}
                 onClick={() => setTagFilter(null)}
               >
-                <span className="remote-group-item-label">全部标签</span>
+                <span className="remote-group-item-label">{copy.allTags}</span>
               </button>
               {tagList.map((tag) => (
                 <div key={tag.id} className={`remote-group-item-row ${tagFilter === tag.id ? 'is-active' : ''}`}>
@@ -341,7 +344,7 @@ export function ProviderMailboxManager({ config }: Props) {
                     type="button"
                     className="remote-group-delete"
                     onClick={() => setPendingTagDelete(tag)}
-                    aria-label={`删除标签 ${tag.name}`}
+                    aria-label={copy.deleteTagAria.replace('{name}', tag.name)}
                   >
                     ×
                   </button>
@@ -352,7 +355,7 @@ export function ProviderMailboxManager({ config }: Props) {
                   className="input remote-group-input"
                   value={newTagName}
                   onChange={(event) => setNewTagName(event.target.value)}
-                  placeholder="新建标签"
+                  placeholder={copy.newTag}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && newTagName.trim() && !addTag.isPending) addTag.mutate();
                   }}
@@ -362,7 +365,7 @@ export function ProviderMailboxManager({ config }: Props) {
                   size="sm"
                   disabled={!newTagName.trim() || addTag.isPending}
                   onClick={() => addTag.mutate()}
-                  aria-label="添加标签"
+                  aria-label={copy.addTagAria}
                 >
                   +
                 </Button>
@@ -405,7 +408,7 @@ export function ProviderMailboxManager({ config }: Props) {
           <div className="remote-workspace-main">
             {selectedIds.length > 0 ? (
               <div className="remote-bulk-bar">
-                <span>已选 {selectedIds.length} 个连接</span>
+                <span>{copy.selectedCount.replace('{count}', String(selectedIds.length))}</span>
                 <div className="table-actions">
                   <Button
                     variant="secondary"
@@ -413,16 +416,16 @@ export function ProviderMailboxManager({ config }: Props) {
                     disabled={bulkSync.isPending}
                     onClick={() => bulkSync.mutate([...selectedIds])}
                   >
-                    批量同步
+                    {copy.bulkSync}
                   </Button>
                   <Button variant="secondary" size="sm" onClick={() => setExportOpen(true)}>
-                    导出凭据
+                    {copy.exportCredentials}
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => setPendingBulkDelete(true)}>
-                    批量删除
+                    {copy.bulkDelete}
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => setSelectedIds([])}>
-                    清空选择
+                    {copy.clearSelection}
                   </Button>
                 </div>
               </div>
@@ -439,8 +442,8 @@ export function ProviderMailboxManager({ config }: Props) {
             ) : list.length > 0 ? (
               // 仅在「有连接但尚未选中」时给引导；零连接时让中列的空状态独自说话。
               <div className="remote-pane-empty remote-pane-empty-main" role="status">
-                <p className="remote-pane-empty-title">未选择连接</p>
-                <p className="remote-pane-empty-text">在中间列表点选一个邮箱，即可查看导入邮件。</p>
+                <p className="remote-pane-empty-title">{copy.noneSelectedTitle}</p>
+                <p className="remote-pane-empty-text">{copy.noneSelectedText}</p>
               </div>
             ) : null}
           </div>
@@ -464,14 +467,14 @@ export function ProviderMailboxManager({ config }: Props) {
 
       <ConfirmModal
         open={Boolean(pendingDelete)}
-        title="删除连接"
+        title={copy.deleteConnection}
         description={
           pendingDelete
-            ? `将删除连接 ${pendingDelete.address} 及其导入的远程邮件。此操作不可撤销。`
+            ? copy.deleteConnectionDesc.replace('{address}', pendingDelete.address)
             : ''
         }
-        confirmText="删除连接"
-        cancelText="取消"
+        confirmText={copy.deleteConnection}
+        cancelText={text.common.cancel}
         danger
         confirmLoading={removeConnection.isPending}
         onCancel={() => setPendingDelete(null)}
@@ -481,10 +484,10 @@ export function ProviderMailboxManager({ config }: Props) {
       />
       <ConfirmModal
         open={pendingBulkDelete}
-        title="批量删除连接"
-        description={`将删除已选 ${selectedIds.length} 个连接及其导入邮件。跨家族/无权 ID 会被服务端拒绝。`}
-        confirmText="批量删除"
-        cancelText="取消"
+        title={copy.bulkDeleteTitle}
+        description={copy.bulkDeleteDesc.replace('{count}', String(selectedIds.length))}
+        confirmText={copy.bulkDelete}
+        cancelText={text.common.cancel}
         danger
         confirmLoading={bulkDelete.isPending}
         onCancel={() => setPendingBulkDelete(false)}
@@ -492,14 +495,14 @@ export function ProviderMailboxManager({ config }: Props) {
       />
       <ConfirmModal
         open={Boolean(pendingGroupDelete)}
-        title="删除分组"
+        title={copy.deleteGroup}
         description={
           pendingGroupDelete
-            ? `删除分组「${pendingGroupDelete.name}」不会删除连接，仅清空关联分组。`
+            ? copy.deleteGroupDesc.replace('{name}', pendingGroupDelete.name)
             : ''
         }
-        confirmText="删除分组"
-        cancelText="取消"
+        confirmText={copy.deleteGroup}
+        cancelText={text.common.cancel}
         danger
         confirmLoading={removeGroup.isPending}
         onCancel={() => setPendingGroupDelete(null)}
@@ -509,14 +512,14 @@ export function ProviderMailboxManager({ config }: Props) {
       />
       <ConfirmModal
         open={Boolean(pendingTagDelete)}
-        title="删除标签"
+        title={copy.deleteTag}
         description={
           pendingTagDelete
-            ? `删除标签「${pendingTagDelete.name}」仅移除标签关联，不会删除连接。`
+            ? copy.deleteTagDesc.replace('{name}', pendingTagDelete.name)
             : ''
         }
-        confirmText="删除标签"
-        cancelText="取消"
+        confirmText={copy.deleteTag}
+        cancelText={text.common.cancel}
         danger
         confirmLoading={removeTag.isPending}
         onCancel={() => setPendingTagDelete(null)}

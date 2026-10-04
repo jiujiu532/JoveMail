@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import enUS from '../../locales/en-US';
+import zhCN from '../../locales/zh-CN';
 import {
   defaultScopesFor,
   gmailFamilyConfig,
   isProviderAllowed,
+  localizeFamily,
   outlookFamilyConfig,
+  providerLabel,
   secretKindFor
 } from './familyConfig';
 
@@ -27,5 +31,14 @@ describe('remote mailbox family config', () => {
     expect(defaultScopesFor('microsoft_imap')).toContain('IMAP.AccessAsUser.All');
     expect(secretKindFor('microsoft_graph')).toBe('oauth_refresh');
     expect(secretKindFor('gmail_imap')).toBe('app_password');
+  });
+
+  it('localizes chrome without leaking Chinese onto en-US', () => {
+    const gmail = localizeFamily(gmailFamilyConfig, enUS);
+    expect(gmail.pageTitle).toBe(enUS.remoteMailbox.gmailTitle);
+    expect(gmail.pageTitle).not.toMatch(/邮箱管理/);
+    expect(gmail.emptyLabel).toBe(enUS.remoteMailbox.gmailEmpty);
+    expect(providerLabel('generic_imap', zhCN)).toBe(zhCN.remoteMailbox.providerGenericImap);
+    expect(providerLabel('microsoft_graph', enUS)).toBe(enUS.remoteMailbox.providerGraph);
   });
 });

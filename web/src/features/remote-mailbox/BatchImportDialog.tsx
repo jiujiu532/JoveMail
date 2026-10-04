@@ -7,6 +7,7 @@ import { Button } from '../../components/ui';
 import { useText } from '../../locales';
 import { fileContentToImportText, isSupportedImportFile } from './importFile';
 import { parseImportLines, REMOTE_BATCH_MAX } from './parseImport';
+import { localizeFamily } from './familyConfig';
 import { batchImportRemoteConnections, listRemoteGroups, listRemoteTags, remoteMailboxKeys } from './remoteMailboxApi';
 import type { CreateConnectionInput, FamilyConfig } from './types';
 
@@ -18,9 +19,12 @@ type Props = {
 
 export function BatchImportDialog({ open, config, onClose }: Props) {
   const queryClient = useQueryClient();
-  const copy = useText();
+  const text = useText();
+  const copy = text.remoteMailbox;
+  const family = localizeFamily(config, text);
+  const importCopy = text.remoteImport;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [text, setText] = useState('');
+  const [importText, setImportText] = useState('');
   const [note, setNote] = useState('');
   const [groupId, setGroupId] = useState<number | ''>('');
   const [tagId, setTagId] = useState<number | ''>('');
@@ -42,7 +46,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
 
   useEffect(() => {
     if (!open) return;
-    setText('');
+    setImportText('');
     setNote('');
     setGroupId('');
     setTagId('');
@@ -54,8 +58,8 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
   }, [open]);
 
   const parsed = useMemo(
-    () => parseImportLines(text, config.family, config.defaultProvider),
-    [config.defaultProvider, config.family, text]
+    () => parseImportLines(importText, config.family, config.defaultProvider),
+    [config.defaultProvider, config.family, importText]
   );
   const validInputs = parsed.filter((item) => item.input).map((item) => item.input!) as CreateConnectionInput[];
   const badLines = parsed.filter((item) => item.errorKey);
@@ -63,32 +67,32 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
 
   const loadFile = async (file: File) => {
     if (!isSupportedImportFile(file)) {
-      toast.error('仅支持 .txt / .json 文件');
+      toast.error(copy.onlyTxtJson);
       return;
     }
     try {
       const raw = await file.text();
       const next = fileContentToImportText(raw, file.name);
       if (!next.trim()) {
-        toast.error('文件为空或无法识别账号内容');
+        toast.error(copy.fileEmpty);
         return;
       }
-      setText(next);
+      setImportText(next);
       setFileName(file.name);
       setResults([]);
       setLimitError('');
       const lineCount = next.split(/\r?\n/).filter((line) => line.trim()).length;
-      toast.success(`已载入 ${file.name}（${lineCount} 行）`);
+      toast.success(copy.fileLoaded.replace('{name}', file.name).replace('{count}', String(lineCount)));
     } catch {
-      toast.error('读取文件失败');
+      toast.error(copy.readFileFailed);
     }
   };
 
   const importMutation = useMutation({
     mutationFn: async () => {
-      if (validInputs.length === 0) throw new Error('没有可导入的有效行');
+      if (validInputs.length === 0) throw new Error(copy.noValidRows);
       if (validInputs.length > REMOTE_BATCH_MAX) {
-        throw new Error(`单次最多导入 ${REMOTE_BATCH_MAX} 条，当前 ${validInputs.length} 条有效行`);
+        throw new Error(copy.batchMax.replace('{max}', String(REMOTE_BATCH_MAX)).replace('{count}', String(validInputs.length)));
       }
       const payload = validInputs.map((item) => ({
         ...item,
@@ -103,11 +107,11 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
       const rows = Array.isArray(data.results) ? data.results : [];
       setResults(rows.map((row) => ({ address: row.address, status: row.status, error: row.error })));
       const created = rows.filter((row) => row.status === 'created').length;
-      toast.success(`导入完成：成功 ${created} / ${rows.length}`);
+      toast.success(copy.importDone.replace('{created}', String(created)).replace('{total}', String(rows.length)));
       await queryClient.invalidateQueries({ queryKey: ['remote-connections', config.family] });
     },
     onError: (err: Error) => {
-      const message = err.message || '导入失败';
+      const message = err.message || copy.importFailed;
       setLimitError(message);
       toast.error(message);
     }
@@ -115,10 +119,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
 
   if (!open) return null;
 
-  const hint =
-    config.family === 'gmail'
-      ? '账号提取规则：每行 邮箱----AppPassword'
-      : '账号提取规则：每行 邮箱----client_id----refresh_token；兼容 邮箱----密码----client_id----refresh_token（密码忽略，取后两段）';
+  const hint = config.family === 'gmail' ? copy.gmailHint : copy.outlookHint;
 
   return (
     <DialogShell
@@ -126,46 +127,46 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
       onClose={onClose}
       className="modal-panel remote-dialog-panel remote-import-dialog"
       titleId="remote-import-title"
-      ariaLabel="导入邮箱账号"
+      ariaLabel={copy.importAria}
     >
       <div className="remote-dialog-header">
-        <h2 id="remote-import-title">导入邮箱账号</h2>
+        <h2 id="remote-import-title">{copy.importTitle}</h2>
         <Button variant="ghost" size="sm" onClick={onClose}>
-          关闭
+          {text.common.close}
         </Button>
       </div>
 
       <div className="remote-import-grid">
         <label className="api-key-field">
-          <span>选择分组</span>
+          <span>{copy.pickGroup}</span>
           <SelectDropdown
             className="form-select-dropdown"
             value={groupId === '' ? '' : String(groupId)}
-            ariaLabel="选择分组"
+            ariaLabel={copy.pickGroup}
             onChange={(value) => setGroupId(value ? Number(value) : '')}
             options={[
-              { value: '', label: '不分组' },
+              { value: '', label: copy.noGroup },
               ...(groups.data || []).map((group) => ({ value: String(group.id), label: group.name }))
             ]}
           />
         </label>
         <label className="api-key-field">
-          <span>邮箱类型</span>
-          <input className="input" value={config.pageTitle} readOnly />
+          <span>{copy.mailboxType}</span>
+          <input className="input" value={family.pageTitle} readOnly />
         </label>
         <label className="api-key-field">
-          <span>备注</span>
-          <input className="input" value={note} onChange={(event) => setNote(event.target.value)} placeholder="可选，写入本次新增账号" />
+          <span>{copy.note}</span>
+          <input className="input" value={note} onChange={(event) => setNote(event.target.value)} placeholder={copy.notePlaceholder} />
         </label>
         <label className="api-key-field">
-          <span>标签</span>
+          <span>{copy.tags}</span>
           <SelectDropdown
             className="form-select-dropdown"
             value={tagId === '' ? '' : String(tagId)}
-            ariaLabel="选择标签"
+            ariaLabel={copy.pickTag}
             onChange={(value) => setTagId(value ? Number(value) : '')}
             options={[
-              { value: '', label: '未选择标签' },
+              { value: '', label: copy.noTag },
               ...(tags.data || []).map((tag) => ({ value: String(tag.id), label: tag.name }))
             ]}
           />
@@ -173,7 +174,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
 
         <div className="api-key-field remote-import-account-field">
           <div className="remote-import-account-head">
-            <span>账号信息</span>
+            <span>{copy.accountInfo}</span>
             <div className="remote-import-file-actions">
               {fileName ? <span className="remote-import-file-name" title={fileName}>{fileName}</span> : null}
               <Button
@@ -182,7 +183,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
                 leadingIcon={<FileUp size={14} />}
                 onClick={() => fileInputRef.current?.click()}
               >
-                选择文件
+                {copy.pickFile}
               </Button>
               <input
                 ref={fileInputRef}
@@ -223,33 +224,33 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
             <textarea
               className="input mono-input remote-alias-textarea"
               rows={12}
-              value={text}
+              value={importText}
               onChange={(event) => {
-                setText(event.target.value);
+                setImportText(event.target.value);
                 setLimitError('');
                 if (fileName) setFileName('');
               }}
-              placeholder={`${hint}\n\n也可直接粘贴，或拖入 / 选择 .txt / .json 文件`}
+              placeholder={`${hint}\n\n${copy.textareaExtra}`}
             />
             {dragOver ? (
               <div className="remote-import-drop-mask" aria-hidden>
-                松开以载入文件
+                {copy.dropToLoad}
               </div>
             ) : null}
           </div>
           <span className="automation-hint">
-            {hint}。支持粘贴、拖入或选择 .txt / .json 文件。最多 {REMOTE_BATCH_MAX} 行；超过将阻止提交，失败行单独返回，不会回显凭据。
+            {copy.hintFooter.replace('{hint}', hint).replace('{max}', String(REMOTE_BATCH_MAX))}
           </span>
           {badLines.length > 0 ? (
             <>
               <div className="field-error" role="alert">
-                {copy.remoteImport.invalidCount.replace('{count}', String(badLines.length))}
+                {importCopy.invalidCount.replace('{count}', String(badLines.length))}
               </div>
               <div className="remote-import-results">
                 {badLines.map((row) => (
                   <div key={row.line} className="is-bad">
-                    <strong>{copy.remoteImport.lineLabel.replace('{line}', String(row.line))}</strong> ·{' '}
-                    {copy.remoteImport.errors[row.errorKey!] || row.errorKey}
+                    <strong>{importCopy.lineLabel.replace('{line}', String(row.line))}</strong> ·{' '}
+                    {importCopy.errors[row.errorKey!] || row.errorKey}
                   </div>
                 ))}
               </div>
@@ -257,7 +258,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
           ) : null}
           {overLimit ? (
             <div className="automation-error-line" role="alert">
-              有效行 {validInputs.length} 条，超过上限 {REMOTE_BATCH_MAX}，请删减后再导入。
+              {copy.overLimit.replace('{count}', String(validInputs.length)).replace('{max}', String(REMOTE_BATCH_MAX))}
             </div>
           ) : null}
           {limitError && !overLimit ? (
@@ -272,7 +273,7 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
         <div className="remote-import-results">
           {results.map((row, index) => (
             <div key={`${row.address}-${index}`} className={row.status === 'created' ? 'is-ok' : 'is-bad'}>
-              <strong>{row.address || `(行 ${index + 1})`}</strong> · {row.status}
+              <strong>{row.address || copy.rowFallback.replace('{n}', String(index + 1))}</strong> · {row.status}
               {row.error ? ` · ${row.error}` : ''}
             </div>
           ))}
@@ -281,14 +282,14 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
 
       <div className="remote-dialog-actions">
         <Button variant="secondary" onClick={onClose}>
-          取消
+          {text.common.cancel}
         </Button>
         <Button
           variant="primary"
           disabled={importMutation.isPending || validInputs.length === 0 || overLimit || badLines.length > 0}
           onClick={() => importMutation.mutate()}
         >
-          导入 {validInputs.length > 0 ? `(${validInputs.length})` : ''}
+          {validInputs.length > 0 ? copy.importCount.replace('{count}', String(validInputs.length)) : copy.importButton}
         </Button>
       </div>
     </DialogShell>

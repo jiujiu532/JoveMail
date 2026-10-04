@@ -3,7 +3,8 @@ import { MoreHorizontal, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { SelectDropdown, StatusPill } from '../../components/shared';
 import { Button } from '../../components/ui';
-import { providerLabel } from './familyConfig';
+import { useText } from '../../locales';
+import { localizeFamily, providerLabel } from './familyConfig';
 import { type ConnectionStatusFilter, parseConnectionStatusFilter } from './filterConnections';
 import { listRemoteAliases, remoteMailboxKeys } from './remoteMailboxApi';
 import type { FamilyConfig, RemoteConnection, RemoteFamily } from './types';
@@ -54,9 +55,12 @@ export function ConnectionRail({
   onOpenMetadata,
   onDelete
 }: Props) {
+  const text = useText();
+  const copy = text.remoteMailbox;
+  const family = localizeFamily(config, text);
   const allSelected = list.length > 0 && list.every((row) => selectedIds.includes(row.id));
   return (
-    <aside className="remote-rail" aria-label="连接列表">
+    <aside className="remote-rail" aria-label={copy.railAria}>
       <div className="remote-rail-toolbar">
         <label className="remote-search-field">
           <Search size={14} aria-hidden />
@@ -64,7 +68,7 @@ export function ConnectionRail({
             className="input remote-search-input"
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="搜索邮箱、名称、备注、标签"
+            placeholder={copy.searchPlaceholder}
           />
         </label>
         <div className="remote-rail-toolbar-row">
@@ -72,18 +76,18 @@ export function ConnectionRail({
             className="remote-status-filter"
             size="sm"
             value={statusFilter}
-            ariaLabel="按状态筛选"
+            ariaLabel={copy.statusFilterAria}
             onChange={(value) => onStatusFilterChange(parseConnectionStatusFilter(value))}
             options={[
-              { value: 'all', label: '全部状态' },
-              { value: 'healthy', label: '健康' },
-              { value: 'reauth', label: '需重新授权' },
-              { value: 'other', label: '其它' }
+              { value: 'all', label: copy.statusAll },
+              { value: 'healthy', label: copy.statusHealthy },
+              { value: 'reauth', label: copy.statusReauth },
+              { value: 'other', label: copy.statusOther }
             ]}
           />
           <label className="remote-select-all">
             <input type="checkbox" checked={allSelected} onChange={(event) => onToggleSelectAll(event.target.checked)} />
-            <span>全选</span>
+            <span>{copy.selectAll}</span>
           </label>
         </div>
       </div>
@@ -95,8 +99,8 @@ export function ConnectionRail({
           <div className="remote-pane-empty" role="status">{loadingLabel}</div>
         ) : list.length === 0 ? (
           <div className="remote-pane-empty" role="status">
-            <p className="remote-pane-empty-title">暂无连接</p>
-            <p className="remote-pane-empty-text">{config.emptyLabel}</p>
+            <p className="remote-pane-empty-title">{copy.noConnections}</p>
+            <p className="remote-pane-empty-text">{family.emptyLabel}</p>
           </div>
         ) : (
           list.map((connection) => (
@@ -157,6 +161,8 @@ function ConnectionCard({
   const needsReauth = REAUTH_STATUSES.has(connection.status);
   const healthy = HEALTHY_STATUSES.has(connection.status) && !needsReauth;
 
+  const text = useText();
+  const copy = text.remoteMailbox;
   const aliases = useQuery({
     queryKey: remoteMailboxKeys.aliases(connection.id),
     queryFn: () => listRemoteAliases(family, connection.id),
@@ -164,10 +170,10 @@ function ConnectionCard({
   });
   const aliasSummary = Array.isArray(aliases.data)
     ? aliases.data.length === 0
-      ? '无本地别名'
-      : `${aliases.data.length} 个别名`
+      ? copy.noAliases
+      : copy.aliasCount.replace('{count}', String(aliases.data.length))
     : selected
-      ? '别名加载中…'
+      ? copy.aliasesLoading
       : null;
   const tagSummary =
     Array.isArray(connection.tags) && connection.tags.length > 0
@@ -194,14 +200,14 @@ function ConnectionCard({
           <StatusPill ok={healthy}>{connection.status}</StatusPill>
         </div>
         <div className="automation-muted-cell">
-          {providerLabel(connection.provider_kind)}
+          {providerLabel(connection.provider_kind, text)}
           {connection.display_name ? ` · ${connection.display_name}` : ''}
         </div>
         {connection.note ? <div className="remote-account-alias">{connection.note}</div> : null}
-        {tagSummary ? <div className="remote-account-alias">标签：{tagSummary}</div> : null}
+        {tagSummary ? <div className="remote-account-alias">{copy.tagsPrefix.replace('{tags}', tagSummary)}</div> : null}
         {aliasSummary ? <div className="remote-account-alias">{aliasSummary}</div> : null}
         {connection.last_error ? <div className="automation-error-line">{connection.last_error}</div> : null}
-        {needsReauth ? <div className="automation-error-line">需要重新授权 / 更新 refresh token</div> : null}
+        {needsReauth ? <div className="automation-error-line">{copy.needsReauth}</div> : null}
       </button>
 
       <div className="remote-account-menu" ref={menuRef}>
@@ -209,30 +215,30 @@ function ConnectionCard({
           variant="ghost"
           size="sm"
           leadingIcon={<MoreHorizontal size={14} />}
-          aria-label={`${connection.address} 更多操作`}
+          aria-label={copy.moreActionsAria.replace('{address}', connection.address)}
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((value) => !value)}
         >
-          操作
+          {copy.actions}
         </Button>
         {menuOpen ? (
           <div className="remote-overflow-menu" role="menu">
             <button type="button" role="menuitem" disabled={syncPending} onClick={() => { setMenuOpen(false); onSync(); }}>
-              同步
+              {copy.sync}
             </button>
             <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onOpenMetadata(); }}>
-              编辑信息
+              {copy.editInfo}
             </button>
             <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onOpenAliases(); }}>
-              本地别名
+              {copy.localAliases}
             </button>
             {supportsCredentials ? (
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onOpenCredentials(); }}>
-                更新凭证
+                {copy.updateCredentials}
               </button>
             ) : null}
             <button type="button" role="menuitem" className="is-danger" onClick={() => { setMenuOpen(false); onDelete(); }}>
-              删除连接
+              {copy.deleteConnection}
             </button>
           </div>
         ) : null}

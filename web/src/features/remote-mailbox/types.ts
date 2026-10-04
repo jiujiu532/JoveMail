@@ -64,22 +64,29 @@ export type RemoteAlias = {
 
 export type ProviderOption = {
   value: ProviderKind;
+  advanced?: boolean;
+};
+
+export type LocalizedProviderOption = ProviderOption & {
   label: string;
   hint: string;
-  advanced?: boolean;
 };
 
 export type FamilyConfig = {
   family: RemoteFamily;
-  pageTitle: string;
-  pageDescription: string;
   providers: ProviderOption[];
   defaultProvider: ProviderKind;
-  secretLabel: (providerKind: string) => string;
   addressPlaceholder: string;
-  emptyLabel: string;
   supportsCredentialsUpdate: boolean;
   help: HelpBlock;
+};
+
+export type LocalizedFamily = Omit<FamilyConfig, 'providers'> & {
+  pageTitle: string;
+  pageDescription: string;
+  emptyLabel: string;
+  providers: LocalizedProviderOption[];
+  secretLabel: (providerKind: string) => string;
 };
 
 export type CreateConnectionInput = {

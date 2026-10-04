@@ -1,6 +1,7 @@
 import { Link2 } from 'lucide-react';
 import { InfoTip, SelectDropdown } from '../../components/shared';
-import { defaultScopesFor } from './familyConfig';
+import { useText } from '../../locales';
+import { defaultScopesFor, localizeFamily } from './familyConfig';
 import type { FamilyConfig, ProviderKind } from './types';
 
 type Props = {
@@ -46,29 +47,32 @@ export function ConnectionCreateForm({
   onResourceChange,
   onProxyUrlChange
 }: Props) {
-  const visibleProviders = config.providers.filter((item) => showAdvanced || !item.advanced);
-  const providerMeta = config.providers.find((item) => item.value === providerKind);
+  const text = useText();
+  const family = localizeFamily(config, text);
+  const copy = text.remoteMailbox;
+  const visibleProviders = family.providers.filter((item) => showAdvanced || !item.advanced);
+  const providerMeta = family.providers.find((item) => item.value === providerKind);
 
   return (
     <section className="automation-compose panel-inset">
       <div className="automation-compose-title">
         <Link2 size={16} />
-        <span>新建 {config.family === 'gmail' ? 'Gmail' : 'Outlook'} 连接</span>
-        <InfoTip text="添加后点「同步」才会拉取邮件。导入邮件在连接阅读器中查看，不会进入本地域名 Inbox 授权路径。" />
+        <span>{copy.createFormTitle.replace('{family}', config.family === 'gmail' ? 'Gmail' : 'Outlook')}</span>
+        <InfoTip text={copy.createFormTip} />
       </div>
 
       <div className="automation-form-grid">
         <label className="api-key-field">
           <span className="field-label-with-tip">
             Provider
-            <InfoTip text={providerMeta?.hint || '仅显示当前模块允许的 Provider。'} />
+            <InfoTip text={providerMeta?.hint || copy.providerHintFallback} />
           </span>
           <SelectDropdown
             className="form-select-dropdown"
             value={providerKind}
             ariaLabel="Provider"
             onChange={(next) => {
-              const matched = config.providers.find((item) => item.value === next);
+              const matched = family.providers.find((item) => item.value === next);
               if (!matched) return;
               onProviderKindChange(matched.value);
               onScopesChange(defaultScopesFor(matched.value));
@@ -80,8 +84,8 @@ export function ConnectionCreateForm({
         {config.family === 'gmail' ? (
           <label className="api-key-field remote-advanced-toggle">
             <span className="field-label-with-tip">
-              高级选项
-              <InfoTip text="通用 IMAP 仅作为 Gmail 页高级兼容项，不单独占侧边栏。" />
+              {copy.advancedOptions}
+              <InfoTip text={copy.advancedImapTip} />
             </span>
             <label className="remote-checkbox-row">
               <input
@@ -96,23 +100,23 @@ export function ConnectionCreateForm({
                   }
                 }}
               />
-              <span>显示通用 IMAP</span>
+              <span>{copy.showGenericImap}</span>
             </label>
           </label>
         ) : null}
 
         <label className="api-key-field">
-          <span>显示名称（可选）</span>
+          <span>{copy.displayNameOptional}</span>
           <input
             className="input"
             value={displayName}
             onChange={(event) => onDisplayNameChange(event.target.value)}
-            placeholder={config.family === 'gmail' ? '工作 Gmail' : '工作 Outlook'}
+            placeholder={config.family === 'gmail' ? copy.displayNameGmail : copy.displayNameOutlook}
           />
         </label>
 
         <label className="api-key-field">
-          <span>邮箱地址</span>
+          <span>{copy.address}</span>
           <input
             className="input"
             value={address}
@@ -125,7 +129,7 @@ export function ConnectionCreateForm({
           <label className="api-key-field">
             <span className="field-label-with-tip">
               Client ID
-              <InfoTip text="与 refresh token 绑定的应用 client_id。" />
+              <InfoTip text={copy.clientIdTip} />
             </span>
             <input
               className="input mono-input"
@@ -139,8 +143,8 @@ export function ConnectionCreateForm({
 
         <label className="api-key-field">
           <span className="field-label-with-tip">
-            {config.secretLabel(providerKind)}
-            <InfoTip text={providerMeta?.hint || '凭据加密保存，列表不会完整回显。'} />
+            {family.secretLabel(providerKind)}
+            <InfoTip text={providerMeta?.hint || copy.secretHintFallback} />
           </span>
           <input
             className="input"
@@ -159,7 +163,7 @@ export function ConnectionCreateForm({
               <input className="input mono-input" value={scopes} onChange={(event) => onScopesChange(event.target.value)} />
             </label>
             <label className="api-key-field">
-              <span>Resource（可选）</span>
+              <span>{copy.resourceOptional}</span>
               <input
                 className="input mono-input"
                 value={resource}
@@ -171,14 +175,14 @@ export function ConnectionCreateForm({
 
         <label className="api-key-field">
           <span className="field-label-with-tip">
-            出站代理（可选）
-            <InfoTip text="Token 刷新与 Graph/IMAP 取信走同一代理。支持 http/https/socks5；可用 {mail} 代入邮箱地址。含密码时仅写入，列表只显示脱敏 host。" />
+            {copy.proxyOptional}
+            <InfoTip text={copy.proxyTip} />
           </span>
           <input
             className="input mono-input"
             value={proxyUrl}
             onChange={(event) => onProxyUrlChange(event.target.value)}
-            placeholder="socks5://user:pass@host:1080 或 http://{mail}:pass@host:8080"
+            placeholder={copy.proxyPlaceholder}
             autoComplete="off"
           />
         </label>

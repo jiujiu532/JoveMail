@@ -96,11 +96,11 @@ const DEFAULT_API_KEY_STATUS: ApiKeySelectorStatus = {
   hasSavedSelection: false
 };
 
-const TOC_ITEMS = buildApiDocsTocItems(true);
 const SPY_IDS = buildApiDocsSpyIds(true);
 
 export function APIDocsPage() {
   const text = useText();
+  const tocItems = buildApiDocsTocItems(true, text.apiDocs);
   const language = useAppStore((state) => state.language);
   const browserBaseURL = window.location.origin;
   const installStatus = useQuery({ queryKey: ['install-status'], queryFn: () => api<InstallStatus>('/api/install/status'), retry: false });
@@ -610,7 +610,7 @@ export function APIDocsPage() {
 
       <div className="api-docs-doc-layout">
         <ApiDocsToc
-          items={TOC_ITEMS}
+          items={tocItems}
           activeId={activeId}
           mobileOpen={tocMobileOpen}
           onToggleMobile={() => setTocMobileOpen((value) => !value)}

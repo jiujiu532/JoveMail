@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { DialogShell } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { useText } from '../../locales';
 import { ConnectionCreateForm } from './ConnectionCreateForm';
-import { defaultScopesFor, isProviderAllowed, secretKindFor } from './familyConfig';
+import { defaultScopesFor, isProviderAllowed, localizeFamily, secretKindFor } from './familyConfig';
 import { createRemoteConnection } from './remoteMailboxApi';
 import type { FamilyConfig, ProviderKind } from './types';
 
@@ -16,6 +17,9 @@ type Props = {
 };
 
 export function ConnectionCreateDialog({ open, config, onClose }: Props) {
+  const text = useText();
+  const copy = text.remoteMailbox;
+  const family = localizeFamily(config, text);
   const queryClient = useQueryClient();
   const [providerKind, setProviderKind] = useState<ProviderKind>(config.defaultProvider);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -48,7 +52,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
   const createConnection = useMutation({
     mutationFn: () => {
       if (!isProviderAllowed(config.family, providerKind)) {
-        throw new Error('该 Provider 不属于当前管理模块');
+        throw new Error(copy.providerNotInModule);
       }
       return createRemoteConnection(config.family, {
         provider_kind: providerKind,
@@ -63,7 +67,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
       });
     },
     onSuccess: async () => {
-      toast.success('连接已创建');
+      toast.success(copy.created);
       await queryClient.invalidateQueries({ queryKey: ['remote-connections', config.family] });
       onClose();
     },
@@ -84,15 +88,15 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
       onClose={onClose}
       className="modal-panel remote-dialog-panel"
       titleId="remote-create-title"
-      ariaLabel={`添加 ${config.pageTitle} 连接`}
+      ariaLabel={copy.createAria.replace('{title}', family.pageTitle)}
     >
       <div className="remote-dialog-header">
         <div>
-          <h2 id="remote-create-title">添加连接</h2>
-          <p>{config.pageTitle}</p>
+          <h2 id="remote-create-title">{copy.addConnection}</h2>
+          <p>{family.pageTitle}</p>
         </div>
-        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} aria-label="关闭">
-          关闭
+        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} aria-label={text.common.close}>
+          {text.common.close}
         </Button>
       </div>
 
@@ -120,7 +124,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
 
       <div className="remote-dialog-footer">
         <Button variant="ghost" size="sm" onClick={onClose}>
-          取消
+          {text.common.cancel}
         </Button>
         <Button
           variant="primary"
@@ -129,7 +133,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
           disabled={createDisabled}
           onClick={() => createConnection.mutate()}
         >
-          添加连接
+          {copy.addConnection}
         </Button>
       </div>
     </DialogShell>

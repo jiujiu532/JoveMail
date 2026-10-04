@@ -12,6 +12,7 @@ import {
   type DocEndpoint,
   type DocResourceGroup
 } from '../lib/apiDocs';
+import { useText } from '../locales';
 import type { Language } from '../store';
 
 type AuthFilter = 'all' | DocAuth;
@@ -24,6 +25,7 @@ type ApiDocsReferenceProps = {
 };
 
 export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint }: ApiDocsReferenceProps) {
+  const docs = useText().apiDocs;
   const [query, setQuery] = useState('');
   const [authFilter, setAuthFilter] = useState<AuthFilter>('all');
 
@@ -74,9 +76,9 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
     <DocsChapter
       id="reference"
       index={index}
-      title="接口速查"
+      title={docs.referenceTitle}
       className="api-docs-chapter"
-      lead="若你在写自动化脚本或 Agent，优先使用标注为「API Key 可调」的端点。标注「仅网页会话」的接口只能在已登录控制台中调用，不能用 X-API-Key 从脚本调用。"
+      lead={docs.referenceLead}
       unboxed
     >
       <div className="api-docs-reference-toolbar">
@@ -87,16 +89,16 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
             className="input"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={language === 'zh-CN' ? '搜索方法、路径或描述…' : 'Search method, path, or description…'}
+            placeholder={docs.referenceSearch}
           />
         </label>
-        <div className="api-docs-reference-filters" role="group" aria-label="按认证筛选">
+        <div className="api-docs-reference-filters" role="group" aria-label={docs.referenceFilterAria}>
           {(
             [
-              ['all', `全部 (${counts.all})`],
-              ['apiKey', `API Key (${counts.apiKey})`],
-              ['session', `仅会话 (${counts.session})`],
-              ['public', `公开 (${counts.public})`]
+              ['all', docs.referenceFilterAll.replace('{count}', String(counts.all))],
+              ['apiKey', docs.referenceFilterApiKey.replace('{count}', String(counts.apiKey))],
+              ['session', docs.referenceFilterSession.replace('{count}', String(counts.session))],
+              ['public', docs.referenceFilterPublic.replace('{count}', String(counts.public))]
             ] as Array<[AuthFilter, string]>
           ).map(([value, label]) => (
             <button
@@ -112,7 +114,7 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
       </div>
 
       {groups.length === 0 ? (
-        <div className="api-docs-reference-empty">没有匹配的接口。</div>
+        <div className="api-docs-reference-empty">{docs.referenceEmpty}</div>
       ) : (
         <div className="api-docs-reference-groups">
           {groups.map(({ group, items }) => (
@@ -148,6 +150,7 @@ function ReferenceRow({
   language: Language;
   onTryEndpoint?: (endpoint: DocEndpoint) => void;
 }) {
+  const docs = useText().apiDocs;
   const canTry = Boolean(onTryEndpoint) && (endpoint.auth === 'public' || endpoint.auth === 'apiKey');
   return (
     <div className="api-docs-reference-row">
@@ -159,15 +162,15 @@ function ReferenceRow({
         </div>
       </div>
       <div className="api-docs-reference-row-side">
-        <AuthPill auth={endpoint.auth} language={language} />
+        <AuthPill auth={endpoint.auth} />
         {canTry ? (
           <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={() => onTryEndpoint?.(endpoint)}>
-            {language === 'zh-CN' ? '在试调台打开' : 'Open in try-it'}
+            {docs.tryItOpen}
           </button>
         ) : endpoint.auth === 'session' ? (
           <span className="api-docs-reference-locked-hint">
             <Lock size={13} />
-            {language === 'zh-CN' ? '仅会话' : 'Session only'}
+            {docs.sessionOnly}
           </span>
         ) : null}
       </div>
@@ -175,24 +178,19 @@ function ReferenceRow({
   );
 }
 
-function AuthPill({ auth, language }: { auth: DocAuth; language: Language }) {
+function AuthPill({ auth }: { auth: DocAuth }) {
+  const docs = useText().apiDocs;
   if (auth === 'apiKey') {
-    return <span className="api-docs-auth-pill api-docs-auth-pill-apikey">API Key 可调</span>;
+    return <span className="api-docs-auth-pill api-docs-auth-pill-apikey">{docs.authApiKeyCallable}</span>;
   }
   if (auth === 'session') {
     return (
       <span className="api-docs-auth-pill api-docs-auth-pill-session">
         <Lock size={12} />
-        仅网页会话
-        <InfoTip
-          text={
-            language === 'zh-CN'
-              ? '此接口只能在已登录的网页会话中调用，不能用 X-API-Key 从脚本调用。'
-              : 'This endpoint requires a signed-in web session and cannot be called with X-API-Key from a script.'
-          }
-        />
+        {docs.sessionOnlyWeb}
+        <InfoTip text={docs.authSessionTip} />
       </span>
     );
   }
-  return <span className="api-docs-auth-pill">公开</span>;
+  return <span className="api-docs-auth-pill">{docs.authPublic}</span>;
 }

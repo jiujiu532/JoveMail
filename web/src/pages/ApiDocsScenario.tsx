@@ -4,6 +4,7 @@ import { DocsChapter } from '../components/layout/DocsChapterHead';
 import { generateCode, codeGenLabel, type CodeGenLang, type CodeGenRequest } from '../lib/codegen';
 import type { DocEndpoint } from '../lib/apiDocs';
 import { endpointTitle, explorerDefaults } from '../lib/apiDocs';
+import { useText } from '../locales';
 import type { Language } from '../store';
 
 export type ScenarioStep = {
@@ -48,13 +49,14 @@ export function ScenarioSection({
   apiBase,
   onTryEndpoint
 }: ScenarioSectionProps) {
+  const docs = useText().apiDocs;
   const exampleSteps = steps.filter((step) => step.endpoint && !step.sessionOnly);
   const paramSteps = steps.filter((step) => step.endpoint);
 
   return (
     <DocsChapter id={id} index={index} title={title} className="api-docs-chapter" lead={applicable}>
       <div className="api-docs-scenario-block">
-        <h3>前置条件</h3>
+        <h3>{docs.scenarioPrereq}</h3>
         <ul className="api-docs-bullet-list">
           {prerequisites.map((item) => (
             <li key={item}>{item}</li>
@@ -63,7 +65,7 @@ export function ScenarioSection({
       </div>
 
       <div className="api-docs-scenario-block">
-        <h3>流程</h3>
+        <h3>{docs.scenarioFlow}</h3>
         {diagram}
         <ol className="api-docs-step-list">
           {steps.map((step, index) => (
@@ -87,7 +89,7 @@ export function ScenarioSection({
               )}
               {step.sessionOnly && (
                 <p className="api-docs-session-only-note">
-                  此步骤仅 Web 会话可用，不能用 X-API-Key 从脚本调用。
+                  {docs.sessionOnlyNote}
                 </p>
               )}
             </li>
@@ -96,10 +98,10 @@ export function ScenarioSection({
       </div>
 
       <div className="api-docs-scenario-block">
-        <h3>完整示例</h3>
+        <h3>{docs.scenarioExample}</h3>
         {exampleSteps.length === 0 ? (
           <p className="api-docs-chapter-lead">
-            本场景的管理步骤需在 Web 控制台完成；自动化可调步骤见下方流程按钮与接口速查。
+            {docs.scenarioExampleEmpty}
           </p>
         ) : (
           exampleSteps.map((step) => (
@@ -113,7 +115,6 @@ export function ScenarioSection({
               <ScenarioCodeBlocks
                 endpoint={step.endpoint!}
                 apiBase={apiBase}
-                language={language}
                 bodyTemplateOverride={step.bodyTemplateOverride}
               />
             </div>
@@ -122,9 +123,9 @@ export function ScenarioSection({
       </div>
 
       <div className="api-docs-scenario-block">
-        <h3>关键参数</h3>
+        <h3>{docs.scenarioParams}</h3>
         {paramSteps.length === 0 ? (
-          <p className="api-docs-chapter-lead">本场景无可直接填入试调台的参数模板；会话侧步骤请在控制台操作。</p>
+          <p className="api-docs-chapter-lead">{docs.scenarioParamsEmpty}</p>
         ) : (
           <div className="api-docs-param-list">
             {paramSteps.map((step) => {
@@ -136,7 +137,7 @@ export function ScenarioSection({
                   <div className="api-docs-param-card-head">
                     <span className={`method-badge method-${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
                     <code>{endpoint.path}</code>
-                    <span className="api-docs-param-auth">{authLabelZh(endpoint.auth)}</span>
+                    <span className="api-docs-param-auth">{authLabel(endpoint.auth, docs)}</span>
                   </div>
                   <p>{step.description}</p>
                   {defaults.query && (
@@ -169,7 +170,7 @@ export function ScenarioSection({
       {extra}
 
       <div className="api-docs-scenario-block">
-        <h3>常见失败与处理</h3>
+        <h3>{docs.scenarioPitfalls}</h3>
         <div className="api-docs-pitfall-list">
           {pitfalls.map((item) => (
             <div key={item.symptom} className="api-docs-pitfall">
@@ -183,10 +184,10 @@ export function ScenarioSection({
   );
 }
 
-function authLabelZh(auth: DocEndpoint['auth']) {
+function authLabel(auth: DocEndpoint['auth'], docs: ReturnType<typeof useText>['apiDocs']) {
   if (auth === 'apiKey') return 'API Key';
-  if (auth === 'session') return '仅网页会话';
-  return '公开';
+  if (auth === 'session') return docs.sessionOnlyWeb;
+  return docs.authPublic;
 }
 
 export function ScenarioTryButton({
@@ -198,9 +199,10 @@ export function ScenarioTryButton({
   language: Language;
   onTry: () => void;
 }) {
+  const docs = useText().apiDocs;
   return (
     <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={onTry}>
-      {language === 'zh-CN' ? '在试调台打开' : 'Open in try-it'}
+      {docs.tryItOpen}
       <ArrowRight size={14} />
       <span className="api-docs-scenario-try-meta">
         {endpoint.method} {endpointTitle(endpoint, language)}
@@ -212,14 +214,13 @@ export function ScenarioTryButton({
 function ScenarioCodeBlocks({
   endpoint,
   apiBase,
-  language,
   bodyTemplateOverride
 }: {
   endpoint: DocEndpoint;
   apiBase: string;
-  language: Language;
   bodyTemplateOverride?: string;
 }) {
+  const docs = useText().apiDocs;
   const [lang, setLang] = useState<CodeGenLang>('curl');
   const request = useMemo(
     () => buildScenarioCodeRequest(endpoint, apiBase, bodyTemplateOverride),
@@ -229,7 +230,7 @@ function ScenarioCodeBlocks({
 
   return (
     <div className="api-docs-scenario-code">
-      <div className="api-docs-codegen-tabs" role="tablist" aria-label={language === 'zh-CN' ? '示例语言' : 'Example language'}>
+      <div className="api-docs-codegen-tabs" role="tablist" aria-label={docs.exampleLanguage}>
         {CODE_LANGS.map((item) => (
           <button
             key={item}

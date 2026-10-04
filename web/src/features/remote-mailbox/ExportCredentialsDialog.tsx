@@ -3,6 +3,8 @@ import { Download, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { DialogShell, Field } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { useText } from '../../locales';
+import { localizeFamily } from './familyConfig';
 import { exportSelectedRemoteConnections, verifyRemoteExportPassword } from './remoteMailboxApi';
 import type { FamilyConfig } from './types';
 
@@ -26,6 +28,9 @@ function downloadTextFile(filename: string, content: string) {
 }
 
 export function ExportCredentialsDialog({ open, config, connectionIds, onClose }: Props) {
+  const text = useText();
+  const copy = text.remoteMailbox;
+  const family = localizeFamily(config, text);
   const [password, setPassword] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -43,22 +48,22 @@ export function ExportCredentialsDialog({ open, config, connectionIds, onClose }
     setPending(true);
     try {
       const verified = await verifyRemoteExportPassword(password);
-      const text = await exportSelectedRemoteConnections(config.family, connectionIds, verified.verify_token);
-      const exported = text.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
+      const payload = await exportSelectedRemoteConnections(config.family, connectionIds, verified.verify_token);
+      const exported = payload.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
       if (exported === 0) {
-        toast.error('没有可导出的连接（可能已删除或无权访问）');
+        toast.error(copy.nothingToExport);
         return;
       }
       const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
-      downloadTextFile(`remote_connections_${config.family}_${stamp}.txt`, text);
+      downloadTextFile(`remote_connections_${config.family}_${stamp}.txt`, payload);
       toast.success(
         exported === connectionIds.length
-          ? `已导出 ${exported} 个连接凭据`
-          : `已导出 ${exported}/${connectionIds.length} 个连接凭据`
+          ? copy.exportedAll.replace('{count}', String(exported))
+          : copy.exportedPartial.replace('{exported}', String(exported)).replace('{total}', String(connectionIds.length))
       );
       onClose();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '导出失败');
+      toast.error(err instanceof Error ? err.message : copy.exportFailed);
     } finally {
       setPending(false);
     }
@@ -72,33 +77,32 @@ export function ExportCredentialsDialog({ open, config, connectionIds, onClose }
       }}
       className="modal-panel remote-dialog-panel"
       titleId="remote-export-title"
-      ariaLabel="导出远程连接凭据"
+      ariaLabel={copy.exportAria}
     >
       <div className="remote-dialog-header">
         <div>
-          <h2 id="remote-export-title">导出凭据</h2>
+          <h2 id="remote-export-title">{copy.exportTitle}</h2>
           <p>
-            将导出已选 {connectionIds.length} 个{config.pageTitle}连接为 TXT（email----password----client_id----refresh_token）。
-            需再次输入登录密码。
+            {copy.exportDesc.replace('{count}', String(connectionIds.length)).replace('{title}', family.pageTitle)}
           </p>
         </div>
-        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} disabled={pending} aria-label="关闭">
-          关闭
+        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} disabled={pending} aria-label={text.common.close}>
+          {text.common.close}
         </Button>
       </div>
 
       <div className="remote-dialog-body" style={{ display: 'grid', gap: 12 }}>
         <Field
-          label="登录密码"
+          label={copy.loginPassword}
           type="password"
           value={password}
           onChange={setPassword}
           required
-          hint="仅用于二次验证，不会写入导出文件。"
+          hint={copy.loginPasswordHint}
         />
         <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
           <Button variant="ghost" size="sm" onClick={onClose} disabled={pending}>
-            取消
+            {text.common.cancel}
           </Button>
           <Button
             variant="primary"
@@ -109,7 +113,7 @@ export function ExportCredentialsDialog({ open, config, connectionIds, onClose }
               void submit();
             }}
           >
-            {pending ? '导出中…' : '验证并下载'}
+            {pending ? copy.exporting : copy.verifyAndDownload}
           </Button>
         </div>
       </div>

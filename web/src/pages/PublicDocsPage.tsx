@@ -11,6 +11,7 @@ import {
   fetchOpenAPIDocument
 } from '../lib/apiDocs';
 import { slimPublicDocsMarkdown } from '../lib/publicDocs';
+import { useText } from '../locales';
 import { useAppStore } from '../store';
 import { ApiDocsArticle } from './ApiDocsArticle';
 import { ApiDocsHero } from './ApiDocsHero';
@@ -23,7 +24,6 @@ type PublicDocsPageProps = {
   signedIn?: boolean;
 };
 
-const PUBLIC_TOC_ITEMS = buildApiDocsTocItems(false);
 const PUBLIC_SPY_IDS = buildApiDocsSpyIds(false);
 
 async function fetchDocsMarkdown() {
@@ -46,6 +46,8 @@ async function fetchDocsMarkdown() {
 
 export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
   const language = useAppStore((state) => state.language);
+  const text = useText();
+  const tocItems = buildApiDocsTocItems(false, text.apiDocs);
   const apiBase = window.location.origin;
   const markdownURL = new URL(API_DOCS_MD_PATH, apiBase).href;
   const skillURL = new URL(API_SKILL_MD_PATH, apiBase).href;
@@ -72,7 +74,7 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
         <ApiDocsHero markdownURL={markdownURL} skillURL={skillURL} prompt={prompt} markdown={slimmedMarkdown} />
         <div className="api-docs-doc-layout">
           <ApiDocsToc
-            items={PUBLIC_TOC_ITEMS}
+            items={tocItems}
             activeId={activeId}
             mobileOpen={tocMobileOpen}
             onToggleMobile={() => setTocMobileOpen((value) => !value)}

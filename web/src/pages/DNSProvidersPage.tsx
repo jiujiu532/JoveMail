@@ -15,6 +15,7 @@ import { api, postJSON } from '../api';
 import { ConfirmModal, EmptyState, SelectDropdown, StatusPill, TitleWithHelp } from '../components/shared';
 import { Button, PageHeader, Panel } from '../components/ui';
 import { dnsHelp } from '../lib/automationHelp';
+import { dnsErrorMessage } from '../lib/dnsErrors';
 import { useText } from '../locales';
 import '../styles/automation.css';
 
@@ -61,7 +62,7 @@ export function DNSProvidersPage() {
 
   const [provider, setProvider] = useState('cloudflare');
   const [authType, setAuthType] = useState('token');
-  const [displayName, setDisplayName] = useState('Cloudflare 主账号');
+  const [displayName, setDisplayName] = useState('');
   const [secret, setSecret] = useState('');
   const [apiSecret, setAPISecret] = useState('');
   const [email, setEmail] = useState('');
@@ -109,15 +110,19 @@ export function DNSProvidersPage() {
 
   const activeStep = !selectedProviderId ? 1 : !(zoneId || zoneName) ? 2 : lastChanges.length || lastSummary ? 4 : 3;
 
+  const dns = text.dns;
+  const defaultCloudflareName = dns.defaultCloudflareName;
+  const defaultSpaceshipName = dns.defaultSpaceshipName;
+
   useEffect(() => {
     if (provider === 'cloudflare') {
       setAuthType((t) => (t === 'spaceship' ? 'token' : t));
-      setDisplayName((c) => (c.includes('Spaceship') ? 'Cloudflare 主账号' : c));
+      setDisplayName((c) => (!c.trim() || c === defaultSpaceshipName ? defaultCloudflareName : c));
     } else {
       setAuthType('spaceship');
-      setDisplayName((c) => (c.includes('Cloudflare') ? 'Spaceship 主账号' : c));
+      setDisplayName((c) => (!c.trim() || c === defaultCloudflareName ? defaultSpaceshipName : c));
     }
-  }, [provider]);
+  }, [defaultCloudflareName, defaultSpaceshipName, provider]);
 
   useEffect(() => {
     if (list.length === 0) setShowAddAccount(true);
@@ -136,9 +141,9 @@ export function DNSProvidersPage() {
     onSuccess: async (created) => {
       const row = created as DNSProvider & { validation_error?: string };
       if (row.validation_error) {
-        toast.message('账号已保存，但校验未通过', { description: row.validation_error });
+        toast.message(dns.savedUnvalidated, { description: row.validation_error });
       } else {
-        toast.success('DNS 账号已添加');
+        toast.success(dns.accountAdded);
       }
       setSecret('');
       setAPISecret('');
@@ -147,19 +152,19 @@ export function DNSProvidersPage() {
       await queryClient.invalidateQueries({ queryKey: ['dns-providers'] });
       if (row.id) setSelectedProviderId(row.id);
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: (err: Error) => toast.error(dnsErrorMessage(err, text))
   });
 
   const validateProvider = useMutation({
     mutationFn: () => postJSON(`/api/dns-providers/${selectedProviderId}/validate`, {}),
-    onSuccess: () => toast.success('凭据校验通过'),
-    onError: (err: Error) => toast.error(err.message)
+    onSuccess: () => toast.success(dns.validated),
+    onError: (err: Error) => toast.error(dnsErrorMessage(err, text))
   });
 
   const createChangeSet = useMutation({
     mutationFn: () => {
-      if (!selectedProviderId) throw new Error('请选择 DNS 账号');
-      if (!zoneName.trim()) throw new Error('请选择或填写 Zone');
+      if (!selectedProviderId) throw new Error(dns.pickAccount);
+      if (!zoneName.trim()) throw new Error(dns.pickOrFillZone);
       const cleaned = desired
         .map((r) => ({
           type: r.type.trim().toUpperCase(),
@@ -186,25 +191,25 @@ export function DNSProvidersPage() {
       setLastSummary(payload.summary || '');
       const deletes = Number(payload.delete_count || 0);
       if (deletes > 0) {
-        toast.message(payload.summary || 'Change-set 已预览', {
-          description: `包含 ${deletes} 条删除，Apply 前请确认`
+        toast.message(payload.summary || dns.previewed, {
+          description: dns.previewDeletes.replace('{count}', String(deletes))
         });
       } else {
-        toast.success(payload.summary || 'Change-set 已预览');
+        toast.success(payload.summary || dns.previewed);
       }
       await queryClient.invalidateQueries({ queryKey: ['dns-change-sets'] });
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: (err: Error) => toast.error(dnsErrorMessage(err, text))
   });
 
   const applyChangeSet = useMutation({
     mutationFn: (id: number) => postJSON(`/api/dns-change-sets/${id}/apply`, {}),
     onSuccess: async () => {
-      toast.success('DNS 变更已应用');
+      toast.success(dns.applied);
       await queryClient.invalidateQueries({ queryKey: ['dns-change-sets'] });
       await queryClient.invalidateQueries({ queryKey: ['dns-provider-records', selectedProviderId] });
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: (err: Error) => toast.error(dnsErrorMessage(err, text))
   });
 
   const requestApply = (row: DNSChangeSet) => {
@@ -235,7 +240,7 @@ export function DNSProvidersPage() {
   const applyJoveMailPreset = () => {
     const host = zoneName ? `mail.${zoneName}` : 'mail.example.com';
     setDesired([{ type: 'MX', name: '@', content: host, ttl: 300, priority: 10 }]);
-    toast.message('已填入 JoveMail MX 模板');
+    toast.message(dns.mxPresetFilled);
   };
 
   const canCreateAccount = Boolean(
@@ -256,16 +261,16 @@ export function DNSProvidersPage() {
     <div className="automation-page dns-page">
       <Panel className="automation-panel dns-panel">
         <PageHeader
-          title={<TitleWithHelp title="DNS 管理" help={dnsHelp} />}
-          description="先接账号，再选 Zone，对比现网与期望记录后 Apply。域名登记仍走「域名管理」。"
+          title={<TitleWithHelp title={dns.title} help={dnsHelp} />}
+          description={dns.desc}
         />
 
-        <nav className="dns-stepper" aria-label="DNS 流程">
+        <nav className="dns-stepper" aria-label={dns.stepperAria}>
           {[
-            { n: 1, label: '账号' },
-            { n: 2, label: 'Zone' },
-            { n: 3, label: '记录' },
-            { n: 4, label: '预览应用' }
+            { n: 1, label: dns.stepAccount },
+            { n: 2, label: dns.stepZone },
+            { n: 3, label: dns.stepRecords },
+            { n: 4, label: dns.stepPreview }
           ].map((step) => (
             <div key={step.n} className={`dns-step ${activeStep >= step.n ? 'is-active' : ''} ${activeStep > step.n ? 'is-done' : ''}`}>
               <span className="dns-step-index">{activeStep > step.n ? <CheckCircle2 size={14} /> : step.n}</span>
@@ -278,8 +283,8 @@ export function DNSProvidersPage() {
         <section className="dns-section">
           <div className="dns-section-head">
             <div>
-              <h3 className="dns-section-title">账号</h3>
-              <p className="dns-section-desc">Cloudflare 或 Spaceship 凭据，加密保存后不会回显。</p>
+              <h3 className="dns-section-title">{dns.stepAccount}</h3>
+              <p className="dns-section-desc">{dns.accountDesc}</p>
             </div>
             <Button
               variant="secondary"
@@ -287,7 +292,7 @@ export function DNSProvidersPage() {
               leadingIcon={<Plus size={14} />}
               onClick={() => setShowAddAccount((v) => !v)}
             >
-              {showAddAccount ? '收起' : '添加账号'}
+              {showAddAccount ? dns.collapse : dns.addAccount}
             </Button>
           </div>
 
@@ -295,11 +300,11 @@ export function DNSProvidersPage() {
             <div className="dns-card dns-add-card">
               <div className="dns-field-grid">
                 <label className="dns-field">
-                  <span>服务商</span>
+                  <span>{dns.fieldProvider}</span>
                   <SelectDropdown
                     className="form-select-dropdown"
                     value={provider}
-                    ariaLabel="DNS 服务商"
+                    ariaLabel={dns.providerAria}
                     onChange={setProvider}
                     options={[
                       { value: 'cloudflare', label: 'Cloudflare' },
@@ -309,11 +314,11 @@ export function DNSProvidersPage() {
                 </label>
                 {provider === 'cloudflare' ? (
                   <label className="dns-field">
-                    <span>认证方式</span>
+                    <span>{dns.fieldAuth}</span>
                     <SelectDropdown
                       className="form-select-dropdown"
                       value={authType}
-                      ariaLabel="Cloudflare 认证方式"
+                      ariaLabel={dns.cloudflareAuthAria}
                       onChange={setAuthType}
                       options={[
                         { value: 'token', label: 'API Token' },
@@ -323,12 +328,12 @@ export function DNSProvidersPage() {
                   </label>
                 ) : (
                   <label className="dns-field">
-                    <span>认证方式</span>
+                    <span>{dns.fieldAuth}</span>
                     <div className="dns-static-value">API Key + Secret</div>
                   </label>
                 )}
                 <label className="dns-field dns-field-wide">
-                  <span>显示名称</span>
+                  <span>{dns.fieldDisplayName}</span>
                   <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
                 </label>
                 <label className="dns-field dns-field-wide">
@@ -339,7 +344,7 @@ export function DNSProvidersPage() {
                 </label>
                 {provider === 'cloudflare' && authType === 'api_key' ? (
                   <label className="dns-field dns-field-wide">
-                    <span>账号 Email</span>
+                    <span>{dns.fieldAccountEmail}</span>
                     <input className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
                   </label>
                 ) : null}
@@ -352,7 +357,7 @@ export function DNSProvidersPage() {
               </div>
               <div className="dns-card-actions">
                 <Button variant="ghost" size="sm" onClick={() => setShowAddAccount(false)}>
-                  取消
+                  {text.common.cancel}
                 </Button>
                 <Button
                   variant="primary"
@@ -361,20 +366,20 @@ export function DNSProvidersPage() {
                   disabled={createProvider.isPending || !canCreateAccount}
                   onClick={() => createProvider.mutate()}
                 >
-                  保存账号
+                  {dns.saveAccount}
                 </Button>
               </div>
             </div>
           ) : null}
 
           {providers.isError ? (
-            <EmptyState label={providers.error.message} />
+            <EmptyState label={dnsErrorMessage(providers.error, text)} />
           ) : providers.isLoading ? (
             <EmptyState label={text.common.loading} />
           ) : list.length === 0 ? (
-            <div className="dns-empty-hint">还没有账号。点右上角「添加账号」开始。</div>
+            <div className="dns-empty-hint">{dns.emptyAccounts}</div>
           ) : (
-            <div className="dns-account-grid" role="listbox" aria-label="DNS 账号列表">
+            <div className="dns-account-grid" role="listbox" aria-label={dns.accountListAria}>
               {list.map((row) => {
                 const active = selectedProviderId === row.id;
                 return (
@@ -402,7 +407,7 @@ export function DNSProvidersPage() {
                         {row.auth_type ? ` · ${row.auth_type}` : ''}
                       </span>
                     </span>
-                    <StatusPill ok={row.enabled}>{row.enabled ? '启用' : '停用'}</StatusPill>
+                    <StatusPill ok={row.enabled}>{row.enabled ? dns.enabled : dns.disabled}</StatusPill>
                   </button>
                 );
               })}
@@ -414,8 +419,8 @@ export function DNSProvidersPage() {
         <section className={`dns-section ${!selectedProviderId ? 'is-disabled' : ''}`}>
           <div className="dns-section-head">
             <div>
-              <h3 className="dns-section-title">Zone 与记录</h3>
-              <p className="dns-section-desc">选择 Zone，对照现网记录编辑期望结果，再生成 diff。</p>
+              <h3 className="dns-section-title">{dns.zoneAndRecords}</h3>
+              <p className="dns-section-desc">{dns.zoneAndRecordsDesc}</p>
             </div>
             <div className="dns-toolbar">
               <Button
@@ -425,7 +430,7 @@ export function DNSProvidersPage() {
                 disabled={!selectedProviderId || validateProvider.isPending}
                 onClick={() => validateProvider.mutate()}
               >
-                校验
+                {dns.validate}
               </Button>
               <Button
                 variant="secondary"
@@ -434,18 +439,18 @@ export function DNSProvidersPage() {
                 disabled={!selectedProviderId || zones.isFetching}
                 onClick={() => queryClient.invalidateQueries({ queryKey: ['dns-provider-zones', selectedProviderId] })}
               >
-                刷新 Zone
+                {dns.refreshZones}
               </Button>
             </div>
           </div>
 
           {!selectedProviderId ? (
-            <div className="dns-empty-hint">请先在上方选择一个 DNS 账号。</div>
+            <div className="dns-empty-hint">{dns.pickAccountFirst}</div>
           ) : (
             <>
               <div className="dns-zone-bar">
                 <label className="dns-field">
-                  <span>Zone 列表</span>
+                  <span>{dns.zoneList}</span>
                   <SelectDropdown
                     className="form-select-dropdown"
                     value={zoneId || zoneName}
@@ -454,7 +459,7 @@ export function DNSProvidersPage() {
                     options={[
                       {
                         value: '',
-                        label: zones.isFetching ? '加载中…' : zoneList.length ? '选择 Zone' : '无 Zone / 手动填'
+                        label: zones.isFetching ? dns.loadingZones : zoneList.length ? dns.selectZone : dns.noZoneManual
                       },
                       ...zoneList.map((z) => ({
                         value: z.id || z.name,
@@ -464,7 +469,7 @@ export function DNSProvidersPage() {
                   />
                 </label>
                 <label className="dns-field">
-                  <span>Zone 域名</span>
+                  <span>{dns.zoneDomain}</span>
                   <input
                     className="input"
                     value={zoneName}
@@ -474,19 +479,19 @@ export function DNSProvidersPage() {
                 </label>
                 {!selected || selected.provider === 'cloudflare' ? (
                   <label className="dns-field">
-                    <span>Cloudflare Zone ID</span>
-                    <input className="input mono-input" value={zoneId} onChange={(e) => setZoneId(e.target.value)} placeholder="可选，选列表会自动填" />
+                    <span>{dns.zoneIdLabel}</span>
+                    <input className="input mono-input" value={zoneId} onChange={(e) => setZoneId(e.target.value)} placeholder={dns.zoneIdOptional} />
                   </label>
                 ) : null}
               </div>
-              {zones.isError ? <p className="dns-inline-error">{(zones.error as Error).message}</p> : null}
+              {zones.isError ? <p className="dns-inline-error">{dnsErrorMessage(zones.error, text)}</p> : null}
 
               <div className="dns-records-split">
                 <div className="dns-card">
                   <div className="dns-card-head">
                     <div className="dns-card-title">
                       <Layers3 size={15} aria-hidden />
-                      <span>现网记录</span>
+                      <span>{dns.liveRecords}</span>
                     </div>
                     <Button
                       variant="ghost"
@@ -497,27 +502,27 @@ export function DNSProvidersPage() {
                         queryClient.invalidateQueries({ queryKey: ['dns-provider-records', selectedProviderId] })
                       }
                     >
-                      刷新
+                      {text.common.refresh}
                     </Button>
                   </div>
                   {!(zoneId || zoneName) ? (
-                    <div className="dns-empty-hint">先选 Zone。</div>
+                    <div className="dns-empty-hint">{dns.pickZoneFirst}</div>
                   ) : records.isError ? (
-                    <div className="dns-empty-hint is-error">{(records.error as Error).message}</div>
+                    <div className="dns-empty-hint is-error">{dnsErrorMessage(records.error, text)}</div>
                   ) : records.isLoading ? (
                     <div className="dns-empty-hint">{text.common.loading}</div>
                   ) : currentRecords.length === 0 ? (
-                    <div className="dns-empty-hint">暂无记录，或 Token 权限不足。</div>
+                    <div className="dns-empty-hint">{dns.noRecords}</div>
                   ) : (
                     <div className="dns-record-table-wrap">
                       <table className="dns-record-table">
                         <thead>
                           <tr>
-                            <th>类型</th>
-                            <th>名称</th>
-                            <th>内容</th>
+                            <th>{dns.colType}</th>
+                            <th>{dns.colName}</th>
+                            <th>{dns.colContent}</th>
                             <th>TTL</th>
-                            <th>优先级</th>
+                            <th>{dns.colPriority}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -542,7 +547,7 @@ export function DNSProvidersPage() {
                   <div className="dns-card-head">
                     <div className="dns-card-title">
                       <ChevronDown size={15} aria-hidden />
-                      <span>期望记录</span>
+                      <span>{dns.desiredRecords}</span>
                     </div>
                     <div className="dns-toolbar">
                       <Button variant="secondary" size="sm" onClick={applyJoveMailPreset}>
@@ -554,7 +559,7 @@ export function DNSProvidersPage() {
                         leadingIcon={<Plus size={14} />}
                         onClick={() => setDesired((rows) => [...rows, emptyDesired()])}
                       >
-                        加行
+                        {dns.addRow}
                       </Button>
                     </div>
                   </div>
@@ -562,11 +567,11 @@ export function DNSProvidersPage() {
                     <table className="dns-record-table is-editable">
                       <thead>
                         <tr>
-                          <th>类型</th>
-                          <th>名称</th>
-                          <th>内容</th>
+                          <th>{dns.colType}</th>
+                          <th>{dns.colName}</th>
+                          <th>{dns.colContent}</th>
                           <th>TTL</th>
-                          <th>优先级</th>
+                          <th>{dns.colPriority}</th>
                           <th />
                         </tr>
                       </thead>
@@ -643,7 +648,7 @@ export function DNSProvidersPage() {
                                 variant="ghost"
                                 size="sm"
                                 leadingIcon={<Trash2 size={14} />}
-                                aria-label="删除行"
+                                aria-label={dns.deleteRow}
                                 onClick={() => setDesired((rows) => rows.filter((_, i) => i !== index))}
                               />
                             </td>
@@ -654,7 +659,7 @@ export function DNSProvidersPage() {
                   </div>
                   <label className="dns-check">
                     <input type="checkbox" checked={replaceMX} onChange={(e) => setReplaceMX(e.target.checked)} />
-                    <span>替换冲突 MX（仅删除期望之外的 MX，绝不删 A/AAAA/CNAME/TXT 等）</span>
+                    <span>{dns.replaceMx}</span>
                   </label>
                   <label className="dns-check">
                     <input
@@ -662,7 +667,7 @@ export function DNSProvidersPage() {
                       checked={allowDeletes}
                       onChange={(e) => setAllowDeletes(e.target.checked)}
                     />
-                    <span>自定义记录允许删除（allow_deletes；默认关闭，仅 upsert）</span>
+                    <span>{dns.allowDeletes}</span>
                   </label>
                 </div>
               </div>
@@ -673,19 +678,19 @@ export function DNSProvidersPage() {
                   disabled={createChangeSet.isPending || !zoneName.trim()}
                   onClick={() => createChangeSet.mutate()}
                 >
-                  预览 Diff
+                  {dns.previewDiff}
                 </Button>
-                <span className="dns-section-desc">默认只生成 create/update；删除需显式勾选授权。</span>
+                <span className="dns-section-desc">{dns.previewHint}</span>
               </div>
 
               {lastSummary ? (
                 <div className="dns-diff-card">
                   <div className="dns-diff-head">
-                    <strong>Diff 摘要</strong>
+                    <strong>{dns.diffSummary}</strong>
                     <span>{lastSummary}</span>
                   </div>
                   {lastChanges.length === 0 ? (
-                    <p className="dns-section-desc">与现网一致，无变更。</p>
+                    <p className="dns-section-desc">{dns.noChanges}</p>
                   ) : (
                     <ul className="dns-diff-list">
                       {lastChanges.map((ch, i) => (
@@ -699,7 +704,7 @@ export function DNSProvidersPage() {
                             </span>
                           ) : null}
                           {ch.before && ch.operation === 'update' ? (
-                            <span className="dns-muted">（现网 {ch.before.content}）</span>
+                            <span className="dns-muted">{dns.liveBefore.replace('{content}', ch.before.content)}</span>
                           ) : null}
                         </li>
                       ))}
@@ -715,16 +720,16 @@ export function DNSProvidersPage() {
         <section className="dns-section">
           <div className="dns-section-head">
             <div>
-              <h3 className="dns-section-title">Change-sets</h3>
-              <p className="dns-section-desc">预览入库后，在此 Apply。已应用的项不可重复执行。</p>
+              <h3 className="dns-section-title">{dns.changeSetsTitle}</h3>
+              <p className="dns-section-desc">{dns.changeSetsDesc}</p>
             </div>
           </div>
           {changeSets.isError ? (
-            <EmptyState label={changeSets.error.message} />
+            <EmptyState label={dnsErrorMessage(changeSets.error, text)} />
           ) : changeSets.isLoading ? (
             <EmptyState label={text.common.loading} />
           ) : sets.length === 0 ? (
-            <div className="dns-empty-hint">暂无 change-set。完成预览后会出现在这里。</div>
+            <div className="dns-empty-hint">{dns.emptyChangeSets}</div>
           ) : (
             <div className="dns-changeset-list">
               {sets.map((row) => (
@@ -753,15 +758,18 @@ export function DNSProvidersPage() {
       </Panel>
       <ConfirmModal
         open={applyConfirm != null}
-        title="确认应用含删除的 DNS 变更"
+        title={dns.confirmApplyTitle}
         description={
           applyConfirm
-            ? `Change-set #${applyConfirm.id}（${applyConfirm.zone_name}）摘要：${applyConfirm.summary || '含 delete'}。删除不可自动恢复，确认应用到现网？`
+            ? dns.confirmApplyDesc
+                .replace('{id}', String(applyConfirm.id))
+                .replace('{zone}', applyConfirm.zone_name)
+                .replace('{summary}', applyConfirm.summary || dns.confirmApplyFallback)
             : ''
         }
         danger
-        confirmText="确认 Apply"
-        cancelText="取消"
+        confirmText={dns.confirmApply}
+        cancelText={text.common.cancel}
         confirmLoading={applyChangeSet.isPending}
         onConfirm={async () => {
           if (!applyConfirm) return;

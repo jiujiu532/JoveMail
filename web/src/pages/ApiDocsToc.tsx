@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react';
 import { List } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { useText } from '../locales';
 
 export type ApiDocsTocItem = {
   id: string;
@@ -8,30 +9,46 @@ export type ApiDocsTocItem = {
   children?: Array<{ id: string; title: string }>;
 };
 
-const ARTICLE_TOC_ITEMS: ApiDocsTocItem[] = [
-  { id: 'quickstart', title: '快速开始' },
-  { id: 'concepts', title: '核心概念' },
-  {
-    id: 'scenario-verification-code',
-    title: '场景：接收注册验证码',
-    children: [
-      { id: 'scenario-verification-code-domains', title: '查域名' },
-      { id: 'scenario-verification-code-generate', title: '生成邮箱' },
-      { id: 'scenario-verification-code-poll', title: '轮询未读' }
-    ]
-  },
-  { id: 'scenario-bulk-mailbox', title: '场景：批量创建测试邮箱' },
-  { id: 'scenario-remote-mailbox', title: '场景：接入已有 Gmail/Outlook' },
-  { id: 'scenario-share', title: '场景：把邮箱分享给同事' },
-  { id: 'reference', title: '接口速查' },
-  { id: 'errors', title: '错误码与排查' }
-];
+export type ApiDocsTocCopy = {
+  tocQuickstart: string;
+  tocConcepts: string;
+  tocTryIt: string;
+  tocScenarioVerification: string;
+  tocScenarioVerificationDomains: string;
+  tocScenarioVerificationGenerate: string;
+  tocScenarioVerificationPoll: string;
+  tocScenarioBulk: string;
+  tocScenarioRemote: string;
+  tocScenarioShare: string;
+  tocReference: string;
+  tocErrors: string;
+};
 
-const TRY_IT_TOC_ITEM: ApiDocsTocItem = { id: 'try-it', title: '试调工作台' };
+function articleTocItems(copy?: ApiDocsTocCopy): ApiDocsTocItem[] {
+  return [
+    { id: 'quickstart', title: copy?.tocQuickstart ?? 'quickstart' },
+    { id: 'concepts', title: copy?.tocConcepts ?? 'concepts' },
+    {
+      id: 'scenario-verification-code',
+      title: copy?.tocScenarioVerification ?? 'scenario-verification-code',
+      children: [
+        { id: 'scenario-verification-code-domains', title: copy?.tocScenarioVerificationDomains ?? 'domains' },
+        { id: 'scenario-verification-code-generate', title: copy?.tocScenarioVerificationGenerate ?? 'generate' },
+        { id: 'scenario-verification-code-poll', title: copy?.tocScenarioVerificationPoll ?? 'poll' }
+      ]
+    },
+    { id: 'scenario-bulk-mailbox', title: copy?.tocScenarioBulk ?? 'scenario-bulk-mailbox' },
+    { id: 'scenario-remote-mailbox', title: copy?.tocScenarioRemote ?? 'scenario-remote-mailbox' },
+    { id: 'scenario-share', title: copy?.tocScenarioShare ?? 'scenario-share' },
+    { id: 'reference', title: copy?.tocReference ?? 'reference' },
+    { id: 'errors', title: copy?.tocErrors ?? 'errors' }
+  ];
+}
 
-export function buildApiDocsTocItems(includeTryIt: boolean): ApiDocsTocItem[] {
-  if (!includeTryIt) return ARTICLE_TOC_ITEMS;
-  return [ARTICLE_TOC_ITEMS[0], ARTICLE_TOC_ITEMS[1], TRY_IT_TOC_ITEM, ...ARTICLE_TOC_ITEMS.slice(2)];
+export function buildApiDocsTocItems(includeTryIt: boolean, copy?: ApiDocsTocCopy): ApiDocsTocItem[] {
+  const items = articleTocItems(copy);
+  if (!includeTryIt) return items;
+  return [items[0], items[1], { id: 'try-it', title: copy?.tocTryIt ?? 'try-it' }, ...items.slice(2)];
 }
 
 export function buildApiDocsSpyIds(includeTryIt: boolean): string[] {
@@ -73,19 +90,21 @@ export function ApiDocsToc({
   onToggleMobile,
   onNavigate,
   hrefForId = defaultHrefForId,
-  label = '目录'
+  label
 }: ApiDocsTocProps) {
+  const text = useText();
+  const tocLabel = label ?? text.apiDocs.tocLabel;
   return (
     <aside className="api-docs-toc-slot">
       <div className="api-docs-toc-mobile-bar">
         <button type="button" className="btn-secondary api-docs-toc-mobile-trigger" onClick={onToggleMobile}>
           <List size={15} />
-          {label}
+          {tocLabel}
         </button>
       </div>
 
-      <nav className="api-docs-toc" aria-label={label}>
-        <div className="api-docs-toc-title">{label}</div>
+      <nav className="api-docs-toc" aria-label={tocLabel}>
+        <div className="api-docs-toc-title">{tocLabel}</div>
         <TocList items={items} activeId={activeId} onNavigate={onNavigate} hrefForId={hrefForId} />
       </nav>
 
@@ -101,7 +120,7 @@ export function ApiDocsToc({
             <button
               type="button"
               className="api-docs-toc-overlay-backdrop"
-              aria-label="关闭目录"
+              aria-label={text.apiDocs.tocClose}
               onClick={onToggleMobile}
             />
             <motion.div
@@ -111,7 +130,7 @@ export function ApiDocsToc({
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.15 }}
             >
-              <div className="api-docs-toc-title">{label}</div>
+              <div className="api-docs-toc-title">{tocLabel}</div>
               <TocList
                 items={items}
                 activeId={activeId}
