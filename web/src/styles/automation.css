@@ -809,8 +809,8 @@
 
 .remote-message-item:hover,
 .remote-message-item.is-active {
-  border-color: color-mix(in srgb, var(--focus) 28%, var(--border));
-  background: color-mix(in srgb, var(--focus-soft) 40%, var(--panel));
+  border-color: color-mix(in srgb, var(--focus) 34%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 48%, var(--panel));
 }
 
 .remote-message-item-top {
@@ -818,6 +818,57 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.45rem;
+}
+
+.remote-message-item-mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.remote-message-from,
+.remote-message-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-message-from {
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.remote-message-subject {
+  color: var(--foreground);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.remote-message-item.is-unread .remote-message-from,
+.remote-message-item.is-unread .remote-message-subject {
+  font-weight: 750;
+}
+
+.remote-message-stamp {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.remote-message-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .remote-message-detail {
@@ -1058,6 +1109,14 @@
     var(--panel);
 }
 
+.remote-pane-empty-fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--soft) 42%, transparent), transparent 42%);
+}
+
 .remote-account-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1145,10 +1204,11 @@
 
 .remote-mail-workspace {
   display: grid;
-  grid-template-columns: minmax(14rem, 0.95fr) minmax(0, 1.25fr);
+  grid-template-columns: minmax(16rem, 0.92fr) minmax(0, 1.28fr);
   min-height: 0;
   height: 100%;
   flex: 1 1 auto;
+  background: var(--panel);
 }
 
 .remote-mail-list-pane,
@@ -1158,10 +1218,17 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 .remote-mail-list-pane {
-  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--soft) 58%, var(--panel));
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--foreground) 14%, var(--border));
+}
+
+.remote-mail-detail-pane {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--soft) 28%, var(--panel)), var(--panel) 7.5rem);
 }
 
 .remote-pane-header {
@@ -1169,9 +1236,9 @@
   flex-shrink: 0;
   align-items: center;
   gap: 0.55rem;
-  padding: 0.55rem 0.7rem;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 12%, var(--border));
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
 }
 
 .remote-pane-header-copy {
@@ -1186,8 +1253,23 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
-  padding: 0.5rem 0.7rem;
-  border-bottom: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 10%, var(--border));
+  background: color-mix(in srgb, var(--panel) 88%, var(--soft));
+}
+
+.remote-preview-banner {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.38rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--focus) 28%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
+  color: var(--foreground);
+  font-size: 0.74rem;
+  font-weight: 620;
 }
 
 .remote-pane-body {
@@ -1195,17 +1277,22 @@
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .remote-pane-body > .empty-state-fill,
-.remote-mail-detail-pane > .empty-state-fill {
+.remote-pane-body > .remote-pane-empty,
+.remote-mail-detail-pane > .empty-state-fill,
+.remote-mail-detail-pane > .remote-pane-empty {
   flex: 1 1 auto;
   min-height: 0;
 }
 
 .remote-pane-pager {
   flex-shrink: 0;
-  padding: 0.45rem 0.7rem;
+  padding: 0.45rem 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--foreground) 10%, var(--border));
+  background: color-mix(in srgb, var(--soft) 40%, var(--panel));
 }
 
 .remote-pane-header-mobile {
@@ -1214,12 +1301,78 @@
 
 .remote-mail-workspace .remote-message-list {
   max-height: none;
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  overflow: auto;
+  padding: 0;
+  gap: 0;
+}
+
+.remote-mail-workspace .remote-message-item {
+  position: relative;
+  gap: 0.16rem;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 8%, var(--border));
+  background: transparent;
+  padding: 0.62rem 0.85rem 0.62rem 0.95rem;
+}
+
+.remote-mail-workspace .remote-message-item:hover {
+  border-color: color-mix(in srgb, var(--foreground) 8%, var(--border));
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+}
+
+.remote-mail-workspace .remote-message-item.is-active {
+  border-color: color-mix(in srgb, var(--foreground) 8%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 42%, var(--panel));
+}
+
+.remote-mail-workspace .remote-message-item.is-active::before {
+  position: absolute;
+  inset: 0.4rem auto 0.4rem 0;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--focus);
+  content: '';
+}
+
+.remote-mail-workspace .remote-message-item.is-unread::after {
+  position: absolute;
+  top: 0.95rem;
+  left: 0.38rem;
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: 999px;
+  background: var(--focus);
+  content: '';
 }
 
 .remote-mail-workspace .remote-message-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: none;
-  height: 100%;
+  height: auto;
+  padding: 0;
+  gap: 0;
+  overflow: auto;
+}
+
+.remote-mail-workspace .remote-message-detail-header {
+  padding: 0.85rem 1rem 0.8rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 12%, var(--border));
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+}
+
+.remote-mail-workspace .remote-message-body,
+.remote-mail-workspace .remote-message-frame {
+  flex: 1 1 auto;
+  min-height: 16rem;
+  margin: 0.85rem 1rem 1rem;
+  border-radius: 0.45rem;
 }
 
 .remote-dialog-panel {
@@ -1310,7 +1463,7 @@
   }
 
   .remote-mail-list-pane {
-    border-right: 0;
+    box-shadow: none;
   }
 
   .remote-rail-list {

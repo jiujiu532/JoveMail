@@ -949,7 +949,7 @@
     min-width: 0;
     min-height: calc(100vh - var(--app-header-height) - 2rem);
     overflow: hidden;
-    border: 1px solid var(--border);
+    border: 1px solid color-mix(in srgb, var(--foreground) 12%, var(--border));
     border-radius: 0.85rem;
     background: var(--panel);
     display: flex;
@@ -1010,11 +1010,12 @@
     min-height: 0;
     height: calc(100vh - var(--app-header-height) - 2rem);
     overflow: hidden;
-    border: 1px solid var(--border);
+    border: 1px solid color-mix(in srgb, var(--foreground) 12%, var(--border));
     border-radius: 0.85rem;
     background: var(--panel);
     display: flex;
     flex-direction: column;
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--foreground) 4%, transparent);
   }
 
   .inbox-workspace-pane > .remote-mail-workspace {

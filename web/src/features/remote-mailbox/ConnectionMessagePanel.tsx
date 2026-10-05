@@ -1,14 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ConfirmModal, EmptyState, PaginationControls, StatusPill } from '../../components/shared';
+import { ConfirmModal, PaginationControls, StatusPill } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { buildEmailSrcDoc } from '../../lib/emailHtml';
 import { isSelfBoundConnection } from '../../lib/remoteFamilies';
 import { useText } from '../../locales';
 import { useDebouncedValue } from './debounce';
 import { resolveLiveMessageBodyMode, resolveRemoteMessageBodyMode } from './messageBodyMode';
+import {
+  filterPreviewImported,
+  filterPreviewLive,
+  isPreviewMessageId,
+  previewImportedDetail
+} from './previewMessages';
 import {
   deleteRemoteMessage,
   getRemoteMessage,
@@ -43,6 +49,30 @@ function isImapProvider(providerKind: string): boolean {
   );
 }
 
+function formatListStamp(iso?: string) {
+  if (!iso) return '';
+  const stamp = new Date(iso);
+  if (Number.isNaN(stamp.getTime())) return '';
+  const now = new Date();
+  const sameDay =
+    stamp.getFullYear() === now.getFullYear() &&
+    stamp.getMonth() === now.getMonth() &&
+    stamp.getDate() === now.getDate();
+  return sameDay
+    ? stamp.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    : stamp.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function PaneEmpty({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
+  return (
+    <div className="remote-pane-empty remote-pane-empty-fill" role="status">
+      <p className="remote-pane-empty-title">{title}</p>
+      {hint ? <p className="remote-pane-empty-text">{hint}</p> : null}
+      {action}
+    </div>
+  );
+}
+
 export function ConnectionMessagePanel({
   connection,
   family,
@@ -62,6 +92,8 @@ export function ConnectionMessagePanel({
   const debouncedSearch = useDebouncedValue(searchQ);
   const [page, setPage] = useState(1);
   const [liveSkip, setLiveSkip] = useState(0);
+  const previewAvailable = import.meta.env.DEV;
+  const [previewOn, setPreviewOn] = useState(() => previewAvailable);
 
   useEffect(() => {
     setPage(1);
@@ -118,16 +150,45 @@ export function ConnectionMessagePanel({
     }
   });
 
+  const realList = messages.data?.items ?? [];
+  const previewActive =
+    previewAvailable && previewOn && !messages.isLoading && !messages.isError && realList.length === 0;
+
+  const previewList = useMemo(() => {
+    if (!previewActive) return [];
+    return sourceMode === 'live' ? filterPreviewLive(debouncedSearch) : filterPreviewImported(debouncedSearch);
+  }, [previewActive, sourceMode, debouncedSearch]);
+
+  const list = previewActive ? previewList : realList;
+
+  useEffect(() => {
+    if (!previewActive) {
+      if (isPreviewMessageId(selectedId)) setSelectedId(null);
+      return;
+    }
+    const ids = list.map((item) =>
+      sourceMode === 'live' ? (item as LiveRemoteMessage).provider_message_id : (item as { id: string }).id
+    );
+    if (selectedId && ids.includes(selectedId)) return;
+    setSelectedId(ids[0] ?? null);
+  }, [previewActive, selectedId, list, sourceMode]);
+
   const detail = useQuery({
     queryKey: remoteMailboxKeys.message(connection.id, selectedId || ''),
     queryFn: () => getRemoteMessage(family, connection.id, selectedId || ''),
-    enabled: Boolean(selectedId) && sourceMode === 'imported'
+    enabled: Boolean(selectedId) && sourceMode === 'imported' && !isPreviewMessageId(selectedId)
   });
 
+  const previewDetail = previewActive && selectedId ? previewImportedDetail(selectedId) : undefined;
+
   const selectedLive = useMemo(() => {
-    if (sourceMode !== 'live' || !messages.data || messages.data.kind !== 'live' || !selectedId) return null;
+    if (sourceMode !== 'live' || !selectedId) return null;
+    if (previewActive) {
+      return (list as LiveRemoteMessage[]).find((item) => item.provider_message_id === selectedId) || null;
+    }
+    if (!messages.data || messages.data.kind !== 'live') return null;
     return messages.data.items.find((item) => item.provider_message_id === selectedId) || null;
-  }, [messages.data, selectedId, sourceMode]);
+  }, [list, messages.data, previewActive, selectedId, sourceMode]);
 
   const markRead = useMutation({
     mutationFn: (messageId: string) => markRemoteMessageRead(family, connection.id, messageId),
@@ -177,8 +238,8 @@ export function ConnectionMessagePanel({
     onError: (err: Error) => toast.error(err.message)
   });
 
-  const list = messages.data?.items ?? [];
-  const selectedBodyMode = detail.data ? resolveRemoteMessageBodyMode(detail.data) : 'empty';
+  const importedDetail = previewDetail ?? detail.data;
+  const selectedBodyMode = importedDetail ? resolveRemoteMessageBodyMode(importedDetail) : 'empty';
   const liveBodyMode = selectedLive ? resolveLiveMessageBodyMode(selectedLive) : 'empty';
   const liveSource = messages.data?.kind === 'live' ? messages.data.source : '';
   const liveIsImap = (liveSource || '').toLowerCase() === 'imap' || isImapProvider(connection.provider_kind);
@@ -190,11 +251,29 @@ export function ConnectionMessagePanel({
   const noSubject = text.common.noSubject;
   const liveBodyTitle = rm.liveBodyTitle;
   const importedBodyTitle = rm.importedBodyTitle;
+  const showImportedPager = sourceMode === 'imported' && !previewActive && list.length > 0;
+  const showLivePager =
+    sourceMode === 'live' && !previewActive && (liveHasPrev || liveHasMore || realList.length > 0);
+
+  const setPreview = (next: boolean) => {
+    setPreviewOn(next);
+    if (!next) {
+      setSelectedId(null);
+      onMobileStageChange('list');
+    }
+  };
+
+  const previewToggle = previewAvailable ? (
+    <Button variant="ghost" size="sm" onClick={() => setPreview(!previewOn)}>
+      {previewActive ? rm.previewHide : rm.previewShow}
+    </Button>
+  ) : null;
 
   return (
     <section
       className="remote-mail-workspace"
       data-mobile-stage={mobileStage}
+      data-preview={previewActive ? 'on' : 'off'}
       aria-label={rm.mailAria.replace('{address}', connection.address)}
     >
       <div className="remote-mail-list-pane">
@@ -264,39 +343,57 @@ export function ConnectionMessagePanel({
           ) : null}
         </div>
 
+        {previewActive ? (
+          <div className="remote-preview-banner" role="status">
+            <span>{rm.previewBanner}</span>
+            {previewToggle}
+          </div>
+        ) : null}
+
         <div className="remote-pane-body">
           {messages.isError ? (
-            <EmptyState variant="fill" label={messages.error.message} />
+            <PaneEmpty title={messages.error.message} />
           ) : messages.isLoading ? (
-            <EmptyState variant="fill" label={text.common.loading} />
+            <PaneEmpty title={text.common.loading} />
           ) : list.length === 0 ? (
-            <EmptyState variant="fill" label={sourceMode === 'live' ? rm.emptyLive : rm.emptyImported} />
+            <PaneEmpty
+              title={sourceMode === 'live' ? rm.emptyLiveTitle : rm.emptyImportedTitle}
+              hint={sourceMode === 'live' ? rm.emptyLiveHint : rm.emptyImportedHint}
+              action={previewOn ? undefined : previewToggle}
+            />
           ) : (
             <ul className="remote-message-list">
               {list.map((item) => {
                 const isLive = sourceMode === 'live';
                 const id = isLive ? (item as LiveRemoteMessage).provider_message_id : (item as { id: string }).id;
                 const subject = item.subject;
+                const fromName = 'from_name' in item ? item.from_name : undefined;
                 const from = item.from_address;
                 const seen = isLive ? (item as LiveRemoteMessage).is_read : Boolean((item as { seen?: boolean }).seen);
+                const stamp = isLive
+                  ? (item as LiveRemoteMessage).received_at
+                  : (item as { created_at?: string }).created_at;
+                const preview = 'preview' in item ? item.preview : '';
                 return (
                   <li key={id}>
                     <button
                       type="button"
-                      className={`remote-message-item ${selectedId === id ? 'is-active' : ''}`}
+                      className={`remote-message-item ${selectedId === id ? 'is-active' : ''} ${seen ? '' : 'is-unread'}`}
                       onClick={() => {
                         setSelectedId(id);
                         onMobileStageChange('detail');
-                        // Only imported messages support local mark-read; live Graph has no write API here.
-                        if (!isLive && !seen) markRead.mutate(id);
+                        if (!previewActive && !isLive && !seen) markRead.mutate(id);
                       }}
                     >
                       <div className="remote-message-item-top">
-                        <span className="automation-primary-cell">{subject || noSubject}</span>
+                        <span className="remote-message-from">{fromName || from}</span>
+                        {stamp ? <time className="remote-message-stamp">{formatListStamp(stamp)}</time> : null}
+                      </div>
+                      <div className="remote-message-item-mid">
+                        <span className="remote-message-subject">{subject || noSubject}</span>
                         <StatusPill ok={seen}>{seen ? rm.read : rm.unread}</StatusPill>
                       </div>
-                      <div className="automation-muted-cell">{from}</div>
-                      <div className="automation-muted-cell">{'preview' in item ? item.preview : ''}</div>
+                      {preview ? <div className="remote-message-preview">{preview}</div> : null}
                     </button>
                   </li>
                 );
@@ -305,13 +402,13 @@ export function ConnectionMessagePanel({
           )}
         </div>
 
-        {sourceMode === 'imported' && list.length > 0 ? (
+        {showImportedPager ? (
           <div className="remote-pane-pager">
             <PaginationControls page={page} totalPages={importedTotalPages} onPageChange={setPage} />
           </div>
         ) : null}
 
-        {sourceMode === 'live' && (liveHasPrev || liveHasMore || list.length > 0) ? (
+        {showLivePager ? (
           <div className="remote-pane-pager remote-live-pager flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
@@ -351,7 +448,7 @@ export function ConnectionMessagePanel({
         </div>
 
         {!selectedId ? (
-          <EmptyState variant="fill" label={rm.pickMessage} />
+          <PaneEmpty title={rm.pickMessageTitle} hint={rm.pickMessageHint} />
         ) : sourceMode === 'live' ? (
           selectedLive ? (
             <article className="remote-message-detail">
@@ -367,6 +464,7 @@ export function ConnectionMessagePanel({
                     {rm.liveMeta.replace('{folder}', selectedLive.folder)}
                     {selectedLive.has_attachments ? ` · ${rm.hasAttachments}` : ''}
                     {liveIsImap ? ` · ${rm.imapReadonly}` : ` · ${rm.graphSnapshot}`}
+                    {selectedLive.received_at ? ` · ${formatListStamp(selectedLive.received_at)}` : ''}
                   </p>
                   <p className="automation-hint">{rm.liveNoWriteback}</p>
                 </div>
@@ -385,37 +483,40 @@ export function ConnectionMessagePanel({
                   {(selectedLive.body_text || selectedLive.preview || '').trim() || rm.noBodyText}
                 </pre>
               ) : (
-                <EmptyState variant="fill" label={rm.noBody} />
+                <PaneEmpty title={rm.noBody} />
               )}
             </article>
           ) : (
-            <EmptyState variant="fill" label={rm.liveNotFound} />
+            <PaneEmpty title={rm.liveNotFound} />
           )
-        ) : detail.isError ? (
-          <EmptyState variant="fill" label={detail.error.message} />
-        ) : detail.isLoading || !detail.data ? (
-          <EmptyState variant="fill" label={text.common.loading} />
-        ) : (
+        ) : previewActive && !previewDetail ? (
+          <PaneEmpty title={rm.liveNotFound} />
+        ) : !previewActive && detail.isError ? (
+          <PaneEmpty title={detail.error.message} />
+        ) : !previewActive && (detail.isLoading || !detail.data) ? (
+          <PaneEmpty title={text.common.loading} />
+        ) : importedDetail ? (
           <article className="remote-message-detail">
             <header className="remote-message-detail-header">
               <div className="min-w-0">
-                <h3>{detail.data.subject || noSubject}</h3>
+                <h3>{importedDetail.subject || noSubject}</h3>
                 <p>
-                  {detail.data.from_name
-                    ? `${detail.data.from_name} <${detail.data.from_address}>`
-                    : detail.data.from_address}
+                  {importedDetail.from_name
+                    ? `${importedDetail.from_name} <${importedDetail.from_address}>`
+                    : importedDetail.from_address}
                 </p>
                 <p className="automation-muted-cell">
-                  {rm.recipientPrefix.replace('{recipient}', detail.data.recipient)}
+                  {rm.recipientPrefix.replace('{recipient}', importedDetail.recipient)}
+                  {importedDetail.created_at ? ` · ${formatListStamp(importedDetail.created_at)}` : ''}
                 </p>
               </div>
-              {canManage && sourceMode === 'imported' ? (
+              {canManage && sourceMode === 'imported' && !previewActive ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   leadingIcon={<Trash2 size={14} />}
                   disabled={removeMessage.isPending}
-                  onClick={() => setPendingDeleteId(detail.data.id)}
+                  onClick={() => setPendingDeleteId(importedDetail.id)}
                 >
                   {text.placeholders.deleteLocalCopy}
                 </Button>
@@ -424,18 +525,20 @@ export function ConnectionMessagePanel({
             {selectedBodyMode === 'html' ? (
               <iframe
                 className="remote-message-frame"
-                title={detail.data.subject || importedBodyTitle}
-                aria-label={detail.data.subject || importedBodyTitle}
+                title={importedDetail.subject || importedBodyTitle}
+                aria-label={importedDetail.subject || importedBodyTitle}
                 sandbox="allow-downloads"
                 referrerPolicy="no-referrer"
-                srcDoc={buildEmailSrcDoc(detail.data.html_content || '')}
+                srcDoc={buildEmailSrcDoc(importedDetail.html_content || '')}
               />
             ) : selectedBodyMode === 'text' ? (
-              <pre className="remote-message-body">{detail.data.text_content}</pre>
+              <pre className="remote-message-body">{importedDetail.text_content}</pre>
             ) : (
-              <EmptyState variant="fill" label={rm.noBody} />
+              <PaneEmpty title={rm.noBody} />
             )}
           </article>
+        ) : (
+          <PaneEmpty title={text.common.loading} />
         )}
       </div>
 
