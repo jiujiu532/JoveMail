@@ -220,9 +220,11 @@
   position: absolute;
   z-index: 35;
   top: calc(100% + 0.35rem);
+  right: 0;
   left: 0;
-  width: min(20rem, calc(100vw - 2rem));
-  min-width: 100%;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
   max-height: min(18rem, 52vh);
   overflow: auto;
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
