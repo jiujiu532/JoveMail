@@ -19,6 +19,11 @@
   gap: 0.9rem;
 }
 
+.inbox-message-column > .empty-state-fill,
+.inbox-detail-pane > .empty-state-fill {
+  flex: 1 1 auto;
+}
+
 .inbox-column-header {
   margin-bottom: 0;
 }
@@ -278,6 +283,14 @@
 
 .inbox-domain-option-active .inbox-domain-check {
   opacity: 1;
+}
+
+.inbox-domain-option-random {
+  margin-bottom: 0.08rem;
+}
+
+.inbox-domain-option-random .inbox-domain-name {
+  font-weight: 600;
 }
 
 .inbox-message-actions {

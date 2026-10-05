@@ -31,41 +31,45 @@ export function ExternalAccountsPage() {
       ),
     [gmailConnections.data, outlookConnections.data]
   );
+  const hostedFamilies = REMOTE_FAMILY_ORDER.filter(isHostedRemoteFamily);
+  const unhostedFamilies = REMOTE_FAMILY_ORDER.filter((family) => !isHostedRemoteFamily(family));
 
   return (
-    <div className="automation-page">
+    <div className="automation-page external-account-page">
       <Panel className="automation-panel">
         <PageHeader
           title={text.page['external-accounts']}
           description={text.placeholders.externalDesc}
         />
-        <div className="flex flex-wrap gap-2">
-          {REMOTE_FAMILY_ORDER.map((family) => {
-            const hosted = isHostedRemoteFamily(family);
-            return (
-              <Button
-                key={family}
-                variant="secondary"
-                disabled={!hosted}
-                title={hosted ? undefined : text.placeholders.unhostedHint}
-                onClick={() => {
-                  if (!hosted) return;
-                  setCreateFamily(family);
-                }}
-              >
-                {hosted ? text.placeholders.addSelfBound : text.placeholders.unhostedFamily}
-                {' · '}
-                {remoteFamilyLabel(family, text)}
-              </Button>
-            );
-          })}
+        <div className="external-bind-row">
+          {hostedFamilies.map((family) => (
+            <Button key={family} variant="secondary" onClick={() => setCreateFamily(family)}>
+              {text.placeholders.addSelfBound}
+              {' · '}
+              {remoteFamilyLabel(family, text)}
+            </Button>
+          ))}
         </div>
+        {unhostedFamilies.length > 0 ? (
+          <div className="external-unhosted-row">
+            <span className="external-unhosted-label">{text.placeholders.unhostedFamily}</span>
+            {unhostedFamilies.map((family) => (
+              <span
+                key={family}
+                className="external-unhosted-chip"
+                title={text.placeholders.unhostedHint}
+              >
+                {remoteFamilyLabel(family, text)}
+              </span>
+            ))}
+          </div>
+        ) : null}
         {mineRows.length === 0 ? (
-          <EmptyState label={text.placeholders.externalEmpty} />
+          <EmptyState variant="quiet" label={text.placeholders.externalEmpty} />
         ) : (
-          <ul className="grid gap-2">
+          <ul className="external-account-list">
             {mineRows.map((row) => (
-              <li key={row.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] px-3 py-2">
+              <li key={row.id} className="external-account-item">
                 <div className="min-w-0">
                   <div className="truncate font-medium">{row.display_name || row.address}</div>
                   <div className="truncate text-sm text-[var(--muted)]">{row.address}</div>
@@ -74,7 +78,7 @@ export function ExternalAccountsPage() {
             ))}
           </ul>
         )}
-        <button className="btn-ghost" type="button" onClick={() => setPage('advanced-mailboxes')}>
+        <button className="btn-ghost justify-self-start" type="button" onClick={() => setPage('advanced-mailboxes')}>
           {text.placeholders.goReadAdvanced}
         </button>
       </Panel>

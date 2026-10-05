@@ -78,7 +78,7 @@ export function MailboxList({
       {error ? (
         <InboxListError label={readErrorMessage(error)} actionLabel={text.common.refresh} onRetry={onRetry} />
       ) : isLoading ? (
-        <EmptyState label={text.common.loading} />
+        <EmptyState variant="quiet" label={text.common.loading} />
       ) : items.length > 0 ? (
         <div className="inbox-scroll-list inbox-mailbox-list" role="list">
           {items.map((mailbox) => (
@@ -96,7 +96,7 @@ export function MailboxList({
           ))}
         </div>
       ) : (
-        <EmptyState label={search ? (searchEmptyLabel || text.inbox.mailboxSearchEmpty) : (emptyLabel || text.inbox.start)} />
+        <EmptyState variant="quiet" label={search ? (searchEmptyLabel || text.inbox.mailboxSearchEmpty) : (emptyLabel || text.inbox.start)} />
       )}
       <PaginationControls
         page={page}

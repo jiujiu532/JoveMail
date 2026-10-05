@@ -118,27 +118,45 @@ export function AdminDomainRewardsPage() {
     >
       <section className="panel grid gap-3 p-4">
         <h2 className="text-sm font-medium">{text.adminDomainRewards.settings}</h2>
-        <form className="grid gap-3" onSubmit={onSave}>
-          <label className="grid gap-1 text-sm">
-            {text.adminDomainRewards.minStay}
-            <input className="input" type="number" min={1} value={minStay} onChange={(event) => setMinStay(event.target.value)} />
+        <form className="ops-form-grid ops-form-grid-2" onSubmit={onSave}>
+          <label className="ops-field">
+            <span className="ops-field-label">{text.adminDomainRewards.minStay}</span>
+            <input
+              className="input ops-compact-number"
+              type="number"
+              min={1}
+              value={minStay}
+              onChange={(event) => setMinStay(event.target.value)}
+            />
           </label>
-          <label className="grid gap-1 text-sm">
-            {text.adminDomainRewards.exitLimit}
-            <input className="input" type="number" min={1} value={exitLimit} onChange={(event) => setExitLimit(event.target.value)} />
+          <label className="ops-field">
+            <span className="ops-field-label">{text.adminDomainRewards.exitLimit}</span>
+            <input
+              className="input ops-compact-number"
+              type="number"
+              min={1}
+              value={exitLimit}
+              onChange={(event) => setExitLimit(event.target.value)}
+            />
           </label>
-          <label className="grid gap-1 text-sm">
-            {text.adminDomainRewards.machineJson}
-            <textarea className="input" rows={10} value={machineJSON} onChange={(event) => setMachineJSON(event.target.value)} spellCheck={false} />
+          <label className="ops-field ops-form-span">
+            <span className="ops-field-label">{text.adminDomainRewards.machineJson}</span>
+            <textarea
+              className="input-textarea ops-json"
+              rows={8}
+              value={machineJSON}
+              onChange={(event) => setMachineJSON(event.target.value)}
+              spellCheck={false}
+            />
           </label>
           <button className="btn-primary justify-self-start" type="submit" disabled={save.isPending}>
             {text.adminDomainRewards.save}
           </button>
         </form>
-        <div className="flex items-end gap-2">
-          <label className="grid gap-1 text-sm">
-            {text.adminDomainRewards.userId}
-            <input className="input" value={unblockId} onChange={(event) => setUnblockId(event.target.value)} />
+        <div className="ops-form-actions">
+          <label className="ops-field">
+            <span className="ops-field-label">{text.adminDomainRewards.userId}</span>
+            <input className="input ops-compact-number" value={unblockId} onChange={(event) => setUnblockId(event.target.value)} />
           </label>
           <button className="btn-secondary" type="button" onClick={() => setConfirmUnblock(true)} disabled={!unblockId.trim()}>
             {text.adminDomainRewards.unblock}

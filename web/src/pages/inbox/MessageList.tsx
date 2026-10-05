@@ -73,8 +73,8 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
         ))}
         {email && Boolean(error) && <InboxListError label={readErrorMessage(error)} actionLabel={text.common.refresh} onRetry={onRetry} />}
         {showInitialSkeleton && <MessageListSkeleton label={text.common.loading} />}
-        {email && !error && !isLoading && !isFetching && items.length === 0 && <EmptyState label={text.inbox.empty} />}
-        {!email && <EmptyState label={text.inbox.start} />}
+        {email && !error && !isLoading && !isFetching && items.length === 0 && <EmptyState variant="fill" label={text.inbox.empty} />}
+        {!email && <EmptyState variant="fill" label={text.inbox.start} />}
       </motion.div>
       {email && (
         <PaginationControls

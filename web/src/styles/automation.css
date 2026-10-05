@@ -689,6 +689,62 @@
   line-height: 1.5;
 }
 
+.external-account-page {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.external-bind-row,
+.external-unhosted-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.external-unhosted-row {
+  align-items: center;
+}
+
+.external-unhosted-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.external-unhosted-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  padding: 0.22rem 0.55rem;
+  font-size: 0.75rem;
+}
+
+.external-account-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.external-account-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.external-account-item:last-child {
+  border-bottom: 0;
+}
+
 .remote-reader,
 .remote-alias-panel,
 .remote-credentials-panel {
@@ -1099,8 +1155,9 @@
 .remote-mail-detail-pane {
   border: 0;
   border-radius: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .remote-mail-list-pane {
@@ -1109,11 +1166,46 @@
 
 .remote-pane-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 0.55rem;
   padding: 0.55rem 0.7rem;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+}
+
+.remote-pane-header-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.08rem;
+}
+
+.remote-mail-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.remote-pane-body {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.remote-pane-body > .empty-state-fill,
+.remote-mail-detail-pane > .empty-state-fill {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.remote-pane-pager {
+  flex-shrink: 0;
+  padding: 0.45rem 0.7rem;
 }
 
 .remote-pane-header-mobile {

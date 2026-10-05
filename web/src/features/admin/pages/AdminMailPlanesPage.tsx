@@ -65,34 +65,68 @@ export function AdminMailPlanesPage() {
       )}
     >
       <section className="panel grid gap-4 p-4">
-        <label className="flex items-center justify-between gap-4">
-          <span>{text.adminPlaceholders.domainPlane}</span>
+        <label className="ops-switch-row">
+          <span className="ops-switch-copy">
+            <strong>{text.adminPlaceholders.domainPlane}</strong>
+          </span>
           <Switch checked={domainEnabled} onCheckedChange={setDomainEnabled} />
         </label>
-        <label className="flex items-center justify-between gap-4">
-          <span>{text.adminPlaceholders.advancedPlane}</span>
+        <label className="ops-switch-row">
+          <span className="ops-switch-copy">
+            <strong>{text.adminPlaceholders.advancedPlane}</strong>
+          </span>
           <Switch checked={advancedEnabled} onCheckedChange={setAdvancedEnabled} />
         </label>
-        <label className="flex items-center justify-between gap-4">
-          <span>{text.adminPlaceholders.publicPlane}</span>
+        <label className="ops-switch-row">
+          <span className="ops-switch-copy">
+            <strong>{text.adminPlaceholders.publicPlane}</strong>
+          </span>
           <Switch checked={publicEnabled} onCheckedChange={setPublicEnabled} />
         </label>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid gap-1 text-sm">
-            <span className="text-[var(--muted)]">{text.adminPlaceholders.domainBuyMin}</span>
-            <Input type="number" min={1} value={String(domainBuyMin)} onChange={(event) => setDomainBuyMin(Number(event.target.value) || 1)} />
+        <div className="ops-form-grid ops-form-grid-2">
+          <label className="ops-field">
+            <span className="ops-field-label">{text.adminPlaceholders.domainBuyMin}</span>
+            <Input
+              className="ops-compact-number"
+              controlSize="sm"
+              type="number"
+              min={1}
+              value={String(domainBuyMin)}
+              onChange={(event) => setDomainBuyMin(Number(event.target.value) || 1)}
+            />
           </label>
-          <label className="grid gap-1 text-sm">
-            <span className="text-[var(--muted)]">{text.adminPlaceholders.domainBuyMax}</span>
-            <Input type="number" min={1} value={String(domainBuyMax)} onChange={(event) => setDomainBuyMax(Number(event.target.value) || 1)} />
+          <label className="ops-field">
+            <span className="ops-field-label">{text.adminPlaceholders.domainBuyMax}</span>
+            <Input
+              className="ops-compact-number"
+              controlSize="sm"
+              type="number"
+              min={1}
+              value={String(domainBuyMax)}
+              onChange={(event) => setDomainBuyMax(Number(event.target.value) || 1)}
+            />
           </label>
-          <label className="grid gap-1 text-sm">
-            <span className="text-[var(--muted)]">{text.adminPlaceholders.domainTtlMin}</span>
-            <Input type="number" min={0} value={String(domainTtlMin)} onChange={(event) => setDomainTtlMin(Number(event.target.value) || 0)} />
+          <label className="ops-field">
+            <span className="ops-field-label">{text.adminPlaceholders.domainTtlMin}</span>
+            <Input
+              className="ops-compact-number"
+              controlSize="sm"
+              type="number"
+              min={0}
+              value={String(domainTtlMin)}
+              onChange={(event) => setDomainTtlMin(Number(event.target.value) || 0)}
+            />
           </label>
-          <label className="grid gap-1 text-sm">
-            <span className="text-[var(--muted)]">{text.adminPlaceholders.domainTtlMax}</span>
-            <Input type="number" min={0} value={String(domainTtlMax)} onChange={(event) => setDomainTtlMax(Number(event.target.value) || 0)} />
+          <label className="ops-field">
+            <span className="ops-field-label">{text.adminPlaceholders.domainTtlMax}</span>
+            <Input
+              className="ops-compact-number"
+              controlSize="sm"
+              type="number"
+              min={0}
+              value={String(domainTtlMax)}
+              onChange={(event) => setDomainTtlMax(Number(event.target.value) || 0)}
+            />
           </label>
         </div>
       </section>

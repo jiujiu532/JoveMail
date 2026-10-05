@@ -329,15 +329,17 @@ function DomainOptionButton({
       type="button"
       role="option"
       aria-selected={active}
-      className={`inbox-domain-option ${active ? 'inbox-domain-option-active' : ''}`}
+      className={`inbox-domain-option ${option.random ? 'inbox-domain-option-random' : ''} ${active ? 'inbox-domain-option-active' : ''}`}
       onClick={() => onChoose(option.value)}
     >
       <DomainIcon option={option} />
       <span className="inbox-domain-option-copy">
         <span className="inbox-domain-name">{option.label}</span>
-        <span className={`inbox-domain-pill inbox-domain-pill-${option.mode}`}>
-          {option.pillLabel || domainModeLabel(option.mode as PublicDomainItem['mode'], language)}
-        </span>
+        {option.random ? null : (
+          <span className={`inbox-domain-pill inbox-domain-pill-${option.mode}`}>
+            {option.pillLabel || domainModeLabel(option.mode as PublicDomainItem['mode'], language)}
+          </span>
+        )}
       </span>
       <Check size={15} className="inbox-domain-check" aria-hidden="true" />
     </button>

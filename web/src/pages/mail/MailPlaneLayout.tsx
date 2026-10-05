@@ -37,10 +37,10 @@ export function MailPlaneLayout({
           <section
             className={`panel inbox-column inbox-message-column ${mobileStep !== 'messages' ? 'inbox-drilldown-hidden' : ''}`}
           >
-            {middle ?? <EmptyState label="" />}
+            {middle ?? <EmptyState variant="fill" label="" />}
           </section>
           <div className={`inbox-detail-pane ${mobileStep !== 'detail' ? 'inbox-drilldown-hidden' : ''}`}>
-            {right ?? <EmptyState label="" />}
+            {right ?? <EmptyState variant="fill" label="" />}
           </div>
         </>
       )}

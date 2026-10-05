@@ -126,84 +126,90 @@ export function AdminTempMailSourcesPage() {
       error={sourcesQuery.error instanceof Error ? sourcesQuery.error : null}
       onRetry={() => sourcesQuery.refetch()}
     >
-      {PUBLIC_SOURCE_IDS.map((sourceId) => {
-        const draft = drafts[sourceId] ?? EMPTY_DRAFT;
-        return (
-          <section key={sourceId} className="panel grid gap-3 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
-              <strong>{sourceLabel(sourceId, text)}</strong>
-              <label className="flex items-center gap-2 text-sm">
-                <span>{text.common.enabled}</span>
-                <Switch
-                  checked={draft.enabled}
-                  onCheckedChange={(checked) => {
-                    setDrafts((current) => ({
-                      ...current,
-                      [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), enabled: checked }
-                    }));
-                  }}
-                />
-              </label>
-            </div>
-            <label className="grid gap-1 text-sm">
-              <span className="text-[var(--muted)]">{text.adminPlaceholders.credentialMode}</span>
-              <SelectDropdown
-                ariaLabel={text.adminPlaceholders.credentialMode}
-                size="sm"
-                value={draft.credential_mode}
-                options={modeOptions}
-                onChange={(value) => {
-                  setDrafts((current) => ({
-                    ...current,
-                    [sourceId]: {
-                      ...(current[sourceId] ?? EMPTY_DRAFT),
-                      credential_mode: value as PublicCredentialMode
-                    }
-                  }));
-                }}
-              />
-            </label>
-            <label className="grid gap-1 text-sm">
-              <span className="text-[var(--muted)]">{text.adminPlaceholders.siteSecret}</span>
-              <Input
-                controlSize="sm"
-                type="password"
-                autoComplete="off"
-                value={draft.site_secret}
-                placeholder={text.adminPlaceholders.siteSecretPlaceholder}
-                onChange={(event) => {
-                  setDrafts((current) => ({
-                    ...current,
-                    [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), site_secret: event.target.value }
-                  }));
-                }}
-              />
-            </label>
-            <label className="grid gap-1 text-sm">
-              <span className="text-[var(--muted)]">{text.adminPlaceholders.baseUrl}</span>
-              <Input
-                controlSize="sm"
-                value={draft.base_url}
-                onChange={(event) => {
-                  setDrafts((current) => ({
-                    ...current,
-                    [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), base_url: event.target.value }
-                  }));
-                }}
-              />
-            </label>
-            <div>
-              <Button
-                size="sm"
-                loading={save.isPending && save.variables === sourceId}
-                onClick={() => save.mutate(sourceId)}
-              >
-                {text.adminPlaceholders.saveSource}
-              </Button>
-            </div>
-          </section>
-        );
-      })}
+      <section className="panel p-4">
+        <div className="ops-source-list">
+          {PUBLIC_SOURCE_IDS.map((sourceId) => {
+            const draft = drafts[sourceId] ?? EMPTY_DRAFT;
+            return (
+              <div key={sourceId} className="ops-source-row">
+                <div className="ops-source-head">
+                  <strong>{sourceLabel(sourceId, text)}</strong>
+                  <label className="ops-inline-switch">
+                    <span>{text.common.enabled}</span>
+                    <Switch
+                      checked={draft.enabled}
+                      onCheckedChange={(checked) => {
+                        setDrafts((current) => ({
+                          ...current,
+                          [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), enabled: checked }
+                        }));
+                      }}
+                    />
+                  </label>
+                </div>
+                <div className="ops-source-fields">
+                  <label className="ops-field">
+                    <span className="ops-field-label">{text.adminPlaceholders.credentialMode}</span>
+                    <SelectDropdown
+                      ariaLabel={text.adminPlaceholders.credentialMode}
+                      size="sm"
+                      value={draft.credential_mode}
+                      options={modeOptions}
+                      onChange={(value) => {
+                        setDrafts((current) => ({
+                          ...current,
+                          [sourceId]: {
+                            ...(current[sourceId] ?? EMPTY_DRAFT),
+                            credential_mode: value as PublicCredentialMode
+                          }
+                        }));
+                      }}
+                    />
+                  </label>
+                  <label className="ops-field">
+                    <span className="ops-field-label">{text.adminPlaceholders.siteSecret}</span>
+                    <Input
+                      controlSize="sm"
+                      type="password"
+                      autoComplete="off"
+                      value={draft.site_secret}
+                      placeholder={text.adminPlaceholders.siteSecretPlaceholder}
+                      onChange={(event) => {
+                        setDrafts((current) => ({
+                          ...current,
+                          [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), site_secret: event.target.value }
+                        }));
+                      }}
+                    />
+                  </label>
+                  <label className="ops-field">
+                    <span className="ops-field-label">{text.adminPlaceholders.baseUrl}</span>
+                    <Input
+                      controlSize="sm"
+                      value={draft.base_url}
+                      onChange={(event) => {
+                        setDrafts((current) => ({
+                          ...current,
+                          [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), base_url: event.target.value }
+                        }));
+                      }}
+                    />
+                  </label>
+                  <div className="ops-source-save">
+                    <Button
+                      size="sm"
+                      loading={save.isPending && save.variables === sourceId}
+                      onClick={() => save.mutate(sourceId)}
+                    >
+                      {text.adminPlaceholders.saveSource}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
     </AdminPageFrame>
   );
 }

@@ -128,12 +128,12 @@ export function AdminRemotePoolsPage() {
       {families.length === 0 ? (
         <EmptyState label={text.adminPlaceholders.empty} />
       ) : (
-        <section className="panel grid gap-3 p-4">
+        <section className="panel p-4">
           {families.map((row, index) => (
-            <div key={row.family} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3 last:border-b-0 last:pb-0">
+            <div key={row.family} className="ops-family-row">
               <strong>{remoteFamilyLabel(row.family, text)}</strong>
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="flex items-center gap-2 text-sm">
+              <div className="ops-family-controls">
+                <label className="ops-inline-switch">
                   <span>{text.adminPlaceholders.sellEnabled}</span>
                   <Switch
                     checked={row.sell_enabled}
@@ -146,9 +146,10 @@ export function AdminRemotePoolsPage() {
                     }}
                   />
                 </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <span>{text.adminPlaceholders.reclaimHours}</span>
+                <label className="ops-field">
+                  <span className="ops-field-label">{text.adminPlaceholders.reclaimHours}</span>
                   <Input
+                    className="ops-compact-number"
                     controlSize="sm"
                     type="number"
                     min={0}
@@ -296,7 +297,7 @@ export function AdminRemotePoolsPage() {
           />
         </section>
       ) : (
-        <EmptyState label={text.adminPlaceholders.pickInventoryRow} />
+        <EmptyState variant="quiet" label={text.adminPlaceholders.pickInventoryRow} />
       )}
 
       <ConfirmModal

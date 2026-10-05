@@ -250,7 +250,7 @@ export function PublicMailboxesPage() {
             <span>{sources.length}</span>
           </div>
           {sources.length === 0 ? (
-            <EmptyState label={text.placeholders.publicPickSource} />
+            <EmptyState variant="quiet" label={text.placeholders.publicPickSource} />
           ) : (
             <div className="grid gap-2">
               {sources.map((row) => (
@@ -382,7 +382,7 @@ export function PublicMailboxesPage() {
             <span>{boxes.length}</span>
           </div>
           {boxes.length === 0 ? (
-            <EmptyState label={text.placeholders.publicNoBoxes} />
+            <EmptyState variant="quiet" label={text.placeholders.publicNoBoxes} />
           ) : (
             <div className="grid gap-2">
               {boxes.map((row) => (
@@ -435,11 +435,11 @@ export function PublicMailboxesPage() {
             ) : null}
           </div>
           {!selectedBox ? (
-            <EmptyState label={text.placeholders.publicPickBox} />
+            <EmptyState variant="fill" label={text.placeholders.publicPickBox} />
           ) : mailQuery.isError ? (
-            <EmptyState label={mailQuery.error instanceof Error ? mailQuery.error.message : text.common.retry} />
+            <EmptyState variant="fill" label={mailQuery.error instanceof Error ? mailQuery.error.message : text.common.retry} />
           ) : messages.length === 0 ? (
-            <EmptyState label={text.inbox.empty} />
+            <EmptyState variant="fill" label={text.inbox.empty} />
           ) : (
             <div className="mail-list inbox-scroll-list" role="list">
               {messages.map((message) => (
@@ -486,11 +486,11 @@ function PublicMessageDetail({
   onRetry?: () => void;
 }) {
   const text = useText();
-  if (loading) return <EmptyState label={text.common.loading} />;
+  if (loading) return <EmptyState variant="fill" label={text.common.loading} />;
   if (error) {
     return (
       <div className="grid gap-3">
-        <EmptyState label={error instanceof Error ? error.message : text.common.retry} />
+        <EmptyState variant="fill" label={error instanceof Error ? error.message : text.common.retry} />
         {onRetry ? (
           <Button size="sm" variant="secondary" onClick={onRetry}>
             {text.common.retry}
@@ -499,7 +499,7 @@ function PublicMessageDetail({
       </div>
     );
   }
-  if (!message) return <EmptyState label={text.inbox.selectMessage} />;
+  if (!message) return <EmptyState variant="fill" label={text.inbox.selectMessage} />;
   const hasHtml = Boolean(message.html_content?.trim());
   return (
     <aside className="panel mail-detail-panel min-h-96">
@@ -524,7 +524,7 @@ function PublicMessageDetail({
       ) : message.text_content ? (
         <div className="message-rendered-text">{message.text_content}</div>
       ) : (
-        <EmptyState label={text.inbox.empty} />
+        <EmptyState variant="quiet" label={text.inbox.empty} />
       )}
     </aside>
   );

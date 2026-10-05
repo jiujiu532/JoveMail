@@ -204,15 +204,12 @@ export function ConnectionMessagePanel({
               {rm.backToConnections}
             </Button>
           ) : null}
-          <div className="min-w-0">
+          <div className="remote-pane-header-copy">
             <div className="automation-primary-cell">{connection.address}</div>
-            <div className="automation-muted-cell">
-              {sourceMode === 'live' ? rm.liveSourceLabel : rm.importedSourceLabel}
-            </div>
           </div>
         </div>
 
-        <div className="remote-mail-toolbar flex flex-wrap items-center gap-2 px-3 py-2">
+        <div className="remote-mail-toolbar">
           <select
             className="select-control"
             value={sourceMode}
@@ -267,53 +264,55 @@ export function ConnectionMessagePanel({
           ) : null}
         </div>
 
-        {messages.isError ? (
-          <EmptyState label={messages.error.message} />
-        ) : messages.isLoading ? (
-          <EmptyState label={text.common.loading} />
-        ) : list.length === 0 ? (
-          <EmptyState label={sourceMode === 'live' ? rm.emptyLive : rm.emptyImported} />
-        ) : (
-          <ul className="remote-message-list">
-            {list.map((item) => {
-              const isLive = sourceMode === 'live';
-              const id = isLive ? (item as LiveRemoteMessage).provider_message_id : (item as { id: string }).id;
-              const subject = item.subject;
-              const from = item.from_address;
-              const seen = isLive ? (item as LiveRemoteMessage).is_read : Boolean((item as { seen?: boolean }).seen);
-              return (
-                <li key={id}>
-                  <button
-                    type="button"
-                    className={`remote-message-item ${selectedId === id ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setSelectedId(id);
-                      onMobileStageChange('detail');
-                      // Only imported messages support local mark-read; live Graph has no write API here.
-                      if (!isLive && !seen) markRead.mutate(id);
-                    }}
-                  >
-                    <div className="remote-message-item-top">
-                      <span className="automation-primary-cell">{subject || noSubject}</span>
-                      <StatusPill ok={seen}>{seen ? rm.read : rm.unread}</StatusPill>
-                    </div>
-                    <div className="automation-muted-cell">{from}</div>
-                    <div className="automation-muted-cell">{'preview' in item ? item.preview : ''}</div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <div className="remote-pane-body">
+          {messages.isError ? (
+            <EmptyState variant="fill" label={messages.error.message} />
+          ) : messages.isLoading ? (
+            <EmptyState variant="fill" label={text.common.loading} />
+          ) : list.length === 0 ? (
+            <EmptyState variant="fill" label={sourceMode === 'live' ? rm.emptyLive : rm.emptyImported} />
+          ) : (
+            <ul className="remote-message-list">
+              {list.map((item) => {
+                const isLive = sourceMode === 'live';
+                const id = isLive ? (item as LiveRemoteMessage).provider_message_id : (item as { id: string }).id;
+                const subject = item.subject;
+                const from = item.from_address;
+                const seen = isLive ? (item as LiveRemoteMessage).is_read : Boolean((item as { seen?: boolean }).seen);
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      className={`remote-message-item ${selectedId === id ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setSelectedId(id);
+                        onMobileStageChange('detail');
+                        // Only imported messages support local mark-read; live Graph has no write API here.
+                        if (!isLive && !seen) markRead.mutate(id);
+                      }}
+                    >
+                      <div className="remote-message-item-top">
+                        <span className="automation-primary-cell">{subject || noSubject}</span>
+                        <StatusPill ok={seen}>{seen ? rm.read : rm.unread}</StatusPill>
+                      </div>
+                      <div className="automation-muted-cell">{from}</div>
+                      <div className="automation-muted-cell">{'preview' in item ? item.preview : ''}</div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
 
         {sourceMode === 'imported' && list.length > 0 ? (
-          <div className="px-3 py-2">
+          <div className="remote-pane-pager">
             <PaginationControls page={page} totalPages={importedTotalPages} onPageChange={setPage} />
           </div>
         ) : null}
 
         {sourceMode === 'live' && (liveHasPrev || liveHasMore || list.length > 0) ? (
-          <div className="remote-live-pager flex flex-wrap items-center gap-2 px-3 py-2">
+          <div className="remote-pane-pager remote-live-pager flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
               size="sm"
@@ -352,7 +351,7 @@ export function ConnectionMessagePanel({
         </div>
 
         {!selectedId ? (
-          <EmptyState label={rm.pickMessage} />
+          <EmptyState variant="fill" label={rm.pickMessage} />
         ) : sourceMode === 'live' ? (
           selectedLive ? (
             <article className="remote-message-detail">
@@ -386,16 +385,16 @@ export function ConnectionMessagePanel({
                   {(selectedLive.body_text || selectedLive.preview || '').trim() || rm.noBodyText}
                 </pre>
               ) : (
-                <EmptyState label={rm.noBody} />
+                <EmptyState variant="fill" label={rm.noBody} />
               )}
             </article>
           ) : (
-            <EmptyState label={rm.liveNotFound} />
+            <EmptyState variant="fill" label={rm.liveNotFound} />
           )
         ) : detail.isError ? (
-          <EmptyState label={detail.error.message} />
+          <EmptyState variant="fill" label={detail.error.message} />
         ) : detail.isLoading || !detail.data ? (
-          <EmptyState label={text.common.loading} />
+          <EmptyState variant="fill" label={text.common.loading} />
         ) : (
           <article className="remote-message-detail">
             <header className="remote-message-detail-header">
@@ -434,7 +433,7 @@ export function ConnectionMessagePanel({
             ) : selectedBodyMode === 'text' ? (
               <pre className="remote-message-body">{detail.data.text_content}</pre>
             ) : (
-              <EmptyState label={rm.noBody} />
+              <EmptyState variant="fill" label={rm.noBody} />
             )}
           </article>
         )}

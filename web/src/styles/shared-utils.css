@@ -1,3 +1,36 @@
+.empty-state {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.empty-state-box {
+  display: grid;
+  min-height: 5.5rem;
+  place-items: center;
+  border: 1px dashed var(--border);
+  border-radius: 0.7rem;
+  padding: 0.9rem 1rem;
+}
+
+.empty-state-quiet {
+  min-height: 0;
+  padding: 0.35rem 0.15rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-align: left;
+}
+
+.empty-state-fill {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 8rem;
+  place-items: center;
+  padding: 1.1rem 1.25rem;
+  color: color-mix(in srgb, var(--muted) 88%, var(--foreground));
+}
+
 .confirm-modal {
   display: grid;
   width: min(100%, 27rem);

@@ -190,7 +190,7 @@ export function AdvancedMailboxesPage() {
                 <span>{siteRows.length}</span>
               </div>
               {siteRows.length === 0 ? (
-                <EmptyState label={text.placeholders.siteRentedEmpty} />
+                <EmptyState variant="quiet" label={text.placeholders.siteRentedEmpty} />
               ) : (
                 <div className="grid gap-2">
                   {siteRows.map((row) => (
@@ -264,7 +264,7 @@ export function AdvancedMailboxesPage() {
               </div>
             </>
           ) : mineRows.length === 0 ? (
-            <EmptyState label={text.placeholders.advancedMineEmpty} />
+            <EmptyState variant="quiet" label={text.placeholders.advancedMineEmpty} />
           ) : (
             <div className="grid gap-2">
               {mineRows.map((row) => (
