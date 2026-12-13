@@ -1,3 +1,5 @@
+/// <reference types="vitest/jsdom" />
+
 /**
  * Vitest 全局 setup。
  *
@@ -5,6 +7,14 @@
  * 注意：setupFiles 运行在独立的执行上下文，不能使用 vitest 的 beforeEach/afterEach hooks。
  *       跨用例清理由各测试文件自行负责（或通过 globals afterEach）。
  */
+
+// Node 26 会占用 localStorage 却不提供可用存储。直接使用当前测试文件的 jsdom 实例。
+if (typeof jsdom !== 'undefined') {
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: jsdom.window.localStorage
+  });
+}
 
 // ── matchMedia（store / theme / feedback 等用到） ─────────────────────────
 if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {

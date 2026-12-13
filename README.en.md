@@ -4,7 +4,7 @@
 
 <h1 align="center">JoveMail</h1>
 
-<p align="center">Self-hosted disposable / operations mail console: local MX inbox + Gmail/Outlook remote pool, one Go API and Vite console</p>
+<p align="center">Self-hosted mail console for Domain Mail, Advanced Mail and Public Mail, with an API for automation</p>
 
 <p align="center">
   <a href="https://github.com/jiujiu532/JoveMail"><img src="https://img.shields.io/github/stars/jiujiu532/JoveMail?style=flat-square&logo=github" alt="GitHub stars"></a>
@@ -22,12 +22,18 @@
   <a href="https://github.com/jiujiu532/JoveMail/issues">Issues</a>
 </p>
 
-JoveMail is a mail console for automation and operations. **First-party local domains** (SMTP/MX → durable spool → messages) and **remote Gmail/Outlook connections** are two isolated planes. Auth, sharing, and API routes stay separate so external mailboxes are never forced into the local MX mailbox model.
+Choose an inbox by where the address comes from. Site administrators can enable Domain Mail, Advanced Mail and Public Mail independently. **External Accounts** is for managing your own linked accounts, not a fourth inbox. You can still link accounts when Advanced Mail is disabled.
 
-| Plane | Meaning | Auth | Primary routes |
-| --- | --- | --- | --- |
-| First-party | Local MX receive, generate mailboxes, share | Session and/or `X-API-Key` | `/api/emails*`, `/api/mailboxes*`, `/api/generate-email` |
-| Remote | External Gmail/Outlook connections and fetch | Session for management; API Key for fetch | `/api/remote-connections*`, `/api/remote-mail*` |
+| Console entry | What to do here | API and access |
+| --- | --- | --- |
+| **Domain Mail** | Generate addresses on a domain that routes MX mail to this instance and read incoming mail | Session or `X-API-Key`: use `/api/generate-email` for a single address, `/api/domain-catalog/purchase` for a batch or a custom lifetime, and `/api/mailboxes*` and `/api/emails*` to list mailboxes and read mail |
+| **Advanced Mail** | Read linked accounts under **My advanced**. Rent Outlook accounts and read their mail under **Site advanced** | Session only for the catalog and purchase (`/api/advanced-catalog*`); session or `X-API-Key` for fetch (`/api/remote-mail*`) |
+| **Public Mail** | Choose an enabled public source, request a temporary address and fetch mail | Session only for sources and credentials (`/api/public-sources*`); session or `X-API-Key` for `/api/public-catalog/purchase` and `/api/public-mail*` |
+| **External Accounts** (management) | Link and manage your own Gmail or Outlook accounts. Site rentals are not listed here | Session only for `/api/remote-connections*` |
+
+If you use `X-API-Key` to fetch mail in Advanced Mail or to request an address or fetch mail in Public Mail, the key must belong to an active user.
+
+**Linking and renting are separate.** You can link your own Gmail account but cannot rent one. Only Outlook is available for rent, subject to site sales settings, stock and personal quotas. Other listed providers such as iCloud and QQ are presets only: you cannot link or rent them. Remote connections and public mailboxes do not use the authorization or sharing rules of local MX mailboxes.
 
 ---
 
@@ -36,7 +42,7 @@ JoveMail is a mail console for automation and operations. **First-party local do
 - **Local receive path**: SMTP accept → durable spool write → parse → store → console/API read; retention and safe blob delete ordering.
 - **Mailbox generation & quotas**: single/batch test addresses; public-mailbox and API Key daily limits reset on the local calendar day.
 - **API Key automation**: prefix `key-jovemail-`, hash-only storage; code polling, bulk read, remote fetch via `/api/remote-mail*`.
-- **Gmail / Outlook remote pool**: connection management, bulk refresh jobs, live fetch, folder search; management APIs require `family=gmail|outlook`.
+- **Gmail / Outlook connections**: connection management, bulk refresh jobs, live fetch, folder search; management APIs require `family=gmail|outlook`.
 - **Share links**: first-party mailbox shares and remote shares (`resource_type=remote_connection`) are separate; do not reuse local mailbox share semantics for remote.
 - **Webhooks & notifications**: webhook delivery after inbound; console event streams use `text/event-stream`.
 - **DNS / MX ops**: domain health checks and DNS ChangeSets (dangerous deletes restricted by default).
@@ -57,8 +63,10 @@ flowchart LR
   DB --> ADMIN["Create admin / login"]
   ADMIN --> SESSION["jovemail_session"]
   SESSION --> CONSOLE["Console shell"]
-  CONSOLE --> FP["First-party: domains / mailboxes / mail"]
-  CONSOLE --> RM["Remote: Gmail / Outlook"]
+  CONSOLE --> FP["Domain Mail: local MX mail"]
+  CONSOLE --> RM["Advanced Mail: linked and rented accounts"]
+  CONSOLE --> PM["Public Mail: request addresses and fetch mail"]
+  CONSOLE --> EXT["External Accounts: manage linked accounts"]
   CONSOLE --> AUTO["API Key / Webhook / docs"]
 ```
 
@@ -158,12 +166,17 @@ npm run dev
 
 ### 4. Production build notes
 
+Run from the repository root to use the source defaults:
+
 ```bash
-cd web && npm run build
-go build -tags embed_frontend -ldflags="-X jovemail/internal/version.Version=1.0.0" -o jovemail ./cmd/server
+npm --prefix web run build
+go build -o jovemail ./cmd/server
 ```
 
-See root `Dockerfile` / `docker-compose.yml` for image builds (inject `VERSION` / `COMMIT` / `BUILD_TIME` at release time).
+The server loads `web/dist` by default. To embed the frontend, copy the contents of `web/dist` to `internal/frontend/dist` first, then add `-tags embed_frontend` to `go build` as shown in the `Dockerfile`.
+
+- **Build versions**: Go defaults to the version in `internal/version/version.go`. `npm --prefix web run gen:api` sets the OpenAPI snapshot's `info.version` to the frontend package version in `web/package.json`. Run `go test ./internal/version -count=1` from the repository root to check these values and both root version fields in the lockfile.
+- **Releases**: The badge above reflects the root `VERSION` file. Source defaults do not indicate a published release. Check the release history for published versions and `GET /api/version` for a running instance. To override a build version, add `-ldflags="-X jovemail/internal/version.Version=<version>"` to `go build` or pass `VERSION`, `COMMIT` and `BUILD_TIME` when building an image.
 
 ## Layout
 

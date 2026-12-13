@@ -44,7 +44,7 @@ jobs:
           cache: true
 
       - name: Test core packages
-        run: go test ./internal/http ./internal/remotesync ./internal/models ./internal/apispec ./internal/db ./internal/auth ./internal/secret ./internal/spool ./internal/mailstore ./internal/dnsprovider -count=1
+        run: go test ./internal/http ./internal/remotesync ./internal/models ./internal/apispec ./internal/db ./internal/auth ./internal/secret ./internal/spool ./internal/mailstore ./internal/dnsprovider ./internal/billing ./internal/quota ./internal/cdk ./internal/jobs ./internal/publicmail ./internal/remotepool -count=1
 
       - name: Build server & worker
         run: go build ./cmd/server ./cmd/worker

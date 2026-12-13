@@ -4,7 +4,7 @@
 
 <h1 align="center">JoveMail</h1>
 
-<p align="center">自托管一次性 / 运营邮件控制台：本地域 MX 收信 + Gmail/Outlook 远程号池，一套 Go API 与 Vite 控制台</p>
+<p align="center">自托管邮件控制台：域名邮箱、高级邮箱与公共邮箱，支持控制台收信和 API 自动化</p>
 
 <p align="center">
   <a href="https://github.com/jiujiu532/JoveMail"><img src="https://img.shields.io/github/stars/jiujiu532/JoveMail?style=flat-square&logo=github" alt="GitHub stars"></a>
@@ -22,12 +22,18 @@
   <a href="https://github.com/jiujiu532/JoveMail/issues">Issues</a>
 </p>
 
-JoveMail 是面向自动化与运营场景的邮件控制台：**第一方本地域**（SMTP/MX → 耐久 spool → 消息）与 **远程 Gmail/Outlook 连接** 是两条互不相通的平面，鉴权、分享与 API 路径分离，避免把外部邮箱当成本地 MX 邮箱硬塞进同一套模型。
+按地址来源选择收信入口。站长可分别开放域名、高级和公共邮箱。**外部邮箱**只管理自己绑定的账号，不是第四个收件箱；关闭高级邮箱也不影响自绑。
 
-| 平面 | 含义 | 鉴权 | 主要路径 |
-| --- | --- | --- | --- |
-| 第一方 | 本地域 MX 收信、生成邮箱、分享 | Session 和/或 `X-API-Key` | `/api/emails*`、`/api/mailboxes*`、`/api/generate-email` |
-| 远程 | 外部 Gmail/Outlook 连接与取信 | 管理面 Session；取信可 API Key | `/api/remote-connections*`、`/api/remote-mail*` |
+| 控制台入口 | 在这里做什么 | 接口与权限 |
+| --- | --- | --- |
+| **域名邮箱** | 在本站接收 MX 邮件的域名下生成地址、查收来信 | 支持 Session 或 `X-API-Key`：单个生成用 `/api/generate-email`，批量或指定有效期用 `/api/domain-catalog/purchase`，查邮箱和邮件用 `/api/mailboxes*`、`/api/emails*` |
+| **高级邮箱** | 「我的高级」读取自绑账号的邮件；「本站高级」租用 Outlook 并收信 | 目录和购买 `/api/advanced-catalog*` 仅限 Session；取信 `/api/remote-mail*` 支持 Session 或 `X-API-Key` |
+| **公共邮箱** | 选择已启用的公共源，申请临时地址并代取邮件 | 来源与凭据管理 `/api/public-sources*` 仅限 Session；申请 `/api/public-catalog/purchase` 和取信 `/api/public-mail*` 支持 Session 或 `X-API-Key` |
+| **外部邮箱**（管理） | 绑定和管理自己的 Gmail 或 Outlook，不列出本站租号 | `/api/remote-connections*` 仅限 Session |
+
+用 `X-API-Key` 从高级邮箱取信、申请公共邮箱或代取公共邮箱邮件时，密钥须绑定到已启用的用户。
+
+**能绑定不等于能购买。** Gmail 仅支持自绑。本站目前只提供 Outlook 租用，须已开售、有库存且个人额度足够。iCloud、QQ 等仅登记为预设，不能自绑或购买。远程连接和公共邮箱都不是本站 MX 邮箱，不能套用域名邮箱的授权和分享规则。
 
 ---
 
@@ -36,7 +42,7 @@ JoveMail 是面向自动化与运营场景的邮件控制台：**第一方本地
 - **本地域收信**：SMTP 接入 → spool 耐久落盘 → 解析入库 → 控制台与 API 读取；支持保留期与 blob 安全删除顺序。
 - **邮箱生成与配额**：批量/单次生成测试邮箱，公开邮箱与 API Key 日额度按本地自然日重置。
 - **API Key 自动化**：前缀 `key-jovemail-`，仅存 hash；适合轮询验证码、批量读信、远程取件（`/api/remote-mail*`）。
-- **Gmail / Outlook 远程号池**：连接管理、批量刷新任务、实时取信、文件夹搜索；管理面强制 `family=gmail|outlook`。
+- **Gmail / Outlook 远程连接**：连接管理、批量刷新任务、实时取信、文件夹搜索；管理面强制 `family=gmail|outlook`。
 - **分享链接**：第一方邮箱与远程连接可分别分享（远程 `resource_type=remote_connection`），不与本地域 mailbox 语义混用。
 - **Webhook 与通知**：入站后投递 webhook；控制台事件流使用 `text/event-stream`。
 - **DNS / MX 运维**：域名健康检查与 DNS ChangeSet（默认禁止危险删除策略）。
@@ -57,8 +63,10 @@ flowchart LR
   DB --> ADMIN["创建管理员 / 登录"]
   ADMIN --> SESSION["jovemail_session"]
   SESSION --> CONSOLE["控制台 shell"]
-  CONSOLE --> FP["第一方：域名 / 邮箱 / 邮件"]
-  CONSOLE --> RM["远程：Gmail / Outlook"]
+  CONSOLE --> FP["域名邮箱：本站 MX 收信"]
+  CONSOLE --> RM["高级邮箱：自绑与租用账号收信"]
+  CONSOLE --> PM["公共邮箱：申请临时地址与取信"]
+  CONSOLE --> EXT["外部邮箱：管理自绑账号"]
   CONSOLE --> AUTO["API Key / Webhook / 文档"]
 ```
 
@@ -158,12 +166,17 @@ npm run dev
 
 ### 4. 生产构建要点
 
+从仓库根目录执行，沿用源码默认版本：
+
 ```bash
-cd web && npm run build
-go build -tags embed_frontend -ldflags="-X jovemail/internal/version.Version=1.0.0" -o jovemail ./cmd/server
+npm --prefix web run build
+go build -o jovemail ./cmd/server
 ```
 
-镜像构建见根目录 `Dockerfile` / `docker-compose.yml`（发布镜像时注入 `VERSION`/`COMMIT`/`BUILD_TIME`）。
+默认从 `web/dist` 加载前端。若要嵌入二进制，先将 `web/dist` 的内容复制到 `internal/frontend/dist`，再给 `go build` 加上 `-tags embed_frontend`，参见 `Dockerfile`。
+
+- **构建版本**：Go 默认值来自 `internal/version/version.go`。`npm --prefix web run gen:api` 使用 `web/package.json` 中的前端包版本填写 OpenAPI 快照的 `info.version`。在仓库根目录运行 `go test ./internal/version -count=1`，可检查这些版本及锁文件的两处根版本是否一致。
+- **发行信息**：顶部徽标对应根目录 `VERSION`，源码默认值不表示已发布版本。公开发行请以发布记录为准，运行实例可查 `GET /api/version`。需要指定构建版本时，可给 `go build` 加上 `-ldflags="-X jovemail/internal/version.Version=<版本号>"`，或在镜像构建时传入 `VERSION`、`COMMIT`、`BUILD_TIME`。
 
 ## 项目结构
 

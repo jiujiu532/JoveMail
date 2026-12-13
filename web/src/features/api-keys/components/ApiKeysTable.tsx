@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { Dispatch, MouseEvent, SetStateAction } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -58,7 +58,7 @@ export function ApiKeysTable({
     }
   });
 
-  const handleCopyKey = async (key: APIKey, event: MouseEvent<Element>) => {
+  const handleCopyKey = async (key: APIKey) => {
     setCopyingKeyId(key.id);
     try {
       const data = await revealApiKey(key.id);
@@ -180,7 +180,7 @@ export function ApiKeysTable({
             <button
               onClick={(event) => {
                 event.preventDefault();
-                handleCopyKey(key, event);
+                handleCopyKey(key);
               }}
               disabled={copyingKeyId === key.id}
               className={cn('key-copy', copyingKeyId === key.id && 'key-copy-loading')}
