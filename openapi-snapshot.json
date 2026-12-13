@@ -21123,6 +21123,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "held_domain_mailboxes": {
+            "description": "仅网页会话返回：当前用户持有的未过期域名邮箱数，含空邮箱，不含已扣除的名额。",
+            "format": "int64",
+            "type": "integer"
+          },
           "mailboxes": {
             "format": "int64",
             "type": "integer"

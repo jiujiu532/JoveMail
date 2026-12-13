@@ -4186,6 +4186,11 @@ export interface components {
             api_keys: number;
             /** Format: int64 */
             domains: number;
+            /**
+             * Format: int64
+             * @description 仅网页会话返回：当前用户持有的未过期域名邮箱数，含空邮箱，不含已扣除的名额。
+             */
+            held_domain_mailboxes?: number;
             /** Format: int64 */
             mailboxes: number;
             /** Format: int64 */

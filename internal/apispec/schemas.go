@@ -240,6 +240,11 @@ func Schemas() map[string]Schema {
 			"mailboxes":       integerSchema("int64"),
 			"public_domains":  integerSchema("int64"),
 			"api_calls_today": integerSchema("int64"),
+			"held_domain_mailboxes": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "仅网页会话返回：当前用户持有的未过期域名邮箱数，含空邮箱，不含已扣除的名额。",
+			},
 		}),
 		"PublicStatsSeries7d": objectSchema([]string{"days", "mailboxes", "api_calls", "users"}, map[string]any{
 			"days":      arraySchema(stringSchema("")),

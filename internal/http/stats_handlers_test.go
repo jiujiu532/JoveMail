@@ -2,17 +2,88 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
+
+func TestStatsHeldDomainMailboxesIncludesEmptyAndExcludesExpiredAndForfeited(t *testing.T) {
+	db := httpTestDB(t)
+	user := models.User{Email: "reader@example.test", Role: models.UserRoleUser, Enabled: true, QuotaForfeitMailboxes: 3}
+	other := models.User{Email: "owner@example.test", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "shared.test", OwnerID: &other.ID, Mode: models.DomainModePublic,
+		PoolMembership: models.PoolMembershipIn, Active: true, MXVerified: true}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	for i, name := range []string{"first", "second", "empty", "temporary", "expired", "other"} {
+		box := models.Mailbox{OwnerID: user.ID, DomainID: domain.ID, LocalPart: name, Host: domain.Domain, Email: name + "@" + domain.Domain}
+		switch name {
+		case "temporary":
+			box.ExpiresAt = &future
+		case "expired":
+			box.ExpiresAt = &past
+		case "other":
+			box.OwnerID = other.ID
+		}
+		if err := db.Create(&box).Error; err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 {
+			message := models.Message{ID: name, OwnerID: &user.ID, MailboxID: &box.ID, Recipient: box.Email}
+			if err := db.Create(&message).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/stats", nil)
+	c.Set(userContext, &user)
+	(&Handler{DB: db}).stats(c)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("stats status = %d", recorder.Code)
+	}
+	assertStatsCounts(t, recorder.Body.Bytes(), map[string]int64{
+		"messages": 2, "mailboxes": 2, "public_domains": 0, "held_domain_mailboxes": 4,
+	})
+}
+
+func TestStatsHeldDomainMailboxesCountFailureIsNotZero(t *testing.T) {
+	db := httpTestDB(t)
+	if err := db.Callback().Query().Before("gorm:query").Register("test:mailbox-count", func(tx *gorm.DB) {
+		if tx.Statement.Table == "mailboxes" {
+			tx.AddError(errors.New("mailbox count failed"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/stats", nil)
+	c.Set(userContext, &models.User{ID: 1, Role: models.UserRoleUser, Enabled: true})
+	(&Handler{DB: db}).stats(c)
+	if recorder.Code != http.StatusInternalServerError || strings.Contains(recorder.Body.String(), "mailbox count failed") {
+		t.Fatalf("expected redacted stats failure, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+}
 
 // 回归缺陷 #6：GET /api/stats 的 messages/mailboxes 计数不得把远程（Gmail/Outlook）
 // 导入邮件计入首方统计口径，违反 CLAUDE.md「两个邮件平面永不混用」的铁律。
@@ -54,6 +125,7 @@ func TestStatsExcludesRemoteMessages(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
 	}
+	assertStatsCounts(t, recorder.Body.Bytes(), map[string]int64{"held_domain_mailboxes": 0})
 	if envelope.Data.Messages != 1 {
 		t.Fatalf("messages = %d, want 1 (remote-imported message must be excluded)", envelope.Data.Messages)
 	}

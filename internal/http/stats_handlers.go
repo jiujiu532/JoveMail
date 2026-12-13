@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/version"
 
 	"github.com/gin-gonic/gin"
@@ -89,6 +90,18 @@ func (h *Handler) stats(c *gin.Context) {
 		"api_calls_today": apiUsageToday,
 	}
 	if currentAPIKey(c) == nil {
+		// 旧 mailboxes 统计有信的收件地址，持有数另计，管理员在个人工作区也只看本人。
+		ownerID, hasOwner := actor.ownerID()
+		if !hasOwner || ownerID == 0 {
+			fail(c, http.StatusUnauthorized, "login required")
+			return
+		}
+		held, err := quota.CountUnexpiredMailboxes(h.DB, ownerID, time.Now())
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		data["held_domain_mailboxes"] = held
 		var visibleDomains []models.Domain
 		if err := domainScope.Session(&gorm.Session{}).Order("domain asc").Find(&visibleDomains).Error; err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())

@@ -791,12 +791,13 @@ func TestAdminRegularStatsAreOwnerScopedAndAdminStatsStayGlobal(t *testing.T) {
 		t.Fatalf("admin regular stats = %d: %s", regularStats.Code, regularStats.Body.String())
 	}
 	assertStatsCounts(t, regularStats.Body.Bytes(), map[string]int64{
-		"messages":        1,
-		"domains":         1,
-		"api_keys":        1,
-		"mailboxes":       1,
-		"public_domains":  1,
-		"api_calls_today": 1,
+		"messages":              1,
+		"domains":               1,
+		"api_keys":              1,
+		"mailboxes":             1,
+		"held_domain_mailboxes": 1,
+		"public_domains":        1,
+		"api_calls_today":       1,
 	})
 
 	regularSeries := perform(router, http.MethodGet, "/api/stats/timeseries?days=2", nil, headers)
@@ -808,6 +809,9 @@ func TestAdminRegularStatsAreOwnerScopedAndAdminStatsStayGlobal(t *testing.T) {
 	globalStats := perform(router, http.MethodGet, "/api/admin/stats", nil, headers)
 	if globalStats.Code != http.StatusOK {
 		t.Fatalf("admin global stats = %d: %s", globalStats.Code, globalStats.Body.String())
+	}
+	if bytes.Contains(globalStats.Body.Bytes(), []byte(`"held_domain_mailboxes"`)) {
+		t.Fatal("global admin stats must not include the personal mailbox count")
 	}
 	assertStatsCounts(t, globalStats.Body.Bytes(), map[string]int64{
 		"messages":             2,
@@ -960,6 +964,9 @@ func TestAdminAPIKeyRegularStatsAreOwnerScoped(t *testing.T) {
 	response := perform(router, http.MethodGet, "/api/stats", nil, map[string]string{"X-API-Key": plain})
 	if response.Code != http.StatusOK {
 		t.Fatalf("admin api key regular stats = %d: %s", response.Code, response.Body.String())
+	}
+	if bytes.Contains(response.Body.Bytes(), []byte(`"held_domain_mailboxes"`)) {
+		t.Fatal("API key stats must not include the session-only mailbox count")
 	}
 	assertStatsCounts(t, response.Body.Bytes(), map[string]int64{
 		"messages":        1,

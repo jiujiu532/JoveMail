@@ -52,6 +52,22 @@ func TestSpecScopeExcludesVersionedInternalAndStreams(t *testing.T) {
 	}
 }
 
+func TestStatsHeldDomainMailboxesIsSessionOnlyAndOptional(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	stats := doc.Components.Schemas["StatsData"]
+	const field = "held_domain_mailboxes"
+	count, ok := schemaProperties(stats)[field].(Schema)
+	if !ok || count["type"] != "integer" || count["format"] != "int64" || count["description"] == nil {
+		t.Fatalf("missing documented int64 %s: %v", field, count)
+	}
+	for _, name := range stats["required"].([]string) {
+		if name == field {
+			t.Fatal("API key responses do not include the session mailbox count")
+		}
+	}
+	assertSchemaOmitsProperties(t, doc, "PublicStatsData", field)
+}
+
 func TestPublicStatsIsPublicMetaNotAutomation(t *testing.T) {
 	var found bool
 	for _, op := range Operations() {
