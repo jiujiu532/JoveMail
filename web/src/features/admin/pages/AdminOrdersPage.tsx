@@ -86,6 +86,7 @@ export function AdminOrdersPage() {
       relativeTime(order.created_at),
       order.status === 'manual_review' ? (
         <button
+          key="approve"
           className="btn-ghost"
           type="button"
           onClick={() => setApproving(order)}
@@ -94,8 +95,10 @@ export function AdminOrdersPage() {
           <CheckCircle2 size={15} aria-hidden="true" />
           {text.admin.orders.approve}
         </button>
-      ) : null
-    ].filter(Boolean) as DataTableRow['cells']
+      ) : (
+        <span key="no-action" className="text-xs text-[var(--muted)]">—</span>
+      )
+    ]
   }));
 
   return (

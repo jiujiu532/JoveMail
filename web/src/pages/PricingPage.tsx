@@ -85,11 +85,19 @@ function parsePlanQuota(plan: PlanDTO): PlanQuotaValues {
   return {};
 }
 
+const DEFAULT_ZH_PLAN_TAGLINES = new Set([
+  '轻量体验，够用即走',
+  '更多邮箱与更长保留',
+  '自定义域名 + API 自动化',
+  '高并发大容量，重度自动化'
+]);
+
 function planTagline(plan: { code: string; tagline?: string }, text: ReturnType<typeof useText>) {
   const stored = (plan.tagline || '').trim();
-  if (stored) return stored;
   const localized = text.pricing.plan[plan.code as keyof typeof text.pricing.plan];
-  return localized ? localized.tagline : '';
+  // 后端默认种子标语为中文；未自定义时在英文等语言下回退到对应 locale 标语。
+  if (stored && !(DEFAULT_ZH_PLAN_TAGLINES.has(stored) && localized?.tagline)) return stored;
+  return localized ? localized.tagline : stored;
 }
 
 function planDisplayName(plan: { code: string; name?: string }, text: ReturnType<typeof useText>) {
@@ -354,22 +362,25 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
           </IconButton>
         </div>
         {manualDialog && (
-          <div className="grid gap-2 text-sm">
-            <div className="flex items-center gap-2">
-              <span className="text-[var(--muted)]">{text.pricing.manualOrderNo}</span>
-              <code>{manualDialog.order.order_no}</code>
-              <IconButton title={text.common.copy} onClick={() => void copyOrderNo()}>
-                <Copy size={14} />
-              </IconButton>
-              {copiedOrderNo && <span className="text-xs text-[var(--muted)]">{text.common.copied}</span>}
+          <div className="grid gap-3 p-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--soft)] px-3 py-2">
+              <span className="text-xs text-[var(--muted)]">{text.pricing.manualOrderNo}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <code className="font-mono text-xs font-medium">{manualDialog.order.order_no}</code>
+                <IconButton title={text.common.copy} onClick={() => void copyOrderNo()}>
+                  <Copy size={14} />
+                </IconButton>
+                {copiedOrderNo && <span className="text-xs text-[var(--good)]">{text.common.copied}</span>}
+              </span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[var(--muted)]">{text.billing.colAmount}</span>
-              <span className="font-medium">¥{(manualDialog.order.amount_cents / 100).toFixed(2)}</span>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--soft)] px-3 py-2">
+              <span className="text-xs text-[var(--muted)]">{text.billing.colAmount}</span>
+              <span className="font-semibold tabular-nums">¥{(manualDialog.order.amount_cents / 100).toFixed(2)}</span>
             </div>
             <Button
               variant="primary"
               type="button"
+              className="mt-1 w-full"
               onClick={() => {
                 setManualDialog(null);
                 goToConsoleBilling();
