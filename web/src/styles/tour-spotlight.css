@@ -1,0 +1,131 @@
+/* 统一聚光灯与智能锚点跟随导览（用户引导 / 管理员引导 / 功能引导共用） */
+
+.tour-spotlight-layer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-onboarding-panel, 95);
+  pointer-events: none;
+}
+
+/* 聚光灯镂空框：使用超大外阴影形成柔和暖调压暗，中心完全穿透，可直接点击被高亮目标 */
+.tour-spotlight-ring {
+  position: fixed;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 0.75rem;
+  border: 2px solid var(--focus);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--focus) 18%, transparent),
+    0 0 0 9999px rgba(44, 34, 24, 0.22);
+  transition:
+    top 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.dark .tour-spotlight-ring {
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--focus) 26%, transparent),
+    0 0 0 9999px rgba(12, 9, 7, 0.48);
+}
+
+/* 滚动期间关闭位置过渡，确保聚光灯框 60fps 紧贴目标无拖尾 */
+.tour-spotlight-layer[data-scrolling='true'] .tour-spotlight-ring,
+.tour-spotlight-layer[data-scrolling='true'] .tour-popover {
+  transition: opacity 150ms ease;
+}
+
+/* 无具体锚点时的柔和底罩 */
+.tour-spotlight-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: rgba(44, 34, 24, 0.14);
+}
+
+.dark .tour-spotlight-backdrop {
+  background: rgba(12, 9, 7, 0.36);
+}
+
+/* 跟手锚定气泡卡片 */
+.tour-popover {
+  position: fixed;
+  z-index: 2;
+  width: min(24.5rem, calc(100vw - 1.75rem));
+  padding: 1.05rem 1.1rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 42%, var(--border-strong));
+  border-radius: 0.85rem;
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow:
+    0 18px 44px -10px rgba(44, 34, 24, 0.2),
+    0 4px 12px -2px rgba(44, 34, 24, 0.08),
+    0 0 0 1px color-mix(in srgb, var(--panel) 50%, transparent) inset;
+  pointer-events: auto;
+  display: grid;
+  gap: 0.78rem;
+  transition:
+    top 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.dark .tour-popover {
+  box-shadow:
+    0 20px 48px -10px rgba(12, 9, 7, 0.62),
+    0 4px 14px -2px rgba(12, 9, 7, 0.4),
+    0 0 0 1px color-mix(in srgb, var(--border-strong) 40%, transparent) inset;
+}
+
+/* 指向目标元素的小箭头 */
+.tour-popover-arrow {
+  position: absolute;
+  width: 0.68rem;
+  height: 0.68rem;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--focus) 42%, var(--border-strong));
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.tour-popover[data-placement='right'] .tour-popover-arrow {
+  left: -0.37rem;
+  top: calc(var(--tour-arrow-offset, 32px) - 0.34rem);
+  border-top: 0;
+  border-right: 0;
+}
+
+.tour-popover[data-placement='left'] .tour-popover-arrow {
+  right: -0.37rem;
+  top: calc(var(--tour-arrow-offset, 32px) - 0.34rem);
+  border-bottom: 0;
+  border-left: 0;
+}
+
+.tour-popover[data-placement='bottom'] .tour-popover-arrow {
+  top: -0.37rem;
+  left: calc(var(--tour-arrow-offset, 48px) - 0.34rem);
+  border-right: 0;
+  border-bottom: 0;
+}
+
+.tour-popover[data-placement='top'] .tour-popover-arrow {
+  bottom: -0.37rem;
+  left: calc(var(--tour-arrow-offset, 48px) - 0.34rem);
+  border-left: 0;
+  border-top: 0;
+}
+
+.tour-popover[data-placement='floating'] .tour-popover-arrow {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-spotlight-ring,
+  .tour-popover {
+    transition: none;
+  }
+}

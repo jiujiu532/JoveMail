@@ -67,6 +67,7 @@ export function Console({ user }: { user: User }) {
   );
   const [tutorialReplayKey, setTutorialReplayKey] = useState(0);
   const [automationGuideReplayKey, setAutomationGuideReplayKey] = useState(0);
+  const [onboardingVisible, setOnboardingVisible] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const visiblePage = user.role !== 'admin' && isAdminConsolePage(page) ? 'dashboard' : page;
@@ -223,8 +224,11 @@ export function Console({ user }: { user: User }) {
           </AppInset>
         </Main>
       </div>
-      <OnboardingGuide user={user} replayKey={tutorialReplayKey} />
-      <AutomationGuide enabled replayKey={automationGuideReplayKey} />
+      <OnboardingGuide user={user} replayKey={tutorialReplayKey} onVisibilityChange={setOnboardingVisible} />
+      <AutomationGuide
+        enabled={!onboardingVisible && (!isAdminConsolePage(visiblePage) || automationGuideReplayKey > 0)}
+        replayKey={automationGuideReplayKey}
+      />
       <CommandPalette
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}

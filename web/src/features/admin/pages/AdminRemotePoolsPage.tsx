@@ -188,7 +188,7 @@ export function AdminRemotePoolsPage() {
       )}
     >
       <section className="panel p-4">
-        <div className="ops-supply-banner">
+        <div className="ops-supply-banner" data-onboarding-target="admin-remote-pools">
           <div className="ops-switch-copy" role="status">
             {enabled !== undefined && <strong>{enabled ? labels.advancedOpen : labels.advancedClosed}</strong>}
             <span>{planes.isFetching ? labels.checkingSupply : supplyStatus(enabled, savedOutlook, catalog, labels)}</span>

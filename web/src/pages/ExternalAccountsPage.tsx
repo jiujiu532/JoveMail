@@ -259,7 +259,7 @@ export function ExternalAccountsPage() {
           )}
         />
 
-        <div className="external-bind-row">
+        <div className="external-bind-row" data-onboarding-target="external-connect">
           {hostedFamilies.map((family) => (
             <Button
               key={family}

@@ -104,7 +104,7 @@ export function AdminMailPlanesPage() {
             </Button>
           </div>
         )}
-        <div className="grid gap-2.5">
+        <div className="grid gap-2.5" data-onboarding-target="admin-mail-planes">
           {switches.map(([key, label]) => (
             <label key={key} className="ops-plane-card">
               <span className="ops-switch-copy">

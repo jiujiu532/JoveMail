@@ -108,6 +108,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
         key={page}
         className={`nav-item ${active ? 'nav-item-active' : ''}`}
         type="button"
+        data-nav-page={page}
         onClick={() => {
           if (page !== visiblePage) setPage(page);
           else if (mobileSidebarOpen) closeMobileSidebar();

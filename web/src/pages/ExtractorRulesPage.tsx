@@ -107,7 +107,7 @@ export function ExtractorRulesPage() {
           }
         />
 
-        <section className="automation-compose panel-inset">
+        <section className="automation-compose panel-inset" data-onboarding-target="extractor-create">
           <div className="automation-compose-title">
             <ScanSearch size={16} />
             <span>{text.extractorRules.compose}</span>

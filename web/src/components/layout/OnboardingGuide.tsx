@@ -11,11 +11,13 @@ import { useText } from '../../locales';
 import type { Page } from '../../store';
 import { isAdminConsolePage } from '../../features/admin/pageIds';
 import { useAppStore } from '../../store';
+import { TourSpotlight } from './TourSpotlight';
 
 type OnboardingStep = {
   id: 'welcome' | 'domain' | 'mailbox' | 'receive' | 'admin-planes' | 'admin-pools';
   page?: Page;
   target?: string;
+  spotlightTarget?: string;
   title: string;
   body: string;
   action: string;
@@ -47,7 +49,15 @@ function writeAdminGuideDone(userId: number) {
   }
 }
 
-export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey?: number }) {
+export function OnboardingGuide({
+  user,
+  replayKey = 0,
+  onVisibilityChange
+}: {
+  user: User;
+  replayKey?: number;
+  onVisibilityChange?: (visible: boolean) => void;
+}) {
   const text = useText();
   const queryClient = useQueryClient();
   const page = useAppStore((state) => state.page);
@@ -137,9 +147,39 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   // 页面、用户或引导切换时解除本次 mutate 的回调，迟到的保存不能带走用户。
   useLayoutEffect(() => reset, [mode, page, replayKey, reset, user.id]);
 
-  if (!visible || !activeStep) return null;
-  if (mode === 'required' && !onboarding.data?.required) return null;
-  if (mode === 'replay' && !onboarding.data?.enabled) return null;
+  const actuallyOpen = Boolean(
+    visible &&
+    activeStep &&
+    !(mode === 'required' && !onboarding.data?.required) &&
+    !(mode === 'replay' && !onboarding.data?.enabled)
+  );
+
+  useEffect(() => {
+    onVisibilityChange?.(actuallyOpen);
+  }, [actuallyOpen, onVisibilityChange]);
+
+  const spotlightSelectors: string[] = [];
+  if (actuallyOpen && activeStep) {
+    if (blocked) {
+      spotlightSelectors.push('[data-nav-page="inbox"]');
+    } else if (activeStep.id === 'welcome') {
+      spotlightSelectors.push(requireDomain ? '[data-nav-page="domain-management"]' : '[data-nav-page="inbox"]');
+    } else {
+      const anchor = activeStep.target || activeStep.spotlightTarget;
+      if (anchor && (!activeStep.page || activeStep.page === page)) {
+        spotlightSelectors.push(`[data-onboarding-target="${anchor}"]`);
+      }
+      if (activeStep.page) {
+        spotlightSelectors.push(`#console-hub-tab-${activeStep.page}`);
+        spotlightSelectors.push(`[data-nav-page="${activeStep.page}"]`);
+        if (activeStep.page === 'admin-remote-pools') {
+          spotlightSelectors.push('[data-nav-page="admin-mail-planes"]');
+        }
+      }
+    }
+  }
+
+  if (!actuallyOpen || !activeStep) return null;
 
   const Icon = blocked ? Mail : activeStep.icon;
   const isLast = activeStep.id === 'receive' || activeStep.id === 'admin-pools';
@@ -209,49 +249,52 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   }
 
   return (
-    <div className="onboarding-guide" aria-live="polite">
-      <div className="onboarding-guide-scrim" aria-hidden="true" />
-      <section
-        className="onboarding-guide-panel max-xl:max-h-[45dvh] max-xl:overflow-y-auto"
-        role="dialog"
-        aria-labelledby="onboarding-guide-title"
-        aria-describedby="onboarding-guide-desc"
-      >
-        <div className="onboarding-guide-head">
-          <div className="onboarding-guide-icon">
-            <Icon size={18} aria-hidden="true" />
-          </div>
-          <div>
-            {!blocked && <span>{text.onboarding.step.replace('{current}', String(stepIndex + 1)).replace('{total}', String(steps.length))}</span>}
-            <h2 id="onboarding-guide-title">{title}</h2>
-          </div>
+    <TourSpotlight
+      open={actuallyOpen}
+      selectors={spotlightSelectors}
+      stepKey={`${mode ?? 'none'}:${activeStep.id}:${page}:${blocked ? 'blocked' : 'ok'}`}
+      autoScrollTarget={false}
+      onEscape={isReplayMode || isAdminMode ? skip : undefined}
+      wrapperClassName="onboarding-guide"
+      panelClassName="onboarding-guide-panel max-xl:max-h-[45dvh] max-xl:overflow-y-auto"
+      ariaLive="polite"
+      ariaLabelledBy="onboarding-guide-title"
+      ariaDescribedBy="onboarding-guide-desc"
+    >
+      <div className="onboarding-guide-head">
+        <div className="onboarding-guide-icon">
+          <Icon size={18} aria-hidden="true" />
         </div>
-        <p id="onboarding-guide-desc">{body}</p>
-        {!blocked && (
-          <div className="onboarding-guide-dots" aria-hidden="true">
-            {steps.map((step, index) => (
-              <span key={step.id} className={index === stepIndex ? 'active' : ''} />
-            ))}
-          </div>
-        )}
-        <div className="onboarding-guide-actions">
-          <button className="btn-ghost" type="button" onClick={skip} disabled={isPending}>
-            {isReplayMode || isAdminMode ? text.onboarding.close : text.onboarding.skip}
+        <div>
+          {!blocked && <span>{text.onboarding.step.replace('{current}', String(stepIndex + 1)).replace('{total}', String(steps.length))}</span>}
+          <h2 id="onboarding-guide-title">{title}</h2>
+        </div>
+      </div>
+      <p id="onboarding-guide-desc">{body}</p>
+      {!blocked && (
+        <div className="onboarding-guide-dots" aria-hidden="true">
+          {steps.map((step, index) => (
+            <span key={step.id} className={index === stepIndex ? 'active' : ''} />
+          ))}
+        </div>
+      )}
+      <div className="onboarding-guide-actions">
+        <button className="btn-ghost" type="button" onClick={skip} disabled={isPending}>
+          {isReplayMode || isAdminMode ? text.onboarding.close : text.onboarding.skip}
+        </button>
+        {showAdvanced && (
+          <button className="btn-ghost" type="button" onClick={() => finish(true)} disabled={busy}>
+            {text.onboarding.nextAdvanced}
           </button>
-          {showAdvanced && (
-            <button className="btn-ghost" type="button" onClick={() => finish(true)} disabled={busy}>
-              {text.onboarding.nextAdvanced}
-            </button>
-          )}
-          {primaryLabel && (
-            <button className="btn-primary" type="button" onClick={next} disabled={busy}>
-              {busy ? text.common.loading : primaryLabel}
-              {isLast ? <CheckCircle2 size={15} /> : <ArrowRight size={15} />}
-            </button>
-          )}
-        </div>
-      </section>
-    </div>
+        )}
+        {primaryLabel && (
+          <button className="btn-primary" type="button" onClick={next} disabled={busy}>
+            {busy ? text.common.loading : primaryLabel}
+            {isLast ? <CheckCircle2 size={15} /> : <ArrowRight size={15} />}
+          </button>
+        )}
+      </div>
+    </TourSpotlight>
   );
 }
 
@@ -314,6 +357,8 @@ function buildUserSteps(text: ReturnType<typeof useText>, requirePublicDomainFor
     },
     {
       id: 'receive',
+      page: 'inbox',
+      spotlightTarget: 'inbox-messages',
       title: text.onboarding.receiveTitle,
       body: text.onboarding.receiveBody,
       action: text.onboarding.finish,
@@ -327,6 +372,7 @@ function buildAdminSteps(text: ReturnType<typeof useText>): OnboardingStep[] {
     {
       id: 'admin-planes',
       page: 'admin-mail-planes',
+      spotlightTarget: 'admin-mail-planes',
       title: text.onboarding.adminPlanesTitle,
       body: text.onboarding.adminPlanesBody,
       action: text.onboarding.nextAdminPools,
@@ -335,6 +381,7 @@ function buildAdminSteps(text: ReturnType<typeof useText>): OnboardingStep[] {
     {
       id: 'admin-pools',
       page: 'admin-remote-pools',
+      spotlightTarget: 'admin-remote-pools',
       title: text.onboarding.adminPoolsTitle,
       body: text.onboarding.adminPoolsBody,
       action: text.onboarding.finish,

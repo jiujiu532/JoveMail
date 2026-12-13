@@ -4,6 +4,14 @@ import { AUTOMATION_GUIDE_KEY, automationGuideSteps } from '../../lib/automation
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import type { Page } from '../../store';
+import { TourSpotlight } from './TourSpotlight';
+
+const STEP_TARGETS: Record<string, string> = {
+  'extractor-rules': 'extractor-create',
+  'external-accounts': 'external-connect',
+  'advanced-mailboxes': 'advanced-workspace',
+  'api-keys': 'create-api-key'
+};
 
 type Props = {
   enabled: boolean;
@@ -112,71 +120,90 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
     }
   }, [current, open, page]);
 
-  if (!enabled || !open || !current) return null;
+  const isVisible = Boolean(enabled && open && current);
+  const spotlightSelectors = useMemo(() => {
+    if (!isVisible || !current) return [];
+    const targetAttr = STEP_TARGETS[current.id];
+    const list: string[] = [];
+    if (targetAttr && page === current.page) {
+      list.push(`[data-onboarding-target="${targetAttr}"]`);
+    }
+    list.push(`[data-nav-page="${current.page}"]`);
+    return list;
+  }, [current, isVisible, page]);
+
+  if (!isVisible || !current) return null;
 
   const isLast = step >= steps.length - 1;
 
   return (
-    <div className="automation-guide-overlay" role="dialog" aria-modal="true" aria-label={text.automationGuide.title}>
-      <div className="automation-guide-card">
-        <div className="automation-guide-top">
-          <div className="automation-guide-badge">
-            <CircleHelp size={15} />
-            {text.automationGuide.badge
-              .replace('{current}', String(step + 1))
-              .replace('{total}', String(steps.length))}
-          </div>
-          <button type="button" className="btn-ghost automation-guide-close" onClick={() => close(true)} aria-label={text.common.close}>
-            <X size={16} />
-          </button>
+    <TourSpotlight
+      open={isVisible}
+      selectors={spotlightSelectors}
+      stepKey={`automation:${current.id}:${page}`}
+      onEscape={() => close(true)}
+      wrapperClassName="automation-guide-overlay"
+      panelClassName="automation-guide-card"
+      ariaModal
+      ariaLabel={text.automationGuide.title}
+    >
+      <div className="automation-guide-top">
+        <div className="automation-guide-badge">
+          <CircleHelp size={15} />
+          {text.automationGuide.badge
+            .replace('{current}', String(step + 1))
+            .replace('{total}', String(steps.length))}
         </div>
-        <h3 className="automation-guide-title">{current.title}</h3>
-        <p className="automation-guide-body">{current.body}</p>
-        <div className="automation-guide-dots" aria-hidden>
-          {steps.map((s, i) => (
-            <span key={s.id} className={`automation-guide-dot ${i === step ? 'is-active' : i < step ? 'is-done' : ''}`} />
-          ))}
-        </div>
-        <div className="automation-guide-actions">
-          <button type="button" className="btn-ghost" onClick={() => close(true)}>
-            {text.automationGuide.skip}
-          </button>
-          <div className="automation-guide-actions-right">
-            {step > 0 ? (
-              <button type="button" className="btn-secondary" onClick={() => moveToStep(step - 1, true)}>
-                {text.automationGuide.prev}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                if (isLast) {
-                  close(true);
-                  return;
-                }
-                if (!followPages.current) {
-                  moveToStep(step, true);
-                  return;
-                }
-                moveToStep(step + 1, true);
-              }}
-            >
-              {isLast ? (
-                <>
-                  <CheckCircle2 size={16} />
-                  {text.automationGuide.done}
-                </>
-              ) : (
-                <>
-                  {text.automationGuide.next}
-                  <ArrowRight size={16} />
-                </>
-              )}
+        <button type="button" className="btn-ghost automation-guide-close" onClick={() => close(true)} aria-label={text.common.close}>
+          <X size={16} />
+        </button>
+      </div>
+      <h3 className="automation-guide-title">{current.title}</h3>
+      <p className="automation-guide-body">{current.body}</p>
+      <div className="automation-guide-dots" aria-hidden>
+        {steps.map((s, i) => (
+          <span key={s.id} className={`automation-guide-dot ${i === step ? 'is-active' : i < step ? 'is-done' : ''}`} />
+        ))}
+      </div>
+      <div className="automation-guide-actions">
+        <button type="button" className="btn-ghost" onClick={() => close(true)}>
+          {text.automationGuide.skip}
+        </button>
+        <div className="automation-guide-actions-right">
+          {step > 0 ? (
+            <button type="button" className="btn-secondary" onClick={() => moveToStep(step - 1, true)}>
+              {text.automationGuide.prev}
             </button>
-          </div>
+          ) : null}
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => {
+              if (isLast) {
+                close(true);
+                return;
+              }
+              if (!followPages.current) {
+                moveToStep(step, true);
+                return;
+              }
+              moveToStep(step + 1, true);
+            }}
+          >
+            {isLast ? (
+              <>
+                <CheckCircle2 size={16} />
+                {text.automationGuide.done}
+              </>
+            ) : (
+              <>
+                {text.automationGuide.next}
+                <ArrowRight size={16} />
+              </>
+            )}
+          </button>
         </div>
       </div>
-    </div>
+    </TourSpotlight>
   );
 }

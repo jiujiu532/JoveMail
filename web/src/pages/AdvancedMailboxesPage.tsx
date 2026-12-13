@@ -210,7 +210,7 @@ export function AdvancedMailboxesPage() {
               <p>{text.placeholders.advancedDesc}</p>
             </div>
           </div>
-          <div className="mail-source-switcher" role="group" aria-label={text.page['advanced-mailboxes']}>
+          <div className="mail-source-switcher" data-onboarding-target="advanced-workspace" role="group" aria-label={text.page['advanced-mailboxes']}>
             <button
               type="button"
               className={`mail-source-switcher-btn ${activeSource === 'site' ? 'is-active' : ''}`}

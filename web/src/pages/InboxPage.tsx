@@ -333,7 +333,7 @@ export function InboxPage() {
           <span>{text.inbox.messages}</span>
         </div>
 
-        <div className="panel-header inbox-column-header">
+        <div className="panel-header inbox-column-header" data-onboarding-target="inbox-messages">
           <div className="min-w-0">
             <h2>{text.inbox.messages}</h2>
             <p className="truncate">{email || text.inbox.noEmail}</p>
