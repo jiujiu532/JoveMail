@@ -1,0 +1,393 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../lib/queryKeys';
+import { clearUserSession } from '../../lib/queryClient';
+import zhCN from '../../locales/zh-CN';
+import { useAppStore } from '../../store';
+import { InboxPage } from '../InboxPage';
+
+vi.mock('./useActiveMailboxStream', () => ({ useActiveMailboxStream: vi.fn() }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+
+const oldAddress = 'old@example.test';
+const items = ['first', 'second', 'third'].map((name, index) => ({
+  id: 10 + index,
+  email: `${name}@example.test`,
+  expires_at: null
+}));
+const expiresAt = '2030-12-13T09:30:00+08:00';
+const timedItems = items.map((item) => ({ ...item, expires_at: expiresAt }));
+const message = {
+  id: 'second-message', recipient: items[1].email, subject: 'Second inbox subject',
+  from_address: 'sender@example.test', created_at: '2026-12-13T00:00:00Z', seen: false
+};
+
+function success(data: unknown) {
+  return Response.json({ success: true, data });
+}
+
+function rejection(error: string) {
+  return Response.json({ success: false, error }, { status: 409 });
+}
+
+function change(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+// TanStack Query 的观察者在下一轮通知组件。
+async function settle() {
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
+describe('InboxPage mailbox generation', () => {
+  let client: QueryClient;
+  let root: Root;
+  let container: HTMLDivElement;
+  const post = vi.fn<(path: string, body: unknown) => Promise<Response>>();
+  const list = vi.fn<(page: number) => Response>();
+
+  beforeEach(async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('localStorage', { setItem: vi.fn(), removeItem: vi.fn(), length: 0 });
+    vi.stubGlobal('scrollTo', vi.fn());
+    useAppStore.setState({ email: oldAddress, apiKey: '', language: 'zh-CN', page: 'inbox' });
+    client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(queryKeys.me, { installed: true, user: { id: 1 } });
+    client.setQueryData(queryKeys.mailPlanes, { domain_enabled: true });
+    client.setQueryData(['domains-available', ''], { domains: ['example.test'] });
+    client.setQueryData(queryKeys.quotaUsage, []);
+    post.mockReset();
+    list.mockReset().mockImplementation((page) => success({
+      items: [{ id: page, email: page === 1 ? oldAddress : 'older@example.test', message_count: 0 }],
+      total: 9, total_pages: 2, page
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
+      const url = new URL(path, 'https://example.test');
+      if (init.method === 'POST') return post(path, JSON.parse(String(init.body)));
+      switch (url.pathname) {
+        case '/api/mailboxes': return list(Number(url.searchParams.get('page')));
+        case '/api/mailboxes/stats': return success(null);
+        case '/api/quota/usage': return success([]);
+        case '/api/emails': return success({ page: 1, items: url.searchParams.get('email') === items[1].email ? [message] : [] });
+        case '/api/email/second-message': return success({ ...message, text_content: 'Only in the second mailbox' });
+        default: throw new Error(`Unexpected request: ${path}`);
+      }
+    }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<QueryClientProvider client={client}><InboxPage /></QueryClientProvider>);
+    });
+    await settle();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    client.clear();
+    useAppStore.getState().logout();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  function button(selector: string) {
+    const element = container.querySelector<HTMLButtonElement>(selector);
+    expect(element, selector).not.toBeNull();
+    return element!;
+  }
+
+  const receipt = () => container.querySelector('.inbox-mailbox-column section[aria-labelledby]');
+  const generate = () => button('[data-onboarding-target="create-mailbox"]');
+  const numbers = () => container.querySelectorAll<HTMLInputElement>('.inbox-composer input[type="number"]');
+
+  async function submit(count: number, ttl = 0) {
+    change(numbers()[0], String(count));
+    change(numbers()[1], String(ttl));
+    await act(async () => generate().click());
+    await settle();
+  }
+
+  it.each([false, true])('keeps the legacy single mailbox flow (reuse=%s)', async (reuse) => {
+    post.mockResolvedValueOnce(success({ email: items[0].email, domain_id: 1, reuse }));
+    await submit(1);
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/generate-email', {
+      prefix: '', domain: '', address_type: 'root', subdomain: ''
+    });
+    expect(useAppStore.getState().email).toBe(items[0].email);
+    expect(toast.success).toHaveBeenCalledWith(reuse ? zhCN.inbox.emailReuse : zhCN.toast.emailGenerated);
+    expect(receipt()).toBeNull();
+  });
+
+  it('keeps one expiring mailbox on the catalog path without a batch receipt', async () => {
+    post.mockResolvedValueOnce(success({ items: [timedItems[0]] }));
+    await submit(1, 6);
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/domain-catalog/purchase', expect.objectContaining({ count: 1, ttl_hours: 6 }));
+    expect(useAppStore.getState().email).toBe(items[0].email);
+    expect(toast.success).toHaveBeenCalledWith(zhCN.toast.emailGenerated);
+    expect(receipt()).toBeNull();
+  });
+
+  it('delivers only the three returned addresses, opens mail in the second and dismisses without deleting', async () => {
+    await act(async () => button(`button[title="${zhCN.dashboard.next}"]`).click());
+    await settle();
+    expect(container.textContent).toContain('older@example.test');
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    post.mockResolvedValueOnce(success({ items: timedItems }));
+    await submit(3, 6);
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/domain-catalog/purchase', expect.objectContaining({ count: 3, ttl_hours: 6 }));
+    expect(useAppStore.getState().email).toBe(items[0].email);
+    const panel = receipt();
+    expect(panel?.textContent).toContain('本次生成了 3 个邮箱');
+    expect(panel?.textContent).not.toContain(oldAddress);
+    expect(panel?.textContent).not.toContain('older@example.test');
+    const choices = Array.from(panel!.querySelectorAll<HTMLButtonElement>('li button'));
+    expect(choices).toHaveLength(3);
+    choices.forEach((choice, index) => {
+      expect(choice.textContent).toContain(items[index].email);
+      expect(choice.querySelector('time')?.dateTime).toBe(expiresAt);
+    });
+    expect(choices[0].getAttribute('aria-current')).toBe('true');
+    expect(localStorage.setItem).toHaveBeenCalledExactlyOnceWith('jovemail.email', items[0].email);
+    expect(list).toHaveBeenLastCalledWith(1);
+    for (const key of [['mailboxes'], ['mailbox-stats'], queryKeys.userOnboarding, queryKeys.quotaUsage]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: key });
+    }
+    choices[1].focus();
+    expect(document.activeElement).toBe(choices[1]);
+    await act(async () => choices[1].click());
+    await settle();
+    expect(useAppStore.getState().email).toBe(items[1].email);
+    expect(choices[1].getAttribute('aria-current')).toBe('true');
+    expect(container.querySelector('.inbox-message-column.inbox-drilldown-hidden')).toBeNull();
+    expect(button('.mail-row-select').textContent).toContain(message.subject);
+    await act(async () => button('.mail-row-select').click());
+    await settle();
+    expect(container.querySelector('.inbox-detail-pane')?.textContent).toContain('Only in the second mailbox');
+    await act(async () => button('.inbox-mobile-back').click());
+    await act(async () => button('.inbox-mobile-stepbar button').click());
+    expect(container.querySelector('.inbox-mailbox-column.inbox-drilldown-hidden')).toBeNull();
+    await act(async () => button(`section[aria-labelledby] button[aria-label="${zhCN.common.close}"]`).click());
+    expect(receipt()).toBeNull();
+    expect(document.activeElement).toBe(generate());
+    expect(useAppStore.getState().email).toBe(items[1].email);
+    expect(container.querySelector('.inbox-mailbox-list')?.textContent).toContain(oldAddress);
+    expect(fetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'DELETE' }));
+  });
+
+  it.each([
+    ['empty', () => success({ items: [] })],
+    ['short', () => success({ items: items.slice(0, 2) })],
+    ['extra', () => success({ items: [...items, { id: 15, email: 'extra@example.test' }] })],
+    ['duplicate address', () => success({ items: [items[0], items[1], { ...items[2], email: items[0].email.toUpperCase() }] })],
+    ['duplicate id', () => success({ items: [items[0], items[1], { ...items[2], id: items[0].id }] })],
+    ['invalid address', () => success({ items: [items[0], items[1], { ...items[2], email: 'not-an-address' }] })],
+    ['missing data', () => success(null)],
+    ['truncated JSON', () => new Response('{"success":true,"data":')],
+    ['connection interrupted', () => { throw new TypeError('disconnected'); }],
+    ['gateway error', () => new Response('', { status: 502 })]
+  ] as const)('does not claim success or replay a write for %s', async (_kind, response) => {
+    post.mockImplementationOnce(async () => response());
+    await submit(3);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalledWith(zhCN.toast.emailGenerated);
+    expect(useAppStore.getState().email).toBe(oldAddress);
+    expect(receipt()?.textContent).toContain('请先核对邮箱列表');
+    expect(receipt()?.querySelector('li')).toBeNull();
+    const before = list.mock.calls.length;
+    await act(async () => button('section[aria-labelledby] .ui-button').click());
+    await settle();
+    expect(list.mock.calls.length).toBeGreaterThan(before);
+    expect(document.activeElement).toBe(container.querySelector('.inbox-search-input'));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['count is outside the allowed range', 'ttl is outside the allowed range', 'domain plane is disabled'])('does not resubmit a rejected batch: %s', async (error) => {
+    const prefix = container.querySelector<HTMLInputElement>('.inbox-composer input')!;
+    change(prefix, 'reserved');
+    post.mockResolvedValueOnce(rejection(error));
+    await submit(3);
+    expect(prefix.value).toBe('reserved');
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(generate().disabled).toBe(false);
+    expect(toast.error).toHaveBeenCalledOnce();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(receipt()).toBeNull();
+  });
+
+  it('uses the submitted count and TTL, blocks double clicks, and clears the receipt when the user changes', async () => {
+    let deliver!: (response: Response) => void;
+    post.mockReturnValueOnce(new Promise((resolve) => { deliver = resolve; }));
+    change(numbers()[0], '3');
+    await act(async () => { generate().click(); generate().click(); });
+    expect(generate().disabled).toBe(true);
+    change(numbers()[0], '1');
+    change(numbers()[1], '4');
+    act(() => useAppStore.setState({ language: 'en-US' }));
+    await act(async () => deliver(success({ items })));
+    await settle();
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/domain-catalog/purchase', expect.objectContaining({ count: 3, ttl_hours: 0 }));
+    expect(receipt()?.textContent).toContain('Created 3 mailboxes');
+    expect(receipt()?.textContent).toContain('No expiry');
+    act(() => client.setQueryData(queryKeys.me, { installed: true, user: { id: 2 } }));
+    await settle();
+    expect(receipt()).toBeNull();
+    act(() => client.setQueryData(queryKeys.me, { installed: true, user: { id: 1 } }));
+    await settle();
+    expect(receipt()).toBeNull();
+  });
+
+  it.each(['confirmed', 'unconfirmed'])('shows a late %s receipt in the visible mobile pane', async (result) => {
+    let deliver!: (response: Response) => void;
+    post.mockReturnValueOnce(new Promise((resolve) => { deliver = resolve; }));
+    await submit(3);
+    await act(async () => button('.inbox-mailbox-list .mailbox-row-main').click());
+    expect(container.querySelector('.inbox-mailbox-column.inbox-drilldown-hidden')).not.toBeNull();
+    await act(async () => deliver(success({ items: result === 'confirmed' ? items : [] })));
+    await settle();
+    expect(receipt()).not.toBeNull();
+    expect(receipt()?.closest('.inbox-mailbox-column:not(.inbox-drilldown-hidden)')).not.toBeNull();
+    expect(useAppStore.getState().email).toBe(result === 'confirmed' ? items[0].email : oldAddress);
+  });
+
+  it.each(['open', 'closed'])('clears the selected address and message on user change with the receipt %s', async (state) => {
+    post.mockResolvedValueOnce(success({ items }));
+    await submit(3);
+    await act(async () => button('section[aria-labelledby] li:nth-child(2) button').click());
+    await settle();
+    if (state === 'closed') {
+      await act(async () => button(`section[aria-labelledby] button[aria-label="${zhCN.common.close}"]`).click());
+      expect(receipt()).toBeNull();
+      expect(useAppStore.getState().email).toBe(items[1].email);
+    }
+    await act(async () => button('.mail-row-select').click());
+    await settle();
+    expect(container.textContent).toContain('Only in the second mailbox');
+    act(() => client.setQueryData(queryKeys.me, { installed: true, user: { id: 2 } }));
+    await settle();
+    expect(receipt()).toBeNull();
+    expect(container.textContent).not.toContain(items[1].email);
+    expect(container.textContent).not.toContain('Only in the second mailbox');
+    expect(container.querySelector('.inbox-mailbox-column:not(.inbox-drilldown-hidden)')).not.toBeNull();
+  });
+
+  it('returns focus to the form when the disabled trigger and empty list cannot take focus', async () => {
+    list.mockImplementation(() => success({ items: [], total: 0, total_pages: 1, page: 1 }));
+    post.mockResolvedValueOnce(success({ items: [] }));
+    await submit(3);
+    change(numbers()[0], '0');
+    expect(generate().disabled).toBe(true);
+    const close = button(`section[aria-labelledby] button[aria-label="${zhCN.common.close}"]`);
+    close.focus();
+    await act(async () => close.click());
+    expect(receipt()).toBeNull();
+    expect(container.querySelector('.inbox-search-input')).toBeNull();
+    expect(container.querySelector('.inbox-composer')?.contains(document.activeElement)).toBe(true);
+  });
+
+  it('drops the previous batch as soon as a new request starts and never restores it on rejection', async () => {
+    post.mockResolvedValueOnce(success({ items }));
+    await submit(3);
+    expect(receipt()?.textContent).toContain(items[2].email);
+    let deliver!: (response: Response) => void;
+    post.mockReturnValueOnce(new Promise((resolve) => { deliver = resolve; }));
+    await submit(2);
+    expect(receipt()).toBeNull();
+    await act(async () => deliver(rejection('email address already in use; change the prefix or generate a random address')));
+    await settle();
+    expect(receipt()).toBeNull();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(toast.error).toHaveBeenCalledWith(zhCN.inbox.addressInUse);
+    expect(generate().disabled).toBe(false);
+  });
+
+  it('does not shrink a requested batch when the available quota falls', async () => {
+    change(numbers()[0], '3');
+    act(() => client.setQueryData(queryKeys.quotaUsage, [{ name: 'mailboxes_total', limit: 10, remaining: 2 }]));
+    await settle();
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain(zhCN.inbox.generationCountInvalid);
+    expect(numbers()[0].value).toBe('3');
+    change(numbers()[0], '4');
+    expect(numbers()[0].value).toBe('4');
+    act(() => generate().click());
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('only falls back to a random prefix on a confirmed legacy address collision', async () => {
+    vi.useFakeTimers();
+    try {
+      change(container.querySelector<HTMLInputElement>('.inbox-composer input')!, 'busy');
+      post.mockResolvedValueOnce(rejection('邮箱地址已被占用，请更换前缀或先随机生成'));
+      post.mockResolvedValueOnce(success({ email: items[0].email }));
+      await act(async () => generate().click());
+      change(numbers()[0], '3');
+      await act(async () => vi.advanceTimersByTimeAsync(550));
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(post).toHaveBeenNthCalledWith(1, '/api/generate-email', expect.objectContaining({ prefix: 'busy' }));
+      expect(post).toHaveBeenNthCalledWith(2, '/api/generate-email', expect.objectContaining({ prefix: '' }));
+      expect(useAppStore.getState().email).toBe(items[0].email);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not restore a confirmed receipt after logout and login as the same user', async () => {
+    post.mockResolvedValueOnce(success({ items }));
+    await submit(3);
+    expect(receipt()?.textContent).toContain(items[2].email);
+    act(() => {
+      clearUserSession(client);
+      client.setQueryData(queryKeys.me, { installed: true, user: { id: 1 } });
+    });
+    await settle();
+    expect(receipt()).toBeNull();
+    expect(useAppStore.getState().email).toBe('');
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
+  });
+
+  it('keeps the new user’s receipt if the previous response arrives last', async () => {
+    let deliver!: (response: Response) => void;
+    post.mockReturnValueOnce(new Promise((resolve) => { deliver = resolve; }));
+    await submit(3);
+    act(() => client.setQueryData(queryKeys.me, { installed: true, user: { id: 2 } }));
+    await settle();
+    const next = items.slice(0, 2).map((item) => ({ ...item, email: `new-${item.email}` }));
+    post.mockResolvedValueOnce(success({ items: next }));
+    await submit(2);
+    await act(async () => deliver(success({ items })));
+    await settle();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(useAppStore.getState().email).toBe(next[0].email);
+    expect(receipt()?.textContent).toContain(next[1].email);
+    expect(receipt()?.textContent).not.toContain(items[2].email);
+  });
+
+  it.each(['logout', 'switch user', 'leave page', 'navigate away'])('ignores late responses after %s', async (action) => {
+    let deliver!: (response: Response) => void;
+    post.mockReturnValueOnce(new Promise((resolve) => { deliver = resolve; }));
+    await submit(3);
+    act(() => {
+      if (action === 'logout') clearUserSession(client);
+      if (action === 'switch user') client.setQueryData(queryKeys.me, { installed: true, user: { id: 2 } });
+      if (action === 'leave page') root.render(null);
+      if (action === 'navigate away') useAppStore.setState({ page: 'dashboard' });
+    });
+    const expectedEmail = action === 'logout' || action === 'switch user' ? '' : oldAddress;
+    expect(useAppStore.getState().email).toBe(expectedEmail);
+    await act(async () => deliver(success({ items })));
+    await settle();
+    expect(useAppStore.getState().email).toBe(expectedEmail);
+    expect(receipt()).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+});

@@ -13,6 +13,7 @@ import { notifySuccess, runDeleteContainerEffect, runDeleteEffect } from '../lib
 import { IconButton } from '../components/shared';
 import { InboxActions } from './inbox/InboxActions';
 import { InboxComposer } from './inbox/InboxComposer';
+import { MailboxGenerationReceipt } from './inbox/MailboxGenerationReceipt';
 import { MailboxList } from './inbox/MailboxList';
 import { MailboxStatsBar } from './inbox/MailboxStatsBar';
 import { MessageList } from './inbox/MessageList';
@@ -37,6 +38,8 @@ export function InboxPage() {
   const text = useText();
   const planes = useMailPlanes();
   const mailListRef = useRef<HTMLDivElement>(null);
+  const mailboxSearchRef = useRef<HTMLInputElement>(null);
+  const countInputRef = useRef<HTMLInputElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [emailCopied, markEmailCopied] = useCopyState();
   const [mailboxShareLink, setMailboxShareLink] = useState<ShareLinkDTO | null>(null);
@@ -61,7 +64,8 @@ export function InboxPage() {
   } = selection;
   const generation = useMailboxGeneration({
     apiKey,
-    onGenerated: resetAfterGenerate
+    onGenerated: resetAfterGenerate,
+    showMailboxes: () => setMobileStep('mailboxes')
   });
   const inbox = useInboxQueries({
     apiKey,
@@ -168,7 +172,7 @@ export function InboxPage() {
     });
   };
 
-  const selectMailbox = (mailbox: MailboxInfo) => {
+  const selectMailbox = (mailbox: Pick<MailboxInfo, 'email'>) => {
     setEmail(mailbox.email);
     setSelectedID('');
     setMobileStep('messages');
@@ -190,9 +194,9 @@ export function InboxPage() {
       left={(
         <>
         <div className="panel-header inbox-column-header">
-          <div>
+          <div className="min-w-0">
             <h2>{text.page.inbox}</h2>
-            <p>{email || text.inbox.noEmail}</p>
+            <p className="[overflow-wrap:anywhere]">{email || text.inbox.noEmail}</p>
           </div>
         </div>
 
@@ -210,7 +214,9 @@ export function InboxPage() {
           ttlMin={generation.ttlMin}
           ttlMax={generation.ttlMax}
           availabilityGroups={availabilityGroups}
-          isGenerating={generation.generate.isPending}
+          isGenerating={generation.isGenerating}
+          validationMessage={generation.validationMessage}
+          countInputRef={countInputRef}
           generateButtonRef={generation.generateButtonRef}
           onPrefixChange={generation.setPrefix}
           onDomainChange={generation.setDomainName}
@@ -218,16 +224,43 @@ export function InboxPage() {
           onSubdomainChange={generation.setSubdomain}
           onCountChange={generation.setCount}
           onTtlHoursChange={generation.setTtlHours}
-          onGenerate={() => generation.generate.mutate()}
+          onGenerate={generation.generate}
         />
+
+        {generation.receipt && (
+          <MailboxGenerationReceipt
+            text={text}
+            language={language}
+            receipt={generation.receipt}
+            selectedEmail={email}
+            onSelect={selectMailbox}
+            onClose={() => {
+              generation.dismissReceipt();
+              const trigger = generation.generateButtonRef.current;
+              if (!trigger?.disabled) trigger?.focus();
+              else if (inbox.mailboxTotal > 0 || mailboxSearch) mailboxSearchRef.current?.focus();
+              else countInputRef.current?.focus();
+            }}
+            onRefresh={() => {
+              setMailboxPage(1);
+              setMailboxSearch('');
+              queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
+              mailboxSearchRef.current?.focus();
+            }}
+            refreshing={inbox.mailboxes.isFetching}
+          />
+        )}
 
         <MailboxStatsBar text={text} stats={inbox.mailboxStats.data} />
 
         <MailboxList
           text={text}
           items={inbox.mailboxItems}
+          showWhenEmpty={generation.receipt?.kind === 'unconfirmed'}
+          emptyLabel={text.inbox.mailboxSearchEmpty}
           selectedEmail={email}
           search={mailboxSearch}
+          searchInputRef={mailboxSearchRef}
           total={inbox.mailboxTotal}
           page={inbox.mailboxes.data?.page || 1}
           totalPages={inbox.mailboxes.data?.total_pages || 1}

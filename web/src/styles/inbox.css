@@ -1005,6 +1005,15 @@
     grid-template-columns: minmax(14rem, 0.65fr) minmax(0, 1fr);
   }
 
+  /* 回执和分页列表共用一条滚动轨道，避免长批次把下方的邮箱列表压到零高度。 */
+  .inbox-mailbox-column:has(> .inbox-generation-receipt) {
+    overflow-y: auto;
+  }
+
+  .inbox-mailbox-column:has(> .inbox-generation-receipt) > * {
+    flex-shrink: 0;
+  }
+
   .inbox-workspace-pane {
     min-width: 0;
     min-height: 0;

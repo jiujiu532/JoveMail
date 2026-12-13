@@ -25,6 +25,8 @@ type InboxComposerProps = {
     privateDomains: PublicDomainItem[];
   };
   isGenerating: boolean;
+  validationMessage: string;
+  countInputRef: RefObject<HTMLInputElement | null>;
   generateButtonRef: RefObject<HTMLButtonElement | null>;
   onPrefixChange: (value: string) => void;
   onDomainChange: (value: string) => void;
@@ -50,6 +52,8 @@ export function InboxComposer({
   ttlMax,
   availabilityGroups,
   isGenerating,
+  validationMessage,
+  countInputRef,
   generateButtonRef,
   onPrefixChange,
   onDomainChange,
@@ -111,6 +115,7 @@ export function InboxComposer({
       <label className="grid gap-1 text-sm">
         <span className="text-[var(--muted)]">{text.inbox.buyCount}</span>
         <Input
+          ref={countInputRef}
           controlSize="sm"
           type="number"
           min={buyMin}
@@ -130,7 +135,8 @@ export function InboxComposer({
           onChange={(event) => onTtlHoursChange(Number(event.target.value))}
         />
       </label>
-      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || noDomainsAvailable || count < buyMin || count > buyMax}>
+      {validationMessage && <p role="status" className="text-xs text-[var(--bad)]">{validationMessage}</p>}
+      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || noDomainsAvailable || Boolean(validationMessage)}>
         {isGenerating ? <Loader2 size={16} className="animate-spin" /> : <MailPlus size={16} />}
         {text.inbox.generate}
       </button>

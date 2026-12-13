@@ -84,4 +84,10 @@ export function formatCount(template: string, count: number) {
   return template.replace('{count}', new Intl.NumberFormat().format(count));
 }
 
-export const isConflictError = (error: Error) => error instanceof ApiError && error.status === 409;
+// 开关、数量、期限和子域冲突也会返回 409，不能靠更换前缀解决。
+export function isConflictError(error: Error) {
+  return error instanceof ApiError && error.kind === 'http' && error.status === 409 && (
+    error.message === 'email address already in use; change the prefix or generate a random address' ||
+    error.message === '邮箱地址已被占用，请更换前缀或先随机生成'
+  );
+}
