@@ -67,6 +67,13 @@ function normalizedCapabilities(capabilities: string[] | undefined, wildcardInpu
   return set.size ? Array.from(set) : undefined;
 }
 
+export function domainSupportsAddressType(domain: PublicDomainItem, addressType: 'root' | 'subdomain') {
+  if (addressType === 'subdomain') return domain.wildcard_ready === true || domain.capabilities?.includes('subdomain_mailbox') === true;
+  return domain.root_ready !== false && domain.capabilities?.includes('subdomain_mailbox') !== true
+    ? true
+    : domain.root_ready === true || domain.capabilities?.includes('root_mailbox') === true;
+}
+
 export function renderDomainOptions(domains: PublicDomainItem[], label: string, language: Language) {
   if (!domains.length) return null;
   return (

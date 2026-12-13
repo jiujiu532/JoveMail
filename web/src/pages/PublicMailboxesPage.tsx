@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { MessageDetail, MessageSummary, QuotaUsageItem } from '../api';
-import { api } from '../api';
+import { ApiError, type MessageDetail, type MessageSummary } from '../api';
 import { EmptyState, IconButton } from '../components/shared';
 import { Button, Input } from '../components/ui';
 import {
@@ -15,20 +14,17 @@ import {
   purchasePublicCatalog,
   putPublicSourceCredential
 } from '../features/public-mailbox/publicMailboxApi';
-import type { PublicCredentialOrigin, PublicSource, PublicSourceId } from '../features/public-mailbox/types';
+import type { PublicCredentialOrigin, PublicPurchaseRequest, PublicSource, PublicSourceId } from '../features/public-mailbox/types';
 import { useMailPlanes } from '../hooks/useMailPlanes';
 import { buildEmailSrcDoc } from '../lib/emailHtml';
 import { queryKeys } from '../lib/queryKeys';
-import { clampBuyCount, clampPurchasable, walletRemaining } from '../lib/walletPurchase';
+import { firstPurchasedMailboxId, validRange } from '../lib/walletPurchase';
 import { useText } from '../locales';
-import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
+import { MailPlaneLayout } from './mail/MailPlaneLayout';
+import { PurchaseCountField, PurchaseNotice, PurchasePlaneStatus } from './mail/PurchaseCountField';
+import { purchaseQueryIssue, purchaseRejection, usePurchaseCount } from './mail/usePurchaseCount';
 import '../styles/inbox.css';
 import '../styles/automation.css';
-
-const DEFAULT_BUY_MIN = 1;
-const DEFAULT_BUY_MAX = 20;
-const DEFAULT_TTL_MIN = 0;
-const DEFAULT_TTL_MAX = 72;
 
 function sourceLabel(sourceId: PublicSourceId, text: ReturnType<typeof useText>) {
   switch (sourceId) {
@@ -59,10 +55,10 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(Math.trunc(value), min), max);
 }
 
-function purchaseCredentialFor(source: PublicSource | null, choice: PublicCredentialOrigin): PublicCredentialOrigin {
-  if (!source || source.credential_mode === 'none') return 'none';
-  if (source.credential_mode === 'user_only') return 'user';
-  return choice === 'user' ? 'user' : 'site';
+function supportsOrigin(source: PublicSource, origin: PublicCredentialOrigin) {
+  if (source.credential_mode === 'none') return origin === 'none';
+  if (source.credential_mode === 'user_only') return origin === 'user';
+  return source.credential_mode === 'site_or_user' && origin !== 'none';
 }
 
 export function publicSourceErrorMessage(message: string, text: ReturnType<typeof useText>) {
@@ -91,18 +87,11 @@ export function PublicMailboxesPage() {
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
   const planeOpen = planes.data?.public_enabled !== false;
-  const quotaUsage = useQuery({
-    queryKey: queryKeys.quotaUsage,
-    queryFn: () => api<QuotaUsageItem[]>('/api/quota/usage'),
-    staleTime: 15_000,
-    enabled: planeOpen
-  });
   const [selectedSourceId, setSelectedSourceId] = useState<PublicSourceId | null>(null);
   const [selectedMailboxId, setSelectedMailboxId] = useState<number | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
-  const [buyCount, setBuyCount] = useState(DEFAULT_BUY_MIN);
-  const [ttlHours, setTtlHours] = useState(DEFAULT_TTL_MIN);
-  const [credentialChoice, setCredentialChoice] = useState<PublicCredentialOrigin>('site');
+  const [enteredTtl, setTtlHours] = useState<number>();
+  const [credential, setCredentialChoice] = useState<PublicCredentialOrigin>('site');
   const [userSecret, setUserSecret] = useState('');
   const [mobileStep, setMobileStep] = useState<'mailboxes' | 'messages' | 'detail'>('mailboxes');
 
@@ -119,33 +108,35 @@ export function PublicMailboxesPage() {
     staleTime: 15_000
   });
 
+  const sourceData = sourcesQuery.data;
   const sources = useMemo(
-    () => (sourcesQuery.data?.items ?? []).filter((row) => row.enabled),
-    [sourcesQuery.data]
+    () => Array.isArray(sourceData?.items) ? sourceData.items.filter((row) => row?.enabled === true) : [],
+    [sourceData]
   );
-  const selectedSource = sources.find((row) => row.source_id === selectedSourceId) ?? null;
-  const buyMin = Math.max(1, sourcesQuery.data?.buy_min ?? DEFAULT_BUY_MIN);
-  const buyMax = Math.max(buyMin, sourcesQuery.data?.buy_max ?? DEFAULT_BUY_MAX);
-  const ttlMin = Math.max(0, sourcesQuery.data?.ttl_min_hours ?? DEFAULT_TTL_MIN);
-  const ttlMax = Math.max(ttlMin, sourcesQuery.data?.ttl_max_hours ?? DEFAULT_TTL_MAX);
-  const holdingRemain = walletRemaining(quotaUsage.data, 'public_box_total');
-  const dailyRemain = walletRemaining(quotaUsage.data, 'public_box_daily');
-  const maxPurchasable = clampPurchasable(buyMax, holdingRemain, dailyRemain);
+  // 刷新后若原凭证来源不再适用，要求用户重选，不能默默改走另一种密钥。
+  const selectedSource = sources.find((row) => row.source_id === selectedSourceId && supportsOrigin(row, credential));
+  const quantity = usePurchaseCount({ plane: 'public', min: sourceData?.buy_min, max: sourceData?.buy_max }, planeOpen);
+  const ttlMin = sourceData?.ttl_min_hours ?? 0;
+  const ttlMax = sourceData?.ttl_max_hours ?? 0;
+  const ttlHours = enteredTtl ?? ttlMin;
+  const labels = text.placeholders;
+  const sourceIssue = purchaseQueryIssue(labels, [
+    { query: planes, failure: labels.buyRulesFailed, incomplete: planes.data?.public_enabled !== true },
+    {
+      query: sourcesQuery, failure: labels.publicSourcesFailed,
+      incomplete: !Array.isArray(sourceData?.items) || quantity.missing === 'rules'
+        || !validRange(sourceData?.ttl_min_hours, sourceData?.ttl_max_hours, 0)
+        || sourceData.items.some((row) => typeof row?.enabled !== 'boolean')
+        || sources.some((row) => !['none', 'user_only', 'site_or_user'].includes(row.credential_mode))
+        || (selectedSource && credential !== 'none' && typeof selectedSource[`${credential}_configured`] !== 'boolean')
+    }
+  ], quantity.issue);
   const boxes = boxesQuery.data ?? [];
   const selectedBox = boxes.find((row) => row.id === selectedMailboxId) ?? null;
-  const credential = purchaseCredentialFor(selectedSource, credentialChoice);
   const needsUserKey = credential === 'user';
   const needsSiteKey = credential === 'site';
-  const userConfigured = Boolean(selectedSource?.user_configured);
-  const siteConfigured = Boolean(selectedSource?.site_configured);
-
-  useEffect(() => {
-    setBuyCount((current) => clampBuyCount(current, buyMin, maxPurchasable));
-  }, [buyMin, maxPurchasable]);
-
-  useEffect(() => {
-    setTtlHours((current) => clamp(current, ttlMin, ttlMax));
-  }, [ttlMin, ttlMax]);
+  const userConfigured = selectedSource?.user_configured === true;
+  const siteConfigured = selectedSource?.site_configured === true;
 
   useEffect(() => {
     setSelectedMessageId(null);
@@ -178,29 +169,33 @@ export function PublicMailboxesPage() {
     onError: (error: Error) => toast.error(publicSourceErrorMessage(error.message, text))
   });
 
+  const refreshBoxes = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.publicMailboxes }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage })
+  ]);
   const purchase = useMutation({
-    mutationFn: () => {
-      if (!selectedSource) throw new Error(text.placeholders.publicPickSource);
-      return purchasePublicCatalog({
-        source_id: selectedSource.source_id,
-        count: buyCount,
-        ttl_hours: ttlHours,
-        credential
-      });
-    },
-    onSuccess: async (result) => {
-      toast.success(text.placeholders.publicBuySuccess.replace('{count}', String(result.items.length)));
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.publicMailboxes }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage })
-      ]);
-      const first = result.items[0];
-      if (first) {
-        setSelectedMailboxId(first.id);
+    mutationFn: (request: PublicPurchaseRequest) => purchasePublicCatalog(request),
+    networkMode: 'always',
+    retry: false,
+    onSuccess: async (result, request) => {
+      const firstId = firstPurchasedMailboxId(result?.items, request.count);
+      if (firstId) toast.success(labels.publicBuySuccess.replace('{count}', String(request.count)));
+      else toast.error(labels.buyUnconfirmed);
+      await refreshBoxes();
+      if (firstId) {
+        setSelectedMailboxId(firstId);
         setMobileStep('messages');
       }
     },
-    onError: (error: Error) => toast.error(publicSourceErrorMessage(error.message, text))
+    onError: (error: Error) => {
+      if (error instanceof ApiError && error.quota) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
+        return;
+      }
+      const message = purchaseRejection(error);
+      toast.error(message ? publicSourceErrorMessage(message, text) : labels.buyUnconfirmed);
+      if (!message) return refreshBoxes();
+    }
   });
 
   const removeBox = useMutation({
@@ -212,27 +207,19 @@ export function PublicMailboxesPage() {
         setSelectedMessageId(null);
         setMobileStep('mailboxes');
       }
-      await queryClient.invalidateQueries({ queryKey: queryKeys.publicMailboxes });
+      await refreshBoxes();
     },
     onError: (error: Error) => toast.error(publicSourceErrorMessage(error.message, text))
   });
 
-  if (planes.data && !planes.data.public_enabled) {
-    return <PlaneClosedNotice title={text.page['public-mailboxes']} description={text.placeholders.publicDesc} />;
+  if (!planeOpen) {
+    return <PurchasePlaneStatus planes={planes} title={text.page['public-mailboxes']} description={text.placeholders.publicDesc} />;
   }
 
-  const countValid = buyCount >= buyMin && buyCount <= maxPurchasable;
-  const ttlValid = ttlHours >= ttlMin && ttlHours <= ttlMax;
-  const userKeyReady = !needsUserKey || userConfigured;
-  const siteKeyReady = !needsSiteKey || siteConfigured;
-  const credentialReady = userKeyReady && siteKeyReady;
-  const credentialHint = !userKeyReady
-    ? text.placeholders.publicNeedMyCredential
-    : !siteKeyReady
-      ? text.placeholders.publicNeedSiteCredential
-      : undefined;
+  const ttlValid = Number.isInteger(ttlHours) && ttlHours >= ttlMin && ttlHours <= ttlMax;
+  const credentialReady = (!needsUserKey || userConfigured) && (!needsSiteKey || siteConfigured);
   const buyDisabled =
-    !selectedSource || !countValid || !ttlValid || !credentialReady || purchase.isPending;
+    !!sourceIssue || !selectedSource || !quantity.valid || !ttlValid || !credentialReady || purchase.isPending;
 
   return (
     <MailPlaneLayout
@@ -247,10 +234,12 @@ export function PublicMailboxesPage() {
           </div>
           <div className="inbox-section-heading">
             <p>{text.placeholders.publicSources}</p>
-            <span>{sources.length}</span>
+            {!sourceIssue && <span>{sources.length}</span>}
           </div>
-          {sources.length === 0 ? (
-            <EmptyState variant="quiet" label={text.placeholders.publicPickSource} />
+          {sourceIssue ? (
+            <PurchaseNotice issue={sourceIssue} />
+          ) : sources.length === 0 ? (
+            <PurchaseNotice issue={{ message: labels.publicSourcesEmpty, retry: () => sourcesQuery.refetch() }} />
           ) : (
             <div className="grid gap-2">
               {sources.map((row) => (
@@ -260,7 +249,7 @@ export function PublicMailboxesPage() {
                   className={`mailbox-row mailbox-row-select-only ${selectedSourceId === row.source_id ? 'mailbox-row-active' : ''}`}
                   onClick={() => {
                     setSelectedSourceId(row.source_id);
-                    setCredentialChoice(row.credential_mode === 'user_only' ? 'user' : 'site');
+                    setCredentialChoice(row.credential_mode === 'none' ? 'none' : row.credential_mode === 'user_only' ? 'user' : 'site');
                     setUserSecret('');
                     setMobileStep('mailboxes');
                   }}
@@ -279,22 +268,29 @@ export function PublicMailboxesPage() {
               ))}
             </div>
           )}
+          {!sourceIssue && selectedSourceId && !selectedSource && sources.length > 0 && (
+            <p role="status" className="text-xs text-[var(--muted)]">{labels.publicSourceGone}</p>
+          )}
           {selectedSource ? (
-            <div className="grid gap-2">
+            <div className="grid min-w-0 gap-2">
               {selectedSource.credential_mode !== 'none' ? (
                 <>
                   {selectedSource.credential_mode === 'site_or_user' ? (
                     <div className="flex flex-wrap gap-2">
                       <Button
                         size="sm"
-                        variant={credential === 'site' ? 'primary' : 'secondary'}
+                        variant={needsSiteKey ? 'primary' : 'secondary'}
+                        aria-pressed={needsSiteKey}
+                        disabled={!!sourceIssue}
                         onClick={() => setCredentialChoice('site')}
                       >
                         {text.placeholders.publicUseSite}
                       </Button>
                       <Button
                         size="sm"
-                        variant={credential === 'user' ? 'primary' : 'secondary'}
+                        variant={needsUserKey ? 'primary' : 'secondary'}
+                        aria-pressed={needsUserKey}
+                        disabled={!!sourceIssue}
                         onClick={() => setCredentialChoice('user')}
                       >
                         {text.placeholders.publicUseMine}
@@ -303,11 +299,11 @@ export function PublicMailboxesPage() {
                   ) : null}
                   {needsUserKey ? (
                     <div className="grid gap-2">
-                      <p className="text-sm text-[var(--muted)]">
-                        {userConfigured
-                          ? text.placeholders.publicCredentialConfigured
-                          : text.placeholders.publicNeedMyCredential}
-                      </p>
+                      {!sourceIssue && (
+                        <p className="text-sm text-[var(--muted)]" role="status">
+                          {userConfigured ? labels.publicCredentialConfigured : labels.publicNeedMyCredential}
+                        </p>
+                      )}
                       <label className="grid gap-1 text-sm">
                         <span className="text-[var(--muted)]">{text.placeholders.publicMyCredential}</span>
                         <Input
@@ -322,7 +318,7 @@ export function PublicMailboxesPage() {
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={!userSecret.trim() || saveCredential.isPending}
+                        disabled={!!sourceIssue || !userSecret.trim() || saveCredential.isPending}
                         loading={saveCredential.isPending}
                         onClick={() => saveCredential.mutate()}
                       >
@@ -332,49 +328,35 @@ export function PublicMailboxesPage() {
                   ) : null}
                 </>
               ) : null}
+              {!sourceIssue && needsSiteKey && !siteConfigured && (
+                <p role="status" className="text-xs text-[var(--muted)]">{labels.publicNeedSiteCredential}</p>
+              )}
+              <PurchaseCountField quantity={quantity} available={!sourceIssue && credentialReady} />
               <label className="grid gap-1 text-sm">
-                <span className="text-[var(--muted)]">{text.placeholders.buyCount}</span>
+                <span className="text-[var(--muted)]">{labels.publicTtlHours}</span>
                 <Input
                   controlSize="sm"
                   type="number"
-                  min={Math.min(buyMin, Math.max(0, maxPurchasable))}
-                  max={Math.max(0, maxPurchasable)}
-                  value={String(buyCount)}
-                  onChange={(event) => setBuyCount(clampBuyCount(Number(event.target.value), buyMin, maxPurchasable))}
-                />
-              </label>
-              <label className="grid gap-1 text-sm">
-                <span className="text-[var(--muted)]">{text.placeholders.publicTtlHours}</span>
-                <Input
-                  controlSize="sm"
-                  type="number"
-                  min={ttlMin}
-                  max={ttlMax}
+                  min={sourceIssue ? undefined : ttlMin}
+                  max={sourceIssue ? undefined : ttlMax}
+                  invalid={!sourceIssue && !ttlValid}
                   value={String(ttlHours)}
                   onChange={(event) => setTtlHours(clamp(Number(event.target.value), ttlMin, ttlMax))}
                 />
               </label>
+              {!sourceIssue && <p className="text-xs text-[var(--muted)]">
+                {labels.publicTtlRange.replace('{min}', String(ttlMin)).replace('{max}', String(ttlMax))}
+              </p>}
               <Button
                 disabled={buyDisabled}
                 loading={purchase.isPending}
-                title={credentialHint}
                 onClick={() => {
                   if (buyDisabled) return;
-                  purchase.mutate();
+                  purchase.mutate({ source_id: selectedSource.source_id, count: quantity.count, ttl_hours: ttlHours, credential });
                 }}
               >
-                {text.placeholders.buySubmit.replace('{count}', String(buyCount))}
+                {quantity.submitLabel}
               </Button>
-              {credentialHint ? (
-                <p className="text-xs text-[var(--muted)]">{credentialHint}</p>
-              ) : null}
-              <p className="text-xs text-[var(--muted)]">
-                {text.placeholders.buyRange.replace('{max}', String(maxPurchasable))}
-                {' · '}
-                {text.placeholders.publicTtlRange
-                  .replace('{min}', String(ttlMin))
-                  .replace('{max}', String(ttlMax))}
-              </p>
             </div>
           ) : null}
           <div className="inbox-section-heading">

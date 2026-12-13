@@ -28,6 +28,15 @@ function GuidedInbox() {
   return <>{page === 'inbox' && <InboxPage />}<OnboardingGuide user={user} /></>;
 }
 
+const planes = {
+  domain_enabled: true, domain_buy_min: 1, domain_buy_max: 20,
+  domain_ttl_min_hours: 0, domain_ttl_max_hours: 72
+};
+const domainQuota = [
+  { name: 'mailboxes_total', limit: 0, used: 9, remaining: -1 },
+  { name: 'domain_mailbox_daily', limit: 20, used: 0, remaining: 20 },
+  { name: 'public_mailbox_daily', limit: 0, used: 0, remaining: -1 }
+];
 const oldAddress = 'old@example.test';
 const items = ['first', 'second', 'third'].map((name, index) => ({
   id: 10 + index,
@@ -77,10 +86,10 @@ describe('InboxPage mailbox generation', () => {
     vi.stubGlobal('scrollTo', vi.fn());
     useAppStore.setState({ email: oldAddress, apiKey: '', language: 'zh-CN', page: 'inbox' });
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    client.setQueryData(queryKeys.me, { installed: true, user: { id: 1 } });
-    client.setQueryData(queryKeys.mailPlanes, { domain_enabled: true });
+    client.setQueryData(queryKeys.me, { installed: true, user });
+    client.setQueryData(queryKeys.mailPlanes, planes);
     client.setQueryData(['domains-available', ''], { domains: ['example.test'] });
-    client.setQueryData(queryKeys.quotaUsage, []);
+    client.setQueryData(queryKeys.quotaUsage, domainQuota);
     post.mockReset();
     onboarding.mockReset();
     emails.mockReset().mockImplementation((email) => success({ page: 1, items: email === items[1].email ? [message] : [] }));
@@ -94,7 +103,7 @@ describe('InboxPage mailbox generation', () => {
       switch (url.pathname) {
         case '/api/mailboxes': return list(Number(url.searchParams.get('page')));
         case '/api/mailboxes/stats': return success(null);
-        case '/api/quota/usage': return success([]);
+        case '/api/quota/usage': return success(domainQuota);
         case '/api/user/onboarding': return onboarding(init);
         case '/api/emails': return emails(url.searchParams.get('email'));
         case '/api/email/second-message': return success({ ...message, text_content: 'Only in the second mailbox' });
@@ -149,7 +158,7 @@ describe('InboxPage mailbox generation', () => {
     });
     act(() => {
       useAppStore.setState({ email: '' });
-      client.setQueryData(queryKeys.mailPlanes, { domain_enabled: true, advanced_enabled: advanced });
+      client.setQueryData(queryKeys.mailPlanes, { ...planes, advanced_enabled: advanced });
       client.setQueryData([...queryKeys.userOnboarding, user.id], starting);
       root.render(<QueryClientProvider client={client}><GuidedInbox /></QueryClientProvider>);
     });
@@ -297,6 +306,24 @@ describe('InboxPage mailbox generation', () => {
     expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
     expect(useAppStore.getState().email).toBe(items[1].email);
     expect(emails.mock.calls).toHaveLength(before);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('allows an expired empty domain list to recover without replaying creation', async () => {
+    const domains = vi.spyOn(openApi, 'getAvailableDomains').mockResolvedValueOnce({
+      domains: ['example.test'], public_domains: [{ id: 1, domain: 'example.test', mode: 'public', message_count: 0 }], private_domains: []
+    });
+    change(numbers()[0], '3');
+    act(() => client.setQueryData(['domains-available', ''], { domains: [] }, { updatedAt: Date.now() - 20_000 }));
+    await settle();
+    expect(container.textContent).toContain(zhCN.placeholders.buyStale);
+    expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
+    expect(generate().disabled).toBe(true);
+    await act(async () => button('.inbox-composer button.ui-button-secondary').click());
+    await settle();
+    expect(domains).toHaveBeenCalledOnce();
+    expect(numbers()[0].value).toBe('3');
+    expect(generate().disabled).toBe(false);
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -547,9 +574,106 @@ describe('InboxPage mailbox generation', () => {
     expect(generate().disabled).toBe(false);
   });
 
+  it('applies the public domain cap to public targets only and flags a mixed random wildcard pool', async () => {
+    act(() => {
+      client.setQueryData(queryKeys.mailPlanes, { ...planes, domain_buy_min: 3 });
+      client.setQueryData(['domains-available', ''], {
+        public_domains: [{ domain: 'example.test', mode: 'public', root_ready: true, wildcard_ready: true }],
+        private_domains: [{ domain: 'private.test', mode: 'private', root_ready: true, wildcard_ready: true }]
+      });
+      client.setQueryData(queryKeys.quotaUsage, [
+        domainQuota[0], { name: 'domain_mailbox_daily', limit: 8, used: 3, remaining: 5 },
+        { name: 'public_mailbox_daily', limit: 2, used: 0, remaining: 2 },
+        { name: 'public_box_daily', limit: 1, used: 1, remaining: 0 }
+      ]);
+    });
+    await settle();
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain('公开域今日额度不足');
+    expect(numbers()[0].max).toBe('');
+    expect(numbers()[0].value).toBe('3');
+    act(() => button('.inbox-address-type button:nth-child(2)').click());
+    expect(container.textContent).toContain('随机子域');
+    expect(container.textContent).toContain('以实际选中的域名为准');
+    expect(container.textContent).not.toContain('本次可申请 3–5');
+    const selectDomain = (domain: string) => {
+      act(() => button('.inbox-domain-trigger').click());
+      const option = Array.from(container.querySelectorAll<HTMLButtonElement>('.inbox-domain-option'))
+        .find((item) => item.textContent?.includes(domain))!;
+      act(() => option.click());
+    };
+    selectDomain('example.test');
+    expect(generate().disabled).toBe(true);
+    selectDomain('private.test');
+    expect(generate().disabled).toBe(false);
+    expect(container.textContent).toContain('本次可申请 3–5');
+    expect(container.textContent).not.toContain('公开域今日额度不足');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('uses the domain mode for a public domain the owner kept in the private list', async () => {
+    act(() => {
+      client.setQueryData(['domains-available', ''], {
+        public_domains: [], private_domains: [{ domain: 'kept.test', mode: 'public', root_ready: true }]
+      });
+      client.setQueryData(queryKeys.quotaUsage, [
+        ...domainQuota.slice(0, 2), { name: 'public_mailbox_daily', limit: 2, used: 2, remaining: 0 }
+      ]);
+    });
+    await settle();
+    act(() => button('.inbox-domain-trigger').click());
+    act(() => button('.inbox-domain-option').click());
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain('公开域今日额度不足');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('blocks incomplete or failed usage snapshots and retries the read without replaying a purchase', async () => {
+    change(numbers()[0], '3');
+    act(() => client.setQueryData(queryKeys.quotaUsage, domainQuota.slice(0, 2)));
+    await settle();
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain('暂时无法确认');
+    vi.mocked(fetch).mockClear().mockRejectedValueOnce(new Error('offline'));
+    const retry = () => button('.inbox-composer button.ui-button-secondary');
+    await act(async () => retry().click());
+    await settle();
+    expect(container.textContent).toContain('额度加载失败');
+    expect(container.textContent).toContain(oldAddress);
+    expect(generate().disabled).toBe(true);
+    await act(async () => retry().click());
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(fetch).mock.calls.every(([path]) => path === '/api/quota/usage')).toBe(true);
+    expect(generate().disabled).toBe(false);
+    expect(numbers()[0].value).toBe('3');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('requires actual domain purchase and lifetime rules without blocking existing mail', async () => {
+    act(() => client.setQueryData(queryKeys.mailPlanes, { domain_enabled: true }));
+    await settle();
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain('暂时无法确认');
+    expect(container.textContent).toContain(oldAddress);
+    vi.mocked(fetch).mockClear().mockResolvedValueOnce(success({ ...planes, domain_ttl_min_hours: 2 }));
+    await act(async () => button('.inbox-composer button.ui-button-secondary').click());
+    await settle();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/mail-planes');
+    expect(numbers()[1].value).toBe('2');
+    expect(generate().disabled).toBe(false);
+    change(numbers()[1], '0');
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain(zhCN.inbox.generationTtlInvalid);
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('does not shrink a requested batch when the available quota falls', async () => {
     change(numbers()[0], '3');
-    act(() => client.setQueryData(queryKeys.quotaUsage, [{ name: 'mailboxes_total', limit: 10, remaining: 2 }]));
+    act(() => client.setQueryData(queryKeys.quotaUsage, [
+      { name: 'mailboxes_total', limit: 10, used: 8, remaining: 2 }, ...domainQuota.slice(1)
+    ]));
     await settle();
     expect(generate().disabled).toBe(true);
     expect(container.textContent).toContain(zhCN.inbox.generationCountInvalid);

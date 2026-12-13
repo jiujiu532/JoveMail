@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MailPlanes } from '../api';
+import { ApiError, type MailPlanes } from '../api';
 import type { PublicSourcesResponse } from '../features/public-mailbox/types';
 import { queryKeys } from '../lib/queryKeys';
 import { PublicMailboxesPage, publicSourceErrorMessage } from './PublicMailboxesPage';
@@ -13,6 +14,7 @@ const listPublicSources = vi.fn();
 const listPublicMailboxes = vi.fn();
 const listPublicMail = vi.fn();
 const getPublicMailMessage = vi.fn();
+const purchasePublicCatalog = vi.fn();
 const useMailPlanes = vi.fn();
 
 vi.mock('../hooks/useMailPlanes', () => ({
@@ -25,7 +27,7 @@ vi.mock('../features/public-mailbox/publicMailboxApi', () => ({
   listPublicMail: (...args: unknown[]) => listPublicMail(...args),
   getPublicMailMessage: (...args: unknown[]) => getPublicMailMessage(...args),
   putPublicSourceCredential: vi.fn(),
-  purchasePublicCatalog: vi.fn(),
+  purchasePublicCatalog: (...args: unknown[]) => purchasePublicCatalog(...args),
   deletePublicMailbox: vi.fn(),
   patchAdminPublicSource: vi.fn()
 }));
@@ -58,6 +60,12 @@ const SOURCE_CATALOG: PublicSourcesResponse = {
   ]
 };
 
+const usage = (holding: number) => [
+  { name: 'public_box_total', limit: 10, used: 10 - holding, remaining: holding },
+  { name: 'public_box_daily', limit: 0, used: 4, remaining: -1 },
+  { name: 'public_mailbox_daily', limit: 1, used: 1, remaining: 0 }
+];
+
 function mailPlanesResult(data: MailPlanes) {
   return {
     data,
@@ -89,6 +97,12 @@ describe('PublicMailboxesPage', () => {
     listPublicMailboxes.mockResolvedValue([]);
     listPublicMail.mockResolvedValue([]);
     useMailPlanes.mockReturnValue(mailPlanesResult(OPEN_PLANES));
+    purchasePublicCatalog.mockReset();
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(toast.success).mockClear();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: usage(5) })));
+    client.setQueryData(queryKeys.me, { user: { role: 'user' } });
+    client.setQueryData(queryKeys.quotaUsage, usage(5));
     client.setQueryData(queryKeys.publicSources, SOURCE_CATALOG);
     client.setQueryData(queryKeys.publicMailboxes, []);
   });
@@ -99,7 +113,19 @@ describe('PublicMailboxesPage', () => {
     });
     container.remove();
     client.clear();
+    vi.unstubAllGlobals();
   });
+
+  function button(label: string) {
+    const buttons = Array.from(container.querySelectorAll('button'));
+    const target = buttons.find((item) => item.textContent === label) ?? buttons.find((item) => item.textContent?.includes(label));
+    expect(target, label).toBeDefined();
+    return target!;
+  }
+
+  async function settle() {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
 
   async function flush() {
     await act(async () => {
@@ -178,6 +204,150 @@ describe('PublicMailboxesPage', () => {
     );
     expect(buy).toBeTruthy();
     expect(buy?.hasAttribute('disabled') || (buy as HTMLButtonElement | undefined)?.disabled).toBe(true);
+  });
+
+  it('uses the source minimum and public box quota, not the public domain quota', async () => {
+    client.setQueryData(queryKeys.publicSources, { ...SOURCE_CATALOG, buy_min: 3 });
+    await renderPage();
+    act(() => button('Guerrilla').click());
+    expect(container.textContent).toContain('本次可申请 3–5');
+    expect(container.textContent).toContain('今日可建 不限');
+    expect(button('抽取 3 只').disabled).toBe(false);
+    act(() => client.setQueryData(queryKeys.quotaUsage, usage(0)));
+    await settle();
+    expect(container.textContent).toContain('持有额度不足');
+    expect(container.textContent).not.toMatch(/\d–0(?!\d)/);
+    expect(button('抽取 3 只').disabled).toBe(true);
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
+  });
+
+  it('retains the entered quantity and selected credential until the user corrects the order', async () => {
+    await renderPage();
+    act(() => button('YYDS').click());
+    act(() => button(zhCN.placeholders.publicUseMine).click());
+    const count = container.querySelector<HTMLInputElement>('input[type="number"]')!;
+    const change = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(count, value);
+      count.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    change('3');
+    act(() => client.setQueryData(queryKeys.quotaUsage, usage(2)));
+    await settle();
+    expect(count.value).toBe('3');
+    act(() => button('抽取').click());
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
+    change('2');
+    purchasePublicCatalog.mockResolvedValueOnce({ items: [{ id: 1 }, { id: 2 }] });
+    await act(async () => button('抽取 2 只').click());
+    await settle();
+    expect(purchasePublicCatalog).toHaveBeenCalledExactlyOnceWith({ source_id: 'yyds', count: 2, ttl_hours: 0, credential: 'user' });
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(zhCN.placeholders.publicBuySuccess.replace('{count}', '2'));
+  });
+
+  it('keeps the public source busy response distinct from an unknown gateway failure', async () => {
+    client.setQueryData(queryKeys.publicSources, { ...SOURCE_CATALOG, buy_min: 2 });
+    purchasePublicCatalog.mockRejectedValueOnce(new ApiError('source busy', 503, { kind: 'http' }));
+    await renderPage();
+    act(() => button('Guerrilla').click());
+    await act(async () => button('抽取 2 只').click());
+    await settle();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(zhCN.placeholders.publicErrBusy);
+    expect(purchasePublicCatalog).toHaveBeenCalledOnce();
+  });
+
+  it.each(['duplicate IDs', 'connection lost'])('rechecks the mailbox list without selecting or resubmitting after %s', async (cause) => {
+    client.setQueryData(queryKeys.publicSources, { ...SOURCE_CATALOG, buy_min: 2 });
+    if (cause === 'connection lost') purchasePublicCatalog.mockRejectedValueOnce(new TypeError('offline'));
+    else purchasePublicCatalog.mockResolvedValueOnce({ items: [{ id: 1 }, { id: 1 }] });
+    await renderPage();
+    act(() => button('Guerrilla').click());
+    await act(async () => button('抽取 2 只').click());
+    await settle();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(zhCN.placeholders.buyUnconfirmed);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(listPublicMailboxes).toHaveBeenCalledOnce();
+    expect(listPublicMail).not.toHaveBeenCalled();
+    expect(purchasePublicCatalog).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an old mailbox readable through a source failure and distinguishes an empty retry', async () => {
+    client.setQueryData(queryKeys.publicMailboxes, [{ id: 1, address: 'old@example.test' }]);
+    listPublicSources.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ ...SOURCE_CATALOG, items: [] });
+    await renderPage();
+    act(() => button('Guerrilla').click());
+    await act(async () => client.invalidateQueries({ queryKey: queryKeys.publicSources }));
+    await settle();
+    expect(container.textContent).toContain('公共源加载失败');
+    expect(container.textContent).not.toContain('本次可申请');
+    await act(async () => button('old@example.test').click());
+    expect(listPublicMail).toHaveBeenCalledExactlyOnceWith(1);
+    await act(async () => button(zhCN.common.retry).click());
+    await settle();
+    expect(listPublicSources).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('暂无可用的公共源');
+    expect(container.textContent).toContain('old@example.test');
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
+  });
+
+  it('does not switch to a configured personal key when the chosen site origin disappears', async () => {
+    const row = { ...SOURCE_CATALOG.items[2], site_configured: true };
+    client.setQueryData(queryKeys.publicSources, { ...SOURCE_CATALOG, items: [row] });
+    await renderPage();
+    act(() => button('YYDS').click());
+    expect(button('抽取').disabled).toBe(false);
+    act(() => client.setQueryData(queryKeys.publicSources, {
+      ...SOURCE_CATALOG, items: [{ ...row, credential_mode: 'user_only' }]
+    }));
+    await settle();
+    expect(container.textContent).toContain('请重新选择');
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
+    act(() => button('YYDS').click());
+    expect(button('抽取').disabled).toBe(false);
+  });
+
+  it('keeps a focused count while the source list refreshes and requires current rules', async () => {
+    await renderPage();
+    act(() => button('Guerrilla').click());
+    const count = container.querySelector<HTMLInputElement>('input[type="number"]')!;
+    count.focus();
+    let finish!: (data: PublicSourcesResponse) => void;
+    listPublicSources.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    act(() => { void client.invalidateQueries({ queryKey: queryKeys.publicSources }); });
+    await settle();
+    expect(document.activeElement).toBe(count);
+    expect(button('抽取').disabled).toBe(true);
+    expect(container.textContent).not.toContain('本次可申请');
+    await act(async () => finish(SOURCE_CATALOG));
+    await settle();
+    expect(document.activeElement).toBe(count);
+    expect(button('抽取').disabled).toBe(false);
+  });
+
+  it('rechecks a failed plane switch instead of presenting a cached closure as current', async () => {
+    const refetch = vi.fn();
+    useMailPlanes.mockReturnValue({ ...mailPlanesResult(CLOSED_PLANES), isError: true, refetch });
+    await renderPage();
+    expect(container.textContent).toContain(zhCN.placeholders.buyRulesFailed);
+    expect(container.textContent).not.toContain(zhCN.placeholders.planeClosed);
+    act(() => button(zhCN.common.retry).click());
+    expect(refetch).toHaveBeenCalledOnce();
+    expect(listPublicSources).not.toHaveBeenCalled();
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
+  });
+
+  it('does not allow a purchase when the plane switch is missing or failed with cached data', async () => {
+    await renderPage();
+    act(() => button('Guerrilla').click());
+    useMailPlanes.mockReturnValue({ ...mailPlanesResult(OPEN_PLANES), isError: true });
+    await renderPage();
+    expect(container.textContent).toContain(zhCN.placeholders.buyRulesFailed);
+    expect(button('抽取').disabled).toBe(true);
+    useMailPlanes.mockReturnValue({ data: {}, isPending: false, refetch: vi.fn() });
+    await renderPage();
+    expect(container.textContent).toContain('暂时无法确认');
+    expect(container.textContent).not.toContain(zhCN.placeholders.planeClosed);
+    expect(button('抽取').disabled).toBe(true);
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
   });
 
   it('maps public source contract errors to the current locale', () => {

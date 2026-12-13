@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AtSign, Check, ChevronDown, Globe2, Loader2, MailPlus, Network, Sparkles, ShieldCheck } from 'lucide-react';
 import type { PublicDomainItem } from '../../api';
 import { Input } from '../../components/ui';
 import type { Language } from '../../store';
 import { domainModeLabel } from '../../lib/display';
 import type { InboxText } from './types';
+import { PurchaseCountField, PurchaseNotice } from '../mail/PurchaseCountField';
+import type { PurchaseIssue, usePurchaseCount } from '../mail/usePurchaseCount';
 import type { MailboxAddressType } from './useMailboxGeneration';
 
 type InboxComposerProps = {
@@ -14,10 +16,10 @@ type InboxComposerProps = {
   domainName: string;
   addressType: MailboxAddressType;
   subdomain: string;
-  count: number;
+  quantity: ReturnType<typeof usePurchaseCount>;
+  rulesIssue?: PurchaseIssue;
+  mixedDomain: boolean;
   ttlHours: number;
-  buyMin: number;
-  buyMax: number;
   ttlMin: number;
   ttlMax: number;
   availabilityGroups: {
@@ -25,6 +27,7 @@ type InboxComposerProps = {
     privateDomains: PublicDomainItem[];
   };
   domainState: 'loading' | 'error' | 'empty' | 'ready';
+  domainErrorMessage: string;
   onRetryDomains: () => void;
   isGenerating: boolean;
   validationMessage: string;
@@ -34,7 +37,6 @@ type InboxComposerProps = {
   onDomainChange: (value: string) => void;
   onAddressTypeChange: (value: MailboxAddressType) => void;
   onSubdomainChange: (value: string) => void;
-  onCountChange: (value: number) => void;
   onTtlHoursChange: (value: number) => void;
   onGenerate: () => void;
 };
@@ -46,14 +48,15 @@ export function InboxComposer({
   domainName,
   addressType,
   subdomain,
-  count,
+  quantity,
+  rulesIssue,
+  mixedDomain,
   ttlHours,
-  buyMin,
-  buyMax,
   ttlMin,
   ttlMax,
   availabilityGroups,
   domainState,
+  domainErrorMessage,
   onRetryDomains,
   isGenerating,
   validationMessage,
@@ -63,18 +66,11 @@ export function InboxComposer({
   onDomainChange,
   onAddressTypeChange,
   onSubdomainChange,
-  onCountChange,
   onTtlHoursChange,
   onGenerate
 }: InboxComposerProps) {
-  const privateOptions = useMemo(
-    () => availabilityGroups.privateDomains.filter((domain) => domainSupportsAddressType(domain, addressType)).map(domainToOption),
-    [addressType, availabilityGroups.privateDomains]
-  );
-  const publicOptions = useMemo(
-    () => availabilityGroups.publicDomains.filter((domain) => domainSupportsAddressType(domain, addressType)).map(domainToOption),
-    [addressType, availabilityGroups.publicDomains]
-  );
+  const privateOptions = availabilityGroups.privateDomains.map(domainToOption);
+  const publicOptions = availabilityGroups.publicDomains.map(domainToOption);
   const hasOptions = privateOptions.length > 0 || publicOptions.length > 0;
   // 普通地址只会从公开域名中随机选择；仅有私有域名时必须明确指定。
   const privateOnly = addressType === 'root' && publicOptions.length === 0;
@@ -108,11 +104,11 @@ export function InboxComposer({
       )}
       {domainState === 'error' && (
         <div className="flex items-center justify-between gap-2 text-xs" role="alert">
-          <span>{text.inbox.domainLoadFailed}</span>
+          <span>{domainErrorMessage}</span>
           <button type="button" className="btn-secondary btn-sm shrink-0" onClick={onRetryDomains}>{text.common.retry}</button>
         </div>
       )}
-      {domainState === 'empty' && (
+      {domainState === 'empty' && !rulesIssue && (
         <p className="text-xs text-[var(--text-soft)]" role="note">{text.inbox.noAvailableDomainHint}</p>
       )}
       {domainState === 'ready' && !hasOptions && (
@@ -141,31 +137,32 @@ export function InboxComposer({
           onChange={(event) => onSubdomainChange(event.target.value)}
         />
       )}
-      <label className="grid gap-1 text-sm">
-        <span className="text-[var(--muted)]">{text.inbox.buyCount}</span>
-        <Input
-          ref={countInputRef}
-          controlSize="sm"
-          type="number"
-          min={buyMin}
-          max={buyMax}
-          value={String(count)}
-          onChange={(event) => onCountChange(Number(event.target.value))}
-        />
-      </label>
+      {(domainState === 'ready' || domainState === 'empty') && rulesIssue && <PurchaseNotice issue={rulesIssue} />}
+      <PurchaseCountField
+        quantity={quantity}
+        inputRef={countInputRef}
+        mixedDomain={mixedDomain}
+        available={canGenerate && !rulesIssue}
+      />
       <label className="grid gap-1 text-sm">
         <span className="text-[var(--muted)]">{text.inbox.ttlHours}</span>
         <Input
           controlSize="sm"
           type="number"
-          min={ttlMin}
-          max={ttlMax}
+          min={rulesIssue ? undefined : ttlMin}
+          max={rulesIssue ? undefined : ttlMax}
           value={String(ttlHours)}
           onChange={(event) => onTtlHoursChange(Number(event.target.value))}
         />
       </label>
       {validationMessage && <p role="status" className="text-xs text-[var(--bad)]">{validationMessage}</p>}
-      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || !canGenerate || Boolean(validationMessage)}>
+      <button
+        ref={generateButtonRef}
+        className="btn-primary"
+        data-onboarding-target="create-mailbox"
+        onClick={onGenerate}
+        disabled={isGenerating || !canGenerate || !!rulesIssue || !quantity.valid || Boolean(validationMessage)}
+      >
         {isGenerating ? <Loader2 size={16} className="animate-spin" /> : <MailPlus size={16} />}
         {text.inbox.generate}
       </button>
@@ -389,11 +386,4 @@ function domainToOption(domain: PublicDomainItem): DomainSelectOption {
     label: domain.domain,
     mode: domain.mode
   };
-}
-
-function domainSupportsAddressType(domain: PublicDomainItem, addressType: MailboxAddressType) {
-  if (addressType === 'subdomain') return domain.wildcard_ready === true || domain.capabilities?.includes('subdomain_mailbox') === true;
-  return domain.root_ready !== false && domain.capabilities?.includes('subdomain_mailbox') !== true
-    ? true
-    : domain.root_ready === true || domain.capabilities?.includes('root_mailbox') === true;
 }

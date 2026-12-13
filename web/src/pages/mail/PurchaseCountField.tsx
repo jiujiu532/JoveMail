@@ -1,0 +1,93 @@
+import { useId, type RefObject } from 'react';
+import { Button, Input } from '../../components/ui';
+import { useText } from '../../locales';
+import type { useMailPlanes } from '../../hooks/useMailPlanes';
+import { PlaneClosedNotice } from './MailPlaneLayout';
+import { purchaseQueryIssue, type PurchaseIssue, type usePurchaseCount } from './usePurchaseCount';
+
+type Quantity = ReturnType<typeof usePurchaseCount>;
+
+// 缓存中的关闭开关仍阻止申请，但失效后只允许重读开关，不能据此断言管理员未开放。
+export function PurchasePlaneStatus({ planes, title, description }: {
+  planes: ReturnType<typeof useMailPlanes>;
+  title: string;
+  description: string;
+}) {
+  const labels = useText().placeholders;
+  const issue = purchaseQueryIssue(labels, [{ query: planes, failure: labels.buyRulesFailed }]);
+  return issue ? <PurchaseNotice issue={issue} /> : <PlaneClosedNotice title={title} description={description} />;
+}
+
+export function PurchaseNotice({ issue }: { issue: PurchaseIssue }) {
+  const text = useText();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs leading-relaxed" role="status">
+      <span className="[overflow-wrap:anywhere]">{issue.message}</span>
+      {issue.retry && <Button variant="secondary" size="sm" onClick={issue.retry}>{text.common.retry}</Button>}
+    </div>
+  );
+}
+
+export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain }: {
+  quantity: Quantity;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  available?: boolean;
+  stock?: number;
+  mixedDomain?: boolean;
+}) {
+  const text = useText();
+  const labels = text.placeholders;
+  const id = useId();
+  const domain = quantity.plane === 'domain';
+  const limits = available ? quantity.limits : undefined;
+  const legal = limits && limits.max >= limits.min;
+  const invalid = legal && !quantity.valid;
+  const conditional = mixedDomain && !!limits?.allowances.length;
+  const range = conditional ? labels.mixedDomainRange : labels.buyRange;
+  const single = conditional ? labels.mixedDomainSingle : labels.buySingle;
+  const remaining = { holding: labels.buyHolding, daily: labels.buyDaily, publicDaily: labels.buyPublicDaily };
+  const shortage = { holding: labels.buyHoldingLow, daily: labels.buyDailyLow, publicDaily: labels.buyPublicDailyLow };
+  return (
+    <div className="grid min-w-0 gap-1 text-sm">
+      <label className="grid gap-1">
+        <span className="text-[var(--muted)]">{domain ? text.inbox.buyCount : labels.buyCount}</span>
+        <Input
+          ref={inputRef}
+          controlSize="sm"
+          type="number"
+          min={legal ? limits.min : undefined}
+          max={legal ? limits.max : undefined}
+          value={quantity.value}
+          invalid={invalid}
+          aria-describedby={id}
+          onChange={(event) => quantity.setValue(event.target.value)}
+        />
+      </label>
+      <div id={id} className="grid min-w-0 gap-1 text-xs leading-relaxed text-[var(--muted)] [overflow-wrap:anywhere]">
+        {available && quantity.issue && <PurchaseNotice issue={quantity.issue} />}
+        {limits && (
+          <div role="status">
+            <p className="font-medium text-[var(--foreground)]">
+              {(limits.max < limits.min ? labels.buyMinimum : limits.min === limits.max ? single : range)
+                .replace('{min}', String(limits.min)).replace('{max}', String(limits.max))}
+            </p>
+            {limits.allowances.length > 0 && (
+              <p>{limits.allowances.map(({ kind, remaining: left }) =>
+                remaining[kind].replace('{count}', left === null ? labels.buyUnlimited : String(left))
+              ).join(' · ')}</p>
+            )}
+            {stock != null && stock < limits.min && <p>{stock === 0 ? labels.buyStockEmpty : labels.buyStockLow}</p>}
+            {limits.allowances.map(({ kind, remaining: left, resetAt }) => left != null && left < limits.min && (
+              <p key={kind}>
+                {shortage[kind]}
+                {resetAt && ` ${labels.buyReset.replace('{time}', new Date(resetAt).toLocaleString())}`}
+              </p>
+            ))}
+            {conditional && <p>{labels.mixedDomain}</p>}
+            {invalid && <p className="text-[var(--bad)]">{domain ? text.inbox.generationCountInvalid : labels.countOutOfRange}</p>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

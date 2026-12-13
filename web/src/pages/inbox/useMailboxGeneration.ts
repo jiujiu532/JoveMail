@@ -1,20 +1,25 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { api, ApiError, postJSON, type QuotaUsageItem } from '../../api';
-import { useMailPlanes } from '../../hooks/useMailPlanes';
+import { ApiError, postJSON, type PublicDomainItem } from '../../api';
+import type { useMailPlanes } from '../../hooks/useMailPlanes';
 import { notifySuccess } from '../../lib/feedback';
 import type { ApiSchema } from '../../lib/openapiClient';
 import { queryKeys } from '../../lib/queryKeys';
-import { clampPurchasable, walletRemaining } from '../../lib/walletPurchase';
+import { validRange } from '../../lib/walletPurchase';
+import { purchaseQueryIssue, usePurchaseCount } from '../mail/usePurchaseCount';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import type { MeResponse } from '../../types';
 import type { InboxText } from './types';
-import { isConflictError, MAX_GENERATE_EMAIL_CONFLICT_RETRIES } from './utils';
+import type { useInboxQueries } from './useInboxQueries';
+import { domainSupportsAddressType, isConflictError, MAX_GENERATE_EMAIL_CONFLICT_RETRIES } from './utils';
 
 type MailboxGenerationOptions = {
   apiKey: string;
+  planes: ReturnType<typeof useMailPlanes>;
+  domainsQuery: ReturnType<typeof useInboxQueries>['domains'];
+  availabilityGroups: { publicDomains: PublicDomainItem[]; privateDomains: PublicDomainItem[] };
   onGenerated: (kind: 'single' | 'batch') => void;
   showMailboxes: () => void;
 };
@@ -96,39 +101,53 @@ async function requestMailboxes(request: GenerationRequest, apiKey: string): Pro
   }
 }
 
-const DEFAULT_BUY_MIN = 1;
-const DEFAULT_BUY_MAX = 20;
-const DEFAULT_TTL_MIN = 0;
-const DEFAULT_TTL_MAX = 72;
-
-export function useMailboxGeneration({ apiKey, onGenerated, showMailboxes }: MailboxGenerationOptions) {
+export function useMailboxGeneration({
+  apiKey, planes, domainsQuery, availabilityGroups, onGenerated, showMailboxes
+}: MailboxGenerationOptions) {
   const queryClient = useQueryClient();
   const text = useText();
   const page = useAppStore((state) => state.page);
   const setEmail = useAppStore((state) => state.setEmail);
-  const planes = useMailPlanes();
-  const quotaUsage = useQuery({
-    queryKey: queryKeys.quotaUsage,
-    queryFn: () => api<QuotaUsageItem[]>('/api/quota/usage'),
-    staleTime: 15_000
-  });
   const [prefix, setPrefix] = useState('');
   const [domainName, setDomainName] = useState('');
   const [addressType, setAddressType] = useState<MailboxAddressType>('root');
   const [subdomain, setSubdomain] = useState('');
-  const [count, setCount] = useState(DEFAULT_BUY_MIN);
-  const [ttlHours, setTtlHours] = useState(DEFAULT_TTL_MIN);
+  const [enteredTtl, setTtlHours] = useState<number>();
   const [receipt, setReceipt] = useState<MailboxReceipt | null>(null);
   const pending = useRef<GenerationRequest | null>(null);
   const generateButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  const buyMin = Math.max(1, planes.data?.domain_buy_min ?? DEFAULT_BUY_MIN);
-  const buyMax = Math.max(buyMin, planes.data?.domain_buy_max ?? DEFAULT_BUY_MAX);
-  const ttlMin = Math.max(0, planes.data?.domain_ttl_min_hours ?? DEFAULT_TTL_MIN);
-  const ttlMax = Math.max(ttlMin, planes.data?.domain_ttl_max_hours ?? DEFAULT_TTL_MAX);
-  const holdingRemain = walletRemaining(quotaUsage.data, 'mailboxes_total');
-  const dailyRemain = walletRemaining(quotaUsage.data, 'domain_mailbox_daily');
-  const maxPurchasable = clampPurchasable(buyMax, holdingRemain, dailyRemain);
+  const options = useMemo(() => ({
+    publicDomains: availabilityGroups.publicDomains.filter((item) => domainSupportsAddressType(item, addressType)),
+    privateDomains: availabilityGroups.privateDomains.filter((item) => domainSupportsAddressType(item, addressType))
+  }), [addressType, availabilityGroups]);
+  // 公开域即使保留私用也按 mode 扣量。普通随机地址只取公开池，泛子域还会取本人的域名。
+  const modes = useMemo(() => {
+    const pool = !domainName && addressType === 'root'
+      ? options.publicDomains
+      : [...options.privateDomains, ...options.publicDomains];
+    return new Set(pool.filter((item) => !domainName || item.domain === domainName).map((item) => item.mode));
+  }, [addressType, domainName, options]);
+  const mixedDomain = modes.has('public') && modes.has('private');
+  const publicDomain = !mixedDomain && modes.has('public');
+  const rules = planes.data;
+  const quantity = usePurchaseCount({
+    plane: 'domain', min: rules?.domain_buy_min, max: rules?.domain_buy_max, publicDomain
+  }, rules?.domain_enabled !== false);
+  const ttlMin = rules?.domain_ttl_min_hours ?? 0;
+  const ttlMax = rules?.domain_ttl_max_hours ?? 0;
+  const ttlHours = enteredTtl ?? ttlMin;
+  const rulesIssue = purchaseQueryIssue(text.placeholders, [
+    {
+      query: planes, failure: text.placeholders.buyRulesFailed,
+      incomplete: rules?.domain_enabled !== true || quantity.missing === 'rules'
+        || !validRange(rules?.domain_ttl_min_hours, rules?.domain_ttl_max_hours, 0)
+    },
+    {
+      query: domainsQuery, failure: text.inbox.domainLoadFailed,
+      incomplete: [...modes].some((mode) => mode !== 'public' && mode !== 'private')
+    }
+  ], quantity.issue);
 
   const { mutate, reset, isPending } = useMutation({
     // 回执只保留在本页；请求结束后立即解除对 mutation 结果的引用。
@@ -163,9 +182,12 @@ export function useMailboxGeneration({ apiKey, onGenerated, showMailboxes }: Mai
       }
     },
     onError: (error, request) => {
-      if (pending.current === request && !(error instanceof ApiError && error.quota)) {
-        toast.error(rejectionMessage(error, text));
+      if (pending.current !== request) return;
+      if (error instanceof ApiError && error.quota) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
+        return;
       }
+      toast.error(rejectionMessage(error, text));
     }
   });
 
@@ -201,15 +223,14 @@ export function useMailboxGeneration({ apiKey, onGenerated, showMailboxes }: Mai
     };
   }, [apiKey, page, queryClient, reset]);
 
-  const countInvalid = !Number.isInteger(count) || count < buyMin || count > maxPurchasable;
   const ttlInvalid = !Number.isInteger(ttlHours) || ttlHours < ttlMin || ttlHours > ttlMax;
-  const validationMessage = countInvalid ? text.inbox.generationCountInvalid : ttlInvalid ? text.inbox.generationTtlInvalid : '';
+  const validationMessage = !rulesIssue && ttlInvalid ? text.inbox.generationTtlInvalid : '';
 
   const generate = () => {
-    if (pending.current || validationMessage) return;
+    if (pending.current || rulesIssue || !quantity.valid || validationMessage) return;
     const request: GenerationRequest = {
       payload: { prefix, domain: domainName, address_type: addressType, subdomain: addressType === 'subdomain' ? subdomain : '' },
-      count,
+      count: quantity.count,
       ttlHours,
       controller: new AbortController()
     };
@@ -228,10 +249,11 @@ export function useMailboxGeneration({ apiKey, onGenerated, showMailboxes }: Mai
     domainName,
     addressType,
     subdomain,
-    count,
+    quantity,
+    rulesIssue,
+    options,
+    mixedDomain,
     ttlHours,
-    buyMin,
-    buyMax: maxPurchasable,
     ttlMin,
     ttlMax,
     generate,
@@ -244,7 +266,6 @@ export function useMailboxGeneration({ apiKey, onGenerated, showMailboxes }: Mai
     setDomainName,
     setAddressType,
     setSubdomain,
-    setCount,
     setTtlHours
   };
 }

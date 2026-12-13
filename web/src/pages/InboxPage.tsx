@@ -10,6 +10,7 @@ import { useAppStore } from '../store';
 import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
 import { notifySuccess, runDeleteContainerEffect, runDeleteEffect } from '../lib/feedback';
+import { queryKeys } from '../lib/queryKeys';
 import { IconButton } from '../components/shared';
 import { InboxActions } from './inbox/InboxActions';
 import { InboxComposer } from './inbox/InboxComposer';
@@ -25,7 +26,8 @@ import { useMailboxSelection } from './inbox/useMailboxSelection';
 import { domainAvailabilityGroups } from './inbox/utils';
 import { useMailPlanes } from '../hooks/useMailPlanes';
 import { OneTimeLinkCard, shareErrorMessage } from './ShareLinksPage';
-import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
+import { MailPlaneLayout } from './mail/MailPlaneLayout';
+import { PurchasePlaneStatus } from './mail/PurchaseCountField';
 import '../styles/inbox.css';
 
 function isNarrowInbox() {
@@ -69,14 +71,6 @@ export function InboxPage() {
     resetAfterGenerate,
     trackMessageItems
   } = selection;
-  const generation = useMailboxGeneration({
-    apiKey,
-    onGenerated: (kind) => {
-      resetAfterGenerate();
-      if (kind === 'single') setMobileStep('messages');
-    },
-    showMailboxes: () => setMobileStep('mailboxes')
-  });
   const inbox = useInboxQueries({
     apiKey,
     email,
@@ -88,6 +82,17 @@ export function InboxPage() {
   const domains = inbox.domains.data;
   const hasDomainList = Array.isArray(domains?.domains) || Array.isArray(domains?.public_domains) || Array.isArray(domains?.private_domains);
   const availabilityGroups = useMemo(() => domainAvailabilityGroups(hasDomainList ? domains : undefined), [domains, hasDomainList]);
+  const generation = useMailboxGeneration({
+    apiKey,
+    planes,
+    domainsQuery: inbox.domains,
+    availabilityGroups,
+    onGenerated: (kind) => {
+      resetAfterGenerate();
+      if (kind === 'single') setMobileStep('messages');
+    },
+    showMailboxes: () => setMobileStep('mailboxes')
+  });
   const activeMailbox = useMemo(
     () => inbox.mailboxItems.find((mailbox) => mailbox.email === email),
     [email, inbox.mailboxItems]
@@ -111,6 +116,7 @@ export function InboxPage() {
     onSuccess: (_data, mailbox) => {
       queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
       queryClient.invalidateQueries({ queryKey: ['mailbox-stats'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
       if (mailbox.email === email) {
         setEmail('');
         setSelectedID('');
@@ -220,7 +226,7 @@ export function InboxPage() {
   };
 
   if (planes.data?.domain_enabled === false) {
-    return <PlaneClosedNotice title={text.page.inbox} description={text.placeholders.domainDesc} />;
+    return <PurchasePlaneStatus planes={planes} title={text.page.inbox} description={text.placeholders.domainDesc} />;
   }
 
   // 只有开关明确开启且域名列表读取成功，才能判断是否有可用域名。
@@ -250,15 +256,16 @@ export function InboxPage() {
           domainName={generation.domainName}
           addressType={generation.addressType}
           subdomain={generation.subdomain}
-          count={generation.count}
+          quantity={generation.quantity}
+          rulesIssue={generation.rulesIssue}
+          mixedDomain={generation.mixedDomain}
           ttlHours={generation.ttlHours}
-          buyMin={generation.buyMin}
-          buyMax={generation.buyMax}
           ttlMin={generation.ttlMin}
           ttlMax={generation.ttlMax}
-          availabilityGroups={availabilityGroups}
+          availabilityGroups={generation.options}
           domainState={domainState}
           onRetryDomains={() => planeError ? planes.refetch() : inbox.domains.refetch()}
+          domainErrorMessage={planeError ? text.placeholders.buyRulesFailed : text.inbox.domainLoadFailed}
           isGenerating={generation.isGenerating}
           validationMessage={generation.validationMessage}
           countInputRef={countInputRef}
@@ -267,7 +274,6 @@ export function InboxPage() {
           onDomainChange={generation.setDomainName}
           onAddressTypeChange={generation.setAddressType}
           onSubdomainChange={generation.setSubdomain}
-          onCountChange={generation.setCount}
           onTtlHoursChange={generation.setTtlHours}
           onGenerate={generation.generate}
         />
