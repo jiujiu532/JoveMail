@@ -71,7 +71,7 @@ export function animateThemeSwitch(
   ripple.style.setProperty('--theme-x', `${x}px`);
   ripple.style.setProperty('--theme-y', `${y}px`);
   ripple.style.setProperty('--theme-radius', `${endRadius}px`);
-  ripple.style.background = nextTheme === 'dark' ? '#14171d' : '#f8f9fb';
+  ripple.style.background = nextTheme === 'dark' ? '#1c1815' : '#f5f0e6';
   document.body.appendChild(ripple);
   requestAnimationFrame(() => ripple.classList.add('theme-ripple-active'));
   window.setTimeout(() => flushSync(applyTheme), 200);

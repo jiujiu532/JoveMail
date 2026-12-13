@@ -114,17 +114,68 @@ func (h *Handler) stats(c *gin.Context) {
 	publicOK(c, data)
 }
 
+const maxCustomTimeseriesDays = 366
+
+func parseTimeseriesWindow(c *gin.Context, defaultDays, maxDays int) (time.Time, int, string) {
+	startRaw := strings.TrimSpace(c.Query("start"))
+	endRaw := strings.TrimSpace(c.Query("end"))
+	today := startOfDay(time.Now())
+
+	if startRaw != "" || endRaw != "" {
+		endDay := today
+		if endRaw != "" {
+			parsedEnd, err := time.ParseInLocation("2006-01-02", endRaw, time.Local)
+			if err != nil {
+				return time.Time{}, 0, "invalid end date, expected YYYY-MM-DD"
+			}
+			endDay = startOfDay(parsedEnd)
+		}
+
+		startDay := endDay.AddDate(0, 0, -(defaultDays - 1))
+		if startRaw != "" {
+			parsedStart, err := time.ParseInLocation("2006-01-02", startRaw, time.Local)
+			if err != nil {
+				return time.Time{}, 0, "invalid start date, expected YYYY-MM-DD"
+			}
+			startDay = startOfDay(parsedStart)
+		}
+
+		if startDay.After(endDay) {
+			return time.Time{}, 0, "start date must not be after end date"
+		}
+
+		sy, sm, sd := startDay.Date()
+		ey, em, ed := endDay.Date()
+		startUTC := time.Date(sy, sm, sd, 0, 0, 0, 0, time.UTC)
+		endUTC := time.Date(ey, em, ed, 0, 0, 0, 0, time.UTC)
+		days := int(endUTC.Sub(startUTC)/(24*time.Hour)) + 1
+		if days < 1 || days > maxCustomTimeseriesDays {
+			return time.Time{}, 0, "date range must be between 1 and 366 days"
+		}
+		return startDay, days, ""
+	}
+
+	days := parseLimit(c.Query("days"), defaultDays, maxDays)
+	if days < 2 {
+		days = 7
+	}
+	earliest := today.AddDate(0, 0, -(days - 1))
+	return earliest, days, ""
+}
+
 func (h *Handler) statsTimeseries(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
 		return
 	}
 	actor := &requestActor{User: user}
-	days := parseLimit(c.Query("days"), 30, 90)
-	if days < 2 {
-		days = 7
+	earliest, days, errMsg := parseTimeseriesWindow(c, 30, 90)
+	if errMsg != "" {
+		fail(c, http.StatusBadRequest, errMsg)
+		return
 	}
-	ok(c, h.statsTimeseriesData(
+	ok(c, h.statsTimeseriesDataRange(
+		earliest,
 		days,
 		h.scopeMessages(actor),
 		h.scopeAPIUsage(actor),
@@ -133,13 +184,17 @@ func (h *Handler) statsTimeseries(c *gin.Context) {
 }
 
 func (h *Handler) statsTimeseriesData(days int, messageScope, apiScope, domainScope *gorm.DB) gin.H {
-	now := time.Now()
-	today := startOfDay(now)
+	today := startOfDay(time.Now())
+	earliest := today.AddDate(0, 0, -(days - 1))
+	return h.statsTimeseriesDataRange(earliest, days, messageScope, apiScope, domainScope)
+}
+
+func (h *Handler) statsTimeseriesDataRange(earliest time.Time, days int, messageScope, apiScope, domainScope *gorm.DB) gin.H {
+	earliest = startOfDay(earliest)
 	labels := make([]string, days)
 	messages := make([]int64, days)
 	apiCalls := make([]int64, days)
 	domains := make([]int64, days)
-	earliest := today.AddDate(0, 0, -(days - 1))
 
 	var totalDomainsBeforeWindow int64
 	domainScope.Session(&gorm.Session{}).Where("created_at < ?", earliest).Count(&totalDomainsBeforeWindow)
@@ -258,11 +313,12 @@ func (h *Handler) adminStatsTimeseries(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	days := parseLimit(c.Query("days"), 7, 90)
-	if days < 2 {
-		days = 7
+	earliest, days, errMsg := parseTimeseriesWindow(c, 7, 90)
+	if errMsg != "" {
+		fail(c, http.StatusBadRequest, errMsg)
+		return
 	}
-	ok(c, h.adminStatsTimeseriesData(days))
+	ok(c, h.adminStatsTimeseriesDataRange(earliest, days))
 }
 
 func (h *Handler) adminCreatedCountsSince(since time.Time) gin.H {
@@ -285,9 +341,13 @@ func (h *Handler) adminCreatedCountsSince(since time.Time) gin.H {
 }
 
 func (h *Handler) adminStatsTimeseriesData(days int) gin.H {
-	now := time.Now()
-	today := startOfDay(now)
+	today := startOfDay(time.Now())
 	earliest := today.AddDate(0, 0, -(days - 1))
+	return h.adminStatsTimeseriesDataRange(earliest, days)
+}
+
+func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gin.H {
+	earliest = startOfDay(earliest)
 	labels := make([]string, days)
 	messages := make([]int64, days)
 	messageTotals := make([]int64, days)

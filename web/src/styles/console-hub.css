@@ -28,9 +28,9 @@
   align-items: center;
   gap: 0.5rem;
   margin: 0 0 0.25rem;
-  font-size: 1.125rem;
+  font-size: 1.45rem;
   font-weight: 700;
-  line-height: 1.4;
+  line-height: 1.35;
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }
@@ -60,7 +60,7 @@
   padding: 0 0.125rem;
   background: transparent;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   white-space: nowrap;
   transition: color 150ms ease;
@@ -128,7 +128,7 @@
 }
 
 .console-hub-content .ui-page-header-title {
-  font-size: 0.95rem;
+  font-size: 1.05rem;
 }
 
 .console-hub-content .pricing-page {
@@ -146,7 +146,7 @@
 }
 
 .console-hub-content .pricing-header-copy p {
-  font-size: 0.84rem;
+  font-size: 0.9rem;
 }
 
 @media (max-width: 1023px) {

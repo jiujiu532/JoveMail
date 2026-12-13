@@ -1,4 +1,5 @@
 import { api, patchJSON, postJSON, type PaginatedResponse } from '../../../api';
+import type { DateRangeValue } from '../../../components/shared';
 import type {
   AdminDomainHealth,
   AdminQuotaAlert,
@@ -48,8 +49,15 @@ export function fetchAdminStats() {
   return api<AdminStats>('/api/admin/stats');
 }
 
-export function fetchAdminTimeseries(range: AdminTimeseriesRangeValue) {
-  return api<TimeseriesStats>(`/api/admin/stats/timeseries?days=${range}`);
+export function fetchAdminTimeseries(range: DateRangeValue | AdminTimeseriesRangeValue) {
+  if (typeof range === 'string') {
+    return api<TimeseriesStats>(`/api/admin/stats/timeseries?days=${range}`);
+  }
+  const params = new URLSearchParams({
+    start: range.start,
+    end: range.end
+  });
+  return api<TimeseriesStats>(`/api/admin/stats/timeseries?${params.toString()}`);
 }
 
 export function fetchAdminDomainHealth(filters: DomainHealthFilters, search: string, page: number, perPage: number) {

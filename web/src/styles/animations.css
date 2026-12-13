@@ -146,11 +146,11 @@ html.theme-switching::view-transition-new(root) {
 .brand-loader-logo {
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.08));
+  filter: drop-shadow(0 2px 8px rgba(44, 34, 24, 0.1));
 }
 
 .dark .brand-loader-logo {
-  filter: drop-shadow(0 2px 8px rgba(255, 255, 255, 0.06)) invert(1);
+  filter: drop-shadow(0 2px 8px rgba(242, 234, 222, 0.08)) invert(1);
 }
 
 .brand-loader-text {

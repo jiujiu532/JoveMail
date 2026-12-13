@@ -6,6 +6,7 @@ import type { PlanDTO, QuotaDimensionLabelKey, User } from '../api';
 import { api } from '../api';
 import { useText } from '../locales';
 import { DialogShell, IconButton, InfoTip, LoadingIndicator, SelectDropdown } from '../components/shared';
+import { Switch } from '../components/ui';
 import { queryKeys } from '../lib/queryKeys';
 import {
   type QuotaOverrideFormRow,
@@ -153,16 +154,12 @@ export function EditUserDialog({
           </label>
           <div className="toggle-row">
             <span className="toggle-row-label">{text.users.enabled}</span>
-            <button
-              type="button"
-              className={`toggle-switch ${form.enabled ? 'on' : ''}`}
+            <Switch
+              checked={form.enabled}
               disabled={isSelf}
-              onClick={() => set('enabled', !form.enabled)}
-              role="switch"
-              aria-checked={form.enabled}
-            >
-              <span className="toggle-switch-knob" />
-            </button>
+              onCheckedChange={(checked) => set('enabled', checked)}
+              aria-label={text.users.enabled}
+            />
           </div>
           <div className="user-limit-grid">
             <label className="user-form-field">

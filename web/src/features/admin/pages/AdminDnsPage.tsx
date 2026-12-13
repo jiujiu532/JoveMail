@@ -9,6 +9,7 @@ import { queryKeys } from '../../../lib/queryKeys';
 import { useDirtyNavigationGuard } from '../../../hooks/useDirtyNavigationGuard';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { DataTable, InfoTip, PaginationControls } from '../../../components/shared';
+import { Switch } from '../../../components/ui';
 import type { DomainCheckSettings } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { SeverityPill } from '../components/SeverityPill';
@@ -193,32 +194,22 @@ export function AdminDnsPage() {
                   {text.admin.dnsCheck.enabled}
                   <InfoTip text={text.admin.dnsCheck.enabledDesc} />
                 </span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${settingsForm.enabled ? 'on' : ''}`}
-                  onClick={() => setSettingsForm((current) => ({ ...current, enabled: !current.enabled }))}
-                  role="switch"
-                  aria-checked={settingsForm.enabled}
+                <Switch
+                  checked={settingsForm.enabled}
+                  onCheckedChange={(checked) => setSettingsForm((current) => ({ ...current, enabled: checked }))}
                   aria-label={text.admin.dnsCheck.enabled}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
+                />
               </div>
               <div className="toggle-row">
                 <span className="toggle-row-label">
                   {text.admin.dnsCheck.checkInactive}
                   <InfoTip text={text.admin.dnsCheck.checkInactiveDesc} />
                 </span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${settingsForm.check_inactive ? 'on' : ''}`}
-                  onClick={() => setSettingsForm((current) => ({ ...current, check_inactive: !current.check_inactive }))}
-                  role="switch"
-                  aria-checked={settingsForm.check_inactive}
+                <Switch
+                  checked={settingsForm.check_inactive}
+                  onCheckedChange={(checked) => setSettingsForm((current) => ({ ...current, check_inactive: checked }))}
                   aria-label={text.admin.dnsCheck.checkInactive}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
+                />
               </div>
             </div>
 

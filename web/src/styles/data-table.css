@@ -8,8 +8,8 @@
   border-radius: 0.5rem;
   background: var(--bad);
   color: var(--accent-foreground);
-  padding: 0 0.75rem;
-  font-size: 0.875rem;
+  padding: 0 0.8rem;
+  font-size: 0.9rem;
   font-weight: 700;
   transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
@@ -40,7 +40,7 @@
   border-collapse: separate;
   border-spacing: 0;
   color: var(--foreground);
-  font-size: 0.84rem;
+  font-size: 0.9rem;
   line-height: 1.5;
 }
 
@@ -56,11 +56,12 @@
   background-clip: padding-box;
 }
 
-.data-table th {
-  height: 2.7rem;
+.data-table th,
+.data-table thead th {
+  height: 2.8rem;
   background: color-mix(in srgb, var(--soft) 56%, var(--panel));
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   text-transform: none;
@@ -156,14 +157,14 @@
   background: var(--panel);
   box-shadow:
     -1px 0 0 color-mix(in srgb, var(--border) 78%, var(--panel)),
-    -0.65rem 0 1rem -0.95rem rgba(20, 23, 29, 0.16);
+    -0.65rem 0 1rem -0.95rem rgba(44, 34, 24, 0.15);
 }
 
 .dark .data-table.data-table-sticky-last th:last-child,
 .dark .data-table.data-table-sticky-last td:last-child:not([colspan]) {
   box-shadow:
     -1px 0 0 color-mix(in srgb, var(--border) 82%, var(--panel)),
-    -0.65rem 0 1rem -0.95rem rgba(8, 10, 14, 0.42);
+    -0.65rem 0 1rem -0.95rem rgba(12, 9, 7, 0.44);
 }
 
 .data-table.data-table-sticky-last th:last-child {
@@ -182,9 +183,10 @@
 }
 
 .data-table td {
-  height: 3rem;
+  height: 3.1rem;
   background: var(--panel);
   color: color-mix(in srgb, var(--foreground) 92%, var(--muted));
+  font-size: 0.9rem;
   vertical-align: middle;
   transition: background-color 140ms ease;
 }
@@ -266,31 +268,31 @@
 }
 
 .data-table :where(.input, .ui-input, select) {
-  height: 2rem;
-  min-height: 2rem;
+  height: 2.1rem;
+  min-height: 2.1rem;
   border-radius: 0.45rem;
-  padding-inline: 0.6rem;
-  font-size: 0.8rem;
+  padding-inline: 0.65rem;
+  font-size: 0.875rem;
 }
 
 .data-table :where(code, .admin-code) {
   border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
   border-radius: 0.35rem;
   background: color-mix(in srgb, var(--soft) 68%, transparent);
-  padding: 0.16rem 0.35rem;
+  padding: 0.16rem 0.38rem;
   color: color-mix(in srgb, var(--foreground) 88%, var(--muted));
   font-family: var(--font-mono);
-  font-size: 0.73rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 
 .data-table :where(.status-pill, .badge, .ui-badge, .severity-pill) {
   display: inline-flex;
   align-items: center;
-  min-height: 1.45rem;
+  min-height: 1.55rem;
   border-radius: 0.375rem;
-  padding: 0 0.45rem;
-  font-size: 0.7rem;
+  padding: 0 0.5rem;
+  font-size: 0.78rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -298,10 +300,10 @@
 
 .data-table :where(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .icon-btn, .ui-button) {
   min-height: 0;
-  height: 2rem;
+  height: 2.1rem;
   border-radius: 0.45rem;
-  padding-inline: 0.6rem;
-  font-size: 0.78rem;
+  padding-inline: 0.65rem;
+  font-size: 0.85rem;
   font-weight: 600;
 }
 
@@ -406,7 +408,7 @@
   .data-table-mobile-card-title {
     min-width: 0;
     color: var(--foreground);
-    font-size: 0.92rem;
+    font-size: 0.96rem;
     font-weight: 700;
     line-height: 1.35;
     overflow-wrap: anywhere;
@@ -437,7 +439,7 @@
     align-items: center;
     gap: 0.28rem 0.45rem;
     color: var(--muted);
-    font-size: 0.76rem;
+    font-size: 0.82rem;
     line-height: 1.5;
   }
 
@@ -470,7 +472,7 @@
   .data-table-mobile-card-field dt {
     min-width: 0;
     color: var(--muted);
-    font-size: 0.7rem;
+    font-size: 0.78rem;
     font-weight: 600;
     line-height: 1.3;
   }
@@ -479,7 +481,7 @@
     min-width: 0;
     margin: 0;
     color: color-mix(in srgb, var(--foreground) 92%, var(--muted));
-    font-size: 0.82rem;
+    font-size: 0.875rem;
     line-height: 1.45;
     overflow-wrap: anywhere;
   }
@@ -575,7 +577,7 @@
   height: 5.5rem;
   background: var(--panel);
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .data-table-state-cell {
@@ -645,15 +647,15 @@
 
 .data-table-empty-action {
   display: inline-flex;
-  height: 2rem;
+  height: 2.1rem;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border);
   border-radius: 0.45rem;
   background: var(--panel);
   color: var(--foreground);
-  padding: 0 0.65rem;
-  font-size: 0.78rem;
+  padding: 0 0.7rem;
+  font-size: 0.85rem;
   font-weight: 600;
 }
 
@@ -720,7 +722,7 @@
 
 .data-table-toolbar-state {
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
 }
 
 .data-table-view {
@@ -739,9 +741,9 @@
   border-radius: 0.5rem;
   background: var(--panel);
   color: var(--foreground);
-  padding: 0 0.62rem 0 0.7rem;
+  padding: 0 0.65rem 0 0.72rem;
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
   box-shadow: var(--shadow-sm);
@@ -793,22 +795,22 @@
   z-index: 80;
   display: flex;
   flex-direction: column;
-  width: min(12.75rem, calc(100vw - 1.5rem));
+  width: min(13.5rem, calc(100vw - 1.5rem));
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border-strong) 80%, transparent);
   border-radius: 0.65rem;
   background: var(--panel);
   box-shadow:
-    0 12px 30px -8px rgba(20, 23, 29, 0.12),
-    0 4px 10px -2px rgba(20, 23, 29, 0.06);
+    0 12px 30px -8px rgba(44, 34, 24, 0.13),
+    0 4px 10px -2px rgba(44, 34, 24, 0.06);
   padding: 0.28rem;
   animation: popover-in 150ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .dark .data-table-view-menu {
   box-shadow:
-    0 14px 36px -8px rgba(8, 10, 14, 0.52),
-    0 4px 12px -2px rgba(8, 10, 14, 0.32);
+    0 14px 36px -8px rgba(12, 9, 7, 0.52),
+    0 4px 12px -2px rgba(12, 9, 7, 0.32);
 }
 
 .data-table-view-menu[data-placement="top"] {
@@ -843,7 +845,7 @@
 
 .data-table-view-menu-title {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -855,10 +857,10 @@
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 88%, var(--panel));
-  padding: 0.1rem 0.42rem;
+  padding: 0.12rem 0.45rem;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
@@ -880,11 +882,11 @@
   grid-template-columns: 1rem minmax(0, 1fr);
   align-items: center;
   gap: 0.48rem;
-  min-height: 1.95rem;
+  min-height: 2.05rem;
   border-radius: 0.42rem;
-  padding: 0.34rem 0.5rem;
+  padding: 0.36rem 0.5rem;
   color: var(--foreground);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
   user-select: none;
@@ -927,7 +929,7 @@
 .data-table-view-empty {
   padding: 0.65rem 0.5rem;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   text-align: center;
 }
 
@@ -943,7 +945,7 @@
 .data-table-view-reset {
   display: inline-flex;
   width: 100%;
-  min-height: 1.9rem;
+  min-height: 2rem;
   align-items: center;
   justify-content: flex-start;
   gap: 0.48rem;
@@ -951,9 +953,9 @@
   border-radius: 0.42rem;
   background: transparent;
   color: var(--muted);
-  padding: 0.32rem 0.5rem;
+  padding: 0.34rem 0.5rem;
   font: inherit;
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 110ms ease, color 110ms ease;
@@ -1026,7 +1028,7 @@
   flex: 1 1 11rem;
   min-width: min(100%, 8rem);
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1048,7 +1050,7 @@
   align-items: center;
   gap: 0.45rem;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   white-space: nowrap;
 }
 
@@ -1087,14 +1089,14 @@
 .pagination-btn,
 .pagination-page {
   display: inline-grid;
-  width: 2.05rem;
-  height: 2.05rem;
+  width: 2.1rem;
+  height: 2.1rem;
   place-items: center;
   border: 1px solid var(--border);
   border-radius: 0.45rem;
   background: var(--panel);
   color: var(--foreground);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   flex: 0 0 auto;
@@ -1128,10 +1130,10 @@
 .pagination-gap {
   display: inline-grid;
   width: 1.35rem;
-  height: 2.05rem;
+  height: 2.1rem;
   place-items: center;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
 }
 
 @media (max-width: 520px) {

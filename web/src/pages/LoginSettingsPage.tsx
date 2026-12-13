@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { api, patchJSON, postJSON } from '../api';
 import type { EmailDelivery, EmailDeliveryStatus, LoginSettings, LoginSettingsTestEmailResponse, OAuthProvider } from '../types';
 import { ConfirmModal, DialogShell, InfoTip, LoadingIndicator, SegmentedTabs, SelectDropdown } from '../components/shared';
+import { Switch } from '../components/ui';
 import { formatDeliveryError, isEmailDeliveryDone, isEmailDeliveryFailed, isEmailDeliveryInProgress, isEmailDeliverySucceeded } from '../lib/emailDelivery';
 import { notifySuccess } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
@@ -289,10 +290,9 @@ export function LoginSettingsPage() {
     });
   };
 
-  const handleTogglePasskey = () => {
+  const handleTogglePasskey = (next: boolean) => {
     if (saveLoginSettings.isPending) return;
     const previous = passkeyEnabled;
-    const next = !passkeyEnabled;
     setPasskeyEnabled(next);
     loginSettingsFeedbackOriginRef.current = passkeyToggleButtonRef.current;
     saveLoginSettings.mutate(
@@ -443,15 +443,11 @@ export function LoginSettingsPage() {
               </label>
               <div className="toggle-row admin-oauth-edit-toggle">
                 <span className="toggle-row-label">{text.common.enabled}</span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${editingForm.enabled ? 'on' : ''}`}
-                  onClick={() => setFormValue(editingProvider.provider, 'enabled', !editingForm.enabled)}
-                  role="switch"
-                  aria-checked={editingForm.enabled}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
+                <Switch
+                  checked={editingForm.enabled}
+                  onCheckedChange={(checked) => setFormValue(editingProvider.provider, 'enabled', checked)}
+                  aria-label={text.common.enabled}
+                />
               </div>
 
               <div className="modal-footer admin-oauth-edit-footer">
@@ -600,36 +596,28 @@ export function LoginSettingsPage() {
                   <span className="toggle-row-label">{text.loginSettings.registrationOpenLabel}</span>
                   <span className="admin-registration-toggle-hint">{text.loginSettings.registrationOpenHint}</span>
                 </span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${registrationForm.registration_open ? 'on' : ''}`}
-                  onClick={() => setRegistrationForm((form) => ({ ...form, registration_open: !form.registration_open }))}
-                  role="switch"
-                  aria-checked={registrationForm.registration_open}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
+                <Switch
+                  checked={registrationForm.registration_open}
+                  onCheckedChange={(checked) => setRegistrationForm((form) => ({ ...form, registration_open: checked }))}
+                  aria-label={text.loginSettings.registrationOpenLabel}
+                />
               </div>
               <div className="toggle-row">
                 <span className="admin-registration-toggle-copy">
                   <span className="toggle-row-label">{text.loginSettings.emailRegistrationLabel}</span>
                   <span className="admin-registration-toggle-hint">{text.loginSettings.emailRegistrationHint}</span>
                 </span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${registrationForm.email_registration_enabled ? 'on' : ''}`}
-                  onClick={() => {
-                    if (!registrationForm.email_registration_enabled && !currentFormEmailTested) {
+                <Switch
+                  checked={registrationForm.email_registration_enabled}
+                  onCheckedChange={(checked) => {
+                    if (checked && !currentFormEmailTested) {
                       toast.error(text.loginSettings.testEmailBeforeEnable);
                       return;
                     }
-                    setRegistrationForm((form) => ({ ...form, email_registration_enabled: !form.email_registration_enabled }));
+                    setRegistrationForm((form) => ({ ...form, email_registration_enabled: checked }));
                   }}
-                  role="switch"
-                  aria-checked={registrationForm.email_registration_enabled}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
+                  aria-label={text.loginSettings.emailRegistrationLabel}
+                />
               </div>
             </div>
 
@@ -769,15 +757,11 @@ export function LoginSettingsPage() {
 
               <div className="toggle-row">
                 <span className="toggle-row-label">{text.common.enabled}</span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${turnstileForm.enabled ? 'on' : ''}`}
-                  onClick={() => setTurnstileForm((f) => ({ ...f, enabled: !f.enabled }))}
-                  role="switch"
-                  aria-checked={turnstileForm.enabled}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
+                <Switch
+                  checked={turnstileForm.enabled}
+                  onCheckedChange={(checked) => setTurnstileForm((f) => ({ ...f, enabled: checked }))}
+                  aria-label={text.turnstile.title}
+                />
               </div>
 
               <AnimatePresence>
@@ -844,17 +828,13 @@ export function LoginSettingsPage() {
 
               <div className="toggle-row">
                 <span className="toggle-row-label">{text.common.enabled}</span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${passkeyEnabled ? 'on' : ''}`}
-                  onClick={handleTogglePasskey}
-                  disabled={saveLoginSettings.isPending}
+                <Switch
                   ref={passkeyToggleButtonRef}
-                  role="switch"
-                  aria-checked={passkeyEnabled}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
+                  checked={passkeyEnabled}
+                  onCheckedChange={handleTogglePasskey}
+                  disabled={saveLoginSettings.isPending}
+                  aria-label={text.passkey.title}
+                />
               </div>
             </section>
           </div>

@@ -51,7 +51,7 @@
   background: var(--background);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--border) 66%, transparent),
-    0 18px 45px rgba(20, 23, 29, 0.04);
+    0 18px 45px rgba(44, 34, 24, 0.04);
   display: flex;
   flex-direction: column;
 }
@@ -106,8 +106,9 @@
   > .page-transition-wrapper
   > :not(.remote-workspace-page)
   > :is(.admin-page-header, .admin-table-page-header) h1 {
-  font-size: 0.95rem;
+  font-size: 1.125rem;
   font-weight: 600;
+  letter-spacing: -0.015em;
 }
 
 /* Panel 容器内顶层页头吸顶固定（API Keys / Webhooks / ExtractorRules / ExternalAccounts / Feedback / DNSProviders 等） */
@@ -175,7 +176,7 @@
   inset: 0;
   z-index: var(--z-onboarding-scrim);
   background:
-    linear-gradient(180deg, rgba(20, 23, 29, 0.03), rgba(20, 23, 29, 0.12)),
+    linear-gradient(180deg, rgba(44, 34, 24, 0.03), rgba(44, 34, 24, 0.12)),
     color-mix(in srgb, var(--shell) 34%, transparent);
   pointer-events: none;
 }
@@ -193,7 +194,7 @@
   border-radius: 0.75rem;
   background: color-mix(in srgb, var(--panel) 94%, var(--focus-soft));
   box-shadow:
-    0 18px 50px rgba(20, 23, 29, 0.18),
+    0 18px 50px rgba(44, 34, 24, 0.18),
     0 0 0 1px color-mix(in srgb, var(--panel) 45%, transparent) inset;
   pointer-events: auto;
 }
@@ -219,12 +220,12 @@
   display: block;
   margin-bottom: 0.15rem;
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.82rem;
 }
 
 .onboarding-guide-head h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1.0625rem;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: 0;
@@ -268,7 +269,7 @@ html[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-do
   z-index: var(--z-onboarding-target);
   outline: 3px solid var(--focus);
   outline-offset: 5px;
-  box-shadow: 0 0 0 9px var(--focus-soft), 0 14px 32px rgba(20, 23, 29, 0.18);
+  box-shadow: 0 0 0 9px var(--focus-soft), 0 14px 32px rgba(44, 34, 24, 0.18);
 }
 
 /* 全局功能引导浮层（由 Console.tsx 常驻挂载，随 app-frame.css 始终加载） */
@@ -306,7 +307,7 @@ html[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-do
   align-items: center;
   gap: 0.35rem;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -322,7 +323,7 @@ html[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-do
 
 .automation-guide-title {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -330,7 +331,7 @@ html[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-do
 .automation-guide-body {
   margin: 0;
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   line-height: 1.55;
 }
 

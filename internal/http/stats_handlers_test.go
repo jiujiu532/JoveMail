@@ -419,3 +419,296 @@ func TestAdminStatsSeparatesPublicMailboxMessages(t *testing.T) {
 		"public_messages":      1,
 	})
 }
+
+func TestStatsTimeseriesDateRangeAndValidation(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "series-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{Email: "series-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	today := startOfDay(time.Now())
+	dayBefore := today.AddDate(0, 0, -4)
+	dayOne := today.AddDate(0, 0, -3)
+	dayTwo := today.AddDate(0, 0, -2)
+	dayThree := today.AddDate(0, 0, -1)
+
+	d0 := models.Domain{Domain: "before.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true, MXVerified: true, CreatedAt: dayBefore.Add(2 * time.Hour)}
+	d1 := models.Domain{Domain: "dayone.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true, MXVerified: true, CreatedAt: dayOne.Add(3 * time.Hour)}
+	d3 := models.Domain{Domain: "daythree.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true, MXVerified: true, CreatedAt: dayThree.Add(4 * time.Hour)}
+	for _, dom := range []*models.Domain{&d0, &d1, &d3} {
+		if err := db.Create(dom).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ownerID := user.ID
+	msgs := []models.Message{
+		{ID: "ts-msg-1", OwnerID: &ownerID, Recipient: "a@dayone.test", CreatedAt: dayOne.Add(time.Hour)},
+		{ID: "ts-msg-2", OwnerID: &ownerID, Recipient: "b@dayone.test", CreatedAt: dayOne.Add(2 * time.Hour)},
+		{ID: "ts-msg-3", OwnerID: &ownerID, Recipient: "c@daythree.test", CreatedAt: dayThree.Add(5 * time.Hour)},
+	}
+	for _, msg := range msgs {
+		if err := db.Create(&msg).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	usage := models.APIUsageLog{UserID: &ownerID, Path: "/api/emails", Method: "GET", IP: "127.0.0.1", UserAgent: "test-agent", CreatedAt: dayTwo.Add(6 * time.Hour)}
+	if err := db.Create(&usage).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    user.Email,
+		"password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+
+	type seriesPayload struct {
+		Data struct {
+			Days     []string `json:"days"`
+			Messages []int64  `json:"messages"`
+			Domains  []int64  `json:"domains"`
+			APICalls []int64  `json:"api_calls"`
+		} `json:"data"`
+	}
+
+	// 1. start + end 精确多日区间
+	startStr := dayOne.Format("2006-01-02")
+	endStr := dayThree.Format("2006-01-02")
+	resp := perform(router, http.MethodGet, "/api/stats/timeseries?start="+startStr+"&end="+endStr, nil, headers)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("range status = %d: %s", resp.Code, resp.Body.String())
+	}
+	var parsed seriesPayload
+	if err := json.Unmarshal(resp.Body.Bytes(), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	wantDays := []string{startStr, dayTwo.Format("2006-01-02"), endStr}
+	if len(parsed.Data.Days) != 3 || parsed.Data.Days[0] != wantDays[0] || parsed.Data.Days[1] != wantDays[1] || parsed.Data.Days[2] != wantDays[2] {
+		t.Fatalf("days = %v, want %v", parsed.Data.Days, wantDays)
+	}
+	if parsed.Data.Messages[0] != 2 || parsed.Data.Messages[1] != 0 || parsed.Data.Messages[2] != 1 {
+		t.Fatalf("messages = %v, want [2 0 1]", parsed.Data.Messages)
+	}
+	if parsed.Data.Domains[0] != 2 || parsed.Data.Domains[1] != 2 || parsed.Data.Domains[2] != 3 {
+		t.Fatalf("domains = %v, want [2 2 3]", parsed.Data.Domains)
+	}
+	if parsed.Data.APICalls[0] != 0 || parsed.Data.APICalls[1] != 1 || parsed.Data.APICalls[2] != 0 {
+		t.Fatalf("api_calls = %v, want [0 1 0]", parsed.Data.APICalls)
+	}
+
+	// 2. 单日区间
+	single := perform(router, http.MethodGet, "/api/stats/timeseries?start="+startStr+"&end="+startStr, nil, headers)
+	if single.Code != http.StatusOK {
+		t.Fatalf("single day status = %d: %s", single.Code, single.Body.String())
+	}
+	var singleParsed seriesPayload
+	if err := json.Unmarshal(single.Body.Bytes(), &singleParsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(singleParsed.Data.Days) != 1 || singleParsed.Data.Days[0] != startStr || singleParsed.Data.Messages[0] != 2 {
+		t.Fatalf("single day = %+v", singleParsed.Data)
+	}
+
+	// 3. start > end 返回 400
+	reversed := perform(router, http.MethodGet, "/api/stats/timeseries?start="+endStr+"&end="+startStr, nil, headers)
+	if reversed.Code != http.StatusBadRequest {
+		t.Fatalf("start > end status = %d, want 400: %s", reversed.Code, reversed.Body.String())
+	}
+
+	// 4. 非法日期格式与超长区间返回 400（直接调 handler 避免测试限流误伤）
+	directHandler := &Handler{DB: db}
+	for _, query := range []string{"start=2026-99-99&end=" + endStr, "start=" + startStr + "&end=bad-date", "start=2024-01-01&end=2026-01-01"} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/stats/timeseries?"+query, nil)
+		c.Set(userContext, &user)
+		directHandler.statsTimeseries(c)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("query %q status = %d, want 400: %s", query, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 4b. 仅传 start（省略 end 默认今天）与仅传 end（省略 start 默认回推 30 天）
+	onlyStartRec := httptest.NewRecorder()
+	cStart, _ := gin.CreateTestContext(onlyStartRec)
+	cStart.Request = httptest.NewRequest(http.MethodGet, "/api/stats/timeseries?start="+dayThree.Format("2006-01-02"), nil)
+	cStart.Set(userContext, &user)
+	directHandler.statsTimeseries(cStart)
+	if onlyStartRec.Code != http.StatusOK {
+		t.Fatalf("only start status = %d: %s", onlyStartRec.Code, onlyStartRec.Body.String())
+	}
+	var onlyStartParsed seriesPayload
+	if err := json.Unmarshal(onlyStartRec.Body.Bytes(), &onlyStartParsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(onlyStartParsed.Data.Days) != 2 || onlyStartParsed.Data.Days[0] != dayThree.Format("2006-01-02") || onlyStartParsed.Data.Days[1] != today.Format("2006-01-02") {
+		t.Fatalf("only start days = %v, want 2 days ending today", onlyStartParsed.Data.Days)
+	}
+
+	onlyEndRec := httptest.NewRecorder()
+	cEnd, _ := gin.CreateTestContext(onlyEndRec)
+	cEnd.Request = httptest.NewRequest(http.MethodGet, "/api/stats/timeseries?end="+endStr, nil)
+	cEnd.Set(userContext, &user)
+	directHandler.statsTimeseries(cEnd)
+	if onlyEndRec.Code != http.StatusOK {
+		t.Fatalf("only end status = %d: %s", onlyEndRec.Code, onlyEndRec.Body.String())
+	}
+	var onlyEndParsed seriesPayload
+	if err := json.Unmarshal(onlyEndRec.Body.Bytes(), &onlyEndParsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(onlyEndParsed.Data.Days) != 30 || onlyEndParsed.Data.Days[29] != endStr {
+		t.Fatalf("only end days len=%d last=%s, want 30 ending %s", len(onlyEndParsed.Data.Days), onlyEndParsed.Data.Days[len(onlyEndParsed.Data.Days)-1], endStr)
+	}
+
+	// 5. 向下兼容 days 参数
+	legacy := perform(router, http.MethodGet, "/api/stats/timeseries?days=5", nil, headers)
+	if legacy.Code != http.StatusOK {
+		t.Fatalf("legacy days status = %d: %s", legacy.Code, legacy.Body.String())
+	}
+	var legacyParsed seriesPayload
+	if err := json.Unmarshal(legacy.Body.Bytes(), &legacyParsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyParsed.Data.Days) != 5 || legacyParsed.Data.Days[4] != today.Format("2006-01-02") {
+		t.Fatalf("legacy days = %v, want 5 days ending %s", legacyParsed.Data.Days, today.Format("2006-01-02"))
+	}
+}
+
+func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := startOfDay(time.Now())
+	dayA := today.AddDate(0, 0, -5)
+	dayB := today.AddDate(0, 0, -4)
+	dayC := today.AddDate(0, 0, -3)
+
+	admin := models.User{Email: "admin-ts@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, CreatedAt: dayA.Add(time.Hour)}
+	member := models.User{Email: "member-ts@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, CreatedAt: dayC.Add(time.Hour)}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&member).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	dom := models.Domain{Domain: "admin-ts.test", Mode: models.DomainModePublic, OwnerID: &admin.ID, Active: true, MXVerified: true, CreatedAt: dayB.Add(2 * time.Hour)}
+	if err := db.Create(&dom).Error; err != nil {
+		t.Fatal(err)
+	}
+	box := models.Mailbox{OwnerID: member.ID, DomainID: dom.ID, LocalPart: "ops", Host: dom.Domain, Email: "ops@" + dom.Domain, CreatedAt: dayB.Add(3 * time.Hour)}
+	if err := db.Create(&box).Error; err != nil {
+		t.Fatal(err)
+	}
+	msg := models.Message{
+		ID: "admin-ts-msg-1", OwnerID: &member.ID, MailboxID: &box.ID, DomainID: &dom.ID,
+		Recipient: box.Email, RecipientLocal: box.LocalPart, RecipientDomain: box.Host, RootDomain: box.Host,
+		FromAddress: "sender@example.com", Subject: "range test", CreatedAt: dayC.Add(4 * time.Hour),
+	}
+	if err := db.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    admin.Email,
+		"password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("admin login = %d: %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+
+	type adminSeriesPayload struct {
+		Data struct {
+			Days         []string `json:"days"`
+			NewMessages  []int64  `json:"new_messages"`
+			NewMailboxes []int64  `json:"new_mailboxes"`
+			NewDomains   []int64  `json:"new_domains"`
+			NewUsers     []int64  `json:"new_users"`
+		} `json:"data"`
+	}
+
+	startStr := dayA.Format("2006-01-02")
+	endStr := dayC.Format("2006-01-02")
+	resp := perform(router, http.MethodGet, "/api/admin/stats/timeseries?start="+startStr+"&end="+endStr, nil, headers)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("admin range status = %d: %s", resp.Code, resp.Body.String())
+	}
+	var parsed adminSeriesPayload
+	if err := json.Unmarshal(resp.Body.Bytes(), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Data.Days) != 3 || parsed.Data.Days[0] != startStr || parsed.Data.Days[2] != endStr {
+		t.Fatalf("admin days = %v, want [%s .. %s]", parsed.Data.Days, startStr, endStr)
+	}
+	if parsed.Data.NewUsers[0] != 1 || parsed.Data.NewUsers[1] != 0 || parsed.Data.NewUsers[2] != 1 {
+		t.Fatalf("new_users = %v, want [1 0 1]", parsed.Data.NewUsers)
+	}
+	if parsed.Data.NewDomains[0] != 0 || parsed.Data.NewDomains[1] != 1 || parsed.Data.NewDomains[2] != 0 {
+		t.Fatalf("new_domains = %v, want [0 1 0]", parsed.Data.NewDomains)
+	}
+	if parsed.Data.NewMailboxes[0] != 0 || parsed.Data.NewMailboxes[1] != 1 || parsed.Data.NewMailboxes[2] != 0 {
+		t.Fatalf("new_mailboxes = %v, want [0 1 0]", parsed.Data.NewMailboxes)
+	}
+	if parsed.Data.NewMessages[0] != 0 || parsed.Data.NewMessages[1] != 0 || parsed.Data.NewMessages[2] != 1 {
+		t.Fatalf("new_messages = %v, want [0 0 1]", parsed.Data.NewMessages)
+	}
+
+	// 单日区间
+	single := perform(router, http.MethodGet, "/api/admin/stats/timeseries?start="+endStr+"&end="+endStr, nil, headers)
+	if single.Code != http.StatusOK {
+		t.Fatalf("admin single day status = %d: %s", single.Code, single.Body.String())
+	}
+	var singleParsed adminSeriesPayload
+	if err := json.Unmarshal(single.Body.Bytes(), &singleParsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(singleParsed.Data.Days) != 1 || singleParsed.Data.NewMessages[0] != 1 {
+		t.Fatalf("admin single day = %+v", singleParsed.Data)
+	}
+
+	// 校验 400（直接调 handler 避免测试限流误伤）
+	directHandler := &Handler{DB: db}
+	for _, query := range []string{"start=" + endStr + "&end=" + startStr, "start=invalid", "end=2026-02-30", "start=2024-01-01&end=2026-01-01"} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/stats/timeseries?"+query, nil)
+		c.Set(userContext, &admin)
+		directHandler.adminStatsTimeseries(c)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("admin query %q status = %d, want 400: %s", query, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 兼容旧 days 参数
+	legacy := perform(router, http.MethodGet, "/api/admin/stats/timeseries?days=7", nil, headers)
+	if legacy.Code != http.StatusOK {
+		t.Fatalf("admin legacy days status = %d: %s", legacy.Code, legacy.Body.String())
+	}
+	var legacyParsed adminSeriesPayload
+	if err := json.Unmarshal(legacy.Body.Bytes(), &legacyParsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyParsed.Data.Days) != 7 {
+		t.Fatalf("admin legacy days len = %d, want 7", len(legacyParsed.Data.Days))
+	}
+}

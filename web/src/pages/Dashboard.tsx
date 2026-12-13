@@ -1,10 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import { Activity, AlertTriangle, ArrowRight, Globe2, HardDrive, Inbox, KeyRound, MailPlus } from 'lucide-react';
+import { useState } from 'react';
 import type { AppNotification, DomainAvailability, PlanDTO, QuotaUsageItem, User } from '../api';
 import { api, quotaDimensionLabelKey } from '../api';
 import type { TimeseriesStats } from '../types';
 import { useText } from '../locales';
-import { InfoTip, Metric, QuotaBadge, UserAvatar } from '../components/shared';
+import {
+  DateRangePicker,
+  InfoTip,
+  Metric,
+  QuotaBadge,
+  UserAvatar,
+  countDateRangeDays,
+  createPresetDateRange,
+  type DateRangeValue
+} from '../components/shared';
 import { LineChart } from '../components/charts/LineChart';
 import { displayName } from '../lib/userDisplay';
 import { getStats } from '../lib/openapiClient';
@@ -52,9 +62,24 @@ export function Dashboard({ user }: { user: User }) {
   const counts = stats.isSuccess && stats.fetchStatus === 'idle' ? stats.data : undefined;
   const pool = domains.isSuccess && domains.fetchStatus === 'idle' ? publicDomainMetric(domains.data, text.dashboard) : undefined;
 
+  const [defaultRange] = useState<DateRangeValue>(() => createPresetDateRange(7));
+  const [dateRange, setDateRange] = useState<DateRangeValue>(defaultRange);
+  const isDefaultRange = dateRange.start === defaultRange.start && dateRange.end === defaultRange.end;
+  const rangeDays = Math.max(1, countDateRangeDays(dateRange));
+  const rangePillLabel = isDefaultRange
+    ? text.dashboard.last7Days
+    : text.dashboard.rangeDaysPill.replace('{days}', String(rangeDays));
+  const rangeHintText = text.dashboard.rangeWindowHint
+    .replace('{start}', dateRange.start)
+    .replace('{end}', dateRange.end)
+    .replace('{days}', String(rangeDays));
+
   const timeseries = useQuery({
-    queryKey: ['stats-timeseries'],
-    queryFn: () => api<TimeseriesStats>('/api/stats/timeseries'),
+    queryKey: isDefaultRange ? ['stats-timeseries'] : ['stats-timeseries', dateRange.start, dateRange.end],
+    queryFn: () => {
+      const params = new URLSearchParams({ start: dateRange.start, end: dateRange.end });
+      return api<TimeseriesStats>(`/api/stats/timeseries?${params.toString()}`);
+    },
     staleTime: 30_000,
   });
 
@@ -307,13 +332,25 @@ export function Dashboard({ user }: { user: User }) {
         </div>
       )}
 
+      <div className="dashboard-trends-toolbar">
+        <div className="dashboard-trends-heading">
+          <h2>{text.dashboard.trendsTitle}</h2>
+        </div>
+        <DateRangePicker
+          value={dateRange}
+          onChange={setDateRange}
+          ariaLabel={text.dashboard.trendsRangeAria}
+          align="end"
+        />
+      </div>
+
       <div className="dashboard-charts-grid grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <section className="panel chart-panel">
           <div className="panel-header chart-panel-header">
             <div>
-              <h2>{text.dashboard.chartMessages}<InfoTip text={text.dashboard.last7Days} /></h2>
+              <h2>{text.dashboard.chartMessages}<InfoTip text={rangeHintText} /></h2>
             </div>
-            <span className="chart-range-pill">{text.dashboard.last7Days}</span>
+            <span className="chart-range-pill">{rangePillLabel}</span>
           </div>
           <LineChart
             data={timeseries.data?.messages || []}
@@ -328,9 +365,9 @@ export function Dashboard({ user }: { user: User }) {
         <section className="panel chart-panel">
           <div className="panel-header chart-panel-header">
             <div>
-              <h2>{text.dashboard.chartDomains}<InfoTip text={text.dashboard.last7Days} /></h2>
+              <h2>{text.dashboard.chartDomains}<InfoTip text={rangeHintText} /></h2>
             </div>
-            <span className="chart-range-pill">{text.dashboard.last7Days}</span>
+            <span className="chart-range-pill">{rangePillLabel}</span>
           </div>
           <LineChart
             data={timeseries.data?.domains || []}
@@ -345,9 +382,9 @@ export function Dashboard({ user }: { user: User }) {
         <section className="panel chart-panel">
           <div className="panel-header chart-panel-header">
             <div>
-              <h2>{text.dashboard.chartApiCalls}<InfoTip text={text.dashboard.last7Days} /></h2>
+              <h2>{text.dashboard.chartApiCalls}<InfoTip text={rangeHintText} /></h2>
             </div>
-            <span className="chart-range-pill">{text.dashboard.last7Days}</span>
+            <span className="chart-range-pill">{rangePillLabel}</span>
           </div>
           <LineChart
             data={timeseries.data?.api_calls || []}

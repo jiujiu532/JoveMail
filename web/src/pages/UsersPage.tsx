@@ -33,6 +33,8 @@ type UserTableFilters = {
 export function UsersPage({ currentUser }: { currentUser: User }) {
   const queryClient = useQueryClient();
   const text = useText();
+  const publicDomainLimitId = useId();
+  const userDailyLimitId = useId();
   const requirePublicDomainSwitchId = useId();
   const enableOnboardingSwitchId = useId();
   const [showCreateDialog, setShowCreateDialog] = useState(false);
@@ -229,16 +231,42 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
             </button>
           </div>
           <div className="quota-settings-grid">
-            <label className="quota-settings-field">
-              <span className="quota-settings-label">{text.admin.quotaSettings.publicDomainMailboxLimit}<InfoTip text={text.admin.quotaSettings.publicDomainMailboxLimitHint} /></span>
-              <input className="input" type="number" min="0" value={quotaForm.public_domain_mailbox_limit} onChange={(event) => { setQuotaDirty(true); setQuotaForm((current) => ({ ...current, public_domain_mailbox_limit: event.target.value })); }} />
-            </label>
-            <label className="quota-settings-field">
-              <span className="quota-settings-label">{text.admin.quotaSettings.userDailyPublicMailboxLimit}<InfoTip text={text.admin.quotaSettings.userDailyPublicMailboxLimitHint} /></span>
-              <input className="input" type="number" min="0" value={quotaForm.user_daily_public_mailbox_limit} onChange={(event) => { setQuotaDirty(true); setQuotaForm((current) => ({ ...current, user_daily_public_mailbox_limit: event.target.value })); }} />
-            </label>
-            <div className="quota-settings-toggle">
-              <span className="quota-settings-toggle-label">
+            <div className="quota-setting-tile">
+              <span className="quota-setting-tile-label">
+                <label htmlFor={publicDomainLimitId}>{text.admin.quotaSettings.publicDomainMailboxLimit}</label>
+                <InfoTip text={text.admin.quotaSettings.publicDomainMailboxLimitHint} />
+              </span>
+              <input
+                id={publicDomainLimitId}
+                className="input quota-setting-number"
+                type="number"
+                min="0"
+                value={quotaForm.public_domain_mailbox_limit}
+                onChange={(event) => {
+                  setQuotaDirty(true);
+                  setQuotaForm((current) => ({ ...current, public_domain_mailbox_limit: event.target.value }));
+                }}
+              />
+            </div>
+            <div className="quota-setting-tile">
+              <span className="quota-setting-tile-label">
+                <label htmlFor={userDailyLimitId}>{text.admin.quotaSettings.userDailyPublicMailboxLimit}</label>
+                <InfoTip text={text.admin.quotaSettings.userDailyPublicMailboxLimitHint} />
+              </span>
+              <input
+                id={userDailyLimitId}
+                className="input quota-setting-number"
+                type="number"
+                min="0"
+                value={quotaForm.user_daily_public_mailbox_limit}
+                onChange={(event) => {
+                  setQuotaDirty(true);
+                  setQuotaForm((current) => ({ ...current, user_daily_public_mailbox_limit: event.target.value }));
+                }}
+              />
+            </div>
+            <div className="quota-setting-tile">
+              <span className="quota-setting-tile-label">
                 <label htmlFor={requirePublicDomainSwitchId}>{text.admin.quotaSettings.requirePublicDomainForQuota}</label>
                 <InfoTip text={text.admin.quotaSettings.requirePublicDomainForQuotaHint} />
               </span>
@@ -253,8 +281,8 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 }}
               />
             </div>
-            <div className="quota-settings-toggle">
-              <span className="quota-settings-toggle-label">
+            <div className="quota-setting-tile">
+              <span className="quota-setting-tile-label">
                 <label htmlFor={enableOnboardingSwitchId}>{text.admin.quotaSettings.enableUserOnboarding}</label>
                 <InfoTip text={text.admin.quotaSettings.enableUserOnboardingHint} />
               </span>

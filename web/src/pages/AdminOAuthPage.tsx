@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { api, patchJSON } from '../api';
 import type { OAuthProvider } from '../types';
 import { ConfirmModal, InfoTip, LoadingIndicator } from '../components/shared';
+import { Switch } from '../components/ui';
 import { notifySuccess } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { useText } from '../locales';
@@ -246,15 +247,11 @@ export function AdminOAuthPage() {
                     </label>
                     <div className="toggle-row">
                       <span className="toggle-row-label">{text.common.enabled}</span>
-                      <button
-                        type="button"
-                        className={`toggle-switch ${form.enabled ? 'on' : ''}`}
-                        onClick={() => setFormValue(provider.provider, 'enabled', !form.enabled)}
-                        role="switch"
-                        aria-checked={form.enabled}
-                      >
-                        <span className="toggle-switch-knob" />
-                      </button>
+                      <Switch
+                        checked={form.enabled}
+                        onCheckedChange={(checked) => setFormValue(provider.provider, 'enabled', checked)}
+                        aria-label={text.common.enabled}
+                      />
                     </div>
                     <div className="admin-oauth-form-actions">
                       <button className="btn-secondary" type="button" onClick={() => handleEditClick(provider.provider)} aria-label={text.common.cancel}>{text.common.cancel}</button>

@@ -28,7 +28,7 @@ describe('sidebar & topbar layout CSS', () => {
   });
 
   it('locks topbar height to 50px and collapsed icon rail width to 60px', () => {
-    expect(indexCSS).toContain('--sidebar-width: 13rem;');
+    expect(indexCSS).toContain('--sidebar-width: 14.5rem;');
     expect(appFrameCSS).toContain('--app-header-height: 3.125rem;');
     expect(appFrameCSS).toContain('--sidebar-icon-size: 2.25rem;');
     expect(appFrameCSS).toContain('--sidebar-icon-shell-width: 3.75rem;');

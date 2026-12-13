@@ -1,8 +1,23 @@
 .admin-section-title {
-  font-size: 1.15rem;
-  font-weight: 700;
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   margin: 0 0 0.75rem;
   color: var(--foreground);
+}
+
+.admin-panel-header h2,
+.admin-card-title {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+
+.admin-panel-header p {
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
 
 .admin-page-header,
@@ -14,19 +29,40 @@
 .admin-page-header {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 1rem;
 }
 
 .admin-page-header h1 {
   margin: 0;
-  font-size: 1.1rem;
+  font-size: 1.45rem;
   font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
 .admin-page-header p {
-  margin: 0.2rem 0 0;
+  margin: 0.25rem 0 0;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.admin-page-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
+
+.admin-page-actions .date-range-trigger,
+.admin-page-actions .btn-primary,
+.admin-page-actions .btn-secondary {
+  height: 2.375rem;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
 }
 
 @media (max-width: 640px) {
@@ -50,8 +86,25 @@
   gap: 0.55rem;
 }
 
+.admin-overview-header-actions .date-range-trigger,
+.admin-overview-header-actions .btn-secondary,
+.admin-overview-header-actions .btn-primary {
+  height: 2.375rem;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
 .admin-dashboard-range-tabs {
   flex: 0 0 auto;
+  height: 2.375rem;
+  box-sizing: border-box;
+  padding: 0.1875rem;
+}
+
+.admin-dashboard-range-tabs .segmented-tab {
+  height: 1.875rem;
+  font-size: 0.84rem;
 }
 
 /* 6 张 KPI 卡片默认 3×2 均衡工整，宽屏 ≥1540px 切 6 列，平板 2 列，窄屏 1 列 */
@@ -127,30 +180,31 @@ button.admin-summary-metric {
 .admin-summary-label {
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .admin-summary-copy strong,
 .admin-summary-value {
-  min-height: 1.55rem;
+  min-height: 1.8rem;
   overflow: hidden;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 1.52rem;
+  font-size: 1.75rem;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  line-height: 1;
+  line-height: 1.05;
   letter-spacing: -0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .admin-summary-copy small,
-.admin-summary-growth {
+.admin-summary-growth,
+.admin-summary-delta {
   display: inline-flex;
   width: fit-content;
   max-width: 100%;
@@ -159,10 +213,10 @@ button.admin-summary-metric {
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
-  padding: 0.2rem 0.48rem;
+  padding: 0.22rem 0.52rem;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   line-height: 1;
@@ -214,10 +268,12 @@ button.admin-summary-metric {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  font-size: 1.08rem;
   font-weight: 600;
 }
 
 .admin-dashboard-panel-header p {
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 
@@ -230,9 +286,9 @@ button.admin-summary-metric {
   border-radius: 999px;
   background: color-mix(in srgb, var(--primary) 7%, transparent);
   color: var(--primary);
-  padding: 0.24rem 0.55rem;
+  padding: 0.26rem 0.6rem;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
@@ -259,7 +315,7 @@ button.admin-summary-metric {
 .admin-trend-panel h3 {
   margin: 0;
   color: var(--foreground);
-  font-size: 0.8rem;
+  font-size: 0.95rem;
   font-weight: 600;
 }
 
@@ -317,7 +373,7 @@ button.admin-summary-metric {
 
 .admin-dashboard-action b {
   overflow: hidden;
-  font-size: 0.8rem;
+  font-size: 0.9rem;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -326,8 +382,8 @@ button.admin-summary-metric {
 .admin-dashboard-action small {
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.4;
+  font-size: 0.82rem;
+  line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -337,9 +393,9 @@ button.admin-summary-metric {
   overflow: hidden;
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 80%, transparent);
-  padding: 0.2rem 0.48rem;
+  padding: 0.22rem 0.52rem;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
@@ -399,7 +455,7 @@ button.admin-summary-metric {
   overflow: hidden;
   margin: 0;
   color: var(--foreground);
-  font-size: 0.86rem;
+  font-size: 0.95rem;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -409,7 +465,7 @@ button.admin-summary-metric {
   flex: 0 0 auto;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
@@ -438,8 +494,8 @@ button.admin-summary-metric {
 .admin-breakdown-row span {
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.35;
+  font-size: 0.875rem;
+  line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -448,7 +504,7 @@ button.admin-summary-metric {
   flex: 0 0 auto;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
@@ -488,7 +544,7 @@ button.admin-summary-metric {
 
 .admin-dashboard-alert-compact {
   padding-block: 0.55rem;
-  font-size: 0.78rem;
+  font-size: 0.84rem;
 }
 
 @media (max-width: 1180px) {
@@ -533,8 +589,9 @@ button.admin-summary-metric {
 }
 
 @media (max-width: 480px) {
-  .admin-summary-copy strong {
-    font-size: 1.42rem;
+  .admin-summary-copy strong,
+  .admin-summary-value {
+    font-size: 1.55rem;
   }
 
   .admin-summary-metric {
@@ -576,17 +633,18 @@ button.admin-summary-metric {
   gap: 0.35rem;
   margin: 0;
   color: var(--foreground);
-  font-size: 1.22rem;
+  font-size: 1.45rem;
   font-weight: 700;
-  line-height: 1.2;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
 .admin-table-page-title p {
   max-width: 52rem;
   margin: 0.3rem 0 0;
   color: var(--muted);
-  font-size: 0.84rem;
-  line-height: 1.6;
+  font-size: 0.9rem;
+  line-height: 1.55;
 }
 
 .admin-table-page-actions,
@@ -642,15 +700,15 @@ button.admin-summary-metric {
   gap: 0.28rem;
   margin: 0;
   color: var(--foreground);
-  font-size: 0.95rem;
+  font-size: 1.0625rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
 }
 
 .admin-table-toolbar-copy p {
   margin: 0.18rem 0 0;
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   line-height: 1.45;
 }
 
@@ -684,67 +742,71 @@ button.admin-summary-metric {
 .quota-settings-header h2 {
   display: inline-flex;
   align-items: center;
-  gap: 0.28rem;
+  gap: 0.3rem;
+  font-size: 1.0625rem;
   font-weight: 600;
 }
 
+.quota-settings-header .btn-secondary {
+  height: 2.375rem;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+/* 4 项额度设置严格等高水平单元卡：>=1280px 4 列，760-1279px 2×2，<760px 单列 */
 .quota-settings-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: stretch;
-  gap: 0.65rem 0.85rem;
+  gap: 0.75rem;
   min-width: 0;
 }
 
-.quota-settings-field {
-  display: grid;
-  align-content: start;
-  gap: 0.3rem;
-  min-width: 0;
-}
-
-.quota-settings-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 0.76rem;
-  font-weight: 500;
-  line-height: 1.35;
-}
-
-.quota-settings-field .input {
-  width: 100%;
-  height: 2.25rem;
-}
-
-.quota-settings-toggle {
+.quota-setting-tile {
   display: flex;
   min-width: 0;
+  min-height: 3.5rem;
+  height: 100%;
   align-items: center;
   justify-content: space-between;
-  gap: 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 0.55rem;
-  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
-  padding: 0.55rem 0.75rem;
+  gap: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 42%, var(--panel));
+  box-sizing: border-box;
 }
 
-.quota-settings-toggle-label {
+.quota-setting-tile-label {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: 0.3rem;
   min-width: 0;
   color: var(--foreground);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 500;
   line-height: 1.35;
 }
 
-.quota-settings-toggle-label label {
+.quota-setting-tile-label label {
   cursor: pointer;
+}
+
+.quota-setting-tile .quota-setting-number {
+  flex: 0 0 auto;
+  width: 5.25rem;
+  height: 2.125rem;
+  padding: 0 0.6rem;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-setting-tile [role='switch'] {
+  flex-shrink: 0;
 }
 
 .quota-settings-error {
@@ -752,7 +814,12 @@ button.admin-summary-metric {
   margin: 0;
 }
 
-/* 用户表工具栏：搜索 + 筛选 + 数量状态 + 视图/创建按钮单行整齐对齐 */
+/* 用户表工具栏：搜索 + 筛选 + 数量状态 + 视图/创建按钮统一 2.375rem (38px) 同行齐平 */
+.users-table-toolbar .data-table-toolbar-main,
+.users-table-toolbar .data-table-toolbar-actions {
+  align-items: center;
+}
+
 .users-table-toolbar .data-table-toolbar-main {
   flex-wrap: nowrap;
 }
@@ -765,11 +832,14 @@ button.admin-summary-metric {
 .users-table-toolbar .users-search {
   width: 100%;
   max-width: none;
+  height: 2.375rem;
+  box-sizing: border-box;
 }
 
 .users-table-toolbar .users-filters {
   flex: 0 0 auto;
   width: auto;
+  align-items: center;
   flex-wrap: nowrap;
 }
 
@@ -779,17 +849,23 @@ button.admin-summary-metric {
   flex: 0 0 auto;
 }
 
-.users-table-toolbar .users-filters .select-dropdown-sm .select-dropdown-trigger {
-  height: 2.25rem;
+.users-table-toolbar .select-dropdown-trigger,
+.users-table-toolbar .users-filters .select-dropdown-sm .select-dropdown-trigger,
+.users-table-toolbar .data-table-view-trigger,
+.users-table-toolbar .btn-primary,
+.users-table-toolbar .btn-secondary {
+  height: 2.375rem;
+  box-sizing: border-box;
 }
 
 .users-table-toolbar .data-table-toolbar-state {
   flex: 0 0 auto;
   white-space: nowrap;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1279px) {
   .quota-settings-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -801,11 +877,13 @@ button.admin-summary-metric {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759px) {
   .quota-settings-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
 
+@media (max-width: 640px) {
   .users-table-toolbar .users-filters {
     width: 100%;
     flex-direction: row;
@@ -865,7 +943,7 @@ button.admin-summary-metric {
   align-items: baseline;
   gap: 0.3rem;
   min-width: 0;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--muted);
 }
 
@@ -933,14 +1011,14 @@ button.admin-summary-metric {
 }
 
 .admin-api-interface-title b {
-  font-size: 0.9rem;
+  font-size: 0.95rem;
 }
 
 .admin-api-interface-title small {
   margin-top: 0.12rem;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.82rem;
 }
 
 .admin-api-interface-mark {
@@ -969,7 +1047,7 @@ button.admin-summary-metric {
 
 .admin-api-interface-meta span {
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.84rem;
   font-weight: 600;
 }
 
@@ -980,13 +1058,13 @@ button.admin-summary-metric {
   background: var(--background);
   padding: 0.18rem 0.35rem;
   color: var(--foreground);
-  font-size: 0.74rem;
+  font-size: 0.82rem;
 }
 
 .admin-api-interface-card p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   line-height: 1.55;
 }
 
@@ -1030,13 +1108,13 @@ button.admin-summary-metric {
 }
 
 .admin-risk b {
-  font-size: 0.82rem;
+  font-size: 0.9rem;
 }
 
 .admin-risk small {
-  margin-top: 0.12rem;
+  margin-top: 0.15rem;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.82rem;
   line-height: 1.55;
 }
 
@@ -1095,7 +1173,7 @@ button.admin-summary-metric {
   gap: 0.28rem;
   margin: 0;
   color: var(--foreground);
-  font-size: 0.95rem;
+  font-size: 1.0625rem;
   font-weight: 600;
 }
 
@@ -1119,12 +1197,12 @@ button.admin-summary-metric {
   display: grid;
   gap: 0.32rem;
   min-width: 0;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .ops-field-label {
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -1143,13 +1221,13 @@ button.admin-summary-metric {
 }
 
 .ops-switch-copy strong {
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   font-weight: 600;
 }
 
 .ops-switch-copy span {
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.82rem;
 }
 
 .ops-family-row {
@@ -1199,7 +1277,7 @@ button.admin-summary-metric {
   align-items: center;
   gap: 0.45rem;
   white-space: nowrap;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .ops-source-list {
@@ -1247,7 +1325,7 @@ button.admin-summary-metric {
   max-height: 16rem;
   resize: vertical;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   line-height: 1.45;
 }
 
@@ -1314,7 +1392,7 @@ button.admin-summary-metric {
   margin-top: 0.12rem;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.82rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1330,8 +1408,8 @@ button.admin-summary-metric {
   gap: 0.65rem;
   min-width: 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 66%, transparent);
-  padding: 0.48rem 0;
-  font-size: 0.82rem;
+  padding: 0.5rem 0;
+  font-size: 0.875rem;
 }
 
 .admin-oauth-info-row:first-child {
@@ -1341,7 +1419,7 @@ button.admin-summary-metric {
 
 .admin-oauth-info-label {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.85rem;
   font-weight: 600;
 }
 
@@ -1350,7 +1428,7 @@ button.admin-summary-metric {
   overflow: hidden;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 0.84rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1438,7 +1516,7 @@ button.admin-summary-metric {
   align-items: center;
   gap: 0.5rem;
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 0.875rem;
 }
 
 @media (max-width: 480px) {
@@ -1473,7 +1551,7 @@ button.admin-summary-metric {
 
 .admin-domain-cell b {
   overflow: hidden;
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1483,22 +1561,22 @@ button.admin-summary-metric {
   max-width: 22rem;
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .admin-domain-mode-control .segment-choice {
-  font-size: 0.75rem;
+  font-size: 0.82rem;
 }
 
 .severity-pill {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  padding: 0.22rem 0.52rem;
-  font-size: 0.72rem;
+  padding: 0.24rem 0.56rem;
+  font-size: 0.8rem;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -1523,10 +1601,15 @@ button.admin-summary-metric {
   align-items: center;
 }
 
+.admin-domain-health-toolbar .data-table-toolbar-main,
+.admin-domain-health-toolbar .data-table-toolbar-actions {
+  align-items: center;
+}
+
 .admin-domain-health-search {
   display: inline-flex;
   flex: 1 1 16rem;
-  height: 2.25rem;
+  height: 2.375rem;
   max-width: 24rem;
   min-width: 0;
   align-items: center;
@@ -1536,6 +1619,7 @@ button.admin-summary-metric {
   background: var(--panel);
   color: var(--muted);
   padding: 0 0.65rem;
+  box-sizing: border-box;
   transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
 }
 
@@ -1551,12 +1635,14 @@ button.admin-summary-metric {
   outline: none;
   background: transparent;
   color: var(--foreground);
+  font-size: 0.875rem;
 }
 
 .admin-domain-health-filters {
   display: flex;
   flex: 1 1 auto;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
   min-width: 0;
 }
@@ -1564,6 +1650,8 @@ button.admin-summary-metric {
 .admin-domain-health-filters .input {
   width: auto;
   max-width: 11.5rem;
+  height: 2.375rem;
+  box-sizing: border-box;
 }
 
 /* UX-11：select-dropdown-sm 默认 width:100%，在 wrap 容器里每个下拉独占一行，
@@ -1573,9 +1661,18 @@ button.admin-summary-metric {
   min-width: 8.5rem;
 }
 
+/* 管理后台数据表工具栏同行控件统一 2.375rem (38px) 齐平 */
+.admin-domain-health-toolbar .select-dropdown-trigger,
+.admin-domain-health-toolbar .data-table-view-trigger,
+.admin-domain-health-toolbar .btn-primary,
+.admin-domain-health-toolbar .btn-secondary {
+  height: 2.375rem;
+  box-sizing: border-box;
+}
+
 .admin-domain-health-count {
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1600,7 +1697,7 @@ button.admin-summary-metric {
   border-radius: 0.35rem;
   background: var(--soft);
   padding: 0.18rem 0.35rem;
-  font-size: 0.72rem;
+  font-size: 0.8rem;
 }
 
 .admin-audit-filters {
@@ -1620,8 +1717,15 @@ button.admin-summary-metric {
   gap: 0.32rem;
   min-width: 0;
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.admin-audit-filters .input,
+.admin-audit-filters .select-dropdown-trigger,
+.admin-audit-filters .btn-secondary {
+  height: 2.375rem;
+  box-sizing: border-box;
 }
 
 .admin-audit-search {
@@ -1630,7 +1734,7 @@ button.admin-summary-metric {
 
 .admin-audit-search-box {
   display: flex;
-  height: 2.25rem;
+  height: 2.375rem;
   min-width: 0;
   align-items: center;
   gap: 0.45rem;
@@ -1639,6 +1743,7 @@ button.admin-summary-metric {
   background: var(--panel);
   padding: 0 0.65rem;
   color: var(--muted);
+  box-sizing: border-box;
   transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
 }
 
@@ -1654,7 +1759,7 @@ button.admin-summary-metric {
   outline: 0;
   background: transparent;
   color: var(--foreground);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
 }
 
 .admin-audit-pagination {
@@ -1671,21 +1776,21 @@ button.admin-summary-metric {
 }
 
 .admin-audit-event b {
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   font-weight: 600;
 }
 
 .admin-audit-event small {
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .admin-audit-event code {
-  font-size: 0.7rem;
+  font-size: 0.8rem;
 }
 
 .admin-log-target {
@@ -1789,7 +1894,7 @@ button.admin-summary-metric {
 
 .admin-registration-note p {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   line-height: 1.55;
 }
 
@@ -1801,7 +1906,7 @@ button.admin-summary-metric {
 
 .admin-registration-toggle-hint {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.82rem;
   line-height: 1.45;
 }
 

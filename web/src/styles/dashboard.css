@@ -1,4 +1,4 @@
-/* 用户仪表盘与生产级数据图表样式（DawmUI v4.0 Paper Console / Optical Darkroom） */
+/* 用户仪表盘与生产级数据图表样式（Warm Kraft Paper 类牛皮纸暖白 / 暖咖暗房） */
 
 .dashboard-home {
   min-width: 0;
@@ -12,9 +12,9 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   background: color-mix(in srgb, var(--panel) 72%, transparent);
-  padding: 0.35rem 0.7rem;
+  padding: 0.35rem 0.72rem;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -73,14 +73,14 @@
 
 .dashboard-welcome-avatar {
   display: grid;
-  width: 2.85rem;
-  height: 2.85rem;
+  width: 2.95rem;
+  height: 2.95rem;
   place-items: center;
   border: 1px solid color-mix(in srgb, var(--border-strong) 55%, transparent);
   border-radius: 0.8rem;
   background: var(--accent);
   color: var(--accent-foreground);
-  font-size: 1.15rem;
+  font-size: 1.25rem;
   font-weight: 700;
   flex-shrink: 0;
   box-shadow: var(--shadow-sm);
@@ -96,7 +96,7 @@
   margin: 0;
   overflow: hidden;
   color: var(--foreground);
-  font-size: 1.18rem;
+  font-size: 1.45rem;
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.02em;
@@ -123,11 +123,11 @@
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 78%, var(--panel));
-  padding: 0.2rem 0.58rem;
+  padding: 0.22rem 0.62rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .dashboard-welcome-plan strong {
@@ -155,9 +155,9 @@
 }
 
 .dashboard-quick-btn {
-  height: 2.125rem;
-  padding: 0 0.8rem;
-  font-size: 0.8125rem;
+  height: 2.25rem;
+  padding: 0 0.9rem;
+  font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -236,7 +236,7 @@
 .dashboard-metrics .metric-label {
   padding-top: 0.15rem;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.9rem;
   font-weight: 500;
   line-height: 1.35;
 }
@@ -323,7 +323,7 @@
   margin-top: 0;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 1.65rem;
+  font-size: 1.85rem;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   line-height: 1.1;
@@ -333,7 +333,7 @@
 .dashboard-metrics .metric-value-text {
   color: var(--muted);
   font-family: var(--font-sans);
-  font-size: 0.92rem;
+  font-size: 1rem;
   font-weight: 500;
   letter-spacing: 0;
 }
@@ -341,7 +341,7 @@
 .dashboard-metrics .metric-hint {
   margin-top: 0.15rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   font-weight: 400;
   line-height: 1.4;
 }
@@ -361,8 +361,8 @@
   border: 1px solid var(--border);
   border-radius: 0.75rem;
   background: var(--panel);
-  padding: 0.72rem 0.85rem;
-  font-size: 0.84rem;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.9rem;
   font-weight: 600;
 }
 
@@ -399,6 +399,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  font-size: 1.1rem;
   font-weight: 600;
 }
 
@@ -429,11 +430,11 @@
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 68%, var(--panel));
-  padding: 0.24rem 0.6rem;
+  padding: 0.26rem 0.65rem;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 500;
-  line-height: 1.1;
+  line-height: 1.15;
 }
 
 .dashboard-storage-label {
@@ -453,7 +454,7 @@
 .dashboard-storage-pill .quota-badge-value {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
@@ -466,11 +467,11 @@
   border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
   border-radius: 999px;
   background: var(--panel);
-  padding: 0.26rem 0.62rem;
+  padding: 0.28rem 0.68rem;
   color: var(--foreground);
-  font-size: 0.74rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.15;
   transition:
     border-color 160ms ease,
     background-color 160ms ease,
@@ -535,7 +536,7 @@
 .dashboard-quota-pct {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   line-height: 1;
@@ -553,7 +554,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 500;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -563,7 +564,7 @@
 .dashboard-quota-pending {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -636,6 +637,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  font-size: 1.1rem;
   font-weight: 600;
 }
 
@@ -646,10 +648,10 @@
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
-  padding: 0.16rem 0.5rem;
+  padding: 0.18rem 0.56rem;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   line-height: 1.2;
@@ -696,7 +698,7 @@
 
 .chart-summary-label {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   font-weight: 500;
   line-height: 1;
 }
@@ -707,7 +709,7 @@
   gap: 0.15rem;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
@@ -715,7 +717,7 @@
 
 .chart-summary-unit {
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -785,7 +787,7 @@
 .chart-y-tick {
   fill: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
@@ -833,7 +835,7 @@
   gap: 0.3rem;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   line-height: 1;
@@ -852,7 +854,7 @@
   gap: 0.16rem;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   line-height: 1;
@@ -860,7 +862,7 @@
 
 .chart-tooltip-unit {
   color: var(--muted);
-  font-size: 0.66rem;
+  font-size: 0.74rem;
   font-weight: 500;
 }
 
@@ -922,7 +924,7 @@
   border-radius: 0.65rem;
   background: color-mix(in srgb, var(--soft) 38%, var(--panel));
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.875rem;
 }
 
 .chart-empty-grid {
@@ -962,7 +964,7 @@
 
 .chart-empty-label {
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.85rem;
   font-weight: 500;
   line-height: 1.3;
   letter-spacing: 0.005em;
@@ -985,7 +987,7 @@
   padding: 2px 2.7% 2px 10%;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.64rem;
+  font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
@@ -1017,7 +1019,7 @@
   }
 
   .dashboard-welcome-inner h1 {
-    font-size: 1.04rem;
+    font-size: 1.25rem;
     white-space: normal;
   }
 
@@ -1042,7 +1044,7 @@
   }
 
   .chart-x-labels {
-    font-size: 0.6rem;
+    font-size: 0.68rem;
   }
 }
 

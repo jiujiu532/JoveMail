@@ -10,6 +10,7 @@ import { queryKeys } from '../lib/queryKeys';
 import { relativeTime } from '../lib/display';
 import { useCopyState } from '../hooks/useCopyState';
 import { ConfirmModal, DataTable, DialogShell, EmptyState, IconButton, PaginationControls } from '../components/shared';
+import { Switch } from '../components/ui';
 
 const WEBHOOK_PER_PAGE = 10;
 const DELIVERY_PER_PAGE = 20;
@@ -115,16 +116,13 @@ export function WebhooksPage() {
                 <span className="automation-primary-cell">{endpoint.name}</span>,
                 { content: <code className="automation-code">{endpoint.url}</code>, title: endpoint.url },
                 scopeLabel(endpoint, text),
-                <button
-                  className={`toggle-switch toggle-switch-sm ${endpoint.enabled ? 'on' : ''}`}
-                  onClick={() => toggle.mutate(endpoint)}
+                <Switch
+                  size="sm"
+                  checked={endpoint.enabled}
+                  onCheckedChange={() => toggle.mutate(endpoint)}
                   disabled={toggle.isPending}
-                  role="switch"
-                  aria-checked={endpoint.enabled}
                   aria-label={endpoint.enabled ? text.common.enabled : text.common.disabled}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>,
+                />,
                 endpoint.failure_count,
                 endpoint.last_success_at ? relativeTime(endpoint.last_success_at) : '-',
                 endpoint.last_failure_at ? relativeTime(endpoint.last_failure_at) : '-',

@@ -33,3 +33,13 @@ export { InfoTip } from './InfoTip';
 export { HelpPanel, TitleWithHelp } from './HelpPanel';
 export { UserAvatar } from './UserAvatar';
 export { SenderBrandAvatar } from './SenderBrandAvatar';
+export { DateRangePicker } from './DateRangePicker';
+export type { DateRangePickerProps } from './DateRangePicker';
+export {
+  countDateRangeDays,
+  createCurrentMonthDateRange,
+  createPresetDateRange,
+  formatLocalDate,
+  parseLocalDate,
+  type DateRangeValue
+} from '../../lib/dateRange';

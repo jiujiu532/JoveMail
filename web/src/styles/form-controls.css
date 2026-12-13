@@ -17,7 +17,7 @@ input[type="checkbox"]:not(.sr-only) {
   background: var(--panel);
   color: var(--accent-foreground);
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(20, 23, 29, 0.05);
+  box-shadow: 0 1px 2px rgba(44, 34, 24, 0.05);
   transition:
     background-color 150ms ease,
     border-color 150ms ease,
@@ -26,7 +26,7 @@ input[type="checkbox"]:not(.sr-only) {
 }
 
 .dark input[type="checkbox"]:not(.sr-only) {
-  box-shadow: 0 1px 2px rgba(8, 10, 14, 0.28);
+  box-shadow: 0 1px 2px rgba(12, 9, 7, 0.28);
 }
 
 input[type="checkbox"]:not(.sr-only)::after {
@@ -55,12 +55,12 @@ input[type="checkbox"]:not(.sr-only):checked,
 input[type="checkbox"]:not(.sr-only):indeterminate {
   border-color: var(--accent);
   background: var(--accent);
-  box-shadow: 0 1px 2px rgba(20, 23, 29, 0.12);
+  box-shadow: 0 1px 2px rgba(44, 34, 24, 0.12);
 }
 
 .dark input[type="checkbox"]:not(.sr-only):checked,
 .dark input[type="checkbox"]:not(.sr-only):indeterminate {
-  box-shadow: 0 1px 2px rgba(8, 10, 14, 0.36);
+  box-shadow: 0 1px 2px rgba(12, 9, 7, 0.36);
 }
 
 input[type="checkbox"]:not(.sr-only):checked:hover:not(:disabled),
@@ -217,16 +217,16 @@ input[type="checkbox"]:not(.sr-only):disabled {
   border-radius: 0.65rem;
   background: var(--panel);
   box-shadow:
-    0 12px 30px -8px rgba(20, 23, 29, 0.12),
-    0 4px 10px -2px rgba(20, 23, 29, 0.06);
+    0 12px 30px -8px rgba(44, 34, 24, 0.14),
+    0 4px 10px -2px rgba(44, 34, 24, 0.07);
   padding: 0.28rem;
   animation: popover-in 150ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .dark .select-dropdown-menu {
   box-shadow:
-    0 14px 36px -8px rgba(8, 10, 14, 0.52),
-    0 4px 12px -2px rgba(8, 10, 14, 0.32);
+    0 14px 36px -8px rgba(12, 9, 7, 0.52),
+    0 4px 12px -2px rgba(12, 9, 7, 0.32);
 }
 
 .select-dropdown-menu[data-placement="top"] {
@@ -494,95 +494,7 @@ input[type="checkbox"]:not(.sr-only):disabled {
   pointer-events: auto;
 }
 
-/* ---- 传统表单开关（与 .ui-switch 统一尺寸质感与拉伸关键帧） ---- */
-
-@keyframes toggle-switch-md-on {
-  0% {
-    transform: translateX(0);
-    width: 18px;
-  }
-
-  36% {
-    transform: translateX(2px);
-    width: 27px;
-  }
-
-  74% {
-    transform: translateX(22px);
-    width: 16.5px;
-  }
-
-  100% {
-    transform: translateX(20px);
-    width: 18px;
-  }
-}
-
-@keyframes toggle-switch-md-off {
-  0% {
-    transform: translateX(20px);
-    width: 18px;
-  }
-
-  36% {
-    transform: translateX(9px);
-    width: 27px;
-  }
-
-  74% {
-    transform: translateX(-0.5px);
-    width: 16.5px;
-  }
-
-  100% {
-    transform: translateX(0);
-    width: 18px;
-  }
-}
-
-@keyframes toggle-switch-sm-on {
-  0% {
-    transform: translateX(0);
-    width: 14px;
-  }
-
-  36% {
-    transform: translateX(1.5px);
-    width: 21px;
-  }
-
-  74% {
-    transform: translateX(17.5px);
-    width: 13px;
-  }
-
-  100% {
-    transform: translateX(16px);
-    width: 14px;
-  }
-}
-
-@keyframes toggle-switch-sm-off {
-  0% {
-    transform: translateX(16px);
-    width: 14px;
-  }
-
-  36% {
-    transform: translateX(7.5px);
-    width: 21px;
-  }
-
-  74% {
-    transform: translateX(-0.5px);
-    width: 13px;
-  }
-
-  100% {
-    transform: translateX(0);
-    width: 14px;
-  }
-}
+/* ---- 传统表单开关兼容层（与 .ui-switch 保持一致的液态双边 left/right 滞后拉伸动效） ---- */
 
 .toggle-row {
   display: flex;
@@ -607,12 +519,12 @@ input[type="checkbox"]:not(.sr-only):disabled {
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--border-strong) 88%, var(--muted));
   background: color-mix(in srgb, var(--border-strong) 56%, var(--soft));
-  box-shadow: inset 0 1px 2px rgba(20, 23, 29, 0.08);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--foreground) 10%, transparent);
   cursor: pointer;
   transition:
     background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms ease;
+    box-shadow 220ms ease;
   flex-shrink: 0;
   padding: 0;
 }
@@ -620,11 +532,11 @@ input[type="checkbox"]:not(.sr-only):disabled {
 .dark .toggle-switch:not(.on) {
   background: color-mix(in srgb, var(--soft) 84%, var(--background));
   border-color: color-mix(in srgb, var(--border-strong) 92%, var(--muted));
-  box-shadow: inset 0 1px 2px rgba(8, 10, 14, 0.42);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--shell) 68%, transparent);
 }
 
 .toggle-switch:hover:not(:disabled):not(.on) {
-  border-color: color-mix(in srgb, var(--foreground) 26%, var(--border-strong));
+  border-color: color-mix(in srgb, var(--foreground) 24%, var(--border-strong));
   background: color-mix(in srgb, var(--border-strong) 68%, var(--soft));
 }
 
@@ -643,83 +555,87 @@ input[type="checkbox"]:not(.sr-only):disabled {
   background: var(--primary);
   border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
   box-shadow:
-    inset 0 1px 0 rgba(248, 249, 251, 0.22),
-    inset 0 1px 2px rgba(20, 23, 29, 0.08);
+    inset 0 1px 0 color-mix(in srgb, var(--panel) 26%, transparent),
+    inset 0 1px 2px color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 
 .dark .toggle-switch.on {
-  border-color: color-mix(in srgb, var(--primary) 86%, #fcfcfd);
+  border-color: color-mix(in srgb, var(--primary) 86%, var(--foreground));
   box-shadow:
-    inset 0 1px 0 rgba(238, 241, 246, 0.24),
-    inset 0 -1px 2px rgba(15, 17, 21, 0.18);
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 22%, transparent),
+    inset 0 -1px 2px color-mix(in srgb, var(--shell) 48%, transparent);
 }
 
 .toggle-switch.on:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--primary) 90%, #fcfcfd);
-  border-color: color-mix(in srgb, var(--primary) 90%, #fcfcfd);
+  background: color-mix(in srgb, var(--primary) 90%, var(--panel));
+  border-color: color-mix(in srgb, var(--primary) 90%, var(--panel));
 }
 
 .dark .toggle-switch.on:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--primary) 88%, #fcfcfd);
-  border-color: color-mix(in srgb, var(--primary) 86%, #fcfcfd);
+  background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+  border-color: color-mix(in srgb, var(--primary) 86%, var(--foreground));
 }
 
 .toggle-switch-knob {
   position: absolute;
-  top: 50%;
+  top: 2px;
+  bottom: 2px;
   left: 2px;
-  width: 18px;
-  height: 18px;
-  margin-top: -9px;
+  right: 22px;
   border-radius: 999px;
-  background: #fcfcfd;
+  background: var(--panel);
   box-shadow:
-    0 1px 2px rgba(20, 23, 29, 0.2),
-    0 2px 5px -1px rgba(20, 23, 29, 0.14),
-    0 0 0 0.5px rgba(20, 23, 29, 0.06);
-  transform: translateX(0);
+    0 1px 2px color-mix(in srgb, var(--foreground) 20%, transparent),
+    0 2px 5px -1px color-mix(in srgb, var(--foreground) 14%, transparent),
+    0 0 0 0.5px color-mix(in srgb, var(--foreground) 6%, transparent);
   transition:
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 180ms ease,
-    box-shadow 180ms ease;
-  will-change: transform, width;
+    left 240ms cubic-bezier(0.5, 0, 0.2, 1),
+    right 440ms cubic-bezier(0.34, 1.56, 0.64, 1) 65ms,
+    background-color 220ms ease,
+    box-shadow 220ms ease;
+  will-change: left, right;
 }
 
 .dark .toggle-switch:not(.on) .toggle-switch-knob {
-  background: #e6eaf2;
+  background: color-mix(in srgb, var(--foreground) 88%, var(--panel));
   box-shadow:
-    0 1px 2px rgba(8, 10, 14, 0.48),
-    0 2px 5px -1px rgba(8, 10, 14, 0.34);
-}
-
-.toggle-switch:not(.on) .toggle-switch-knob {
-  animation: toggle-switch-md-off 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    0 1px 2px color-mix(in srgb, var(--shell) 72%, transparent),
+    0 2px 5px -1px color-mix(in srgb, var(--shell) 52%, transparent);
 }
 
 .toggle-switch.on .toggle-switch-knob {
-  transform: translateX(20px);
-  background: #fcfcfd;
+  left: 22px;
+  right: 2px;
+  background: var(--panel);
   box-shadow:
-    0 1px 2px rgba(20, 23, 29, 0.22),
-    0 2px 6px -1px rgba(20, 23, 29, 0.16);
-  animation: toggle-switch-md-on 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    0 1px 2px color-mix(in srgb, var(--foreground) 22%, transparent),
+    0 2px 6px -1px color-mix(in srgb, var(--foreground) 16%, transparent);
+  transition:
+    right 240ms cubic-bezier(0.5, 0, 0.2, 1),
+    left 440ms cubic-bezier(0.34, 1.56, 0.64, 1) 65ms,
+    background-color 220ms ease,
+    box-shadow 220ms ease;
 }
 
 .dark .toggle-switch.on .toggle-switch-knob {
-  background: #fcfcfd;
+  background: color-mix(in srgb, var(--foreground) 96%, var(--panel));
   box-shadow:
-    0 1px 3px rgba(8, 10, 14, 0.34),
-    0 2px 6px -1px rgba(8, 10, 14, 0.22);
+    0 1px 3px color-mix(in srgb, var(--shell) 58%, transparent),
+    0 2px 6px -1px color-mix(in srgb, var(--shell) 38%, transparent);
 }
 
 .toggle-switch:active:not(:disabled) .toggle-switch-knob {
-  width: 23px;
+  right: 18px;
+  transition:
+    left 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    right 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms ease,
+    box-shadow 220ms ease;
 }
 
 .toggle-switch.on:active:not(:disabled) .toggle-switch-knob {
-  width: 23px;
-  transform: translateX(15px);
+  left: 18px;
+  right: 2px;
 }
 
 .toggle-switch:disabled {
@@ -727,35 +643,29 @@ input[type="checkbox"]:not(.sr-only):disabled {
   cursor: not-allowed;
 }
 
-/* 表格单元格紧凑开关 */
+/* 表格单元格紧凑开关（38x22，内宽 36px，滑块自然 16x16） */
 .toggle-switch-sm {
-  width: 36px;
-  height: 20px;
+  width: 38px;
+  height: 22px;
 }
 
 .toggle-switch-sm .toggle-switch-knob {
   left: 2px;
-  width: 14px;
-  height: 14px;
-  margin-top: -7px;
-}
-
-.toggle-switch-sm:not(.on) .toggle-switch-knob {
-  animation: toggle-switch-sm-off 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  right: 18px;
 }
 
 .toggle-switch-sm.on .toggle-switch-knob {
-  transform: translateX(16px);
-  animation: toggle-switch-sm-on 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  left: 18px;
+  right: 2px;
 }
 
 .toggle-switch-sm:active:not(:disabled) .toggle-switch-knob {
-  width: 18px;
+  right: 14px;
 }
 
 .toggle-switch-sm.on:active:not(:disabled) .toggle-switch-knob {
-  width: 18px;
-  transform: translateX(12px);
+  left: 14px;
+  right: 2px;
 }
 
 @media (pointer: coarse), (max-width: 640px) {
@@ -878,7 +788,9 @@ input[type="checkbox"]:not(.sr-only):disabled {
   .segmented-tabs-slider[data-animated="true"],
   .segmented-tab,
   .toggle-switch,
-  .toggle-switch-knob {
+  .toggle-switch-knob,
+  .toggle-switch.on .toggle-switch-knob,
+  .toggle-switch:active:not(:disabled) .toggle-switch-knob {
     transition: none;
   }
 
@@ -886,29 +798,27 @@ input[type="checkbox"]:not(.sr-only):disabled {
     transform: none;
   }
 
-  .select-dropdown-menu,
-  .toggle-switch:not(.on) .toggle-switch-knob,
-  .toggle-switch.on .toggle-switch-knob,
-  .toggle-switch-sm:not(.on) .toggle-switch-knob,
-  .toggle-switch-sm.on .toggle-switch-knob {
+  .select-dropdown-menu {
     animation: none;
   }
 
   .toggle-switch:active:not(:disabled) .toggle-switch-knob {
-    width: 18px;
+    left: 2px;
+    right: 22px;
   }
 
   .toggle-switch.on:active:not(:disabled) .toggle-switch-knob {
-    width: 18px;
-    transform: translateX(20px);
+    left: 22px;
+    right: 2px;
   }
 
   .toggle-switch-sm:active:not(:disabled) .toggle-switch-knob {
-    width: 14px;
+    left: 2px;
+    right: 18px;
   }
 
   .toggle-switch-sm.on:active:not(:disabled) .toggle-switch-knob {
-    width: 14px;
-    transform: translateX(16px);
+    left: 18px;
+    right: 2px;
   }
 }

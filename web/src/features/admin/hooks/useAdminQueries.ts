@@ -6,6 +6,7 @@ import type {
   DomainCheckSettings
 } from '../../../types';
 import { queryKeys } from '../../../lib/queryKeys';
+import type { DateRangeValue } from '../../../components/shared';
 import {
   deleteAdminDomain,
   fetchAdminDomainHealth,
@@ -18,7 +19,6 @@ import {
   runDomainCheck,
   saveDomainCheckSettings,
   updateDomainMode,
-  type AdminTimeseriesRangeValue,
   type DomainCheckSettingsPayload,
   type DomainHealthFilters
 } from '../services/adminService';
@@ -34,9 +34,10 @@ export function useAdminStatsQuery() {
   });
 }
 
-export function useAdminTimeseriesQuery(range: AdminTimeseriesRangeValue) {
+export function useAdminTimeseriesQuery(range: DateRangeValue) {
+  const cacheKey = `${range.start}..${range.end}`;
   return useQuery({
-    queryKey: queryKeys.admin.timeseries(range),
+    queryKey: queryKeys.admin.timeseries(cacheKey),
     queryFn: () => fetchAdminTimeseries(range),
     retry: false,
     staleTime: 30_000

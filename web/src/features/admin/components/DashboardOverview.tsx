@@ -17,7 +17,12 @@ import {
 import { currentText, useText } from '../../../locales';
 import type { Page } from '../../../store';
 import type { AdminGrowthCounts, AdminStats, TimeseriesStats } from '../../../types';
-import { InfoTip } from '../../../components/shared';
+import {
+  InfoTip,
+  countDateRangeDays,
+  formatLocalDate,
+  type DateRangeValue
+} from '../../../components/shared';
 import '../../../styles/dashboard.css';
 import {
   formatNumber,
@@ -29,7 +34,6 @@ import {
   SummaryMetric,
   TrendPanel
 } from './DashboardCards';
-import type { AdminTimeseriesRangeValue } from '../services/adminService';
 
 export function DashboardOverview({
   stats,
@@ -41,7 +45,7 @@ export function DashboardOverview({
   timeseriesLoading,
   timeseriesError,
   onRetryTimeseries,
-  range,
+  dateRange,
   quotaAlertsTotal,
   quotaAlertsError = false,
   hasRunningCheck,
@@ -57,7 +61,7 @@ export function DashboardOverview({
   timeseriesLoading: boolean;
   timeseriesError: boolean;
   onRetryTimeseries: () => void;
-  range: AdminTimeseriesRangeValue;
+  dateRange: DateRangeValue;
   quotaAlertsTotal: number;
   quotaAlertsError?: boolean;
   hasRunningCheck: boolean;
@@ -65,8 +69,11 @@ export function DashboardOverview({
   onOpenPage: (page: Page) => void;
 }) {
   const text = useText();
-  const growth = growthForRange(stats, range);
-  const rangeLabel = text.admin.dashboard.rangeLabel.replace('{days}', range);
+  const rangeDays = Math.max(1, countDateRangeDays(dateRange));
+  const { growth, isPresetWindow, hasExternalGrowth } = resolveWindowGrowth(stats, timeseries, dateRange, rangeDays);
+  const rangeLabel = (isPresetWindow ? text.admin.dashboard.rangeLabel : text.admin.dashboard.customRangeLabel)
+    .replace('{days}', String(rangeDays));
+  const externalGrowthLabel = hasExternalGrowth ? rangeLabel : text.admin.dashboard.customRangeUnavailable;
   const domainsTotal = stats?.total_domains ?? 0;
   const usersTotal = stats?.users ?? 0;
   const systemRiskItems = buildSystemRiskItems(text, stats, risks, quotaAlertsTotal, quotaAlertsError, hasRunningCheck, dnsCheckError, onOpenPage);
@@ -129,16 +136,16 @@ export function DashboardOverview({
           icon={Cloud}
           label={text.admin.dashboard.metricRemoteMessages}
           value={remoteMessages}
-          growth={growth.remote_messages ?? 0}
-          growthLabel={rangeLabel}
+          growth={hasExternalGrowth ? (growth.remote_messages ?? 0) : 0}
+          growthLabel={externalGrowthLabel}
           loading={statsLoading}
         />
         <SummaryMetric
           icon={Mails}
           label={text.admin.dashboard.metricPublicMessages}
           value={publicMessages}
-          growth={growth.public_messages ?? 0}
-          growthLabel={rangeLabel}
+          growth={hasExternalGrowth ? (growth.public_messages ?? 0) : 0}
+          growthLabel={externalGrowthLabel}
           loading={statsLoading}
         />
         <SummaryMetric
@@ -165,7 +172,15 @@ export function DashboardOverview({
         <section className="panel admin-dashboard-chart-panel">
           <div className="panel-header admin-dashboard-panel-header">
             <div>
-              <h2>{text.admin.dashboard.timelineTitle}<InfoTip text={text.admin.dashboard.timelineHint.replace('{days}', range)} /></h2>
+              <h2>
+                {text.admin.dashboard.timelineTitle}
+                <InfoTip
+                  text={text.admin.dashboard.timelineRangeHint
+                    .replace('{start}', dateRange.start)
+                    .replace('{end}', dateRange.end)
+                    .replace('{days}', String(rangeDays))}
+                />
+              </h2>
               <p>{text.admin.dashboard.timelineDesc}</p>
             </div>
             <span className="admin-dashboard-api-chip">
@@ -254,11 +269,53 @@ export function DashboardOverview({
   );
 }
 
-function growthForRange(stats: AdminStats | undefined, range: AdminTimeseriesRangeValue): AdminGrowthCounts {
-  if (!stats?.growth) return emptyGrowth();
-  if (range === '7') return stats.growth.last_7_days || emptyGrowth();
-  if (range === '90') return stats.growth.last_90_days || stats.growth.last_30_days || emptyGrowth();
-  return stats.growth.last_30_days || emptyGrowth();
+function sumSeries(values?: number[]): number {
+  if (!values?.length) return 0;
+  return values.reduce((total, item) => total + (Number.isFinite(item) ? item : 0), 0);
+}
+
+function resolveWindowGrowth(
+  stats: AdminStats | undefined,
+  timeseries: TimeseriesStats | undefined,
+  dateRange: DateRangeValue,
+  rangeDays: number
+): { growth: AdminGrowthCounts; isPresetWindow: boolean; hasExternalGrowth: boolean } {
+  const todayISO = formatLocalDate(new Date());
+  const endsToday = dateRange.end === todayISO;
+  let presetGrowth: AdminGrowthCounts | null = null;
+  let isPresetWindow = false;
+
+  if (endsToday && stats?.growth) {
+    if (rangeDays === 1) {
+      presetGrowth = stats.growth.today || null;
+    } else if (rangeDays === 7) {
+      presetGrowth = stats.growth.last_7_days || null;
+      isPresetWindow = true;
+    } else if (rangeDays === 30) {
+      presetGrowth = stats.growth.last_30_days || null;
+      isPresetWindow = true;
+    } else if (rangeDays === 90) {
+      presetGrowth = stats.growth.last_90_days || null;
+      isPresetWindow = true;
+    }
+  }
+
+  const base = presetGrowth || emptyGrowth();
+  const hasSeries = Boolean(timeseries?.days?.length);
+
+  return {
+    growth: {
+      mailboxes: hasSeries ? sumSeries(timeseries?.new_mailboxes) : base.mailboxes,
+      messages: hasSeries ? sumSeries(timeseries?.new_messages ?? timeseries?.messages) : base.messages,
+      domains: hasSeries ? sumSeries(timeseries?.new_domains) : base.domains,
+      users: hasSeries ? sumSeries(timeseries?.new_users) : base.users,
+      api_calls: hasSeries ? sumSeries(timeseries?.api_calls) : base.api_calls,
+      remote_messages: presetGrowth?.remote_messages ?? 0,
+      public_messages: presetGrowth?.public_messages ?? 0
+    },
+    isPresetWindow,
+    hasExternalGrowth: presetGrowth !== null
+  };
 }
 
 function emptyGrowth(): AdminGrowthCounts {

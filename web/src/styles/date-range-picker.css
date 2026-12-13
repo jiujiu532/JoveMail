@@ -1,0 +1,477 @@
+/* 自定义日期区间选择器组件（Paper Console / Optical Darkroom，零纯黑白与零原生 date 弹窗） */
+
+.date-range-picker {
+  --drp-on-primary: var(--panel);
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.dark .date-range-picker,
+.dark .date-range-popover {
+  --drp-on-primary: var(--background);
+}
+
+.date-range-popover {
+  --drp-on-primary: var(--panel);
+}
+
+/* 触发按钮：严格锁定 2.375rem (38px) 与同行操作按钮等高 */
+.date-range-trigger {
+  display: inline-flex;
+  height: 2.375rem;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.48rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--panel);
+  color: var(--foreground);
+  padding: 0 0.65rem 0 0.72rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color 160ms var(--ease-standard, ease),
+    background-color 160ms var(--ease-standard, ease),
+    box-shadow 160ms var(--ease-standard, ease);
+}
+
+.date-range-trigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+}
+
+.date-range-trigger[aria-expanded='true'],
+.date-range-trigger:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--focus-soft);
+}
+
+.date-range-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+  box-shadow: none;
+}
+
+.date-range-trigger-icon {
+  flex: 0 0 auto;
+  color: var(--primary);
+}
+
+.date-range-trigger-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+
+.date-range-trigger-sep {
+  margin-inline: 0.25rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.date-range-days-pill {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  height: 1.3rem;
+  padding: 0 0.42rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.date-range-chevron {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 180ms var(--ease-standard, ease);
+}
+
+.date-range-chevron[data-open='true'] {
+  transform: rotate(180deg);
+  color: var(--foreground);
+}
+
+/* 与日期区间选择器同行的刷新按钮对齐 38px */
+.date-range-paired-btn {
+  height: 2.375rem;
+}
+
+/* 浮层主面板 */
+.date-range-popover {
+  display: grid;
+  gap: 0.68rem;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 84%, transparent);
+  border-radius: 0.78rem;
+  background: var(--panel);
+  color: var(--foreground);
+  padding: 0.78rem;
+  box-shadow: var(--shadow-lg);
+  animation: popover-in 150ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.date-range-popover[data-placement='top'] {
+  animation-name: popover-in-up;
+}
+
+/* 顶部快捷预设行 */
+.date-range-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.32rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.date-range-preset-btn {
+  display: inline-flex;
+  height: 1.85rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 0.46rem;
+  background: color-mix(in srgb, var(--soft) 62%, var(--panel));
+  color: var(--muted);
+  padding: 0 0.36rem;
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.date-range-preset-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--soft);
+  color: var(--foreground);
+}
+
+.date-range-preset-btn.is-active {
+  border-color: color-mix(in srgb, var(--primary) 38%, var(--border));
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.date-range-preset-btn:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+/* 月份导航头部 */
+.date-range-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.date-range-month-label {
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.date-range-nav-btn {
+  display: inline-grid;
+  width: 1.85rem;
+  height: 1.85rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.46rem;
+  background: var(--panel);
+  color: var(--foreground);
+  padding: 0;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.date-range-nav-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--soft);
+}
+
+.date-range-nav-btn:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+.date-range-nav-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.36;
+}
+
+/* 7 列日历网格 */
+.date-range-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+
+.date-range-weekday {
+  padding: 0.15rem 0 0.28rem;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.date-range-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 0.18rem;
+}
+
+.date-range-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.15rem;
+}
+
+/* 连贯铺底轨道：确保区间中段、起点右半侧、终点左半侧无缝衔接 */
+.date-range-cell.is-in-range::before,
+.date-range-cell.is-range-start.is-span-range::before,
+.date-range-cell.is-range-end.is-span-range::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  right: 0;
+  background: var(--primary-soft);
+  pointer-events: none;
+}
+
+.date-range-cell.is-range-start.is-span-range::before {
+  left: 50%;
+}
+
+.date-range-cell.is-range-end.is-span-range::before {
+  right: 50%;
+}
+
+.date-range-cell.is-in-range.is-preview::before,
+.date-range-cell.is-range-start.is-span-range.is-preview::before,
+.date-range-cell.is-range-end.is-span-range.is-preview::before {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.date-range-day {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--foreground);
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 1;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    transform 120ms ease;
+}
+
+.date-range-day:hover:not(:disabled):not(.is-range-start):not(.is-range-end) {
+  border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
+  background: color-mix(in srgb, var(--soft) 84%, var(--panel));
+  color: var(--foreground);
+}
+
+.date-range-day:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+.date-range-day.is-outside {
+  color: color-mix(in srgb, var(--muted) 68%, transparent);
+}
+
+.date-range-day.is-in-range {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.date-range-day.is-range-start,
+.date-range-day.is-range-end {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--drp-on-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.date-range-day.is-today:not(.is-range-start):not(.is-range-end) {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.date-range-day:disabled {
+  cursor: not-allowed;
+  color: color-mix(in srgb, var(--muted) 42%, transparent);
+  opacity: 0.55;
+}
+
+.date-range-today-dot {
+  position: absolute;
+  bottom: 3px;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+.date-range-day.is-range-start .date-range-today-dot,
+.date-range-day.is-range-end .date-range-today-dot {
+  background: var(--drp-on-primary);
+}
+
+/* 底部状态条 */
+.date-range-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.58rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.74rem;
+}
+
+.date-range-footer-range {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.date-range-footer-hint {
+  color: var(--primary);
+  font-family: var(--font-sans);
+  font-size: 0.73rem;
+  font-weight: 500;
+}
+
+.date-range-footer-error {
+  color: var(--bad);
+  font-family: var(--font-sans);
+  font-size: 0.73rem;
+  font-weight: 500;
+}
+
+.date-range-footer-badge {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  padding: 0.16rem 0.48rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* 工作台趋势图顶部区间工具栏 */
+.dashboard-trends-toolbar {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+}
+
+.dashboard-trends-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.dashboard-trends-heading h2 {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+@media (max-width: 640px) {
+  .date-range-trigger {
+    max-width: 100%;
+    padding: 0 0.55rem 0 0.6rem;
+    gap: 0.38rem;
+  }
+
+  .date-range-trigger-text {
+    font-size: 0.74rem;
+  }
+
+  .date-range-presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .date-range-trigger,
+  .date-range-chevron,
+  .date-range-popover,
+  .date-range-preset-btn,
+  .date-range-nav-btn,
+  .date-range-day {
+    transition: none;
+    animation: none;
+  }
+}

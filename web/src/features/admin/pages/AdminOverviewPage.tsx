@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { SegmentedTabs } from '../../../components/shared';
+import { DateRangePicker, createPresetDateRange, type DateRangeValue } from '../../../components/shared';
 import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
@@ -15,18 +15,14 @@ import {
   useDomainCheckRunsQuery,
   useDomainCheckSettingsQuery
 } from '../hooks/useAdminQueries';
-import {
-  ADMIN_TIMESERIES_RANGE_OPTIONS,
-  type AdminTimeseriesRangeValue
-} from '../services/adminService';
 
 export function AdminOverviewPage() {
   const text = useText();
   const queryClient = useQueryClient();
   const setPage = useAppStore((state) => state.setPage);
-  const [dashboardRange, setDashboardRange] = useState<AdminTimeseriesRangeValue>('30');
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() => createPresetDateRange(30));
   const stats = useAdminStatsQuery();
-  const timeseries = useAdminTimeseriesQuery(dashboardRange);
+  const timeseries = useAdminTimeseriesQuery(dateRange);
   const quotaAlerts = useAdminQuotaAlertsQuery(1, 8);
   const domainCheckSettings = useDomainCheckSettingsQuery();
   const domainCheckRuns = useDomainCheckRunsQuery(1, 10);
@@ -52,20 +48,15 @@ export function AdminOverviewPage() {
       description={text.admin.dashboard.desc}
       actions={(
         <div className="admin-overview-header-actions">
-          <SegmentedTabs
-            value={dashboardRange}
-            onValueChange={setDashboardRange}
+          <DateRangePicker
+            value={dateRange}
+            onChange={setDateRange}
             ariaLabel={text.admin.dashboard.rangeAria}
-            size="sm"
-            className="admin-dashboard-range-tabs"
-            items={ADMIN_TIMESERIES_RANGE_OPTIONS.map((days) => ({
-              value: String(days) as AdminTimeseriesRangeValue,
-              label: text.admin.dashboard.rangeTab.replace('{days}', String(days))
-            }))}
+            align="end"
           />
           <button
             type="button"
-            className="btn-secondary"
+            className="btn-secondary date-range-paired-btn"
             onClick={refreshOverview}
             disabled={isRefreshing}
             aria-label={text.admin.refresh}
@@ -86,7 +77,7 @@ export function AdminOverviewPage() {
         timeseriesLoading={timeseries.isLoading}
         timeseriesError={timeseries.isError}
         onRetryTimeseries={() => timeseries.refetch()}
-        range={dashboardRange}
+        dateRange={dateRange}
         quotaAlertsTotal={quotaAlertsError ? 0 : (quotaAlerts.data?.total ?? 0)}
         quotaAlertsError={quotaAlertsError}
         hasRunningCheck={dnsCheckError ? false : hasRunningCheck}
