@@ -5,6 +5,7 @@
 @import "./form-controls.css";
 @import "./shared-utils.css";
 @import "./animations.css";
+@import "./extended-features.css";
 
 :root {
   color-scheme: light;

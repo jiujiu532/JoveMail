@@ -1,0 +1,915 @@
+/* 拓展功能统一控制台样式（遵循 DESIGN.md：高密度操作台、细分割线、内嵌工作区与语义克制） */
+
+/* ========== 1. 公共邮箱 & 高级邮箱共享增强 ========== */
+.mail-source-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--soft);
+  padding: 0.22rem;
+}
+
+.mail-source-switcher-btn {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 2rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border: 1px solid transparent;
+  border-radius: 0.48rem;
+  background: transparent;
+  padding: 0.25rem 0.55rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 640;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.mail-source-switcher-btn:hover:not(:disabled) {
+  color: var(--foreground);
+}
+
+.mail-source-switcher-btn:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+.mail-source-switcher-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.mail-source-switcher-btn.is-active {
+  border-color: var(--border);
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 6%, transparent);
+}
+
+.mail-source-count {
+  border-radius: 999px;
+  background: var(--soft);
+  padding: 0.05rem 0.36rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.mail-source-switcher-btn.is-active .mail-source-count {
+  background: color-mix(in srgb, var(--accent) 10%, var(--soft));
+  color: var(--foreground);
+}
+
+.mail-shelf-panel {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.72rem;
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+  padding: 0.72rem;
+}
+
+.mail-shelf-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mail-shelf-stock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  padding: 0.14rem 0.5rem;
+  color: var(--foreground);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 660;
+}
+
+.mail-shelf-stock-pill.is-empty {
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+  color: var(--warn);
+}
+
+.mail-purchase-receipt {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--good) 32%, var(--border));
+  border-radius: 0.72rem;
+  background: color-mix(in srgb, var(--good) 5%, var(--panel));
+  padding: 0.65rem 0.7rem;
+}
+
+.mail-purchase-receipt-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.mail-receipt-dot {
+  display: inline-grid;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--good) 16%, transparent);
+  color: var(--good);
+}
+
+.mail-purchase-receipt-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mailbox-row-compact {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-right: 0.25rem;
+}
+
+.mail-row-submeta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.14rem;
+  color: var(--muted);
+  font-size: 0.71rem;
+  line-height: 1.3;
+}
+
+.mail-inline-chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--soft);
+  padding: 0.04rem 0.34rem;
+  color: var(--muted);
+  font-size: 0.67rem;
+  font-weight: 660;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.public-source-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.42rem;
+}
+
+.public-source-card {
+  display: grid;
+  min-width: 0;
+  gap: 0.22rem;
+  border: 1px solid var(--border);
+  border-radius: 0.62rem;
+  background: var(--panel);
+  padding: 0.5rem 0.58rem;
+  color: var(--foreground);
+  text-align: left;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.public-source-card:hover:not([aria-disabled="true"]) {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+}
+
+.public-source-card.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+}
+
+.public-source-card[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.public-source-name {
+  overflow: hidden;
+  font-size: 0.8rem;
+  font-weight: 680;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.public-source-mode {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.69rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.public-order-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem;
+}
+
+.public-cred-box {
+  display: grid;
+  gap: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.58rem;
+  background: var(--panel);
+  padding: 0.55rem 0.6rem;
+}
+
+.public-msg-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.55rem;
+  width: 100%;
+  text-align: left;
+}
+
+.public-msg-top {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.public-msg-time {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.public-msg-from {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.public-msg-snippet {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.public-detail-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.7rem;
+}
+
+/* ========== 2. 外部邮箱控制台增强 ========== */
+.external-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 0.7rem 0;
+}
+
+.external-toolbar-search {
+  position: relative;
+  flex: 1 1 14rem;
+  max-width: 24rem;
+}
+
+.external-toolbar-search svg {
+  position: absolute;
+  top: 50%;
+  left: 0.65rem;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.external-toolbar-search input {
+  padding-left: 2rem;
+}
+
+.external-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 28%, var(--border));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--focus) 6%, var(--panel));
+  padding: 0.55rem 0.75rem;
+}
+
+.external-account-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.72rem 0.35rem;
+  border-bottom: 1px solid var(--border);
+  transition: background-color 140ms ease;
+}
+
+.external-account-row:hover {
+  background: color-mix(in srgb, var(--soft) 65%, transparent);
+}
+
+.external-account-row:last-child {
+  border-bottom: 0;
+}
+
+.external-account-main {
+  display: grid;
+  min-width: 0;
+  gap: 0.22rem;
+}
+
+.external-account-title-line {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.external-account-meta-line {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.external-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem;
+}
+
+.external-account-error {
+  color: var(--bad);
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.external-tools-disclosure {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.external-tools-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8rem 1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.external-tools-summary::-webkit-details-marker {
+  display: none;
+}
+
+.external-tools-body {
+  display: grid;
+  gap: 0.9rem;
+  border-top: 1px solid var(--border);
+  padding: 0.95rem 1rem 1rem;
+}
+
+/* ========== 3. 捐域成长与老虎机 ========== */
+.donate-growth {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20.5rem), 1fr));
+  gap: 0.85rem;
+  padding: 0.9rem 1rem 1rem;
+}
+
+.donate-slot {
+  --slot-accent: #9a6539;
+  --slot-surface: color-mix(in srgb, #b87333 7%, var(--panel));
+  --slot-border: color-mix(in srgb, #b87333 30%, var(--border));
+  display: grid;
+  gap: 0.75rem;
+  border: 1px solid var(--slot-border);
+  border-radius: 0.85rem;
+  background: var(--slot-surface);
+  padding: 0.9rem;
+}
+
+.donate-slot-silver {
+  --slot-accent: #64748b;
+  --slot-surface: color-mix(in srgb, #64748b 7%, var(--panel));
+  --slot-border: color-mix(in srgb, #64748b 34%, var(--border));
+}
+
+.donate-slot-gold {
+  --slot-accent: #b47b17;
+  --slot-surface: color-mix(in srgb, #d49b24 9%, var(--panel));
+  --slot-border: color-mix(in srgb, #d49b24 38%, var(--border));
+}
+
+.dark .donate-slot-bronze {
+  --slot-accent: #d99b66;
+}
+
+.dark .donate-slot-silver {
+  --slot-accent: #cbd5e1;
+}
+
+.dark .donate-slot-gold {
+  --slot-accent: #f2c464;
+}
+
+.donate-slot-head {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.donate-slot-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  border: 1px solid var(--slot-border);
+  border-radius: 999px;
+  background: var(--panel);
+  padding: 0.14rem 0.5rem;
+  color: var(--slot-accent);
+  font-size: 0.71rem;
+  font-weight: 740;
+  white-space: nowrap;
+}
+
+.donate-slot-draws-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--slot-accent) 14%, var(--panel));
+  padding: 0.18rem 0.55rem;
+  color: var(--slot-accent);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 760;
+  white-space: nowrap;
+}
+
+.donate-slot-progress {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.donate-slot-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.73rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.donate-slot-progress-track {
+  height: 0.36rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.donate-slot-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--slot-accent);
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.donate-slot-reels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 0.68rem;
+  background: var(--panel);
+  padding: 0.5rem;
+}
+
+.donate-slot-reel {
+  display: grid;
+  min-height: 2.9rem;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 0.48rem;
+  background: var(--soft);
+  padding: 0.25rem 0.35rem;
+  color: var(--foreground);
+  font-size: 0.73rem;
+  font-weight: 680;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.donate-slot-reel.is-spinning span {
+  animation: donate-reel-pulse 280ms ease-in-out infinite alternate;
+}
+
+.donate-slot-reel.is-won {
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+  background: color-mix(in srgb, var(--good) 10%, var(--panel));
+  color: var(--good);
+}
+
+@keyframes donate-reel-pulse {
+  from {
+    transform: translateY(-2px);
+    opacity: 0.55;
+  }
+  to {
+    transform: translateY(2px);
+    opacity: 1;
+  }
+}
+
+.donate-slot-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--panel);
+  padding: 0.45rem 0.6rem;
+  font-size: 0.76rem;
+}
+
+.donate-slot-result.is-granted {
+  border-color: color-mix(in srgb, var(--good) 35%, var(--border));
+  color: var(--good);
+}
+
+.donate-slot-prizes {
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  padding-top: 0.55rem;
+}
+
+.donate-slot-prizes summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.74rem;
+  font-weight: 650;
+}
+
+.donate-slot-prize-list {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.45rem;
+}
+
+.donate-slot-prize-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+/* ========== 4. 反馈工单台（双栏对话工作台） ========== */
+.feedback-workspace {
+  display: grid;
+  grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.feedback-list-panel,
+.feedback-detail-panel {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.feedback-ticket-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 34rem;
+  overflow-y: auto;
+}
+
+.feedback-ticket-btn {
+  display: grid;
+  gap: 0.28rem;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 0.62rem;
+  background: var(--panel);
+  padding: 0.62rem 0.72rem;
+  color: var(--foreground);
+  text-align: left;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.feedback-ticket-btn:hover {
+  background: var(--soft);
+}
+
+.feedback-ticket-btn.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+}
+
+.feedback-thread-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feedback-bubble {
+  display: grid;
+  gap: 0.32rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: var(--soft);
+  padding: 0.72rem 0.85rem;
+}
+
+.feedback-bubble-admin {
+  border-color: color-mix(in srgb, var(--primary) 26%, var(--border));
+  background: color-mix(in srgb, var(--primary) 6%, var(--panel));
+}
+
+.feedback-bubble-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.feedback-bubble-author {
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.feedback-bubble-admin .feedback-bubble-author {
+  color: var(--primary);
+}
+
+.feedback-mobile-back {
+  display: none;
+}
+
+/* ========== 5. CDK 兑换页 ========== */
+.redeem-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.redeem-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.55rem;
+  align-items: end;
+}
+
+.redeem-code-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+.redeem-receipt-card {
+  display: grid;
+  gap: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--good) 34%, var(--border));
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--good) 6%, var(--panel));
+  padding: 0.85rem 0.95rem;
+}
+
+.redeem-type-pills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.redeem-type-tile {
+  display: grid;
+  gap: 0.2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--soft);
+  padding: 0.65rem 0.72rem;
+}
+
+.redeem-type-tile strong {
+  font-size: 0.82rem;
+  color: var(--foreground);
+}
+
+.redeem-type-tile span {
+  font-size: 0.73rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+/* ========== 6. 管理后台可视化配置 ========== */
+.ops-stage-grid {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.ops-stage-card {
+  display: grid;
+  gap: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.72rem;
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+  padding: 0.8rem 0.9rem;
+}
+
+.ops-stage-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ops-stage-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.6rem;
+}
+
+.ops-prize-table {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.ops-prize-row {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, 0.9fr) minmax(6.5rem, 1fr) minmax(7rem, 1.3fr) 5.5rem auto;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.ops-source-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.ops-cdk-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ops-cdk-bar {
+  width: 3rem;
+  height: 0.34rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--soft);
+  border: 1px solid var(--border);
+}
+
+.ops-cdk-bar-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.ops-plane-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.68rem;
+  background: color-mix(in srgb, var(--soft) 50%, var(--panel));
+  padding: 0.75rem 0.9rem;
+}
+
+.ops-supply-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.68rem;
+  background: var(--soft);
+  padding: 0.72rem 0.85rem;
+  margin-bottom: 0.75rem;
+}
+
+/* ========== 响应式断点 ========== */
+@media (max-width: 900px) {
+  .feedback-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .feedback-workspace[data-mobile-view="detail"] .feedback-list-panel {
+    display: none;
+  }
+
+  .feedback-workspace[data-mobile-view="list"] .feedback-detail-panel {
+    display: none;
+  }
+
+  .feedback-mobile-back {
+    display: inline-flex;
+    justify-self: start;
+  }
+
+  .redeem-hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .public-source-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .external-account-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .external-account-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .redeem-form-row,
+  .redeem-type-pills {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ops-prize-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .donate-slot-reel.is-spinning span {
+    animation: none;
+  }
+
+  .donate-slot-progress-fill {
+    transition: none;
+  }
+}

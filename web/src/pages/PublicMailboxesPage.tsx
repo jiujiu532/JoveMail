@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, Copy, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError, type MessageDetail, type MessageSummary } from '../api';
-import { EmptyState, IconButton } from '../components/shared';
+import { EmptyState, IconButton, SenderBrandAvatar } from '../components/shared';
 import { Button, Input } from '../components/ui';
 import {
   deletePublicMailbox,
@@ -16,11 +16,16 @@ import {
 } from '../features/public-mailbox/publicMailboxApi';
 import type { PublicCredentialOrigin, PublicPurchaseRequest, PublicSource, PublicSourceId } from '../features/public-mailbox/types';
 import { useMailPlanes } from '../hooks/useMailPlanes';
+import { copy } from '../lib/clipboard';
+import { extractCode, relativeTime } from '../lib/display';
 import { buildEmailSrcDoc } from '../lib/emailHtml';
 import { queryKeys } from '../lib/queryKeys';
+import { VerificationCodeCopyButton } from '../lib/VerificationCodeCopyButton';
 import { firstPurchasedMailboxId, validRange } from '../lib/walletPurchase';
 import { useText } from '../locales';
+import { useAppStore } from '../store';
 import { MailPlaneLayout } from './mail/MailPlaneLayout';
+import { MailPurchaseReceipt, type MailPurchaseReceiptState } from './mail/MailPurchaseReceipt';
 import { PurchaseCountField, PurchaseNotice, PurchasePlaneStatus } from './mail/PurchaseCountField';
 import { invalidatePurchaseQuery, purchaseRejection, usePurchaseCount, usePurchaseQueryIssue } from './mail/usePurchaseCount';
 import '../styles/inbox.css';
@@ -43,11 +48,20 @@ function sourceLabel(sourceId: PublicSourceId, text: ReturnType<typeof useText>)
   }
 }
 
-function formatLease(expiresAt: string | null | undefined, noExpiry: string, expiresLabel: string) {
-  if (!expiresAt) return noExpiry;
+function formatCompactLease(expiresAt: string | null | undefined, language: string, noExpiry: string, expiresLabel: string) {
+  if (!expiresAt) return { short: noExpiry, full: noExpiry };
   const stamp = new Date(expiresAt);
-  if (Number.isNaN(stamp.getTime())) return noExpiry;
-  return expiresLabel.replace('{time}', stamp.toLocaleString());
+  if (Number.isNaN(stamp.getTime())) return { short: noExpiry, full: noExpiry };
+  const shortTime = stamp.toLocaleString(language, {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+  return {
+    short: expiresLabel.replace('{time}', shortTime),
+    full: expiresLabel.replace('{time}', stamp.toLocaleString(language))
+  };
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -84,6 +98,7 @@ export function publicSourceErrorMessage(message: string, text: ReturnType<typeo
 
 export function PublicMailboxesPage() {
   const text = useText();
+  const language = useAppStore((state) => state.language);
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
   const planeOpen = planes.data?.public_enabled !== false;
@@ -94,6 +109,7 @@ export function PublicMailboxesPage() {
   const [credential, setCredentialChoice] = useState<PublicCredentialOrigin>('site');
   const [userSecret, setUserSecret] = useState('');
   const [mobileStep, setMobileStep] = useState<'mailboxes' | 'messages' | 'detail'>('mailboxes');
+  const [receipt, setReceipt] = useState<MailPurchaseReceiptState | null>(null);
 
   const checkPurchase = planes.data?.public_enabled === true;
   const sourcesQuery = useQuery({
@@ -180,8 +196,22 @@ export function PublicMailboxesPage() {
     retry: false,
     onSuccess: async (result, request) => {
       const firstId = firstPurchasedMailboxId(result?.items, request.count);
-      if (firstId) toast.success(labels.publicBuySuccess.replace('{count}', String(request.count)));
-      else toast.error(labels.buyUnconfirmed);
+      if (firstId && Array.isArray(result?.items)) {
+        toast.success(labels.publicBuySuccess.replace('{count}', String(request.count)));
+        setReceipt({
+          kind: 'batch',
+          items: result.items.map((item) => ({
+            id: item.id,
+            address: item.address || '',
+            label: item.address || `#${item.id}`,
+            badge: sourceLabel(item.source_id || request.source_id, text),
+            expiresAt: item.expires_at
+          }))
+        });
+      } else {
+        toast.error(labels.buyUnconfirmed);
+        setReceipt({ kind: 'unconfirmed' });
+      }
       await refreshBoxes();
       if (firstId) {
         setSelectedMailboxId(firstId);
@@ -195,7 +225,10 @@ export function PublicMailboxesPage() {
       }
       const message = purchaseRejection(error);
       toast.error(message ? publicSourceErrorMessage(message, text) : labels.buyUnconfirmed);
-      if (!message) return refreshBoxes();
+      if (!message) {
+        setReceipt({ kind: 'unconfirmed' });
+        return refreshBoxes();
+      }
     }
   });
 
@@ -233,136 +266,158 @@ export function PublicMailboxesPage() {
               <p>{text.placeholders.publicPageDesc}</p>
             </div>
           </div>
-          <div className="inbox-section-heading">
-            <p>{text.placeholders.publicSources}</p>
-            {!sourceIssue && <span>{sources.length}</span>}
-          </div>
-          {sourceIssue && <PurchaseNotice issue={sourceIssue} />}
-          {!sourceIssue && sources.length === 0 && (
-            <PurchaseNotice issue={{ message: labels.publicSourcesEmpty, retry: () => sourcesQuery.refetch({ cancelRefetch: false }) }} />
-          )}
-          {/* 核对中保留键盘焦点，但不允许按过期的来源选项切换凭证方式。 */}
-          {!sourceIssue?.retry && sources.length > 0 && (
-            <div className="grid gap-2">
-              {sources.map((row) => (
-                <button
-                  key={row.source_id}
-                  type="button"
-                  aria-disabled={!!sourceIssue}
-                  className={`mailbox-row mailbox-row-select-only ${selectedSourceId === row.source_id ? 'mailbox-row-active' : ''}`}
+
+          {receipt ? (
+            <MailPurchaseReceipt
+              receipt={receipt}
+              selectedId={selectedMailboxId}
+              onSelect={(id) => {
+                setSelectedMailboxId(id);
+                setMobileStep('messages');
+              }}
+              onClose={() => setReceipt(null)}
+              onRefresh={() => { void boxesQuery.refetch(); }}
+              refreshing={boxesQuery.isFetching}
+            />
+          ) : null}
+
+          <div className="mail-shelf-panel">
+            <div className="mail-shelf-head">
+              <span className="text-xs font-semibold text-[var(--foreground)]">{text.placeholders.publicSources}</span>
+              {!sourceIssue && <span className="mail-source-count">{sources.length}</span>}
+            </div>
+            {sourceIssue && <PurchaseNotice issue={sourceIssue} />}
+            {!sourceIssue && sources.length === 0 && (
+              <PurchaseNotice issue={{ message: labels.publicSourcesEmpty, retry: () => sourcesQuery.refetch({ cancelRefetch: false }) }} />
+            )}
+            {/* 核对中保留键盘焦点，但不允许按过期的来源选项切换凭证方式。 */}
+            {!sourceIssue?.retry && sources.length > 0 && (
+              <div className="public-source-grid">
+                {sources.map((row) => {
+                  const isSelected = selectedSourceId === row.source_id;
+                  const modeLabel = row.credential_mode === 'none'
+                    ? text.adminPlaceholders.credentialModeNone
+                    : row.credential_mode === 'user_only'
+                      ? text.adminPlaceholders.credentialModeUserOnly
+                      : text.adminPlaceholders.credentialModeSiteOrUser;
+                  return (
+                    <button
+                      key={row.source_id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      aria-disabled={!!sourceIssue}
+                      className={`public-source-card ${isSelected ? 'is-selected' : ''}`}
+                      onClick={() => {
+                        if (sourceIssue) return;
+                        setSelectedSourceId(row.source_id);
+                        setCredentialChoice(row.credential_mode === 'none' ? 'none' : row.credential_mode === 'user_only' ? 'user' : 'site');
+                        setUserSecret('');
+                        setMobileStep('mailboxes');
+                      }}
+                    >
+                      <span className="public-source-name">{sourceLabel(row.source_id, text)}</span>
+                      <span className="public-source-mode">{modeLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {!sourceIssue && selectedSourceId && !selectedSource && sources.length > 0 && (
+              <p role="status" className="text-xs text-[var(--muted)]">{labels.publicSourceGone}</p>
+            )}
+            {selectedSource ? (
+              <div className="public-order-grid">
+                {selectedSource.credential_mode !== 'none' ? (
+                  <div className="public-cred-box">
+                    {selectedSource.credential_mode === 'site_or_user' ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          size="sm"
+                          variant={needsSiteKey ? 'primary' : 'secondary'}
+                          aria-pressed={needsSiteKey}
+                          disabled={!!sourceIssue}
+                          onClick={() => setCredentialChoice('site')}
+                        >
+                          {text.placeholders.publicUseSite}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={needsUserKey ? 'primary' : 'secondary'}
+                          aria-pressed={needsUserKey}
+                          disabled={!!sourceIssue}
+                          onClick={() => setCredentialChoice('user')}
+                        >
+                          {text.placeholders.publicUseMine}
+                        </Button>
+                      </div>
+                    ) : null}
+                    {needsUserKey ? (
+                      <div className="grid gap-2">
+                        {!sourceIssue && (
+                          <p className="text-xs text-[var(--muted)]" role="status">
+                            {userConfigured ? labels.publicCredentialConfigured : labels.publicNeedMyCredential}
+                          </p>
+                        )}
+                        <label className="grid gap-1 text-xs">
+                          <span className="text-[var(--muted)]">{text.placeholders.publicMyCredential}</span>
+                          <Input
+                            controlSize="sm"
+                            type="password"
+                            autoComplete="off"
+                            value={userSecret}
+                            placeholder={text.placeholders.publicCredentialPlaceholder}
+                            onChange={(event) => setUserSecret(event.target.value)}
+                          />
+                        </label>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!!sourceIssue || !userSecret.trim() || saveCredential.isPending}
+                          loading={saveCredential.isPending}
+                          onClick={() => saveCredential.mutate()}
+                        >
+                          {text.placeholders.publicSaveCredential}
+                        </Button>
+                      </div>
+                    ) : null}
+                    {!sourceIssue && needsSiteKey && !siteConfigured && (
+                      <p role="status" className="text-xs text-[var(--warn)]">{labels.publicNeedSiteCredential}</p>
+                    )}
+                  </div>
+                ) : null}
+                <PurchaseCountField quantity={quantity} available={!sourceIssue && credentialReady} />
+                <label className="grid gap-1 text-sm">
+                  <span className="text-[var(--muted)]">{labels.publicTtlHours}</span>
+                  <Input
+                    controlSize="sm"
+                    type="number"
+                    min={sourceIssue ? undefined : ttlMin}
+                    max={sourceIssue ? undefined : ttlMax}
+                    invalid={!sourceIssue && !ttlValid}
+                    value={String(ttlHours)}
+                    onChange={(event) => setTtlHours(clamp(Number(event.target.value), ttlMin, ttlMax))}
+                  />
+                </label>
+                {!sourceIssue && (
+                  <p className="text-xs text-[var(--muted)]">
+                    {labels.publicTtlRange.replace('{min}', String(ttlMin)).replace('{max}', String(ttlMax))}
+                  </p>
+                )}
+                <Button
+                  className="w-full"
+                  disabled={buyDisabled}
+                  loading={purchase.isPending}
                   onClick={() => {
-                    if (sourceIssue) return;
-                    setSelectedSourceId(row.source_id);
-                    setCredentialChoice(row.credential_mode === 'none' ? 'none' : row.credential_mode === 'user_only' ? 'user' : 'site');
-                    setUserSecret('');
-                    setMobileStep('mailboxes');
+                    if (buyDisabled) return;
+                    purchase.mutate({ source_id: selectedSource.source_id, count: quantity.count, ttl_hours: ttlHours, credential });
                   }}
                 >
-                  <span className="mailbox-row-main">
-                    <span className="min-w-0 flex-1 truncate font-medium">{sourceLabel(row.source_id, text)}</span>
-                    <span className="badge shrink-0">
-                      {row.credential_mode === 'none'
-                        ? text.adminPlaceholders.credentialModeNone
-                        : row.credential_mode === 'user_only'
-                          ? text.adminPlaceholders.credentialModeUserOnly
-                          : text.adminPlaceholders.credentialModeSiteOrUser}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          {!sourceIssue && selectedSourceId && !selectedSource && sources.length > 0 && (
-            <p role="status" className="text-xs text-[var(--muted)]">{labels.publicSourceGone}</p>
-          )}
-          {selectedSource ? (
-            <div className="grid min-w-0 gap-2">
-              {selectedSource.credential_mode !== 'none' ? (
-                <>
-                  {selectedSource.credential_mode === 'site_or_user' ? (
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        variant={needsSiteKey ? 'primary' : 'secondary'}
-                        aria-pressed={needsSiteKey}
-                        disabled={!!sourceIssue}
-                        onClick={() => setCredentialChoice('site')}
-                      >
-                        {text.placeholders.publicUseSite}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant={needsUserKey ? 'primary' : 'secondary'}
-                        aria-pressed={needsUserKey}
-                        disabled={!!sourceIssue}
-                        onClick={() => setCredentialChoice('user')}
-                      >
-                        {text.placeholders.publicUseMine}
-                      </Button>
-                    </div>
-                  ) : null}
-                  {needsUserKey ? (
-                    <div className="grid gap-2">
-                      {!sourceIssue && (
-                        <p className="text-sm text-[var(--muted)]" role="status">
-                          {userConfigured ? labels.publicCredentialConfigured : labels.publicNeedMyCredential}
-                        </p>
-                      )}
-                      <label className="grid gap-1 text-sm">
-                        <span className="text-[var(--muted)]">{text.placeholders.publicMyCredential}</span>
-                        <Input
-                          controlSize="sm"
-                          type="password"
-                          autoComplete="off"
-                          value={userSecret}
-                          placeholder={text.placeholders.publicCredentialPlaceholder}
-                          onChange={(event) => setUserSecret(event.target.value)}
-                        />
-                      </label>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={!!sourceIssue || !userSecret.trim() || saveCredential.isPending}
-                        loading={saveCredential.isPending}
-                        onClick={() => saveCredential.mutate()}
-                      >
-                        {text.placeholders.publicSaveCredential}
-                      </Button>
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-              {!sourceIssue && needsSiteKey && !siteConfigured && (
-                <p role="status" className="text-xs text-[var(--muted)]">{labels.publicNeedSiteCredential}</p>
-              )}
-              <PurchaseCountField quantity={quantity} available={!sourceIssue && credentialReady} />
-              <label className="grid gap-1 text-sm">
-                <span className="text-[var(--muted)]">{labels.publicTtlHours}</span>
-                <Input
-                  controlSize="sm"
-                  type="number"
-                  min={sourceIssue ? undefined : ttlMin}
-                  max={sourceIssue ? undefined : ttlMax}
-                  invalid={!sourceIssue && !ttlValid}
-                  value={String(ttlHours)}
-                  onChange={(event) => setTtlHours(clamp(Number(event.target.value), ttlMin, ttlMax))}
-                />
-              </label>
-              {!sourceIssue && <p className="text-xs text-[var(--muted)]">
-                {labels.publicTtlRange.replace('{min}', String(ttlMin)).replace('{max}', String(ttlMax))}
-              </p>}
-              <Button
-                disabled={buyDisabled}
-                loading={purchase.isPending}
-                onClick={() => {
-                  if (buyDisabled) return;
-                  purchase.mutate({ source_id: selectedSource.source_id, count: quantity.count, ttl_hours: ttlHours, credential });
-                }}
-              >
-                {quantity.submitLabel}
-              </Button>
-            </div>
-          ) : null}
+                  {quantity.submitLabel}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+
           <div className="inbox-section-heading">
             <p>{text.placeholders.publicBoxes}</p>
             <span>{boxes.length}</span>
@@ -370,35 +425,61 @@ export function PublicMailboxesPage() {
           {boxes.length === 0 ? (
             <EmptyState variant="quiet" label={text.placeholders.publicNoBoxes} />
           ) : (
-            <div className="grid gap-2">
-              {boxes.map((row) => (
-                <div
-                  key={row.id}
-                  className={`mailbox-row mailbox-row-select-only ${selectedMailboxId === row.id ? 'mailbox-row-active' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="mailbox-row-main"
-                    onClick={() => {
-                      setSelectedMailboxId(row.id);
-                      setMobileStep('messages');
-                    }}
+            <div className="grid gap-1.5">
+              {boxes.map((row) => {
+                const lease = formatCompactLease(
+                  row.expires_at,
+                  language,
+                  text.placeholders.leaseNoExpiry,
+                  text.placeholders.leaseExpires
+                );
+                return (
+                  <div
+                    key={row.id}
+                    className={`mailbox-row mailbox-row-compact ${selectedMailboxId === row.id ? 'mailbox-row-active' : ''}`}
                   >
-                    <span className="min-w-0 flex-1 truncate font-medium">{row.address}</span>
-                    <span className="badge shrink-0">
-                      {formatLease(row.expires_at, text.placeholders.leaseNoExpiry, text.placeholders.leaseExpires)}
-                    </span>
-                  </button>
-                  <IconButton
-                    title={text.common.delete}
-                    className="shrink-0"
-                    onClick={() => removeBox.mutate(row.id)}
-                    disabled={removeBox.isPending}
-                  >
-                    <Trash2 size={14} />
-                  </IconButton>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      className="mailbox-row-main"
+                      onClick={() => {
+                        setSelectedMailboxId(row.id);
+                        setMobileStep('messages');
+                      }}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{row.address}</span>
+                        <span className="mail-row-submeta" title={lease.full}>
+                          {row.source_id ? (
+                            <span className="mail-inline-chip">{sourceLabel(row.source_id, text)}</span>
+                          ) : null}
+                          <span>{lease.short}</span>
+                        </span>
+                      </span>
+                    </button>
+                    <IconButton
+                      title={labels.copyAddress}
+                      className="shrink-0"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void copy(row.address, {
+                          event,
+                          toastMessage: labels.addressCopied
+                        });
+                      }}
+                    >
+                      <Copy size={13} aria-hidden="true" />
+                    </IconButton>
+                    <IconButton
+                      title={text.common.delete}
+                      className="shrink-0"
+                      onClick={() => removeBox.mutate(row.id)}
+                      disabled={removeBox.isPending}
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                );
+              })}
             </div>
           )}
         </>
@@ -406,18 +487,45 @@ export function PublicMailboxesPage() {
       middle={(
         <>
           <div className="panel-header inbox-column-header">
-            <div>
+            <div className="min-w-0 flex-1">
+              {selectedBox ? (
+                <button
+                  type="button"
+                  className="btn-ghost inbox-mobile-back mb-1"
+                  onClick={() => {
+                    setSelectedMailboxId(null);
+                    setSelectedMessageId(null);
+                    setMobileStep('mailboxes');
+                  }}
+                >
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  {labels.backToBoxes}
+                </button>
+              ) : null}
               <h2>{text.inbox.messages}</h2>
-              <p>{selectedBox ? selectedBox.address : text.placeholders.publicPickBox}</p>
+              <p className="truncate">{selectedBox ? selectedBox.address : text.placeholders.publicPickBox}</p>
             </div>
             {selectedBox ? (
-              <IconButton
-                title={text.common.refresh}
-                className={mailQuery.isFetching ? 'is-refetching' : ''}
-                onClick={() => mailQuery.refetch()}
-              >
-                <RefreshCw size={16} />
-              </IconButton>
+              <div className="flex shrink-0 items-center gap-1">
+                <IconButton
+                  title={labels.copyAddress}
+                  onClick={(event) => {
+                    void copy(selectedBox.address, {
+                      event,
+                      toastMessage: labels.addressCopied
+                    });
+                  }}
+                >
+                  <Copy size={15} aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  title={text.common.refresh}
+                  className={mailQuery.isFetching ? 'is-refetching' : ''}
+                  onClick={() => mailQuery.refetch()}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                </IconButton>
+              </div>
             ) : null}
           </div>
           {!selectedBox ? (
@@ -438,9 +546,24 @@ export function PublicMailboxesPage() {
                     setMobileStep('detail');
                   }}
                 >
-                  <span className="mailbox-row-main">
-                    <span className="min-w-0 flex-1 truncate font-medium">{message.subject || text.common.noSubject}</span>
-                    <span className="text-xs text-[var(--muted)]">{message.from_address}</span>
+                  <span className="public-msg-row">
+                    <SenderBrandAvatar
+                      fromAddress={message.from_address}
+                      fromName={message.from_name}
+                      size="sm"
+                    />
+                    <span className="grid min-w-0 gap-0.5">
+                      <span className="public-msg-top">
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--foreground)]">
+                          {message.subject || text.common.noSubject}
+                        </span>
+                        {message.created_at ? (
+                          <span className="public-msg-time">{relativeTime(message.created_at)}</span>
+                        ) : null}
+                      </span>
+                      <span className="public-msg-from">{message.from_name || message.from_address}</span>
+                      {message.preview ? <span className="public-msg-snippet">{message.preview}</span> : null}
+                    </span>
                   </span>
                 </button>
               ))}
@@ -454,6 +577,10 @@ export function PublicMailboxesPage() {
           loading={Boolean(selectedMessageId) && detailQuery.isLoading}
           error={detailQuery.error}
           onRetry={() => detailQuery.refetch()}
+          onBack={() => {
+            setSelectedMessageId(null);
+            setMobileStep('messages');
+          }}
         />
       )}
     />
@@ -464,50 +591,134 @@ function PublicMessageDetail({
   message,
   loading,
   error,
-  onRetry
+  onRetry,
+  onBack
 }: {
   message?: MessageDetail;
   loading: boolean;
   error?: unknown;
   onRetry?: () => void;
+  onBack?: () => void;
 }) {
   const text = useText();
-  if (loading) return <EmptyState variant="fill" label={text.common.loading} />;
-  if (error) {
+  const language = useAppStore((state) => state.language);
+  const [bodyMode, setBodyMode] = useState<'html' | 'text'>('html');
+
+  useEffect(() => {
+    setBodyMode('html');
+  }, [message?.id]);
+
+  if (loading) {
     return (
-      <div className="grid gap-3">
-        <EmptyState variant="fill" label={error instanceof Error ? error.message : text.common.retry} />
-        {onRetry ? (
-          <Button size="sm" variant="secondary" onClick={onRetry}>
-            {text.common.retry}
-          </Button>
-        ) : null}
-      </div>
+      <aside className="panel mail-detail-panel min-h-96" aria-busy="true">
+        <span className="sr-only" role="status" aria-live="polite">{text.common.loading}</span>
+        <div className="mail-detail-skeleton" aria-hidden="true">
+          <div className="panel-header mail-detail-skeleton-header">
+            <div className="mail-detail-title-row">
+              <span className="mail-skeleton-line mail-detail-skeleton-avatar" />
+              <span className="mail-skeleton-stack mail-detail-skeleton-title-stack">
+                <span className="mail-skeleton-line mail-detail-skeleton-subject" />
+                <span className="mail-skeleton-line mail-detail-skeleton-from" />
+              </span>
+            </div>
+          </div>
+          <div className="mail-detail-skeleton-meta">
+            <span className="mail-skeleton-line mail-detail-skeleton-meta-line" />
+            <span className="mail-skeleton-line mail-detail-skeleton-meta-line mail-detail-skeleton-meta-line-short" />
+          </div>
+          <div className="mail-detail-skeleton-body">
+            <span className="mail-skeleton-line mail-detail-skeleton-body-line" />
+            <span className="mail-skeleton-line mail-detail-skeleton-body-line mail-detail-skeleton-body-line-wide" />
+            <span className="mail-skeleton-line mail-detail-skeleton-body-line mail-detail-skeleton-body-line-medium" />
+          </div>
+        </div>
+      </aside>
     );
   }
-  if (!message) return <EmptyState variant="fill" label={text.inbox.selectMessage} />;
+  if (error) {
+    return (
+      <aside className="panel mail-detail-panel mail-detail-empty">
+        <div className="grid gap-3 place-items-center text-center">
+          <EmptyState label={error instanceof Error ? error.message : text.common.retry} />
+          {onRetry ? (
+            <Button size="sm" variant="secondary" onClick={onRetry}>
+              {text.common.retry}
+            </Button>
+          ) : null}
+        </div>
+      </aside>
+    );
+  }
+  if (!message) {
+    return <aside className="panel mail-detail-panel mail-detail-empty text-sm text-[var(--muted)]">{text.inbox.selectMessage}</aside>;
+  }
+
+  const code = extractCode(message);
   const hasHtml = Boolean(message.html_content?.trim());
+  const hasText = Boolean(message.text_content?.trim());
+  const showHtml = hasHtml && (bodyMode === 'html' || !hasText);
+
   return (
     <aside className="panel mail-detail-panel min-h-96">
+      {onBack ? (
+        <button className="btn-ghost inbox-mobile-back" type="button" onClick={onBack}>
+          <ArrowLeft size={14} aria-hidden="true" />
+          {text.placeholders.backToMessages}
+        </button>
+      ) : null}
       <div className="panel-header">
-        <div>
-          <h2 className="truncate">{message.subject || text.common.noSubject}</h2>
-          <p className="truncate">{message.from_name || message.from_address}</p>
+        <div className="mail-detail-title-row">
+          <SenderBrandAvatar
+            fromAddress={message.from_address}
+            fromName={message.from_name}
+            size="lg"
+            className="mail-detail-avatar"
+          />
+          <div className="min-w-0">
+            <h2 className="truncate">{message.subject || text.common.noSubject}</h2>
+            <p className="truncate">{message.from_name || message.from_address}</p>
+          </div>
         </div>
       </div>
       <div className="mb-3 grid gap-1 text-xs text-[var(--muted)]">
-        <div>To: {message.recipient}</div>
-        <div>{new Date(message.created_at).toLocaleString()}</div>
+        <div>{text.shared.to}: {message.recipient}</div>
+        <div>{new Date(message.created_at).toLocaleString(language)}</div>
       </div>
-      {hasHtml ? (
+      {code ? (
+        <div className="message-code-row">
+          <VerificationCodeCopyButton code={code} />
+        </div>
+      ) : null}
+      {hasHtml && hasText ? (
+        <div className="public-detail-toolbar">
+          <div className="inline-flex gap-1 rounded-md border border-[var(--border)] bg-[var(--soft)] p-0.5">
+            <button
+              type="button"
+              className={`rounded px-2.5 py-1 text-xs font-medium ${showHtml ? 'bg-[var(--panel)] text-[var(--foreground)] shadow-xs' : 'text-[var(--muted)]'}`}
+              onClick={() => setBodyMode('html')}
+            >
+              {text.placeholders.viewHtml}
+            </button>
+            <button
+              type="button"
+              className={`rounded px-2.5 py-1 text-xs font-medium ${!showHtml ? 'bg-[var(--panel)] text-[var(--foreground)] shadow-xs' : 'text-[var(--muted)]'}`}
+              onClick={() => setBodyMode('text')}
+            >
+              {text.placeholders.viewText}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {showHtml ? (
         <iframe
           className="message-frame"
           title={`${text.inbox.messages}: ${message.subject || text.common.noSubject}`}
+          aria-label={`${text.inbox.messages}: ${message.subject || text.common.noSubject}`}
           sandbox="allow-downloads"
           referrerPolicy="no-referrer"
           srcDoc={buildEmailSrcDoc(message.html_content || '')}
         />
-      ) : message.text_content ? (
+      ) : hasText ? (
         <div className="message-rendered-text">{message.text_content}</div>
       ) : (
         <EmptyState variant="quiet" label={text.inbox.empty} />

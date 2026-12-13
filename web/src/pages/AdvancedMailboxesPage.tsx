@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Copy } from 'lucide-react';
 import { toast } from 'sonner';
-import { EmptyState } from '../components/shared';
+import { EmptyState, IconButton } from '../components/shared';
 import { Button } from '../components/ui';
 import { ConnectionMessagePanel, type MobileMailStage } from '../features/remote-mailbox/ConnectionMessagePanel';
 import {
@@ -11,10 +12,13 @@ import {
 } from '../features/remote-mailbox/remoteMailboxApi';
 import type { RemoteConnection, RemoteFamily } from '../features/remote-mailbox/types';
 import { useAdvancedCatalog, useMailPlanes } from '../hooks/useMailPlanes';
+import { copy } from '../lib/clipboard';
 import { queryKeys } from '../lib/queryKeys';
 import { isSelfBoundConnection, PURCHASABLE_FAMILY, remoteFamilyLabel } from '../lib/remoteFamilies';
 import { useText } from '../locales';
+import { useAppStore } from '../store';
 import { MailPlaneLayout } from './mail/MailPlaneLayout';
+import { MailPurchaseReceipt, type MailPurchaseReceiptState } from './mail/MailPurchaseReceipt';
 import { PurchaseCountField, PurchaseNotice, PurchasePlaneStatus } from './mail/PurchaseCountField';
 import { invalidatePurchaseQuery, purchaseRejection, usePurchaseCount, usePurchaseQueryIssue } from './mail/usePurchaseCount';
 import { firstPurchasedMailboxId } from '../lib/walletPurchase';
@@ -28,15 +32,25 @@ function hostedFamilyOf(connection: RemoteConnection): RemoteFamily {
     : 'outlook';
 }
 
-function formatLease(expiresAt: string | null | undefined, noExpiry: string, expiresLabel: string) {
-  if (!expiresAt) return noExpiry;
+function formatCompactLease(expiresAt: string | null | undefined, language: string, noExpiry: string, expiresLabel: string) {
+  if (!expiresAt) return { short: noExpiry, full: noExpiry };
   const stamp = new Date(expiresAt);
-  if (Number.isNaN(stamp.getTime())) return noExpiry;
-  return expiresLabel.replace('{time}', stamp.toLocaleString());
+  if (Number.isNaN(stamp.getTime())) return { short: noExpiry, full: noExpiry };
+  const shortTime = stamp.toLocaleString(language, {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+  return {
+    short: expiresLabel.replace('{time}', shortTime),
+    full: expiresLabel.replace('{time}', stamp.toLocaleString(language))
+  };
 }
 
 export function AdvancedMailboxesPage() {
   const text = useText();
+  const language = useAppStore((state) => state.language);
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
   const planeOpen = planes.data?.advanced_enabled !== false;
@@ -46,6 +60,7 @@ export function AdvancedMailboxesPage() {
   const [selectedSiteId, setSelectedSiteId] = useState<number | null>(null);
   const [selectedMineId, setSelectedMineId] = useState<number | null>(null);
   const [mobileStage, setMobileStage] = useState<MobileMailStage>('list');
+  const [receipt, setReceipt] = useState<MailPurchaseReceiptState | null>(null);
 
   const gmailConnections = useQuery({
     queryKey: remoteMailboxKeys.connections('gmail'),
@@ -113,8 +128,22 @@ export function AdvancedMailboxesPage() {
     retry: false,
     onSuccess: async (result, count) => {
       const firstId = firstPurchasedMailboxId(result?.items, count);
-      if (firstId) toast.success(labels.buySuccess.replace('{count}', String(count)));
-      else toast.error(labels.buyUnconfirmed);
+      if (firstId && Array.isArray(result?.items)) {
+        toast.success(labels.buySuccess.replace('{count}', String(count)));
+        setReceipt({
+          kind: 'batch',
+          items: result.items.map((item) => ({
+            id: item.id,
+            address: item.address || '',
+            label: item.address || `#${item.id}`,
+            badge: remoteFamilyLabel(PURCHASABLE_FAMILY, text),
+            expiresAt: item.expires_at
+          }))
+        });
+      } else {
+        toast.error(labels.buyUnconfirmed);
+        setReceipt({ kind: 'unconfirmed' });
+      }
       await refreshPurchase();
       if (firstId) {
         setSelectedSiteId(firstId);
@@ -134,7 +163,10 @@ export function AdvancedMailboxesPage() {
         return;
       }
       toast.error(message || labels.buyUnconfirmed);
-      if (!message) return refreshPurchase();
+      if (!message) {
+        setReceipt({ kind: 'unconfirmed' });
+        return refreshPurchase();
+      }
     }
   });
   const buyDisabled = !!saleIssue || !quantity.valid || purchase.isPending;
@@ -178,9 +210,10 @@ export function AdvancedMailboxesPage() {
               <p>{text.placeholders.advancedDesc}</p>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant={activeSource === 'site' ? 'primary' : 'secondary'}
+          <div className="mail-source-switcher" role="group" aria-label={text.page['advanced-mailboxes']}>
+            <button
+              type="button"
+              className={`mail-source-switcher-btn ${activeSource === 'site' ? 'is-active' : ''}`}
               disabled={!onSale}
               aria-pressed={activeSource === 'site'}
               onClick={() => {
@@ -189,62 +222,53 @@ export function AdvancedMailboxesPage() {
                 setMobileStage('list');
               }}
             >
-              {text.placeholders.siteAdvanced}
-            </Button>
-            <Button
-              variant={activeSource === 'mine' ? 'primary' : 'secondary'}
+              <span className="truncate">{text.placeholders.siteAdvanced}</span>
+              <span className="mail-source-count">{siteRows.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`mail-source-switcher-btn ${activeSource === 'mine' ? 'is-active' : ''}`}
               aria-pressed={activeSource === 'mine'}
               onClick={() => {
                 setSource('mine');
                 setMobileStage('list');
               }}
             >
-              {text.placeholders.mineAdvanced}
-            </Button>
+              <span className="truncate">{text.placeholders.mineAdvanced}</span>
+              <span className="mail-source-count">{mineRows.length}</span>
+            </button>
           </div>
           {saleIssue && <PurchaseNotice issue={saleIssue} />}
           {activeSource === 'site' ? (
             <>
-              <div className="inbox-section-heading">
-                <p>{text.placeholders.siteRented}</p>
-                <span>{siteRows.length}</span>
-              </div>
-              {siteRows.length === 0 ? (
-                <EmptyState variant="quiet" label={text.placeholders.siteRentedEmpty} />
-              ) : (
-                <div className="grid gap-2">
-                  {siteRows.map((row) => (
-                    <div
-                      key={row.id}
-                      className={`mailbox-row mailbox-row-select-only ${selectedSiteId === row.id ? 'mailbox-row-active' : ''}`}
-                    >
-                      <button
-                        type="button"
-                        className="mailbox-row-main"
-                        onClick={() => {
-                          setSelectedSiteId(row.id);
-                          setMobileStage('list');
-                        }}
-                      >
-                        <span className="min-w-0 flex-1 truncate font-medium">{row.display_name || row.address}</span>
-                        <span className="badge shrink-0">
-                          {formatLease(row.expires_at, text.placeholders.leaseNoExpiry, text.placeholders.leaseExpires)}
-                        </span>
-                      </button>
-                    </div>
-                  ))}
+              {receipt ? (
+                <MailPurchaseReceipt
+                  receipt={receipt}
+                  selectedId={selectedSiteId}
+                  onSelect={(id) => {
+                    setSelectedSiteId(id);
+                    setMobileStage('list');
+                  }}
+                  onClose={() => setReceipt(null)}
+                  onRefresh={() => { void outlookConnections.refetch(); }}
+                  refreshing={outlookConnections.isFetching}
+                />
+              ) : null}
+
+              <div className="mail-shelf-panel">
+                <div className="mail-shelf-head">
+                  <span className="text-xs font-semibold text-[var(--foreground)]">
+                    {text.placeholders.siteShelf} · {remoteFamilyLabel(PURCHASABLE_FAMILY, text)}
+                  </span>
+                  {!saleIssue && (
+                    <span className={`mail-shelf-stock-pill ${(outlook?.available ?? 0) === 0 ? 'is-empty' : ''}`}>
+                      {labels.availableCount.replace('{count}', String(outlook?.available))}
+                    </span>
+                  )}
                 </div>
-              )}
-              <div className="inbox-section-heading">
-                <p>{text.placeholders.siteShelf}</p>
-                <span>{remoteFamilyLabel(PURCHASABLE_FAMILY, text)}</span>
-              </div>
-              <div className="grid min-w-0 gap-2">
-                {!saleIssue && <p className="text-sm text-[var(--muted)]">
-                  {labels.availableCount.replace('{count}', String(outlook?.available))}
-                </p>}
                 <PurchaseCountField quantity={quantity} available={!saleIssue} stock={outlook?.available} />
                 <Button
+                  className="w-full"
                   disabled={buyDisabled}
                   loading={purchase.isPending}
                   onClick={() => {
@@ -254,28 +278,108 @@ export function AdvancedMailboxesPage() {
                   {quantity.submitLabel}
                 </Button>
               </div>
+
+              <div className="inbox-section-heading">
+                <p>{text.placeholders.siteRented}</p>
+                <span>{siteRows.length}</span>
+              </div>
+              {siteRows.length === 0 ? (
+                <EmptyState variant="quiet" label={text.placeholders.siteRentedEmpty} />
+              ) : (
+                <div className="grid gap-1.5">
+                  {siteRows.map((row) => {
+                    const lease = formatCompactLease(
+                      row.expires_at,
+                      language,
+                      text.placeholders.leaseNoExpiry,
+                      text.placeholders.leaseExpires
+                    );
+                    const fam = hostedFamilyOf(row);
+                    return (
+                      <div
+                        key={row.id}
+                        className={`mailbox-row mailbox-row-compact ${selectedSiteId === row.id ? 'mailbox-row-active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="mailbox-row-main"
+                          onClick={() => {
+                            setSelectedSiteId(row.id);
+                            setMobileStage('list');
+                          }}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">{row.display_name || row.address}</span>
+                            <span className="mail-row-submeta" title={lease.full}>
+                              <span className="mail-inline-chip">{remoteFamilyLabel(fam, text)}</span>
+                              <span>{lease.short}</span>
+                            </span>
+                          </span>
+                        </button>
+                        <IconButton
+                          title={labels.copyAddress}
+                          className="shrink-0"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void copy(row.address, {
+                              event,
+                              toastMessage: labels.addressCopied
+                            });
+                          }}
+                        >
+                          <Copy size={13} aria-hidden="true" />
+                        </IconButton>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </>
           ) : mineRows.length === 0 ? (
             <EmptyState variant="quiet" label={text.placeholders.advancedMineEmpty} />
           ) : (
-            <div className="grid gap-2">
-              {mineRows.map((row) => (
-                <div
-                  key={row.id}
-                  className={`mailbox-row mailbox-row-select-only ${selectedMineId === row.id ? 'mailbox-row-active' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="mailbox-row-main"
-                    onClick={() => {
-                      setSelectedMineId(row.id);
-                      setMobileStage('list');
-                    }}
+            <div className="grid gap-1.5">
+              {mineRows.map((row) => {
+                const fam = hostedFamilyOf(row);
+                return (
+                  <div
+                    key={row.id}
+                    className={`mailbox-row mailbox-row-compact ${selectedMineId === row.id ? 'mailbox-row-active' : ''}`}
                   >
-                    <span className="min-w-0 flex-1 truncate font-medium">{row.display_name || row.address}</span>
-                  </button>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      className="mailbox-row-main"
+                      onClick={() => {
+                        setSelectedMineId(row.id);
+                        setMobileStage('list');
+                      }}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{row.display_name || row.address}</span>
+                        <span className="mail-row-submeta">
+                          <span className="mail-inline-chip">{remoteFamilyLabel(fam, text)}</span>
+                          {row.display_name && row.display_name !== row.address ? (
+                            <span className="truncate">{row.address}</span>
+                          ) : null}
+                        </span>
+                      </span>
+                    </button>
+                    <IconButton
+                      title={labels.copyAddress}
+                      className="shrink-0"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void copy(row.address, {
+                          event,
+                          toastMessage: labels.addressCopied
+                        });
+                      }}
+                    >
+                      <Copy size={13} aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                );
+              })}
             </div>
           )}
         </>
