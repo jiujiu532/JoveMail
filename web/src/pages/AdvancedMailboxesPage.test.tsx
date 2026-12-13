@@ -23,20 +23,27 @@ const usage = (daily: number) => [
 const success = (data: unknown) => Response.json({ success: true, data });
 
 async function settle() {
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  if (vi.isFakeTimers()) await act(async () => vi.advanceTimersByTimeAsync(1));
+  else await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
+async function advance(ms: number) {
+  await act(async () => vi.advanceTimersByTimeAsync(ms));
+  await settle();
 }
 
 describe('AdvancedMailboxesPage availability', () => {
   let client: QueryClient;
   let root: Root;
   let container: HTMLDivElement;
-  const post = vi.fn<(body: unknown) => Response>();
+  const post = vi.fn<(body: unknown) => Response | Promise<Response>>();
   const getCatalog = vi.fn<() => Response | Promise<Response>>();
+  const getUsage = vi.fn<() => Response | Promise<Response>>();
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     useAppStore.setState({ language: 'zh-CN' });
-    client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } } });
     client.setQueryData(queryKeys.me, { user: { role: 'user' } });
     client.setQueryData(queryKeys.mailPlanes, planes);
     client.setQueryData(queryKeys.quotaUsage, usage(5));
@@ -45,11 +52,12 @@ describe('AdvancedMailboxesPage availability', () => {
     client.setQueryData(remoteMailboxKeys.connections('outlook'), []);
     post.mockReset();
     getCatalog.mockReset().mockImplementation(() => success(catalog));
+    getUsage.mockReset().mockImplementation(() => success(usage(5)));
     vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
       if (path === '/api/advanced-catalog/purchase' && init.method === 'POST') return post(JSON.parse(String(init.body)));
       if (path === '/api/advanced-catalog') return getCatalog();
       if (path === '/api/mail-planes') return success(planes);
-      if (path === '/api/quota/usage') return success(usage(5));
+      if (path === '/api/quota/usage') return getUsage();
       if (path === '/api/remote-connections?family=outlook') return success([]);
       throw new Error(`Unexpected request: ${path}`);
     }));
@@ -62,6 +70,8 @@ describe('AdvancedMailboxesPage availability', () => {
     act(() => root.unmount());
     container.remove();
     client.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
   });
@@ -153,22 +163,136 @@ describe('AdvancedMailboxesPage availability', () => {
     expect(count().value).toBe('2');
   });
 
-  it('refreshes expired reads together and never resubmits the preserved order', async () => {
+  it('pauses while hidden, coalesces overdue reads on return and leaves a slow catalog request alone', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const visibility = (value: boolean) => act(() => {
+      hidden.mockReturnValue(value);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await renderPage();
     changeCount('4');
-    const expired = { updatedAt: Date.now() - 60_000 };
-    act(() => {
-      client.setQueryData(queryKeys.mailPlanes, planes, expired);
-      client.setQueryData(queryKeys.quotaUsage, usage(5), expired);
-      client.setQueryData(queryKeys.advancedCatalog, catalog, expired);
-    });
-    await settle();
+    let finish!: (response: Response) => void;
+    getCatalog.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    visibility(true);
+    await advance(65_000);
+    expect(fetch).not.toHaveBeenCalled();
+    visibility(false);
+    await advance(5);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(container.textContent).toContain(zhCN.placeholders.buyLoading);
+    expect(container.textContent).not.toMatch(/3–5|本站库存 8|已过期|重试/);
     expect(button('抽取').disabled).toBe(true);
-    expect(container.textContent).not.toMatch(/3–5|本站库存 8/);
-    await act(async () => button(zhCN.common.retry).click());
+    visibility(true);
+    visibility(false);
+    await act(async () => client.invalidateQueries({ queryKey: queryKeys.advancedCatalog, refetchType: 'none' }));
+    await advance(100);
+    expect(getCatalog).toHaveBeenCalledOnce();
+    await act(async () => finish(success(catalog)));
     await settle();
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(count().value).toBe('4');
+    expect(button('抽取').disabled).toBe(false);
+    await act(async () => root.render(null));
+    await advance(65_000);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('renews only due conditions over 65 seconds, keeping the focused order as daily availability falls', async () => {
+    vi.useFakeTimers();
+    await renderPage();
+    const input = count();
+    changeCount('4');
+    changeCount('3');
+    input.focus();
+    for (const daily of [5, 5, 2, 0]) {
+      getUsage.mockImplementationOnce(() => success(usage(daily)));
+      await advance(15_100);
+      expect(container.textContent).toContain('本站库存 8');
+      expect(container.textContent).toContain(`今日可建 ${daily}`);
+      expect(container.textContent).not.toMatch(/已过期|重试|3–[02]/);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe('3');
+      expect(button('抽取').disabled).toBe(daily < 3);
+      if (daily < 3) act(() => button('抽取').click());
+    }
+    await advance(5_000);
+    expect(getUsage).toHaveBeenCalledTimes(4);
+    expect(getCatalog).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(10);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse a pre-purchase renewal as the post-purchase stock and quota check', async () => {
+    vi.useFakeTimers();
+    await renderPage();
+    await advance(14_000);
+    let purchased!: (response: Response) => void;
+    let oldCatalog!: (response: Response) => void;
+    let oldUsage!: (response: Response) => void;
+    post.mockReturnValueOnce(new Promise((resolve) => { purchased = resolve; }));
+    getCatalog.mockReturnValueOnce(new Promise((resolve) => { oldCatalog = resolve; }))
+      .mockImplementationOnce(() => success({ items: [{ ...catalog.items[0], available: 5 }] }));
+    getUsage.mockReturnValueOnce(new Promise((resolve) => { oldUsage = resolve; }))
+      .mockImplementationOnce(() => success(usage(2)));
+    await act(async () => button('抽取 3 只').click());
+    await advance(1_100);
+    await act(async () => purchased(success({ items: [{ id: 1 }, { id: 2 }, { id: 3 }] })));
+    await settle();
+    expect(getCatalog).toHaveBeenCalledOnce();
+    expect(getUsage).toHaveBeenCalledOnce();
+    expect(button('抽取').disabled).toBe(true);
+    await act(async () => {
+      oldCatalog(success(catalog));
+      oldUsage(success(usage(5)));
+    });
+    await settle();
+    expect(getCatalog).toHaveBeenCalledTimes(2);
+    expect(getUsage).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('本站库存 5');
+    expect(container.textContent).toContain('今日可建 2');
+    expect(button('抽取').disabled).toBe(true);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it('rechecks an early quota reset once and requires manual recovery if the server still returns the old period', async () => {
+    vi.useFakeTimers();
+    const [holding, daily] = usage(5);
+    const snapshot = [holding, { ...daily, reset_at: new Date(Date.now() + 4_000).toISOString() }];
+    client.setQueryData(queryKeys.quotaUsage, snapshot);
+    getUsage.mockImplementationOnce(() => success(snapshot));
+    await renderPage();
+    await advance(3_900);
+    expect(fetch).not.toHaveBeenCalled();
+    await advance(200);
+    expect(getUsage).toHaveBeenCalledOnce();
+    expect(button('抽取').disabled).toBe(true);
+    expect(container.textContent).toContain(zhCN.placeholders.buyUnknown);
+    await advance(16_000);
+    expect(getUsage).toHaveBeenCalledOnce();
+    await act(async () => button(zhCN.common.retry).click());
+    await settle();
+    expect(getUsage).toHaveBeenCalledTimes(2);
+    expect(getCatalog).toHaveBeenCalledOnce();
+    expect(button('抽取').disabled).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('only renews the switch while closed, then resumes catalog reads without waking exempt quota', async () => {
+    vi.useFakeTimers();
+    client.setQueryData(queryKeys.me, { user: { role: 'admin' } });
+    client.setQueryData(queryKeys.mailPlanes, { ...planes, advanced_enabled: false });
+    await renderPage(false);
+    await advance(20_000);
+    expect(fetch).not.toHaveBeenCalled();
+    await advance(10_100);
+    await settle();
+    expect(getCatalog).toHaveBeenCalledOnce();
+    act(() => button(zhCN.placeholders.siteAdvanced).click());
+    await advance(15_100);
+    expect(getCatalog).toHaveBeenCalledTimes(2);
+    expect(getUsage).not.toHaveBeenCalled();
     expect(button('抽取').disabled).toBe(false);
     expect(post).not.toHaveBeenCalled();
   });
@@ -241,6 +365,28 @@ describe('AdvancedMailboxesPage availability', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it('does not turn an incomplete catalog into a confirmed stop of sales or keep re-reading it', async () => {
+    vi.useFakeTimers();
+    await renderPage();
+    changeCount('4');
+    const input = count();
+    input.focus();
+    getCatalog.mockImplementationOnce(() => success({}));
+    await advance(15_100);
+    await advance(15_100);
+    expect(getCatalog).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain(zhCN.placeholders.buyUnknown);
+    expect(button(zhCN.placeholders.siteAdvanced).getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement).toBe(input);
+    expect(button('抽取').disabled).toBe(true);
+    await act(async () => button(zhCN.common.retry).click());
+    await settle();
+    expect(getCatalog).toHaveBeenCalledTimes(2);
+    expect(input.value).toBe('4');
+    expect(button('抽取').disabled).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('does not reopen a confirmed off-sale source just because the list contains a lease', async () => {
     client.setQueryData(remoteMailboxKeys.connections('outlook'), [
       { id: 2, address: 'rented@example.test', access_mode: 'pool', provider_kind: 'outlook_graph' }
@@ -249,6 +395,10 @@ describe('AdvancedMailboxesPage availability', () => {
     act(() => client.setQueryData(queryKeys.advancedCatalog, { items: [] }));
     await settle();
     expect(button(zhCN.placeholders.siteAdvanced).disabled).toBe(true);
+    expect(button(zhCN.placeholders.mineAdvanced).getAttribute('aria-pressed')).toBe('true');
+    expect(container.textContent).not.toContain('rented@example.test');
+    act(() => client.setQueryData(queryKeys.advancedCatalog, {}));
+    await settle();
     expect(button(zhCN.placeholders.mineAdvanced).getAttribute('aria-pressed')).toBe('true');
     expect(container.textContent).not.toContain('rented@example.test');
     expect(post).not.toHaveBeenCalled();

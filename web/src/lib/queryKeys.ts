@@ -2,6 +2,7 @@ export const queryKeys = {
   me: ['me'] as const,
   installStatus: ['install-status'] as const,
   publicStats: ['public-stats'] as const,
+  stats: ['stats'] as const,
   userOnboarding: ['user-onboarding'] as const,
   plans: ['plans'] as const,
   quotaUsage: ['quota-usage'] as const,
@@ -26,7 +27,8 @@ export const queryKeys = {
   loginSettingsEmailDelivery: (deliveryId: number | string | null) => ['login-settings', 'email-delivery', deliveryId] as const,
   domains: {
     all: ['domains-all'] as const,
-    available: ['domains-available'] as const
+    available: ['domains-available'] as const,
+    availableFor: (apiKey = '') => ['domains-available', apiKey] as const
   },
   donate: {
     me: ['donate-rewards-me'] as const

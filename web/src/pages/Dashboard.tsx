@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Activity, AlertTriangle, Globe2, Inbox, MailPlus } from 'lucide-react';
-import type { AppNotification, PlanDTO, QuotaUsageItem, User } from '../api';
+import type { AppNotification, DomainAvailability, PlanDTO, QuotaUsageItem, User } from '../api';
 import { api, quotaDimensionLabelKey } from '../api';
 import type { TimeseriesStats } from '../types';
 import { useText } from '../locales';
@@ -9,6 +9,8 @@ import { LineChart } from '../components/charts/LineChart';
 import { displayName } from '../lib/userDisplay';
 import { getStats } from '../lib/openapiClient';
 import { queryKeys } from '../lib/queryKeys';
+import { useAvailableDomains, validDomainList } from './inbox/useInboxQueries';
+import { domainAvailabilityGroups, domainSupportsAddressType } from './inbox/utils';
 import '../styles/dashboard.css';
 
 const CORE_QUOTA_DIMENSIONS = [
@@ -21,14 +23,31 @@ const CORE_QUOTA_DIMENSIONS = [
   'storage_bytes'
 ] as const;
 
+function publicDomainMetric(data: DomainAvailability | undefined, text: ReturnType<typeof useText>['dashboard']) {
+  if (!validDomainList(data)) return;
+  if (data.public_unavailable_reason?.trim()) return { count: 0, hint: text.publicDomainsRestricted };
+  // 保留私用的域也可能是 public 模式，不能把 private_domains 合入公开池。
+  const { publicDomains } = domainAvailabilityGroups(data);
+  const usable = publicDomains.filter((domain) => domainSupportsAddressType(domain, 'root') || domainSupportsAddressType(domain, 'subdomain'));
+  if (!usable.length) return { count: 0, hint: text.publicDomainsHint };
+  const hasRoot = usable.some((domain) => domainSupportsAddressType(domain, 'root'));
+  return { count: usable.length, hint: hasRoot ? undefined : text.publicDomainsWildcard };
+}
+
 export function Dashboard({ user }: { user: User }) {
   const text = useText();
+  const count = (value?: number) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value : text.dashboard.metricUnavailable;
 
   const stats = useQuery({
-    queryKey: ['stats'],
-    queryFn: getStats,
+    queryKey: queryKeys.stats,
+    // 离页后取消旧读，防止建箱前的慢响应覆盖收件箱刚设置的失效标记。
+    queryFn: ({ signal }) => getStats(signal),
     staleTime: 30_000,
   });
+  const domains = useAvailableDomains();
+  const counts = stats.isSuccess && stats.fetchStatus === 'idle' ? stats.data : undefined;
+  const pool = domains.isSuccess && domains.fetchStatus === 'idle' ? publicDomainMetric(domains.data, text.dashboard) : undefined;
 
   const timeseries = useQuery({
     queryKey: ['stats-timeseries'],
@@ -102,27 +121,24 @@ export function Dashboard({ user }: { user: User }) {
         </div>
       )}
 
-      {stats.isError && (
+      {(stats.isError || domains.isError) && (
         <div className="dashboard-alert dashboard-alert-critical">
           <AlertTriangle size={16} />
-          <span>{text.dashboard.statsError}</span>
-          <button className="btn-ghost" style={{ marginLeft: 'auto' }} onClick={() => stats.refetch()}>
+          <span>{stats.isError ? text.dashboard.statsError : text.dashboard.publicDomainsError}</span>
+          <button className="btn-ghost" style={{ marginLeft: 'auto' }} onClick={() => {
+            if (stats.isError) void stats.refetch();
+            if (domains.isError) void domains.refetch();
+          }}>
             {text.dashboard.retry}
           </button>
         </div>
       )}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Metric icon={Inbox} label={text.dashboard.mailboxesTotal} value={stats.data?.mailboxes ?? 0} loading={stats.isLoading} />
-        <Metric
-          icon={Globe2}
-          label={text.dashboard.publicMailboxes}
-          value={stats.data?.public_domains ?? 0}
-          loading={stats.isLoading}
-          hint={!stats.isLoading && (stats.data?.public_domains ?? 0) === 0 ? text.dashboard.publicDomainsHint : undefined}
-        />
-        <Metric icon={MailPlus} label={text.dashboard.messagesTotal} value={stats.data?.messages ?? 0} loading={stats.isLoading} />
-        <Metric icon={Activity} label={text.dashboard.apiCalls} value={stats.data?.api_calls_today ?? 0} loading={stats.isLoading} />
+        <Metric icon={Inbox} label={text.dashboard.mailboxesTotal} value={count(counts?.held_domain_mailboxes)} loading={stats.isFetching} />
+        <Metric icon={Globe2} label={text.dashboard.publicMailboxes} value={count(pool?.count)} loading={domains.isFetching} hint={pool?.hint} />
+        <Metric icon={MailPlus} label={text.dashboard.messagesTotal} value={count(counts?.messages)} loading={stats.isFetching} />
+        <Metric icon={Activity} label={text.dashboard.apiCalls} value={count(counts?.api_calls_today)} loading={stats.isFetching} />
       </div>
 
       {quotaUsage.isSuccess && quotaUsage.data && (
@@ -153,7 +169,7 @@ export function Dashboard({ user }: { user: User }) {
               return (
                 <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] px-3 py-2" key={dimension}>
                   <span className="text-sm text-[var(--muted)]">
-                    {(labelKey && text.pricing.dimension[labelKey]) || dimension}
+                    {dimension === 'mailboxes_total' ? text.dashboard.mailboxQuotaUsed : (labelKey && text.pricing.dimension[labelKey]) || dimension}
                   </span>
                   {dimension === 'storage_bytes' && item.accounting_ready === false ? (
                     <span className="text-sm text-[var(--muted)]">{text.dashboard.storageAccounting}</span>

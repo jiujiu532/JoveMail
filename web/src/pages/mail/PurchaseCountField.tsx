@@ -3,18 +3,18 @@ import { Button, Input } from '../../components/ui';
 import { useText } from '../../locales';
 import type { useMailPlanes } from '../../hooks/useMailPlanes';
 import { PlaneClosedNotice } from './MailPlaneLayout';
-import { purchaseQueryIssue, type PurchaseIssue, type usePurchaseCount } from './usePurchaseCount';
+import { usePurchaseQueryIssue, type PurchaseIssue, type usePurchaseCount } from './usePurchaseCount';
 
 type Quantity = ReturnType<typeof usePurchaseCount>;
 
-// 缓存中的关闭开关仍阻止申请，但失效后只允许重读开关，不能据此断言管理员未开放。
+// 缓存中的关闭开关仍阻止申请，到期只重读开关，不能据旧值断言管理员未开放。
 export function PurchasePlaneStatus({ planes, title, description }: {
   planes: ReturnType<typeof useMailPlanes>;
   title: string;
   description: string;
 }) {
   const labels = useText().placeholders;
-  const issue = purchaseQueryIssue(labels, [{ query: planes, failure: labels.buyRulesFailed }]);
+  const issue = usePurchaseQueryIssue(labels, [{ query: planes, failure: labels.buyRulesFailed }]);
   return issue ? <PurchaseNotice issue={issue} /> : <PlaneClosedNotice title={title} description={description} />;
 }
 

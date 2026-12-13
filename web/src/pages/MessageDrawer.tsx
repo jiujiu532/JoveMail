@@ -43,13 +43,13 @@ export function MessageDrawer({
         </div>
       </div>
       <div className="mb-3 grid gap-1 text-xs text-[var(--muted)]">
-        <div>To: {message.recipient}</div>
+        <div>{text.shared.to}: {message.recipient}</div>
         <div>{new Date(message.created_at).toLocaleString()}</div>
       </div>
       {code && <div className="message-code-row"><VerificationCodeCopyButton code={code} /></div>}
       <div className="message-download-row mb-3" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <a className="btn-secondary btn-sm" href={`/api/email/${message.id}/raw`} target="_blank" rel="noreferrer">
-          下载 EML
+          {text.inbox.downloadEml}
         </a>
       </div>
       {message.attachments && message.attachments.length > 0 && <MessageAttachmentList attachments={message.attachments} />}

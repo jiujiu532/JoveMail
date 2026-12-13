@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { EmptyState } from '../components/shared';
@@ -16,7 +16,7 @@ import { isSelfBoundConnection, PURCHASABLE_FAMILY, remoteFamilyLabel } from '..
 import { useText } from '../locales';
 import { MailPlaneLayout } from './mail/MailPlaneLayout';
 import { PurchaseCountField, PurchaseNotice, PurchasePlaneStatus } from './mail/PurchaseCountField';
-import { purchaseQueryIssue, purchaseRejection, usePurchaseCount } from './mail/usePurchaseCount';
+import { invalidatePurchaseQuery, purchaseRejection, usePurchaseCount, usePurchaseQueryIssue } from './mail/usePurchaseCount';
 import { firstPurchasedMailboxId } from '../lib/walletPurchase';
 import { ApiError } from '../api';
 import '../styles/inbox.css';
@@ -40,7 +40,8 @@ export function AdvancedMailboxesPage() {
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
   const planeOpen = planes.data?.advanced_enabled !== false;
-  const catalog = useAdvancedCatalog(planeOpen);
+  const checkPurchase = planes.data?.advanced_enabled === true;
+  const catalog = useAdvancedCatalog(checkPurchase);
   const [source, setSource] = useState<'site' | 'mine'>('mine');
   const [selectedSiteId, setSelectedSiteId] = useState<number | null>(null);
   const [selectedMineId, setSelectedMineId] = useState<number | null>(null);
@@ -76,32 +77,34 @@ export function AdvancedMailboxesPage() {
   const onSale = outlook?.sell_enabled === true;
   const quantity = usePurchaseCount({
     plane: 'advanced', min: planes.data?.advanced_buy_min, max: planes.data?.advanced_buy_max, stock: outlook?.available
-  }, planeOpen);
-  const catalogIssue = purchaseQueryIssue(labels, [
+  }, checkPurchase);
+  const catalogIncomplete = !Array.isArray(catalog.data?.items) || (onSale && quantity.missing === 'stock')
+    || catalogItems.some((item) => !item?.family || typeof item.sell_enabled !== 'boolean');
+  const catalogIssue = usePurchaseQueryIssue(labels, [
     {
       query: planes, failure: labels.buyRulesFailed,
-      incomplete: planes.data?.advanced_enabled !== true || quantity.missing === 'rules'
+      incomplete: !checkPurchase || quantity.missing === 'rules'
     },
-    {
-      query: catalog, failure: labels.catalogFailed,
-      incomplete: !Array.isArray(catalog.data?.items) || (onSale && quantity.missing === 'stock')
-        || catalogItems.some((item) => !item?.family || typeof item.sell_enabled !== 'boolean')
-    }
+    { query: catalog, failure: labels.catalogFailed, incomplete: catalogIncomplete }
   ], quantity.issue);
   const saleIssue = catalogIssue ?? (onSale ? undefined : {
     message: catalogItems.some((item) => item.sell_enabled) ? labels.onlyOutlookPurchasable : labels.siteNotOnSale,
-    retry: () => catalog.refetch()
+    retry: () => catalog.refetch({ cancelRefetch: false })
   });
-  // 读取失败时沿用上次开售状态供读信；明确停售时不能由存量租约重新开放入口。
-  const activeSource = source === 'site' && onSale ? 'site' : 'mine';
+  // 目录不完整时保留原选项供读信，但不能恢复上次明确停售时已撤下的来源。
+  const offSale = !catalogIncomplete && !onSale;
+  const activeSource = offSale ? 'mine' : source;
+  useEffect(() => {
+    if (offSale && source === 'site') setSource('mine');
+  }, [offSale, source]);
   const selectedSite = siteRows.find((row) => row.id === selectedSiteId) ?? null;
   const selectedMine = mineRows.find((row) => row.id === selectedMineId) ?? null;
   const selected = activeSource === 'site' ? selectedSite : selectedMine;
   const selectedFamily: RemoteFamily | null = selected ? hostedFamilyOf(selected) : null;
 
   const refreshPurchase = () => Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.advancedCatalog }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage }),
+    invalidatePurchaseQuery(queryClient, queryKeys.advancedCatalog),
+    invalidatePurchaseQuery(queryClient, queryKeys.quotaUsage),
     queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.connections('outlook') })
   ]);
   const purchase = useMutation({
@@ -121,13 +124,13 @@ export function AdvancedMailboxesPage() {
     },
     onError: (error: Error) => {
       if (error instanceof ApiError && error.quota) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
+        void invalidatePurchaseQuery(queryClient, queryKeys.quotaUsage);
         return;
       }
       const message = purchaseRejection(error);
       if (message === 'not enough available inventory') {
         toast.error(labels.buyWholeOrderFailed);
-        void catalog.refetch();
+        void invalidatePurchaseQuery(queryClient, queryKeys.advancedCatalog);
         return;
       }
       toast.error(message || labels.buyUnconfirmed);

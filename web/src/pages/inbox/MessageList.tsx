@@ -51,7 +51,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
     <div className="inbox-list-section inbox-message-list-section">
       <div className="inbox-section-heading">
         <p>{text.inbox.messages}</p>
-        <span>{formatCount(text.inbox.messageCount, total)}</span>
+        <span>{formatCount(total === 1 ? text.inbox.messageCountOne : text.inbox.messageCount, total)}</span>
       </div>
       <motion.div
         ref={ref}

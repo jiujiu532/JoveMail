@@ -57,7 +57,7 @@ export function MailboxList({
     <div className="inbox-list-section inbox-mailbox-list-section">
       <div className="inbox-section-heading">
         <p>{text.inbox.myMailboxes}</p>
-        <span>{formatCount(text.inbox.mailboxCount, total)}</span>
+        <span>{formatCount(total === 1 ? text.inbox.mailboxCountOne : text.inbox.mailboxCount, total)}</span>
       </div>
       <div className="inbox-search">
         <Search size={15} className="shrink-0 text-[var(--muted)]" />

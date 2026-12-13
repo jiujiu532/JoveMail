@@ -228,13 +228,10 @@ function DomainSelect({ text, language, value, addressType, privateOptions, publ
     pillLabel: addressType === 'subdomain' ? text.inbox.availableParentDomain : text.domains.modePublic,
     random: true
   };
-  const selected = privateOptions.find((option) => option.value === value)
+  // 指定域失效时保留原选择，不能把申请悄悄改成随机域。
+  const selected: DomainSelectOption = privateOptions.find((option) => option.value === value)
     ?? publicOptions.find((option) => option.value === value)
-    ?? defaultOption;
-
-  useEffect(() => {
-    if (value && value !== selected.value) onChange('');
-  }, [onChange, selected.value, value]);
+    ?? (value ? { value, label: value, mode: 'available' } : defaultOption);
 
   useEffect(() => {
     if (!open) return;

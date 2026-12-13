@@ -7,18 +7,19 @@ import { notifySuccess } from '../../lib/feedback';
 import type { ApiSchema } from '../../lib/openapiClient';
 import { queryKeys } from '../../lib/queryKeys';
 import { validRange } from '../../lib/walletPurchase';
-import { purchaseQueryIssue, usePurchaseCount } from '../mail/usePurchaseCount';
+import { invalidatePurchaseQuery, usePurchaseCount, usePurchaseQueryIssue } from '../mail/usePurchaseCount';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import type { MeResponse } from '../../types';
 import type { InboxText } from './types';
-import type { useInboxQueries } from './useInboxQueries';
+import { invalidateMailboxInventory, type useInboxQueries } from './useInboxQueries';
 import { domainSupportsAddressType, isConflictError, MAX_GENERATE_EMAIL_CONFLICT_RETRIES } from './utils';
 
 type MailboxGenerationOptions = {
   apiKey: string;
   planes: ReturnType<typeof useMailPlanes>;
   domainsQuery: ReturnType<typeof useInboxQueries>['domains'];
+  hasDomainList: boolean;
   availabilityGroups: { publicDomains: PublicDomainItem[]; privateDomains: PublicDomainItem[] };
   onGenerated: (kind: 'single' | 'batch') => void;
   showMailboxes: () => void;
@@ -102,7 +103,7 @@ async function requestMailboxes(request: GenerationRequest, apiKey: string): Pro
 }
 
 export function useMailboxGeneration({
-  apiKey, planes, domainsQuery, availabilityGroups, onGenerated, showMailboxes
+  apiKey, planes, domainsQuery, hasDomainList, availabilityGroups, onGenerated, showMailboxes
 }: MailboxGenerationOptions) {
   const queryClient = useQueryClient();
   const text = useText();
@@ -133,21 +134,21 @@ export function useMailboxGeneration({
   const rules = planes.data;
   const quantity = usePurchaseCount({
     plane: 'domain', min: rules?.domain_buy_min, max: rules?.domain_buy_max, publicDomain
-  }, rules?.domain_enabled !== false);
+  }, rules?.domain_enabled === true);
   const ttlMin = rules?.domain_ttl_min_hours ?? 0;
   const ttlMax = rules?.domain_ttl_max_hours ?? 0;
   const ttlHours = enteredTtl ?? ttlMin;
-  const rulesIssue = purchaseQueryIssue(text.placeholders, [
+  const rulesIssue = usePurchaseQueryIssue(text.placeholders, [
     {
       query: planes, failure: text.placeholders.buyRulesFailed,
       incomplete: rules?.domain_enabled !== true || quantity.missing === 'rules'
         || !validRange(rules?.domain_ttl_min_hours, rules?.domain_ttl_max_hours, 0)
     },
     {
-      query: domainsQuery, failure: text.inbox.domainLoadFailed,
-      incomplete: [...modes].some((mode) => mode !== 'public' && mode !== 'private')
+      query: domainsQuery, failure: text.inbox.domainLoadFailed, manual: !!apiKey,
+      incomplete: !hasDomainList
     }
-  ], quantity.issue);
+  ], quantity.issue) ?? (domainName && !modes.size ? { message: text.inbox.selectedDomainGone } : undefined);
 
   const { mutate, reset, isPending } = useMutation({
     // 回执只保留在本页；请求结束后立即解除对 mutation 结果的引用。
@@ -166,10 +167,8 @@ export function useMailboxGeneration({
     retryDelay: (failureCount) => Math.min(500 * 2 ** failureCount, 2000),
     onSuccess: (result, request) => {
       if (pending.current !== request) return;
-      queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
-      queryClient.invalidateQueries({ queryKey: ['mailbox-stats'] });
+      invalidateMailboxInventory(queryClient, apiKey);
       queryClient.invalidateQueries({ queryKey: queryKeys.userOnboarding });
-      queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
       if (result.kind !== 'single') {
         setReceipt(result);
         showMailboxes();
@@ -184,7 +183,7 @@ export function useMailboxGeneration({
     onError: (error, request) => {
       if (pending.current !== request) return;
       if (error instanceof ApiError && error.quota) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
+        void invalidatePurchaseQuery(queryClient, queryKeys.quotaUsage);
         return;
       }
       toast.error(rejectionMessage(error, text));

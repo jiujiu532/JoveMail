@@ -10,10 +10,12 @@ import { queryKeys } from '../../lib/queryKeys';
 import { clearUserSession } from '../../lib/queryClient';
 import zhCN from '../../locales/zh-CN';
 import { useAppStore } from '../../store';
+import { Dashboard } from '../Dashboard';
 import { InboxPage } from '../InboxPage';
 
-vi.mock('./useActiveMailboxStream', () => ({ useActiveMailboxStream: vi.fn() }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('../../lib/dissolve', () => ({ dissolveElement: vi.fn() }));
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
 const user: User = {
   id: 1, email: 'new@example.test', nickname: 'new', role: 'user', enabled: true,
@@ -75,6 +77,7 @@ describe('InboxPage mailbox generation', () => {
   let client: QueryClient;
   let root: Root;
   let container: HTMLDivElement;
+  let stream: ReadableStreamDefaultController<Uint8Array>;
   const post = vi.fn<(path: string, body: unknown) => Promise<Response>>();
   const list = vi.fn<(page: number) => Response>();
   const onboarding = vi.fn<(init: RequestInit) => Response>();
@@ -89,6 +92,10 @@ describe('InboxPage mailbox generation', () => {
     client.setQueryData(queryKeys.me, { installed: true, user });
     client.setQueryData(queryKeys.mailPlanes, planes);
     client.setQueryData(['domains-available', ''], { domains: ['example.test'] });
+    vi.spyOn(openApi, 'getAvailableDomains').mockResolvedValue({
+      domains: ['example.test'], private_domains: [],
+      public_domains: [{ id: 1, domain: 'example.test', mode: 'public', message_count: 0 }]
+    });
     client.setQueryData(queryKeys.quotaUsage, domainQuota);
     post.mockReset();
     onboarding.mockReset();
@@ -100,11 +107,20 @@ describe('InboxPage mailbox generation', () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
       const url = new URL(path, 'https://example.test');
       if (init.method === 'POST') return post(path, JSON.parse(String(init.body)));
+      if (init.method === 'DELETE' && url.pathname === '/api/mailboxes/1') return success({ deleted: true });
       switch (url.pathname) {
+        case '/api/mail-planes': return success(planes);
+        case '/api/notifications': return success([]);
         case '/api/mailboxes': return list(Number(url.searchParams.get('page')));
         case '/api/mailboxes/stats': return success(null);
         case '/api/quota/usage': return success(domainQuota);
         case '/api/user/onboarding': return onboarding(init);
+        case '/api/inbox-stream': return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller;
+            init.signal?.addEventListener('abort', () => controller.close());
+          }
+        }));
         case '/api/emails': return emails(url.searchParams.get('email'));
         case '/api/email/second-message': return success({ ...message, text_content: 'Only in the second mailbox' });
         default: throw new Error(`Unexpected request: ${path}`);
@@ -123,6 +139,7 @@ describe('InboxPage mailbox generation', () => {
     act(() => root.unmount());
     container.remove();
     client.clear();
+    vi.useRealTimers();
     useAppStore.getState().logout();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -138,6 +155,13 @@ describe('InboxPage mailbox generation', () => {
   const receipt = () => container.querySelector('.inbox-mailbox-column section[aria-labelledby]');
   const generate = () => button('[data-onboarding-target="create-mailbox"]');
   const numbers = () => container.querySelectorAll<HTMLInputElement>('.inbox-composer input[type="number"]');
+
+  function selectDomain(domain: string) {
+    act(() => button('.inbox-domain-trigger').click());
+    const option = Array.from(container.querySelectorAll<HTMLButtonElement>('.inbox-domain-option'))
+      .find((item) => item.textContent?.includes(domain))!;
+    act(() => option.click());
+  }
 
   async function submit(count: number, ttl = 0) {
     change(numbers()[0], String(count));
@@ -217,6 +241,39 @@ describe('InboxPage mailbox generation', () => {
       await act(async () => button('.mail-row-select').click());
       expect(container.querySelector('.inbox-detail-pane:not(.inbox-drilldown-hidden)')?.textContent).toContain('Only in the second mailbox');
     }
+  });
+
+  it.each([0, 1, 3])('localizes mailbox and message totals of %i', async (total) => {
+    const results = items.slice(0, total);
+    list.mockImplementationOnce(() => success({ page: 1, items: results, total }));
+    emails.mockImplementationOnce(() => success({
+      page: 1, items: results.map(({ id }) => ({ ...message, id: String(id) })), total
+    }));
+    change(container.querySelector<HTMLInputElement>('.inbox-search-input')!, 'test');
+    await act(async () => useAppStore.setState({ email: message.recipient }));
+    await settle();
+    const counts = () => Array.from(container.querySelectorAll('.inbox-list-section .inbox-section-heading > span'), (node) => node.textContent);
+    expect(counts()).toEqual([`${total} 个邮箱`, `${total} 封邮件`]);
+    act(() => useAppStore.setState({ language: 'en-US' }));
+    expect(counts()).toEqual(total === 1 ? ['1 mailbox', '1 message'] : [`${total} mailboxes`, `${total} messages`]);
+  });
+
+  it('translates the open message without changing its download URL or selected receipt row', async () => {
+    post.mockResolvedValueOnce(success({ items }));
+    await submit(3);
+    const second = button('.inbox-generation-receipt li:nth-child(2) button');
+    await act(async () => second.click());
+    await settle();
+    await act(async () => button('.mail-row-select').click());
+    await settle();
+    const download = () => container.querySelector(`.message-download-row a[href="/api/email/${message.id}/raw"]`);
+    expect(download()?.textContent).toBe('下载 EML');
+    expect(container.querySelector('.mail-detail-panel')?.textContent).toContain(`收件人: ${message.recipient}`);
+    act(() => useAppStore.setState({ language: 'en-US' }));
+    expect(download()?.textContent).toBe('Download EML');
+    expect(container.querySelector('.mail-detail-panel')?.textContent).toContain(`To: ${message.recipient}`);
+    expect(second.getAttribute('aria-current')).toBe('true');
+    expect(button('.mail-row-select').getAttribute('aria-current')).toBe('true');
   });
 
   it('lets a narrow reader back out of a failed message to the selected receipt row', async () => {
@@ -309,35 +366,136 @@ describe('InboxPage mailbox generation', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('allows an expired empty domain list to recover without replaying creation', async () => {
-    const domains = vi.spyOn(openApi, 'getAvailableDomains').mockResolvedValueOnce({
-      domains: ['example.test'], public_domains: [{ id: 1, domain: 'example.test', mode: 'public', message_count: 0 }], private_domains: []
-    });
+  it('automatically rechecks an expired empty domain list without replaying creation', async () => {
+    let finish!: () => void;
+    const domains = vi.mocked(openApi.getAvailableDomains).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({
+        domains: ['example.test'], public_domains: [{ id: 1, domain: 'example.test', mode: 'public', message_count: 0 }], private_domains: []
+      });
+    }));
     change(numbers()[0], '3');
     act(() => client.setQueryData(['domains-available', ''], { domains: [] }, { updatedAt: Date.now() - 20_000 }));
     await settle();
-    expect(container.textContent).toContain(zhCN.placeholders.buyStale);
+    expect(domains).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain(zhCN.placeholders.buyLoading);
     expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
     expect(generate().disabled).toBe(true);
-    await act(async () => button('.inbox-composer button.ui-button-secondary').click());
+    act(() => generate().click());
+    await act(async () => finish());
     await settle();
-    expect(domains).toHaveBeenCalledOnce();
     expect(numbers()[0].value).toBe('3');
     expect(generate().disabled).toBe(false);
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('keeps the selected receipt through an unknown domain response and a successful retry', async () => {
+  it('renews session conditions over 65 seconds without changing the draft or speeding up mailbox reads', async () => {
+    await act(async () => root.render(null));
+    vi.useFakeTimers();
+    await act(async () => root.render(<QueryClientProvider client={client}><InboxPage /></QueryClientProvider>));
+    await act(async () => vi.advanceTimersByTimeAsync(5));
+    vi.mocked(fetch).mockClear();
+    list.mockClear();
+    emails.mockClear();
+    const prefix = container.querySelector<HTMLInputElement>('.inbox-composer input')!;
+    change(prefix, 'kept');
+    change(numbers()[0], '3');
+    change(numbers()[1], '6');
+    selectDomain('example.test');
+    prefix.focus();
+    for (let tick = 1; tick <= 13; tick++) {
+      await act(async () => vi.advanceTimersByTimeAsync(5_020));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(openApi.getAvailableDomains).toHaveBeenCalledTimes(Math.floor(tick / 2));
+      expect(generate().disabled).toBe(false);
+      expect(document.activeElement).toBe(prefix);
+    }
+    const requests = vi.mocked(fetch).mock.calls.map(([path]) => path);
+    expect(requests.filter((path) => path === '/api/mail-planes')).toHaveLength(2);
+    expect(requests.filter((path) => path === '/api/quota/usage')).toHaveLength(4);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(emails).toHaveBeenCalledTimes(2);
+    expect(prefix.value).toBe('kept');
+    expect(numbers()[0].value).toBe('3');
+    expect(numbers()[1].value).toBe('6');
+    expect(button('.inbox-domain-trigger').textContent).toContain('example.test');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('requires a deliberate new selection when a chosen domain disappears on renewal', async () => {
+    selectDomain('example.test');
+    vi.mocked(openApi.getAvailableDomains).mockResolvedValueOnce({
+      domains: ['next.test'], public_domains: [{ id: 2, domain: 'next.test', mode: 'public', message_count: 0 }], private_domains: []
+    });
+    act(() => client.setQueryData(queryKeys.domains.availableFor(), { domains: ['example.test'] }, { updatedAt: Date.now() - 20_000 }));
+    await settle();
+    await settle();
+    expect(button('.inbox-domain-trigger').textContent).toContain('example.test');
+    expect(container.textContent).toContain('请重新选择域名');
+    expect(generate().disabled).toBe(true);
+    act(() => generate().click());
+    selectDomain('next.test');
+    expect(generate().disabled).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('invalidates only the submitted key and the session pool without adding a metered read', async () => {
+    const apiKey = 'explicit';
+    const active = queryKeys.domains.availableFor(apiKey);
+    const other = queryKeys.domains.availableFor('ignored');
+    client.setQueryData(active, { domains: ['example.test'] });
+    client.setQueryData(other, { domains: ['other.test'] });
+    await act(async () => useAppStore.setState({ apiKey }));
+    await settle();
+    post.mockResolvedValueOnce(success({ email: items[0].email }));
+    await submit(1);
+    expect(post).toHaveBeenCalledOnce();
+    expect(openApi.getAvailableDomains).not.toHaveBeenCalled();
+    expect(client.getQueryState(queryKeys.domains.availableFor())?.isInvalidated).toBe(true);
+    expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(active)?.isInvalidated).toBe(true);
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain(zhCN.placeholders.buyStale);
+  });
+
+  it('never auto-renews metered domain reads or silently replaces them with session reads', async () => {
+    const apiKey = 'explicit';
+    const key = queryKeys.domains.availableFor(apiKey);
+    client.setQueryData(key, { domains: ['example.test'] });
+    act(() => useAppStore.setState({ apiKey }));
+    await settle();
+    act(() => client.setQueryData(key, { domains: ['example.test'] }, { updatedAt: Date.now() - 20_000 }));
+    await settle();
+    expect(openApi.getAvailableDomains).not.toHaveBeenCalled();
+    act(() => client.setQueryData(queryKeys.mailPlanes, { ...planes, domain_enabled: false }));
+    await settle();
+    act(() => client.setQueryData(queryKeys.mailPlanes, planes));
+    await settle();
+    expect(openApi.getAvailableDomains).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(zhCN.placeholders.buyStale);
+    expect(generate().disabled).toBe(true);
+    await act(async () => button('.inbox-composer button.ui-button-secondary').click());
+    await settle();
+    expect(openApi.getAvailableDomains).toHaveBeenCalledExactlyOnceWith({ apiKey });
+    expect(generate().disabled).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {}, { public_domains: [{ mode: 'public' }] }, { domains: [null] },
+    { domains: ['example.test'], public_domains: null, private_domains: null },
+    { public_domains: [{ domain: 'example.test', mode: 'private' }], private_domains: [] },
+    { public_domains: [{ domain: 'example.test', mode: 'public', capabilities: [null] }], private_domains: [] },
+    { public_domains: [{ domain: 'example.test', mode: 'public' }], private_domains: [], public_unavailable_reason: 'blocked' }
+  ])('keeps the selected receipt through incomplete domains %j and a successful retry', async (data) => {
     post.mockResolvedValueOnce(success({ items }));
     await submit(3);
     await act(async () => button('.inbox-generation-receipt li:nth-child(2) button').click());
     await settle();
     await act(async () => button('.inbox-mobile-stepbar button').click());
-    const domains = vi.spyOn(openApi, 'getAvailableDomains').mockResolvedValueOnce({
-      domains: ['example.test'], public_domains: [{ id: 1, domain: 'example.test', mode: 'public', message_count: 0 }], private_domains: []
-    });
-    act(() => client.setQueryData(['domains-available', ''], {}));
+    const domains = vi.mocked(openApi.getAvailableDomains).mockClear();
+    act(() => client.setQueryData(queryKeys.domains.availableFor(), data, { updatedAt: Date.now() - 20_000 }));
     await settle();
+    expect(domains).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
     expect(generate().disabled).toBe(true);
     await act(async () => button('.inbox-composer [role="alert"] button').click());
@@ -347,6 +505,71 @@ describe('InboxPage mailbox generation', () => {
     expect(receipt()?.querySelector('[aria-current="true"]')?.textContent).toContain(items[1].email);
     expect(useAppStore.getState().email).toBe(items[1].email);
     expect(post).toHaveBeenCalledOnce();
+  });
+
+  async function sendMailEvents(...ids: string[]) {
+    await act(async () => {
+      for (const id of ids) {
+        const event = { ...message, id, from: message.from_address };
+        stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+      }
+    });
+  }
+
+  it('refreshes an idle inbox only for a message not already displayed', async () => {
+    await act(async () => useAppStore.setState({ email: message.recipient }));
+    await settle();
+    emails.mockClear();
+    await sendMailEvents(message.id);
+    expect(emails).not.toHaveBeenCalled();
+    await sendMailEvents('new-message');
+    await settle();
+    expect(emails).toHaveBeenCalledExactlyOnceWith(message.recipient);
+  });
+
+  it('refreshes on a new event after the initial list request has already failed', async () => {
+    emails.mockClear().mockReturnValueOnce(rejection('read failed'));
+    await act(async () => useAppStore.setState({ email: message.recipient }));
+    await settle();
+    expect(container.querySelector('.inbox-message-column')?.textContent).toContain('read failed');
+    await sendMailEvents(message.id);
+    await settle();
+    expect(emails).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('.mail-row-select')?.textContent).toContain(message.subject);
+  });
+
+  async function overlapMailRead(cached: boolean, ...ids: string[]) {
+    const queryKey = ['emails', message.recipient, 1, ''];
+    if (cached) client.setQueryData(queryKey, { page: 1, items: [] }, { updatedAt: 1 });
+    let respond!: (value: Response) => void;
+    emails.mockClear().mockReturnValueOnce(new Promise((resolve) => { respond = resolve; }));
+    await act(async () => useAppStore.setState({ email: message.recipient }));
+    const query = client.getQueryCache().find({ queryKey })!;
+    const pending = query.promise;
+    await sendMailEvents(...ids);
+    expect(toast.info).toHaveBeenCalledTimes(ids.length);
+    expect.soft(query.promise).toBe(pending);
+    expect(emails).toHaveBeenCalledOnce();
+    return respond;
+  }
+
+  it.each([false, true])('reads once more after overlapping mail events miss the in-flight page (cached=%s)', async (cached) => {
+    const respond = await overlapMailRead(cached, message.id, 'other', message.id);
+    await act(async () => respond(success({ page: 1, items: cached ? [message] : [] })));
+    await settle();
+    expect(emails).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('.mail-row-select')?.textContent).toContain(message.subject);
+  });
+
+  it.each(['included', 'error', 'switch', 'unmount'])('skips the follow-up mail read after %s', async (result) => {
+    const respond = await overlapMailRead(result === 'error', message.id);
+    if (result === 'switch') await act(async () => useAppStore.setState({ email: oldAddress }));
+    if (result === 'unmount') act(() => root.render(null));
+    await act(async () => respond(result === 'error' ? rejection('read failed') : success({
+      page: 1, items: result === 'included' ? [message] : []
+    })));
+    await settle();
+    expect(emails.mock.calls.filter(([email]) => email === message.recipient)).toHaveLength(1);
   });
 
   it('keeps waiting instructions on background checks and replaces them on mail read failure', async () => {
@@ -375,6 +598,56 @@ describe('InboxPage mailbox generation', () => {
     expect(container.textContent).toContain(zhCN.placeholders.planeClosed);
     expect(container.querySelector('.inbox-composer')).toBeNull();
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not let a late dashboard read from before generation mark the old count fresh again', async () => {
+    const stats = { domains: 0, public_domains: 0, api_keys: 0, mailboxes: 2, messages: 2, api_calls_today: 0, held_domain_mailboxes: 4 };
+    let resolveOld!: (result: typeof stats) => void;
+    const getStats = vi.spyOn(openApi, 'getStats')
+      .mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce({ ...stats, held_domain_mailboxes: 5 });
+    client.setQueryData(['stats-timeseries'], {});
+    client.setQueryData(queryKeys.plans, { plans: [] });
+    const dashboard = <QueryClientProvider client={client}><Dashboard user={user} /></QueryClientProvider>;
+    await act(async () => root.render(dashboard));
+    await act(async () => root.render(<QueryClientProvider client={client}><InboxPage /></QueryClientProvider>));
+    post.mockResolvedValueOnce(success({ email: items[0].email }));
+    await submit(1);
+    expect(post).toHaveBeenCalledOnce();
+    await act(async () => resolveOld(stats));
+    await act(async () => root.render(dashboard));
+    await settle();
+    expect(getStats).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(['stats'])).toMatchObject({ held_domain_mailboxes: 5 });
+  });
+
+  it.each(['single', 'batch', 'unconfirmed', 'delete'])('rechecks the personal dashboard on immediate return after %s', async (action) => {
+    const stats = { domains: 0, public_domains: 0, api_keys: 0, mailboxes: 2, messages: 2, api_calls_today: 0, held_domain_mailboxes: 4 };
+    client.setQueryData(['stats'], stats);
+    client.setQueryData(['domains-available', 'ignored'], { domains: ['other.test'] });
+    client.setQueryData(['stats-timeseries'], {});
+    client.setQueryData(queryKeys.plans, { plans: [] });
+    const refreshed = { ...stats, held_domain_mailboxes: action === 'delete' ? 3 : 5 };
+    const getStats = vi.spyOn(openApi, 'getStats').mockResolvedValue(refreshed);
+    const domains = vi.mocked(openApi.getAvailableDomains).mockResolvedValueOnce({ domains: [], public_domains: [], private_domains: [] });
+    if (action === 'delete') {
+      await act(async () => button('.mailbox-delete-btn').click());
+      await act(async () => button('.mailbox-delete-btn').click());
+      await settle();
+    } else {
+      post.mockResolvedValueOnce(success(action === 'single' ? { email: items[0].email } : { items: action === 'batch' ? items : [] }));
+      await submit(action === 'single' ? 1 : 3);
+    }
+    expect(client.getQueryState(['stats'])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(['domains-available', 'ignored'])?.isInvalidated).toBe(false);
+    expect(getStats).not.toHaveBeenCalled();
+    await act(async () => root.render(<QueryClientProvider client={client}><Dashboard user={user} /></QueryClientProvider>));
+    await settle();
+    expect(getStats).toHaveBeenCalledOnce();
+    expect(client.getQueryData(['stats'])).toEqual(refreshed);
+    expect(domains).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain(zhCN.dashboard.publicDomainsHint);
+    expect(post).toHaveBeenCalledTimes(action === 'delete' ? 0 : 1);
   });
 
   it.each([false, true])('keeps the legacy single mailbox flow (reuse=%s)', async (reuse) => {
@@ -420,9 +693,10 @@ describe('InboxPage mailbox generation', () => {
     expect(choices[0].getAttribute('aria-current')).toBe('true');
     expect(localStorage.setItem).toHaveBeenCalledExactlyOnceWith('jovemail.email', items[0].email);
     expect(list).toHaveBeenLastCalledWith(1);
-    for (const key of [['mailboxes'], ['mailbox-stats'], queryKeys.userOnboarding, queryKeys.quotaUsage]) {
+    for (const key of [['mailboxes'], ['mailbox-stats'], queryKeys.userOnboarding]) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: key });
     }
+    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: queryKeys.quotaUsage, refetchType: 'active' }), { cancelRefetch: false });
     choices[1].focus();
     expect(document.activeElement).toBe(choices[1]);
     await act(async () => choices[1].click());
@@ -596,12 +870,6 @@ describe('InboxPage mailbox generation', () => {
     expect(container.textContent).toContain('随机子域');
     expect(container.textContent).toContain('以实际选中的域名为准');
     expect(container.textContent).not.toContain('本次可申请 3–5');
-    const selectDomain = (domain: string) => {
-      act(() => button('.inbox-domain-trigger').click());
-      const option = Array.from(container.querySelectorAll<HTMLButtonElement>('.inbox-domain-option'))
-        .find((item) => item.textContent?.includes(domain))!;
-      act(() => option.click());
-    };
     selectDomain('example.test');
     expect(generate().disabled).toBe(true);
     selectDomain('private.test');

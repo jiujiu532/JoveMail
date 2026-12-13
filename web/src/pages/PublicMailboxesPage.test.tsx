@@ -113,6 +113,7 @@ describe('PublicMailboxesPage', () => {
     });
     container.remove();
     client.clear();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -303,6 +304,82 @@ describe('PublicMailboxesPage', () => {
     expect(purchasePublicCatalog).not.toHaveBeenCalled();
     act(() => button('YYDS').click());
     expect(button('抽取').disabled).toBe(false);
+  });
+
+  it('renews public sources and quota only, stops on failure and never substitutes a different origin', async () => {
+    vi.useFakeTimers();
+    await renderPage();
+    act(() => button('YYDS').click());
+    act(() => button(zhCN.placeholders.publicUseMine).click());
+    const [count, ttl] = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'));
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(ttl, '6');
+      ttl.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    count.focus();
+    const advance = async (ms: number) => {
+      await act(async () => vi.advanceTimersByTimeAsync(ms));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+    };
+    for (let tick = 1; tick <= 4; tick++) {
+      await advance(15_100);
+      expect(listPublicSources).toHaveBeenCalledTimes(tick);
+      expect(fetch).toHaveBeenCalledTimes(tick);
+      expect(button('抽取').disabled).toBe(false);
+      expect(button(zhCN.placeholders.publicUseMine).getAttribute('aria-pressed')).toBe('true');
+      expect(document.activeElement).toBe(count);
+      expect(ttl.value).toBe('6');
+    }
+    await advance(5_000);
+    listPublicSources.mockRejectedValueOnce(new Error('offline'));
+    await advance(10_100);
+    await advance(15_100);
+    expect(listPublicSources).toHaveBeenCalledTimes(5);
+    expect(container.textContent).toContain(zhCN.placeholders.publicSourcesFailed);
+    expect(button('抽取').disabled).toBe(true);
+    act(() => button('抽取').click());
+    await act(async () => button(zhCN.common.retry).click());
+    await advance(1);
+    expect(listPublicSources).toHaveBeenCalledTimes(6);
+    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(button('抽取').disabled).toBe(false);
+    expect(listPublicMailboxes).not.toHaveBeenCalled();
+    expect(listPublicMail).not.toHaveBeenCalled();
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
+  });
+
+  it('requires a manual read when a source lacks its ID, even after the snapshot expires', async () => {
+    await renderPage();
+    act(() => client.setQueryData(queryKeys.publicSources, {
+      ...SOURCE_CATALOG, items: [{ enabled: true, credential_mode: 'none' }]
+    }, { updatedAt: Date.now() - 20_000 }));
+    await settle();
+    expect(listPublicSources).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(zhCN.placeholders.buyUnknown);
+    await act(async () => button(zhCN.common.retry).click());
+    await settle();
+    expect(listPublicSources).toHaveBeenCalledOnce();
+    expect(button('Guerrilla')).toBeDefined();
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
+  });
+
+  it('keeps keyboard focus on a source during renewal without accepting a stale selection', async () => {
+    await renderPage();
+    const choice = button('Guerrilla');
+    choice.focus();
+    let finish!: (data: PublicSourcesResponse) => void;
+    listPublicSources.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    act(() => client.setQueryData(queryKeys.publicSources, SOURCE_CATALOG, { updatedAt: Date.now() - 20_000 }));
+    await settle();
+    expect(document.activeElement).toBe(choice);
+    act(() => choice.click());
+    expect(container.querySelector('input[type="number"]')).toBeNull();
+    await act(async () => finish(SOURCE_CATALOG));
+    await settle();
+    expect(document.activeElement).toBe(choice);
+    act(() => choice.click());
+    expect(button('抽取').disabled).toBe(false);
+    expect(purchasePublicCatalog).not.toHaveBeenCalled();
   });
 
   it('keeps a focused count while the source list refreshes and requires current rules', async () => {

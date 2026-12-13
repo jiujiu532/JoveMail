@@ -28,22 +28,38 @@
   margin-bottom: 0;
 }
 
+.inbox-composer {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
 .inbox-composer .input,
 .inbox-composer .btn-primary {
   width: 100%;
 }
 
+.inbox-composer .btn-primary {
+  height: auto;
+  min-height: 2.25rem;
+}
+
+.inbox-composer > [role="alert"],
+.inbox-domain-option-copy {
+  flex-wrap: wrap;
+}
+
 .inbox-address-type {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.35rem;
   width: 100%;
 }
 
 .inbox-address-type-choice {
   display: inline-flex;
+  flex: 1 1 auto;
   min-width: 0;
-  height: 2.25rem;
+  min-height: 2.25rem;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
@@ -56,13 +72,6 @@
   outline: none;
   padding: 0 0.55rem;
   transition: border-color 160ms ease, background 160ms ease, color 160ms ease, box-shadow 160ms ease;
-}
-
-.inbox-address-type-choice span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .inbox-address-type-choice:hover,
@@ -90,7 +99,7 @@
   display: flex;
   width: 100%;
   min-width: 0;
-  height: 2.35rem;
+  min-height: 2.35rem;
   align-items: center;
   gap: 0.55rem;
   border: 1px solid var(--border);
@@ -98,7 +107,7 @@
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--panel) 98%, var(--soft)), var(--panel));
   color: var(--foreground);
-  padding: 0 0.65rem;
+  padding: 0.35rem 0.65rem;
   text-align: left;
   outline: none;
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--background) 82%, transparent);
@@ -132,13 +141,10 @@
 
 .inbox-domain-name {
   min-width: 0;
-  overflow: hidden;
   color: var(--foreground);
   font-size: 0.85rem;
   font-weight: 650;
   line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .inbox-domain-pill {

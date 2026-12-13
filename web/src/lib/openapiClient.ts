@@ -46,9 +46,9 @@ export async function getAvailableDomains(options: { apiKey?: string } = {}) {
   );
 }
 
-export async function getStats() {
+export async function getStats(signal?: AbortSignal) {
   return unwrapOpenApiResult<ApiSchema<'EnvelopeStats'>>(
-    await openapiClient.GET('/api/stats')
+    await openapiClient.GET('/api/stats', { signal })
   );
 }
 

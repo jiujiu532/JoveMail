@@ -22,7 +22,7 @@ import { firstPurchasedMailboxId, validRange } from '../lib/walletPurchase';
 import { useText } from '../locales';
 import { MailPlaneLayout } from './mail/MailPlaneLayout';
 import { PurchaseCountField, PurchaseNotice, PurchasePlaneStatus } from './mail/PurchaseCountField';
-import { purchaseQueryIssue, purchaseRejection, usePurchaseCount } from './mail/usePurchaseCount';
+import { invalidatePurchaseQuery, purchaseRejection, usePurchaseCount, usePurchaseQueryIssue } from './mail/usePurchaseCount';
 import '../styles/inbox.css';
 import '../styles/automation.css';
 
@@ -95,10 +95,11 @@ export function PublicMailboxesPage() {
   const [userSecret, setUserSecret] = useState('');
   const [mobileStep, setMobileStep] = useState<'mailboxes' | 'messages' | 'detail'>('mailboxes');
 
+  const checkPurchase = planes.data?.public_enabled === true;
   const sourcesQuery = useQuery({
     queryKey: queryKeys.publicSources,
     queryFn: listPublicSources,
-    enabled: planeOpen,
+    enabled: checkPurchase,
     staleTime: 15_000
   });
   const boxesQuery = useQuery({
@@ -109,24 +110,24 @@ export function PublicMailboxesPage() {
   });
 
   const sourceData = sourcesQuery.data;
-  const sources = useMemo(
-    () => Array.isArray(sourceData?.items) ? sourceData.items.filter((row) => row?.enabled === true) : [],
-    [sourceData]
+  const sourceItems = sourceData?.items;
+  const validSources = Array.isArray(sourceItems) && sourceItems.every((row) =>
+    typeof row?.source_id === 'string' && row.source_id.trim().length > 0 && typeof row.enabled === 'boolean'
   );
+  const sources = useMemo(() => validSources ? sourceItems.filter((row) => row.enabled) : [], [sourceItems, validSources]);
   // 刷新后若原凭证来源不再适用，要求用户重选，不能默默改走另一种密钥。
   const selectedSource = sources.find((row) => row.source_id === selectedSourceId && supportsOrigin(row, credential));
-  const quantity = usePurchaseCount({ plane: 'public', min: sourceData?.buy_min, max: sourceData?.buy_max }, planeOpen);
+  const quantity = usePurchaseCount({ plane: 'public', min: sourceData?.buy_min, max: sourceData?.buy_max }, checkPurchase);
   const ttlMin = sourceData?.ttl_min_hours ?? 0;
   const ttlMax = sourceData?.ttl_max_hours ?? 0;
   const ttlHours = enteredTtl ?? ttlMin;
   const labels = text.placeholders;
-  const sourceIssue = purchaseQueryIssue(labels, [
-    { query: planes, failure: labels.buyRulesFailed, incomplete: planes.data?.public_enabled !== true },
+  const sourceIssue = usePurchaseQueryIssue(labels, [
+    { query: planes, failure: labels.buyRulesFailed, incomplete: !checkPurchase },
     {
       query: sourcesQuery, failure: labels.publicSourcesFailed,
-      incomplete: !Array.isArray(sourceData?.items) || quantity.missing === 'rules'
+      incomplete: !validSources || quantity.missing === 'rules'
         || !validRange(sourceData?.ttl_min_hours, sourceData?.ttl_max_hours, 0)
-        || sourceData.items.some((row) => typeof row?.enabled !== 'boolean')
         || sources.some((row) => !['none', 'user_only', 'site_or_user'].includes(row.credential_mode))
         || (selectedSource && credential !== 'none' && typeof selectedSource[`${credential}_configured`] !== 'boolean')
     }
@@ -164,14 +165,14 @@ export function PublicMailboxesPage() {
     onSuccess: async () => {
       setUserSecret('');
       toast.success(text.placeholders.publicCredentialConfigured);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.publicSources });
+      await invalidatePurchaseQuery(queryClient, queryKeys.publicSources);
     },
     onError: (error: Error) => toast.error(publicSourceErrorMessage(error.message, text))
   });
 
   const refreshBoxes = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.publicMailboxes }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage })
+    invalidatePurchaseQuery(queryClient, queryKeys.quotaUsage)
   ]);
   const purchase = useMutation({
     mutationFn: (request: PublicPurchaseRequest) => purchasePublicCatalog(request),
@@ -189,7 +190,7 @@ export function PublicMailboxesPage() {
     },
     onError: (error: Error) => {
       if (error instanceof ApiError && error.quota) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
+        void invalidatePurchaseQuery(queryClient, queryKeys.quotaUsage);
         return;
       }
       const message = purchaseRejection(error);
@@ -236,18 +237,21 @@ export function PublicMailboxesPage() {
             <p>{text.placeholders.publicSources}</p>
             {!sourceIssue && <span>{sources.length}</span>}
           </div>
-          {sourceIssue ? (
-            <PurchaseNotice issue={sourceIssue} />
-          ) : sources.length === 0 ? (
-            <PurchaseNotice issue={{ message: labels.publicSourcesEmpty, retry: () => sourcesQuery.refetch() }} />
-          ) : (
+          {sourceIssue && <PurchaseNotice issue={sourceIssue} />}
+          {!sourceIssue && sources.length === 0 && (
+            <PurchaseNotice issue={{ message: labels.publicSourcesEmpty, retry: () => sourcesQuery.refetch({ cancelRefetch: false }) }} />
+          )}
+          {/* 核对中保留键盘焦点，但不允许按过期的来源选项切换凭证方式。 */}
+          {!sourceIssue?.retry && sources.length > 0 && (
             <div className="grid gap-2">
               {sources.map((row) => (
                 <button
                   key={row.source_id}
                   type="button"
+                  aria-disabled={!!sourceIssue}
                   className={`mailbox-row mailbox-row-select-only ${selectedSourceId === row.source_id ? 'mailbox-row-active' : ''}`}
                   onClick={() => {
+                    if (sourceIssue) return;
                     setSelectedSourceId(row.source_id);
                     setCredentialChoice(row.credential_mode === 'none' ? 'none' : row.credential_mode === 'user_only' ? 'user' : 'site');
                     setUserSecret('');

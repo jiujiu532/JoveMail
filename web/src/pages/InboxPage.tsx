@@ -10,7 +10,6 @@ import { useAppStore } from '../store';
 import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
 import { notifySuccess, runDeleteContainerEffect, runDeleteEffect } from '../lib/feedback';
-import { queryKeys } from '../lib/queryKeys';
 import { IconButton } from '../components/shared';
 import { InboxActions } from './inbox/InboxActions';
 import { InboxComposer } from './inbox/InboxComposer';
@@ -20,7 +19,7 @@ import { MailboxStatsBar } from './inbox/MailboxStatsBar';
 import { MessageList } from './inbox/MessageList';
 import { MessagePreviewPane } from './inbox/MessagePreviewPane';
 import { useActiveMailboxStream } from './inbox/useActiveMailboxStream';
-import { useInboxQueries } from './inbox/useInboxQueries';
+import { invalidateMailboxInventory, useInboxQueries, validDomainList } from './inbox/useInboxQueries';
 import { useMailboxGeneration } from './inbox/useMailboxGeneration';
 import { useMailboxSelection } from './inbox/useMailboxSelection';
 import { domainAvailabilityGroups } from './inbox/utils';
@@ -73,6 +72,7 @@ export function InboxPage() {
   } = selection;
   const inbox = useInboxQueries({
     apiKey,
+    domainsEnabled: planes.data?.domain_enabled === true,
     email,
     mailboxQuery,
     mailboxPage,
@@ -80,12 +80,13 @@ export function InboxPage() {
     selectedID
   });
   const domains = inbox.domains.data;
-  const hasDomainList = Array.isArray(domains?.domains) || Array.isArray(domains?.public_domains) || Array.isArray(domains?.private_domains);
+  const hasDomainList = useMemo(() => validDomainList(domains), [domains]);
   const availabilityGroups = useMemo(() => domainAvailabilityGroups(hasDomainList ? domains : undefined), [domains, hasDomainList]);
   const generation = useMailboxGeneration({
     apiKey,
     planes,
     domainsQuery: inbox.domains,
+    hasDomainList,
     availabilityGroups,
     onGenerated: (kind) => {
       resetAfterGenerate();
@@ -114,9 +115,7 @@ export function InboxPage() {
   const deleteMailbox = useMutation({
     mutationFn: (mailbox: MailboxInfo) => api(`/api/mailboxes/${mailbox.id}`, { method: 'DELETE', apiKey }),
     onSuccess: (_data, mailbox) => {
-      queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
-      queryClient.invalidateQueries({ queryKey: ['mailbox-stats'] });
-      queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
+      invalidateMailboxInventory(queryClient, apiKey);
       if (mailbox.email === email) {
         setEmail('');
         setSelectedID('');
@@ -264,7 +263,7 @@ export function InboxPage() {
           ttlMax={generation.ttlMax}
           availabilityGroups={generation.options}
           domainState={domainState}
-          onRetryDomains={() => planeError ? planes.refetch() : inbox.domains.refetch()}
+          onRetryDomains={() => (planeError ? planes : inbox.domains).refetch({ cancelRefetch: false })}
           domainErrorMessage={planeError ? text.placeholders.buyRulesFailed : text.inbox.domainLoadFailed}
           isGenerating={generation.isGenerating}
           validationMessage={generation.validationMessage}
