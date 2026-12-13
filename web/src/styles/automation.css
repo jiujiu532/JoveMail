@@ -523,116 +523,9 @@
   list-style: disc;
 }
 
-.automation-guide-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: grid;
-  place-items: end center;
-  padding: 1.25rem;
-  background: color-mix(in srgb, var(--background) 28%, transparent);
-  pointer-events: auto;
-}
-
-.automation-guide-card {
-  width: min(100%, 34rem);
-  border: 1px solid var(--border);
-  border-radius: 0.9rem;
-  background: var(--panel);
-  box-shadow: var(--shadow-lg);
-  padding: 1rem 1.05rem 1.05rem;
-  display: grid;
-  gap: 0.7rem;
-}
-
-.automation-guide-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.automation-guide-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.automation-guide-close {
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  display: grid;
-  place-items: center;
-}
-
-.automation-guide-title {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-
-.automation-guide-body {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.88rem;
-  line-height: 1.55;
-}
-
-.automation-guide-dots {
-  display: flex;
-  gap: 0.35rem;
-}
-
-.automation-guide-dot {
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 999px;
-  background: var(--border);
-}
-
-.automation-guide-dot.is-active {
-  width: 1.1rem;
-  background: var(--focus);
-}
-
-.automation-guide-dot.is-done {
-  background: color-mix(in srgb, var(--focus) 55%, var(--border));
-}
-
-.automation-guide-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
-.automation-guide-actions-right {
-  display: inline-flex;
-  gap: 0.45rem;
-  flex-wrap: wrap;
-}
-
-.automation-guide-actions .btn-primary,
-.automation-guide-actions .btn-secondary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
 @media (max-width: 860px) {
   .help-panel-columns {
     grid-template-columns: 1fr;
-  }
-  .automation-guide-overlay {
-    place-items: end stretch;
   }
 }
 
@@ -640,10 +533,22 @@
 .remote-checkbox-row {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  min-height: 2.4rem;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
   color: var(--foreground);
-  font-size: 0.86rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.remote-checkbox-row:hover {
+  border-color: color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--soft) 72%, transparent);
 }
 
 .remote-handoff-grid {
@@ -928,9 +833,13 @@
 }
 
 .remote-alias-textarea {
+  display: block;
+  width: 100%;
+  height: auto;
   min-height: 8.5rem;
+  padding: 0.65rem 0.75rem;
   resize: vertical;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 /* Dense account workspace (Gmail / Outlook) — fill the console content frame */
@@ -1379,38 +1288,92 @@
 }
 
 .remote-dialog-panel {
-  width: min(100%, 40rem);
-  display: grid;
-  gap: 0.85rem;
-  padding: 1rem;
+  width: min(100%, 42rem);
+  padding: 0;
+}
+
+.remote-dialog-panel.remote-import-dialog {
+  width: min(100%, 44rem);
+}
+
+.remote-dialog-panel.remote-export-dialog {
+  width: min(100%, 30rem);
 }
 
 .remote-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
+  flex: 0 0 auto;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.85rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  padding: 1.125rem 1.25rem 0.95rem;
+}
+
+.remote-dialog-header > div {
+  min-width: 0;
 }
 
 .remote-dialog-header h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: 1.05rem;
-  font-weight: 700;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
 }
 
 .remote-dialog-header p {
-  margin: 0.2rem 0 0;
+  margin: 0.25rem 0 0;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.remote-dialog-footer {
+.remote-dialog-body {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0.95rem;
+  padding: 1.15rem 1.25rem;
+}
+
+.remote-dialog-form {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.remote-dialog-body .automation-form-grid {
+  gap: 0.85rem 1rem;
+}
+
+/* 详情弹窗内部面板去壳，避免弹窗内套卡片（nested card） */
+.remote-dialog-body > .panel-inset {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.remote-dialog-footer,
+.remote-dialog-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
-  justify-content: flex-end;
-  gap: 0.45rem;
+  flex: 0 0 auto;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+  padding: 0.85rem 1.25rem;
 }
 
 .remote-dialog-panel .automation-compose {
@@ -1675,49 +1638,121 @@
 .remote-import-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
+  gap: 0.85rem 1rem;
 }
 
 .remote-import-account-field {
   grid-column: 1 / -1;
+  gap: 0.45rem;
 }
 
 .remote-import-account-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 0.35rem;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.05rem;
 }
 
 .remote-import-file-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
+  margin-left: auto;
+}
+
+.remote-import-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  padding: 0 0.52rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.remote-import-count-pill.is-active {
+  border-color: color-mix(in srgb, var(--focus) 32%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
+  color: var(--foreground);
+}
+
+.remote-import-count-pill.is-over {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--border));
+  background: color-mix(in srgb, var(--bad) 12%, var(--panel));
+  color: var(--bad);
 }
 
 .remote-import-file-name {
-  max-width: 10rem;
+  max-width: 11rem;
   overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+  padding: 0.16rem 0.5rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted);
-  font-size: 0.75rem;
 }
 
 .remote-import-dropzone {
   position: relative;
-  border-radius: 0.55rem;
-  transition: box-shadow 120ms ease, border-color 120ms ease;
-}
-
-.remote-import-dropzone.is-dragover {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent);
+  display: block;
+  width: 100%;
+  border-radius: 0.625rem;
+  transition: box-shadow 140ms ease, border-color 140ms ease;
 }
 
 .remote-import-dropzone .remote-alias-textarea {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 11.5rem;
   margin: 0;
+  padding: 0.75rem 0.875rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 0.625rem;
+  background: color-mix(in srgb, var(--soft) 40%, var(--panel));
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  resize: vertical;
+  box-shadow: none;
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.remote-import-dropzone .remote-alias-textarea:hover:not(:disabled):not(:focus) {
+  border-color: color-mix(in srgb, var(--focus) 45%, var(--border-strong));
+  background: color-mix(in srgb, var(--soft) 58%, var(--panel));
+}
+
+.remote-import-dropzone .remote-alias-textarea:focus,
+.remote-import-dropzone .remote-alias-textarea:focus-visible {
+  border-style: solid;
+  border-color: var(--focus);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--focus-soft);
+}
+
+.remote-import-dropzone.is-dragover .remote-alias-textarea {
+  border-style: solid;
+  border-color: var(--focus);
+  background: color-mix(in srgb, var(--focus-soft) 24%, var(--panel));
+  box-shadow: 0 0 0 3px var(--focus-soft);
 }
 
 .remote-import-drop-mask {
@@ -1725,28 +1760,59 @@
   inset: 0;
   display: grid;
   place-items: center;
+  border: 1px dashed var(--focus);
   border-radius: inherit;
   background: color-mix(in srgb, var(--focus-soft) 72%, var(--panel));
   color: var(--foreground);
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   font-weight: 600;
   pointer-events: none;
+  backdrop-filter: blur(2px);
+}
+
+.remote-import-account-field .automation-error-line {
+  max-width: none;
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  white-space: normal;
 }
 
 .remote-import-results {
   display: grid;
   gap: 0.35rem;
-  margin-top: 0.75rem;
-  max-height: 10rem;
+  max-height: 10.5rem;
   overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+  padding: 0.65rem 0.75rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
 }
 
 .remote-import-results .is-ok {
-  color: color-mix(in srgb, #15803d 80%, var(--foreground));
+  color: var(--good);
 }
 
 .remote-import-results .is-bad {
-  color: color-mix(in srgb, #b91c1c 80%, var(--foreground));
+  color: var(--bad);
+}
+
+@media (max-width: 640px) {
+  .remote-import-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .remote-dialog-footer,
+  .remote-dialog-actions {
+    align-items: stretch;
+  }
+
+  .remote-dialog-footer > *,
+  .remote-dialog-actions > * {
+    flex: 1 1 auto;
+  }
 }
 
 @media (max-width: 1100px) {
@@ -1766,9 +1832,6 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .remote-import-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* ---- DNS management page ---- */

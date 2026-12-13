@@ -1,24 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleHelp, Github, LogOut, PanelLeftClose, PanelLeftOpen, Search, UserCircle } from 'lucide-react';
+import { ChevronRight, CircleHelp, Github, LogOut, PanelLeftOpen, Search, UserCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InboxSSEEvent, User, UserOnboardingStatus } from '../../api';
 import { api, parseFromAddress, postJSON } from '../../api';
 import { roleText, useText } from '../../locales';
-import { useAppStore } from '../../store';
+import { useAppStore, type Page } from '../../store';
+import { getPageBreadcrumb } from './navArchitecture';
 import { useShallow } from 'zustand/react/shallow';
 import { useBrowserNotification } from '../../hooks/useBrowserNotification';
 import { useVisibilityChange } from '../../hooks/useVisibilityChange';
-import { MOBILE_NAVIGATION_QUERY, isMobileNavigationViewport } from '../../lib/navigationBreakpoint';
+import { MOBILE_NAVIGATION_QUERY } from '../../lib/navigationBreakpoint';
 import { clearUserSession } from '../../lib/queryClient';
 import { queryKeys } from '../../lib/queryKeys';
 import { sseStream } from '../../lib/sse';
 import { displayName, displaySubtitle } from '../../lib/userDisplay';
-import { AppLogo } from '../shared/AppLogo';
 import { UserAvatar } from '../shared';
 import { CommandPalette } from './CommandPalette';
 import { HeaderVersionCheck } from './HeaderVersionCheck';
-import { pageTitle } from './navGroups';
 import { NotificationBell } from './NotificationBell';
 import { PublicHeaderTools } from './PublicHeaderTools';
 import { ShortcutsModal } from './ShortcutsModal';
@@ -26,6 +25,7 @@ import { UserProfileDialog } from '../../pages/UserProfileDialog';
 
 export type TopbarProps = {
   user: User;
+  page: Page;
   onReplayTutorial?: () => void;
   onReplayAutomationGuide?: () => void;
   onOpenCommandPalette?: () => void;
@@ -34,48 +34,37 @@ export type TopbarProps = {
 
 export function Topbar({
   user,
+  page,
   onReplayTutorial,
   onReplayAutomationGuide,
   onOpenCommandPalette,
   onOpenShortcuts
 }: TopbarProps) {
-  const { toggleSidebar, toggleMobileSidebar, closeMobileSidebar, addMailNotification, resetAwayCounts } = useAppStore(
+  const { toggleMobileSidebar, closeMobileSidebar, addMailNotification, resetAwayCounts } = useAppStore(
     useShallow((s) => ({
-      toggleSidebar: s.toggleSidebar,
       toggleMobileSidebar: s.toggleMobileSidebar,
       closeMobileSidebar: s.closeMobileSidebar,
       addMailNotification: s.addMailNotification,
       resetAwayCounts: s.resetAwayCounts
     }))
   );
-  const page = useAppStore((s) => s.page);
-  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
+  const setPage = useAppStore((s) => s.setPage);
   const mobileSidebarOpen = useAppStore((s) => s.mobileSidebarOpen);
   const email = useAppStore((s) => s.email);
   const awayMailCount = useAppStore((s) => s.awayMailCount);
   const awayAnnouncementCount = useAppStore((s) => s.awayAnnouncementCount);
   const queryClient = useQueryClient();
   const text = useText();
-  const [isMobileNavigation, setIsMobileNavigation] = useState(isMobileNavigationViewport);
   const [accountOpen, setAccountOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [fallbackCmdkOpen, setFallbackCmdkOpen] = useState(false);
   const [fallbackShortcutsOpen, setFallbackShortcutsOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
-  const navigationClosed = isMobileNavigation ? !mobileSidebarOpen : sidebarCollapsed;
-  const sidebarTitle = navigationClosed ? text.nav.expandSidebar : text.nav.collapseSidebar;
+  const mobileTriggerLabel = mobileSidebarOpen ? text.nav.collapseSidebar : text.nav.expandSidebar;
   const userName = displayName(user);
   const userSubtitle = displaySubtitle(user) || roleText(user.role, text);
   const accountTitle = `${userName} · ${roleText(user.role, text)}`;
-  const currentPageLabel = pageTitle(page, text);
-
-  const toggleNavigation = () => {
-    if (isMobileNavigation) {
-      toggleMobileSidebar();
-      return;
-    }
-    toggleSidebar();
-  };
+  const breadcrumb = getPageBreadcrumb(page, text);
   const { notify } = useBrowserNotification();
   const awayMailRef = useRef(awayMailCount);
   const awayAnnRef = useRef(awayAnnouncementCount);
@@ -104,9 +93,7 @@ export function Topbar({
   useEffect(() => {
     const media = window.matchMedia(MOBILE_NAVIGATION_QUERY);
     const syncNavigationMode = () => {
-      const matches = media.matches;
-      setIsMobileNavigation(matches);
-      if (!matches) closeMobileSidebar();
+      if (!media.matches) closeMobileSidebar();
     };
     syncNavigationMode();
     media.addEventListener('change', syncNavigationMode);
@@ -211,26 +198,47 @@ export function Topbar({
           <button
             className="app-header-trigger"
             type="button"
-            title={sidebarTitle}
-            aria-label={sidebarTitle}
-            onClick={toggleNavigation}
+            title={mobileTriggerLabel}
+            aria-label={mobileTriggerLabel}
+            aria-expanded={mobileSidebarOpen}
+            onClick={toggleMobileSidebar}
           >
-            {navigationClosed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            <PanelLeftOpen size={16} aria-hidden="true" />
           </button>
-          <div className="app-header-brand" aria-label="JoveMail">
-            <span className="app-header-brand-mark">
-              <AppLogo />
-            </span>
-            <span className="app-header-brand-name">JoveMail</span>
-          </div>
-          {currentPageLabel && (
-            <nav className="app-header-breadcrumb" aria-label={text.nav.subtitle}>
-              <span className="app-header-breadcrumb-sep" aria-hidden="true">/</span>
-              <span className="app-header-breadcrumb-current" aria-current="page">
-                {currentPageLabel}
-              </span>
-            </nav>
-          )}
+          <nav className="app-header-breadcrumb" aria-label={text.nav.subtitle}>
+            <ol className="app-header-breadcrumb-list">
+              {breadcrumb.map((segment, index) => (
+                <Fragment key={`${segment.kind}:${segment.label}`}>
+                  {index > 0 && (
+                    <li className="app-header-breadcrumb-sep-item" aria-hidden="true">
+                      <ChevronRight size={13} strokeWidth={1.75} className="app-header-breadcrumb-sep" />
+                    </li>
+                  )}
+                  <li className={`app-header-breadcrumb-item app-header-breadcrumb-item-${segment.kind}`}>
+                    {segment.kind === 'current' ? (
+                      <span
+                        className="app-header-breadcrumb-current"
+                        aria-current="page"
+                        title={segment.label}
+                      >
+                        {segment.label}
+                      </span>
+                    ) : segment.page ? (
+                      <button
+                        type="button"
+                        className="app-header-breadcrumb-link"
+                        onClick={() => setPage(segment.page!)}
+                      >
+                        {segment.label}
+                      </button>
+                    ) : (
+                      <span className="app-header-breadcrumb-node">{segment.label}</span>
+                    )}
+                  </li>
+                </Fragment>
+              ))}
+            </ol>
+          </nav>
         </div>
 
         <div className="app-header-main">

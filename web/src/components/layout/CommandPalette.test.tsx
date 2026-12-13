@@ -110,6 +110,28 @@ describe('CommandPalette', () => {
     await renderPalette({ open: true, user: adminUser });
     const adminOptions = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
     expect(adminOptions.some((el) => el.id === 'cmdk-item-page:users')).toBe(true);
+    const pages = (items: HTMLButtonElement[]) => items.filter((el) => el.id.startsWith('cmdk-item-page:'));
+    expect(pages(options)).toHaveLength(15);
+    expect(pages(adminOptions)).toHaveLength(35);
+    expect(pages(options).some((el) => el.id.endsWith(':dns-providers'))).toBe(false);
+  });
+
+  it('finds localized hub and old page names across modes, then opens the exact leaf', async () => {
+    const { onClose } = await renderPalette({ open: true, user: adminUser });
+    const input = document.body.querySelector<HTMLInputElement>('.cmdk-input')!;
+    await act(async () => setInputValue(input, 'Domains & DNS'));
+    expect(document.body.querySelectorAll('[role="option"]')).toHaveLength(4);
+    await act(async () => setInputValue(input, 'DNS 管理'));
+    const target = document.getElementById('cmdk-item-page:dns-providers')!;
+    expect(target.textContent).toContain('域名与 DNS');
+    expect(target.textContent).toContain('DNS 服务商');
+    await act(async () => setInputValue(input, 'DNS Providers'));
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(window.location.hash).toBe('#/dns-providers');
+    expect(useAppStore.getState().lastAdminPage).toBe('dns-providers');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('filters by page id, Chinese label, and English label and shows empty state', async () => {

@@ -9,6 +9,7 @@ import { useMailPlanes } from '../../hooks/useMailPlanes';
 import { queryKeys } from '../../lib/queryKeys';
 import { useText } from '../../locales';
 import type { Page } from '../../store';
+import { isAdminConsolePage } from '../../features/admin/pageIds';
 import { useAppStore } from '../../store';
 
 type OnboardingStep = {
@@ -66,8 +67,7 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   const userComplete = Boolean(
     onboarding.data && (onboarding.data.completed || onboarding.data.skipped || !onboarding.data.required)
   );
-  const inAdminArea =
-    page.startsWith('admin-') || page === 'users' || page === 'announcements' || page === 'dns-providers';
+  const inAdminArea = isAdminConsolePage(page);
   const isReplayMode = mode === 'replay';
   const isAdminMode = mode === 'admin';
   const visible = mode !== null && !(isAdminMode && !inAdminArea);
@@ -177,7 +177,10 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   };
   const goToStep = (index: number) => {
     const destination = steps[index]?.page;
-    if (destination && destination !== page) setPage(destination);
+    if (destination && destination !== page) {
+      setPage(destination);
+      if (useAppStore.getState().page !== destination) return;
+    }
     setPosition(index);
   };
 

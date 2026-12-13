@@ -1,0 +1,298 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, Suspense, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { User } from '../../api';
+import { AdminPageFrame } from '../../features/admin/components/AdminPageFrame';
+import { adminPageIds, getAdminPageElement } from '../../features/admin/sectionRegistry';
+import { useDirtyNavigationGuard } from '../../hooks/useDirtyNavigationGuard';
+import { queryKeys } from '../../lib/queryKeys';
+import { currentText, useText } from '../../locales';
+import { AnnouncementsPage } from '../../pages/AnnouncementsPage';
+import { BillingPage } from '../../pages/BillingPage';
+import { DNSProvidersPage } from '../../pages/DNSProvidersPage';
+import { LoginSettingsPage } from '../../pages/LoginSettingsPage';
+import { PricingPage } from '../../pages/PricingPage';
+import { RedeemPage } from '../../pages/RedeemPage';
+import { UsersPage } from '../../pages/UsersPage';
+import { useAppStore, type Page } from '../../store';
+import { ConsoleHubContext } from './ConsoleHubContext';
+import { ConsoleHubHeader } from './ConsoleHubHeader';
+import { findHubByPage } from './navArchitecture';
+
+let reduced = false;
+vi.mock('framer-motion', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('framer-motion')>()),
+  useReducedMotion: () => reduced,
+}));
+
+function Hub({ children }: { children?: ReactNode }) {
+  const page = useAppStore((state) => state.page);
+  const hub = findHubByPage(page, useText())!;
+  return (
+    <>
+      <ConsoleHubHeader hub={hub} activePage={page} />
+      <ConsoleHubContext value={true}>
+        <div
+          key={page}
+          id="console-hub-panel"
+          role="tabpanel"
+          aria-labelledby={`console-hub-tab-${page}`}
+        >
+          {children}
+        </div>
+      </ConsoleHubContext>
+    </>
+  );
+}
+
+function Draft() {
+  useDirtyNavigationGuard(true, 'Discard changes?');
+  return <input defaultValue="draft" />;
+}
+
+describe('ConsoleHubHeader', () => {
+  const text = currentText('zh-CN');
+  const initialState = useAppStore.getState();
+  const initialURL = window.location.href;
+  let root: Root;
+  let container: HTMLElement;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    reduced = false;
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    client.clear();
+    container.remove();
+    window.history.replaceState(null, '', initialURL);
+    useAppStore.setState(initialState);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function render(page: Page, content?: ReactNode) {
+    window.history.replaceState(null, '', `#/${page}`);
+    useAppStore.setState({ page, language: 'zh-CN' });
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <Hub>{content}</Hub>
+        </QueryClientProvider>
+      )
+    );
+  }
+
+  const tab = (page: Page) =>
+    container.querySelector<HTMLButtonElement>(`#console-hub-tab-${page}`)!;
+  const panel = () => container.querySelector('#console-hub-panel')!;
+
+  it('keeps one selected route and one tab stop, with a stable tablist across panel remounts', () => {
+    render('admin-dns');
+    const list = container.querySelector('[role="tablist"]')!;
+    const oldPanel = panel();
+    expect(list.getAttribute('aria-label')).toBe(text.navHubs.adminDomainsDns);
+    expect(list.querySelectorAll('[role="tab"]')).toHaveLength(4);
+    expect(tab('admin-dns').getAttribute('aria-selected')).toBe('true');
+    act(() => tab('dns-providers').click());
+    expect(window.location.hash).toBe('#/dns-providers');
+    expect(oldPanel.isConnected).toBe(false);
+    expect(list.isConnected).toBe(true);
+    expect([...list.querySelectorAll('[tabindex="0"]')]).toEqual([tab('dns-providers')]);
+    expect(list.querySelector('[aria-selected="true"]')).toBe(tab('dns-providers'));
+    expect(tab('dns-providers').getAttribute('aria-controls')).toBe(panel().id);
+    expect(panel().getAttribute('aria-labelledby')).toBe(tab('dns-providers').id);
+    act(() => useAppStore.setState({ language: 'en-US' }));
+    expect(list.getAttribute('aria-label')).toBe(currentText('en-US').navHubs.adminDomainsDns);
+  });
+
+  it('wraps arrow navigation, handles Home and End, and leaves browser shortcuts alone', () => {
+    render('pricing');
+    tab('pricing').focus();
+    const press = (key: string, altKey = false) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, altKey });
+      act(() => {
+        document.activeElement!.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    expect(press('ArrowLeft', true)).toBe(false);
+    expect(press('ArrowLeft')).toBe(true);
+    expect(document.activeElement).toBe(tab('redeem'));
+    press('ArrowRight');
+    expect(document.activeElement).toBe(tab('pricing'));
+    press('End');
+    expect(document.activeElement).toBe(tab('redeem'));
+    press('Home');
+    expect(document.activeElement).toBe(tab('pricing'));
+    expect(press('Tab')).toBe(false);
+  });
+
+  it.each([
+    ['admin-dns', 'dns-providers'],
+    ['admin-oauth', 'announcements'],
+  ] as const)('preserves the %s draft and focus when navigation is declined', (from, to) => {
+    const confirm = vi
+      .spyOn(window, 'confirm')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    render(from, <Draft />);
+    const input = panel().querySelector('input')!;
+    input.value = 'changed';
+    tab(to).focus();
+    act(() => tab(to).click());
+    expect(window.location.hash).toBe(`#/${from}`);
+    expect(document.activeElement).toBe(tab(from));
+    expect(panel().querySelector('input')).toBe(input);
+    expect(input.value).toBe('changed');
+    act(() => tab(to).click());
+    expect(window.location.hash).toBe(`#/${to}`);
+    expect(input.isConnected).toBe(false);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])(
+    'centers the active tab only on overflow (reduced motion: %s)',
+    (reduceMotion) => {
+      reduced = reduceMotion;
+      render('admin-feedback');
+      const list = container.querySelector('[role="tablist"]')!;
+      const scroll = vi.fn();
+      tab('admin-audit').scrollIntoView = scroll;
+      Object.defineProperty(list, 'scrollWidth', { value: 500 });
+      act(() => useAppStore.getState().setPage('admin-audit'));
+      expect(scroll).toHaveBeenCalledWith({
+        block: 'nearest',
+        inline: 'center',
+        behavior: reduced ? 'instant' : 'smooth',
+      });
+      expect(document.activeElement).not.toBe(tab('admin-audit'));
+    }
+  );
+
+  it('keeps admin descriptions and actions, omits empty rows and preserves standalone headings', () => {
+    const action = vi.fn();
+    render(
+      'admin-plans',
+      <AdminPageFrame
+        title="Plans"
+        description="Details"
+        actions={<button onClick={action}>Create</button>}
+      >
+        <section />
+      </AdminPageFrame>
+    );
+    expect(container.querySelectorAll('h1')).toHaveLength(1);
+    expect(panel().querySelector('p')?.textContent).toBe('Details');
+    act(() => panel().querySelector('button')!.click());
+    expect(action).toHaveBeenCalledOnce();
+    const frame = (
+      <AdminPageFrame title="Audit">
+        <section />
+      </AdminPageFrame>
+    );
+    act(() => root.render(<Hub>{frame}</Hub>));
+    expect(panel().querySelector('.admin-page-header')).toBeNull();
+    act(() => root.render(frame));
+    expect(container.querySelector('h1')?.textContent).toBe('Audit');
+  });
+
+  const admin: User = {
+    id: 1,
+    role: 'admin',
+    nickname: 'admin',
+    email: 'admin@example.test',
+    enabled: true,
+    daily_limit: 0,
+    total_limit: 0,
+    used_today: 0,
+    total_used: 0,
+    public_mailbox_created: 0,
+    public_mailbox_today: 0,
+    private_mailbox_created: 0,
+    created_at: '2026-01-01T00:00:00Z',
+  };
+
+  it.each([
+    ['pricing', <PricingPage />, text.pricing.subtitle],
+    ['billing', <BillingPage />, text.billing.ordersTitle],
+    ['redeem', <RedeemPage />, text.redeem.history],
+    ['users', <UsersPage currentUser={admin} />, text.users.createTitle],
+    ['dns-providers', <DNSProvidersPage />, text.dns.addAccount],
+    ['admin-oauth', <LoginSettingsPage />, text.loginSettings.registrationTitle],
+    ['announcements', <AnnouncementsPage />, text.announcements.createAnnouncement],
+  ] as const)(
+    'renders a single heading without dropping %s controls or section titles',
+    (page, content, label) => {
+      render(page, content);
+      expect(container.querySelectorAll('h1')).toHaveLength(1);
+      expect(panel().textContent).toContain(label);
+      if (page === 'redeem')
+        expect(panel().querySelector('h2')?.textContent).toBe(text.redeem.history);
+      if (page === 'admin-oauth')
+        expect(panel().querySelectorAll('.segmented-tabs [role="tab"]')).toHaveLength(3);
+      if (page === 'dns-providers')
+        expect(panel().querySelector('.title-with-help .info-tip')).not.toBeNull();
+    }
+  );
+
+  it('leaves the public pricing heading outside the hub intact', () => {
+    useAppStore.setState({ language: 'zh-CN' });
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <PricingPage variant="public" />
+        </QueryClientProvider>
+      )
+    );
+    expect(container.querySelector('h1')?.textContent).toBe(text.pricing.title);
+  });
+
+  it.each(adminPageIds.filter((page) => findHubByPage(page, text)))(
+    'keeps the shared heading and the expected action row on %s',
+    async (page) => {
+      client.setQueryData(queryKeys.advancedCatalog, { items: [] });
+      client.setQueryData(queryKeys.mailPlanes, {
+        domain_enabled: true,
+        advanced_enabled: true,
+        public_enabled: true,
+        domain_buy_min: 1,
+        domain_buy_max: 20,
+        domain_ttl_min_hours: 0,
+        domain_ttl_max_hours: 72,
+      });
+      render(page, <Suspense>{getAdminPageElement(page)}</Suspense>);
+      await act(() => vi.dynamicImportSettled());
+      expect(panel().querySelector('.admin-page')).not.toBeNull();
+      expect(container.querySelectorAll('h1')).toHaveLength(1);
+      const actions = panel().querySelector('.admin-page-actions');
+      if (page === 'admin-plans') expect(actions?.textContent).toContain(text.admin.plans.create);
+      if (page === 'admin-cdk') expect(actions?.textContent).toContain(text.adminCdk.issue);
+      if (page === 'admin-mail-planes')
+        expect(actions?.textContent).toContain(text.adminPlaceholders.savePlanes);
+      if (page === 'admin-remote-pools')
+        expect(actions?.textContent).toContain(text.adminPlaceholders.savePools);
+      if (
+        [
+          'admin-domains',
+          'admin-dns',
+          'admin-quota-alerts',
+          'admin-site-domains',
+          'admin-orders',
+        ].includes(page)
+      ) {
+        expect(actions?.querySelector('button')).toBeTruthy();
+      }
+      if (['admin-share-links', 'admin-webhooks', 'admin-audit'].includes(page)) {
+        expect(panel().querySelector('.admin-page-header')).toBeNull();
+      }
+    }
+  );
+});

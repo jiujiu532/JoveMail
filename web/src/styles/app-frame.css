@@ -7,6 +7,7 @@
   --sidebar-icon-size: 2.25rem;
   --sidebar-icon-shell-width: 3.75rem;
   --sidebar-shell-width: var(--sidebar-width);
+  --sidebar-inline-padding: 0.625rem;
   --z-onboarding-scrim: 9000;
   --z-onboarding-target: 9010;
   --z-onboarding-panel: 9020;
@@ -17,7 +18,7 @@
 .app-frame {
   display: flex;
   min-height: 100vh;
-  flex-direction: column;
+  flex-direction: row;
   background: var(--shell);
   color: var(--foreground);
   transition: background-color 220ms ease, color 220ms ease;
@@ -27,11 +28,12 @@
   --sidebar-shell-width: var(--sidebar-icon-shell-width);
 }
 
-.app-body {
+.app-workspace {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: calc(100vh - var(--app-header-height));
+  min-height: 100vh;
+  flex-direction: column;
 }
 
 .app-main {
@@ -55,12 +57,102 @@
 }
 
 .app-inset-content {
+  --inset-pad-x: 1.5rem;
+  --inset-pad-y: 1rem;
   min-height: 0;
   flex: 1 1 auto;
   height: 100%;
   display: flex;
   flex-direction: column;
   overflow: auto;
+}
+
+/* 非 Hub 页面顶层页头与 Hub 子页工具栏吸顶固定，仅下方内容滚动（排除全高 .remote-workspace-page） */
+.app-inset-content
+  > .page-transition-wrapper
+  > :not(.remote-workspace-page)
+  > :is(.admin-page-header, .admin-table-page-header, .ui-page-header),
+.app-inset-content
+  > .console-hub-content[data-in-hub='true']
+  > .page-transition-wrapper
+  > :not(.remote-workspace-page)
+  > :is(.admin-page-header, .admin-table-page-header, .ui-page-header) {
+  position: sticky;
+  top: calc(var(--inset-pad-y) * -1);
+  z-index: 20;
+  width: auto;
+  margin-top: calc(var(--inset-pad-y) * -1);
+  margin-inline: calc(var(--inset-pad-x) * -1);
+  margin-bottom: 0;
+  padding: 0.875rem var(--inset-pad-x) 0.75rem;
+  background: color-mix(in srgb, var(--background) 92%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+}
+
+/* Hub 内上方已有常驻 .console-hub-header，子页操作工具栏保持紧凑且收敛次级标题字号 */
+.app-inset-content
+  > .console-hub-content[data-in-hub='true']
+  > .page-transition-wrapper
+  > :not(.remote-workspace-page)
+  > :is(.admin-page-header, .admin-table-page-header, .ui-page-header) {
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+}
+
+.app-inset-content
+  > .console-hub-content[data-in-hub='true']
+  > .page-transition-wrapper
+  > :not(.remote-workspace-page)
+  > :is(.admin-page-header, .admin-table-page-header) h1 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+/* Panel 容器内顶层页头吸顶固定（API Keys / Webhooks / ExtractorRules / ExternalAccounts / Feedback / DNSProviders 等） */
+.app-inset-content
+  > .page-transition-wrapper
+  > :not(.remote-workspace-page)
+  > .ui-panel:first-child
+  > .ui-page-header:first-child,
+.app-inset-content
+  > .console-hub-content[data-in-hub='true']
+  > .page-transition-wrapper
+  > :not(.remote-workspace-page)
+  > .ui-panel:first-child
+  > .ui-page-header:first-child {
+  position: sticky;
+  top: calc(var(--inset-pad-y) * -1);
+  z-index: 20;
+  width: auto;
+  margin-top: -1rem;
+  margin-inline: -1rem;
+  margin-bottom: 0.75rem;
+  padding: 0.875rem 1rem 0.75rem;
+  border-top-left-radius: calc(var(--panel-radius, 0.75rem) - 1px);
+  border-top-right-radius: calc(var(--panel-radius, 0.75rem) - 1px);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+}
+
+/* .automation-panel 左右内边距为 1.1rem 且自带 grid gap，精确对齐并消除多余下边距 */
+.app-inset-content
+  > .page-transition-wrapper
+  > :not(.remote-workspace-page)
+  > .automation-panel:first-child
+  > .ui-page-header:first-child,
+.app-inset-content
+  > .console-hub-content[data-in-hub='true']
+  > .page-transition-wrapper
+  > :not(.remote-workspace-page)
+  > .automation-panel:first-child
+  > .ui-page-header:first-child {
+  margin-inline: -1.1rem;
+  margin-bottom: 0;
+  padding-inline: 1.1rem;
 }
 
 /* 远程邮箱工作区页面铺满视口高度 */
@@ -179,14 +271,120 @@ html[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-do
   box-shadow: 0 0 0 9px var(--focus-soft), 0 14px 32px rgba(20, 23, 29, 0.18);
 }
 
+/* 全局功能引导浮层（由 Console.tsx 常驻挂载，随 app-frame.css 始终加载） */
+.automation-guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: end center;
+  padding: 1.25rem;
+  background: color-mix(in srgb, var(--background) 28%, transparent);
+  pointer-events: auto;
+}
+
+.automation-guide-card {
+  width: min(100%, 34rem);
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+  padding: 1rem 1.05rem 1.05rem;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.automation-guide-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.automation-guide-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.automation-guide-close {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.automation-guide-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.automation-guide-body {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.automation-guide-dots {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.automation-guide-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.automation-guide-dot.is-active {
+  width: 1.1rem;
+  background: var(--focus);
+}
+
+.automation-guide-dot.is-done {
+  background: color-mix(in srgb, var(--focus) 55%, var(--border));
+}
+
+.automation-guide-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.automation-guide-actions-right {
+  display: inline-flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.automation-guide-actions .btn-primary,
+.automation-guide-actions .btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 @media (max-width: 1023px) {
   .app-frame,
   .app-frame-collapsed {
     --sidebar-shell-width: 0rem;
+    display: block;
   }
 
-  .app-body {
-    display: block;
+  .app-workspace {
+    width: 100%;
   }
 
   .app-main {
@@ -200,7 +398,52 @@ html[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-do
   }
 }
 
+@media (max-width: 860px) {
+  .automation-guide-overlay {
+    place-items: end stretch;
+  }
+}
+
+/* 与 AppInset.tsx 的 px-4 / sm:px-6 (min-width: 640px) 严格对齐，避免横向溢出 */
+@media (max-width: 639px) {
+  .app-inset-content {
+    --inset-pad-x: 1rem;
+  }
+}
+
 @media (max-width: 640px) {
+  .app-inset-content
+    > .page-transition-wrapper
+    > :not(.remote-workspace-page)
+    > :is(.admin-page-header, .admin-table-page-header, .ui-page-header) {
+    padding-top: 0.65rem;
+    padding-bottom: 0.6rem;
+  }
+
+  .app-inset-content
+    > .console-hub-content[data-in-hub='true']
+    > .page-transition-wrapper
+    > :not(.remote-workspace-page)
+    > :is(.admin-page-header, .admin-table-page-header, .ui-page-header) {
+    padding-top: 0.55rem;
+    padding-bottom: 0.55rem;
+  }
+
+  .app-inset-content
+    > .page-transition-wrapper
+    > :not(.remote-workspace-page)
+    > .ui-panel:first-child
+    > .ui-page-header:first-child,
+  .app-inset-content
+    > .console-hub-content[data-in-hub='true']
+    > .page-transition-wrapper
+    > :not(.remote-workspace-page)
+    > .ui-panel:first-child
+    > .ui-page-header:first-child {
+    padding-top: 0.65rem;
+    padding-bottom: 0.6rem;
+  }
+
   .onboarding-guide-panel {
     right: 0.75rem;
     bottom: 0.75rem;

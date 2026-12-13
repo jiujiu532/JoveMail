@@ -51,14 +51,41 @@ const zhCN = {
     automation: '自动化',
     billing: '计费',
     admin: '管理员',
-    adminAccounts: '账户与额度',
-    adminMailResources: '邮件资源',
-    adminOperations: '运营监测',
-    adminGovernance: '治理工具',
-    adminSettings: '系统设置',
     subtitle: '邮件控制台',
     expandSidebar: '展开侧边栏',
     collapseSidebar: '收起侧边栏'
+  },
+  navMode: {
+    workspace: '工作台',
+    admin: '管理后台',
+    switchToAdmin: '切换到管理后台',
+    switchToWorkspace: '切换到工作台'
+  },
+  navGroup: {
+    overview: '总览',
+    mailWorkspaces: '收件工作区',
+    assets: '资产与连接',
+    developer: '开发集成'
+  },
+  navHubs: {
+    billing: '套餐与账单',
+    adminSupply: '邮件供给',
+    adminDomainsDns: '域名与 DNS',
+    adminUsersQuota: '用户与额度',
+    adminCommerce: '商业与计费',
+    adminGovernance: '风控与治理',
+    adminSiteSettings: '站点设置'
+  },
+  navLabels: {
+    feedback: '反馈与支持',
+    redeem: 'CDK 兑换',
+    'admin-remote-pools': '高级号池',
+    'admin-site-domains': '公开域池',
+    'dns-providers': 'DNS 服务商',
+    'admin-domain-rewards': '捐域激励',
+    users: '用户管理',
+    'admin-plans': '套餐配置',
+    'admin-orders': '订单核销'
   },
   commandPalette: {
     triggerPlaceholder: '搜索页面或命令…',

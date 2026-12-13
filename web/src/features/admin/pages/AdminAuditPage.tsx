@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { api } from '../../../api';
+import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AuditLog, AuditLogPage } from '../../../types';
 import { relativeTime } from '../../../lib/display';
 import { currentText, useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, DataTableViewOptions, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { DataTable, DataTableToolbar, DataTableViewOptions, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { SeverityPill } from '../components/SeverityPill';
@@ -99,6 +100,7 @@ export function AdminAuditPage() {
 
 export function AdminAuditLog() {
   const text = useText();
+  const inHub = useContext(ConsoleHubContext);
   const {
     page: auditPage,
     setPage: setAuditPage,
@@ -139,110 +141,190 @@ export function AdminAuditLog() {
     { key: 'target', header: text.admin.auditLogs.colTarget, minWidth: '12rem', mobilePriority: 2 }
   ], [text]);
 
+  const refreshButton = (
+    <button
+      className="btn-secondary"
+      type="button"
+      onClick={() => auditLogs.refetch()}
+      disabled={auditLogs.isFetching}
+    >
+      <RefreshCw size={14} className={auditLogs.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+      {text.common.refresh}
+    </button>
+  );
+  const viewOptions = (
+    <DataTableViewOptions
+      columns={columns}
+      hiddenColumnKeys={hiddenColumnKeys}
+      onHiddenColumnKeysChange={setHiddenColumnKeys}
+      label={text.common.view}
+      menuLabel={text.common.toggleColumns}
+      resetLabel={text.common.reset}
+      emptyLabel={text.common.noToggleColumns}
+    />
+  );
+
   return (
     <section className="panel admin-table-panel" id="admin-audit-logs">
-      <div className="panel-header admin-panel-header">
-        <div>
-          <h2>{text.admin.auditLogs.title}<InfoTip text={text.admin.auditLogs.desc} /></h2>
-        </div>
-        <div className="table-actions">
-          <button
-            className="btn-secondary"
-            type="button"
-            onClick={() => auditLogs.refetch()}
-            disabled={auditLogs.isFetching}
-          >
-            <RefreshCw size={14} className={auditLogs.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-            {text.common.refresh}
-          </button>
-          <DataTableViewOptions
-            columns={columns}
-            hiddenColumnKeys={hiddenColumnKeys}
-            onHiddenColumnKeysChange={setHiddenColumnKeys}
-            label={text.common.view}
-            menuLabel={text.common.toggleColumns}
-            resetLabel={text.common.reset}
-            emptyLabel={text.common.noToggleColumns}
-          />
-        </div>
-      </div>
-      <div className="admin-audit-filters">
-        <label className="admin-audit-search">
-          <span>{text.admin.auditLogs.search}</span>
-          <div className="admin-audit-search-box">
-            <Search size={15} aria-hidden="true" />
-            <input
-              value={auditSearch}
-              onChange={(event) => setAuditSearch(event.target.value, 'replace')}
-              placeholder={text.admin.auditLogs.searchPlaceholder}
-            />
+      {/* Hub 模式下页签与 AdminPageFrame 已呈现标题和说明，改为单层工具栏并入视图与刷新操作。 */}
+      {inHub ? (
+        <DataTableToolbar
+          className="admin-domain-health-toolbar"
+          search={(
+            <label className="admin-domain-health-search" aria-label={text.admin.auditLogs.search}>
+              <Search size={15} aria-hidden="true" />
+              <input
+                value={auditSearch}
+                onChange={(event) => setAuditSearch(event.target.value, 'replace')}
+                placeholder={text.admin.auditLogs.searchPlaceholder}
+              />
+            </label>
+          )}
+          filters={(
+            <div className="admin-domain-health-filters">
+              <SelectDropdown
+                size="sm"
+                value={auditFilters.category}
+                ariaLabel={text.admin.auditLogs.filterCategory}
+                onChange={(value) => setAuditFilter('category', value)}
+                options={[
+                  { value: 'security', label: text.admin.auditLogs.categorySecurity },
+                  { value: 'activity', label: text.admin.auditLogs.categoryActivity },
+                  { value: 'system', label: text.admin.auditLogs.categorySystem },
+                  { value: 'all', label: `${text.admin.auditLogs.filterCategory}: ${text.admin.auditLogs.all}` }
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                value={auditFilters.severity}
+                ariaLabel={text.admin.auditLogs.filterSeverity}
+                onChange={(value) => setAuditFilter('severity', value)}
+                options={[
+                  { value: 'all', label: `${text.admin.auditLogs.filterSeverity}: ${text.admin.auditLogs.all}` },
+                  { value: 'critical', label: text.admin.auditLogs.severityCritical },
+                  { value: 'warning', label: text.admin.auditLogs.severityWarning },
+                  { value: 'info', label: text.admin.auditLogs.severityInfo }
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                value={auditFilters.action}
+                ariaLabel={text.admin.auditLogs.filterAction}
+                onChange={(value) => setAuditFilter('action', value)}
+                options={[
+                  { value: 'all', label: `${text.admin.auditLogs.filterAction}: ${text.admin.auditLogs.all}` },
+                  ...auditActionOptions.map((action) => ({ value: action, label: auditActionLabel(action) }))
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                value={auditFilters.targetType}
+                ariaLabel={text.admin.auditLogs.filterTarget}
+                onChange={(value) => setAuditFilter('targetType', value)}
+                options={[
+                  { value: 'all', label: `${text.admin.auditLogs.filterTarget}: ${text.admin.auditLogs.all}` },
+                  { value: 'user', label: text.admin.auditLogs.targetUser },
+                  { value: 'domain', label: text.admin.auditLogs.targetDomain },
+                  { value: 'api_key', label: text.admin.auditLogs.targetAPIKey },
+                  { value: 'mailbox', label: text.admin.auditLogs.targetMailbox },
+                  { value: 'oauth_provider', label: text.admin.auditLogs.targetOAuth }
+                ]}
+              />
+            </div>
+          )}
+          viewOptions={viewOptions}
+          actions={refreshButton}
+        />
+      ) : (
+        <>
+          <div className="panel-header admin-panel-header">
+            <div>
+              <h2>{text.admin.auditLogs.title}<InfoTip text={text.admin.auditLogs.desc} /></h2>
+            </div>
+            <div className="table-actions">
+              {refreshButton}
+              {viewOptions}
+            </div>
           </div>
-        </label>
-        <label>
-          <span>{text.admin.auditLogs.filterCategory}</span>
-          <SelectDropdown
-            className="form-select-dropdown"
-            size="sm"
-            value={auditFilters.category}
-            ariaLabel={text.admin.auditLogs.filterCategory}
-            onChange={(value) => setAuditFilter('category', value)}
-            options={[
-              { value: 'security', label: text.admin.auditLogs.categorySecurity },
-              { value: 'activity', label: text.admin.auditLogs.categoryActivity },
-              { value: 'system', label: text.admin.auditLogs.categorySystem },
-              { value: 'all', label: text.admin.auditLogs.all }
-            ]}
-          />
-        </label>
-        <label>
-          <span>{text.admin.auditLogs.filterSeverity}</span>
-          <SelectDropdown
-            className="form-select-dropdown"
-            size="sm"
-            value={auditFilters.severity}
-            ariaLabel={text.admin.auditLogs.filterSeverity}
-            onChange={(value) => setAuditFilter('severity', value)}
-            options={[
-              { value: 'all', label: text.admin.auditLogs.all },
-              { value: 'critical', label: text.admin.auditLogs.severityCritical },
-              { value: 'warning', label: text.admin.auditLogs.severityWarning },
-              { value: 'info', label: text.admin.auditLogs.severityInfo }
-            ]}
-          />
-        </label>
-        <label>
-          <span>{text.admin.auditLogs.filterAction}</span>
-          <SelectDropdown
-            className="form-select-dropdown"
-            size="sm"
-            value={auditFilters.action}
-            ariaLabel={text.admin.auditLogs.filterAction}
-            onChange={(value) => setAuditFilter('action', value)}
-            options={[
-              { value: 'all', label: text.admin.auditLogs.all },
-              ...auditActionOptions.map((action) => ({ value: action, label: auditActionLabel(action) }))
-            ]}
-          />
-        </label>
-        <label>
-          <span>{text.admin.auditLogs.filterTarget}</span>
-          <SelectDropdown
-            className="form-select-dropdown"
-            size="sm"
-            value={auditFilters.targetType}
-            ariaLabel={text.admin.auditLogs.filterTarget}
-            onChange={(value) => setAuditFilter('targetType', value)}
-            options={[
-              { value: 'all', label: text.admin.auditLogs.all },
-              { value: 'user', label: text.admin.auditLogs.targetUser },
-              { value: 'domain', label: text.admin.auditLogs.targetDomain },
-              { value: 'api_key', label: text.admin.auditLogs.targetAPIKey },
-              { value: 'mailbox', label: text.admin.auditLogs.targetMailbox },
-              { value: 'oauth_provider', label: text.admin.auditLogs.targetOAuth }
-            ]}
-          />
-        </label>
-      </div>
+          <div className="admin-audit-filters">
+            <label className="admin-audit-search">
+              <span>{text.admin.auditLogs.search}</span>
+              <div className="admin-audit-search-box">
+                <Search size={15} aria-hidden="true" />
+                <input
+                  value={auditSearch}
+                  onChange={(event) => setAuditSearch(event.target.value, 'replace')}
+                  placeholder={text.admin.auditLogs.searchPlaceholder}
+                />
+              </div>
+            </label>
+            <label>
+              <span>{text.admin.auditLogs.filterCategory}</span>
+              <SelectDropdown
+                className="form-select-dropdown"
+                size="sm"
+                value={auditFilters.category}
+                ariaLabel={text.admin.auditLogs.filterCategory}
+                onChange={(value) => setAuditFilter('category', value)}
+                options={[
+                  { value: 'security', label: text.admin.auditLogs.categorySecurity },
+                  { value: 'activity', label: text.admin.auditLogs.categoryActivity },
+                  { value: 'system', label: text.admin.auditLogs.categorySystem },
+                  { value: 'all', label: text.admin.auditLogs.all }
+                ]}
+              />
+            </label>
+            <label>
+              <span>{text.admin.auditLogs.filterSeverity}</span>
+              <SelectDropdown
+                className="form-select-dropdown"
+                size="sm"
+                value={auditFilters.severity}
+                ariaLabel={text.admin.auditLogs.filterSeverity}
+                onChange={(value) => setAuditFilter('severity', value)}
+                options={[
+                  { value: 'all', label: text.admin.auditLogs.all },
+                  { value: 'critical', label: text.admin.auditLogs.severityCritical },
+                  { value: 'warning', label: text.admin.auditLogs.severityWarning },
+                  { value: 'info', label: text.admin.auditLogs.severityInfo }
+                ]}
+              />
+            </label>
+            <label>
+              <span>{text.admin.auditLogs.filterAction}</span>
+              <SelectDropdown
+                className="form-select-dropdown"
+                size="sm"
+                value={auditFilters.action}
+                ariaLabel={text.admin.auditLogs.filterAction}
+                onChange={(value) => setAuditFilter('action', value)}
+                options={[
+                  { value: 'all', label: text.admin.auditLogs.all },
+                  ...auditActionOptions.map((action) => ({ value: action, label: auditActionLabel(action) }))
+                ]}
+              />
+            </label>
+            <label>
+              <span>{text.admin.auditLogs.filterTarget}</span>
+              <SelectDropdown
+                className="form-select-dropdown"
+                size="sm"
+                value={auditFilters.targetType}
+                ariaLabel={text.admin.auditLogs.filterTarget}
+                onChange={(value) => setAuditFilter('targetType', value)}
+                options={[
+                  { value: 'all', label: text.admin.auditLogs.all },
+                  { value: 'user', label: text.admin.auditLogs.targetUser },
+                  { value: 'domain', label: text.admin.auditLogs.targetDomain },
+                  { value: 'api_key', label: text.admin.auditLogs.targetAPIKey },
+                  { value: 'mailbox', label: text.admin.auditLogs.targetMailbox },
+                  { value: 'oauth_provider', label: text.admin.auditLogs.targetOAuth }
+                ]}
+              />
+            </label>
+          </div>
+        </>
+      )}
       <DataTable
         ariaLabel={text.admin.auditLogs.title}
         emptyLabel={text.admin.auditLogs.empty}

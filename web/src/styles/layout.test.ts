@@ -7,7 +7,9 @@ const layoutCSS = readFileSync('src/styles/layout.css', 'utf8');
 
 function cssRule(source: string, selector: string) {
   const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = source.match(new RegExp(`(?:^|})\\s*${escapedSelector}\\s*\\{([^}]*)\\}`));
+  const match = source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .match(new RegExp(`(?:^|})\\s*${escapedSelector}\\s*\\{([^}]*)\\}`));
   return match?.[1] ?? '';
 }
 
@@ -37,16 +39,33 @@ describe('sidebar & topbar layout CSS', () => {
     const collapsedNavItem = compact(cssRule(layoutCSS, '.sidebar-collapsed .nav-item'));
     const navItem = compact(cssRule(layoutCSS, '.nav-item'));
     const groupTitle = compact(cssRule(layoutCSS, '.sidebar-group-title'));
-    const collapsedGroupTitle = compact(cssRule(layoutCSS, '.sidebar-collapsed .sidebar-group-title'));
+    const collapsedGroupTitle = compact(
+      cssRule(layoutCSS, '.sidebar-collapsed .sidebar-group-title')
+    );
 
     expect(navItem).toContain('height: var(--sidebar-icon-size);');
-    expect(collapsedNavItem).toContain('width: 2.25rem;');
-    expect(collapsedNavItem).toContain('height: 2.25rem;');
+    expect(collapsedNavItem).toContain('width: var(--sidebar-icon-size);');
+    expect(collapsedNavItem).toContain('height: var(--sidebar-icon-size);');
     expect(collapsedNavItem).toContain('justify-content: center;');
     expect(collapsedNavItem).toContain('padding: 0;');
     expect(groupTitle).toContain('height: 1.5rem;');
-    expect(collapsedGroupTitle).not.toContain('height: 0');
+    expect(collapsedGroupTitle).toContain('width: var(--sidebar-icon-size);');
+    expect(collapsedGroupTitle).not.toContain('height:');
     expect(compact(layoutCSS)).toContain('.sidebar-collapsed .sidebar-label { flex: 0 0 0;');
+  });
+
+  it('reserves the same 36px mode slot and 10px gap above both rails', () => {
+    const switcher = compact(cssRule(layoutCSS, '.sidebar-mode-switcher'));
+    const collapsed = compact(cssRule(layoutCSS, '.sidebar-collapsed .sidebar-mode-switcher'));
+    const quick = compact(cssRule(layoutCSS, '.sidebar-mode-quick'));
+
+    expect(switcher).toContain('flex: 0 0 var(--sidebar-icon-size);');
+    expect(switcher).toContain('height: var(--sidebar-icon-size);');
+    expect(switcher).toContain('margin-bottom: 0.625rem;');
+    expect(collapsed).toContain('width: var(--sidebar-icon-size);');
+    expect(collapsed).not.toMatch(/height:|margin/);
+    expect(quick).toContain('width: var(--sidebar-icon-size);');
+    expect(quick).toContain('height: var(--sidebar-icon-size);');
   });
 
   it('styles the spring active pill indicator and active text contrast', () => {
@@ -54,17 +73,63 @@ describe('sidebar & topbar layout CSS', () => {
     const activeNavItem = compact(cssRule(layoutCSS, '.nav-item-active'));
 
     expect(navActivePill).toContain('position: absolute;');
-    expect(navActivePill).toContain('background: color-mix(in srgb, var(--panel) 94%, var(--shell));');
+    expect(navActivePill).toContain(
+      'background: color-mix(in srgb, var(--panel) 94%, var(--shell));'
+    );
     expect(navActivePill).toContain('box-shadow:');
     expect(activeNavItem).toContain('color: var(--foreground);');
     expect(activeNavItem).toContain('font-weight: 600;');
   });
 
-  it('keeps long navigation scrollable in the expanded sidebar', () => {
+  it('scrolls the main groups independently without shrinking or overlapping the footer', () => {
     const sidebarNav = compact(cssRule(layoutCSS, '.sidebar-nav'));
+    const footer = compact(cssRule(layoutCSS, '.sidebar-footer'));
 
+    expect(cssRule(layoutCSS, '.sidebar-inner')).toContain('flex-direction: column;');
     expect(sidebarNav).toContain('min-height: 0;');
+    expect(sidebarNav).toContain('flex: 1 1 auto;');
     expect(sidebarNav).toContain('overflow-y: auto;');
+    expect(sidebarNav).toContain('overscroll-behavior-y: contain;');
+    expect(cssRule(layoutCSS, '.sidebar-nav-group')).toContain('flex: 0 0 auto;');
+    expect(footer).toContain('flex: 0 0 auto;');
+    expect(footer).toContain('border-top: 1px solid var(--border);');
+    expect(footer).not.toContain('position:');
+    expect(layoutCSS).not.toMatch(/\.nav-branch|\.nav-sub-item|\.sidebar-flyout/);
+  });
+
+  it('places brand and collapse toggle inside a full-height 50px Scheme A sidebar header with zero jump', () => {
+    const appFrame = compact(cssRule(appFrameCSS, '.app-frame'));
+    const sidebar = compact(cssRule(layoutCSS, '.sidebar'));
+    const sidebarHeader = compact(cssRule(layoutCSS, '.sidebar-header'));
+    const collapsedHeader = compact(cssRule(layoutCSS, '.sidebar-collapsed .sidebar-header'));
+    const collapseBtn = compact(cssRule(layoutCSS, '.sidebar-collapse-btn'));
+    const collapsedToggle = compact(cssRule(layoutCSS, '.sidebar-collapsed-toggle'));
+    const headerTrigger = compact(cssRule(layoutCSS, '.app-header-trigger'));
+
+    expect(appFrame).toContain('flex-direction: row;');
+    expect(sidebar).toContain('top: 0;');
+    expect(sidebarHeader).toContain('height: var(--app-header-height);');
+    expect(sidebarHeader).toContain('flex: 0 0 var(--app-header-height);');
+    expect(collapsedHeader).toContain('justify-content: center;');
+    expect(collapsedHeader).not.toMatch(/height:|margin|padding/);
+    expect(collapseBtn).toContain('width: 1.75rem;');
+    expect(collapseBtn).toContain('height: 1.75rem;');
+    expect(collapsedToggle).toContain('width: var(--sidebar-icon-size);');
+    expect(collapsedToggle).toContain('height: var(--sidebar-icon-size);');
+    expect(layoutCSS).toContain('.sidebar-collapsed:hover .sidebar-collapsed-expand');
+    expect(headerTrigger).toContain('display: none;');
+  });
+
+  it('keeps the rail inside the gutter and only exposes the mobile drawer when open', () => {
+    const rail = compact(cssRule(layoutCSS, '.sidebar-rail'));
+    const closed = compact(cssRule(layoutCSS, '.sidebar-mobile-closed'));
+
+    expect(rail).toContain('right: 0;');
+    expect(rail).toContain('width: var(--sidebar-inline-padding);');
+    expect(closed).toContain('visibility: hidden;');
+    expect(closed).toContain('pointer-events: none;');
+    expect(layoutCSS).toContain('env(safe-area-inset-bottom)');
+    expect(cssRule(layoutCSS, '.sidebar-mobile-open .nav-item')).toContain('height: 2.5rem;');
   });
 
   it('avoids non-standard font weights and pure black/white literals in layout styles', () => {

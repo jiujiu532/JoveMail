@@ -100,12 +100,6 @@ export function AnnouncementsPage() {
 
   return (
     <div className="admin-page grid gap-4">
-      <div className="admin-page-header">
-        <div>
-          <h1>{text.announcements.pageTitle}<InfoTip text={text.announcements.pageDesc} /></h1>
-        </div>
-      </div>
-
       <section className="panel">
         <div className="panel-header admin-panel-header">
           <div>
@@ -171,7 +165,7 @@ export function AnnouncementsPage() {
       <section className="panel">
         <div className="panel-header admin-panel-header">
           <div>
-            <h2>{text.announcements.listTitle}</h2>
+            <h2>{text.announcements.listTitle}<InfoTip text={text.announcements.pageDesc} /></h2>
             <p>{text.announcements.listDesc}</p>
           </div>
         </div>

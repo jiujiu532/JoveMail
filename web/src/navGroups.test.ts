@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { User } from './api';
-import { isNavBranch, navGroups } from './components/layout/navGroups';
+import {
+  findHubByPage,
+  getCommandPaletteEntries,
+  getConsoleNavSections,
+  getPageBreadcrumb,
+  isAdminConsolePage,
+  modeOfPage,
+  type MailPlaneNavFlags,
+  type NavItem,
+} from './components/layout/navArchitecture';
+import { pageTitle } from './components/layout/navGroups';
+import { adminPageIds } from './features/admin/pageIds';
 import { mailPlaneNavFlags } from './hooks/useMailPlanes';
+import enUS from './locales/en-US';
 import zhCN from './locales/zh-CN';
+import type { Page } from './store';
 
 function userOf(role: User['role']): User {
   return {
@@ -18,69 +31,221 @@ function userOf(role: User['role']): User {
     public_mailbox_created: 0,
     public_mailbox_today: 0,
     private_mailbox_created: 0,
-    created_at: ''
+    created_at: '',
   };
 }
 
-function leafPages(groups: ReturnType<typeof navGroups>) {
-  return groups.flatMap((group) =>
-    group.items.flatMap((item) => (isNavBranch(item) ? item.items.map((child) => child.page) : [item.page]))
-  );
+const user = userOf('user');
+const admin = userOf('admin');
+const workspaceGroups: Page[][] = [
+  ['dashboard'],
+  ['inbox', 'advanced-mailboxes', 'public-mailboxes'],
+  ['domain-management', 'external-accounts', 'share-links'],
+  ['api-keys', 'webhooks', 'extractor-rules', 'api-docs'],
+];
+const workspacePages: Page[] = [
+  ...workspaceGroups.flat(),
+  'pricing',
+  'billing',
+  'redeem',
+  'feedback',
+];
+const adminPages: Page[] = [
+  ...adminPageIds,
+  'users',
+  'admin-oauth',
+  'announcements',
+  'dns-providers',
+];
+
+function pages(items: NavItem[]) {
+  return items.map((item) => item.page);
 }
 
-describe('navGroups three mail planes', () => {
-  it('shows the three planes, my domains, share links, external accounts, and feedback for a regular user', () => {
-    const pages = leafPages(navGroups(userOf('user'), zhCN));
-    expect(pages).toContain('inbox');
-    expect(pages).toContain('advanced-mailboxes');
-    expect(pages).toContain('public-mailboxes');
-    expect(pages).toContain('domain-management');
-    expect(pages).toContain('share-links');
-    expect(pages).toContain('external-accounts');
-    expect(pages).toContain('feedback');
-    expect(pages).toContain('redeem');
-    expect(pages).not.toContain('dns-providers');
-    expect(pages).not.toContain('gmail-mailboxes');
-    expect(pages).not.toContain('outlook-mailboxes');
-    expect(pages).not.toContain('admin-mail-planes');
-    expect(pages).not.toContain('admin-temp-mail-sources');
+describe('console navigation', () => {
+  it('keeps eleven primary workspace destinations and two footer shortcuts for both roles', () => {
+    const workspace = getConsoleNavSections(user, 'workspace', zhCN);
+    expect(getConsoleNavSections(admin, 'workspace', zhCN)).toEqual(workspace);
+    expect(workspace.mainGroups.map(({ title }) => title)).toEqual([
+      '总览',
+      '收件工作区',
+      '资产与连接',
+      '开发集成',
+    ]);
+    expect(workspace.mainGroups.map(({ items }) => pages(items))).toEqual(workspaceGroups);
+    expect(workspace.footerItems).toMatchObject([
+      { page: 'pricing', label: '套餐与账单' },
+      { page: 'feedback', label: '反馈与支持' },
+    ]);
   });
 
-  it('hides advanced and public when those planes are closed, but keeps external accounts', () => {
-    const pages = leafPages(
-      navGroups(userOf('user'), zhCN, { advancedEnabled: false, publicEnabled: false })
-    );
-    expect(pages).not.toContain('advanced-mailboxes');
-    expect(pages).not.toContain('public-mailboxes');
-    expect(pages).toContain('inbox');
-    expect(pages).toContain('external-accounts');
+  it('keeps all admin routes out of the user sidebar and palette, including DNS providers', () => {
+    expect(getConsoleNavSections(user, 'admin', zhCN)).toEqual({ mainGroups: [], footerItems: [] });
+    const commands = getCommandPaletteEntries(user, zhCN);
+    expect(pages(commands)).toEqual(workspacePages);
+    expect(commands).toHaveLength(15);
+    for (const page of workspacePages) {
+      expect(isAdminConsolePage(page)).toBe(false);
+      expect(modeOfPage(page)).toBe('workspace');
+    }
+    for (const page of adminPages) {
+      expect(isAdminConsolePage(page)).toBe(true);
+      expect(modeOfPage(page)).toBe('admin');
+    }
+    expect(isAdminConsolePage('admin-unknown')).toBe(false);
   });
 
-  it('hides domain mail when that plane is closed, but keeps dashboard', () => {
-    const pages = leafPages(navGroups(userOf('user'), zhCN, { domainEnabled: false }));
-    expect(pages).not.toContain('inbox');
-    expect(pages).toContain('dashboard');
-    expect(pages).toContain('advanced-mailboxes');
+  it('shows eight flat admin destinations pointing to the first tab or standalone page', () => {
+    const { mainGroups, footerItems } = getConsoleNavSections(admin, 'admin', zhCN);
+    expect(footerItems).toEqual([]);
+    expect(mainGroups).toHaveLength(1);
+    expect(mainGroups[0].items).toMatchObject([
+      { page: 'admin-overview', label: '运营概览' },
+      { page: 'admin-mail-planes', label: '邮件供给' },
+      { page: 'admin-site-domains', label: '域名与 DNS' },
+      { page: 'admin-domain-rewards', label: '捐域激励' },
+      { page: 'users', label: '用户与额度' },
+      { page: 'admin-plans', label: '商业与计费' },
+      { page: 'admin-feedback', label: '风控与治理' },
+      { page: 'admin-oauth', label: '站点设置' },
+    ]);
+    for (const item of mainGroups[0].items) expect(item).not.toHaveProperty('items');
+    expect(findHubByPage('admin-overview', zhCN)).toBeNull();
+    expect(findHubByPage('admin-domain-rewards', zhCN)).toBeNull();
   });
 
-  it('keeps admin mail-resource groups collapsed and names site inventory separately from my domains', () => {
-    const groups = navGroups(userOf('admin'), zhCN);
-    const adminGroup = groups.find((group) => group.title === zhCN.nav.admin);
-    expect(adminGroup).toBeDefined();
-    const mailResources = adminGroup?.items.find(
-      (item) => isNavBranch(item) && item.label === zhCN.nav.adminMailResources
-    );
-    expect(mailResources && isNavBranch(mailResources) ? mailResources.defaultOpen : true).toBe(false);
-    const pages = leafPages(groups);
-    expect(pages).toContain('admin-mail-planes');
-    expect(pages).toContain('admin-remote-pools');
-    expect(pages).toContain('admin-site-domains');
-    expect(pages).toContain('admin-domain-rewards');
-    expect(pages).toContain('admin-temp-mail-sources');
-    expect(pages).toContain('admin-cdk');
-    expect(pages).toContain('admin-feedback');
-    expect(pages).toContain('admin-domains');
-    expect(pages).toContain('domain-management');
+  it('maps all 21 tabs back to their hub in the specified order', () => {
+    const hubs: [string, Page[], string[]][] = [
+      ['套餐与账单', ['pricing', 'billing', 'redeem'], ['套餐定价', '订单与余额', 'CDK 兑换']],
+      [
+        '邮件供给',
+        ['admin-mail-planes', 'admin-remote-pools', 'admin-temp-mail-sources'],
+        ['功能开放', '高级号池', '公共邮箱源'],
+      ],
+      [
+        '域名与 DNS',
+        ['admin-site-domains', 'admin-domains', 'admin-dns', 'dns-providers'],
+        ['公开域池', '域名健康', 'DNS 检查', 'DNS 服务商'],
+      ],
+      ['用户与额度', ['users', 'admin-quota-alerts'], ['用户管理', '额度告警']],
+      [
+        '商业与计费',
+        ['admin-plans', 'admin-orders', 'admin-cdk'],
+        ['套餐配置', '订单核销', 'CDK 管理'],
+      ],
+      [
+        '风控与治理',
+        ['admin-feedback', 'admin-share-links', 'admin-webhooks', 'admin-audit'],
+        ['反馈处理', '分享链接治理', 'Webhook 治理', '审计日志'],
+      ],
+      ['站点设置', ['admin-oauth', 'announcements'], ['登录设置', '公告通知']],
+    ];
+    const ids = new Set<string>();
+    for (const [label, tabs, labels] of hubs) {
+      const hub = findHubByPage(tabs[0], zhCN);
+      expect(hub?.label).toBe(label);
+      expect(hub?.tabs.map((tab) => tab.page)).toEqual(tabs);
+      expect(hub?.tabs.map((tab) => tab.label)).toEqual(labels);
+      if (hub) ids.add(hub.id);
+      for (const tab of tabs) expect(findHubByPage(tab, zhCN)).toEqual(hub);
+    }
+    expect(ids.size).toBe(7);
+  });
+
+  it('lists each of the 35 pages exactly once with matching localized titles and hub labels', () => {
+    for (const text of [zhCN, enUS]) {
+      const entries = getCommandPaletteEntries(admin, text);
+      expect(entries).toHaveLength(35);
+      expect(new Set(pages(entries))).toEqual(new Set([...workspacePages, ...adminPages]));
+      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(21);
+      for (const entry of entries) {
+        const hub = findHubByPage(entry.page, text);
+        expect(entry.label).toBe(pageTitle(entry.page, text));
+        expect(entry.groupTitle).toBeTruthy();
+        expect(entry.hubLabel).toBe(hub?.label);
+        if (hub)
+          expect(hub.tabs).toContainEqual({
+            page: entry.page,
+            label: entry.label,
+            icon: entry.icon,
+          });
+        if (text === enUS) {
+          expect([entry.label, entry.groupTitle, entry.hubLabel].join(' ')).not.toMatch(
+            /\p{Script=Han}/u
+          );
+        }
+      }
+    }
+    expect(findHubByPage('dns-providers', enUS)?.label).toBe('Domains & DNS');
+    expect(pageTitle('dns-providers', enUS)).toBe('DNS Providers');
+    expect(pageTitle('admin-orders', enUS)).toBe('Order Review');
+  });
+
+  it('gates each mail plane in the sidebar and palette without hiding assets or admin pages', () => {
+    const cases: [MailPlaneNavFlags, Page[]][] = [
+      [{ domainEnabled: false }, ['inbox']],
+      [{ advancedEnabled: false }, ['advanced-mailboxes']],
+      [{ publicEnabled: false }, ['public-mailboxes']],
+      [
+        { advancedEnabled: false, publicEnabled: false },
+        ['advanced-mailboxes', 'public-mailboxes'],
+      ],
+      [{ domainEnabled: false, advancedEnabled: false, publicEnabled: false }, workspaceGroups[1]],
+    ];
+    for (const [planes, hidden] of cases) {
+      const { mainGroups } = getConsoleNavSections(user, 'workspace', zhCN, planes);
+      expect(mainGroups.every((group) => group.items.length > 0)).toBe(true);
+      expect(pages(mainGroups.flatMap((group) => group.items))).toEqual(
+        workspaceGroups.flat().filter((page) => !hidden.includes(page))
+      );
+      const commands = getCommandPaletteEntries(admin, zhCN, planes);
+      expect(new Set(pages(commands))).toEqual(
+        new Set([...workspacePages.filter((page) => !hidden.includes(page)), ...adminPages])
+      );
+    }
+  });
+
+  it('builds structured 2-to-3 level breadcrumbs for workspace, hubs, and admin pages', () => {
+    expect(getPageBreadcrumb('dashboard', zhCN)).toEqual([
+      { label: '工作台', page: undefined, kind: 'root' },
+      { label: '仪表盘', kind: 'current' },
+    ]);
+    expect(getPageBreadcrumb('domain-management', zhCN)).toEqual([
+      { label: '工作台', page: 'dashboard', kind: 'root' },
+      { label: '资产与连接', kind: 'group' },
+      { label: '我的域名', kind: 'current' },
+    ]);
+    expect(getPageBreadcrumb('pricing', zhCN)).toEqual([
+      { label: '工作台', page: 'dashboard', kind: 'root' },
+      { label: '套餐与账单', page: undefined, kind: 'hub' },
+      { label: '套餐定价', kind: 'current' },
+    ]);
+    expect(getPageBreadcrumb('redeem', zhCN)).toEqual([
+      { label: '工作台', page: 'dashboard', kind: 'root' },
+      { label: '套餐与账单', page: 'pricing', kind: 'hub' },
+      { label: 'CDK 兑换', kind: 'current' },
+    ]);
+    expect(getPageBreadcrumb('feedback', zhCN)).toEqual([
+      { label: '工作台', page: 'dashboard', kind: 'root' },
+      { label: '反馈与支持', kind: 'current' },
+    ]);
+    expect(getPageBreadcrumb('admin-overview', zhCN)).toEqual([
+      { label: '管理后台', page: undefined, kind: 'root' },
+      { label: '运营概览', kind: 'current' },
+    ]);
+    expect(getPageBreadcrumb('dns-providers', zhCN)).toEqual([
+      { label: '管理后台', page: 'admin-overview', kind: 'root' },
+      { label: '域名与 DNS', page: 'admin-site-domains', kind: 'hub' },
+      { label: 'DNS 服务商', kind: 'current' },
+    ]);
+    expect(getPageBreadcrumb('dns-providers', enUS)).toEqual([
+      { label: 'Admin', page: 'admin-overview', kind: 'root' },
+      { label: 'Domains & DNS', page: 'admin-site-domains', kind: 'hub' },
+      { label: 'DNS Providers', kind: 'current' },
+    ]);
+  });
+
+  it('preserves page titles, domain naming and existing product copy', () => {
     expect(zhCN.page['domain-management']).toBe('我的域名');
     expect(zhCN.page['admin-site-domains']).toBe('域名管理');
     expect(zhCN.page['admin-domains']).toBe('域名健康');
@@ -98,20 +263,22 @@ describe('navGroups three mail planes', () => {
 });
 
 describe('mailPlaneNavFlags', () => {
-  it('defaults both planes to open when settings have not loaded', () => {
+  it('defaults all three planes to open when settings have not loaded', () => {
     expect(mailPlaneNavFlags(undefined)).toEqual({
       domainEnabled: true,
       advancedEnabled: true,
-      publicEnabled: true
+      publicEnabled: true,
     });
   });
 
   it('hides advanced and public when the API reports them closed', () => {
-    expect(mailPlaneNavFlags({
-      domain_enabled: true,
-      advanced_enabled: false,
-      public_enabled: false,
-      families: []
-    })).toEqual({ domainEnabled: true, advancedEnabled: false, publicEnabled: false });
+    expect(
+      mailPlaneNavFlags({
+        domain_enabled: true,
+        advanced_enabled: false,
+        public_enabled: false,
+        families: [],
+      })
+    ).toEqual({ domainEnabled: true, advancedEnabled: false, publicEnabled: false });
   });
 });

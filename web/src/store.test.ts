@@ -23,51 +23,109 @@ async function importFreshStore() {
   return mod;
 }
 
+beforeEach(() => {
+  localStorage.clear();
+  window.history.replaceState(null, '', '/');
+  toastInfo.mockClear();
+});
+
+afterEach(() => {
+  destroyCurrentSync?.();
+  destroyCurrentSync = undefined;
+});
+
 describe('app store sidebar defaults', () => {
-  beforeEach(() => {
-    localStorage.clear();
-    window.location.hash = '';
-    toastInfo.mockClear();
-  });
-
-  afterEach(() => {
-    destroyCurrentSync?.();
-    destroyCurrentSync = undefined;
-  });
-
-  it('defaults the sidebar to collapsed for admins without a saved preference', async () => {
+  it.each(['admin', 'user'] as const)('defaults to expanded for %s without writing a preference', async (role) => {
     const { useAppStore } = await importFreshStore();
 
     expect(useAppStore.getState().sidebarCollapsed).toBe(false);
-
-    useAppStore.getState().applySidebarRoleDefault('admin');
-
-    expect(useAppStore.getState().sidebarCollapsed).toBe(true);
+    useAppStore.getState().applySidebarRoleDefault(role);
+    expect(useAppStore.getState().sidebarCollapsed).toBe(false);
     expect(localStorage.getItem('jovemail.sidebarCollapsed')).toBeNull();
   });
 
-  it('keeps an explicit saved sidebar preference', async () => {
-    localStorage.setItem('jovemail.sidebarCollapsed', 'false');
+  it.each([true, false])('respects and persists a manual sidebar preference (%s)', async (collapsed) => {
+    localStorage.setItem('jovemail.sidebarCollapsed', String(collapsed));
     const { useAppStore } = await importFreshStore();
 
     useAppStore.getState().applySidebarRoleDefault('admin');
+    expect(useAppStore.getState().sidebarCollapsed).toBe(collapsed);
+    useAppStore.getState().toggleSidebar();
+    useAppStore.getState().applySidebarRoleDefault('user');
+    expect(useAppStore.getState().sidebarCollapsed).toBe(!collapsed);
+    expect(localStorage.getItem('jovemail.sidebarCollapsed')).toBe(String(!collapsed));
+  });
+});
 
-    expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+describe('console mode history', () => {
+  it.each(['users', 'announcements', 'admin-oauth', 'dns-providers', 'admin-dns'] as const)(
+    'remembers a direct admin entry at %s without changing the workspace default', async (page) => {
+      window.history.replaceState(null, '', `#/${page}`);
+      const { useAppStore } = await importFreshStore();
+      const { switchConsoleMode } = useAppStore.getState();
+
+      expect(useAppStore.getState()).toMatchObject({ page, lastAdminPage: page, lastWorkspacePage: 'dashboard' });
+      switchConsoleMode('workspace');
+      expect(window.location.hash).toBe('#/dashboard');
+      switchConsoleMode('admin');
+      expect(window.location.hash).toBe(`#/${page}`);
+    }
+  );
+
+  it('remembers canonical leaves from initial aliases, setPage and browser hash changes', async () => {
+    window.history.replaceState(null, '', '#/orders');
+    const { useAppStore } = await importFreshStore();
+    const { switchConsoleMode, setPage } = useAppStore.getState();
+    expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+    switchConsoleMode('admin');
+    expect(window.location.hash).toBe('#/admin-overview');
+    setPage('admin-plans');
+    switchConsoleMode('workspace');
+    expect(window.location.hash).toBe('#/billing');
+    setPage('redeem');
+    switchConsoleMode('admin');
+    expect(window.location.hash).toBe('#/admin-plans');
+
+    window.history.replaceState(null, '', '#/admin?tab=dns');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(useAppStore.getState()).toMatchObject({
+      page: 'admin-dns', lastWorkspacePage: 'redeem', lastAdminPage: 'admin-dns'
+    });
+    window.history.replaceState(null, '', '#/domains');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(useAppStore.getState().lastWorkspacePage).toBe('domain-management');
+    switchConsoleMode('admin');
+    expect(window.location.hash).toBe('#/admin-dns');
+  });
+
+  it('tracks back and forward navigation without driving a second hash change', async () => {
+    window.history.replaceState(null, '', '#/inbox');
+    window.history.pushState(null, '', '#/users');
+    const { useAppStore } = await importFreshStore();
+    window.history.back();
+    await vi.waitFor(() => expect(useAppStore.getState().page).toBe('inbox'));
+    expect(useAppStore.getState()).toMatchObject({ lastWorkspacePage: 'inbox', lastAdminPage: 'users' });
+    window.history.forward();
+    await vi.waitFor(() => expect(useAppStore.getState().page).toBe('users'));
+    expect(useAppStore.getState()).toMatchObject({ lastWorkspacePage: 'inbox', lastAdminPage: 'users' });
+  });
+
+  it('clears both destinations on logout without persisting them', async () => {
+    const { useAppStore } = await importFreshStore();
+    const { setPage, logout, switchConsoleMode } = useAppStore.getState();
+    setPage('external-accounts');
+    setPage('admin-audit');
+    logout();
+    expect(useAppStore.getState()).toMatchObject({ lastWorkspacePage: 'dashboard', lastAdminPage: 'admin-overview' });
+    switchConsoleMode('workspace');
+    expect(window.location.hash).toBe('#/dashboard');
+    switchConsoleMode('admin');
+    expect(window.location.hash).toBe('#/admin-overview');
+    expect(localStorage.length).toBe(0);
   });
 });
 
 describe('page hash routing for mailbox modules', () => {
-  beforeEach(() => {
-    localStorage.clear();
-    window.location.hash = '';
-    toastInfo.mockClear();
-  });
-
-  afterEach(() => {
-    destroyCurrentSync?.();
-    destroyCurrentSync = undefined;
-  });
-
   it('aliases legacy remote-connections to advanced-mailboxes', async () => {
     window.location.hash = '#/remote-connections';
     const { pageFromHash } = await importFreshStore();

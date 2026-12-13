@@ -42,32 +42,12 @@
   min-width: 0;
 }
 
-.admin-dashboard-heading {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.8rem;
-}
-
-.admin-dashboard-heading > div {
-  min-width: 0;
-}
-
-.admin-dashboard-heading h2 {
-  margin: 0;
-  color: var(--foreground);
-  font-size: 1.02rem;
-  font-weight: 700;
-  line-height: 1.25;
-}
-
-.admin-dashboard-heading p {
-  max-width: 54rem;
-  margin: 0.22rem 0 0;
-  color: var(--muted);
-  font-size: 0.8rem;
-  line-height: 1.55;
+.admin-overview-header-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
 }
 
 .admin-dashboard-range-tabs {
@@ -523,14 +503,18 @@ button.admin-summary-metric {
 }
 
 @media (max-width: 760px) {
-  .admin-dashboard-heading,
   .admin-dashboard-panel-header {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .admin-dashboard-range-tabs {
+  .admin-overview-header-actions {
     width: 100%;
+    justify-content: space-between;
+  }
+
+  .admin-dashboard-range-tabs {
+    flex: 1 1 auto;
   }
 
   .admin-dashboard-range-tabs .segmented-tab {
@@ -549,10 +533,6 @@ button.admin-summary-metric {
 }
 
 @media (max-width: 480px) {
-  .admin-dashboard-heading p {
-    font-size: 0.76rem;
-  }
-
   .admin-summary-copy strong {
     font-size: 1.42rem;
   }
@@ -678,14 +658,164 @@ button.admin-summary-metric {
   margin-top: 0;
 }
 
-.users-management-grid,
+/* 用户管理页：上下全宽布局（上方紧凑横排额度设置条 + 下方 100% 宽度用户表） */
+.users-management-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+  min-width: 0;
+}
+
 .users-management-grid > .panel {
   min-width: 0;
 }
 
-.quota-settings-panel .admin-dns-settings {
-  border-right: 0;
-  padding-right: 0;
+.quota-settings-panel {
+  display: grid;
+  gap: 0.72rem;
+  padding: 0.85rem 1rem;
+}
+
+.quota-settings-header {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.quota-settings-header h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  font-weight: 600;
+}
+
+.quota-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 0.65rem 0.85rem;
+  min-width: 0;
+}
+
+.quota-settings-field {
+  display: grid;
+  align-content: start;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.quota-settings-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.quota-settings-field .input {
+  width: 100%;
+  height: 2.25rem;
+}
+
+.quota-settings-toggle {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+  padding: 0.55rem 0.75rem;
+}
+
+.quota-settings-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--foreground);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.quota-settings-toggle-label label {
+  cursor: pointer;
+}
+
+.quota-settings-error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+/* 用户表工具栏：搜索 + 筛选 + 数量状态 + 视图/创建按钮单行整齐对齐 */
+.users-table-toolbar .data-table-toolbar-main {
+  flex-wrap: nowrap;
+}
+
+.users-table-toolbar .data-table-toolbar-search {
+  flex: 1 1 14rem;
+  max-width: 22rem;
+}
+
+.users-table-toolbar .users-search {
+  width: 100%;
+  max-width: none;
+}
+
+.users-table-toolbar .users-filters {
+  flex: 0 0 auto;
+  width: auto;
+  flex-wrap: nowrap;
+}
+
+.users-table-toolbar .users-filters .select-dropdown-sm {
+  width: auto;
+  min-width: 7.25rem;
+  flex: 0 0 auto;
+}
+
+.users-table-toolbar .users-filters .select-dropdown-sm .select-dropdown-trigger {
+  height: 2.25rem;
+}
+
+.users-table-toolbar .data-table-toolbar-state {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1200px) {
+  .quota-settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1024px) {
+  .users-table-toolbar .data-table-toolbar-main {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .quota-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .users-table-toolbar .users-filters {
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .users-table-toolbar .users-filters .select-dropdown-sm {
+    flex: 1 1 8.5rem;
+    min-width: 0;
+  }
 }
 
 .share-links-page .one-time-secret-card {
@@ -925,12 +1055,12 @@ button.admin-summary-metric {
   color: var(--good);
 }
 
-/* 单栏收敛设置流（最大宽 740px，行式分组，避免松散多列卡片墙） */
+/* 单栏收敛设置流（最大宽 740px，左对齐与 Hub 页头与页签左缘齐平） */
 .admin-oauth-page {
   width: 100%;
   max-width: 740px;
   min-width: 0;
-  margin-inline: auto;
+  margin-inline: 0;
 }
 
 .admin-oauth-grid {

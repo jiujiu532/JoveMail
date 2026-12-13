@@ -1,4 +1,4 @@
-import { ChevronDown, Columns3 } from 'lucide-react';
+import { Check, ChevronDown, Columns3, RotateCcw } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DataTableColumn } from './DataTable';
 import { FloatingDropdown } from './FloatingDropdown';
@@ -139,7 +139,7 @@ export function DataTableViewOptions({
         aria-controls={open ? id : undefined}
         onClick={() => setOpen((current) => !current)}
       >
-        <Columns3 size={15} aria-hidden="true" />
+        <Columns3 size={14} aria-hidden="true" />
         <span>{label}</span>
         <ChevronDown className="data-table-view-trigger-chevron" size={14} aria-hidden="true" data-open={open ? 'true' : undefined} />
       </button>
@@ -148,27 +148,35 @@ export function DataTableViewOptions({
         anchorRef={triggerRef}
         menuRef={menuRef}
         align={align}
-        width={232}
+        width={204}
         className="data-table-view-menu"
         id={id}
         role="dialog"
         labelledBy={`${id}-label`}
       >
         <div className="data-table-view-menu-head">
-          <span id={`${id}-label`}>{menuLabel}</span>
+          <span id={`${id}-label`} className="data-table-view-menu-title">{menuLabel}</span>
           <span className="data-table-view-count">{visibleCount}/{hideableColumns.length}</span>
         </div>
         <div className="data-table-view-options">
           {hideableColumns.length > 0 ? hideableColumns.map((column) => {
             const visible = !hiddenColumnSet.has(column.key);
             return (
-              <label className="data-table-view-option" key={column.key}>
+              <label
+                className="data-table-view-option"
+                key={column.key}
+                data-checked={visible ? 'true' : undefined}
+              >
                 <input
+                  className="sr-only"
                   type="checkbox"
                   checked={visible}
                   onChange={(event) => setColumnVisible(column.key, event.currentTarget.checked)}
                 />
-                <span>{renderColumnLabel(column)}</span>
+                <span className="data-table-view-option-indicator" aria-hidden="true">
+                  {visible ? <Check size={14} strokeWidth={2.2} /> : null}
+                </span>
+                <span className="data-table-view-option-label">{renderColumnLabel(column)}</span>
               </label>
             );
           }) : (
@@ -177,7 +185,8 @@ export function DataTableViewOptions({
         </div>
         <div className="data-table-view-menu-footer">
           <button className="data-table-view-reset" type="button" disabled={!hasHiddenHideableColumns} onClick={resetHiddenColumns}>
-            {resetLabel}
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>{resetLabel}</span>
           </button>
         </div>
       </FloatingDropdown>

@@ -1,4 +1,3 @@
-import { Link2 } from 'lucide-react';
 import { InfoTip, SelectDropdown } from '../../components/shared';
 import { useText } from '../../locales';
 import { defaultScopesFor, localizeFamily } from './familyConfig';
@@ -54,13 +53,7 @@ export function ConnectionCreateForm({
   const providerMeta = family.providers.find((item) => item.value === providerKind);
 
   return (
-    <section className="automation-compose panel-inset">
-      <div className="automation-compose-title">
-        <Link2 size={16} />
-        <span>{copy.createFormTitle.replace('{family}', config.family === 'gmail' ? 'Gmail' : 'Outlook')}</span>
-        <InfoTip text={copy.createFormTip} />
-      </div>
-
+    <div className="remote-dialog-form">
       <div className="automation-form-grid">
         <label className="api-key-field">
           <span className="field-label-with-tip">
@@ -187,7 +180,7 @@ export function ConnectionCreateForm({
           />
         </label>
       </div>
-      <p className="automation-hint">{providerMeta?.hint}</p>
-    </section>
+      {providerMeta?.hint ? <p className="automation-hint">{providerMeta.hint}</p> : null}
+    </div>
   );
 }

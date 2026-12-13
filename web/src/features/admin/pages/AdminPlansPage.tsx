@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, SquarePen } from 'lucide-react';
+import { Plus, RefreshCw, SquarePen, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO, PlanQuotaValues } from '../../../api';
 import { api, patchJSON, postJSON } from '../../../api';
@@ -112,6 +112,33 @@ function quotaSummaryLabel(plan: PlanDTO, text: ReturnType<typeof useText>) {
   return '-';
 }
 
+function renderPriceCell(cents: number, key: string) {
+  const isPaid = cents > 0;
+  return (
+    <span
+      key={key}
+      className={
+        isPaid
+          ? 'font-mono font-semibold tabular-nums text-[var(--foreground)]'
+          : 'font-mono tabular-nums text-[var(--muted)]'
+      }
+    >
+      ¥{(cents / 100).toFixed(2)}
+    </span>
+  );
+}
+
+function renderStatusPill(enabled: boolean, text: ReturnType<typeof useText>, key: string) {
+  return (
+    <span
+      key={key}
+      className={enabled ? 'status-pill status-ok' : 'status-pill bg-[var(--soft)] text-[var(--muted)]'}
+    >
+      {enabled ? text.common.enabled : text.common.disabled}
+    </span>
+  );
+}
+
 function buildPlanPayload(form: PlanFormState, quota: PlanQuotaValues) {
   return {
     code: form.code.trim(),
@@ -192,33 +219,65 @@ export function AdminPlansPage() {
   };
 
   const columns: DataTableColumn[] = [
-    { key: 'code', header: text.admin.plans.fieldCode, minWidth: '8rem' },
-    { key: 'name', header: text.admin.plans.fieldName, minWidth: '10rem' },
-    { key: 'sort', header: text.admin.plans.fieldSort, align: 'right', width: '7rem' },
-    { key: 'monthly', header: text.admin.plans.fieldPriceMonthly, align: 'right', width: '10rem' },
-    { key: 'yearly', header: text.admin.plans.fieldPriceYearly, align: 'right', width: '10rem' },
-    { key: 'active', header: text.admin.plans.fieldActive, align: 'center', width: '7rem' },
+    { key: 'code', header: text.admin.plans.fieldCode, minWidth: '8.5rem' },
+    { key: 'name', header: text.admin.plans.fieldName, minWidth: '13rem' },
+    { key: 'sort', header: text.admin.plans.fieldSort, align: 'right', width: '5.5rem' },
+    { key: 'monthly', header: text.admin.plans.fieldPriceMonthly, align: 'right', width: '8.5rem' },
+    { key: 'yearly', header: text.admin.plans.fieldPriceYearly, align: 'right', width: '8.5rem' },
+    { key: 'active', header: text.admin.plans.fieldActive, align: 'center', width: '6.5rem' },
     { key: 'listed', header: text.admin.plans.fieldListed, align: 'center', width: '7rem' },
-    { key: 'quota', header: text.admin.plans.fieldQuota, minWidth: '9rem' },
-    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '6rem' }
+    { key: 'quota', header: text.admin.plans.fieldQuota, width: '8.5rem' },
+    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '6.5rem' }
   ];
 
-  const rows: DataTableRow[] = pagedPlans.map((plan) => ({
-    key: plan.id,
-    cells: [
-      <code key="code">{plan.code}</code>,
-      plan.name || '-',
-      <span className="tabular-nums" key="sort">{plan.sort_order}</span>,
-      <span className="tabular-nums" key="monthly">¥{(plan.price_monthly_cents / 100).toFixed(2)}</span>,
-      <span className="tabular-nums" key="yearly">¥{(plan.price_yearly_cents / 100).toFixed(2)}</span>,
-      <span key="active">{plan.is_active ? text.common.enabled : text.common.disabled}</span>,
-      <span key="listed">{plan.listed === false ? text.common.disabled : text.common.enabled}</span>,
-      quotaSummaryLabel(plan, text),
-      <IconButton key="edit" title={text.admin.plans.edit} onClick={() => openEdit(plan)}>
-        <SquarePen size={14} />
-      </IconButton>
-    ]
-  }));
+  const rows: DataTableRow[] = pagedPlans.map((plan) => {
+    const quotaLabel = quotaSummaryLabel(plan, text);
+    const tagline = plan.tagline?.trim();
+    return {
+      key: plan.id,
+      cells: [
+        <code
+          key="code"
+          className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--soft)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--foreground)]"
+        >
+          {plan.code}
+        </code>,
+        <div key="name" className="grid min-w-0 gap-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-[var(--foreground)]">{plan.name || '-'}</span>
+            {plan.featured && (
+              <span className="inline-flex items-center rounded-full border border-[color-mix(in_srgb,var(--accent)_32%,var(--border))] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-[var(--accent)]">
+                {text.admin.plans.fieldFeatured}
+              </span>
+            )}
+          </div>
+          {tagline && (
+            <span className="truncate text-xs text-[var(--muted)]" title={tagline}>
+              {tagline}
+            </span>
+          )}
+        </div>,
+        <span className="font-mono tabular-nums text-[var(--muted)]" key="sort">{plan.sort_order}</span>,
+        renderPriceCell(plan.price_monthly_cents, 'monthly'),
+        renderPriceCell(plan.price_yearly_cents, 'yearly'),
+        renderStatusPill(plan.is_active, text, 'active'),
+        renderStatusPill(plan.listed !== false, text, 'listed'),
+        quotaLabel === '-'
+          ? <span key="quota" className="text-[var(--muted)]">-</span>
+          : <span key="quota" className="mail-inline-chip font-mono tabular-nums">{quotaLabel}</span>,
+        <button
+          key="edit"
+          type="button"
+          className="btn-secondary"
+          aria-label={`${text.admin.plans.edit} ${plan.name || plan.code}`}
+          onClick={() => openEdit(plan)}
+        >
+          <SquarePen size={13} aria-hidden="true" />
+          {text.admin.plans.edit}
+        </button>
+      ]
+    };
+  });
 
   return (
     <AdminPageFrame
@@ -276,8 +335,17 @@ export function AdminPlansPage() {
                 <h2 id="admin-plan-form-title">{form.id == null ? text.admin.plans.createTitle : text.admin.plans.editTitle}</h2>
                 <p id="admin-plan-form-desc">{form.id == null ? text.admin.plans.desc : `${text.admin.plans.fieldCode}: ${form.code}`}</p>
               </div>
+              <IconButton
+                className="modal-close-btn"
+                title={text.common.close}
+                ariaLabel={text.common.close}
+                onClick={() => setForm(null)}
+                disabled={save.isPending}
+              >
+                <X size={16} aria-hidden="true" />
+              </IconButton>
             </div>
-            <div className="grid gap-3 py-2 text-sm">
+            <div className="modal-body text-sm">
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1">
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldCode} *</span>
@@ -351,7 +419,7 @@ export function AdminPlansPage() {
                 {formErrors.quota_json && <span className="field-error" role="alert">{formErrors.quota_json}</span>}
               </label>
             </div>
-            <div className="confirm-modal-actions">
+            <div className="modal-footer">
               <Button variant="secondary" type="button" onClick={() => setForm(null)} disabled={save.isPending}>
                 {text.common.cancel}
               </Button>

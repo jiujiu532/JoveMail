@@ -181,24 +181,26 @@ export function AddDomainDialog({
                 <h2 id="add-domain-title">{text.domains.dialogTitle}</h2>
                 <p id="add-domain-desc">{text.domains.batchDialogDesc}</p>
               </div>
-              <IconButton title={text.domains.closeTitle} onClick={onClose}>
+              <IconButton className="modal-close-btn" title={text.domains.closeTitle} onClick={onClose}>
                 <X size={16} />
               </IconButton>
             </div>
 
-            <div className="add-domain-form">
+            <div className="modal-body add-domain-form">
               {/* Mode selector — compact pills */}
-              <div className="segmented-control segmented-control-compact" role="group" aria-label={text.domains.domainTypeAria}>
-                <button type="button" className={`segment-choice ${mode === 'private' ? 'segment-choice-active' : ''}`} disabled={batchCreate.isPending} onClick={() => setMode('private')}>
-                  <ShieldCheck size={13} />
-                  {text.domains.modePrivateShort}
-                </button>
-                <button type="button" className={`segment-choice ${mode === 'public' ? 'segment-choice-active' : ''}`} disabled={batchCreate.isPending} onClick={() => setMode('public')}>
-                  <Globe2 size={13} />
-                  {text.domains.modePublicShort}
-                </button>
+              <div className="add-domain-mode-group">
+                <div className="segmented-control segmented-control-compact" role="group" aria-label={text.domains.domainTypeAria}>
+                  <button type="button" className={`segment-choice ${mode === 'private' ? 'segment-choice-active' : ''}`} disabled={batchCreate.isPending} onClick={() => setMode('private')}>
+                    <ShieldCheck size={14} />
+                    {text.domains.modePrivateShort}
+                  </button>
+                  <button type="button" className={`segment-choice ${mode === 'public' ? 'segment-choice-active' : ''}`} disabled={batchCreate.isPending} onClick={() => setMode('public')}>
+                    <Globe2 size={14} />
+                    {text.domains.modePublicShort}
+                  </button>
+                </div>
+                <p className="dns-note">{text.domains.smtpNotDonateHint}</p>
               </div>
-              <p className="dns-note">{text.domains.smtpNotDonateHint}</p>
 
               {/* Results summary (after submit) */}
               {submitted && (
@@ -272,8 +274,8 @@ export function AddDomainDialog({
                 <div className="mx-target-card">
                   <span>{text.domains.mxPointTo}</span>
                   <code>{mxTarget}</code>
-                  <button className="btn-secondary" onClick={() => { copy(mxTarget); markMxCopied(); }}>
-                    {mxCopied ? <Check size={16} /> : <Copy size={16} />}
+                  <button type="button" className="btn-secondary" onClick={() => { copy(mxTarget); markMxCopied(); }}>
+                    {mxCopied ? <Check size={14} /> : <Copy size={14} />}
                     {mxCopied ? text.common.copied : text.common.copy}
                   </button>
                 </div>
@@ -283,17 +285,17 @@ export function AddDomainDialog({
               </div>
             </div>
 
-            <div className="add-domain-actions">
-              <button className="btn-secondary" onClick={onClose}>
+            <div className="modal-footer add-domain-actions">
+              <button type="button" className="btn-secondary" onClick={onClose}>
                 {submitted ? text.domains.finish : text.common.cancel}
               </button>
               {submitted ? (
-                <button className="btn-primary" onClick={resetForm}>
+                <button type="button" className="btn-primary" onClick={resetForm}>
                   <Plus size={16} />
                   {text.domains.addMore}
                 </button>
               ) : (
-                <button ref={submitButtonRef} className="btn-primary" onClick={() => batchCreate.mutate()} disabled={!canSubmit}>
+                <button type="button" ref={submitButtonRef} className="btn-primary" onClick={() => batchCreate.mutate()} disabled={!canSubmit}>
                   {batchCreate.isPending ? <LoadingIndicator /> : <Globe2 size={16} />}
                   {text.domains.batchSubmit}
                 </button>

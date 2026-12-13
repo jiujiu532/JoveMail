@@ -252,6 +252,18 @@ describe('OnboardingGuide', () => {
     expect(patch).not.toHaveBeenCalled();
   });
 
+  it('keeps the current admin step when a draft blocks the next page', async () => {
+    useAppStore.setState({ page: 'admin-dns' });
+    await renderGuide();
+    const previous = primary().textContent;
+    window.addEventListener('jovemail:before-page-change', (event) => event.preventDefault(), { once: true });
+    await click(primary());
+    expect(useAppStore.getState().page).toBe('admin-dns');
+    expect(primary().textContent).toBe(previous);
+    await click(primary());
+    expect(useAppStore.getState().page).toBe('admin-remote-pools');
+  });
+
   it('keeps the admin walkthrough local to the admin user', async () => {
     useAppStore.setState({ page: 'admin-mail-planes' });
     await renderGuide();

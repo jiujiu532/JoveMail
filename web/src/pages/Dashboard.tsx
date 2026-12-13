@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Activity, AlertTriangle, Globe2, Inbox, MailPlus } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowRight, Globe2, HardDrive, Inbox, KeyRound, MailPlus } from 'lucide-react';
 import type { AppNotification, DomainAvailability, PlanDTO, QuotaUsageItem, User } from '../api';
 import { api, quotaDimensionLabelKey } from '../api';
 import type { TimeseriesStats } from '../types';
@@ -9,19 +9,22 @@ import { LineChart } from '../components/charts/LineChart';
 import { displayName } from '../lib/userDisplay';
 import { getStats } from '../lib/openapiClient';
 import { queryKeys } from '../lib/queryKeys';
+import { useAppStore, type Page } from '../store';
 import { useAvailableDomains, validDomainList } from './inbox/useInboxQueries';
 import { domainAvailabilityGroups, domainSupportsAddressType } from './inbox/utils';
 import '../styles/dashboard.css';
 
-const CORE_QUOTA_DIMENSIONS = [
+// 6 项常规限额维度在 3×2 网格中均衡排布，总存储单独收纳进标题栏状态条以消除落单卡片。
+const GRID_QUOTA_DIMENSIONS = [
   'api_call_daily',
   'mailboxes_total',
   'public_mailbox_daily',
   'domains',
   'api_keys',
-  'remote_connections',
-  'storage_bytes'
+  'remote_connections'
 ] as const;
+
+const STORAGE_QUOTA_DIMENSION = 'storage_bytes' as const;
 
 function publicDomainMetric(data: DomainAvailability | undefined, text: ReturnType<typeof useText>['dashboard']) {
   if (!validDomainList(data)) return;
@@ -87,15 +90,64 @@ export function Dashboard({ user }: { user: User }) {
     (item) => item.type === 'MX_FAILED' || item.type === 'DOMAIN_EXPIRING' || item.type === 'DOMAIN_EXPIRED',
   );
   const userName = displayName(user);
+  const navigate = (page: Page) => useAppStore.getState().setPage(page);
+  const storageItem = quotaItems.get(STORAGE_QUOTA_DIMENSION);
+  const storageLabelKey = quotaDimensionLabelKey(STORAGE_QUOTA_DIMENSION);
+  const storageLabel = (storageLabelKey && text.pricing.dimension[storageLabelKey]) || STORAGE_QUOTA_DIMENSION;
+  const storageAccountingPending = storageItem?.accounting_ready === false;
 
   return (
     <div className="dashboard-home grid gap-4" role="main">
       <section className="panel dashboard-welcome">
         <div className="dashboard-welcome-inner">
-          <UserAvatar user={user} className="dashboard-welcome-avatar" />
-          <div className="dashboard-welcome-copy">
-            <h1>{text.dashboard.welcome} {userName}</h1>
-            <p className="dashboard-role-badge">{user.role === 'admin' ? text.role.admin : text.role.regularUser}</p>
+          <div className="dashboard-welcome-identity">
+            <UserAvatar user={user} className="dashboard-welcome-avatar" />
+            <div className="dashboard-welcome-copy">
+              <h1>{text.dashboard.welcome} {userName}</h1>
+              <div className="dashboard-welcome-meta">
+                <span className="dashboard-role-badge">
+                  {user.role === 'admin' ? text.role.admin : text.role.regularUser}
+                </span>
+                <span className="dashboard-welcome-plan">
+                  {text.dashboard.quotaPlanLabel}: <strong>{planLabel}</strong>
+                </span>
+                {planExpiry && (
+                  <span
+                    className={`dashboard-welcome-expiry${planExpiry.urgent ? ' is-urgent' : ''}`}
+                    title={planExpiry.title}
+                  >
+                    {planExpiry.label}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="dashboard-welcome-actions">
+            <button
+              type="button"
+              className="btn-primary dashboard-quick-btn"
+              onClick={() => navigate('inbox')}
+            >
+              <Inbox size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span>{text.page.inbox}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-secondary dashboard-quick-btn"
+              onClick={() => navigate('domain-management')}
+            >
+              <Globe2 size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span>{text.page['domain-management']}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-secondary dashboard-quick-btn"
+              onClick={() => navigate('api-keys')}
+            >
+              <KeyRound size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span>{text.page['api-keys']}</span>
+            </button>
           </div>
         </div>
       </section>
@@ -135,10 +187,39 @@ export function Dashboard({ user }: { user: User }) {
       )}
 
       <div className="dashboard-metrics grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Metric icon={Inbox} label={text.dashboard.mailboxesTotal} value={count(counts?.held_domain_mailboxes)} loading={stats.isFetching} />
-        <Metric icon={Globe2} label={text.dashboard.publicMailboxes} value={count(pool?.count)} loading={domains.isFetching} hint={pool?.hint} />
-        <Metric icon={MailPlus} label={text.dashboard.messagesTotal} value={count(counts?.messages)} loading={stats.isFetching} />
-        <Metric icon={Activity} label={text.dashboard.apiCalls} value={count(counts?.api_calls_today)} loading={stats.isFetching} />
+        <Metric
+          icon={Inbox}
+          label={text.dashboard.mailboxesTotal}
+          value={count(counts?.held_domain_mailboxes)}
+          loading={stats.isFetching}
+          tone="primary"
+          onClick={() => navigate('inbox')}
+        />
+        <Metric
+          icon={Globe2}
+          label={text.dashboard.publicMailboxes}
+          value={count(pool?.count)}
+          loading={domains.isFetching}
+          hint={pool?.hint}
+          tone="good"
+          onClick={() => navigate('domain-management')}
+        />
+        <Metric
+          icon={MailPlus}
+          label={text.dashboard.messagesTotal}
+          value={count(counts?.messages)}
+          loading={stats.isFetching}
+          tone="accent"
+          onClick={() => navigate('inbox')}
+        />
+        <Metric
+          icon={Activity}
+          label={text.dashboard.apiCalls}
+          value={count(counts?.api_calls_today)}
+          loading={stats.isFetching}
+          tone="warn"
+          onClick={() => navigate('api-keys')}
+        />
       </div>
 
       {quotaUsage.isSuccess && quotaUsage.data && (
@@ -159,15 +240,33 @@ export function Dashboard({ user }: { user: User }) {
                   {planExpiry.label}
                 </span>
               )}
+              {storageItem && (
+                <span className="dashboard-storage-pill">
+                  <HardDrive size={12} strokeWidth={1.9} aria-hidden="true" />
+                  <span className="dashboard-storage-label">{storageLabel}</span>
+                  {storageAccountingPending ? (
+                    <span className="dashboard-quota-pending">{text.dashboard.storageAccounting}</span>
+                  ) : (
+                    <QuotaBadge used={storageItem.used} limit={storageItem.limit} />
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                className="dashboard-plan-link"
+                onClick={() => navigate('pricing')}
+              >
+                <span>{text.page.pricing}</span>
+                <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+              </button>
             </div>
           </div>
           <div className="dashboard-quota-grid grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {CORE_QUOTA_DIMENSIONS.map((dimension) => {
+            {GRID_QUOTA_DIMENSIONS.map((dimension) => {
               const item = quotaItems.get(dimension);
               if (!item) return null;
               const labelKey = quotaDimensionLabelKey(dimension);
-              const accountingPending = dimension === 'storage_bytes' && item.accounting_ready === false;
-              const hasFiniteLimit = !accountingPending && item.limit > 0;
+              const hasFiniteLimit = item.limit > 0;
               const usageRatio = hasFiniteLimit ? Math.min(100, Math.max(0, Math.round((item.used / item.limit) * 100))) : 0;
               const meterTone = usageRatio >= 100 ? 'is-danger' : usageRatio >= 80 ? 'is-warn' : 'is-normal';
               return (
@@ -176,15 +275,19 @@ export function Dashboard({ user }: { user: User }) {
                     <span className="dashboard-quota-label">
                       {dimension === 'mailboxes_total' ? text.dashboard.mailboxQuotaUsed : (labelKey && text.pricing.dimension[labelKey]) || dimension}
                     </span>
-                    {accountingPending ? (
-                      <span className="dashboard-quota-pending">{text.dashboard.storageAccounting}</span>
-                    ) : (
+                    <div className="dashboard-quota-meta">
                       <QuotaBadge used={item.used} limit={item.limit} />
-                    )}
+                      {hasFiniteLimit && (
+                        <span className={`dashboard-quota-pct ${meterTone}`}>{usageRatio}%</span>
+                      )}
+                    </div>
                   </div>
                   {hasFiniteLimit && (
                     <div className="dashboard-quota-meter" aria-hidden="true">
-                      <span className={`dashboard-quota-meter-fill ${meterTone}`} style={{ width: `${usageRatio}%` }} />
+                      <span
+                        className={`dashboard-quota-meter-fill ${meterTone}${usageRatio > 0 ? ' has-value' : ''}`}
+                        style={{ width: `${usageRatio}%` }}
+                      />
                     </div>
                   )}
                 </div>
@@ -206,10 +309,11 @@ export function Dashboard({ user }: { user: User }) {
 
       <div className="dashboard-charts-grid grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <section className="panel chart-panel">
-          <div className="panel-header">
+          <div className="panel-header chart-panel-header">
             <div>
               <h2>{text.dashboard.chartMessages}<InfoTip text={text.dashboard.last7Days} /></h2>
             </div>
+            <span className="chart-range-pill">{text.dashboard.last7Days}</span>
           </div>
           <LineChart
             data={timeseries.data?.messages || []}
@@ -222,10 +326,11 @@ export function Dashboard({ user }: { user: User }) {
           />
         </section>
         <section className="panel chart-panel">
-          <div className="panel-header">
+          <div className="panel-header chart-panel-header">
             <div>
               <h2>{text.dashboard.chartDomains}<InfoTip text={text.dashboard.last7Days} /></h2>
             </div>
+            <span className="chart-range-pill">{text.dashboard.last7Days}</span>
           </div>
           <LineChart
             data={timeseries.data?.domains || []}
@@ -238,10 +343,11 @@ export function Dashboard({ user }: { user: User }) {
           />
         </section>
         <section className="panel chart-panel">
-          <div className="panel-header">
+          <div className="panel-header chart-panel-header">
             <div>
               <h2>{text.dashboard.chartApiCalls}<InfoTip text={text.dashboard.last7Days} /></h2>
             </div>
+            <span className="chart-range-pill">{text.dashboard.last7Days}</span>
           </div>
           <LineChart
             data={timeseries.data?.api_calls || []}

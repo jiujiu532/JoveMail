@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ArrowRight } from 'lucide-react';
 import {
   findDocEndpoint,
   type DocEndpoint
@@ -42,6 +43,21 @@ function code(value: string) {
   return <code>{value}</code>;
 }
 
+type ErrorRowItem = {
+  code: string;
+  tone: 'warn' | 'bad';
+  title: string;
+  body: string;
+};
+
+function splitErrorHeading(raw: string, fallbackCode: string): { code: string; label: string } {
+  const match = raw.match(/^(\d{3})\s+(.+)$/);
+  if (match) {
+    return { code: match[1], label: match[2] };
+  }
+  return { code: fallbackCode, label: raw };
+}
+
 export function ApiDocsArticle({
   language,
   apiBase,
@@ -71,14 +87,38 @@ export function ApiDocsArticle({
   const listSharedMsgs = ep(tryEndpoints, 'GET', '/api/shared/:token/messages');
   const getSharedMsg = ep(tryEndpoints, 'GET', '/api/shared/:token/messages/:message_id');
 
-  const tryButton = (endpoint?: DocEndpoint) =>
-    endpoint && onTryEndpoint ? (
-      <div className="api-docs-scenario-step-actions">
-        <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={() => onTryEndpoint(endpoint)}>
-          {docs.tryItOpen}
-        </button>
-      </div>
-    ) : null;
+  const quickstartSteps: Array<{
+    step: number;
+    method: string;
+    path: string;
+    endpoint?: DocEndpoint;
+    description: ReactNode;
+  }> = [
+    {
+      step: 1,
+      method: available?.method || 'GET',
+      path: available?.path || '/api/domains/available',
+      endpoint: available,
+      description: interpolate(article.path1, { code: code('GET /api/domains/available') })
+    },
+    {
+      step: 2,
+      method: generate?.method || 'POST',
+      path: generate?.path || '/api/generate-email',
+      endpoint: generate,
+      description: interpolate(article.path2, { code: code('POST /api/generate-email') })
+    },
+    {
+      step: 3,
+      method: nextEmail?.method || 'GET',
+      path: nextEmail?.path || '/api/emails/next',
+      endpoint: nextEmail,
+      description: interpolate(article.path3, {
+        code: code('GET /api/emails/next'),
+        flag: code('has_email=true')
+      })
+    }
+  ];
 
   const verificationSteps: ScenarioStep[] = [
     {
@@ -215,6 +255,16 @@ export function ApiDocsArticle({
     }
   ];
 
+  const errorRows: ErrorRowItem[] = [
+    { ...splitErrorHeading(article.http400, '400'), tone: 'warn', title: splitErrorHeading(article.http400, '400').label, body: article.http400Body },
+    { ...splitErrorHeading(article.http401, '401'), tone: 'bad', title: splitErrorHeading(article.http401, '401').label, body: article.http401Body },
+    { ...splitErrorHeading(article.http403, '403'), tone: 'bad', title: splitErrorHeading(article.http403, '403').label, body: article.http403Body },
+    { ...splitErrorHeading(article.http404, '404'), tone: 'warn', title: splitErrorHeading(article.http404, '404').label, body: article.http404Body },
+    { ...splitErrorHeading(article.http410, '410'), tone: 'warn', title: splitErrorHeading(article.http410, '410').label, body: article.http410Body },
+    { ...splitErrorHeading(article.http429, '429'), tone: 'warn', title: splitErrorHeading(article.http429, '429').label, body: article.http429Body },
+    { ...splitErrorHeading(article.http500, '500'), tone: 'bad', title: splitErrorHeading(article.http500, '500').label, body: article.http500Body }
+  ];
+
   return (
     <>
       <DocsChapter
@@ -232,25 +282,36 @@ export function ApiDocsArticle({
         </ul>
 
         <h3>{article.pathTitle}</h3>
-        <ol className="api-docs-step-list">
-          <li>
-            {interpolate(article.path1, { code: code('GET /api/domains/available') })}
-            {tryButton(available)}
-          </li>
-          <li>
-            {interpolate(article.path2, { code: code('POST /api/generate-email') })}
-            {tryButton(generate)}
-          </li>
-          <li>
-            {interpolate(article.path3, {
-              code: code('GET /api/emails/next'),
-              flag: code('has_email=true')
-            })}
-            {tryButton(nextEmail)}
-          </li>
+        <ol className="api-docs-quickstart-steps">
+          {quickstartSteps.map(({ step, method, path, endpoint, description }) => (
+            <li key={step} className="api-docs-quickstart-step">
+              <span className="api-docs-quickstart-num" aria-hidden="true">
+                {step}
+              </span>
+              <div className="api-docs-quickstart-body">
+                <div className="api-docs-quickstart-endpoint">
+                  <span className={`method-badge method-${method.toLowerCase()}`}>{method}</span>
+                  <span className="api-docs-endpoint-path">{path}</span>
+                </div>
+                <p className="api-docs-quickstart-desc">{description}</p>
+              </div>
+              {endpoint && onTryEndpoint ? (
+                <div className="api-docs-quickstart-action">
+                  <button
+                    type="button"
+                    className="api-docs-step-try-btn"
+                    onClick={() => onTryEndpoint(endpoint)}
+                  >
+                    <span>{docs.tryItOpen}</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
+            </li>
+          ))}
         </ol>
 
-        <p>
+        <p className="api-docs-callout-note">
           {interpolate(article.pollNote, {
             falseFlag: code('has_email=false'),
             trueFlag: code('has_email=true')
@@ -290,24 +351,41 @@ export function ApiDocsArticle({
           <li>{interpolate(article.authSession, { cookie: code('jovemail_session') })}</li>
           <li>{article.authPublic}</li>
         </ul>
-        <p>{interpolate(article.authBoundary, { path: code('/api/remote-mail*') })}</p>
+        <p className="api-docs-callout-note">
+          {interpolate(article.authBoundary, { path: code('/api/remote-mail*') })}
+        </p>
 
         <h3>{article.mixTitle}</h3>
-        <div className="api-docs-choice-grid">
+        <div className="api-docs-choice-grid api-docs-choice-grid-3">
           <div className="api-docs-choice-card">
-            <strong>{listEmails ? `${listEmails.method} ${listEmails.path}` : 'GET /api/emails'}</strong>
+            <div className="api-docs-choice-endpoint">
+              <span className={`method-badge method-${(listEmails?.method || 'GET').toLowerCase()}`}>
+                {listEmails?.method || 'GET'}
+              </span>
+              <span className="api-docs-endpoint-path">{listEmails?.path || '/api/emails'}</span>
+            </div>
             <p>{article.mixList}</p>
           </div>
           <div className="api-docs-choice-card">
-            <strong>{nextEmail ? `${nextEmail.method} ${nextEmail.path}` : 'GET /api/emails/next'}</strong>
+            <div className="api-docs-choice-endpoint">
+              <span className={`method-badge method-${(nextEmail?.method || 'GET').toLowerCase()}`}>
+                {nextEmail?.method || 'GET'}
+              </span>
+              <span className="api-docs-endpoint-path">{nextEmail?.path || '/api/emails/next'}</span>
+            </div>
             <p>{article.mixNext}</p>
           </div>
           <div className="api-docs-choice-card">
-            <strong>
-              {listRemoteMail ? `${listRemoteMail.method} ${listRemoteMail.path}` : 'GET /api/remote-mail'}
-              {' / '}
-              {nextRemoteMail ? nextRemoteMail.path : '/api/remote-mail/next'}
-            </strong>
+            <div className="api-docs-choice-endpoint">
+              <span className={`method-badge method-${(listRemoteMail?.method || 'GET').toLowerCase()}`}>
+                {listRemoteMail?.method || 'GET'}
+              </span>
+              <span className="api-docs-endpoint-path">
+                {listRemoteMail?.path || '/api/remote-mail'}
+                {' / '}
+                {nextRemoteMail?.path || '/api/remote-mail/next'}
+              </span>
+            </div>
             <p>{article.mixRemote}</p>
           </div>
         </div>
@@ -419,35 +497,16 @@ export function ApiDocsArticle({
           error: code('error')
         })}
       >
-        <div className="api-docs-pitfall-list">
-          <div className="api-docs-pitfall">
-            <strong>{article.http400}</strong>
-            <p>{article.http400Body}</p>
-          </div>
-          <div className="api-docs-pitfall">
-            <strong>{article.http401}</strong>
-            <p>{article.http401Body}</p>
-          </div>
-          <div className="api-docs-pitfall">
-            <strong>{article.http403}</strong>
-            <p>{article.http403Body}</p>
-          </div>
-          <div className="api-docs-pitfall">
-            <strong>{article.http404}</strong>
-            <p>{article.http404Body}</p>
-          </div>
-          <div className="api-docs-pitfall">
-            <strong>{article.http410}</strong>
-            <p>{article.http410Body}</p>
-          </div>
-          <div className="api-docs-pitfall">
-            <strong>{article.http429}</strong>
-            <p>{article.http429Body}</p>
-          </div>
-          <div className="api-docs-pitfall">
-            <strong>{article.http500}</strong>
-            <p>{article.http500Body}</p>
-          </div>
+        <div className="api-docs-error-grid">
+          {errorRows.map((item) => (
+            <div key={item.code} className="api-docs-error-row">
+              <div className="api-docs-error-row-head">
+                <span className={`api-docs-http-badge api-docs-http-badge-${item.tone}`}>{item.code}</span>
+                <strong>{item.title}</strong>
+              </div>
+              <p>{item.body}</p>
+            </div>
+          ))}
         </div>
 
         <h3>{article.remoteStatusTitle}</h3>
@@ -455,14 +514,17 @@ export function ApiDocsArticle({
         <ul className="api-docs-bullet-list">
           <li>
             {code('reauthorization_required')}
+            {' — '}
             {article.remoteReauth}
           </li>
           <li>
             {code('degraded')}
+            {' — '}
             {article.remoteDegraded}
           </li>
           <li>
             {code('error')}
+            {' — '}
             {article.remoteError}
           </li>
         </ul>

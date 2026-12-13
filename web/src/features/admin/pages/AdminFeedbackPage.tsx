@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Button } from '../../../components/ui';
@@ -40,6 +41,7 @@ export function AdminFeedbackPage() {
 
 function AdminFeedbackPanel() {
   const text = useText();
+  const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [detailId, setDetailId] = useState<number | null>(null);
   const [closeTarget, setCloseTarget] = useState<AdminFeedbackTicket | null>(null);
@@ -80,19 +82,25 @@ function AdminFeedbackPanel() {
   const resultCount = text.admin.feedback.resultCount
     .replace('{shown}', String(list.length))
     .replace('{total}', String(tickets.data?.total ?? 0));
+  const refreshButton = (
+    <button className="btn-secondary" type="button" onClick={() => tickets.refetch()} disabled={tickets.isFetching}>
+      <RefreshCw size={14} className={tickets.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+      {text.common.refresh}
+    </button>
+  );
 
   return (
     <section className="panel admin-table-panel" id="admin-feedback">
-      <div className="panel-header admin-panel-header">
-        <div>
-          <h2>{text.admin.feedback.title}</h2>
-          <p>{text.admin.feedback.desc}</p>
+      {/* Hub 模式下页签与 AdminPageFrame 已呈现标题和说明，避免面板头部重复渲染。 */}
+      {!inHub && (
+        <div className="panel-header admin-panel-header">
+          <div>
+            <h2>{text.admin.feedback.title}</h2>
+            <p>{text.admin.feedback.desc}</p>
+          </div>
+          {refreshButton}
         </div>
-        <button className="btn-secondary" type="button" onClick={() => tickets.refetch()} disabled={tickets.isFetching}>
-          <RefreshCw size={14} className={tickets.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-          {text.common.refresh}
-        </button>
-      </div>
+      )}
       <DataTableToolbar
         className="admin-domain-health-toolbar"
         search={(
@@ -143,6 +151,7 @@ function AdminFeedbackPanel() {
             emptyLabel={text.common.noToggleColumns}
           />
         )}
+        actions={inHub ? refreshButton : undefined}
       />
       <DataTable
         ariaLabel={text.admin.feedback.title}

@@ -1,6 +1,5 @@
 import { X } from 'lucide-react';
-import { DialogShell } from '../../components/shared';
-import { Button } from '../../components/ui';
+import { DialogShell, IconButton } from '../../components/shared';
 import { useText } from '../../locales';
 import { ConnectionAliasPanel } from './ConnectionAliasPanel';
 import { ConnectionCredentialsPanel } from './ConnectionCredentialsPanel';
@@ -36,23 +35,25 @@ export function ConnectionDetailDialog({ mode, connection, config, onClose }: Pr
       titleId="remote-detail-title"
       ariaLabel={title}
     >
-      <div className="remote-dialog-header">
+      <div className="modal-header remote-dialog-header">
         <div>
           <h2 id="remote-detail-title">{title}</h2>
           <p>{connection.address}</p>
         </div>
-        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} aria-label={text.common.close}>
-          {text.common.close}
-        </Button>
+        <IconButton className="modal-close-btn" title={text.common.close} ariaLabel={text.common.close} onClick={onClose}>
+          <X size={16} />
+        </IconButton>
       </div>
 
-      {mode === 'aliases' ? (
-        <ConnectionAliasPanel connection={connection} family={config.family} onClose={onClose} />
-      ) : mode === 'credentials' ? (
-        <ConnectionCredentialsPanel connection={connection} family={config.family} onClose={onClose} />
-      ) : (
-        <ConnectionMetaPanel key={connection.id} connection={connection} config={config} onClose={onClose} />
-      )}
+      <div className="modal-body remote-dialog-body">
+        {mode === 'aliases' ? (
+          <ConnectionAliasPanel connection={connection} family={config.family} onClose={onClose} />
+        ) : mode === 'credentials' ? (
+          <ConnectionCredentialsPanel connection={connection} family={config.family} onClose={onClose} />
+        ) : (
+          <ConnectionMetaPanel key={connection.id} connection={connection} config={config} onClose={onClose} />
+        )}
+      </div>
     </DialogShell>
   );
 }

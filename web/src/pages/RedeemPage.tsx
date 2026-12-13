@@ -73,7 +73,7 @@ export function RedeemPage() {
     <div className="automation-page">
       <div className="redeem-hero-grid">
         <Panel className="automation-panel">
-          <PageHeader title={text.page.redeem} description={text.redeem.desc} />
+          <PageHeader description={text.redeem.desc} />
           <form className="grid gap-3" onSubmit={submit}>
             <div className="redeem-form-row">
               <label className="grid gap-1 text-sm">

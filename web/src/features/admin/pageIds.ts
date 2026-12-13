@@ -28,6 +28,23 @@ export function isAdminPageId(value: string): value is AdminPageId {
   return adminPageIdSet.has(value as AdminPageId);
 }
 
+export type ConsoleMode = 'workspace' | 'admin';
+
+// 这四个管理页由控制台单独挂载，不在后台页面注册表内。
+export function isAdminConsolePage(page: string): boolean {
+  return (
+    isAdminPageId(page) ||
+    page === 'users' ||
+    page === 'admin-oauth' ||
+    page === 'announcements' ||
+    page === 'dns-providers'
+  );
+}
+
+export function modeOfPage(page: string): ConsoleMode {
+  return isAdminConsolePage(page) ? 'admin' : 'workspace';
+}
+
 export function adminLegacyTabAliases(): Record<string, AdminPageId> {
   return Object.fromEntries(
     adminPageDefinitions.flatMap((definition) => (

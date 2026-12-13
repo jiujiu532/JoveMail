@@ -22,8 +22,8 @@ import { animateThemeSwitch } from '../../lib/theme';
 import { useText } from '../../locales';
 import enUS from '../../locales/en-US';
 import zhCN from '../../locales/zh-CN';
-import { useAppStore, type Page } from '../../store';
-import { isNavBranch, navGroups } from './navGroups';
+import { useAppStore } from '../../store';
+import { getCommandPaletteEntries } from './navArchitecture';
 
 export type CommandPaletteProps = {
   open: boolean;
@@ -114,49 +114,35 @@ export function CommandPalette({ open, onClose, user, onOpenShortcuts }: Command
 
   // 动态构建当前用户可访问的页面导航与快捷操作条目
   const allEntries = useMemo<CommandEntry[]>(() => {
-    const groups = navGroups(user, text, planeFlags);
     const entries: CommandEntry[] = [];
+    if (!open) return entries;
 
-    const navigateToPage = (targetPage: Page) => {
-      setPage(targetPage);
-      if (isMobileNavigationViewport()) closeMobileSidebar();
-      onClose();
-    };
-
-    const pageSearchText = (targetPage: Page, extra: string[]) => {
-      const zhLabel = zhCN.page[targetPage] ?? '';
-      const enLabel = enUS.page[targetPage] ?? '';
-      return [targetPage, zhLabel, enLabel, ...extra].join(' ').toLowerCase();
-    };
-
-    for (const group of groups) {
-      for (const item of group.items) {
-        if (isNavBranch(item)) {
-          for (const child of item.items) {
-            entries.push({
-              id: `page:${child.page}`,
-              group: group.title,
-              label: child.label,
-              subLabel: item.label,
-              badge: page === child.page ? text.commandPalette.currentTag : undefined,
-              icon: child.icon,
-              searchText: pageSearchText(child.page, [group.title, item.label, child.label]),
-              onSelect: () => navigateToPage(child.page)
-            });
-          }
-          continue;
+    // 导航新名称与原页面标题均可跨语言检索，权限和入口开关与侧栏共用。
+    const alternate = language === 'zh-CN' ? enUS : zhCN;
+    const translated = new Map(
+      getCommandPaletteEntries(user, alternate, planeFlags).map((item) => [item.page, item])
+    );
+    for (const item of getCommandPaletteEntries(user, text, planeFlags)) {
+      const other = translated.get(item.page);
+      entries.push({
+        id: `page:${item.page}`,
+        group: item.groupTitle,
+        label: item.label,
+        subLabel: item.hubLabel,
+        badge: page === item.page ? text.commandPalette.currentTag : undefined,
+        icon: item.icon,
+        searchText: [
+          item.page, zhCN.page[item.page], enUS.page[item.page],
+          item.label, item.groupTitle, item.hubLabel,
+          other?.label, other?.groupTitle, other?.hubLabel
+        ].join(' ').toLowerCase(),
+        onSelect: () => {
+          if (page !== item.page) setPage(item.page);
+          if (useAppStore.getState().page !== item.page) return;
+          if (isMobileNavigationViewport()) closeMobileSidebar();
+          onClose();
         }
-
-        entries.push({
-          id: `page:${item.page}`,
-          group: group.title,
-          label: item.label,
-          badge: page === item.page ? text.commandPalette.currentTag : undefined,
-          icon: item.icon,
-          searchText: pageSearchText(item.page, [group.title, item.label]),
-          onSelect: () => navigateToPage(item.page)
-        });
-      }
+      });
     }
 
     const actionsGroup = text.commandPalette.actionsGroup;
@@ -245,6 +231,7 @@ export function CommandPalette({ open, onClose, user, onOpenShortcuts }: Command
     language,
     onClose,
     onOpenShortcuts,
+    open,
     page,
     planeFlags,
     setLanguage,

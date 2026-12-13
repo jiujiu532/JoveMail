@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
+import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import { useText } from '../../../locales';
 import '../../../styles/admin.css';
 
@@ -31,6 +32,8 @@ export function AdminPageFrame({
   onRetry,
 }: AdminPageFrameProps) {
   const text = useText();
+  const inHub = useContext(ConsoleHubContext);
+  const showActions = Boolean(actions) && !isLoading && !error;
 
   return (
     <div className="admin-page grid gap-4">
@@ -68,13 +71,17 @@ export function AdminPageFrame({
         </nav>
       )}
 
-      <div className="admin-page-header">
-        <div>
-          <h1>{title}</h1>
-          {description && <p>{description}</p>}
+      {(!inHub || description || showActions) && (
+        <div className="admin-page-header">
+          {(!inHub || description) && (
+            <div>
+              {!inHub && <h1>{title}</h1>}
+              {description && <p>{description}</p>}
+            </div>
+          )}
+          {showActions && <div className="admin-page-actions">{actions}</div>}
         </div>
-        {actions && !isLoading && !error && <div>{actions}</div>}
-      </div>
+      )}
 
       {error ? (
         <div className="panel" role="alert">

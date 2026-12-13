@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileUp } from 'lucide-react';
+import { FileUp, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { DialogShell, SelectDropdown } from '../../components/shared';
+import { DialogShell, IconButton, SelectDropdown } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { useText } from '../../locales';
 import { fileContentToImportText, isSupportedImportFile } from './importFile';
@@ -129,158 +129,170 @@ export function BatchImportDialog({ open, config, onClose }: Props) {
       titleId="remote-import-title"
       ariaLabel={copy.importAria}
     >
-      <div className="remote-dialog-header">
-        <h2 id="remote-import-title">{copy.importTitle}</h2>
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          {text.common.close}
-        </Button>
+      <div className="modal-header remote-dialog-header">
+        <div>
+          <h2 id="remote-import-title">{copy.importTitle}</h2>
+          <p>{family.pageTitle}</p>
+        </div>
+        <IconButton className="modal-close-btn" title={text.common.close} ariaLabel={text.common.close} onClick={onClose}>
+          <X size={16} />
+        </IconButton>
       </div>
 
-      <div className="remote-import-grid">
-        <label className="api-key-field">
-          <span>{copy.pickGroup}</span>
-          <SelectDropdown
-            className="form-select-dropdown"
-            value={groupId === '' ? '' : String(groupId)}
-            ariaLabel={copy.pickGroup}
-            onChange={(value) => setGroupId(value ? Number(value) : '')}
-            options={[
-              { value: '', label: copy.noGroup },
-              ...(groups.data || []).map((group) => ({ value: String(group.id), label: group.name }))
-            ]}
-          />
-        </label>
-        <label className="api-key-field">
-          <span>{copy.mailboxType}</span>
-          <input className="input" value={family.pageTitle} readOnly />
-        </label>
-        <label className="api-key-field">
-          <span>{copy.note}</span>
-          <input className="input" value={note} onChange={(event) => setNote(event.target.value)} placeholder={copy.notePlaceholder} />
-        </label>
-        <label className="api-key-field">
-          <span>{copy.tags}</span>
-          <SelectDropdown
-            className="form-select-dropdown"
-            value={tagId === '' ? '' : String(tagId)}
-            ariaLabel={copy.pickTag}
-            onChange={(value) => setTagId(value ? Number(value) : '')}
-            options={[
-              { value: '', label: copy.noTag },
-              ...(tags.data || []).map((tag) => ({ value: String(tag.id), label: tag.name }))
-            ]}
-          />
-        </label>
-
-        <div className="api-key-field remote-import-account-field">
-          <div className="remote-import-account-head">
-            <span>{copy.accountInfo}</span>
-            <div className="remote-import-file-actions">
-              {fileName ? <span className="remote-import-file-name" title={fileName}>{fileName}</span> : null}
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon={<FileUp size={14} />}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                {copy.pickFile}
-              </Button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                className="sr-only"
-                accept=".txt,.json,.csv,text/plain,application/json,text/csv"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void loadFile(file);
-                  event.target.value = '';
-                }}
-              />
-            </div>
-          </div>
-
-          <div
-            className={`remote-import-dropzone ${dragOver ? 'is-dragover' : ''}`}
-            onDragEnter={(event) => {
-              event.preventDefault();
-              setDragOver(true);
-            }}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={(event) => {
-              event.preventDefault();
-              if (event.currentTarget.contains(event.relatedTarget as Node)) return;
-              setDragOver(false);
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragOver(false);
-              const file = event.dataTransfer.files?.[0];
-              if (file) void loadFile(file);
-            }}
-          >
-            <textarea
-              className="input mono-input remote-alias-textarea"
-              rows={12}
-              value={importText}
-              onChange={(event) => {
-                setImportText(event.target.value);
-                setLimitError('');
-                if (fileName) setFileName('');
-              }}
-              placeholder={`${hint}\n\n${copy.textareaExtra}`}
+      <div className="modal-body remote-dialog-body">
+        <div className="remote-import-grid">
+          <label className="api-key-field">
+            <span>{copy.pickGroup}</span>
+            <SelectDropdown
+              className="form-select-dropdown"
+              value={groupId === '' ? '' : String(groupId)}
+              ariaLabel={copy.pickGroup}
+              onChange={(value) => setGroupId(value ? Number(value) : '')}
+              options={[
+                { value: '', label: copy.noGroup },
+                ...(groups.data || []).map((group) => ({ value: String(group.id), label: group.name }))
+              ]}
             />
-            {dragOver ? (
-              <div className="remote-import-drop-mask" aria-hidden>
-                {copy.dropToLoad}
+          </label>
+          <label className="api-key-field">
+            <span>{copy.mailboxType}</span>
+            <input className="input" value={family.pageTitle} readOnly />
+          </label>
+          <label className="api-key-field">
+            <span>{copy.note}</span>
+            <input className="input" value={note} onChange={(event) => setNote(event.target.value)} placeholder={copy.notePlaceholder} />
+          </label>
+          <label className="api-key-field">
+            <span>{copy.tags}</span>
+            <SelectDropdown
+              className="form-select-dropdown"
+              value={tagId === '' ? '' : String(tagId)}
+              ariaLabel={copy.pickTag}
+              onChange={(value) => setTagId(value ? Number(value) : '')}
+              options={[
+                { value: '', label: copy.noTag },
+                ...(tags.data || []).map((tag) => ({ value: String(tag.id), label: tag.name }))
+              ]}
+            />
+          </label>
+
+          <div className="api-key-field remote-import-account-field">
+            <div className="remote-import-account-head">
+              <span>{copy.accountInfo}</span>
+              <div className="remote-import-file-actions">
+                {fileName ? <span className="remote-import-file-name" title={fileName}>{fileName}</span> : null}
+                <span
+                  className={`remote-import-count-pill ${overLimit ? 'is-over' : validInputs.length > 0 ? 'is-active' : ''}`}
+                  aria-live="polite"
+                >
+                  {validInputs.length} / {REMOTE_BATCH_MAX}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<FileUp size={14} />}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {copy.pickFile}
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="sr-only"
+                  accept=".txt,.json,.csv,text/plain,application/json,text/csv"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void loadFile(file);
+                    event.target.value = '';
+                  }}
+                />
+              </div>
+            </div>
+
+            <div
+              className={`remote-import-dropzone ${dragOver ? 'is-dragover' : ''}`}
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setDragOver(true);
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={(event) => {
+                event.preventDefault();
+                if (event.currentTarget.contains(event.relatedTarget as Node)) return;
+                setDragOver(false);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragOver(false);
+                const file = event.dataTransfer.files?.[0];
+                if (file) void loadFile(file);
+              }}
+            >
+              <textarea
+                className="input mono-input remote-alias-textarea"
+                rows={10}
+                spellCheck={false}
+                value={importText}
+                onChange={(event) => {
+                  setImportText(event.target.value);
+                  setLimitError('');
+                  if (fileName) setFileName('');
+                }}
+                placeholder={`${hint}\n\n${copy.textareaExtra}`}
+              />
+              {dragOver ? (
+                <div className="remote-import-drop-mask" aria-hidden>
+                  {copy.dropToLoad}
+                </div>
+              ) : null}
+            </div>
+            <span className="automation-hint">
+              {copy.hintFooter.replace('{hint}', hint).replace('{max}', String(REMOTE_BATCH_MAX))}
+            </span>
+            {badLines.length > 0 ? (
+              <>
+                <div className="field-error" role="alert">
+                  {importCopy.invalidCount.replace('{count}', String(badLines.length))}
+                </div>
+                <div className="remote-import-results">
+                  {badLines.map((row) => (
+                    <div key={row.line} className="is-bad">
+                      <strong>{importCopy.lineLabel.replace('{line}', String(row.line))}</strong> ·{' '}
+                      {importCopy.errors[row.errorKey!] || row.errorKey}
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : null}
+            {overLimit ? (
+              <div className="automation-error-line" role="alert">
+                {copy.overLimit.replace('{count}', String(validInputs.length)).replace('{max}', String(REMOTE_BATCH_MAX))}
+              </div>
+            ) : null}
+            {limitError && !overLimit ? (
+              <div className="automation-error-line" role="alert">
+                {limitError}
               </div>
             ) : null}
           </div>
-          <span className="automation-hint">
-            {copy.hintFooter.replace('{hint}', hint).replace('{max}', String(REMOTE_BATCH_MAX))}
-          </span>
-          {badLines.length > 0 ? (
-            <>
-              <div className="field-error" role="alert">
-                {importCopy.invalidCount.replace('{count}', String(badLines.length))}
-              </div>
-              <div className="remote-import-results">
-                {badLines.map((row) => (
-                  <div key={row.line} className="is-bad">
-                    <strong>{importCopy.lineLabel.replace('{line}', String(row.line))}</strong> ·{' '}
-                    {importCopy.errors[row.errorKey!] || row.errorKey}
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : null}
-          {overLimit ? (
-            <div className="automation-error-line" role="alert">
-              {copy.overLimit.replace('{count}', String(validInputs.length)).replace('{max}', String(REMOTE_BATCH_MAX))}
-            </div>
-          ) : null}
-          {limitError && !overLimit ? (
-            <div className="automation-error-line" role="alert">
-              {limitError}
-            </div>
-          ) : null}
         </div>
+
+        {results.length > 0 ? (
+          <div className="remote-import-results">
+            {results.map((row, index) => (
+              <div key={`${row.address}-${index}`} className={row.status === 'created' ? 'is-ok' : 'is-bad'}>
+                <strong>{row.address || copy.rowFallback.replace('{n}', String(index + 1))}</strong> · {row.status}
+                {row.error ? ` · ${row.error}` : ''}
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
-      {results.length > 0 ? (
-        <div className="remote-import-results">
-          {results.map((row, index) => (
-            <div key={`${row.address}-${index}`} className={row.status === 'created' ? 'is-ok' : 'is-bad'}>
-              <strong>{row.address || copy.rowFallback.replace('{n}', String(index + 1))}</strong> · {row.status}
-              {row.error ? ` · ${row.error}` : ''}
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="remote-dialog-actions">
+      <div className="modal-footer remote-dialog-actions">
         <Button variant="secondary" onClick={onClose}>
           {text.common.cancel}
         </Button>

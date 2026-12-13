@@ -32,7 +32,6 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   const page = useAppStore((s) => s.page);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
-  const pendingSync = useRef(false);
   const followPages = useRef(false);
   const pinnedPage = useRef<Page | null>(null);
 
@@ -58,7 +57,6 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
 
   const close = (persist: boolean) => {
     if (persist) markDone();
-    pendingSync.current = false;
     followPages.current = false;
     pinnedPage.current = null;
     setOpen(false);
@@ -67,10 +65,16 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   const moveToStep = (index: number, hijack: boolean) => {
     const next = Math.min(Math.max(index, 0), steps.length - 1);
     const target = steps[next];
+    if (hijack && target?.page) {
+      setPage(target.page as Page);
+      // 用户保留草稿时立即结束本次重播，后续换页不再抢回引导目标。
+      if (useAppStore.getState().page !== target.page) {
+        close(false);
+        return;
+      }
+    }
     followPages.current = hijack;
-    pendingSync.current = hijack;
     setStep(next);
-    if (hijack && target?.page) setPage(target.page as Page);
   };
 
   useEffect(() => {
@@ -103,18 +107,10 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
       }
       return;
     }
-    if (pendingSync.current) {
-      if (page === current.page) {
-        pendingSync.current = false;
-        return;
-      }
-      if (current.page) setPage(current.page as Page);
-      return;
-    }
-    if (page !== current.page) {
+    if (page !== current.page && page === useAppStore.getState().page) {
       close(true);
     }
-  }, [current, open, page, setPage]);
+  }, [current, open, page]);
 
   if (!enabled || !open || !current) return null;
 

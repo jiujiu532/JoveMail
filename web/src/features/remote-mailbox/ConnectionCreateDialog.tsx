@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { DialogShell } from '../../components/shared';
+import { DialogShell, IconButton, InfoTip } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { useText } from '../../locales';
 import { ConnectionCreateForm } from './ConnectionCreateForm';
@@ -90,45 +90,49 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
       titleId="remote-create-title"
       ariaLabel={copy.createAria.replace('{title}', family.pageTitle)}
     >
-      <div className="remote-dialog-header">
+      <div className="modal-header remote-dialog-header">
         <div>
-          <h2 id="remote-create-title">{copy.addConnection}</h2>
+          <h2 id="remote-create-title" className="title-with-help">
+            <span>{copy.addConnection}</span>
+            <InfoTip text={copy.createFormTip} />
+          </h2>
           <p>{family.pageTitle}</p>
         </div>
-        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} aria-label={text.common.close}>
-          {text.common.close}
-        </Button>
+        <IconButton className="modal-close-btn" title={text.common.close} ariaLabel={text.common.close} onClick={onClose}>
+          <X size={16} />
+        </IconButton>
       </div>
 
-      <ConnectionCreateForm
-        config={config}
-        providerKind={providerKind}
-        showAdvanced={showAdvanced}
-        address={address}
-        secret={secret}
-        displayName={displayName}
-        clientId={clientId}
-        scopes={scopes}
-        resource={resource}
-        proxyUrl={proxyUrl}
-        onProviderKindChange={setProviderKind}
-        onShowAdvancedChange={setShowAdvanced}
-        onAddressChange={setAddress}
-        onSecretChange={setSecret}
-        onDisplayNameChange={setDisplayName}
-        onClientIdChange={setClientId}
-        onScopesChange={setScopes}
-        onResourceChange={setResource}
-        onProxyUrlChange={setProxyUrl}
-      />
+      <div className="modal-body remote-dialog-body">
+        <ConnectionCreateForm
+          config={config}
+          providerKind={providerKind}
+          showAdvanced={showAdvanced}
+          address={address}
+          secret={secret}
+          displayName={displayName}
+          clientId={clientId}
+          scopes={scopes}
+          resource={resource}
+          proxyUrl={proxyUrl}
+          onProviderKindChange={setProviderKind}
+          onShowAdvancedChange={setShowAdvanced}
+          onAddressChange={setAddress}
+          onSecretChange={setSecret}
+          onDisplayNameChange={setDisplayName}
+          onClientIdChange={setClientId}
+          onScopesChange={setScopes}
+          onResourceChange={setResource}
+          onProxyUrlChange={setProxyUrl}
+        />
+      </div>
 
-      <div className="remote-dialog-footer">
-        <Button variant="ghost" size="sm" onClick={onClose}>
+      <div className="modal-footer remote-dialog-footer">
+        <Button variant="secondary" onClick={onClose}>
           {text.common.cancel}
         </Button>
         <Button
           variant="primary"
-          size="sm"
           leadingIcon={<Plus size={14} />}
           disabled={createDisabled}
           onClick={() => createConnection.mutate()}

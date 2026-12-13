@@ -1,6 +1,12 @@
 import { toast } from 'sonner';
 import { create } from 'zustand';
-import { adminLegacyTabAliases, adminPageIds, defaultAdminPageId } from './features/admin/pageIds';
+import {
+  adminLegacyTabAliases,
+  adminPageIds,
+  defaultAdminPageId,
+  isAdminConsolePage,
+  type ConsoleMode
+} from './features/admin/pageIds';
 import enUS from './locales/en-US';
 import zhCN from './locales/zh-CN';
 
@@ -49,6 +55,8 @@ const MAX_MAIL_NOTIFICATIONS = 20;
 
 type AppState = {
   page: Page;
+  lastWorkspacePage: Page;
+  lastAdminPage: Page;
   email: string;
   apiKey: string;
   theme: ThemeMode;
@@ -59,6 +67,7 @@ type AppState = {
   awayMailCount: number;
   awayAnnouncementCount: number;
   setPage: (page: Page) => void;
+  switchConsoleMode: (mode: ConsoleMode) => void;
   setEmail: (email: string) => void;
   setAPIKey: (key: string) => void;
   setTheme: (theme: ThemeMode) => void;
@@ -77,6 +86,7 @@ type AppState = {
 
 const storageKey = (key: string) => `jovemail.${key}`;
 const defaultPage: Page = 'dashboard';
+const defaultModePages = { lastWorkspacePage: defaultPage, lastAdminPage: defaultAdminPageId };
 const pageSet = new Set<Page>(pages);
 const pageAliases: Record<string, Page> = {
   'domain-settings': 'domain-management',
@@ -152,12 +162,37 @@ export const pageFromHash = (): Page => {
   return resolvePageFromHash(window.location.hash).page;
 };
 
+// 旧浏览器的 popstate 不提供方向。给控制台历史项补位置，以便取消后按原路返回。
+type BrowserNavigation = EventTarget & { currentEntry?: { index: number } | null };
+export const browserNavigation = () => (window as Window & { navigation?: BrowserNavigation }).navigation;
+
+let historyPosition = 0;
+let historyLength = 0;
+export function trackHistoryPosition(event?: Event): number {
+  const index = browserNavigation()?.currentEntry?.index;
+  if (index !== undefined) return index;
+
+  const { history } = window;
+  const position = history.state?.jovemailPosition;
+  // 表格的 pushState 复用旧 state，replaceState 则应沿用当前位置。
+  const pushed = event?.type === 'jovemail:hash-search-change' && history.length > historyLength;
+  historyLength = history.length;
+  if (typeof position === 'number' && !pushed) {
+    historyPosition = position;
+  } else {
+    history.replaceState({ ...history.state, jovemailPosition: ++historyPosition }, '');
+  }
+  return historyPosition;
+}
+
 const writePageHash = (page: Page) => {
   if (typeof window === 'undefined') return;
 
   const hash = `#/${page}`;
   if (window.location.hash !== hash) {
+    trackHistoryPosition();
     window.location.hash = hash;
+    trackHistoryPosition();
   }
 };
 
@@ -184,8 +219,14 @@ const safeAwayIncrement = (value: number | null | undefined) => {
   return Math.floor(value);
 };
 
+// 仅更新目标视角的落点，页面和记忆在同一次状态变更中生效。
+function pageState(page: Page) {
+  return isAdminConsolePage(page) ? { page, lastAdminPage: page } : { page, lastWorkspacePage: page };
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
-  page: pageFromHash(),
+  ...defaultModePages,
+  ...pageState(pageFromHash()),
   email: readStorage('email') || '',
   apiKey: '',
   theme: storedTheme(),
@@ -196,10 +237,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   awayMailCount: 0,
   awayAnnouncementCount: 0,
   setPage: (page) => {
-    writePageHash(page);
-    if (get().page !== page) {
-      set({ page });
+    // 不能等异步 hashchange：同步切页会先卸载挂有草稿守卫的旧页面。
+    if (typeof window !== 'undefined' && get().page !== page) {
+      const request = new CustomEvent('jovemail:before-page-change', { cancelable: true, detail: `#/${page}` });
+      if (!window.dispatchEvent(request)) return;
     }
+    writePageHash(page);
+    if (get().page !== page) set(pageState(page));
+  },
+  switchConsoleMode: (mode) => {
+    const { setPage, lastWorkspacePage, lastAdminPage } = get();
+    setPage(mode === 'admin' ? lastAdminPage : lastWorkspacePage);
   },
   setEmail: (email) => {
     writeStorage('email', email);
@@ -256,14 +304,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   resetAwayCounts: () => {
     set({ awayMailCount: 0, awayAnnouncementCount: 0 });
   },
-  applySidebarRoleDefault: (role) => {
-    if (hasStoredSidebarCollapsed()) return;
-    set({ sidebarCollapsed: role === 'admin' });
+  applySidebarRoleDefault: () => {
+    if (!hasStoredSidebarCollapsed() && get().sidebarCollapsed) set({ sidebarCollapsed: false });
   },
   logout: () => {
     removeStorage('email');
     clearStoredAPIKeys();
     set({
+      ...defaultModePages,
       email: '',
       apiKey: '',
       mailNotifications: [],
@@ -282,12 +330,14 @@ function unknownPageCopy() {
 function syncPageFromLocation() {
   if (typeof window === 'undefined') return;
   const resolved = resolvePageFromHash(window.location.hash);
+  if (window.location.hash && !resolved.unknown) trackHistoryPosition();
   if (resolved.unknown) {
     toast.info(unknownPageCopy().common.unknownPage);
-    writePageHash(defaultPage);
+    // 未知地址已通过离页确认，原地纠正，避免再触发一次守卫或留下无效历史项。
+    window.history.replaceState(window.history.state, '', `#/${defaultPage}`);
   }
   if (useAppStore.getState().page !== resolved.page) {
-    useAppStore.setState({ page: resolved.page });
+    useAppStore.setState(pageState(resolved.page));
   }
 }
 
@@ -299,12 +349,14 @@ function ensureHashSync() {
     syncPageFromLocation();
   };
   window.addEventListener('hashchange', onHashChange);
+  window.addEventListener('jovemail:hash-search-change', trackHistoryPosition);
   syncPageFromLocation();
 }
 
 export function destroyHashSync() {
   if (!onHashChange) return;
   window.removeEventListener('hashchange', onHashChange);
+  window.removeEventListener('jovemail:hash-search-change', trackHistoryPosition);
   onHashChange = undefined;
 }
 

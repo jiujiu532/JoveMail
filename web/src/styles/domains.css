@@ -31,17 +31,75 @@
 
 .add-domain-form {
   display: grid;
-  gap: 0.85rem;
-  padding: 1rem;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0.95rem;
+  padding: 1.15rem 1.25rem;
+}
+
+.add-domain-mode-group {
+  display: grid;
+  gap: 0.45rem;
+}
+
+/* 添加域名弹窗内分段胶囊：纸面浮起激活态，亮暗通吃，无生硬纯黑底块 */
+.add-domain-form .segmented-control-compact {
+  display: inline-grid;
+  grid-template-columns: repeat(2, auto);
+  width: fit-content;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--soft) 84%, var(--background));
+}
+
+.add-domain-form .segmented-control-compact .segment-choice {
+  height: 1.95rem;
+  padding: 0 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  gap: 0.35rem;
+}
+
+.add-domain-form .segmented-control-compact .segment-choice:hover:not(:disabled) {
+  color: var(--foreground);
+}
+
+.add-domain-form .segmented-control-compact .segment-choice-active {
+  border-color: color-mix(in srgb, var(--border-strong) 80%, transparent);
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+.add-domain-form .segmented-control-compact .segment-choice-active svg {
+  color: var(--focus);
+}
+
+.add-domain-form .dns-note {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
 }
 
 .add-domain-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 0.5rem;
   border-top: 1px solid var(--border);
-  padding: 1rem;
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+  padding: 0.85rem 1.25rem;
 }
 
 .domain-field-error {
@@ -75,30 +133,38 @@
 
 .mx-target-card {
   display: grid;
-  grid-template-columns: 5rem minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--soft);
-  padding: 0.85rem;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+  padding: 0.65rem 0.75rem 0.65rem 0.85rem;
 }
 
 .mx-target-card span {
   color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 700;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .mx-target-card code {
   min-width: 0;
   overflow: hidden;
+  color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.95rem;
-  font-weight: 700;
+  font-size: 0.86rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mx-target-card .btn-secondary {
+  height: 2rem;
+  padding: 0 0.65rem;
+  font-size: 0.78rem;
 }
 
 .dns-note {
@@ -119,14 +185,18 @@
 
 .domain-modal-section {
   display: grid;
-  gap: 0.65rem;
-  padding-top: 0.1rem;
+  gap: 0.55rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  padding-top: 0.85rem;
 }
 
 .domain-modal-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   color: var(--foreground);
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .domain-verification-card {
@@ -402,10 +472,15 @@
 }
 
 .batch-domain-input {
-  min-height: 8rem;
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 9rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.6rem;
   resize: vertical;
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   line-height: 1.65;
   white-space: pre;
 }
@@ -414,9 +489,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 0.45rem;
-  margin: -0.35rem 0 0;
+  margin: -0.45rem 0 0;
   font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .batch-input-count {

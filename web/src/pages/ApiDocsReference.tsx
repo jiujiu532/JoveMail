@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Lock, Search } from 'lucide-react';
+import { ArrowRight, ChevronRight, Globe, KeyRound, Lock, Search } from 'lucide-react';
 import { DocsChapter } from '../components/layout/DocsChapterHead';
 import { InfoTip } from '../components/shared';
 import {
@@ -83,7 +83,7 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
     >
       <div className="api-docs-reference-toolbar">
         <label className="api-docs-reference-search" htmlFor="api-docs-reference-q">
-          <Search size={14} />
+          <Search size={14} aria-hidden="true" />
           <input
             id="api-docs-reference-q"
             className="input"
@@ -105,6 +105,7 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
               key={value}
               type="button"
               className={`api-docs-filter-chip ${authFilter === value ? 'active' : ''}`}
+              aria-pressed={authFilter === value}
               onClick={() => setAuthFilter(value)}
             >
               {label}
@@ -118,10 +119,17 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
       ) : (
         <div className="api-docs-reference-groups">
           {groups.map(({ group, items }) => (
-            <details key={group} className="api-docs-reference-group" open={group === 'emails' || group === 'remote-mail' || group === 'mailboxes'}>
+            <details
+              key={group}
+              className="api-docs-reference-group"
+              open={group === 'emails' || group === 'remote-mail' || group === 'mailboxes'}
+            >
               <summary>
-                <span>{resourceGroupLabel(group, language)}</span>
-                <small>{items.length}</small>
+                <span className="api-docs-reference-group-title">
+                  <ChevronRight size={15} className="api-docs-reference-chevron" aria-hidden="true" />
+                  <span>{resourceGroupLabel(group, language)}</span>
+                </span>
+                <span className="api-docs-reference-count">{items.length}</span>
               </summary>
               <div className="api-docs-reference-rows">
                 {items.map((endpoint) => (
@@ -157,19 +165,24 @@ function ReferenceRow({
       <div className="api-docs-reference-row-main">
         <span className={`method-badge method-${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
         <div className="api-docs-reference-row-copy">
-          <code>{endpoint.path}</code>
+          <span className="api-docs-reference-path">{endpoint.path}</span>
           <p>{endpointDesc(endpoint, language) || endpointTitle(endpoint, language)}</p>
         </div>
       </div>
       <div className="api-docs-reference-row-side">
         <AuthPill auth={endpoint.auth} />
         {canTry ? (
-          <button type="button" className="btn-secondary api-docs-scenario-try-btn" onClick={() => onTryEndpoint?.(endpoint)}>
-            {docs.tryItOpen}
+          <button
+            type="button"
+            className="api-docs-step-try-btn api-docs-reference-try-btn"
+            onClick={() => onTryEndpoint?.(endpoint)}
+          >
+            <span>{docs.tryItOpen}</span>
+            <ArrowRight size={13} aria-hidden="true" />
           </button>
         ) : endpoint.auth === 'session' ? (
           <span className="api-docs-reference-locked-hint">
-            <Lock size={13} />
+            <Lock size={12} aria-hidden="true" />
             {docs.sessionOnly}
           </span>
         ) : null}
@@ -181,16 +194,26 @@ function ReferenceRow({
 function AuthPill({ auth }: { auth: DocAuth }) {
   const docs = useText().apiDocs;
   if (auth === 'apiKey') {
-    return <span className="api-docs-auth-pill api-docs-auth-pill-apikey">{docs.authApiKeyCallable}</span>;
+    return (
+      <span className="api-docs-auth-pill api-docs-auth-pill-apikey">
+        <KeyRound size={11} aria-hidden="true" />
+        {docs.authApiKeyCallable}
+      </span>
+    );
   }
   if (auth === 'session') {
     return (
       <span className="api-docs-auth-pill api-docs-auth-pill-session">
-        <Lock size={12} />
+        <Lock size={11} aria-hidden="true" />
         {docs.sessionOnlyWeb}
         <InfoTip text={docs.authSessionTip} />
       </span>
     );
   }
-  return <span className="api-docs-auth-pill">{docs.authPublic}</span>;
+  return (
+    <span className="api-docs-auth-pill api-docs-auth-pill-public">
+      <Globe size={11} aria-hidden="true" />
+      {docs.authPublic}
+    </span>
+  );
 }

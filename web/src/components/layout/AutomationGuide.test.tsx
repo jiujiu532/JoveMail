@@ -39,6 +39,25 @@ describe('AutomationGuide', () => {
     });
   }
 
+  it('does not retry a cancelled replay or redirect the next accepted navigation', async () => {
+    const { AutomationGuide, useAppStore } = await importFresh();
+    useAppStore.setState({ page: 'admin-dns' });
+    const block = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener('jovemail:before-page-change', block);
+    try {
+      await act(async () => root.render(<AutomationGuide enabled replayKey={1} />));
+      await flush();
+      expect(block).toHaveBeenCalledTimes(1);
+      expect(useAppStore.getState().page).toBe('admin-dns');
+      expect(container.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      window.removeEventListener('jovemail:before-page-change', block);
+    }
+    await act(async () => useAppStore.getState().setPage('billing'));
+    await flush();
+    expect(useAppStore.getState().page).toBe('billing');
+  });
+
   it('keeps replay open when the current page is not the first step', async () => {
     const { AutomationGuide, useAppStore } = await importFresh();
     useAppStore.setState({ page: 'inbox' });

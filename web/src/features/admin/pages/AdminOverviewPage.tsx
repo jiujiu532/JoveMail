@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { SegmentedTabs } from '../../../components/shared';
 import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
@@ -14,7 +15,10 @@ import {
   useDomainCheckRunsQuery,
   useDomainCheckSettingsQuery
 } from '../hooks/useAdminQueries';
-import type { AdminTimeseriesRangeValue } from '../services/adminService';
+import {
+  ADMIN_TIMESERIES_RANGE_OPTIONS,
+  type AdminTimeseriesRangeValue
+} from '../services/adminService';
 
 export function AdminOverviewPage() {
   const text = useText();
@@ -45,11 +49,31 @@ export function AdminOverviewPage() {
   return (
     <AdminPageFrame
       title={text.page['admin-overview']}
+      description={text.admin.dashboard.desc}
       actions={(
-        <button className="btn-secondary" onClick={refreshOverview} disabled={isRefreshing} aria-label={text.admin.refresh}>
-          <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
-          {text.admin.refresh}
-        </button>
+        <div className="admin-overview-header-actions">
+          <SegmentedTabs
+            value={dashboardRange}
+            onValueChange={setDashboardRange}
+            ariaLabel={text.admin.dashboard.rangeAria}
+            size="sm"
+            className="admin-dashboard-range-tabs"
+            items={ADMIN_TIMESERIES_RANGE_OPTIONS.map((days) => ({
+              value: String(days) as AdminTimeseriesRangeValue,
+              label: text.admin.dashboard.rangeTab.replace('{days}', String(days))
+            }))}
+          />
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={refreshOverview}
+            disabled={isRefreshing}
+            aria-label={text.admin.refresh}
+          >
+            <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            {text.admin.refresh}
+          </button>
+        </div>
       )}
     >
       <DashboardOverview
@@ -63,7 +87,6 @@ export function AdminOverviewPage() {
         timeseriesError={timeseries.isError}
         onRetryTimeseries={() => timeseries.refetch()}
         range={dashboardRange}
-        onRangeChange={setDashboardRange}
         quotaAlertsTotal={quotaAlertsError ? 0 : (quotaAlerts.data?.total ?? 0)}
         quotaAlertsError={quotaAlertsError}
         hasRunningCheck={dnsCheckError ? false : hasRunningCheck}

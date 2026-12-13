@@ -4,10 +4,12 @@ import { toast } from 'sonner';
 import type { User, UserOnboardingStatus } from '../../api';
 import { api } from '../../api';
 import { useText } from '../../locales';
-import type { Page } from '../../store';
 import { useAppStore } from '../../store';
 import { useShallow } from 'zustand/react/shallow';
-import { adminPageSet, getAdminPageElement } from '../../features/admin/sectionRegistry';
+import { getAdminPageElement } from '../../features/admin/sectionRegistry';
+import { findHubByPage, isAdminConsolePage } from './navArchitecture';
+import { ConsoleHubHeader } from './ConsoleHubHeader';
+import { ConsoleHubContext } from './ConsoleHubContext';
 import { isMobileNavigationViewport } from '../../lib/navigationBreakpoint';
 import { queryKeys } from '../../lib/queryKeys';
 import { normalizeNicknameInput } from '../../lib/userDisplay';
@@ -67,9 +69,9 @@ export function Console({ user }: { user: User }) {
   const [automationGuideReplayKey, setAutomationGuideReplayKey] = useState(0);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const adminPages = new Set<Page>([...adminPageSet, 'users', 'admin-oauth', 'announcements', 'dns-providers']);
-  const visiblePage: Page = user.role !== 'admin' && adminPages.has(page) ? 'inbox' : page;
+  const visiblePage = user.role !== 'admin' && isAdminConsolePage(page) ? 'dashboard' : page;
   const text = useText();
+  const hub = findHubByPage(visiblePage, text);
 
   const onboarding = useQuery({
     queryKey: [...queryKeys.userOnboarding, user.id],
@@ -152,52 +154,72 @@ export function Console({ user }: { user: User }) {
   const replayTutorial = () => setTutorialReplayKey((key) => key + 1);
   const replayAutomationGuide = () => setAutomationGuideReplayKey((key) => key + 1);
 
+  const content = (
+    <ErrorBoundary variant="inline">
+      <Suspense fallback={<div className="page-transition-wrapper"><LoadingState label={text.common.loading} /></div>}>
+        <PageTransition className="page-transition-wrapper">
+          {visiblePage === 'dashboard' && <Dashboard user={user} />}
+          {visiblePage === 'inbox' && <InboxPage />}
+          {visiblePage === 'advanced-mailboxes' && <AdvancedMailboxesPage />}
+          {visiblePage === 'public-mailboxes' && <PublicMailboxesPage />}
+          {visiblePage === 'share-links' && <ShareLinksPage />}
+          {visiblePage === 'domain-management' && <DomainManagementPage user={user} />}
+          {visiblePage === 'external-accounts' && <ExternalAccountsPage />}
+          {visiblePage === 'feedback' && <FeedbackPage />}
+          {visiblePage === 'api-keys' && <ApiKeysFeature user={user} />}
+          {visiblePage === 'webhooks' && <WebhooksFeature />}
+          {visiblePage === 'extractor-rules' && <ExtractorRulesPage />}
+          {visiblePage === 'dns-providers' && <DNSProvidersPage />}
+          {visiblePage === 'pricing' && <PricingPage />}
+          {visiblePage === 'billing' && <BillingPage />}
+          {visiblePage === 'redeem' && <RedeemPage />}
+          {visiblePage === 'api-docs' && <APIDocsPage />}
+          {visiblePage === 'users' && <UsersPage currentUser={user} />}
+          {visiblePage === 'admin-oauth' && <LoginSettingsPage />}
+          {getAdminPageElement(visiblePage)}
+          {visiblePage === 'announcements' && <AnnouncementsPage />}
+        </PageTransition>
+      </Suspense>
+    </ErrorBoundary>
+  );
+
   return (
     <AppFrame collapsed={sidebarCollapsed}>
-      <Topbar
-        user={user}
-        onReplayTutorial={replayTutorial}
-        onReplayAutomationGuide={replayAutomationGuide}
-        onOpenCommandPalette={() => {
-          setShortcutsOpen(false);
-          setCommandPaletteOpen(true);
-        }}
-        onOpenShortcuts={() => {
-          setCommandPaletteOpen(false);
-          setShortcutsOpen(true);
-        }}
-      />
-      <div className="app-body">
-        <Sidebar user={user} />
+      <Sidebar user={user} visiblePage={visiblePage} />
+      <div className="app-workspace">
+        <Topbar
+          page={visiblePage}
+          user={user}
+          onReplayTutorial={replayTutorial}
+          onReplayAutomationGuide={replayAutomationGuide}
+          onOpenCommandPalette={() => {
+            setShortcutsOpen(false);
+            setCommandPaletteOpen(true);
+          }}
+          onOpenShortcuts={() => {
+            setCommandPaletteOpen(false);
+            setShortcutsOpen(true);
+          }}
+        />
         <Main>
+          {/* 保留中心页头，切换子页时键盘焦点和指示器可以连续移动。 */}
+          {hub && <ConsoleHubHeader key={`hub:${hub.id}`} hub={hub} activePage={visiblePage} />}
           {/* 切页时连同滚动容器和 Suspense 旧树一起卸载；同页更新不重置工作区。 */}
           <AppInset key={visiblePage}>
-            <ErrorBoundary variant="inline">
-              <Suspense fallback={<div className="page-transition-wrapper"><LoadingState label={text.common.loading} /></div>}>
-                <PageTransition className="page-transition-wrapper">
-                  {visiblePage === 'dashboard' && <Dashboard user={user} />}
-                  {visiblePage === 'inbox' && <InboxPage />}
-                  {visiblePage === 'advanced-mailboxes' && <AdvancedMailboxesPage />}
-                  {visiblePage === 'public-mailboxes' && <PublicMailboxesPage />}
-                  {visiblePage === 'share-links' && <ShareLinksPage />}
-                  {visiblePage === 'domain-management' && <DomainManagementPage user={user} />}
-                  {visiblePage === 'external-accounts' && <ExternalAccountsPage />}
-                  {visiblePage === 'feedback' && <FeedbackPage />}
-                  {visiblePage === 'api-keys' && <ApiKeysFeature user={user} />}
-                  {visiblePage === 'webhooks' && <WebhooksFeature />}
-                  {visiblePage === 'extractor-rules' && <ExtractorRulesPage />}
-                  {visiblePage === 'dns-providers' && <DNSProvidersPage />}
-                  {visiblePage === 'pricing' && <PricingPage />}
-                  {visiblePage === 'billing' && <BillingPage />}
-                  {visiblePage === 'redeem' && <RedeemPage />}
-                  {visiblePage === 'api-docs' && <APIDocsPage />}
-                  {visiblePage === 'users' && <UsersPage currentUser={user} />}
-                  {visiblePage === 'admin-oauth' && <LoginSettingsPage />}
-                  {getAdminPageElement(visiblePage)}
-                  {visiblePage === 'announcements' && <AnnouncementsPage />}
-                </PageTransition>
-              </Suspense>
-            </ErrorBoundary>
+            {hub ? (
+              <ConsoleHubContext value={true}>
+                <div
+                  className="console-hub-content"
+                  data-in-hub="true"
+                  role="tabpanel"
+                  tabIndex={0}
+                  id="console-hub-panel"
+                  aria-labelledby={`console-hub-tab-${visiblePage}`}
+                >
+                  {content}
+                </div>
+              </ConsoleHubContext>
+            ) : content}
           </AppInset>
         </Main>
       </div>

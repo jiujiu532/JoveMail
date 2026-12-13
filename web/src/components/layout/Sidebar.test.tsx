@@ -1,0 +1,208 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { User } from '../../api';
+import { useDirtyNavigationGuard } from '../../hooks/useDirtyNavigationGuard';
+import { queryKeys } from '../../lib/queryKeys';
+import { useAppStore, type Page } from '../../store';
+import { Sidebar } from './Sidebar';
+
+vi.mock('framer-motion', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('framer-motion')>()),
+  useReducedMotion: () => true,
+}));
+
+const user: User = {
+  id: 1,
+  role: 'user',
+  nickname: 'tester',
+  email: 'tester@example.test',
+  enabled: true,
+  daily_limit: 100,
+  total_limit: 1000,
+  used_today: 0,
+  total_used: 0,
+  public_mailbox_created: 0,
+  public_mailbox_today: 0,
+  private_mailbox_created: 0,
+  created_at: '2026-01-01T00:00:00Z',
+};
+
+function AdminSidebar({ dirty = false }: { dirty?: boolean }) {
+  const page = useAppStore((state) => state.page);
+  useDirtyNavigationGuard(dirty && page === 'admin-dns', 'Discard draft?');
+  return <Sidebar user={{ ...user, role: 'admin' }} visiblePage={page} />;
+}
+
+describe('Sidebar', () => {
+  let root: Root;
+  let container: HTMLElement;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    client = new QueryClient();
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: true,
+      advanced_enabled: true,
+      public_enabled: true,
+    });
+    window.history.replaceState(null, '', '#/dashboard');
+    useAppStore.setState({
+      ...useAppStore.getInitialState(),
+      page: 'dashboard',
+      language: 'zh-CN',
+      sidebarCollapsed: false,
+    });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    client.clear();
+    container.remove();
+    window.history.replaceState(null, '', '/');
+    useAppStore.setState(useAppStore.getInitialState());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function renderSidebar(element: React.ReactNode) {
+    act(() => root.render(<QueryClientProvider client={client}>{element}</QueryClientProvider>));
+  }
+
+  function buttons(selector: string) {
+    return Array.from(container.querySelectorAll<HTMLButtonElement>(selector));
+  }
+
+  function click(label: string) {
+    const button = buttons('button').find(
+      (item) => (item.getAttribute('aria-label') ?? item.textContent) === label
+    );
+    expect(button, label).toBeDefined();
+    act(() => button!.click());
+  }
+
+  function expectActive(label: string, page: Page) {
+    expect(useAppStore.getState().page).toBe(page);
+    expect(buttons('.nav-item[aria-current="page"]').map((item) => item.textContent)).toEqual([
+      label,
+    ]);
+    expect(container.querySelectorAll('.nav-active-pill')).toHaveLength(1);
+  }
+
+  it('uses the authorized page instead of an untrusted hash and keeps user shortcuts outside the scroller', () => {
+    useAppStore.setState({ page: 'admin-dns' });
+    renderSidebar(<Sidebar user={user} visiblePage="dashboard" />);
+    expect(container.querySelector('.sidebar-mode-switcher')).toBeNull();
+    expect(container.querySelectorAll('.sidebar-nav-group')).toHaveLength(4);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(11);
+    expect(container.querySelector('.sidebar-nav .sidebar-footer')).toBeNull();
+    expect(buttons('.sidebar-footer .nav-item').map((item) => item.textContent)).toEqual([
+      '套餐与账单',
+      '反馈与支持',
+    ]);
+    expect(buttons('[aria-current="page"]')[0].textContent).toBe('仪表盘');
+  });
+
+  it('hides closed mail planes, not external accounts or the billing hub', () => {
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: false,
+      advanced_enabled: false,
+      public_enabled: false,
+    });
+    renderSidebar(<Sidebar user={user} visiblePage="billing" />);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(8);
+    expect(container.textContent).toContain('外部邮箱');
+    expect(container.textContent).not.toContain('收件工作区');
+    expect(buttons('.sidebar-footer [aria-current="page"]')[0].textContent).toBe('套餐与账单');
+    click('套餐与账单');
+    expect(window.location.hash).toBe('#/pricing');
+  });
+
+  it('switches between 11+2 and 8 flat entries, restores each mode and highlights the hub for deep links', () => {
+    renderSidebar(<AdminSidebar />);
+    expect(buttons('.sidebar-mode-option[aria-pressed="true"]')[0].textContent).toBe('工作台');
+    expect(buttons('.nav-item')).toHaveLength(13);
+    act(() => useAppStore.getState().setPage('redeem'));
+    expectActive('套餐与账单', 'redeem');
+    click('管理后台');
+    expectActive('运营概览', 'admin-overview');
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(8);
+    expect(container.querySelector('.sidebar-footer, [aria-expanded], [aria-haspopup]')).toBeNull();
+    click('域名与 DNS');
+    expectActive('域名与 DNS', 'admin-site-domains');
+    act(() => useAppStore.getState().setPage('dns-providers'));
+    expectActive('域名与 DNS', 'dns-providers');
+    click('工作台');
+    expectActive('套餐与账单', 'redeem');
+    click('管理后台');
+    expectActive('域名与 DNS', 'dns-providers');
+  });
+
+  it('exposes one localized mode shortcut on the collapsed rail and never opens a flyout', () => {
+    useAppStore.setState({ language: 'en-US', sidebarCollapsed: true });
+    renderSidebar(<AdminSidebar />);
+    expect(buttons('.sidebar-mode-switcher button')).toHaveLength(1);
+    expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Admin');
+    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(13);
+    click('Switch to Admin');
+    expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Workspace');
+    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(8);
+    click('Domains & DNS');
+    expectActive('Domains & DNS', 'admin-site-domains');
+    expect(document.querySelector('[role="menu"], .sidebar-flyout')).toBeNull();
+    click('Switch to Workspace');
+    expectActive('Dashboard', 'dashboard');
+  });
+
+  it('renders Scheme A brand header with collapse toggle and single 36x36 collapsed expand button', () => {
+    renderSidebar(<AdminSidebar />);
+    expect(container.querySelector('.sidebar-header .sidebar-brand-name')?.textContent).toBe('JoveMail');
+    expect(container.querySelector('.sidebar-collapse-btn')?.getAttribute('aria-label')).toBe('收起侧边栏');
+    expect(container.querySelector('.sidebar-collapsed-toggle')).toBeNull();
+
+    // 在非首页点击品牌区回到当前视角首页
+    act(() => useAppStore.getState().setPage('domain-management'));
+    click('JoveMail');
+    expectActive('仪表盘', 'dashboard');
+
+    // 点击折叠键收起侧栏，展开按钮替换品牌区成为唯一 36x36 槽位
+    click('收起侧边栏');
+    expect(useAppStore.getState().sidebarCollapsed).toBe(true);
+    expect(container.querySelector('.sidebar-brand')).toBeNull();
+    expect(container.querySelector('.sidebar-collapsed-toggle')?.getAttribute('aria-label')).toBe('展开侧边栏');
+
+    click('展开侧边栏');
+    expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+    expect(container.querySelector('.sidebar-brand-name')?.textContent).toBe('JoveMail');
+  });
+
+  it('keeps a cancelled draft in the same drawer and closes after successful or same-page selections', () => {
+    window.history.replaceState(null, '', '#/admin-dns');
+    useAppStore.setState({ page: 'admin-dns', sidebarCollapsed: true, mobileSidebarOpen: true });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderSidebar(<AdminSidebar dirty />);
+    expect(buttons('.sidebar-mode-option')).toHaveLength(2);
+    click('工作台');
+    click('邮件供给');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expectActive('域名与 DNS', 'admin-dns');
+    expect(window.location.hash).toBe('#/admin-dns');
+    expect(useAppStore.getState().mobileSidebarOpen).toBe(true);
+    confirm.mockReturnValue(true);
+    click('工作台');
+    expectActive('仪表盘', 'dashboard');
+    expect(useAppStore.getState().mobileSidebarOpen).toBe(false);
+    act(() => useAppStore.getState().openMobileSidebar());
+    click('仪表盘');
+    expect(useAppStore.getState().mobileSidebarOpen).toBe(false);
+    act(() => useAppStore.getState().openMobileSidebar());
+    click('反馈与支持');
+    expectActive('反馈与支持', 'feedback');
+    expect(container.querySelector('.sidebar-overlay')).toBeNull();
+  });
+});

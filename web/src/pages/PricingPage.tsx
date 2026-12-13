@@ -264,7 +264,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
     <div className="pricing-page">
       <header className="pricing-header">
         <div className="pricing-header-copy">
-          <h1>{text.pricing.title}</h1>
+          {isPublic && <h1>{text.pricing.title}</h1>}
           <p>{text.pricing.subtitle}</p>
         </div>
         <SegmentedTabs

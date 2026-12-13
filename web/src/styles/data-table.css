@@ -152,15 +152,22 @@
 .data-table.data-table-sticky-last td:last-child:not([colspan]) {
   position: sticky;
   right: 0;
-  z-index: 3;
+  z-index: 4;
   background: var(--panel);
   box-shadow:
-    -1px 0 0 color-mix(in srgb, var(--border) 70%, transparent),
+    -1px 0 0 color-mix(in srgb, var(--border) 78%, var(--panel)),
     -0.65rem 0 1rem -0.95rem rgba(20, 23, 29, 0.16);
 }
 
+.dark .data-table.data-table-sticky-last th:last-child,
+.dark .data-table.data-table-sticky-last td:last-child:not([colspan]) {
+  box-shadow:
+    -1px 0 0 color-mix(in srgb, var(--border) 82%, var(--panel)),
+    -0.65rem 0 1rem -0.95rem rgba(8, 10, 14, 0.42);
+}
+
 .data-table.data-table-sticky-last th:last-child {
-  z-index: 5;
+  z-index: 6;
   background: color-mix(in srgb, var(--soft) 56%, var(--panel));
 }
 
@@ -182,28 +189,29 @@
   transition: background-color 140ms ease;
 }
 
+/* 悬浮与选中行必须使用两个不透明实体色混合，防止固定操作列半透明透底 */
 .data-table tbody tr:hover td {
-  background: color-mix(in srgb, var(--soft) 64%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
 }
 
 .data-table tbody tr[data-selected="true"] td {
-  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
+  background: color-mix(in srgb, var(--focus) 7%, var(--panel));
 }
 
 .data-table tbody tr[data-selected="true"]:hover td {
-  background: color-mix(in srgb, var(--focus-soft) 72%, var(--panel));
+  background: color-mix(in srgb, var(--focus) 11%, var(--panel));
 }
 
 .data-table.data-table-sticky-last tbody tr:hover td:last-child:not([colspan]) {
-  background: color-mix(in srgb, var(--soft) 64%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
 }
 
 .data-table.data-table-sticky-last tbody tr[data-selected="true"] td:last-child:not([colspan]) {
-  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
+  background: color-mix(in srgb, var(--focus) 7%, var(--panel));
 }
 
 .data-table.data-table-sticky-last tbody tr[data-selected="true"]:hover td:last-child:not([colspan]) {
-  background: color-mix(in srgb, var(--focus-soft) 72%, var(--panel));
+  background: color-mix(in srgb, var(--focus) 11%, var(--panel));
 }
 
 .data-table tbody tr:last-child td {
@@ -253,10 +261,7 @@
 }
 
 .data-table :where(input[type="checkbox"]) {
-  width: 1rem;
-  height: 1rem;
   margin: 0;
-  accent-color: var(--accent);
   vertical-align: middle;
 }
 
@@ -734,33 +739,47 @@
   border-radius: 0.5rem;
   background: var(--panel);
   color: var(--foreground);
-  padding: 0 0.68rem;
+  padding: 0 0.62rem 0 0.7rem;
+  font: inherit;
   font-size: 0.82rem;
-  font-weight: 600;
+  font-weight: 500;
+  cursor: pointer;
   box-shadow: var(--shadow-sm);
-  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.data-table-view-trigger:hover:not(:disabled),
+.data-table-view-trigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+}
+
 .data-table-view-trigger[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--foreground) 18%, var(--border));
-  background: var(--soft);
+  border-color: var(--focus);
+  background: var(--panel);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
 }
 
 .data-table-view-trigger:focus-visible {
   outline: 0;
   border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--focus-soft);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
 }
 
 .data-table-view-trigger:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.52;
+  box-shadow: none;
+}
+
+.data-table-view-trigger > svg:first-child {
+  flex: 0 0 auto;
+  color: var(--muted);
 }
 
 .data-table-view-trigger-chevron {
+  flex: 0 0 auto;
   color: var(--muted);
-  transition: transform 160ms ease;
+  transition: transform 180ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .data-table-view-trigger-chevron[data-open="true"] {
@@ -772,14 +791,28 @@
   top: calc(100% + 0.35rem);
   right: 0;
   z-index: 80;
-  display: grid;
-  width: min(14.5rem, calc(100vw - 1.5rem));
+  display: flex;
+  flex-direction: column;
+  width: min(12.75rem, calc(100vw - 1.5rem));
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 0.6rem;
-  background: color-mix(in srgb, var(--panel) 98%, transparent);
-  box-shadow: var(--shadow-lg);
-  animation: popover-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 80%, transparent);
+  border-radius: 0.65rem;
+  background: var(--panel);
+  box-shadow:
+    0 12px 30px -8px rgba(20, 23, 29, 0.12),
+    0 4px 10px -2px rgba(20, 23, 29, 0.06);
+  padding: 0.28rem;
+  animation: popover-in 150ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.dark .data-table-view-menu {
+  box-shadow:
+    0 14px 36px -8px rgba(8, 10, 14, 0.52),
+    0 4px 12px -2px rgba(8, 10, 14, 0.32);
+}
+
+.data-table-view-menu[data-placement="top"] {
+  animation-name: popover-in-up;
 }
 
 .data-table-view-menu[data-floating="true"] {
@@ -797,101 +830,161 @@
   left: auto;
 }
 
-.data-table-view-menu-head,
-.data-table-view-menu-footer {
+.data-table-view-menu-head {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.55rem 0.6rem;
+  padding: 0.32rem 0.5rem 0.42rem;
+  margin-bottom: 0.2rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
 }
 
-.data-table-view-menu-head {
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  color: var(--foreground);
-  font-size: 0.76rem;
-  font-weight: 700;
+.data-table-view-menu-title {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .data-table-view-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 88%, var(--panel));
+  padding: 0.1rem 0.42rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 
 .data-table-view-options {
   display: grid;
-  max-height: min(17rem, calc(100vh - 10rem));
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0.08rem;
+  max-height: min(16.5rem, calc(100vh - 10rem));
   overflow: auto;
-  padding: 0.25rem;
 }
 
+/* shadcn DropdownMenuCheckboxItem 风格选项行 */
 .data-table-view-option {
+  position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: 1rem minmax(0, 1fr);
   align-items: center;
-  gap: 0.5rem;
-  min-height: 2rem;
+  gap: 0.48rem;
+  min-height: 1.95rem;
   border-radius: 0.42rem;
-  padding: 0.34rem 0.45rem;
+  padding: 0.34rem 0.5rem;
   color: var(--foreground);
   font-size: 0.8rem;
+  font-weight: 500;
   cursor: pointer;
+  user-select: none;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .data-table-view-option:hover {
-  background: var(--soft);
+  background: color-mix(in srgb, var(--soft) 90%, var(--panel));
 }
 
-.data-table-view-option input {
-  width: 0.95rem;
-  height: 0.95rem;
-  margin: 0;
-  accent-color: var(--foreground);
+.data-table-view-option:has(input:focus-visible) {
+  background: color-mix(in srgb, var(--soft) 90%, var(--panel));
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent);
 }
 
-.data-table-view-option span {
+.data-table-view-option-indicator {
+  display: inline-flex;
+  width: 1rem;
+  height: 1rem;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+}
+
+.data-table-view-option-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.data-table-view-option:not([data-checked="true"]) .data-table-view-option-label {
+  color: var(--muted);
+}
+
+.data-table-view-option:not([data-checked="true"]):hover .data-table-view-option-label {
+  color: var(--foreground);
+}
+
 .data-table-view-empty {
-  padding: 0.75rem;
+  padding: 0.65rem 0.5rem;
   color: var(--muted);
   font-size: 0.78rem;
   text-align: center;
 }
 
 .data-table-view-menu-footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  margin-top: 0.2rem;
+  padding-top: 0.24rem;
   border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
 }
 
 .data-table-view-reset {
-  margin-left: auto;
+  display: inline-flex;
+  width: 100%;
+  min-height: 1.9rem;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.48rem;
   border: 0;
-  border-radius: 0.375rem;
+  border-radius: 0.42rem;
   background: transparent;
   color: var(--muted);
-  padding: 0.28rem 0.45rem;
-  font-size: 0.76rem;
-  font-weight: 600;
+  padding: 0.32rem 0.5rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .data-table-view-reset:hover:not(:disabled) {
-  background: var(--soft);
+  background: color-mix(in srgb, var(--soft) 90%, var(--panel));
   color: var(--foreground);
 }
 
 .data-table-view-reset:focus-visible {
   outline: 0;
-  box-shadow: 0 0 0 3px var(--focus-soft);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent);
 }
 
 .data-table-view-reset:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .data-table-view-trigger,
+  .data-table-view-trigger-chevron,
+  .data-table-view-option,
+  .data-table-view-reset {
+    transition: none;
+  }
+
+  .data-table-view-menu {
+    animation: none;
+  }
 }
 
 @media (max-width: 640px) {

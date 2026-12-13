@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { ListChecks, Loader2, RefreshCw, Search, ShieldOff, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AdminWebhookEndpointDTO, WebhookDeliveryDTO } from '../../../api';
 import {
   useAdminWebhookDeliveriesQuery,
@@ -45,6 +46,7 @@ export function AdminWebhooksPage() {
 
 export function AdminWebhooksPanel() {
   const text = useText();
+  const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [deliveriesTarget, setDeliveriesTarget] = useState<AdminWebhookEndpointDTO | null>(null);
   const [disableTarget, setDisableTarget] = useState<AdminWebhookEndpointDTO | null>(null);
@@ -104,19 +106,25 @@ export function AdminWebhooksPanel() {
     .replace('{total}', String(webhooks.data?.total ?? 0));
   const disablingWebhookId = disable.isPending ? disable.variables?.id : null;
   const deletingWebhookId = deleteWebhook.isPending ? deleteWebhook.variables?.id : null;
+  const refreshButton = (
+    <button className="btn-secondary" type="button" onClick={() => webhooks.refetch()} disabled={webhooks.isFetching}>
+      <RefreshCw size={14} className={webhooks.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+      {text.common.refresh}
+    </button>
+  );
 
   return (
     <section className="panel admin-table-panel" id="admin-webhooks">
-      <div className="panel-header admin-panel-header">
-        <div>
-          <h2>{text.admin.webhooks.title}</h2>
-          <p>{text.admin.webhooks.desc}</p>
+      {/* Hub 模式下页签与 AdminPageFrame 已呈现标题和说明，避免面板头部重复渲染。 */}
+      {!inHub && (
+        <div className="panel-header admin-panel-header">
+          <div>
+            <h2>{text.admin.webhooks.title}</h2>
+            <p>{text.admin.webhooks.desc}</p>
+          </div>
+          {refreshButton}
         </div>
-        <button className="btn-secondary" type="button" onClick={() => webhooks.refetch()} disabled={webhooks.isFetching}>
-          <RefreshCw size={14} className={webhooks.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-          {text.common.refresh}
-        </button>
-      </div>
+      )}
       <DataTableToolbar
         className="admin-domain-health-toolbar"
         search={(
@@ -168,6 +176,7 @@ export function AdminWebhooksPanel() {
             emptyLabel={text.common.noToggleColumns}
           />
         )}
+        actions={inHub ? refreshButton : undefined}
       />
       <DataTable
         ariaLabel={text.admin.webhooks.title}

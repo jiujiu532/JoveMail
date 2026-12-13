@@ -53,14 +53,41 @@ const enUS: typeof zhCN = {
     automation: 'Automation',
     billing: 'Billing',
     admin: 'Admin',
-    adminAccounts: 'Accounts & Quotas',
-    adminMailResources: 'Mail Resources',
-    adminOperations: 'Operations',
-    adminGovernance: 'Governance',
-    adminSettings: 'System Settings',
     subtitle: 'Mail Console',
     expandSidebar: 'Expand sidebar',
     collapseSidebar: 'Collapse sidebar'
+  },
+  navMode: {
+    workspace: 'Workspace',
+    admin: 'Admin',
+    switchToAdmin: 'Switch to Admin',
+    switchToWorkspace: 'Switch to Workspace'
+  },
+  navGroup: {
+    overview: 'Overview',
+    mailWorkspaces: 'Inboxes',
+    assets: 'Assets & Connections',
+    developer: 'Developer Tools'
+  },
+  navHubs: {
+    billing: 'Plans & Billing',
+    adminSupply: 'Mail Resources',
+    adminDomainsDns: 'Domains & DNS',
+    adminUsersQuota: 'Users & Quotas',
+    adminCommerce: 'Commerce & Billing',
+    adminGovernance: 'Risk & Governance',
+    adminSiteSettings: 'Site Settings'
+  },
+  navLabels: {
+    feedback: 'Feedback & Support',
+    redeem: 'Redeem a Code',
+    'admin-remote-pools': 'Advanced Mail Pools',
+    'admin-site-domains': 'Public Domain Pool',
+    'dns-providers': 'DNS Providers',
+    'admin-domain-rewards': 'Domain Incentives',
+    users: 'User Management',
+    'admin-plans': 'Plan Settings',
+    'admin-orders': 'Order Review'
   },
   commandPalette: {
     triggerPlaceholder: 'Search pages or commands…',

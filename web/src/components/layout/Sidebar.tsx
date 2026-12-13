@@ -1,164 +1,122 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type Dispatch,
-  type ReactNode,
-  type RefObject,
-  type SetStateAction
-} from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useRef } from 'react';
 import { LayoutGroup, motion, useReducedMotion, type Transition } from 'framer-motion';
-import { ChevronRight } from 'lucide-react';
+import { LayoutGrid, PanelLeftClose, PanelLeftOpen, Shield } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useText } from '../../locales';
 import type { User } from '../../api';
 import { useAppStore, type Page } from '../../store';
 import { mailPlaneNavFlags, useMailPlanes } from '../../hooks/useMailPlanes';
-import { isMobileNavigationViewport } from '../../lib/navigationBreakpoint';
-import { isNavBranch, navGroups, type NavBranchItem, type NavLeafItem } from './navGroups';
+import { AppLogo } from '../shared/AppLogo';
+import {
+  findHubByPage,
+  getConsoleNavSections,
+  modeOfPage,
+  type ConsoleMode,
+  type NavItem,
+} from './navArchitecture';
 
-const branchStateKey = (item: NavBranchItem) => item.items.map((child) => child.page).join('|') || item.label;
+const modes: ConsoleMode[] = ['workspace', 'admin'];
 
-type SidebarFlyoutProps = {
-  open: boolean;
-  anchorRef: RefObject<HTMLElement | null>;
-  flyoutRef: RefObject<HTMLDivElement | null>;
-  label: string;
-  children: ReactNode;
-};
+export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }) {
+  const {
+    setPage,
+    switchConsoleMode,
+    sidebarCollapsed,
+    mobileSidebarOpen,
+    closeMobileSidebar,
+    toggleSidebar,
+  } = useAppStore(
+    useShallow((s) => ({
+      setPage: s.setPage,
+      switchConsoleMode: s.switchConsoleMode,
+      sidebarCollapsed: s.sidebarCollapsed,
+      mobileSidebarOpen: s.mobileSidebarOpen,
+      closeMobileSidebar: s.closeMobileSidebar,
+      toggleSidebar: s.toggleSidebar,
+    }))
+  );
+  const text = useText();
+  const mailPlanes = useMailPlanes();
+  const mode = modeOfPage(visiblePage);
+  const { mainGroups, footerItems } = getConsoleNavSections(
+    user,
+    mode,
+    text,
+    mailPlaneNavFlags(mailPlanes.data)
+  );
+  const activePage = findHubByPage(visiblePage, text)?.tabs[0]?.page ?? visiblePage;
+  const homePage: Page = mode === 'admin' ? 'admin-overview' : 'dashboard';
+  const visuallyCollapsed = sidebarCollapsed && !mobileSidebarOpen;
+  const sidebarTitle = visuallyCollapsed ? text.nav.expandSidebar : text.nav.collapseSidebar;
+  const pillTransition: Transition = useReducedMotion()
+    ? { duration: 0 }
+    : { type: 'spring', stiffness: 460, damping: 34, mass: 0.72 };
 
-function SidebarFlyout({ open, anchorRef, flyoutRef, label, children }: SidebarFlyoutProps) {
-  const [style, setStyle] = useState<CSSProperties | null>(null);
+  // 以通过权限和草稿守卫的页面为准，取消跳转时不收起抽屉或切换视角。
+  const previousPage = useRef(visiblePage);
+  useEffect(() => {
+    if (mobileSidebarOpen && previousPage.current !== visiblePage) closeMobileSidebar();
+    previousPage.current = visiblePage;
+  }, [visiblePage, mobileSidebarOpen, closeMobileSidebar]);
 
-  useLayoutEffect(() => {
-    if (!open) {
-      setStyle(null);
-      return undefined;
+  const renderModeControl = () => {
+    if (visuallyCollapsed) {
+      const workspace = mode === 'workspace';
+      const title = workspace ? text.navMode.switchToAdmin : text.navMode.switchToWorkspace;
+      const Icon = workspace ? LayoutGrid : Shield;
+      return (
+        <button
+          type="button"
+          className="sidebar-mode-quick"
+          title={title}
+          aria-label={title}
+          onClick={() => switchConsoleMode(workspace ? 'admin' : 'workspace')}
+        >
+          <Icon size={17} aria-hidden="true" />
+        </button>
+      );
     }
 
-    const updatePosition = () => {
-      const anchor = anchorRef.current;
-      if (!anchor) return;
-
-      const rect = anchor.getBoundingClientRect();
-      const sidebarRect = anchor.closest('.sidebar')?.getBoundingClientRect();
-      const viewportPadding = 8;
-      const menuWidth = Math.min(224, Math.max(176, window.innerWidth - viewportPadding * 2));
-      const rawLeft = Math.max(rect.right + 8, (sidebarRect?.right ?? rect.right) + 8);
-      const left = Math.min(
-        Math.max(viewportPadding, rawLeft),
-        Math.max(viewportPadding, window.innerWidth - viewportPadding - menuWidth)
-      );
-      const top = Math.min(
-        Math.max(viewportPadding, rect.top - 4),
-        Math.max(viewportPadding, window.innerHeight - viewportPadding - 96)
-      );
-
-      setStyle({
-        position: 'fixed',
-        top,
-        left,
-        width: menuWidth,
-        zIndex: 80
-      });
-    };
-
-    updatePosition();
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
-    return () => {
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
-    };
-  }, [anchorRef, open]);
-
-  if (!open || typeof document === 'undefined' || !style) return null;
-
-  return createPortal(
-    <div ref={flyoutRef} className="sidebar-flyout" role="menu" aria-label={label} style={style}>
-      {children}
-    </div>,
-    document.body
-  );
-}
-
-type SidebarBranchProps = {
-  item: NavBranchItem;
-  branchKey: string;
-  active: boolean;
-  open: boolean;
-  currentPage: Page;
-  visuallyCollapsed: boolean;
-  pillTransition: Transition;
-  activeFlyoutKey: string | null;
-  setActiveFlyoutKey: (key: string | null) => void;
-  setOpenBranches: Dispatch<SetStateAction<Record<string, boolean>>>;
-  navigateTo: (item: NavLeafItem) => void;
-};
-
-function SidebarBranchItem({
-  item,
-  branchKey,
-  active,
-  open,
-  currentPage,
-  visuallyCollapsed,
-  pillTransition,
-  activeFlyoutKey,
-  setActiveFlyoutKey,
-  setOpenBranches,
-  navigateTo
-}: SidebarBranchProps) {
-  const Icon = item.icon;
-  const anchorRef = useRef<HTMLButtonElement>(null);
-  const flyoutRef = useRef<HTMLDivElement>(null);
-  const flyoutOpen = visuallyCollapsed && activeFlyoutKey === branchKey;
-  // 折叠态或分支收起时，由父级按钮承接弹簧滑行指示器，确保始终仅有一枚活动滑块
-  const showTriggerPill = active && (visuallyCollapsed || !open);
-
-  useEffect(() => {
-    if (!flyoutOpen) return undefined;
-
-    const close = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (anchorRef.current?.contains(target) || flyoutRef.current?.contains(target)) return;
-      setActiveFlyoutKey(null);
-    };
-    const closeByKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setActiveFlyoutKey(null);
-    };
-
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', closeByKey);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', closeByKey);
-    };
-  }, [flyoutOpen, setActiveFlyoutKey]);
-
-  return (
-    <div className={`nav-branch ${open ? 'nav-branch-open' : ''} ${active ? 'nav-branch-active' : ''}`}>
+    return modes.map((option) => (
       <button
-        ref={anchorRef}
-        className={`nav-item nav-branch-trigger ${active ? 'nav-branch-trigger-active' : ''} ${showTriggerPill ? 'nav-item-active' : ''}`}
+        key={option}
+        type="button"
+        className="sidebar-mode-option"
+        aria-pressed={option === mode}
+        onClick={() => {
+          if (option !== mode) switchConsoleMode(option);
+          else if (mobileSidebarOpen) closeMobileSidebar();
+        }}
+      >
+        {option === mode && (
+          <motion.span
+            layoutId="sidebar-mode-pill"
+            className="sidebar-mode-pill"
+            aria-hidden="true"
+            transition={pillTransition}
+          />
+        )}
+        <span>{text.navMode[option]}</span>
+      </button>
+    ));
+  };
+
+  const renderItem = ({ page, label, icon: Icon }: NavItem) => {
+    const active = page === activePage;
+    return (
+      <button
+        key={page}
+        className={`nav-item ${active ? 'nav-item-active' : ''}`}
         type="button"
         onClick={() => {
-          if (visuallyCollapsed) {
-            setActiveFlyoutKey(flyoutOpen ? null : branchKey);
-            return;
-          }
-          setOpenBranches((current) => ({ ...current, [branchKey]: !open }));
+          if (page !== visiblePage) setPage(page);
+          else if (mobileSidebarOpen) closeMobileSidebar();
         }}
-        title={visuallyCollapsed ? item.label : undefined}
-        aria-label={visuallyCollapsed ? item.label : undefined}
-        aria-expanded={visuallyCollapsed ? flyoutOpen : open}
-        aria-haspopup={visuallyCollapsed ? 'menu' : undefined}
+        title={visuallyCollapsed ? label : undefined}
+        aria-label={visuallyCollapsed ? label : undefined}
+        aria-current={active ? 'page' : undefined}
       >
-        {showTriggerPill && (
+        {active && (
           <motion.span
             layoutId="sidebar-active-pill"
             className="nav-active-pill"
@@ -166,131 +124,10 @@ function SidebarBranchItem({
             transition={pillTransition}
           />
         )}
-        <Icon size={16} />
-        <span className="sidebar-label nav-item-text">{item.label}</span>
-        <ChevronRight className="sidebar-label nav-branch-chevron" size={14} aria-hidden="true" />
+        <Icon size={16} aria-hidden="true" />
+        <span className="sidebar-label nav-item-text">{label}</span>
       </button>
-
-      <div className="sidebar-label nav-sub-items" hidden={!open}>
-        {item.items.map((child) => {
-          const ChildIcon = child.icon;
-          const childActive = active && child.page === currentPage;
-          const showChildPill = childActive && !visuallyCollapsed && open;
-          return (
-            <button
-              key={child.page}
-              className={`nav-item nav-sub-item ${childActive ? 'nav-item-active' : ''}`}
-              type="button"
-              onClick={() => navigateTo(child)}
-              aria-current={childActive ? 'page' : undefined}
-            >
-              {showChildPill && (
-                <motion.span
-                  layoutId="sidebar-active-pill"
-                  className="nav-active-pill"
-                  aria-hidden="true"
-                  transition={pillTransition}
-                />
-              )}
-              <ChildIcon size={15} />
-              <span className="sidebar-label nav-item-text">{child.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <SidebarFlyout open={flyoutOpen} anchorRef={anchorRef} flyoutRef={flyoutRef} label={item.label}>
-        <div className="sidebar-flyout-label">{item.label}</div>
-        <div className="sidebar-flyout-list">
-          {item.items.map((child) => {
-            const ChildIcon = child.icon;
-            const childActive = child.page === currentPage;
-            return (
-              <button
-                key={child.page}
-                className={`sidebar-flyout-item ${childActive ? 'sidebar-flyout-item-active' : ''}`}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  navigateTo(child);
-                  setActiveFlyoutKey(null);
-                }}
-              >
-                <ChildIcon size={15} />
-                <span>{child.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </SidebarFlyout>
-    </div>
-  );
-}
-
-export function Sidebar({ user }: { user: User }) {
-  const {
-    page,
-    setPage,
-    sidebarCollapsed,
-    mobileSidebarOpen,
-    closeMobileSidebar,
-    toggleSidebar
-  } = useAppStore(
-    useShallow((s) => ({
-      page: s.page,
-      setPage: s.setPage,
-      sidebarCollapsed: s.sidebarCollapsed,
-      mobileSidebarOpen: s.mobileSidebarOpen,
-      closeMobileSidebar: s.closeMobileSidebar,
-      toggleSidebar: s.toggleSidebar
-    }))
-  );
-  const text = useText();
-  const shouldReduceMotion = Boolean(useReducedMotion());
-  const mailPlanes = useMailPlanes();
-  const planeFlags = mailPlaneNavFlags(mailPlanes.data);
-  const groups = useMemo(() => navGroups(user, text, planeFlags), [planeFlags, text, user]);
-  const visuallyCollapsed = sidebarCollapsed && !mobileSidebarOpen;
-  const sidebarTitle = sidebarCollapsed ? text.nav.expandSidebar : text.nav.collapseSidebar;
-  const [openBranches, setOpenBranches] = useState<Record<string, boolean>>({});
-  const [activeFlyoutKey, setActiveFlyoutKey] = useState<string | null>(null);
-
-  const pillTransition = useMemo<Transition>(
-    () =>
-      shouldReduceMotion
-        ? { duration: 0 }
-        : { type: 'spring', stiffness: 460, damping: 34, mass: 0.72 },
-    [shouldReduceMotion]
-  );
-
-  useEffect(() => {
-    setOpenBranches((current) => {
-      let changed = false;
-      const next = { ...current };
-
-      for (const group of groups) {
-        for (const item of group.items) {
-          if (!isNavBranch(item)) continue;
-          if (!item.items.some((child) => child.page === page)) continue;
-          const key = branchStateKey(item);
-          if (next[key]) continue;
-          next[key] = true;
-          changed = true;
-        }
-      }
-
-      return changed ? next : current;
-    });
-  }, [groups, page]);
-
-  useEffect(() => {
-    if (!visuallyCollapsed) setActiveFlyoutKey(null);
-  }, [visuallyCollapsed]);
-
-  const navigateTo = (item: NavLeafItem) => {
-    setPage(item.page);
-    setActiveFlyoutKey(null);
-    if (isMobileNavigationViewport()) closeMobileSidebar();
+    );
   };
 
   return (
@@ -303,73 +140,89 @@ export function Sidebar({ user }: { user: User }) {
           onClick={closeMobileSidebar}
         />
       )}
-      <div className={`sidebar-shell ${visuallyCollapsed ? 'sidebar-shell-collapsed' : ''}`}>
-        <div className="sidebar-gap" aria-hidden="true" />
-        <aside className={`sidebar ${visuallyCollapsed ? 'sidebar-collapsed' : ''} ${mobileSidebarOpen ? 'sidebar-mobile-open' : 'sidebar-mobile-closed'}`}>
-          <div className="sidebar-inner">
+      <div className="sidebar-shell">
+        <aside
+          className={`sidebar ${visuallyCollapsed ? 'sidebar-collapsed' : ''} ${mobileSidebarOpen ? 'sidebar-mobile-open' : 'sidebar-mobile-closed'}`}
+        >
+          <nav className="sidebar-inner" aria-label={text.nav.subtitle}>
+            <div className="sidebar-header">
+              {visuallyCollapsed ? (
+                <button
+                  type="button"
+                  className="sidebar-collapsed-toggle"
+                  title={text.nav.expandSidebar}
+                  aria-label={text.nav.expandSidebar}
+                  onClick={toggleSidebar}
+                >
+                  <span className="sidebar-collapsed-logo" aria-hidden="true">
+                    <span className="sidebar-brand-mark">
+                      <AppLogo variant="glyph" />
+                    </span>
+                  </span>
+                  <span className="sidebar-collapsed-expand" aria-hidden="true">
+                    <PanelLeftOpen size={16} />
+                  </span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="sidebar-brand"
+                    aria-label="JoveMail"
+                    onClick={() => {
+                      if (homePage !== visiblePage) setPage(homePage);
+                      else if (mobileSidebarOpen) closeMobileSidebar();
+                    }}
+                  >
+                    <span className="sidebar-brand-mark" aria-hidden="true">
+                      <AppLogo variant="glyph" />
+                    </span>
+                    <span className="sidebar-brand-name">JoveMail</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sidebar-collapse-btn"
+                    title={text.nav.collapseSidebar}
+                    aria-label={text.nav.collapseSidebar}
+                    onClick={() => (mobileSidebarOpen ? closeMobileSidebar() : toggleSidebar())}
+                  >
+                    <PanelLeftClose size={16} aria-hidden="true" />
+                  </button>
+                </>
+              )}
+            </div>
             <LayoutGroup id="console-sidebar-nav">
-              <nav className="sidebar-nav" aria-label={text.nav.subtitle}>
-                {groups.map((group) => (
+              {user.role === 'admin' && (
+                <div className="sidebar-mode-switcher" data-mode={mode}>
+                  {renderModeControl()}
+                </div>
+              )}
+              <motion.div className="sidebar-nav" layoutScroll>
+                {mainGroups.map((group) => (
                   <div className="sidebar-nav-group" key={group.title}>
-                    <div className="sidebar-group-title">
-                      <span className="sidebar-group-title-text">{group.title}</span>
-                    </div>
-                    <div className="sidebar-nav-items">
-                      {group.items.map((item) => {
-                        const Icon = item.icon;
-                        if (isNavBranch(item)) {
-                          const branchKey = branchStateKey(item);
-                          const active = item.items.some((child) => child.page === page);
-                          const open = openBranches[branchKey] ?? item.defaultOpen ?? active;
-                          return (
-                            <SidebarBranchItem
-                              key={branchKey}
-                              item={item}
-                              branchKey={branchKey}
-                              active={active}
-                              open={open}
-                              currentPage={page}
-                              visuallyCollapsed={visuallyCollapsed}
-                              pillTransition={pillTransition}
-                              activeFlyoutKey={activeFlyoutKey}
-                              setActiveFlyoutKey={setActiveFlyoutKey}
-                              setOpenBranches={setOpenBranches}
-                              navigateTo={navigateTo}
-                            />
-                          );
-                        }
-
-                        const active = page === item.page;
-                        return (
-                          <button
-                            key={item.page}
-                            className={`nav-item ${active ? 'nav-item-active' : ''}`}
-                            type="button"
-                            onClick={() => navigateTo(item)}
-                            title={visuallyCollapsed ? item.label : undefined}
-                            aria-label={visuallyCollapsed ? item.label : undefined}
-                            aria-current={active ? 'page' : undefined}
-                          >
-                            {active && (
-                              <motion.span
-                                layoutId="sidebar-active-pill"
-                                className="nav-active-pill"
-                                aria-hidden="true"
-                                transition={pillTransition}
-                              />
-                            )}
-                            <Icon size={16} />
-                            <span className="sidebar-label nav-item-text">{item.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {mode === 'workspace' && (
+                      <div className="sidebar-group-title">
+                        <span className="sidebar-group-title-text">{group.title}</span>
+                      </div>
+                    )}
+                    <div className="sidebar-nav-items">{group.items.map(renderItem)}</div>
                   </div>
                 ))}
-              </nav>
+              </motion.div>
+              {footerItems.length > 0 && (
+                <div className="sidebar-footer sidebar-nav-items">
+                  {footerItems.map(renderItem)}
+                </div>
+              )}
             </LayoutGroup>
-          </div>
-          <button className="sidebar-rail" type="button" title={sidebarTitle} aria-label={sidebarTitle} onClick={toggleSidebar} />
+          </nav>
+          <button
+            className="sidebar-rail"
+            type="button"
+            title={sidebarTitle}
+            aria-label={sidebarTitle}
+            onClick={toggleSidebar}
+          />
         </aside>
       </div>
     </>

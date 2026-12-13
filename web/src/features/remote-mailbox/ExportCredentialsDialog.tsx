@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { DialogShell, Field } from '../../components/shared';
+import { DialogShell, Field, IconButton } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { useText } from '../../locales';
 import { localizeFamily } from './familyConfig';
@@ -75,23 +75,29 @@ export function ExportCredentialsDialog({ open, config, connectionIds, onClose }
       onClose={() => {
         if (!pending) onClose();
       }}
-      className="modal-panel remote-dialog-panel"
+      className="modal-panel remote-dialog-panel remote-export-dialog"
       titleId="remote-export-title"
       ariaLabel={copy.exportAria}
     >
-      <div className="remote-dialog-header">
+      <div className="modal-header remote-dialog-header">
         <div>
           <h2 id="remote-export-title">{copy.exportTitle}</h2>
           <p>
             {copy.exportDesc.replace('{count}', String(connectionIds.length)).replace('{title}', family.pageTitle)}
           </p>
         </div>
-        <Button variant="ghost" size="sm" leadingIcon={<X size={14} />} onClick={onClose} disabled={pending} aria-label={text.common.close}>
-          {text.common.close}
-        </Button>
+        <IconButton
+          className="modal-close-btn"
+          title={text.common.close}
+          ariaLabel={text.common.close}
+          onClick={onClose}
+          disabled={pending}
+        >
+          <X size={16} />
+        </IconButton>
       </div>
 
-      <div className="remote-dialog-body" style={{ display: 'grid', gap: 12 }}>
+      <div className="modal-body remote-dialog-body">
         <Field
           label={copy.loginPassword}
           type="password"
@@ -100,22 +106,22 @@ export function ExportCredentialsDialog({ open, config, connectionIds, onClose }
           required
           hint={copy.loginPasswordHint}
         />
-        <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
-          <Button variant="ghost" size="sm" onClick={onClose} disabled={pending}>
-            {text.common.cancel}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            leadingIcon={<Download size={14} />}
-            disabled={pending || !password.trim() || connectionIds.length === 0}
-            onClick={() => {
-              void submit();
-            }}
-          >
-            {pending ? copy.exporting : copy.verifyAndDownload}
-          </Button>
-        </div>
+      </div>
+
+      <div className="modal-footer remote-dialog-footer">
+        <Button variant="secondary" onClick={onClose} disabled={pending}>
+          {text.common.cancel}
+        </Button>
+        <Button
+          variant="primary"
+          leadingIcon={<Download size={14} />}
+          disabled={pending || !password.trim() || connectionIds.length === 0}
+          onClick={() => {
+            void submit();
+          }}
+        >
+          {pending ? copy.exporting : copy.verifyAndDownload}
+        </Button>
       </div>
     </DialogShell>
   );

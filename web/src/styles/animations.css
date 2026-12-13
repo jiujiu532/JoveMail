@@ -221,8 +221,8 @@ html.theme-switching::view-transition-new(root) {
   }
 
   .app-header-left {
-    width: auto;
-    flex: 0 0 auto;
+    min-width: 0;
+    flex: 1 1 auto;
   }
 
   .app-header-brand-name {

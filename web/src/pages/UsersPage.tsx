@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, CheckCircle, ChevronDown, ChevronRight, Copy, Eye, KeyRound, Loader2, Pencil, Save, Search, Trash2, UserCog } from 'lucide-react';
 import { toast } from 'sonner';
@@ -13,6 +13,7 @@ import { displayName, displaySubtitle } from '../lib/userDisplay';
 import { useTableUrlState } from '../hooks/useTableUrlState';
 import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, IconButton, InfoTip, PaginationControls, QuotaThermometer, SelectDropdown } from '../components/shared';
 import type { DataTableColumn } from '../components/shared';
+import { Switch } from '../components/ui';
 import { CreateUserDialog } from './CreateUserDialog';
 import { EditUserDialog } from './EditUserDialog';
 import { type UserForm, buildCreatePayload, buildUpdatePayload } from './userFormHelpers';
@@ -32,6 +33,8 @@ type UserTableFilters = {
 export function UsersPage({ currentUser }: { currentUser: User }) {
   const queryClient = useQueryClient();
   const text = useText();
+  const requirePublicDomainSwitchId = useId();
+  const enableOnboardingSwitchId = useId();
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const {
     page,
@@ -209,20 +212,9 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   return (
     <>
       <div className="admin-table-page users-admin-page">
-        <div className="admin-table-page-header">
-          <div className="admin-table-page-title">
-            <h1>{text.users.title}</h1>
-            <p>{visibleUsers.length}/{userPage?.total ?? 0} {text.users.count}</p>
-          </div>
-          <button className="btn-primary admin-table-page-primary" onClick={() => setShowCreateDialog(true)}>
-            <UserCog size={15} />
-            {text.users.createTitle}
-          </button>
-        </div>
-
-      <div className="grid gap-4 xl:grid-cols-[22rem_minmax(0,1fr)] users-management-grid">
+      <div className="users-management-grid">
         <section className="panel quota-settings-panel">
-          <div className="panel-header admin-panel-header">
+          <div className="panel-header admin-panel-header quota-settings-header">
             <div>
               <h2>{text.admin.quotaSettings.title}<InfoTip text={text.admin.quotaSettings.desc} /></h2>
             </div>
@@ -236,46 +228,50 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
               {text.admin.quotaSettings.save}
             </button>
           </div>
-          <div className="admin-dns-settings">
-            <label className="grid gap-1 text-sm">
-              <span className="text-[var(--muted)]">{text.admin.quotaSettings.publicDomainMailboxLimit}<InfoTip text={text.admin.quotaSettings.publicDomainMailboxLimitHint} /></span>
+          <div className="quota-settings-grid">
+            <label className="quota-settings-field">
+              <span className="quota-settings-label">{text.admin.quotaSettings.publicDomainMailboxLimit}<InfoTip text={text.admin.quotaSettings.publicDomainMailboxLimitHint} /></span>
               <input className="input" type="number" min="0" value={quotaForm.public_domain_mailbox_limit} onChange={(event) => { setQuotaDirty(true); setQuotaForm((current) => ({ ...current, public_domain_mailbox_limit: event.target.value })); }} />
             </label>
-            <label className="grid gap-1 text-sm">
-              <span className="text-[var(--muted)]">{text.admin.quotaSettings.userDailyPublicMailboxLimit}<InfoTip text={text.admin.quotaSettings.userDailyPublicMailboxLimitHint} /></span>
+            <label className="quota-settings-field">
+              <span className="quota-settings-label">{text.admin.quotaSettings.userDailyPublicMailboxLimit}<InfoTip text={text.admin.quotaSettings.userDailyPublicMailboxLimitHint} /></span>
               <input className="input" type="number" min="0" value={quotaForm.user_daily_public_mailbox_limit} onChange={(event) => { setQuotaDirty(true); setQuotaForm((current) => ({ ...current, user_daily_public_mailbox_limit: event.target.value })); }} />
             </label>
+            <div className="quota-settings-toggle">
+              <span className="quota-settings-toggle-label">
+                <label htmlFor={requirePublicDomainSwitchId}>{text.admin.quotaSettings.requirePublicDomainForQuota}</label>
+                <InfoTip text={text.admin.quotaSettings.requirePublicDomainForQuotaHint} />
+              </span>
+              <Switch
+                id={requirePublicDomainSwitchId}
+                size="sm"
+                checked={quotaForm.require_public_domain_for_quota}
+                aria-label={text.admin.quotaSettings.requirePublicDomainForQuota}
+                onCheckedChange={(checked) => {
+                  setQuotaDirty(true);
+                  setQuotaForm((current) => ({ ...current, require_public_domain_for_quota: checked }));
+                }}
+              />
+            </div>
+            <div className="quota-settings-toggle">
+              <span className="quota-settings-toggle-label">
+                <label htmlFor={enableOnboardingSwitchId}>{text.admin.quotaSettings.enableUserOnboarding}</label>
+                <InfoTip text={text.admin.quotaSettings.enableUserOnboardingHint} />
+              </span>
+              <Switch
+                id={enableOnboardingSwitchId}
+                size="sm"
+                checked={quotaForm.enable_user_onboarding}
+                aria-label={text.admin.quotaSettings.enableUserOnboarding}
+                onCheckedChange={(checked) => {
+                  setQuotaDirty(true);
+                  setQuotaForm((current) => ({ ...current, enable_user_onboarding: checked }));
+                }}
+              />
+            </div>
             {quotaValidationError && (
-              <p className="field-error" role="alert">{quotaValidationError}</p>
+              <p className="field-error quota-settings-error" role="alert">{quotaValidationError}</p>
             )}
-            <label className="grid gap-1 text-sm">
-              <div className="toggle-row">
-                <span className="toggle-row-label">{text.admin.quotaSettings.requirePublicDomainForQuota}<InfoTip text={text.admin.quotaSettings.requirePublicDomainForQuotaHint} /></span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${quotaForm.require_public_domain_for_quota ? 'on' : ''}`}
-                  onClick={() => { setQuotaDirty(true); setQuotaForm((current) => ({ ...current, require_public_domain_for_quota: !current.require_public_domain_for_quota })); }}
-                  role="switch"
-                  aria-checked={quotaForm.require_public_domain_for_quota}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
-              </div>
-            </label>
-            <label className="grid gap-1 text-sm">
-              <div className="toggle-row">
-                <span className="toggle-row-label">{text.admin.quotaSettings.enableUserOnboarding}<InfoTip text={text.admin.quotaSettings.enableUserOnboardingHint} /></span>
-                <button
-                  type="button"
-                  className={`toggle-switch ${quotaForm.enable_user_onboarding ? 'on' : ''}`}
-                  onClick={() => { setQuotaDirty(true); setQuotaForm((current) => ({ ...current, enable_user_onboarding: !current.enable_user_onboarding })); }}
-                  role="switch"
-                  aria-checked={quotaForm.enable_user_onboarding}
-                >
-                  <span className="toggle-switch-knob" />
-                </button>
-              </div>
-            </label>
           </div>
         </section>
 
@@ -314,6 +310,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 />
               </div>
             )}
+            state={`${visibleUsers.length}/${userPage?.total ?? 0} ${text.users.count}`}
             viewOptions={(
               <DataTableViewOptions
                 columns={userColumns}
@@ -324,6 +321,12 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 resetLabel={text.common.reset}
                 emptyLabel={text.common.noToggleColumns}
               />
+            )}
+            actions={(
+              <button className="btn-primary admin-table-page-primary" onClick={() => setShowCreateDialog(true)}>
+                <UserCog size={15} />
+                {text.users.createTitle}
+              </button>
             )}
           />
           <DataTable

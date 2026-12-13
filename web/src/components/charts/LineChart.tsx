@@ -236,23 +236,47 @@ export function LineChart({
     );
   }
 
-  if (!data.length || !labels.length) {
-    return (
-      <div className="chart-empty">
-        <Activity size={20} aria-hidden="true" />
-        <span>{emptyLabel}</span>
-      </div>
-    );
-  }
-
   // 全零或仅 1 个非零点的序列（如新用户 30 天无活动）画出来是一条贴底圆点线，
   // 看起来像图表故障（UX-3）；少于 2 个可连的点就显示空态提示。
   const nonZeroCount = data.reduce((count, value) => (value > 0 ? count + 1 : count), 0);
-  if (nonZeroCount < 2) {
+  if (!data.length || !labels.length || nonZeroCount < 2) {
+    const emptyAccentStyle = { '--chart-empty-accent': color } as React.CSSProperties;
     return (
-      <div className="chart-empty">
-        <Activity size={20} aria-hidden="true" />
-        <span>{emptyLabel}</span>
+      <div className="chart-empty" style={emptyAccentStyle}>
+        <svg
+          viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+          preserveAspectRatio="none"
+          className="chart-empty-grid"
+          aria-hidden="true"
+        >
+          {[42, 88, 134].map((y) => (
+            <line
+              key={y}
+              x1="16"
+              y1={y}
+              x2={SVG_WIDTH - 16}
+              y2={y}
+              stroke="var(--border)"
+              strokeWidth="0.85"
+              strokeDasharray="3 4"
+            />
+          ))}
+          <line
+            x1="16"
+            y1="172"
+            x2={SVG_WIDTH - 16}
+            y2="172"
+            stroke="var(--border-strong)"
+            strokeWidth="0.95"
+            strokeOpacity="0.65"
+          />
+        </svg>
+        <div className="chart-empty-content">
+          <span className="chart-empty-icon" aria-hidden="true">
+            <Activity size={16} strokeWidth={1.85} />
+          </span>
+          <span className="chart-empty-label">{emptyLabel}</span>
+        </div>
       </div>
     );
   }

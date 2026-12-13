@@ -224,6 +224,11 @@ export function APIDocsPage() {
     };
   }, [selectedEndpoint, apiKey, previewURL, requestBody]);
 
+  const generatedSnippet = useMemo(
+    () => generateCode(codeGenRequest, codeGenLang),
+    [codeGenLang, codeGenRequest]
+  );
+
   const clearResult = useCallback(() => {
     setResult(null);
     setCallError('');
@@ -404,117 +409,186 @@ export function APIDocsPage() {
       className="api-docs-chapter api-docs-tryit-chapter"
       lead={text.apiDocs.workspaceDesc}
     >
-      <div className="api-docs-workspace">
-        <div className="panel-header api-docs-workspace-header" data-onboarding-target="api-docs-explorer">
-          <div className="api-docs-explorer-badges">
-            <span className={`method-badge method-${selectedEndpoint.method.toLowerCase()}`}>{selectedEndpoint.method}</span>
+      <div className="api-docs-workspace" data-onboarding-target="api-docs-explorer">
+        {/* 统一类 Postman / Scalar URL 请求栏 */}
+        <div className="api-docs-request-bar">
+          <div className="api-docs-endpoint-select" ref={endpointSelectRef}>
             <button
-              className={`btn-icon ${showHistory ? 'active' : ''}`}
+              type="button"
+              className="api-docs-endpoint-trigger"
+              aria-haspopup="listbox"
+              aria-expanded={endpointMenuOpen}
+              onClick={() => setEndpointMenuOpen((value) => !value)}
+            >
+              <span className={`method-badge method-${selectedEndpoint.method.toLowerCase()}`}>
+                {selectedEndpoint.method}
+              </span>
+              <span className="api-docs-endpoint-trigger-title">
+                {endpointTitle(selectedEndpoint, language)}
+              </span>
+              <ChevronDown size={15} className={endpointMenuOpen ? 'open' : ''} aria-hidden="true" />
+            </button>
+            <AnimatePresence>
+              {endpointMenuOpen && (
+                <motion.div
+                  className="api-docs-endpoint-menu"
+                  role="listbox"
+                  aria-label={text.apiDocs.endpointsTitle}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.14 }}
+                >
+                  <div className="api-docs-endpoint-menu-meta">
+                    <span>{text.apiDocs.endpointsTitle}</span>
+                    <small>{text.apiDocs.endpointCount.replace('{count}', String(endpoints.length))}</small>
+                  </div>
+                  {endpoints.map((endpoint) => {
+                    const active = selectedKey === endpointKey(endpoint);
+                    return (
+                      <button
+                        key={`${endpoint.method}-${endpoint.path}`}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        className={`api-docs-endpoint-option ${active ? 'active' : ''}`}
+                        onClick={() => chooseEndpoint(endpoint)}
+                      >
+                        <span className={`method-badge method-${endpoint.method.toLowerCase()}`}>
+                          {endpoint.method}
+                        </span>
+                        <span className="api-docs-endpoint-option-copy">
+                          <span className="api-docs-endpoint-option-path">{endpoint.path}</span>
+                          <span className="api-docs-endpoint-option-title">
+                            {endpointTitle(endpoint, language)}
+                          </span>
+                        </span>
+                        {active && <Check size={14} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          <label className="api-docs-request-path-input" htmlFor="explorer-path">
+            <span className="sr-only">{text.apiDocs.path}</span>
+            <input
+              id="explorer-path"
+              className="api-docs-bar-input"
+              value={requestPath}
+              onChange={(event) => setRequestPath(event.target.value)}
+              placeholder="/api/..."
+              spellCheck={false}
+            />
+          </label>
+
+          <div className="api-docs-request-bar-actions">
+            <button
+              type="button"
+              className="btn-primary api-docs-send-btn"
+              disabled={sendDisabled}
+              onClick={handleSendClick}
+            >
+              <Play size={14} aria-hidden="true" />
+              <span>{sendLabel}</span>
+            </button>
+            <button
+              type="button"
+              className={`btn-icon api-docs-history-toggle ${showHistory ? 'active' : ''}`}
               title={text.apiDocs.requestHistory}
               aria-label={text.apiDocs.requestHistory}
               aria-expanded={showHistory}
               onClick={() => setShowHistory((value) => !value)}
             >
-              <History size={16} />
+              <History size={15} aria-hidden="true" />
+              {history.length > 0 && <span className="api-docs-history-badge">{history.length}</span>}
             </button>
           </div>
         </div>
 
+        <div className="api-docs-endpoint-summary">
+          <div className="api-docs-endpoint-summary-main">
+            <strong>{endpointTitle(selectedEndpoint, language)}</strong>
+            <p>{endpointDesc(selectedEndpoint, language)}</p>
+          </div>
+          <span
+            className={`api-docs-auth-pill ${
+              selectedEndpoint.auth === 'apiKey'
+                ? 'api-docs-auth-pill-apikey'
+                : 'api-docs-auth-pill-public'
+            }`}
+          >
+            {selectedEndpoint.auth === 'apiKey' ? text.apiDocs.authApiKeyCallable : text.apiDocs.authPublic}
+          </span>
+        </div>
+
         <div className="api-docs-workspace-grid">
-          <div className="api-docs-config-panel" style={{ maxHeight: 'calc(100vh - 14rem)', overflowY: 'auto' }}>
-            <label className="api-docs-field" htmlFor="explorer-api-base">
-              <span>{text.apiDocs.apiBase}</span>
-              <input id="explorer-api-base" className="input" value={apiBase} onChange={(event) => setApiBase(event.target.value)} />
-            </label>
-            <div className="api-docs-field">
-              <span>{text.apiDocs.apiKey}</span>
-              <ApiKeySelector
-                value={apiKey}
-                onChange={setApiKey}
-                onStatusChange={handleApiKeyStatusChange}
-                placeholder={text.apiDocs.apiKeyPlaceholder}
-              />
-            </div>
-            <div className="api-docs-field api-docs-field-wide">
-              <div className="api-docs-field-head">
-                <span>{text.apiDocs.endpointsTitle}</span>
-                <small>{text.apiDocs.endpointCount.replace('{count}', String(endpoints.length))}</small>
-              </div>
-              <div className="api-docs-endpoint-select" ref={endpointSelectRef}>
-                <button
-                  type="button"
-                  className="api-docs-endpoint-trigger"
-                  aria-haspopup="listbox"
-                  aria-expanded={endpointMenuOpen}
-                  onClick={() => setEndpointMenuOpen((value) => !value)}
-                >
-                  <span className={`method-badge method-${selectedEndpoint.method.toLowerCase()}`}>{selectedEndpoint.method}</span>
-                  <span className="api-docs-endpoint-trigger-title">{endpointTitle(selectedEndpoint, language)}</span>
-                  <ChevronDown size={16} className={endpointMenuOpen ? 'open' : ''} />
-                </button>
-                <AnimatePresence>
-                  {endpointMenuOpen && (
-                    <motion.div
-                      className="api-docs-endpoint-menu"
-                      role="listbox"
-                      aria-label={text.apiDocs.endpointsTitle}
-                      initial={{ opacity: 0, y: -4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.15 }}
-                    >
-                      {endpoints.map((endpoint) => {
-                        const active = selectedKey === endpointKey(endpoint);
-                        return (
-                          <button
-                            key={`${endpoint.method}-${endpoint.path}`}
-                            type="button"
-                            role="option"
-                            aria-selected={active}
-                            className={`api-docs-endpoint-option ${active ? 'active' : ''}`}
-                            onClick={() => chooseEndpoint(endpoint)}
-                          >
-                            <span className={`method-badge method-${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
-                            <span>{endpointTitle(endpoint, language)}</span>
-                            {active && <Check size={15} />}
-                          </button>
-                        );
-                      })}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-              <div className="api-docs-endpoint-summary">
-                <span className={`method-badge method-${selectedEndpoint.method.toLowerCase()}`}>{selectedEndpoint.method}</span>
-                <p>{endpointDesc(selectedEndpoint, language)}</p>
+          <div className="api-docs-config-panel">
+            <div className="api-docs-config-section">
+              <label className="api-docs-field" htmlFor="explorer-api-base">
+                <span>{text.apiDocs.apiBase}</span>
+                <input
+                  id="explorer-api-base"
+                  className="input"
+                  value={apiBase}
+                  onChange={(event) => setApiBase(event.target.value)}
+                />
+              </label>
+
+              <div className="api-docs-field">
+                <span>{text.apiDocs.apiKey}</span>
+                <ApiKeySelector
+                  value={apiKey}
+                  onChange={setApiKey}
+                  onStatusChange={handleApiKeyStatusChange}
+                  placeholder={text.apiDocs.apiKeyPlaceholder}
+                />
               </div>
             </div>
-            <label className="api-docs-field" htmlFor="explorer-path">
-              <span>{text.apiDocs.path}</span>
-              <input id="explorer-path" className="input" value={requestPath} onChange={(event) => setRequestPath(event.target.value)} />
-            </label>
-            <div className="api-docs-field api-docs-field-wide">
-              <span>{text.apiDocs.queryString}</span>
-              <ParamBuilder mode="query" value={queryString} onChange={setQueryString} disabled={isCalling} />
-            </div>
-            <div className="api-docs-field api-docs-field-wide">
-              <span>{text.apiDocs.jsonBody}</span>
-              <ParamBuilder mode="json" value={requestBody} onChange={setRequestBody} disabled={isCalling || selectedEndpoint.method === 'GET'} />
+
+            <div className="api-docs-config-section">
+              <div className="api-docs-field api-docs-field-wide">
+                <span>{text.apiDocs.queryString}</span>
+                <ParamBuilder mode="query" value={queryString} onChange={setQueryString} disabled={isCalling} />
+              </div>
+
+              <div className="api-docs-field api-docs-field-wide">
+                <span>{text.apiDocs.jsonBody}</span>
+                <ParamBuilder
+                  mode="json"
+                  value={requestBody}
+                  onChange={setRequestBody}
+                  disabled={isCalling || selectedEndpoint.method === 'GET'}
+                />
+              </div>
             </div>
 
             {selectedEndpoint.dangerous && (
               <label className="api-docs-danger" htmlFor="explorer-danger-confirm">
-                <input id="explorer-danger-confirm" type="checkbox" checked={dangerConfirmed} onChange={(event) => setDangerConfirmed(event.target.checked)} />
-                <AlertTriangle size={16} />
+                <input
+                  id="explorer-danger-confirm"
+                  type="checkbox"
+                  checked={dangerConfirmed}
+                  onChange={(event) => setDangerConfirmed(event.target.checked)}
+                />
+                <AlertTriangle size={15} aria-hidden="true" />
                 <span>{text.apiDocs.confirmDanger}</span>
               </label>
             )}
 
-            <div className="api-docs-final-url" style={{ position: 'sticky', bottom: 0, zIndex: 5 }}>
-              <Globe size={14} />
+            <div className="api-docs-final-url">
+              <Globe size={14} aria-hidden="true" />
               <code>{previewURL.href}</code>
-              <button className="btn-icon" onClick={(event) => copy(previewURL.href, { event })} title={text.common.copy} aria-label={text.common.copy}>
-                <Copy size={13} />
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={(event) => copy(previewURL.href, { event })}
+                title={text.common.copy}
+                aria-label={text.common.copy}
+              >
+                <Copy size={13} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -523,20 +597,29 @@ export function APIDocsPage() {
             <div className="api-docs-call-layout">
               <div className="api-docs-call-panel">
                 <div className="api-docs-call-head">
-                  <span><Terminal size={15} /> {text.apiDocs.requestPreview}</span>
+                  <span className="api-docs-call-title">
+                    <Terminal size={14} aria-hidden="true" />
+                    {text.apiDocs.requestPreview}
+                  </span>
                   <div className="api-docs-call-actions">
                     <button
-                      className={`btn-icon ${showCodeGen ? 'active' : ''}`}
+                      type="button"
+                      className={`api-docs-panel-action-btn ${showCodeGen ? 'active' : ''}`}
                       onClick={() => setShowCodeGen((value) => !value)}
                       title={text.apiDocs.generateCode}
                       aria-label={text.apiDocs.generateCode}
                       aria-expanded={showCodeGen}
                     >
-                      <Code size={15} />
+                      <Code size={14} aria-hidden="true" />
+                      <span>{text.apiDocs.generateCode}</span>
                     </button>
-                    <button className="btn-secondary" onClick={(event) => copy(preview, { event })}>
-                      <Copy size={15} />
-                      {text.common.copy}
+                    <button
+                      type="button"
+                      className="api-docs-panel-action-btn"
+                      onClick={(event) => copy(showCodeGen ? generatedSnippet : preview, { event })}
+                    >
+                      <Copy size={14} aria-hidden="true" />
+                      <span>{text.common.copy}</span>
                     </button>
                   </div>
                 </div>
@@ -546,6 +629,7 @@ export function APIDocsPage() {
                       {CODE_GEN_LANGUAGES.map((lang) => (
                         <button
                           key={lang}
+                          type="button"
                           className={codeGenLang === lang ? 'active' : ''}
                           onClick={() => setCodeGenLang(lang)}
                         >
@@ -553,7 +637,7 @@ export function APIDocsPage() {
                         </button>
                       ))}
                     </div>
-                    <pre aria-label="Generated code"><code>{generateCode(codeGenRequest, codeGenLang)}</code></pre>
+                    <pre aria-label="Generated code"><code>{generatedSnippet}</code></pre>
                   </div>
                 ) : (
                   <pre aria-label="Request preview"><code>{preview}</code></pre>
@@ -562,10 +646,18 @@ export function APIDocsPage() {
 
               <div className="api-docs-call-panel api-docs-response-panel">
                 <div className="api-docs-call-head">
-                  <span><Send size={15} /> {text.apiDocs.response}</span>
-                  <button className="btn-primary" disabled={sendDisabled} onClick={handleSendClick}>
-                    <Play size={15} />
-                    {sendLabel}
+                  <span className="api-docs-call-title">
+                    <Send size={14} aria-hidden="true" />
+                    {text.apiDocs.response}
+                  </span>
+                  <button
+                    type="button"
+                    className="api-docs-panel-action-btn api-docs-panel-action-primary"
+                    disabled={sendDisabled}
+                    onClick={handleSendClick}
+                  >
+                    <Play size={13} aria-hidden="true" />
+                    <span>{sendLabel}</span>
                   </button>
                 </div>
                 <ResponsePanel

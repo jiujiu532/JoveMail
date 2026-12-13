@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { ListChecks, Loader2, RefreshCw, Search, ShieldOff, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AdminShareLinkDTO, PaginatedResponse, ShareLinkAccessLogDTO } from '../../../api';
 import { api, postJSON } from '../../../api';
 import { useText } from '../../../locales';
@@ -36,6 +37,7 @@ export function AdminShareLinksPage() {
 
 export function AdminShareLinksPanel() {
   const text = useText();
+  const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [logsTarget, setLogsTarget] = useState<AdminShareLinkDTO | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AdminShareLinkDTO | null>(null);
@@ -100,19 +102,25 @@ export function AdminShareLinksPanel() {
     .replace('{total}', String(links.data?.total ?? 0));
   const revokingLinkId = revoke.isPending ? revoke.variables?.id : null;
   const deletingLinkId = deleteLink.isPending ? deleteLink.variables?.id : null;
+  const refreshButton = (
+    <button className="btn-secondary" type="button" onClick={() => links.refetch()} disabled={links.isFetching}>
+      <RefreshCw size={14} className={links.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+      {text.common.refresh}
+    </button>
+  );
 
   return (
     <section className="panel admin-table-panel" id="admin-share-links">
-      <div className="panel-header admin-panel-header">
-        <div>
-          <h2>{text.admin.shareLinks.title}</h2>
-          <p>{text.admin.shareLinks.desc}</p>
+      {/* Hub 模式下页签与 AdminPageFrame 已呈现标题和说明，避免面板头部重复渲染。 */}
+      {!inHub && (
+        <div className="panel-header admin-panel-header">
+          <div>
+            <h2>{text.admin.shareLinks.title}</h2>
+            <p>{text.admin.shareLinks.desc}</p>
+          </div>
+          {refreshButton}
         </div>
-        <button className="btn-secondary" type="button" onClick={() => links.refetch()} disabled={links.isFetching}>
-          <RefreshCw size={14} className={links.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-          {text.common.refresh}
-        </button>
-      </div>
+      )}
       <DataTableToolbar
         className="admin-domain-health-toolbar"
         search={(
@@ -153,6 +161,7 @@ export function AdminShareLinksPanel() {
             emptyLabel={text.common.noToggleColumns}
           />
         )}
+        actions={inHub ? refreshButton : undefined}
       />
       <DataTable
         ariaLabel={text.admin.shareLinks.title}

@@ -6,6 +6,7 @@ import type { User } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
 import { useAppStore, type Page } from '../../store';
 import { Console } from './Console';
+import { readFileSync } from 'node:fs';
 
 const cleanup = vi.fn();
 let pending: Promise<void> | undefined;
@@ -29,7 +30,8 @@ vi.mock('../../pages/InboxPage', () => ({
   }
 }));
 vi.mock('../../pages/AdvancedMailboxesPage', () => ({ AdvancedMailboxesPage: () => <button id="advanced" /> }));
-vi.mock('../../pages/UsersPage', () => ({ UsersPage: () => <button id="users" /> }));
+vi.mock('../../pages/BillingPage', () => ({ BillingPage: () => <button id="billing" /> }));
+vi.mock('../../pages/UsersPage', () => ({ UsersPage: () => <div className="admin-table-page"><button id="users" /></div> }));
 
 const user: User = {
   id: 12, role: 'user', nickname: 'reader', email: 'reader@example.test', enabled: true,
@@ -112,12 +114,46 @@ describe('Console page lifetime', () => {
     expect(workspace().querySelector('button')?.id).toBe('inbox');
   });
 
+  it('removes the billing header when leaving the identically named billing leaf', async () => {
+    await render('billing', 'admin');
+    expect(workspace().querySelector('#billing')).not.toBeNull();
+    await render('users', 'admin');
+    expect(container.querySelectorAll('.console-hub-header')).toHaveLength(1);
+    expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('用户与额度');
+    await render('billing', 'admin');
+    await render('dashboard', 'admin');
+    expect(container.querySelector('.console-hub-header')).toBeNull();
+    expect(container.querySelectorAll('.app-inset')).toHaveLength(1);
+  });
+
+  it('constrains the table grid inside the real transition wrapper and keeps the hub header mounted', async () => {
+    const style = document.createElement('style');
+    style.textContent = readFileSync('src/styles/console-hub.css', 'utf8');
+    document.head.append(style);
+    try {
+      await render('users', 'admin');
+      const table = workspace().querySelector('.admin-table-page')!;
+      expect(getComputedStyle(table).gridTemplateColumns).toMatch(/minmax\(0,\s*1fr\)/);
+      const header = container.querySelector('.console-hub-header')!;
+      await act(async () => container.querySelector<HTMLButtonElement>('#console-hub-tab-admin-quota-alerts')!.click());
+      expect(table.isConnected).toBe(false);
+      expect(header.isConnected).toBe(true);
+      expect(workspace().querySelector('[role="tabpanel"]')?.getAttribute('aria-labelledby')).toBe('console-hub-tab-admin-quota-alerts');
+    } finally {
+      style.remove();
+    }
+  });
+
   it.each(['user', 'admin'] as const)('uses the permitted page on direct entry with reduced motion (%s)', async (role) => {
     reduced = true;
     release();
     await render('users', role);
     expect(pages()).toHaveLength(1);
-    expect(workspace().querySelector('button')?.id).toBe(role === 'admin' ? 'users' : 'inbox');
+    expect(workspace().querySelector('button')?.id).toBe(role === 'admin' ? 'users' : 'dashboard');
+    expect(container.querySelector('.console-hub-header h1')?.textContent).toBe(
+      role === 'admin' ? '用户与额度' : undefined
+    );
+    expect(useAppStore.getState().page).toBe(role === 'admin' ? 'users' : 'dashboard');
     expect(workspace().querySelector<HTMLElement>('.page-transition-wrapper')?.style.opacity).not.toBe('0');
   });
 });

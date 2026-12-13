@@ -464,33 +464,30 @@ export function LoginSettingsPage() {
     </DialogShell>
   ) : null;
 
-  return (
-    <div className="admin-oauth-page grid gap-6">
-      <div className="admin-page-header">
-        <div>
-          <h1>{text.loginSettings.title}<InfoTip text={text.loginSettings.desc} /></h1>
-        </div>
-      </div>
+  const activeTabInfoTip = activeSettingsTab === 'oauth'
+    ? text.oauth.admin_desc
+    : activeSettingsTab === 'registration'
+      ? text.loginSettings.registrationDesc
+      : text.loginSettings.desc;
 
-      <SegmentedTabs
-        value={activeSettingsTab}
-        onValueChange={setActiveSettingsTab}
-        ariaLabel={text.loginSettings.title}
-        items={[
-          { value: 'oauth', label: text.oauth.title, badge: providerRows.length || undefined },
-          { value: 'registration', label: text.loginSettings.registrationTitle },
-          { value: 'security', label: `${text.turnstile.title} / ${text.passkey.title}` }
-        ]}
-      />
+  return (
+    <div className="admin-oauth-page grid gap-4">
+      <div className="flex min-w-0 items-center gap-2">
+        <SegmentedTabs
+          value={activeSettingsTab}
+          onValueChange={setActiveSettingsTab}
+          ariaLabel={text.loginSettings.title}
+          items={[
+            { value: 'oauth', label: text.oauth.title, badge: providerRows.length || undefined },
+            { value: 'registration', label: text.loginSettings.registrationTitle },
+            { value: 'security', label: `${text.turnstile.title} / ${text.passkey.title}` }
+          ]}
+        />
+        <InfoTip text={activeTabInfoTip} wide={activeSettingsTab === 'oauth'} />
+      </div>
 
       {/* --- Section 1: Third-party Login (OAuth) --- */}
       <section className="admin-settings-section" hidden={activeSettingsTab !== 'oauth'}>
-        <div className="admin-settings-section-header">
-          <div>
-            <h2>{text.oauth.title}<InfoTip text={text.oauth.admin_desc} /></h2>
-          </div>
-        </div>
-
         {providers.isLoading && (
           <div className="admin-oauth-state">
             <LoadingIndicator label={text.common.loading} size={18} />
@@ -571,10 +568,6 @@ export function LoginSettingsPage() {
 
       {/* --- Section 2: Registration Settings --- */}
       <section className="admin-settings-section" hidden={activeSettingsTab !== 'registration'}>
-        <div className="admin-settings-section-header">
-          <h2>{text.loginSettings.registrationTitle}<InfoTip text={text.loginSettings.registrationDesc} /></h2>
-        </div>
-
         {loginSettings.isLoading ? (
           <div className="admin-oauth-state"><LoadingIndicator label={text.common.loading} size={18} /></div>
         ) : loginSettings.isError ? (
@@ -588,6 +581,7 @@ export function LoginSettingsPage() {
                     <UserPlus size={18} />
                   </span>
                   {text.loginSettings.registrationTitle}
+                  <InfoTip text={text.loginSettings.registrationDesc} />
                 </h2>
               </div>
               <span className={`severity-pill ${registrationStatusClass}`}>
@@ -751,10 +745,6 @@ export function LoginSettingsPage() {
 
       {/* --- Section 3: Security Settings --- */}
       <section className="admin-settings-section" hidden={activeSettingsTab !== 'security'}>
-        <div className="admin-settings-section-header">
-          <h2>{text.turnstile.title} / {text.passkey.title}</h2>
-        </div>
-
         {loginSettings.isLoading ? (
           <div className="admin-oauth-state"><LoadingIndicator label={text.common.loading} size={18} /></div>
         ) : loginSettings.isError ? (

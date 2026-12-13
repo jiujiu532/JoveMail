@@ -193,118 +193,259 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 16%, transparent);
 }
 
-/* 弹性拉伸开关：按压拉宽成胶囊，释放沿弹簧曲线过冲收圆 */
+/* 拉伸开关（Stretch Toggle）：行进中拉长成胶囊，到位挤压回弹收圆 */
+@keyframes ui-switch-md-on {
+  0% {
+    transform: translateX(0);
+    width: 18px;
+  }
+
+  36% {
+    transform: translateX(2px);
+    width: 27px;
+  }
+
+  74% {
+    transform: translateX(22px);
+    width: 16.5px;
+  }
+
+  100% {
+    transform: translateX(20px);
+    width: 18px;
+  }
+}
+
+@keyframes ui-switch-md-off {
+  0% {
+    transform: translateX(20px);
+    width: 18px;
+  }
+
+  36% {
+    transform: translateX(9px);
+    width: 27px;
+  }
+
+  74% {
+    transform: translateX(-0.5px);
+    width: 16.5px;
+  }
+
+  100% {
+    transform: translateX(0);
+    width: 18px;
+  }
+}
+
+@keyframes ui-switch-sm-on {
+  0% {
+    transform: translateX(0);
+    width: 14px;
+  }
+
+  36% {
+    transform: translateX(1.5px);
+    width: 21px;
+  }
+
+  74% {
+    transform: translateX(17.5px);
+    width: 13px;
+  }
+
+  100% {
+    transform: translateX(16px);
+    width: 14px;
+  }
+}
+
+@keyframes ui-switch-sm-off {
+  0% {
+    transform: translateX(16px);
+    width: 14px;
+  }
+
+  36% {
+    transform: translateX(7.5px);
+    width: 21px;
+  }
+
+  74% {
+    transform: translateX(-0.5px);
+    width: 13px;
+  }
+
+  100% {
+    transform: translateX(0);
+    width: 14px;
+  }
+}
+
 .ui-switch {
   position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  border: 1px solid var(--border-strong);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 88%, var(--muted));
   border-radius: 999px;
-  background: color-mix(in srgb, var(--border-strong) 48%, var(--soft));
+  background: color-mix(in srgb, var(--border-strong) 56%, var(--soft));
+  box-shadow: inset 0 1px 2px rgba(20, 23, 29, 0.08);
   padding: 0;
   cursor: pointer;
   transition:
-    background-color 200ms ease,
-    border-color 200ms ease,
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 180ms ease;
 }
 
 .dark .ui-switch:not(.ui-switch-checked) {
-  background: var(--soft);
-  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 84%, var(--background));
+  border-color: color-mix(in srgb, var(--border-strong) 92%, var(--muted));
+  box-shadow: inset 0 1px 2px rgba(8, 10, 14, 0.42);
 }
 
 .ui-switch:hover:not(:disabled):not(.ui-switch-checked) {
-  border-color: color-mix(in srgb, var(--foreground) 24%, var(--border-strong));
+  border-color: color-mix(in srgb, var(--foreground) 26%, var(--border-strong));
+  background: color-mix(in srgb, var(--border-strong) 68%, var(--soft));
 }
 
+.dark .ui-switch:hover:not(:disabled):not(.ui-switch-checked) {
+  border-color: color-mix(in srgb, var(--foreground) 28%, var(--border-strong));
+  background: color-mix(in srgb, var(--border) 62%, var(--soft));
+}
+
+/* 轨道几何：md 44x24（内框 42x22，四边均留 2px）；sm 36x20（内框 34x18，四边均留 2px） */
 .ui-switch-md {
-  width: 2.5rem;
-  height: 1.375rem;
+  width: 44px;
+  height: 24px;
 }
 
 .ui-switch-sm {
-  width: 2.125rem;
-  height: 1.125rem;
+  width: 36px;
+  height: 20px;
 }
 
 .ui-switch-checked {
-  border-color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
   background: var(--primary);
+  box-shadow:
+    inset 0 1px 0 rgba(248, 249, 251, 0.22),
+    inset 0 1px 2px rgba(20, 23, 29, 0.08);
+}
+
+.dark .ui-switch-checked {
+  border-color: color-mix(in srgb, var(--primary) 86%, #fcfcfd);
+  box-shadow:
+    inset 0 1px 0 rgba(238, 241, 246, 0.24),
+    inset 0 -1px 2px rgba(15, 17, 21, 0.18);
 }
 
 .ui-switch-checked:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
-  background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+  border-color: color-mix(in srgb, var(--primary) 90%, #fcfcfd);
+  background: color-mix(in srgb, var(--primary) 90%, #fcfcfd);
+}
+
+.dark .ui-switch-checked:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 86%, #fcfcfd);
+  background: color-mix(in srgb, var(--primary) 88%, #fcfcfd);
 }
 
 .ui-switch-thumb {
   position: absolute;
   top: 50%;
+  left: 2px;
   border-radius: 999px;
-  background: var(--panel);
+  background: #fcfcfd;
   box-shadow:
-    0 1px 3px rgba(20, 23, 29, 0.2),
-    0 0 0 1px rgba(20, 23, 29, 0.06);
+    0 1px 2px rgba(20, 23, 29, 0.2),
+    0 2px 5px -1px rgba(20, 23, 29, 0.14),
+    0 0 0 0.5px rgba(20, 23, 29, 0.06);
   transition:
-    transform 320ms cubic-bezier(0.22, 1.18, 0.36, 1),
-    width 220ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 180ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 180ms ease,
     box-shadow 180ms ease;
   will-change: transform, width;
 }
 
 .dark .ui-switch:not(.ui-switch-checked) .ui-switch-thumb {
-  background: color-mix(in srgb, var(--foreground) 90%, var(--muted));
-  box-shadow: 0 1px 3px rgba(15, 17, 21, 0.45);
+  background: #e6eaf2;
+  box-shadow:
+    0 1px 2px rgba(8, 10, 14, 0.48),
+    0 2px 5px -1px rgba(8, 10, 14, 0.34);
 }
 
 .ui-switch-md .ui-switch-thumb {
-  left: 2px;
-  width: 1rem;
-  height: 1rem;
-  margin-top: -0.5rem;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  transform: translateX(0);
 }
 
 .ui-switch-sm .ui-switch-thumb {
-  left: 1.5px;
-  width: 0.8125rem;
-  height: 0.8125rem;
-  margin-top: -0.40625rem;
-}
-
-/* 按压态水平弹性拉伸形变 */
-.ui-switch-md:active:not(:disabled) .ui-switch-thumb {
-  width: 1.32rem;
-}
-
-.ui-switch-sm:active:not(:disabled) .ui-switch-thumb {
-  width: 1.08rem;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  transform: translateX(0);
 }
 
 .ui-switch-md.ui-switch-checked .ui-switch-thumb {
-  transform: translateX(1.125rem);
+  transform: translateX(20px);
 }
 
 .ui-switch-sm.ui-switch-checked .ui-switch-thumb {
-  transform: translateX(1rem);
+  transform: translateX(16px);
 }
 
-/* 开启态按压时右侧锚定、向左弹性拉伸 */
+/* 切换行进中触发拉伸关键帧 */
+.ui-switch-md[data-travel="to-on"] .ui-switch-thumb {
+  animation: ui-switch-md-on 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ui-switch-md[data-travel="to-off"] .ui-switch-thumb {
+  animation: ui-switch-md-off 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ui-switch-sm[data-travel="to-on"] .ui-switch-thumb {
+  animation: ui-switch-sm-on 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ui-switch-sm[data-travel="to-off"] .ui-switch-thumb {
+  animation: ui-switch-sm-off 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 按压态即时蓄力预拉伸（未开向右拉宽，已开右侧锚定向左拉宽） */
+.ui-switch-md:active:not(:disabled) .ui-switch-thumb {
+  width: 23px;
+}
+
+.ui-switch-sm:active:not(:disabled) .ui-switch-thumb {
+  width: 18px;
+}
+
 .ui-switch-md.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-  width: 1.32rem;
-  transform: translateX(0.805rem);
+  width: 23px;
+  transform: translateX(15px);
 }
 
 .ui-switch-sm.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-  width: 1.08rem;
-  transform: translateX(0.7325rem);
+  width: 18px;
+  transform: translateX(12px);
 }
 
 .ui-switch-checked .ui-switch-thumb {
-  background: var(--accent-foreground);
-  box-shadow: 0 1px 3px rgba(20, 23, 29, 0.24);
+  background: #fcfcfd;
+  box-shadow:
+    0 1px 2px rgba(20, 23, 29, 0.22),
+    0 2px 6px -1px rgba(20, 23, 29, 0.16);
+}
+
+.dark .ui-switch-checked .ui-switch-thumb {
+  background: #fcfcfd;
+  box-shadow:
+    0 1px 3px rgba(8, 10, 14, 0.34),
+    0 2px 6px -1px rgba(8, 10, 14, 0.22);
 }
 
 .ui-badge {
@@ -519,21 +660,26 @@
     transform: none;
   }
 
+  .ui-switch-md[data-travel] .ui-switch-thumb,
+  .ui-switch-sm[data-travel] .ui-switch-thumb {
+    animation: none;
+  }
+
   .ui-switch-md:active:not(:disabled) .ui-switch-thumb {
-    width: 1rem;
+    width: 18px;
   }
 
   .ui-switch-md.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-    width: 1rem;
-    transform: translateX(1.125rem);
+    width: 18px;
+    transform: translateX(20px);
   }
 
   .ui-switch-sm:active:not(:disabled) .ui-switch-thumb {
-    width: 0.8125rem;
+    width: 14px;
   }
 
   .ui-switch-sm.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-    width: 0.8125rem;
-    transform: translateX(1rem);
+    width: 14px;
+    transform: translateX(16px);
   }
 }

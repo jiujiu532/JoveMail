@@ -17,7 +17,7 @@ import {
 import { currentText, useText } from '../../../locales';
 import type { Page } from '../../../store';
 import type { AdminGrowthCounts, AdminStats, TimeseriesStats } from '../../../types';
-import { InfoTip, SegmentedTabs } from '../../../components/shared';
+import { InfoTip } from '../../../components/shared';
 import '../../../styles/dashboard.css';
 import {
   formatNumber,
@@ -29,10 +29,7 @@ import {
   SummaryMetric,
   TrendPanel
 } from './DashboardCards';
-import {
-  ADMIN_TIMESERIES_RANGE_OPTIONS,
-  type AdminTimeseriesRangeValue
-} from '../services/adminService';
+import type { AdminTimeseriesRangeValue } from '../services/adminService';
 
 export function DashboardOverview({
   stats,
@@ -45,7 +42,6 @@ export function DashboardOverview({
   timeseriesError,
   onRetryTimeseries,
   range,
-  onRangeChange,
   quotaAlertsTotal,
   quotaAlertsError = false,
   hasRunningCheck,
@@ -62,7 +58,6 @@ export function DashboardOverview({
   timeseriesError: boolean;
   onRetryTimeseries: () => void;
   range: AdminTimeseriesRangeValue;
-  onRangeChange: (range: AdminTimeseriesRangeValue) => void;
   quotaAlertsTotal: number;
   quotaAlertsError?: boolean;
   hasRunningCheck: boolean;
@@ -109,23 +104,7 @@ export function DashboardOverview({
 
   return (
     <section className="admin-dashboard-overview" aria-labelledby="admin-dashboard-title">
-      <div className="admin-dashboard-heading">
-        <div>
-          <h2 id="admin-dashboard-title">{text.admin.dashboard.title}</h2>
-          <p>{text.admin.dashboard.desc}</p>
-        </div>
-        <SegmentedTabs
-          value={range}
-          onValueChange={onRangeChange}
-          ariaLabel={text.admin.dashboard.rangeAria}
-          size="sm"
-          className="admin-dashboard-range-tabs"
-          items={ADMIN_TIMESERIES_RANGE_OPTIONS.map((days) => ({
-            value: String(days) as AdminTimeseriesRangeValue,
-            label: text.admin.dashboard.rangeTab.replace('{days}', String(days))
-          }))}
-        />
-      </div>
+      <h2 id="admin-dashboard-title" className="sr-only">{text.admin.dashboard.title}</h2>
 
       {statsError && <DashboardAlert label={text.admin.dashboard.statsError} onRetry={onRetryStats} />}
 

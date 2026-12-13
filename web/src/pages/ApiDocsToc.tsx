@@ -78,7 +78,7 @@ function handleTocLinkClick(
   // `#quickstart` 会覆盖控制台 `#/api-docs`，公共页请传 `/docs#id` 或 `/faq#id`。
   if (href.startsWith('#') && !href.startsWith('#/')) {
     event.preventDefault();
-    document.getElementById(id)?.scrollIntoView();
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   onNavigate?.();
 }
@@ -161,36 +161,36 @@ function TocList({
 }) {
   return (
     <ul className="api-docs-toc-list">
-      {items.map((item, position) => {
-        const active = activeId === item.id || item.children?.some((child) => child.id === activeId);
-        const index = position + 1;
+      {items.map((item) => {
+        const isCurrent = activeId === item.id;
+        const isParentActive = !isCurrent && Boolean(item.children?.some((child) => child.id === activeId));
         return (
-          <li key={item.id}>
+          <li key={item.id} className={isCurrent ? 'is-active' : isParentActive ? 'is-active-parent' : undefined}>
             <a
               href={hrefForId(item.id)}
-              className={`api-docs-toc-link ${activeId === item.id ? 'active' : active ? 'active-parent' : ''}`}
-              aria-current={activeId === item.id ? 'page' : undefined}
+              className={`api-docs-toc-link ${isCurrent ? 'active' : isParentActive ? 'active-parent' : ''}`}
+              aria-current={isCurrent ? 'page' : undefined}
               onClick={(event) => handleTocLinkClick(event, item.id, hrefForId(item.id), onNavigate)}
             >
-              <span className="docs-toc-index" aria-hidden="true">
-                {String(index).padStart(2, '0')}
-              </span>
-              {item.title}
+              <span className="api-docs-toc-link-label">{item.title}</span>
             </a>
             {item.children && item.children.length > 0 && (
               <ul className="api-docs-toc-sublist">
-                {item.children.map((child) => (
-                  <li key={child.id}>
-                    <a
-                      href={hrefForId(child.id)}
-                      className={`api-docs-toc-link api-docs-toc-sublink ${activeId === child.id ? 'active' : ''}`}
-                      aria-current={activeId === child.id ? 'page' : undefined}
-                      onClick={(event) => handleTocLinkClick(event, child.id, hrefForId(child.id), onNavigate)}
-                    >
-                      {child.title}
-                    </a>
-                  </li>
-                ))}
+                {item.children.map((child) => {
+                  const childActive = activeId === child.id;
+                  return (
+                    <li key={child.id} className={childActive ? 'is-active' : undefined}>
+                      <a
+                        href={hrefForId(child.id)}
+                        className={`api-docs-toc-link api-docs-toc-sublink ${childActive ? 'active' : ''}`}
+                        aria-current={childActive ? 'page' : undefined}
+                        onClick={(event) => handleTocLinkClick(event, child.id, hrefForId(child.id), onNavigate)}
+                      >
+                        <span className="api-docs-toc-link-label">{child.title}</span>
+                      </a>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </li>
