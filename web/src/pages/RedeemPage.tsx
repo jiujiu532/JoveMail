@@ -142,21 +142,21 @@ export function RedeemPage() {
                 <Wallet size={14} aria-hidden="true" />
                 <strong>{text.redeem.typeBalance}</strong>
               </span>
-              <span>{text.redeem.recentReceiptDesc}</span>
+              <span>{text.redeem.typeBalanceDesc}</span>
             </div>
             <div className="redeem-type-tile">
               <span className="inline-flex items-center gap-1.5 text-[var(--warn)]">
                 <Sparkles size={14} aria-hidden="true" />
                 <strong>{text.redeem.typePlan}</strong>
               </span>
-              <span>{text.redeem.quotaHint}</span>
+              <span>{text.redeem.typePlanDesc}</span>
             </div>
             <div className="redeem-type-tile">
               <span className="inline-flex items-center gap-1.5 text-[var(--foreground)]">
                 <Gift size={14} aria-hidden="true" />
                 <strong>{text.redeem.typeAddon}</strong>
               </span>
-              <span>{text.redeem.desc}</span>
+              <span>{text.redeem.typeAddonDesc}</span>
             </div>
           </div>
         </Panel>

@@ -320,4 +320,28 @@ describe('Admin mail plane settings and pool supply', () => {
     expect(container.textContent).toContain('高级邮箱入口已关闭');
     expect(container.textContent).not.toContain('草稿未保存');
   });
+
+  it('localizes all backend pool inventory statuses without exposing raw English keys', async () => {
+    client.setQueryData(remoteMailboxKeys.adminInventory({ page: 1, perPage: 20 }), {
+      items: [
+        { id: 1, address: 'a@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'available' },
+        { id: 2, address: 'b@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'assigned' },
+        { id: 3, address: 'c@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'quarantine' },
+        { id: 4, address: 'd@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'expired' },
+        { id: 5, address: 'e@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'retired' }
+      ],
+      page: 1,
+      per_page: 20,
+      total: 5,
+      total_pages: 1
+    });
+    await render(AdminRemotePoolsPage);
+    const body = container.querySelector('tbody')?.textContent || '';
+    expect(body).toContain('可用');
+    expect(body).toContain('已租出');
+    expect(body).toContain('隔离中');
+    expect(body).toContain('已过期');
+    expect(body).toContain('已下线');
+    expect(body).not.toMatch(/\b(available|assigned|quarantine|expired|retired)\b/);
+  });
 });

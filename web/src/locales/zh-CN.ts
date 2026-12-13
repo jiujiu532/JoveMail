@@ -679,9 +679,10 @@ const zhCN = {
     unsavedChanges: '有未保存修改',
     discardDraft: '还原',
     inventoryAvailable: '可用',
-    inventoryLeased: '已租出',
-    inventoryCooldown: '冷却中',
-    inventoryDisabled: '已停用',
+    inventoryAssigned: '已租出',
+    inventoryQuarantine: '隔离中',
+    inventoryExpired: '已过期',
+    inventoryRetired: '已下线',
     domainPlaneDesc: '开放用户通过本站公开域或自有域生成临时邮箱与收信。',
     publicPlaneDesc: '开放用户从已启用的外部公共源申领一次性临时邮箱。'
   },
@@ -2812,7 +2813,10 @@ const zhCN = {
     recentReceiptDesc: '权益已发放至当前账号，可立即使用或前往对应页面核对。',
     goBilling: '查看余额与套餐',
     goInbox: '前往邮箱',
-    pasteHint: '支持直接粘贴完整兑换码，前后空白会自动清理。'
+    pasteHint: '支持直接粘贴完整兑换码，前后空白会自动清理。',
+    typeBalanceDesc: '直接计入账户余额，可用于购买套餐或按需消费。',
+    typePlanDesc: '立即开通或续期对应套餐，解锁更高配额与权益。',
+    typeAddonDesc: '在有效期内追加指定维度的临时配额上限。'
   },
   adminCdk: {
     desc: '生成兑换码。完整码只出现一次，关闭后无法再看。',

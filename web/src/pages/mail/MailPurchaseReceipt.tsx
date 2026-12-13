@@ -69,7 +69,7 @@ export function MailPurchaseReceipt({
               <Check size={11} />
             </span>
           ) : null}
-          <h3 id={headingId} className="truncate text-xs font-semibold text-[var(--foreground)]">
+          <h3 id={headingId} className="text-xs font-semibold leading-snug text-[var(--foreground)]">
             <span role="status" aria-atomic="true">
               {receipt.kind === 'batch'
                 ? text.placeholders.batchDelivered.replace('{count}', String(receipt.items.length))

@@ -301,22 +301,24 @@ export function AdminRemotePoolsPage() {
                 className={`status-pill ${
                   row.inventory_status === 'available'
                     ? 'status-ok'
-                    : row.inventory_status === 'leased'
+                    : row.inventory_status === 'assigned' || row.inventory_status === 'quarantine'
                       ? 'status-warn'
-                      : row.inventory_status === 'disabled'
+                      : row.inventory_status === 'expired' || row.inventory_status === 'retired'
                         ? 'status-bad'
                         : ''
                 }`}
               >
                 {row.inventory_status === 'available'
                   ? labels.inventoryAvailable
-                  : row.inventory_status === 'leased'
-                    ? labels.inventoryLeased
-                    : row.inventory_status === 'cooldown'
-                      ? labels.inventoryCooldown
-                      : row.inventory_status === 'disabled'
-                        ? labels.inventoryDisabled
-                        : row.inventory_status}
+                  : row.inventory_status === 'assigned'
+                    ? labels.inventoryAssigned
+                    : row.inventory_status === 'quarantine'
+                      ? labels.inventoryQuarantine
+                      : row.inventory_status === 'expired'
+                        ? labels.inventoryExpired
+                        : row.inventory_status === 'retired'
+                          ? labels.inventoryRetired
+                          : row.inventory_status}
               </span>,
               isLeased(row) ? `${text.adminPlaceholders.leased} #${row.assignee_user_id}` : '—',
               row.assigned_at ? new Date(row.assigned_at).toLocaleString() : '—'

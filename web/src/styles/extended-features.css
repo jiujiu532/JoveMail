@@ -181,11 +181,11 @@
 .public-source-card {
   display: grid;
   min-width: 0;
-  gap: 0.22rem;
+  gap: 0.2rem;
   border: 1px solid var(--border);
   border-radius: 0.62rem;
   background: var(--panel);
-  padding: 0.5rem 0.58rem;
+  padding: 0.44rem 0.5rem;
   color: var(--foreground);
   text-align: left;
   transition: border-color 160ms ease, background-color 160ms ease;
@@ -207,19 +207,17 @@
 }
 
 .public-source-name {
-  overflow: hidden;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 680;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .public-source-mode {
-  overflow: hidden;
   color: var(--muted);
-  font-size: 0.69rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 0.67rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .public-order-grid {
@@ -738,8 +736,8 @@
 
 .redeem-type-pills {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem;
 }
 
 .redeem-type-tile {

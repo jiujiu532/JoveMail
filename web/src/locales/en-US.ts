@@ -681,9 +681,10 @@ const enUS: typeof zhCN = {
     unsavedChanges: 'Unsaved changes',
     discardDraft: 'Reset',
     inventoryAvailable: 'Available',
-    inventoryLeased: 'Leased',
-    inventoryCooldown: 'Cooldown',
-    inventoryDisabled: 'Disabled',
+    inventoryAssigned: 'Assigned',
+    inventoryQuarantine: 'Quarantined',
+    inventoryExpired: 'Expired',
+    inventoryRetired: 'Retired',
     domainPlaneDesc: 'Allow users to create and receive mail on public or custom domains.',
     publicPlaneDesc: 'Allow users to claim one-shot mailboxes from enabled public sources.'
   },
@@ -2812,7 +2813,10 @@ const enUS: typeof zhCN = {
     recentReceiptDesc: 'Benefits have been credited to your account and are ready to use.',
     goBilling: 'View billing & plan',
     goInbox: 'Open inbox',
-    pasteHint: 'Paste the full code; surrounding spaces are trimmed automatically.'
+    pasteHint: 'Paste the full code; surrounding spaces are trimmed automatically.',
+    typeBalanceDesc: 'Credits your account balance for plans or on-demand orders.',
+    typePlanDesc: 'Activates or extends the plan immediately with higher quotas.',
+    typeAddonDesc: 'Adds temporary extra quota for a specific dimension.'
   },
   adminCdk: {
     desc: 'Issue codes. The full code is shown once and cannot be recovered after you close the dialog.',
