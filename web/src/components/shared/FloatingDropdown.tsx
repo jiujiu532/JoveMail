@@ -101,8 +101,9 @@ export function FloatingDropdown<TAnchor extends HTMLElement = HTMLElement>({
     const maxLeft = Math.max(VIEWPORT_PADDING, viewportWidth - VIEWPORT_PADDING - menuWidth);
     const left = Math.round(Math.min(Math.max(VIEWPORT_PADDING, rawLeft), maxLeft));
 
-    // 垂直智能翻转与视口限高
-    const measuredHeight = menuRect && menuRect.height > 0 ? menuRect.height : FALLBACK_MENU_HEIGHT;
+    // 垂直智能翻转与视口限高（取 scrollHeight 与 rect.height 的较大值，防止首次 maxHeight 截断后误判无需向上翻转）
+    const naturalHeight = menuEl ? Math.max(menuEl.scrollHeight, menuRect?.height ?? 0) : FALLBACK_MENU_HEIGHT;
+    const measuredHeight = naturalHeight > 0 ? naturalHeight : FALLBACK_MENU_HEIGHT;
     const spaceBelow = Math.max(0, viewportHeight - rect.bottom - ANCHOR_GAP - VIEWPORT_PADDING);
     const spaceAbove = Math.max(0, rect.top - ANCHOR_GAP - VIEWPORT_PADDING);
     const overflowsBottom = rect.bottom + ANCHOR_GAP + measuredHeight > viewportHeight - VIEWPORT_PADDING;

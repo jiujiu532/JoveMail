@@ -70,10 +70,11 @@ export function DashboardOverview({
 }) {
   const text = useText();
   const rangeDays = Math.max(1, countDateRangeDays(dateRange));
-  const { growth, isPresetWindow, hasExternalGrowth } = resolveWindowGrowth(stats, timeseries, dateRange, rangeDays);
+  const { growth, isPresetWindow, hasRemoteGrowth, hasPublicGrowth } = resolveWindowGrowth(stats, timeseries, dateRange, rangeDays);
   const rangeLabel = (isPresetWindow ? text.admin.dashboard.rangeLabel : text.admin.dashboard.customRangeLabel)
     .replace('{days}', String(rangeDays));
-  const externalGrowthLabel = hasExternalGrowth ? rangeLabel : text.admin.dashboard.customRangeUnavailable;
+  const remoteGrowthLabel = hasRemoteGrowth ? rangeLabel : text.admin.dashboard.customRangeUnavailable;
+  const publicGrowthLabel = hasPublicGrowth ? rangeLabel : text.admin.dashboard.customRangeUnavailable;
   const domainsTotal = stats?.total_domains ?? 0;
   const usersTotal = stats?.users ?? 0;
   const systemRiskItems = buildSystemRiskItems(text, stats, risks, quotaAlertsTotal, quotaAlertsError, hasRunningCheck, dnsCheckError, onOpenPage);
@@ -136,16 +137,16 @@ export function DashboardOverview({
           icon={Cloud}
           label={text.admin.dashboard.metricRemoteMessages}
           value={remoteMessages}
-          growth={hasExternalGrowth ? (growth.remote_messages ?? 0) : 0}
-          growthLabel={externalGrowthLabel}
+          growth={hasRemoteGrowth ? (growth.remote_messages ?? 0) : 0}
+          growthLabel={remoteGrowthLabel}
           loading={statsLoading}
         />
         <SummaryMetric
           icon={Mails}
           label={text.admin.dashboard.metricPublicMessages}
           value={publicMessages}
-          growth={hasExternalGrowth ? (growth.public_messages ?? 0) : 0}
-          growthLabel={externalGrowthLabel}
+          growth={hasPublicGrowth ? (growth.public_messages ?? 0) : 0}
+          growthLabel={publicGrowthLabel}
           loading={statsLoading}
         />
         <SummaryMetric
@@ -279,7 +280,7 @@ function resolveWindowGrowth(
   timeseries: TimeseriesStats | undefined,
   dateRange: DateRangeValue,
   rangeDays: number
-): { growth: AdminGrowthCounts; isPresetWindow: boolean; hasExternalGrowth: boolean } {
+): { growth: AdminGrowthCounts; isPresetWindow: boolean; hasRemoteGrowth: boolean; hasPublicGrowth: boolean } {
   const todayISO = formatLocalDate(new Date());
   const endsToday = dateRange.end === todayISO;
   let presetGrowth: AdminGrowthCounts | null = null;
@@ -302,6 +303,9 @@ function resolveWindowGrowth(
 
   const base = presetGrowth || emptyGrowth();
   const hasSeries = Boolean(timeseries?.days?.length);
+  // 优先使用按日序列计算自定义区间增量，仅在旧后端未返回对应字段时降级提示
+  const hasRemoteSeries = hasSeries && Array.isArray(timeseries?.new_remote_messages);
+  const hasPublicSeries = hasSeries && Array.isArray(timeseries?.new_public_messages);
 
   return {
     growth: {
@@ -310,11 +314,12 @@ function resolveWindowGrowth(
       domains: hasSeries ? sumSeries(timeseries?.new_domains) : base.domains,
       users: hasSeries ? sumSeries(timeseries?.new_users) : base.users,
       api_calls: hasSeries ? sumSeries(timeseries?.api_calls) : base.api_calls,
-      remote_messages: presetGrowth?.remote_messages ?? 0,
-      public_messages: presetGrowth?.public_messages ?? 0
+      remote_messages: hasRemoteSeries ? sumSeries(timeseries?.new_remote_messages) : (presetGrowth?.remote_messages ?? 0),
+      public_messages: hasPublicSeries ? sumSeries(timeseries?.new_public_messages) : (presetGrowth?.public_messages ?? 0)
     },
     isPresetWindow,
-    hasExternalGrowth: presetGrowth !== null
+    hasRemoteGrowth: hasRemoteSeries || presetGrowth !== null || !hasSeries,
+    hasPublicGrowth: hasPublicSeries || presetGrowth !== null || !hasSeries
   };
 }
 

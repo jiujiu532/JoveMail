@@ -17,73 +17,147 @@
   flex: none;
   min-width: 0;
   margin-right: var(--app-inset-gap);
-  padding: 1rem 1.5rem 0;
+  padding: 1rem 1.5rem 0.9rem;
   border-radius: var(--app-inset-radius) var(--app-inset-radius) 0 0;
   background: var(--background);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 66%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+}
+
+.console-hub-title-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .console-hub-header h1 {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.25rem;
-  font-size: 1.45rem;
+  gap: 0.6rem;
+  margin: 0;
+  font-size: 1.38rem;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.3;
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }
 
-.console-hub-header h1 svg {
+.console-hub-title-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
   flex: none;
-  color: var(--muted);
+  border-radius: 0.58rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 22%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
+  color: var(--focus);
 }
 
-.console-hub-tabs {
-  display: flex;
-  gap: 1.5rem;
+.console-hub-tabs-scroll {
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
-.console-hub-tabs::-webkit-scrollbar {
+.console-hub-tabs-scroll::-webkit-scrollbar {
   display: none;
+}
+
+.console-hub-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 84%, var(--background));
+  box-shadow: inset 0 1px 2px rgba(44, 34, 24, 0.05);
+}
+
+.dark .console-hub-tabs {
+  box-shadow: inset 0 1px 2px rgba(12, 9, 7, 0.34);
 }
 
 .console-hub-tab {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
   flex: none;
-  min-height: 2.625rem;
+  height: 2.2rem;
   border: 0;
-  padding: 0 0.125rem;
+  border-radius: 0.56rem;
+  padding: 0 0.9rem;
   background: transparent;
   color: var(--muted);
-  font-size: 0.9375rem;
-  font-weight: 600;
+  font-size: 0.9rem;
+  font-weight: 500;
   white-space: nowrap;
-  transition: color 150ms ease;
+  cursor: pointer;
+  transition: color 160ms ease, background-color 160ms ease;
 }
 
-.console-hub-tab:hover,
+.console-hub-tab:hover:not([aria-selected='true']) {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--panel) 48%, transparent);
+}
+
 .console-hub-tab[aria-selected='true'] {
   color: var(--foreground);
+  font-weight: 600;
 }
 
 .console-hub-tab:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
-  border-radius: 0.375rem;
 }
 
-.console-hub-underline {
+.console-hub-active-pill {
   position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--focus);
+  inset: 0;
+  border-radius: 0.56rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
+  background: var(--panel);
+  box-shadow:
+    0 2px 6px -1px rgba(44, 34, 24, 0.1),
+    0 1px 2px rgba(44, 34, 24, 0.06);
   pointer-events: none;
+}
+
+.dark .console-hub-active-pill {
+  box-shadow:
+    0 2px 8px -1px rgba(12, 9, 7, 0.48),
+    0 1px 2px rgba(12, 9, 7, 0.32);
+}
+
+.console-hub-tab-icon,
+.console-hub-tab-label {
+  position: relative;
+  z-index: 1;
+}
+
+.console-hub-tab-icon {
+  flex: none;
+  color: var(--muted);
+  transition: color 160ms ease;
+}
+
+.console-hub-tab:hover .console-hub-tab-icon {
+  color: var(--foreground);
+}
+
+.console-hub-tab[aria-selected='true'] .console-hub-tab-icon {
+  color: var(--focus);
 }
 
 /* 单列网格只占可用宽度，宽表格由自身的滚动容器承接。 */
@@ -157,15 +231,18 @@
 
 @media (max-width: 639px) {
   .console-hub-header {
-    padding: 0.75rem 1rem 0;
+    padding: 0.75rem 1rem;
+    gap: 0.65rem;
   }
 
   .console-hub-tabs {
-    gap: 1.125rem;
+    gap: 0.18rem;
   }
 
   .console-hub-tab {
-    min-height: 2.75rem;
+    height: 2.35rem;
+    padding: 0 0.75rem;
+    font-size: 0.875rem;
   }
 
   .console-hub-content .admin-page-header {

@@ -627,6 +627,64 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 构造远程连接与公共代取邮箱邮件，验证按天分平面统计且不污染首方邮件计数
+	remoteConn := models.RemoteConnection{OwnerID: member.ID, ProviderKind: "gmail_imap", Address: "range-remote@gmail.com", Status: "healthy"}
+	if err := db.Create(&remoteConn).Error; err != nil {
+		t.Fatal(err)
+	}
+	publicBox := models.PublicMailbox{
+		OwnerID: member.ID, SourceID: models.PublicSourceGuerrilla, Address: "range-public@guerrillamail.com",
+		CredentialOrigin: models.PublicCredentialOriginNone,
+	}
+	if err := db.Create(&publicBox).Error; err != nil {
+		t.Fatal(err)
+	}
+	dayBeforeWindow := dayA.AddDate(0, 0, -1)
+	extraMessages := []models.Message{
+		// 区间外记录不得计入自定义窗口
+		{
+			ID: "admin-ts-remote-before", OwnerID: &member.ID, RemoteConnectionID: &remoteConn.ID,
+			Recipient: remoteConn.Address, RecipientLocal: "range-remote", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+			FromAddress: "noreply@gmail.com", Subject: "remote before", ProviderMessageKey: "gmail:ts-before",
+			CreatedAt: dayBeforeWindow.Add(2 * time.Hour),
+		},
+		{
+			ID: "admin-ts-remote-a1", OwnerID: &member.ID, RemoteConnectionID: &remoteConn.ID,
+			Recipient: remoteConn.Address, RecipientLocal: "range-remote", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+			FromAddress: "noreply@gmail.com", Subject: "remote dayA", ProviderMessageKey: "gmail:ts-a1",
+			CreatedAt: dayA.Add(2 * time.Hour),
+		},
+		{
+			ID: "admin-ts-remote-c1", OwnerID: &member.ID, RemoteConnectionID: &remoteConn.ID,
+			Recipient: remoteConn.Address, RecipientLocal: "range-remote", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+			FromAddress: "noreply@gmail.com", Subject: "remote dayC-1", ProviderMessageKey: "gmail:ts-c1",
+			CreatedAt: dayC.Add(2 * time.Hour),
+		},
+		{
+			ID: "admin-ts-remote-c2", OwnerID: &member.ID, RemoteConnectionID: &remoteConn.ID,
+			Recipient: remoteConn.Address, RecipientLocal: "range-remote", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
+			FromAddress: "noreply@gmail.com", Subject: "remote dayC-2", ProviderMessageKey: "gmail:ts-c2",
+			CreatedAt: dayC.Add(6 * time.Hour),
+		},
+		{
+			ID: "admin-ts-public-b1", OwnerID: &member.ID, PublicMailboxID: &publicBox.ID,
+			Recipient: publicBox.Address, RecipientLocal: "range-public", RecipientDomain: "guerrillamail.com", RootDomain: "guerrillamail.com",
+			FromAddress: "noreply@example.com", Subject: "public dayB",
+			CreatedAt: dayB.Add(5 * time.Hour),
+		},
+		{
+			ID: "admin-ts-public-c1", OwnerID: &member.ID, PublicMailboxID: &publicBox.ID,
+			Recipient: publicBox.Address, RecipientLocal: "range-public", RecipientDomain: "guerrillamail.com", RootDomain: "guerrillamail.com",
+			FromAddress: "noreply@example.com", Subject: "public dayC",
+			CreatedAt: dayC.Add(7 * time.Hour),
+		},
+	}
+	for _, extra := range extraMessages {
+		if err := db.Create(&extra).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	router := testRouter(t, db)
 	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
 		"email":    admin.Email,
@@ -639,11 +697,13 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 
 	type adminSeriesPayload struct {
 		Data struct {
-			Days         []string `json:"days"`
-			NewMessages  []int64  `json:"new_messages"`
-			NewMailboxes []int64  `json:"new_mailboxes"`
-			NewDomains   []int64  `json:"new_domains"`
-			NewUsers     []int64  `json:"new_users"`
+			Days              []string `json:"days"`
+			NewMessages       []int64  `json:"new_messages"`
+			NewRemoteMessages []int64  `json:"new_remote_messages"`
+			NewPublicMessages []int64  `json:"new_public_messages"`
+			NewMailboxes      []int64  `json:"new_mailboxes"`
+			NewDomains        []int64  `json:"new_domains"`
+			NewUsers          []int64  `json:"new_users"`
 		} `json:"data"`
 	}
 
@@ -672,6 +732,12 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	if parsed.Data.NewMessages[0] != 0 || parsed.Data.NewMessages[1] != 0 || parsed.Data.NewMessages[2] != 1 {
 		t.Fatalf("new_messages = %v, want [0 0 1]", parsed.Data.NewMessages)
 	}
+	if len(parsed.Data.NewRemoteMessages) != 3 || parsed.Data.NewRemoteMessages[0] != 1 || parsed.Data.NewRemoteMessages[1] != 0 || parsed.Data.NewRemoteMessages[2] != 2 {
+		t.Fatalf("new_remote_messages = %v, want [1 0 2]", parsed.Data.NewRemoteMessages)
+	}
+	if len(parsed.Data.NewPublicMessages) != 3 || parsed.Data.NewPublicMessages[0] != 0 || parsed.Data.NewPublicMessages[1] != 1 || parsed.Data.NewPublicMessages[2] != 1 {
+		t.Fatalf("new_public_messages = %v, want [0 1 1]", parsed.Data.NewPublicMessages)
+	}
 
 	// 单日区间
 	single := perform(router, http.MethodGet, "/api/admin/stats/timeseries?start="+endStr+"&end="+endStr, nil, headers)
@@ -682,7 +748,9 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	if err := json.Unmarshal(single.Body.Bytes(), &singleParsed); err != nil {
 		t.Fatal(err)
 	}
-	if len(singleParsed.Data.Days) != 1 || singleParsed.Data.NewMessages[0] != 1 {
+	if len(singleParsed.Data.Days) != 1 || singleParsed.Data.NewMessages[0] != 1 ||
+		len(singleParsed.Data.NewRemoteMessages) != 1 || singleParsed.Data.NewRemoteMessages[0] != 2 ||
+		len(singleParsed.Data.NewPublicMessages) != 1 || singleParsed.Data.NewPublicMessages[0] != 1 {
 		t.Fatalf("admin single day = %+v", singleParsed.Data)
 	}
 
@@ -708,7 +776,8 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	if err := json.Unmarshal(legacy.Body.Bytes(), &legacyParsed); err != nil {
 		t.Fatal(err)
 	}
-	if len(legacyParsed.Data.Days) != 7 {
-		t.Fatalf("admin legacy days len = %d, want 7", len(legacyParsed.Data.Days))
+	if len(legacyParsed.Data.Days) != 7 || len(legacyParsed.Data.NewRemoteMessages) != 7 || len(legacyParsed.Data.NewPublicMessages) != 7 {
+		t.Fatalf("admin legacy lens = days:%d remote:%d public:%d, want 7",
+			len(legacyParsed.Data.Days), len(legacyParsed.Data.NewRemoteMessages), len(legacyParsed.Data.NewPublicMessages))
 	}
 }

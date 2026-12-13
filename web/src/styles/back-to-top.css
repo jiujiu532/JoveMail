@@ -1,0 +1,99 @@
+/* 长文档与长页面悬浮火箭回顶按钮（暖牛皮纸 / 暖咖暗房自适应） */
+
+.back-to-top-rocket {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.6rem;
+  z-index: 48;
+  width: 2.75rem;
+  height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 88%, transparent);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow:
+    0 10px 26px -6px rgba(44, 34, 24, 0.16),
+    0 3px 8px -2px rgba(44, 34, 24, 0.08);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(12px) scale(0.92);
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease,
+    box-shadow 180ms ease;
+}
+
+.dark .back-to-top-rocket {
+  box-shadow:
+    0 12px 30px -6px rgba(12, 9, 7, 0.56),
+    0 4px 10px -2px rgba(12, 9, 7, 0.38);
+}
+
+.back-to-top-rocket.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.back-to-top-rocket:hover {
+  border-color: color-mix(in srgb, var(--focus) 58%, var(--border-strong));
+  background: color-mix(in srgb, var(--focus-soft) 45%, var(--panel));
+  color: var(--focus);
+  transform: translateY(-3px) scale(1.03);
+  box-shadow:
+    0 14px 30px -6px rgba(44, 34, 24, 0.2),
+    0 0 0 3px color-mix(in srgb, var(--focus) 14%, transparent);
+}
+
+.dark .back-to-top-rocket:hover {
+  box-shadow:
+    0 16px 34px -6px rgba(12, 9, 7, 0.65),
+    0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent);
+}
+
+.back-to-top-rocket:active {
+  transform: translateY(-1px) scale(0.97);
+}
+
+.back-to-top-rocket:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* 火箭图标默认朝右上 45deg，悬停竖直蓄势、点击升空 */
+.back-to-top-rocket-icon {
+  transform: rotate(-45deg);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.back-to-top-rocket:hover .back-to-top-rocket-icon {
+  transform: rotate(-45deg) translate(1.5px, -1.5px);
+}
+
+.back-to-top-rocket.is-launching .back-to-top-rocket-icon {
+  transform: rotate(-45deg) translate(4px, -4px);
+}
+
+@media (max-width: 639px) {
+  .back-to-top-rocket {
+    right: 1rem;
+    bottom: 1.15rem;
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .back-to-top-rocket,
+  .back-to-top-rocket-icon {
+    transition: none;
+  }
+}

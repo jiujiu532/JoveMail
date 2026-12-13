@@ -10,7 +10,7 @@ import { relativeTime } from '../lib/display';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { useCopyState } from '../hooks/useCopyState';
 import { useTableUrlState } from '../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, EmptyState, IconButton, PaginationControls } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DateTimePicker, DialogShell, EmptyState, IconButton, PaginationControls } from '../components/shared';
 import type { DataTableColumn } from '../components/shared';
 import { MailboxList } from './inbox/MailboxList';
 import { MAILBOX_PAGE_SIZE } from './inbox/utils';
@@ -350,7 +350,7 @@ function CreateShareLinkDialog({ onClose, onCreated }: { onClose: () => void; on
           </label>
           <label className="api-key-field">
             {text.shareLinks.expiresAt}
-            <input className="input" type="datetime-local" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} />
+            <DateTimePicker value={expiresAt} onChange={setExpiresAt} ariaLabel={text.shareLinks.expiresAt} />
           </label>
         </div>
         <div className="modal-footer">

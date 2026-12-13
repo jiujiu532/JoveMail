@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { notifySuccess, runDeleteEffect } from '../../lib/feedback';
 import { useText } from '../../locales';
 import { Button, PageHeader, Panel } from '../../components/ui';
-import { EmptyState } from '../../components/shared';
+import { EmptyState, InfoTip } from '../../components/shared';
 import { apiKeysQueryKey, deleteApiKeys, useApiKeyMailboxStatsQuery, useApiKeysQuery } from './queries';
 import { buildApiKeyHelperMessages } from './quotaMessages';
 import { ApiKeysTable } from './components/ApiKeysTable';
@@ -28,6 +28,16 @@ export function ApiKeysFeature({ user }: { user: User }) {
   const selectedKeys = keyList.filter((key) => selectedKeyIds.includes(key.id));
   const selectedCount = selectedKeys.length;
   const helperMessages = buildApiKeyHelperMessages(text, user, mailboxStats.data);
+  const publicMailboxDailyLimit =
+    mailboxStats.data?.api_key_public_mailbox_daily_limit ??
+    mailboxStats.data?.public_mailbox_daily_limit ??
+    0;
+  const todayPublicQuotaText =
+    mailboxStats.data && publicMailboxDailyLimit > 0
+      ? text.apiKeys.publicMailboxQuotaUsageShort
+          .replace('{today}', String(mailboxStats.data.public_mailbox_today))
+          .replace('{limit}', String(publicMailboxDailyLimit))
+      : null;
 
   useEffect(() => {
     if (!keys.data) return;
@@ -99,8 +109,24 @@ export function ApiKeysFeature({ user }: { user: User }) {
       <Panel className="api-key-panel">
         <PageHeader
           className="api-key-panel-header"
-          title={text.apiKeys.title}
-          description={`${keys.data?.length ?? 0} ${text.apiKeys.count}`}
+          title={
+            <span className="page-title-with-tip">
+              <span>{text.apiKeys.title}</span>
+              <InfoTip
+                wide
+                label={text.common.helpFor.replace('{title}', text.apiKeys.title)}
+                text={helperMessages.join('\n')}
+              />
+            </span>
+          }
+          description={
+            <span className="page-header-meta">
+              <span>{`${keys.data?.length ?? 0} ${text.apiKeys.count}`}</span>
+              {todayPublicQuotaText ? (
+                <span className="page-header-quota-pill">{todayPublicQuotaText}</span>
+              ) : null}
+            </span>
+          }
           actions={
             <>
               {selectedCount > 0 && (
@@ -126,7 +152,6 @@ export function ApiKeysFeature({ user }: { user: User }) {
             </>
           }
         />
-        <p className="api-key-helper">{helperMessages.join(' ')}</p>
         {keys.isError ? (
           <EmptyState label={keys.error.message} />
         ) : (

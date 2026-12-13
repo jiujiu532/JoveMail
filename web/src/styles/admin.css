@@ -125,6 +125,7 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   min-width: 0;
+  overflow: hidden;
   align-items: center;
   gap: 0.72rem;
   border: 1px solid var(--border);
@@ -174,6 +175,7 @@ button.admin-summary-metric {
 .admin-summary-copy {
   display: grid;
   min-width: 0;
+  overflow: hidden;
   gap: 0.28rem;
 }
 
@@ -202,13 +204,15 @@ button.admin-summary-metric {
   white-space: nowrap;
 }
 
+/* 胶囊使用 inline-block（非 flex）以确保 text-overflow: ellipsis 在窄屏/长文案下正常生效 */
 .admin-summary-copy small,
 .admin-summary-growth,
 .admin-summary-delta {
-  display: inline-flex;
+  display: inline-block;
+  justify-self: start;
   width: fit-content;
   max-width: 100%;
-  align-items: center;
+  box-sizing: border-box;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   border-radius: 999px;
@@ -219,9 +223,10 @@ button.admin-summary-metric {
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
+  vertical-align: middle;
 }
 
 .admin-summary-growth-pos {

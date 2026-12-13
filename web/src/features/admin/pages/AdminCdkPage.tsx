@@ -9,6 +9,7 @@ import { QUOTA_DIMENSION_KEYS } from '../../../lib/quotaDimensions';
 import {
   ConfirmModal,
   DataTable,
+  DateTimePicker,
   DialogShell,
   IconButton,
   PaginationControls,
@@ -582,11 +583,11 @@ function IssueCDKDialog({
           <div className="api-key-limit-grid">
             <label className="grid gap-1 text-sm">
               <span>{text.adminCdk.expiresAt}</span>
-              <Input
-                type="datetime-local"
+              <DateTimePicker
                 value={expiresAt}
                 disabled={expiresNever}
-                onChange={(event) => setExpiresAt(event.target.value)}
+                onChange={setExpiresAt}
+                ariaLabel={text.adminCdk.expiresAt}
                 required={!expiresNever}
               />
             </label>

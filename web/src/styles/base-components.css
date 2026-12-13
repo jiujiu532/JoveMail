@@ -593,6 +593,250 @@
   line-height: 1.65;
 }
 
+/* 页面标题右侧紧贴圆形 `?` 提示与精炼额度胶囊 */
+.page-title-with-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.page-header-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+
+.page-header-quota-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--focus) 26%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--focus) 7%, var(--soft));
+  color: color-mix(in srgb, var(--foreground) 86%, var(--muted));
+  padding: 0.14rem 0.58rem;
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.dark .page-header-quota-pill {
+  border-color: color-mix(in srgb, var(--focus) 32%, var(--border-strong));
+  background: color-mix(in srgb, var(--focus) 12%, var(--soft));
+}
+
+/* InfoTip 精致圆形 `?` 徽标与暖调牛皮纸/暖咖暗房浮层（高特异度压过旧版 form-controls 规则） */
+.info-tip.info-tip-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-left: 0.35rem;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 82%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 74%, var(--panel));
+  color: var(--muted);
+  opacity: 1;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.page-title-with-tip .info-tip.info-tip-trigger,
+.title-with-help .info-tip.info-tip-trigger,
+.field-label-with-tip .info-tip.info-tip-trigger {
+  margin-left: 0;
+}
+
+.info-tip.info-tip-trigger:hover,
+.info-tip.info-tip-trigger.info-tip-active {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--focus) 52%, var(--border));
+  background: color-mix(in srgb, var(--focus) 12%, var(--panel));
+  color: var(--focus);
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--focus) 24%, transparent);
+}
+
+.dark .info-tip.info-tip-trigger {
+  border-color: color-mix(in srgb, var(--border-strong) 90%, var(--border));
+  background: color-mix(in srgb, var(--soft) 86%, var(--panel));
+}
+
+.dark .info-tip.info-tip-trigger:hover,
+.dark .info-tip.info-tip-trigger.info-tip-active {
+  border-color: color-mix(in srgb, var(--focus) 58%, var(--border-strong));
+  background: color-mix(in srgb, var(--focus) 16%, var(--panel));
+  color: var(--focus);
+}
+
+.info-tip.info-tip-trigger:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  color: var(--focus);
+  box-shadow: 0 0 0 3px var(--focus-soft);
+  border-radius: 999px;
+}
+
+.info-tip-glyph {
+  display: block;
+  flex: 0 0 auto;
+}
+
+@keyframes info-tip-surface-in-top {
+  from {
+    opacity: 0;
+    margin-top: 4px;
+  }
+  to {
+    opacity: 1;
+    margin-top: 0;
+  }
+}
+
+@keyframes info-tip-surface-in-bottom {
+  from {
+    opacity: 0;
+    margin-top: -4px;
+  }
+  to {
+    opacity: 1;
+    margin-top: 0;
+  }
+}
+
+.info-tip-popup.info-tip-surface {
+  border: 1px solid color-mix(in srgb, var(--border-strong) 84%, var(--border));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--panel) 98%, var(--background));
+  color: var(--foreground);
+  padding: 0.55rem 0.78rem;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  box-shadow:
+    0 14px 32px -8px rgba(44, 34, 24, 0.16),
+    0 4px 10px -2px rgba(44, 34, 24, 0.08);
+  backdrop-filter: blur(10px);
+  animation: info-tip-surface-in-top 150ms var(--ease-standard, ease) both;
+}
+
+.info-tip-popup.info-tip-surface[data-placement="bottom"] {
+  animation-name: info-tip-surface-in-bottom;
+}
+
+.info-tip-popup.info-tip-surface.info-tip-popup-wide {
+  max-width: min(26rem, calc(100vw - 2rem));
+  padding: 0.7rem 0.9rem;
+  font-size: 0.8125rem;
+  line-height: 1.62;
+  white-space: pre-line;
+}
+
+.info-tip-popup.info-tip-surface::after {
+  width: 0.52rem;
+  height: 0.52rem;
+  top: calc(100% - 0.28rem);
+  bottom: auto;
+  left: calc(50% + var(--info-tip-arrow-x, 0px));
+  transform: translateX(-50%) rotate(45deg);
+  border: 0;
+  border-right: 1px solid color-mix(in srgb, var(--border-strong) 84%, var(--border));
+  border-bottom: 1px solid color-mix(in srgb, var(--border-strong) 84%, var(--border));
+  background: color-mix(in srgb, var(--panel) 98%, var(--background));
+}
+
+.info-tip-popup.info-tip-surface[data-placement="bottom"]::after {
+  top: auto;
+  bottom: calc(100% - 0.28rem);
+  border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border-strong) 84%, var(--border));
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 84%, var(--border));
+  background: color-mix(in srgb, var(--panel) 98%, var(--background));
+}
+
+.dark .info-tip-popup.info-tip-surface {
+  border-color: color-mix(in srgb, var(--border-strong) 90%, var(--border));
+  background: color-mix(in srgb, var(--panel) 96%, var(--soft));
+  color: var(--foreground);
+  box-shadow:
+    0 18px 38px -8px rgba(12, 9, 7, 0.58),
+    0 4px 12px -2px rgba(12, 9, 7, 0.34);
+}
+
+.dark .info-tip-popup.info-tip-surface::after {
+  border-right-color: color-mix(in srgb, var(--border-strong) 90%, var(--border));
+  border-bottom-color: color-mix(in srgb, var(--border-strong) 90%, var(--border));
+  background: color-mix(in srgb, var(--panel) 96%, var(--soft));
+}
+
+.dark .info-tip-popup.info-tip-surface[data-placement="bottom"]::after {
+  border-left-color: color-mix(in srgb, var(--border-strong) 90%, var(--border));
+  border-top-color: color-mix(in srgb, var(--border-strong) 90%, var(--border));
+  background: color-mix(in srgb, var(--panel) 96%, var(--soft));
+}
+
+/* Webhooks 列表在 1440px 常规桌面视口下完整舒展显示，避免横向滚动与表头半截断字 */
+.webhooks-panel .data-table th,
+.webhooks-panel .data-table td {
+  padding-inline: 0.62rem;
+}
+
+.webhooks-panel .data-table th[data-column-key="name"],
+.webhooks-panel .data-table td[data-column-key="name"] {
+  min-width: 8.5rem !important;
+}
+
+.webhooks-panel .data-table th[data-column-key="url"],
+.webhooks-panel .data-table td[data-column-key="url"] {
+  min-width: 14rem !important;
+}
+
+.webhooks-panel .data-table th[data-column-key="scope"],
+.webhooks-panel .data-table td[data-column-key="scope"] {
+  width: 5rem !important;
+}
+
+.webhooks-panel .data-table th[data-column-key="enabled"],
+.webhooks-panel .data-table td[data-column-key="enabled"] {
+  width: 4.5rem !important;
+}
+
+.webhooks-panel .data-table th[data-column-key="failures"],
+.webhooks-panel .data-table td[data-column-key="failures"] {
+  width: 4.25rem !important;
+}
+
+.webhooks-panel .data-table th[data-column-key="last-success"],
+.webhooks-panel .data-table td[data-column-key="last-success"],
+.webhooks-panel .data-table th[data-column-key="last-failure"],
+.webhooks-panel .data-table td[data-column-key="last-failure"] {
+  width: 5.75rem !important;
+}
+
+.webhooks-panel .data-table th[data-column-key="created"],
+.webhooks-panel .data-table td[data-column-key="created"] {
+  width: 5.5rem !important;
+}
+
+.webhooks-panel .data-table th[data-column-key="secret"],
+.webhooks-panel .data-table td[data-column-key="secret"] {
+  width: 5.25rem !important;
+}
+
+.webhooks-panel .data-table th[data-column-key="actions"],
+.webhooks-panel .data-table td[data-column-key="actions"] {
+  min-width: 11.5rem !important;
+  padding-inline: 0.5rem;
+}
+
+.webhooks-panel .data-table td[data-column-key="actions"] .icon-btn {
+  width: 1.85rem;
+  min-width: 1.85rem;
+}
+
 .table-select {
   display: inline-flex;
   min-width: 1.5rem;
@@ -1718,7 +1962,12 @@
 
   .modal-backdrop,
   .modal-panel,
-  .success-burst-label {
+  .success-burst-label,
+  .info-tip-popup.info-tip-surface {
     animation: none;
+  }
+
+  .info-tip.info-tip-trigger {
+    transition: none;
   }
 }

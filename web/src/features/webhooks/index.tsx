@@ -17,7 +17,7 @@ import { WebhookDeliveriesDialog } from './components/WebhookDeliveriesDialog';
 import { WebhookSecretCard } from './components/WebhookSecretCard';
 import { useText } from '../../locales';
 import { useTableUrlState } from '../../hooks/useTableUrlState';
-import { ConfirmModal, EmptyState, PaginationControls } from '../../components/shared';
+import { ConfirmModal, EmptyState, InfoTip, PaginationControls } from '../../components/shared';
 import { Button, PageHeader, Panel } from '../../components/ui';
 import '../../styles/automation.css';
 
@@ -111,10 +111,19 @@ export function WebhooksFeature() {
 
   return (
     <div className="grid gap-4">
-      <Panel>
+      <Panel className="webhooks-panel">
         <PageHeader
           className="api-key-panel-header"
-          title={text.webhooks.title}
+          title={
+            <span className="page-title-with-tip">
+              <span>{text.webhooks.title}</span>
+              <InfoTip
+                wide
+                label={text.common.helpFor.replace('{title}', text.webhooks.title)}
+                text={text.webhooks.desc}
+              />
+            </span>
+          }
           description={`${webhooks.data?.total ?? 0} ${text.webhooks.count}`}
           actions={
             <Button variant="primary" onClick={() => setEditorTarget('new')} leadingIcon={<Plus size={16} />}>
@@ -122,7 +131,6 @@ export function WebhooksFeature() {
             </Button>
           }
         />
-        <p className="api-key-helper">{text.webhooks.desc}</p>
         {oneTimeSecret && <WebhookSecretCard endpoint={oneTimeSecret} onClose={() => setOneTimeSecret(null)} />}
         {webhooks.isError ? (
           <EmptyState label={webhooks.error.message} />

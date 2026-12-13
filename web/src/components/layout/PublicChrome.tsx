@@ -3,6 +3,7 @@ import { CircleUserRound, Github } from 'lucide-react';
 import { useText } from '../../locales';
 import { PUBLIC_NAV_ITEMS, type PublicNavId } from '../../lib/publicNav';
 import { AppLogo } from '../shared/AppLogo';
+import { BackToTopButton } from '../shared/BackToTopButton';
 import { PublicHeaderTools } from './PublicHeaderTools';
 import '../../styles/auth.css';
 import '../../styles/layout.css';
@@ -104,6 +105,7 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
           <span>&copy; {new Date().getFullYear()} JoveMail</span>
         </div>
       </footer>
+      <BackToTopButton />
     </div>
   );
 }

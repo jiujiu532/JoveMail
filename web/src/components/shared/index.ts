@@ -33,8 +33,12 @@ export { InfoTip } from './InfoTip';
 export { HelpPanel, TitleWithHelp } from './HelpPanel';
 export { UserAvatar } from './UserAvatar';
 export { SenderBrandAvatar } from './SenderBrandAvatar';
+export { BackToTopButton } from './BackToTopButton';
+export type { BackToTopButtonProps } from './BackToTopButton';
 export { DateRangePicker } from './DateRangePicker';
 export type { DateRangePickerProps } from './DateRangePicker';
+export { DateTimePicker } from './DateTimePicker';
+export type { DateTimePickerProps } from './DateTimePicker';
 export {
   countDateRangeDays,
   createCurrentMonthDateRange,

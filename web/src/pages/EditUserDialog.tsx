@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { PlanDTO, QuotaDimensionLabelKey, User } from '../api';
 import { api } from '../api';
 import { useText } from '../locales';
-import { DialogShell, IconButton, InfoTip, LoadingIndicator, SelectDropdown } from '../components/shared';
+import { DateTimePicker, DialogShell, IconButton, InfoTip, LoadingIndicator, SelectDropdown } from '../components/shared';
 import { Switch } from '../components/ui';
 import { queryKeys } from '../lib/queryKeys';
 import {
@@ -192,11 +192,10 @@ export function EditUserDialog({
               </label>
               <label className="user-form-field">
                 <span>{text.users.planExpires}</span>
-                <input
-                  className="input"
-                  type="datetime-local"
+                <DateTimePicker
                   value={form.plan_expires_at}
-                  onChange={(event) => set('plan_expires_at', event.target.value)}
+                  onChange={(value) => set('plan_expires_at', value)}
+                  ariaLabel={text.users.planExpires}
                   disabled={!form.plan_id}
                 />
               </label>
@@ -232,12 +231,11 @@ export function EditUserDialog({
                       value={row.limit}
                       onChange={(event) => setOverrideRow(index, 'limit', event.target.value)}
                     />
-                    <input
-                      className="input user-override-expiry"
-                      type="datetime-local"
-                      aria-label={text.users.overrideExpiryLabel}
+                    <DateTimePicker
+                      className="user-override-expiry"
+                      ariaLabel={text.users.overrideExpiryLabel}
                       value={row.expires_at}
-                      onChange={(event) => setOverrideRow(index, 'expires_at', event.target.value)}
+                      onChange={(value) => setOverrideRow(index, 'expires_at', value)}
                     />
                     <input
                       className="input user-override-note"

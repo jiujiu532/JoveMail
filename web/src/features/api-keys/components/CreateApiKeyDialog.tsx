@@ -5,7 +5,7 @@ import { Copy, Gauge, KeyRound, ShieldAlert, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { QuotaUsageItem } from '../../../api';
 import { api } from '../../../api';
-import { DialogShell, IconButton, InfoTip, LoadingIndicator, QuotaBlockNotice } from '../../../components/shared';
+import { DateTimePicker, DialogShell, IconButton, InfoTip, LoadingIndicator, QuotaBlockNotice } from '../../../components/shared';
 import { Button, Input } from '../../../components/ui';
 import { copy } from '../../../lib/clipboard';
 import { cn } from '../../../lib/utils';
@@ -247,11 +247,11 @@ export function CreateApiKeyDialog({
         <div className="api-key-limit-grid">
           <label className="api-key-field">
             <span>{text.apiKeys.expiresAt}</span>
-            <Input
-              type="datetime-local"
+            <DateTimePicker
               value={expiresAt}
               disabled={expiresNever}
-              onChange={(event) => setExpiresAt(event.target.value)}
+              onChange={setExpiresAt}
+              ariaLabel={text.apiKeys.expiresAt}
               required={!expiresNever}
             />
           </label>

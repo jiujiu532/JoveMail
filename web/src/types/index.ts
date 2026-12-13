@@ -17,6 +17,8 @@ export type TimeseriesStats = {
   messages: number[];
   message_totals?: number[];
   new_messages?: number[];
+  new_remote_messages?: number[];
+  new_public_messages?: number[];
   domains: number[];
   new_domains?: number[];
   mailboxes?: number[];

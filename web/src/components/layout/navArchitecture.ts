@@ -60,7 +60,7 @@ type NavSections = {
 
 const workspaceGroups: {
   title: keyof LocaleText['navGroup'];
-  items: (LeafDef & { gate?: keyof MailPlaneNavFlags })[];
+  items: ((LeafDef | HubDef) & { gate?: keyof MailPlaneNavFlags })[];
 }[] = [
   { title: 'overview', items: [{ page: 'dashboard', icon: LayoutDashboard }] },
   {
@@ -77,6 +77,15 @@ const workspaceGroups: {
       { page: 'domain-management', icon: Globe2 },
       { page: 'external-accounts', icon: Unplug },
       { page: 'share-links', icon: Share2 },
+      {
+        id: 'billing',
+        icon: Wallet,
+        tabs: [
+          { page: 'pricing', icon: Wallet },
+          { page: 'billing', icon: ReceiptText },
+          { page: 'redeem', icon: Ticket },
+        ],
+      },
     ],
   },
   {
@@ -91,15 +100,6 @@ const workspaceGroups: {
 ];
 
 const workspaceFooter: (LeafDef | HubDef)[] = [
-  {
-    id: 'billing',
-    icon: Wallet,
-    tabs: [
-      { page: 'pricing', icon: Wallet },
-      { page: 'billing', icon: ReceiptText },
-      { page: 'redeem', icon: Ticket },
-    ],
-  },
   { page: 'feedback', icon: MessageSquare },
 ];
 
@@ -161,7 +161,11 @@ const adminItems: (LeafDef | HubDef)[] = [
 
 // 中心不占用新路由。首个页签是侧栏落点，任一子页都能反查同一个中心。
 const hubByPage = new Map<Page, HubDef>();
-for (const entry of [...workspaceFooter, ...adminItems]) {
+for (const entry of [
+  ...workspaceGroups.flatMap((group) => group.items),
+  ...workspaceFooter,
+  ...adminItems,
+]) {
   if ('tabs' in entry) {
     for (const tab of entry.tabs) hubByPage.set(tab.page, entry);
   }
@@ -169,7 +173,13 @@ for (const entry of [...workspaceFooter, ...adminItems]) {
 
 const workspaceGroupByPage = new Map<Page, keyof LocaleText['navGroup']>();
 for (const group of workspaceGroups) {
-  for (const item of group.items) workspaceGroupByPage.set(item.page, group.title);
+  for (const item of group.items) {
+    if ('tabs' in item) {
+      for (const tab of item.tabs) workspaceGroupByPage.set(tab.page, group.title);
+    } else {
+      workspaceGroupByPage.set(item.page, group.title);
+    }
+  }
 }
 
 function navItem(entry: LeafDef | HubDef, text: LocaleText): NavItem {

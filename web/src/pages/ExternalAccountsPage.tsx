@@ -507,7 +507,7 @@ export function ExternalAccountsPage() {
           <ChevronDown size={16} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
         </summary>
         <div className="external-tools-body">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
             <SegmentedTabs
               size="sm"
               value={toolsFamily}
@@ -518,16 +518,18 @@ export function ExternalAccountsPage() {
               ]}
               onValueChange={(value) => setToolsFamily(value as RemoteFamily)}
             />
-            <span className="text-xs text-[var(--muted)]">
+            <span className="font-mono text-xs tabular-nums text-[var(--muted)]">
               {labels.externalAccountCount.replace('{count}', String(toolsFamilyCount))}
             </span>
           </div>
-          <RefreshJobsPanel
-            family={toolsFamily}
-            selectedConnectionIds={toolsFamily === 'gmail' ? selectedGmailIds : selectedOutlookIds}
-            canCreate={toolsFamilyCount > 0}
-          />
-          {toolsFamily === 'outlook' ? <AutoAuthJobsPanel family="outlook" /> : null}
+          <div className="grid gap-4">
+            <RefreshJobsPanel
+              family={toolsFamily}
+              selectedConnectionIds={toolsFamily === 'gmail' ? selectedGmailIds : selectedOutlookIds}
+              canCreate={toolsFamilyCount > 0}
+            />
+            {toolsFamily === 'outlook' ? <AutoAuthJobsPanel family="outlook" /> : null}
+          </div>
         </div>
       </details>
 

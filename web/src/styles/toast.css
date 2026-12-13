@@ -1,0 +1,190 @@
+/* 全局顶部居中暖调 Toast 样式：适配暖牛皮纸（亮色）与暖咖暗房（暗色）语义色阶 */
+
+[data-sonner-toaster] {
+  --width: min(26rem, calc(100vw - 2rem));
+  font-family: var(--font-sans);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast {
+  --app-toast-accent: var(--focus);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: max-content;
+  min-width: 15.5rem;
+  max-width: min(26rem, calc(100vw - 2rem));
+  padding: 0.68rem 2.2rem 0.68rem 0.9rem;
+  gap: 0.6rem;
+  border-radius: 0.78rem;
+  border: 1px solid color-mix(in srgb, var(--app-toast-accent) 26%, var(--border));
+  background: color-mix(in srgb, var(--app-toast-accent) 7%, var(--panel));
+  color: var(--foreground);
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--app-toast-accent) 78%, transparent),
+    0 12px 30px -8px rgba(44, 34, 24, 0.16),
+    0 3px 8px -2px rgba(44, 34, 24, 0.08);
+  backdrop-filter: blur(12px);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  align-items: center;
+}
+
+/* 暗色（暖咖暗房）：更深暖黑褐浮影 + 柔和语义微光混色 */
+.dark [data-sonner-toaster] [data-sonner-toast].app-toast,
+[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast {
+  border-color: color-mix(in srgb, var(--app-toast-accent) 34%, var(--border-strong));
+  background: color-mix(in srgb, var(--app-toast-accent) 12%, var(--panel));
+  color: var(--foreground);
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--app-toast-accent) 84%, transparent),
+    0 16px 36px -8px rgba(12, 9, 7, 0.56),
+    0 4px 12px -2px rgba(12, 9, 7, 0.34);
+}
+
+/* 四态语义主色映射 */
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-type='success'] {
+  --app-toast-accent: var(--good);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-type='error'] {
+  --app-toast-accent: var(--bad);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-type='warning'] {
+  --app-toast-accent: var(--warn);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-type='info'],
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-type='default'],
+[data-sonner-toaster] [data-sonner-toast].app-toast[data-type='normal'] {
+  --app-toast-accent: var(--focus);
+}
+
+/* 语义图标配柔光圆形底圈 */
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-icon].app-toast-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  margin: 0;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--app-toast-accent) 14%, transparent);
+  color: var(--app-toast-accent);
+}
+
+.dark [data-sonner-toaster] [data-sonner-toast].app-toast [data-icon].app-toast-icon,
+[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast [data-icon].app-toast-icon {
+  background: color-mix(in srgb, var(--app-toast-accent) 18%, transparent);
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-icon].app-toast-icon svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0;
+}
+
+/* 文案层级 */
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-title].app-toast-title {
+  color: var(--foreground);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.42;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-description].app-toast-desc {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+/* 关闭按钮：重定位至卡片内部右侧垂直居中，去除凸出圆框 */
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close,
+[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast [data-close-button].app-toast-close,
+.dark [data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close {
+  position: absolute;
+  left: auto;
+  right: 0.55rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 0;
+  border-radius: 0.42rem;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  opacity: 0.74;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast:hover [data-close-button].app-toast-close:hover,
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  color: var(--foreground);
+  opacity: 1;
+}
+
+[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast:hover [data-close-button].app-toast-close:hover,
+[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast [data-close-button].app-toast-close:hover,
+.dark [data-sonner-toaster] [data-sonner-toast].app-toast:hover [data-close-button].app-toast-close:hover,
+.dark [data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+  color: var(--foreground);
+  opacity: 1;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--focus-soft);
+  color: var(--foreground);
+  opacity: 1;
+}
+
+/* 交互按钮暖色适配 */
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-button].app-toast-action {
+  height: 1.65rem;
+  padding: 0 0.6rem;
+  border-radius: 0.42rem;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast [data-cancel].app-toast-cancel {
+  height: 1.65rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.42rem;
+  background: var(--soft);
+  color: var(--foreground);
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+
+[data-sonner-toaster] [data-sonner-toast].app-toast:focus-visible {
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--app-toast-accent) 78%, transparent),
+    0 12px 30px -8px rgba(44, 34, 24, 0.16),
+    0 0 0 2px var(--focus-soft);
+}
+
+@media (max-width: 600px) {
+  [data-sonner-toaster] [data-sonner-toast].app-toast {
+    width: min(26rem, calc(100vw - 1.25rem));
+    min-width: 0;
+    max-width: calc(100vw - 1.25rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close {
+    transition: none;
+  }
+}

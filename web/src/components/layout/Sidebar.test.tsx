@@ -99,10 +99,9 @@ describe('Sidebar', () => {
     renderSidebar(<Sidebar user={user} visiblePage="dashboard" />);
     expect(container.querySelector('.sidebar-mode-switcher')).toBeNull();
     expect(container.querySelectorAll('.sidebar-nav-group')).toHaveLength(4);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(11);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(12);
     expect(container.querySelector('.sidebar-nav .sidebar-footer')).toBeNull();
     expect(buttons('.sidebar-footer .nav-item').map((item) => item.textContent)).toEqual([
-      '套餐与账单',
       '反馈与支持',
     ]);
     expect(buttons('[aria-current="page"]')[0].textContent).toBe('仪表盘');
@@ -115,10 +114,10 @@ describe('Sidebar', () => {
       public_enabled: false,
     });
     renderSidebar(<Sidebar user={user} visiblePage="billing" />);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(8);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(9);
     expect(container.textContent).toContain('外部邮箱');
     expect(container.textContent).not.toContain('收件工作区');
-    expect(buttons('.sidebar-footer [aria-current="page"]')[0].textContent).toBe('套餐与账单');
+    expect(buttons('.sidebar-nav [aria-current="page"]')[0].textContent).toBe('套餐与账单');
     click('套餐与账单');
     expect(window.location.hash).toBe('#/pricing');
   });

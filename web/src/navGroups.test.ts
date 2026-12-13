@@ -40,14 +40,24 @@ const admin = userOf('admin');
 const workspaceGroups: Page[][] = [
   ['dashboard'],
   ['inbox', 'advanced-mailboxes', 'public-mailboxes'],
-  ['domain-management', 'external-accounts', 'share-links'],
+  ['domain-management', 'external-accounts', 'share-links', 'pricing'],
   ['api-keys', 'webhooks', 'extractor-rules', 'api-docs'],
 ];
 const workspacePages: Page[] = [
-  ...workspaceGroups.flat(),
+  'dashboard',
+  'inbox',
+  'advanced-mailboxes',
+  'public-mailboxes',
+  'domain-management',
+  'external-accounts',
+  'share-links',
   'pricing',
   'billing',
   'redeem',
+  'api-keys',
+  'webhooks',
+  'extractor-rules',
+  'api-docs',
   'feedback',
 ];
 const adminPages: Page[] = [
@@ -63,7 +73,7 @@ function pages(items: NavItem[]) {
 }
 
 describe('console navigation', () => {
-  it('keeps eleven primary workspace destinations and two footer shortcuts for both roles', () => {
+  it('keeps twelve primary workspace destinations (with billing in assets) and one footer shortcut for both roles', () => {
     const workspace = getConsoleNavSections(user, 'workspace', zhCN);
     expect(getConsoleNavSections(admin, 'workspace', zhCN)).toEqual(workspace);
     expect(workspace.mainGroups.map(({ title }) => title)).toEqual([
@@ -74,7 +84,6 @@ describe('console navigation', () => {
     ]);
     expect(workspace.mainGroups.map(({ items }) => pages(items))).toEqual(workspaceGroups);
     expect(workspace.footerItems).toMatchObject([
-      { page: 'pricing', label: '套餐与账单' },
       { page: 'feedback', label: '反馈与支持' },
     ]);
   });

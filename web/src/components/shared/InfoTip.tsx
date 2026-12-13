@@ -1,5 +1,4 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useCallback, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { CircleHelp } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useText } from '../../locales';
 
@@ -122,7 +121,7 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
   return (
     <span
       ref={iconRef}
-      className={`info-tip ${active ? 'info-tip-active' : ''}`}
+      className={`info-tip info-tip-trigger ${active ? 'info-tip-active' : ''}`}
       onMouseEnter={() => { hoverRef.current = true; setVisible(true); }}
       onMouseLeave={() => { hoverRef.current = false; if (!pinned) setVisible(false); }}
       onClick={(event) => { event.stopPropagation(); togglePinned(); }}
@@ -133,13 +132,29 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
       aria-describedby={show ? tooltipId : undefined}
       aria-expanded={show}
     >
-      <CircleHelp size={14} strokeWidth={2} />
+      <svg
+        className="info-tip-glyph"
+        width="11"
+        height="11"
+        viewBox="0 0 12 12"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M4.2 4.35a1.85 1.85 0 0 1 3.58.62c0 1.25-1.78 1.53-1.78 2.63"
+          stroke="currentColor"
+          strokeWidth="1.55"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="6" cy="9.65" r="0.8" fill="currentColor" />
+      </svg>
       {show && createPortal(
         <div
           ref={popupRef}
           id={tooltipId}
           role="tooltip"
-          className={`info-tip-popup ${wide ? 'info-tip-popup-wide' : ''} ${pinned ? 'info-tip-popup-pinned' : ''}`}
+          className={`info-tip-popup info-tip-surface ${wide ? 'info-tip-popup-wide' : ''} ${pinned ? 'info-tip-popup-pinned' : ''}`}
           data-placement={placement}
           style={pos}
         >

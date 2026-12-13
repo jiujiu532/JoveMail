@@ -351,6 +351,8 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 	labels := make([]string, days)
 	messages := make([]int64, days)
 	messageTotals := make([]int64, days)
+	newRemoteMessages := make([]int64, days)
+	newPublicMessages := make([]int64, days)
 	apiCalls := make([]int64, days)
 	domains := make([]int64, days)
 	newDomains := make([]int64, days)
@@ -372,7 +374,9 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 		labels[i] = dayStart.Format("2006-01-02")
 
 		messageAdded := messageAdds[i]
-		var apiCount, domainAdded, mailboxAdded, userAdded int64
+		var remoteAdded, publicAdded, apiCount, domainAdded, mailboxAdded, userAdded int64
+		remoteMessageScope(h.DB).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&remoteAdded)
+		publicMailboxMessageScope(h.DB).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&publicAdded)
 		h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&apiCount)
 		h.DB.Model(&models.Domain{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&domainAdded)
 		h.DB.Model(&models.Mailbox{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&mailboxAdded)
@@ -384,6 +388,8 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 		runningUsers += userAdded
 		messages[i] = messageAdded
 		messageTotals[i] = runningMessages
+		newRemoteMessages[i] = remoteAdded
+		newPublicMessages[i] = publicAdded
 		apiCalls[i] = apiCount
 		newDomains[i] = domainAdded
 		domains[i] = runningDomains
@@ -394,17 +400,19 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 	}
 
 	return gin.H{
-		"days":           labels,
-		"messages":       messages,
-		"message_totals": messageTotals,
-		"new_messages":   messages,
-		"domains":        domains,
-		"new_domains":    newDomains,
-		"mailboxes":      mailboxes,
-		"new_mailboxes":  newMailboxes,
-		"users":          users,
-		"new_users":      newUsers,
-		"api_calls":      apiCalls,
+		"days":                labels,
+		"messages":            messages,
+		"message_totals":      messageTotals,
+		"new_messages":        messages,
+		"new_remote_messages": newRemoteMessages,
+		"new_public_messages": newPublicMessages,
+		"domains":             domains,
+		"new_domains":         newDomains,
+		"mailboxes":           mailboxes,
+		"new_mailboxes":       newMailboxes,
+		"users":               users,
+		"new_users":           newUsers,
+		"api_calls":           apiCalls,
 	}
 }
 

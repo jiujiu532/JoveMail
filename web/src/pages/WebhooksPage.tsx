@@ -9,7 +9,7 @@ import { copy } from '../lib/clipboard';
 import { queryKeys } from '../lib/queryKeys';
 import { relativeTime } from '../lib/display';
 import { useCopyState } from '../hooks/useCopyState';
-import { ConfirmModal, DataTable, DialogShell, EmptyState, IconButton, PaginationControls } from '../components/shared';
+import { ConfirmModal, DataTable, DialogShell, EmptyState, IconButton, InfoTip, PaginationControls } from '../components/shared';
 import { Switch } from '../components/ui';
 
 const WEBHOOK_PER_PAGE = 10;
@@ -80,10 +80,19 @@ export function WebhooksPage() {
 
   return (
     <div className="grid gap-4">
-      <section className="panel">
+      <section className="panel webhooks-panel">
         <div className="panel-header api-key-panel-header">
           <div>
-            <h2>{text.webhooks.title}</h2>
+            <h2>
+              <span className="page-title-with-tip">
+                <span>{text.webhooks.title}</span>
+                <InfoTip
+                  wide
+                  label={text.common.helpFor.replace('{title}', text.webhooks.title)}
+                  text={text.webhooks.desc}
+                />
+              </span>
+            </h2>
             <p>{webhooks.data?.total ?? 0} {text.webhooks.count}</p>
           </div>
           <button className="btn-primary" onClick={() => setEditorTarget('new')}>
@@ -91,7 +100,6 @@ export function WebhooksPage() {
             {text.webhooks.createButton}
           </button>
         </div>
-        <p className="api-key-helper">{text.webhooks.desc}</p>
         {oneTimeSecret && <OneTimeSecretCard endpoint={oneTimeSecret} onClose={() => setOneTimeSecret(null)} />}
         {webhooks.isError ? (
           <EmptyState label={webhooks.error.message} />
@@ -99,15 +107,15 @@ export function WebhooksPage() {
           <DataTable
             ariaLabel={text.webhooks.title}
             columns={[
-              { key: 'name', header: text.webhooks.name, minWidth: '10rem' },
-              { key: 'url', header: text.webhooks.url, minWidth: '18rem' },
-              { key: 'scope', header: text.webhooks.scope, align: 'center', width: '8rem' },
-              { key: 'enabled', header: text.webhooks.enabled, align: 'center', width: '7rem' },
-              { key: 'failures', header: text.webhooks.failures, align: 'right', width: '6rem' },
-              { key: 'last-success', header: text.webhooks.lastSuccess, width: '8rem' },
-              { key: 'last-failure', header: text.webhooks.lastFailure, width: '8rem' },
-              { key: 'secret', header: text.webhooks.secret, width: '9rem' },
-              { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '16rem' }
+              { key: 'name', header: text.webhooks.name, minWidth: '8.5rem' },
+              { key: 'url', header: text.webhooks.url, minWidth: '14rem' },
+              { key: 'scope', header: text.webhooks.scope, align: 'center', width: '5.5rem' },
+              { key: 'enabled', header: text.webhooks.enabled, align: 'center', width: '4.75rem' },
+              { key: 'failures', header: text.webhooks.failures, align: 'right', width: '4.5rem' },
+              { key: 'last-success', header: text.webhooks.lastSuccess, width: '6rem' },
+              { key: 'last-failure', header: text.webhooks.lastFailure, width: '6rem' },
+              { key: 'secret', header: text.webhooks.secret, width: '6rem' },
+              { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '11.5rem' }
             ]}
             emptyLabel={webhooks.isLoading ? text.common.loading : text.webhooks.empty}
             rows={(webhooks.data?.items || []).map((endpoint) => ({

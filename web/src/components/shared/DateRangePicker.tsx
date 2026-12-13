@@ -10,6 +10,7 @@ import {
 } from '../../lib/dateRange';
 import { cn } from '../../lib/utils';
 import { useText } from '../../locales';
+import { useAppStore } from '../../store';
 import { FloatingDropdown } from './FloatingDropdown';
 import '../../styles/date-range-picker.css';
 
@@ -39,6 +40,23 @@ const EN_MONTH_NAMES = [
   'November',
   'December'
 ] as const;
+
+const EN_SHORT_MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec'
+] as const;
+
+const YEAR_PAGE_SIZE = 12;
 
 const DEFAULT_MAX_SPAN_DAYS = 366;
 
@@ -88,13 +106,19 @@ export function DateRangePicker({
   disabled = false
 }: DateRangePickerProps) {
   const text = useText();
+  const language = useAppStore((state) => state.language);
+  const isEnglish = language === 'en-US';
   const [open, setOpen] = useState(false);
   const [draftStart, setDraftStart] = useState<string | null>(null);
   const [hoverDate, setHoverDate] = useState<string | null>(null);
   const [spanError, setSpanError] = useState(false);
+  const [ymPanel, setYmPanel] = useState<'year' | 'month' | null>(null);
 
   const todayISO = formatLocalDate(new Date());
+  const todayDate = useMemo(() => parseLocalDate(todayISO) || new Date(), [todayISO]);
   const effectiveMaxISO = maxDate ?? todayISO;
+  const maxDateObj = useMemo(() => parseLocalDate(effectiveMaxISO), [effectiveMaxISO]);
+  const minDateObj = useMemo(() => (minDate ? parseLocalDate(minDate) : null), [minDate]);
 
   const anchorMonthFromValue = useCallback((range: DateRangeValue) => {
     const endDate = parseLocalDate(range.end) || parseLocalDate(effectiveMaxISO) || new Date();
@@ -102,6 +126,7 @@ export function DateRangePicker({
   }, [effectiveMaxISO]);
 
   const [viewMonth, setViewMonth] = useState<{ year: number; monthIndex: number }>(() => anchorMonthFromValue(value));
+  const [yearPageStart, setYearPageStart] = useState<number>(() => viewMonth.year - (YEAR_PAGE_SIZE - 1));
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const dialogId = useId();
@@ -111,6 +136,7 @@ export function DateRangePicker({
     setDraftStart(null);
     setHoverDate(null);
     setSpanError(false);
+    setYmPanel(null);
     if (refocusTrigger) {
       triggerRef.current?.focus();
     }
@@ -129,6 +155,10 @@ export function DateRangePicker({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (ymPanel !== null) {
+          setYmPanel(null);
+          return;
+        }
         closePopover(true);
       }
     };
@@ -139,7 +169,7 @@ export function DateRangePicker({
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [closePopover, open]);
+  }, [closePopover, open, ymPanel]);
 
   const toggleOpen = () => {
     if (disabled) return;
@@ -151,6 +181,7 @@ export function DateRangePicker({
     setDraftStart(null);
     setHoverDate(null);
     setSpanError(false);
+    setYmPanel(null);
     setOpen(true);
   };
 
@@ -196,20 +227,75 @@ export function DateRangePicker({
   }, [minDate, viewMonth.monthIndex, viewMonth.year]);
 
   const shiftMonth = (delta: -1 | 1) => {
+    setYmPanel(null);
     setViewMonth((prev) => {
       const shifted = new Date(prev.year, prev.monthIndex + delta, 1);
       return { year: shifted.getFullYear(), monthIndex: shifted.getMonth() };
     });
   };
 
+  const minYear = minDateObj?.getFullYear();
+  const maxYear = maxDateObj?.getFullYear();
+
+  const toggleYmPanel = (panel: 'year' | 'month') => {
+    setYmPanel((current) => {
+      if (current === panel) return null;
+      if (panel === 'year') {
+        let start = maxYear !== undefined ? Math.min(viewMonth.year - 6, maxYear - (YEAR_PAGE_SIZE - 1)) : viewMonth.year - 5;
+        if (viewMonth.year < start) start = viewMonth.year;
+        if (viewMonth.year > start + YEAR_PAGE_SIZE - 1) start = viewMonth.year - (YEAR_PAGE_SIZE - 1);
+        if (minYear !== undefined && start < minYear) start = minYear;
+        setYearPageStart(start);
+      }
+      return panel;
+    });
+  };
+
+  const canPrevYearPage = minYear === undefined || yearPageStart > minYear;
+  const canNextYearPage = maxYear === undefined || yearPageStart + YEAR_PAGE_SIZE - 1 < maxYear;
+
+  const yearOptions = useMemo(() => (
+    Array.from({ length: YEAR_PAGE_SIZE }, (_, index) => {
+      const year = yearPageStart + index;
+      const yearFirst = formatLocalDate(new Date(year, 0, 1));
+      const yearLast = formatLocalDate(new Date(year, 11, 31));
+      const isDisabled = yearFirst > effectiveMaxISO || (minDate !== undefined && yearLast < minDate);
+      return { year, disabled: isDisabled };
+    })
+  ), [effectiveMaxISO, minDate, yearPageStart]);
+
+  const monthOptions = useMemo(() => (
+    Array.from({ length: 12 }, (_, monthIndex) => {
+      const monthFirst = formatLocalDate(new Date(viewMonth.year, monthIndex, 1));
+      const monthLast = formatLocalDate(new Date(viewMonth.year, monthIndex + 1, 0));
+      const isDisabled = monthFirst > effectiveMaxISO || (minDate !== undefined && monthLast < minDate);
+      const label = isEnglish ? EN_SHORT_MONTH_NAMES[monthIndex] : `${monthIndex + 1}月`;
+      return { monthIndex, label, disabled: isDisabled };
+    })
+  ), [effectiveMaxISO, isEnglish, minDate, viewMonth.year]);
+
+  const handleSelectYear = (year: number) => {
+    const firstAllowedMonth = minDateObj && year === minDateObj.getFullYear() ? minDateObj.getMonth() : 0;
+    const lastAllowedMonth = maxDateObj && year === maxDateObj.getFullYear() ? maxDateObj.getMonth() : 11;
+    const clampedMonth = Math.min(Math.max(viewMonth.monthIndex, firstAllowedMonth), lastAllowedMonth);
+    setViewMonth({ year, monthIndex: clampedMonth });
+    setYmPanel(null);
+  };
+
+  const handleSelectMonth = (monthIndex: number) => {
+    setViewMonth((prev) => ({ year: prev.year, monthIndex }));
+    setYmPanel(null);
+  };
+
+  const currentMonthName = EN_MONTH_NAMES[viewMonth.monthIndex] ?? String(viewMonth.monthIndex + 1);
+
   const monthHeading = useMemo(() => {
     const monthNumber = viewMonth.monthIndex + 1;
-    const monthName = EN_MONTH_NAMES[viewMonth.monthIndex] ?? String(monthNumber);
     return text.dateRange.monthTitle
       .replace('{year}', String(viewMonth.year))
       .replace('{month}', String(monthNumber))
-      .replace('{monthName}', monthName);
-  }, [text.dateRange.monthTitle, viewMonth.monthIndex, viewMonth.year]);
+      .replace('{monthName}', currentMonthName);
+  }, [currentMonthName, text.dateRange.monthTitle, viewMonth.monthIndex, viewMonth.year]);
 
   const handleSelectPreset = (range: DateRangeValue) => {
     onChange(range);
@@ -308,7 +394,77 @@ export function DateRangePicker({
           >
             <ChevronLeft size={15} aria-hidden="true" />
           </button>
-          <span className="date-range-month-label">{monthHeading}</span>
+          <div className="date-range-month-label">
+            {isEnglish ? (
+              <>
+                <button
+                  type="button"
+                  className={cn('date-ym-trigger', ymPanel === 'month' && 'is-active')}
+                  aria-label="Select month"
+                  aria-expanded={ymPanel === 'month'}
+                  onClick={() => toggleYmPanel('month')}
+                >
+                  <span>{currentMonthName}</span>
+                  <ChevronDown
+                    size={13}
+                    className="date-ym-caret"
+                    data-open={ymPanel === 'month' ? 'true' : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+                <span className="date-ym-sr-space" aria-hidden="true"> </span>
+                <button
+                  type="button"
+                  className={cn('date-ym-trigger', ymPanel === 'year' && 'is-active')}
+                  aria-label="Select year"
+                  aria-expanded={ymPanel === 'year'}
+                  onClick={() => toggleYmPanel('year')}
+                >
+                  <span>{viewMonth.year}</span>
+                  <ChevronDown
+                    size={13}
+                    className="date-ym-caret"
+                    data-open={ymPanel === 'year' ? 'true' : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={cn('date-ym-trigger', ymPanel === 'year' && 'is-active')}
+                  aria-label="选择年份"
+                  aria-expanded={ymPanel === 'year'}
+                  onClick={() => toggleYmPanel('year')}
+                >
+                  <span>{viewMonth.year}年</span>
+                  <ChevronDown
+                    size={13}
+                    className="date-ym-caret"
+                    data-open={ymPanel === 'year' ? 'true' : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+                <span className="date-ym-sr-space" aria-hidden="true"> </span>
+                <button
+                  type="button"
+                  className={cn('date-ym-trigger', ymPanel === 'month' && 'is-active')}
+                  aria-label="选择月份"
+                  aria-expanded={ymPanel === 'month'}
+                  onClick={() => toggleYmPanel('month')}
+                >
+                  <span>{viewMonth.monthIndex + 1}月</span>
+                  <ChevronDown
+                    size={13}
+                    className="date-ym-caret"
+                    data-open={ymPanel === 'month' ? 'true' : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+              </>
+            )}
+          </div>
           <button
             type="button"
             className="date-range-nav-btn"
@@ -320,67 +476,138 @@ export function DateRangePicker({
           </button>
         </div>
 
-        <div>
-          <div className="date-range-weekdays" aria-hidden="true">
-            {text.dateRange.weekdays.map((dayLabel) => (
-              <span key={dayLabel} className="date-range-weekday">{dayLabel}</span>
-            ))}
-          </div>
-
-          <div
-            className="date-range-grid"
-            role="grid"
-            aria-label={monthHeading}
-            onMouseLeave={() => {
-              if (draftStart) setHoverDate(draftStart);
-            }}
-          >
-            {cells.map((cell) => {
-              const isStart = cell.iso === activeRange.start;
-              const isEnd = cell.iso === activeRange.end;
-              const isSpan = activeRange.start !== activeRange.end;
-              const isInRange = cell.iso > activeRange.start && cell.iso < activeRange.end;
-              return (
-                <div
-                  key={cell.iso}
+        {ymPanel === 'year' ? (
+          <div className="date-ym-panel" role="listbox" aria-label={isEnglish ? 'Select year' : '选择年份'}>
+            <div className="date-ym-panel-bar">
+              <button
+                type="button"
+                className="date-range-nav-btn"
+                aria-label={isEnglish ? 'Previous years' : '上一组年份'}
+                disabled={!canPrevYearPage}
+                onClick={() => setYearPageStart((prev) => prev - YEAR_PAGE_SIZE)}
+              >
+                <ChevronLeft size={14} aria-hidden="true" />
+              </button>
+              <span className="date-ym-panel-title">
+                {yearPageStart} – {yearPageStart + YEAR_PAGE_SIZE - 1}
+              </span>
+              <button
+                type="button"
+                className="date-range-nav-btn"
+                aria-label={isEnglish ? 'Next years' : '下一组年份'}
+                disabled={!canNextYearPage}
+                onClick={() => setYearPageStart((prev) => prev + YEAR_PAGE_SIZE)}
+              >
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="date-ym-grid">
+              {yearOptions.map((item) => (
+                <button
+                  key={item.year}
+                  type="button"
+                  role="option"
+                  aria-selected={item.year === viewMonth.year}
                   className={cn(
-                    'date-range-cell',
-                    isStart && 'is-range-start',
-                    isEnd && 'is-range-end',
-                    isSpan && 'is-span-range',
-                    isInRange && 'is-in-range',
-                    isPreviewing && 'is-preview'
+                    'date-ym-option',
+                    item.year === viewMonth.year && 'is-selected',
+                    item.year === todayDate.getFullYear() && 'is-current'
                   )}
+                  data-year={item.year}
+                  disabled={item.disabled}
+                  onClick={() => handleSelectYear(item.year)}
                 >
-                  <button
-                    type="button"
+                  {item.year}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : ymPanel === 'month' ? (
+          <div className="date-ym-panel" role="listbox" aria-label={isEnglish ? 'Select month' : '选择月份'}>
+            <div className="date-ym-grid">
+              {monthOptions.map((item) => (
+                <button
+                  key={item.monthIndex}
+                  type="button"
+                  role="option"
+                  aria-selected={item.monthIndex === viewMonth.monthIndex}
+                  className={cn(
+                    'date-ym-option is-month',
+                    item.monthIndex === viewMonth.monthIndex && 'is-selected',
+                    viewMonth.year === todayDate.getFullYear() && item.monthIndex === todayDate.getMonth() && 'is-current'
+                  )}
+                  data-month={item.monthIndex + 1}
+                  disabled={item.disabled}
+                  onClick={() => handleSelectMonth(item.monthIndex)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="date-range-weekdays" aria-hidden="true">
+              {text.dateRange.weekdays.map((dayLabel) => (
+                <span key={dayLabel} className="date-range-weekday">{dayLabel}</span>
+              ))}
+            </div>
+
+            <div
+              className="date-range-grid"
+              role="grid"
+              aria-label={monthHeading}
+              onMouseLeave={() => {
+                if (draftStart) setHoverDate(draftStart);
+              }}
+            >
+              {cells.map((cell) => {
+                const isStart = cell.iso === activeRange.start;
+                const isEnd = cell.iso === activeRange.end;
+                const isSpan = activeRange.start !== activeRange.end;
+                const isInRange = cell.iso > activeRange.start && cell.iso < activeRange.end;
+                return (
+                  <div
+                    key={cell.iso}
                     className={cn(
-                      'date-range-day',
-                      !cell.inCurrentMonth && 'is-outside',
-                      cell.isToday && 'is-today',
+                      'date-range-cell',
                       isStart && 'is-range-start',
                       isEnd && 'is-range-end',
-                      isInRange && 'is-in-range'
+                      isSpan && 'is-span-range',
+                      isInRange && 'is-in-range',
+                      isPreviewing && 'is-preview'
                     )}
-                    data-date={cell.iso}
-                    disabled={cell.disabled}
-                    aria-label={cell.iso}
-                    aria-pressed={isStart || isEnd || isInRange}
-                    onMouseEnter={() => {
-                      if (draftStart && !cell.disabled) {
-                        setHoverDate(cell.iso);
-                      }
-                    }}
-                    onClick={() => handleDayClick(cell)}
                   >
-                    <span>{cell.day}</span>
-                    {cell.isToday && <span className="date-range-today-dot" aria-hidden="true" />}
-                  </button>
-                </div>
-              );
-            })}
+                    <button
+                      type="button"
+                      className={cn(
+                        'date-range-day',
+                        !cell.inCurrentMonth && 'is-outside',
+                        cell.isToday && 'is-today',
+                        isStart && 'is-range-start',
+                        isEnd && 'is-range-end',
+                        isInRange && 'is-in-range'
+                      )}
+                      data-date={cell.iso}
+                      disabled={cell.disabled}
+                      aria-label={cell.iso}
+                      aria-pressed={isStart || isEnd || isInRange}
+                      onMouseEnter={() => {
+                        if (draftStart && !cell.disabled) {
+                          setHoverDate(cell.iso);
+                        }
+                      }}
+                      onClick={() => handleDayClick(cell)}
+                    >
+                      <span>{cell.day}</span>
+                      {cell.isToday && <span className="date-range-today-dot" aria-hidden="true" />}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="date-range-footer">
           <div className="date-range-footer-range">

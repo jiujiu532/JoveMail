@@ -72,47 +72,54 @@ export function ConsoleHubHeader({ hub, activePage }: ConsoleHubHeaderProps) {
 
   return (
     <header className="console-hub-header">
-      <h1>
-        <Icon size={19} aria-hidden="true" />
-        {hub.label}
-      </h1>
+      <div className="console-hub-title-row">
+        <h1>
+          <span className="console-hub-title-icon" aria-hidden="true">
+            <Icon size={17} />
+          </span>
+          <span>{hub.label}</span>
+        </h1>
+      </div>
       <LayoutGroup id={hub.id}>
-        <motion.div
-          ref={listRef}
-          className="console-hub-tabs"
-          role="tablist"
-          aria-label={hub.label}
-          layoutScroll
-        >
-          {hub.tabs.map(({ page, label }, index) => {
-            const selected = page === activePage;
-            return (
-              <button
-                key={page}
-                ref={selected ? activeRef : undefined}
-                type="button"
-                className="console-hub-tab"
-                id={`console-hub-tab-${page}`}
-                role="tab"
-                aria-selected={selected}
-                aria-controls="console-hub-panel"
-                tabIndex={selected ? 0 : -1}
-                onClick={() => selectTab(page)}
-                onKeyDown={(event) => handleKeyDown(event, index)}
-              >
-                {label}
-                {selected && (
-                  <motion.span
-                    aria-hidden="true"
-                    className="console-hub-underline"
-                    layoutId={reduceMotion ? undefined : 'hub-tab-underline'}
-                    transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.72 }}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </motion.div>
+        <div className="console-hub-tabs-scroll">
+          <motion.div
+            ref={listRef}
+            className="console-hub-tabs"
+            role="tablist"
+            aria-label={hub.label}
+            layoutScroll
+          >
+            {hub.tabs.map(({ page, label, icon: TabIcon }, index) => {
+              const selected = page === activePage;
+              return (
+                <button
+                  key={page}
+                  ref={selected ? activeRef : undefined}
+                  type="button"
+                  className={`console-hub-tab ${selected ? 'is-active' : ''}`}
+                  id={`console-hub-tab-${page}`}
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls="console-hub-panel"
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => selectTab(page)}
+                  onKeyDown={(event) => handleKeyDown(event, index)}
+                >
+                  {selected && (
+                    <motion.span
+                      aria-hidden="true"
+                      className="console-hub-active-pill"
+                      layoutId={reduceMotion ? undefined : 'hub-tab-pill'}
+                      transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.72 }}
+                    />
+                  )}
+                  <TabIcon size={15} className="console-hub-tab-icon" aria-hidden="true" />
+                  <span className="console-hub-tab-label">{label}</span>
+                </button>
+              );
+            })}
+          </motion.div>
+        </div>
       </LayoutGroup>
     </header>
   );
