@@ -535,7 +535,13 @@ export function DomainManagementPage({ user }: { user: User }) {
                   key={ledger.id}
                   stage={ledger.stage}
                   theme={stage?.style?.theme}
-                  label={`${ledger.domain} · ${stage?.style?.label || stageLabel(ledger.stage, text)} · ${text.donate.growthDays.replace('{days}', String(ledger.growth_days))}`}
+                  domain={ledger.domain}
+                  label={stage?.style?.label || stageLabel(ledger.stage, text)}
+                  growthDays={ledger.growth_days}
+                  promoteAfterDays={stage?.promote_after_days}
+                  drawEveryDays={stage?.draw_every_days}
+                  eligibleFrom={ledger.eligible_from}
+                  prizes={stage?.prizes}
                   draws={ledger.draws_available}
                   pending={drawMutation.isPending}
                   last={lastDraw[ledger.id] || null}

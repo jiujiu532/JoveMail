@@ -1,6 +1,7 @@
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { EmptyState } from '../components/shared';
+import { ArrowLeft, MessageSquarePlus, RefreshCw, Send } from 'lucide-react';
+import { EmptyState, SegmentedTabs } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { createFeedbackTicket, getFeedbackTicket, listFeedbackTickets, replyFeedbackTicket } from '../features/feedback/feedbackApi';
 import type { FeedbackTicket } from '../features/feedback/types';
@@ -9,6 +10,8 @@ import { relativeTime } from '../lib/display';
 import { queryKeys } from '../lib/queryKeys';
 import { useText } from '../locales';
 import '../styles/automation.css';
+
+type TicketFilter = 'all' | 'open' | 'closed';
 
 export function feedbackErrorMessage(error: unknown, text: ReturnType<typeof useText>) {
   const message = error instanceof Error ? error.message : '';
@@ -23,8 +26,11 @@ export function FeedbackPage() {
   const text = useText();
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<TicketFilter>('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [reply, setReply] = useState('');
+
   const tickets = useQuery({
     queryKey: queryKeys.feedback.tickets,
     queryFn: () => listFeedbackTickets({ page: 1, per_page: 50 }),
@@ -44,6 +50,8 @@ export function FeedbackPage() {
     onSuccess: (ticket) => {
       setSubject('');
       setBody('');
+      setComposerOpen(false);
+      setStatusFilter('all');
       setSelectedId(ticket.id);
       setReply('');
     }
@@ -55,127 +63,248 @@ export function FeedbackPage() {
     invalidateQueries: [queryKeys.feedback.tickets, queryKeys.feedback.ticket(selectedId ?? 0)],
     onSuccess: () => setReply('')
   });
-  const list = tickets.data?.items ?? [];
+
+  const list = useMemo(() => tickets.data?.items ?? [], [tickets.data?.items]);
+  const openCount = useMemo(() => list.filter((item) => item.status === 'open').length, [list]);
+  const closedCount = list.length - openCount;
+  const filteredList = useMemo(() => {
+    if (statusFilter === 'all') return list;
+    return list.filter((item) => item.status === statusFilter);
+  }, [list, statusFilter]);
+
+  const showComposer = composerOpen || (!tickets.isLoading && list.length === 0);
   const thread = detail.data;
 
   return (
     <div className="automation-page">
       <Panel className="automation-panel">
-        <PageHeader title={text.page.feedback} description={text.placeholders.feedbackDesc} />
-        <form
-          className="grid gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const nextSubject = subject.trim();
-            const nextBody = body.trim();
-            if (!nextSubject || !nextBody || create.isPending) return;
-            create.mutate({ subject: nextSubject, body: nextBody });
-          }}
-        >
-          <label className="grid gap-1 text-sm">
-            <span>{text.placeholders.feedbackSubject}</span>
-            <Input
-              value={subject}
-              onChange={(event) => setSubject(event.target.value)}
-              placeholder={text.placeholders.feedbackSubject}
-              maxLength={200}
-            />
-          </label>
-          <label className="grid gap-1 text-sm">
-            <span>{text.placeholders.feedbackBody}</span>
-            <textarea
-              className="ui-input ui-input-md min-h-24"
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-              placeholder={text.placeholders.feedbackBody}
-              maxLength={5000}
-            />
-          </label>
-          <Button type="submit" disabled={create.isPending || !subject.trim() || !body.trim()}>
-            {text.placeholders.feedbackSubmit}
-          </Button>
-        </form>
+        <PageHeader
+          title={text.page.feedback}
+          description={text.placeholders.feedbackDesc}
+          actions={(
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<RefreshCw size={14} className={tickets.isFetching ? 'animate-spin' : ''} />}
+                onClick={() => {
+                  void tickets.refetch();
+                  if (selectedId != null) void detail.refetch();
+                }}
+              >
+                {text.common.refresh}
+              </Button>
+              <Button
+                variant={showComposer ? 'secondary' : 'primary'}
+                size="sm"
+                leadingIcon={<MessageSquarePlus size={14} />}
+                onClick={() => setComposerOpen((current) => !current)}
+              >
+                {text.feedback.newTicket}
+              </Button>
+            </div>
+          )}
+        />
+
+        {showComposer ? (
+          <form
+            className="grid gap-3 border-t border-[var(--border)] pt-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const nextSubject = subject.trim();
+              const nextBody = body.trim();
+              if (!nextSubject || !nextBody || create.isPending) return;
+              create.mutate({ subject: nextSubject, body: nextBody });
+            }}
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[var(--foreground)]">{text.feedback.newTicket}</h3>
+              <span className="text-xs text-[var(--muted)]">{text.feedback.newTicketDesc}</span>
+            </div>
+            <label className="grid gap-1 text-sm">
+              <span className="text-xs font-medium text-[var(--muted)]">{text.placeholders.feedbackSubject}</span>
+              <Input
+                value={subject}
+                onChange={(event) => setSubject(event.target.value)}
+                placeholder={text.placeholders.feedbackSubject}
+                maxLength={200}
+              />
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
+                <span>{text.placeholders.feedbackBody}</span>
+                <span className="tabular-nums">
+                  {text.feedback.charCount.replace('{used}', String(body.length)).replace('{max}', '5000')}
+                </span>
+              </span>
+              <textarea
+                className="ui-input ui-input-md min-h-24"
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+                placeholder={text.placeholders.feedbackBody}
+                maxLength={5000}
+              />
+            </label>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {list.length > 0 ? (
+                <Button variant="ghost" size="sm" type="button" onClick={() => setComposerOpen(false)}>
+                  {text.common.cancel}
+                </Button>
+              ) : null}
+              <Button
+                type="submit"
+                size="sm"
+                loading={create.isPending}
+                disabled={create.isPending || !subject.trim() || !body.trim()}
+              >
+                {text.placeholders.feedbackSubmit}
+              </Button>
+            </div>
+          </form>
+        ) : null}
       </Panel>
 
-      <Panel className="automation-panel">
-        <PageHeader title={text.feedback.myTickets} />
-        {tickets.isLoading ? (
-          <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
-        ) : list.length === 0 ? (
-          <EmptyState label={text.feedback.empty} />
-        ) : (
-          <ul className="grid gap-2">
-            {list.map((ticket) => (
-              <li key={ticket.id}>
-                <button
-                  type="button"
-                  className={`w-full rounded-lg border px-3 py-2 text-left ${selectedId === ticket.id ? 'border-[var(--accent)]' : 'border-[var(--line)]'}`}
-                  onClick={() => {
-                    setSelectedId(ticket.id);
-                    setReply('');
+      <div className="feedback-workspace" data-mobile-view={selectedId != null ? 'detail' : 'list'}>
+        <Panel className="automation-panel feedback-list-panel">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--foreground)]">{text.feedback.myTickets}</h2>
+            <SegmentedTabs
+              size="sm"
+              value={statusFilter}
+              ariaLabel={text.feedback.myTickets}
+              items={[
+                { value: 'all', label: `${text.feedback.filterAll} (${list.length})` },
+                { value: 'open', label: `${text.feedback.open} (${openCount})` },
+                { value: 'closed', label: `${text.feedback.closed} (${closedCount})` }
+              ]}
+              onValueChange={(value) => setStatusFilter(value as TicketFilter)}
+            />
+          </div>
+
+          {tickets.isLoading ? (
+            <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
+          ) : filteredList.length === 0 ? (
+            <EmptyState variant="quiet" label={text.feedback.empty} />
+          ) : (
+            <ul className="feedback-ticket-list">
+              {filteredList.map((ticket) => (
+                <li key={ticket.id}>
+                  <button
+                    type="button"
+                    className={`feedback-ticket-btn ${selectedId === ticket.id ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setSelectedId(ticket.id);
+                      setReply('');
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <b className="min-w-0 flex-1 truncate text-sm font-semibold">{ticket.subject}</b>
+                      <span className={`status-pill shrink-0 ${ticket.status === 'open' ? 'status-ok' : 'status-bad'}`}>
+                        {ticket.status === 'open' ? text.feedback.open : text.feedback.closed}
+                      </span>
+                    </div>
+                    <small className="text-xs text-[var(--muted)]">
+                      {text.feedback.ticketId.replace('{id}', String(ticket.id))}
+                      {' · '}
+                      {ticket.status === 'open' && ticket.last_author_role === 'user' ? `${text.feedback.waitingAdmin} · ` : null}
+                      {ticket.status === 'open' && ticket.last_author_role === 'admin' ? `${text.feedback.waitingUser} · ` : null}
+                      {relativeTime(ticket.last_message_at || ticket.created_at)}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel className="automation-panel feedback-detail-panel">
+          {selectedId == null ? (
+            <EmptyState variant="fill" label={text.feedback.pickTicket} />
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn-ghost feedback-mobile-back"
+                onClick={() => setSelectedId(null)}
+              >
+                <ArrowLeft size={14} aria-hidden="true" />
+                {text.feedback.backToTickets}
+              </button>
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border)] pb-3">
+                <div className="min-w-0">
+                  <h2 className="truncate text-base font-semibold text-[var(--foreground)]">
+                    {thread?.subject || text.feedback.threadTitle}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    {text.feedback.ticketId.replace('{id}', String(selectedId))}
+                    {thread?.messages ? ` · ${text.feedback.messageCount.replace('{count}', String(thread.messages.length))}` : ''}
+                  </p>
+                </div>
+                {thread ? (
+                  <span className={`status-pill ${thread.status === 'open' ? 'status-ok' : 'status-bad'}`}>
+                    {thread.status === 'open' ? text.feedback.open : text.feedback.closed}
+                  </span>
+                ) : null}
+              </div>
+
+              {detail.isLoading ? (
+                <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
+              ) : thread ? (
+                <FeedbackThread
+                  ticket={thread}
+                  youLabel={text.feedback.you}
+                  adminLabel={text.feedback.admin}
+                />
+              ) : (
+                <EmptyState variant="quiet" label={text.feedback.empty} />
+              )}
+
+              {thread?.status === 'open' ? (
+                <form
+                  className="grid gap-2.5 border-t border-[var(--border)] pt-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const next = reply.trim();
+                    if (!next || sendReply.isPending) return;
+                    sendReply.mutate({ id: thread.id, body: next });
                   }}
                 >
-                  <div className="flex items-center justify-between gap-3">
-                    <b>{ticket.subject}</b>
-                    <span className={`status-pill ${ticket.status === 'open' ? 'status-ok' : 'status-bad'}`}>
-                      {ticket.status === 'open' ? text.feedback.open : text.feedback.closed}
+                  <label className="grid gap-1 text-sm">
+                    <span className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
+                      <span>{text.feedback.reply}</span>
+                      <span className="tabular-nums">
+                        {text.feedback.charCount.replace('{used}', String(reply.length)).replace('{max}', '5000')}
+                      </span>
                     </span>
+                    <textarea
+                      className="ui-input ui-input-md min-h-20"
+                      value={reply}
+                      onChange={(event) => setReply(event.target.value)}
+                      placeholder={text.feedback.replyPlaceholder}
+                      maxLength={5000}
+                    />
+                  </label>
+                  <div className="flex justify-end">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      leadingIcon={<Send size={14} />}
+                      loading={sendReply.isPending}
+                      disabled={sendReply.isPending || !reply.trim()}
+                    >
+                      {text.feedback.sendReply}
+                    </Button>
                   </div>
-                  <small className="text-[var(--muted)]">
-                    {ticket.status === 'open' && ticket.last_author_role === 'user' ? `${text.feedback.waitingAdmin} · ` : null}
-                    {ticket.status === 'open' && ticket.last_author_role === 'admin' ? `${text.feedback.waitingUser} · ` : null}
-                    {relativeTime(ticket.last_message_at || ticket.created_at)}
-                  </small>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Panel>
-
-      {selectedId != null && (
-        <Panel className="automation-panel">
-          <PageHeader title={thread?.subject || text.feedback.threadTitle} />
-          {detail.isLoading ? (
-            <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
-          ) : thread ? (
-            <FeedbackThread
-              ticket={thread}
-              youLabel={text.feedback.you}
-              adminLabel={text.feedback.admin}
-            />
-          ) : (
-            <EmptyState label={text.feedback.empty} />
+                </form>
+              ) : thread?.status === 'closed' ? (
+                <p className="border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
+                  {text.feedback.closedHint}
+                </p>
+              ) : null}
+            </>
           )}
-          {thread?.status === 'open' ? (
-            <form
-              className="mt-4 grid gap-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const next = reply.trim();
-                if (!next || sendReply.isPending) return;
-                sendReply.mutate({ id: thread.id, body: next });
-              }}
-            >
-              <label className="grid gap-1 text-sm">
-                <span>{text.feedback.reply}</span>
-                <textarea
-                  className="ui-input ui-input-md min-h-20"
-                  value={reply}
-                  onChange={(event) => setReply(event.target.value)}
-                  placeholder={text.feedback.replyPlaceholder}
-                  maxLength={5000}
-                />
-              </label>
-              <Button type="submit" disabled={sendReply.isPending || !reply.trim()}>
-                {text.feedback.sendReply}
-              </Button>
-            </form>
-          ) : thread?.status === 'closed' ? (
-            <p className="mt-4 text-sm text-[var(--muted)]">{text.feedback.closedHint}</p>
-          ) : null}
         </Panel>
-      )}
+      </div>
     </div>
   );
 }
@@ -190,16 +319,19 @@ function FeedbackThread({
   adminLabel: string;
 }) {
   return (
-    <ol className="grid gap-3">
-      {(ticket.messages ?? []).map((message) => (
-        <li key={message.id} className="rounded-lg border border-[var(--line)] px-3 py-2">
-          <div className="mb-1 flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
-            <span>{message.author_role === 'admin' ? adminLabel : youLabel}</span>
-            <span>{relativeTime(message.created_at)}</span>
-          </div>
-          <p className="whitespace-pre-wrap text-sm">{message.body}</p>
-        </li>
-      ))}
+    <ol className="feedback-thread-list">
+      {(ticket.messages ?? []).map((message) => {
+        const isAdmin = message.author_role === 'admin';
+        return (
+          <li key={message.id} className={`feedback-bubble ${isAdmin ? 'feedback-bubble-admin' : ''}`}>
+            <div className="feedback-bubble-meta">
+              <span className="feedback-bubble-author">{isAdmin ? adminLabel : youLabel}</span>
+              <span>{relativeTime(message.created_at)}</span>
+            </div>
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--foreground)]">{message.body}</p>
+          </li>
+        );
+      })}
     </ol>
   );
 }
