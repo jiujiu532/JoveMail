@@ -15,7 +15,7 @@ import { isConflictError, MAX_GENERATE_EMAIL_CONFLICT_RETRIES } from './utils';
 
 type MailboxGenerationOptions = {
   apiKey: string;
-  onGenerated: () => void;
+  onGenerated: (kind: 'single' | 'batch') => void;
   showMailboxes: () => void;
 };
 
@@ -157,7 +157,7 @@ export function useMailboxGeneration({ apiKey, onGenerated, showMailboxes }: Mai
       }
       if (result.kind === 'unconfirmed') return;
       setEmail(result.kind === 'single' ? result.email : result.items[0].email);
-      onGenerated();
+      onGenerated(result.kind);
       if (result.kind === 'single') {
         notifySuccess(result.reuse ? text.inbox.emailReuse : text.toast.emailGenerated, { origin: generateButtonRef.current });
       }

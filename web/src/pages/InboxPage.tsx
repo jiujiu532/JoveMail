@@ -28,6 +28,10 @@ import { OneTimeLinkCard, shareErrorMessage } from './ShareLinksPage';
 import { MailPlaneLayout, PlaneClosedNotice } from './mail/MailPlaneLayout';
 import '../styles/inbox.css';
 
+function isNarrowInbox() {
+  return window.matchMedia('(max-width: 1279px)').matches;
+}
+
 export function InboxPage() {
   const queryClient = useQueryClient();
   const email = useAppStore((s) => s.email);
@@ -38,12 +42,15 @@ export function InboxPage() {
   const text = useText();
   const planes = useMailPlanes();
   const mailListRef = useRef<HTMLDivElement>(null);
+  const messagesBackRef = useRef<HTMLButtonElement>(null);
+  const detailBackRef = useRef<HTMLButtonElement>(null);
   const mailboxSearchRef = useRef<HTMLInputElement>(null);
   const countInputRef = useRef<HTMLInputElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [emailCopied, markEmailCopied] = useCopyState();
   const [mailboxShareLink, setMailboxShareLink] = useState<ShareLinkDTO | null>(null);
   const [mobileStep, setMobileStep] = useState<'mailboxes' | 'messages' | 'detail'>('mailboxes');
+  const previousStep = useRef(mobileStep);
 
   const selection = useMailboxSelection({ email });
   const {
@@ -64,7 +71,10 @@ export function InboxPage() {
   } = selection;
   const generation = useMailboxGeneration({
     apiKey,
-    onGenerated: resetAfterGenerate,
+    onGenerated: (kind) => {
+      resetAfterGenerate();
+      if (kind === 'single') setMobileStep('messages');
+    },
     showMailboxes: () => setMobileStep('mailboxes')
   });
   const inbox = useInboxQueries({
@@ -75,10 +85,9 @@ export function InboxPage() {
     emailPage,
     selectedID
   });
-  const availabilityGroups = useMemo(
-    () => domainAvailabilityGroups(inbox.domains.data),
-    [inbox.domains.data]
-  );
+  const domains = inbox.domains.data;
+  const hasDomainList = Array.isArray(domains?.domains) || Array.isArray(domains?.public_domains) || Array.isArray(domains?.private_domains);
+  const availabilityGroups = useMemo(() => domainAvailabilityGroups(hasDomainList ? domains : undefined), [domains, hasDomainList]);
   const activeMailbox = useMemo(
     () => inbox.mailboxItems.find((mailbox) => mailbox.email === email),
     [email, inbox.mailboxItems]
@@ -151,6 +160,31 @@ export function InboxPage() {
     setMailboxShareLink(null);
   }, [email]);
 
+  useEffect(() => {
+    const previous = previousStep.current;
+    previousStep.current = mobileStep;
+    if (previous === mobileStep || !isNarrowInbox()) return;
+    const list = mailListRef.current;
+    if (mobileStep === 'messages') {
+      // 读完返回时继续停在原邮件；刚选箱时先聚焦列表顶部。
+      const current = list?.querySelector<HTMLButtonElement>('.mail-row-select[aria-current="true"]');
+      (current ?? messagesBackRef.current)?.focus();
+    } else if (mobileStep === 'detail') {
+      detailBackRef.current?.focus();
+    } else {
+      const layout = list?.closest('.inbox-layout');
+      const receipt = layout?.querySelector<HTMLElement>('.inbox-generation-receipt');
+      if (receipt && generation.receipt?.kind === 'unconfirmed') {
+        // 待核对时选中的是旧邮箱；刷新按钮可能还不可用，先聚焦回执本身。
+        receipt.tabIndex = -1;
+        receipt.focus();
+        return;
+      }
+      const current = layout?.querySelector<HTMLButtonElement>('.mailbox-row-active .mailbox-row-main');
+      (current ?? mailboxSearchRef.current ?? countInputRef.current)?.focus();
+    }
+  }, [mobileStep, generation.receipt?.kind]);
+
   const handleClear = async () => {
     if (confirmClear) {
       if (mailListRef.current && inbox.emailItems.length > 0) {
@@ -179,14 +213,23 @@ export function InboxPage() {
   };
 
   const selectMessage = (id: string) => {
-    const nextID = selectedID === id ? '' : id;
+    // 再点选中行时列表传空值。宽屏收起正文，窄屏则重新进入这封信。
+    const nextID = id || (isNarrowInbox() ? selectedID : '');
     setSelectedID(nextID);
-    if (nextID) setMobileStep('detail');
+    setMobileStep(nextID ? 'detail' : 'messages');
   };
 
-  if (planes.data && !planes.data.domain_enabled) {
+  if (planes.data?.domain_enabled === false) {
     return <PlaneClosedNotice title={text.page.inbox} description={text.placeholders.domainDesc} />;
   }
+
+  // 只有开关明确开启且域名列表读取成功，才能判断是否有可用域名。
+  const planeError = planes.isError || (planes.isSuccess && planes.data?.domain_enabled !== true);
+  const domainError = inbox.domains.isError || (inbox.domains.isSuccess && !hasDomainList);
+  const hasDomains = availabilityGroups.publicDomains.length > 0 || availabilityGroups.privateDomains.length > 0;
+  const domainState = planeError || domainError ? 'error'
+    : planes.isPending || inbox.domains.isPending ? 'loading'
+    : hasDomains ? 'ready' : 'empty';
 
   return (
     <MailPlaneLayout
@@ -214,6 +257,8 @@ export function InboxPage() {
           ttlMin={generation.ttlMin}
           ttlMax={generation.ttlMax}
           availabilityGroups={availabilityGroups}
+          domainState={domainState}
+          onRetryDomains={() => planeError ? planes.refetch() : inbox.domains.refetch()}
           isGenerating={generation.isGenerating}
           validationMessage={generation.validationMessage}
           countInputRef={countInputRef}
@@ -279,7 +324,7 @@ export function InboxPage() {
       middle={(
         <>
         <div className="inbox-mobile-stepbar">
-          <button className="btn-ghost" type="button" onClick={() => setMobileStep('mailboxes')}>{text.inbox.backToMailboxes}</button>
+          <button ref={messagesBackRef} className="btn-ghost" type="button" onClick={() => setMobileStep('mailboxes')}>{text.inbox.backToMailboxes}</button>
           <span>{text.inbox.messages}</span>
         </div>
 
@@ -327,8 +372,9 @@ export function InboxPage() {
           totalPages={inbox.emails.data?.total_pages || 1}
           selectedID={selectedID}
           pulseIds={pulseIds}
-          isLoading={inbox.emails.isLoading}
+          isLoading={inbox.emails.isPending}
           isFetching={inbox.emails.isFetching}
+          emptyLabel={inbox.emailTotal === 0 ? text.inbox.waitingForMail : text.inbox.empty}
           error={inbox.emails.error}
           onRetry={() => inbox.emails.refetch()}
           shouldReduceMotion={Boolean(shouldReduceMotion)}
@@ -342,13 +388,17 @@ export function InboxPage() {
         </>
       )}
       right={(
-        <MessagePreviewPane
-          message={selectedID ? inbox.detail.data : undefined}
-          loading={Boolean(selectedID) && inbox.detail.isLoading}
-          error={selectedID ? inbox.detail.error : null}
-          onBack={() => setMobileStep('messages')}
-          onRetry={() => inbox.detail.refetch()}
-        />
+        <div className="w-full min-w-0 xl:contents">
+          <button ref={detailBackRef} className="btn-ghost inbox-mobile-back" type="button" onClick={() => setMobileStep('messages')}>
+            {text.inbox.backToMessages}
+          </button>
+          <MessagePreviewPane
+            message={selectedID ? inbox.detail.data : undefined}
+            loading={Boolean(selectedID) && inbox.detail.isLoading}
+            error={selectedID ? inbox.detail.error : null}
+            onRetry={() => inbox.detail.refetch()}
+          />
+        </div>
       )}
     />
   );

@@ -24,6 +24,8 @@ type InboxComposerProps = {
     publicDomains: PublicDomainItem[];
     privateDomains: PublicDomainItem[];
   };
+  domainState: 'loading' | 'error' | 'empty' | 'ready';
+  onRetryDomains: () => void;
   isGenerating: boolean;
   validationMessage: string;
   countInputRef: RefObject<HTMLInputElement | null>;
@@ -51,6 +53,8 @@ export function InboxComposer({
   ttlMin,
   ttlMax,
   availabilityGroups,
+  domainState,
+  onRetryDomains,
   isGenerating,
   validationMessage,
   countInputRef,
@@ -63,10 +67,19 @@ export function InboxComposer({
   onTtlHoursChange,
   onGenerate
 }: InboxComposerProps) {
-  // 无任何可用域名（公开列表为空且自己没有私有域）时禁用生成并给出指引，
-  // 避免点击后抛出「请传入 domain」这类 API 术语错误。
-  const noDomainsAvailable =
-    availabilityGroups.publicDomains.length === 0 && availabilityGroups.privateDomains.length === 0;
+  const privateOptions = useMemo(
+    () => availabilityGroups.privateDomains.filter((domain) => domainSupportsAddressType(domain, addressType)).map(domainToOption),
+    [addressType, availabilityGroups.privateDomains]
+  );
+  const publicOptions = useMemo(
+    () => availabilityGroups.publicDomains.filter((domain) => domainSupportsAddressType(domain, addressType)).map(domainToOption),
+    [addressType, availabilityGroups.publicDomains]
+  );
+  const hasOptions = privateOptions.length > 0 || publicOptions.length > 0;
+  // 普通地址只会从公开域名中随机选择；仅有私有域名时必须明确指定。
+  const privateOnly = addressType === 'root' && publicOptions.length === 0;
+  const canGenerate = domainState === 'ready' && hasOptions && (!privateOnly || privateOptions.some((option) => option.value === domainName));
+
   return (
     <div className="inbox-composer grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--soft)] p-3">
       <div className="inbox-address-type" role="group" aria-label={text.inbox.addressType}>
@@ -90,14 +103,35 @@ export function InboxComposer({
         value={prefix}
         onChange={(event) => onPrefixChange(event.target.value)}
       />
-      <DomainSelect
-        text={text}
-        language={language}
-        value={domainName}
-        addressType={addressType}
-        availabilityGroups={availabilityGroups}
-        onChange={onDomainChange}
-      />
+      {domainState === 'loading' && (
+        <p className="text-xs text-[var(--text-soft)]" role="status">{text.inbox.loadingDomains}</p>
+      )}
+      {domainState === 'error' && (
+        <div className="flex items-center justify-between gap-2 text-xs" role="alert">
+          <span>{text.inbox.domainLoadFailed}</span>
+          <button type="button" className="btn-secondary btn-sm shrink-0" onClick={onRetryDomains}>{text.common.retry}</button>
+        </div>
+      )}
+      {domainState === 'empty' && (
+        <p className="text-xs text-[var(--text-soft)]" role="note">{text.inbox.noAvailableDomainHint}</p>
+      )}
+      {domainState === 'ready' && !hasOptions && (
+        <p className="text-xs text-[var(--text-soft)]" role="note">
+          {text.inbox.switchAddressType.replace('{type}', addressType === 'root' ? text.inbox.subdomainAddress : text.inbox.rootAddress)}
+        </p>
+      )}
+      {domainState === 'ready' && hasOptions && (
+        <DomainSelect
+          text={text}
+          language={language}
+          value={domainName}
+          addressType={addressType}
+          privateOptions={privateOptions}
+          publicOptions={publicOptions}
+          privateOnly={privateOnly}
+          onChange={onDomainChange}
+        />
+      )}
       {addressType === 'subdomain' && (
         <input
           className="input"
@@ -107,11 +141,6 @@ export function InboxComposer({
           onChange={(event) => onSubdomainChange(event.target.value)}
         />
       )}
-      {noDomainsAvailable ? (
-        <p className="text-xs text-[var(--text-soft)]" role="note">
-          {text.inbox.noAvailableDomainHint}
-        </p>
-      ) : null}
       <label className="grid gap-1 text-sm">
         <span className="text-[var(--muted)]">{text.inbox.buyCount}</span>
         <Input
@@ -136,7 +165,7 @@ export function InboxComposer({
         />
       </label>
       {validationMessage && <p role="status" className="text-xs text-[var(--bad)]">{validationMessage}</p>}
-      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || noDomainsAvailable || Boolean(validationMessage)}>
+      <button ref={generateButtonRef} className="btn-primary" data-onboarding-target="create-mailbox" onClick={onGenerate} disabled={isGenerating || !canGenerate || Boolean(validationMessage)}>
         {isGenerating ? <Loader2 size={16} className="animate-spin" /> : <MailPlus size={16} />}
         {text.inbox.generate}
       </button>
@@ -174,7 +203,9 @@ type DomainSelectProps = {
   language: Language;
   value: string;
   addressType: MailboxAddressType;
-  availabilityGroups: InboxComposerProps['availabilityGroups'];
+  privateOptions: DomainSelectOption[];
+  publicOptions: DomainSelectOption[];
+  privateOnly: boolean;
   onChange: (value: string) => void;
 };
 
@@ -186,36 +217,27 @@ type DomainSelectOption = {
   random?: boolean;
 };
 
-function DomainSelect({ text, language, value, addressType, availabilityGroups, onChange }: DomainSelectProps) {
+function DomainSelect({ text, language, value, addressType, privateOptions, publicOptions, privateOnly, onChange }: DomainSelectProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
-  const randomOption = useMemo<DomainSelectOption>(() => ({
+  const defaultOption: DomainSelectOption = privateOnly ? {
+    value: '', label: text.inbox.selectPrivateDomain, mode: 'private'
+  } : {
     value: '',
     label: addressType === 'subdomain' ? text.inbox.randomWildcardDomain : text.inbox.randomDomain,
     mode: addressType === 'subdomain' ? 'available' : 'public',
     pillLabel: addressType === 'subdomain' ? text.inbox.availableParentDomain : text.domains.modePublic,
     random: true
-  }), [addressType, text.domains.modePublic, text.inbox.availableParentDomain, text.inbox.randomDomain, text.inbox.randomWildcardDomain]);
-
-  const privateOptions = useMemo(
-    () => availabilityGroups.privateDomains.filter((domain) => domainSupportsAddressType(domain, addressType)).map(domainToOption),
-    [addressType, availabilityGroups.privateDomains]
-  );
-  const publicOptions = useMemo(
-    () => availabilityGroups.publicDomains.filter((domain) => domainSupportsAddressType(domain, addressType)).map(domainToOption),
-    [addressType, availabilityGroups.publicDomains]
-  );
-  const allOptions = useMemo(
-    () => [randomOption, ...privateOptions, ...publicOptions],
-    [randomOption, privateOptions, publicOptions]
-  );
-  const selected = allOptions.find((option) => option.value === value) || randomOption;
+  };
+  const selected = privateOptions.find((option) => option.value === value)
+    ?? publicOptions.find((option) => option.value === value)
+    ?? defaultOption;
 
   useEffect(() => {
-    if (value && !allOptions.some((option) => option.value === value)) onChange('');
-  }, [allOptions, onChange, value]);
+    if (value && value !== selected.value) onChange('');
+  }, [onChange, selected.value, value]);
 
   useEffect(() => {
     if (!open) return;
@@ -263,12 +285,14 @@ function DomainSelect({ text, language, value, addressType, availabilityGroups, 
 
       {open && (
         <div className="inbox-domain-menu" role="listbox">
-          <DomainOptionButton
-            option={randomOption}
-            active={selected.value === randomOption.value}
-            language={language}
-            onChoose={choose}
-          />
+          {!privateOnly && (
+            <DomainOptionButton
+              option={defaultOption}
+              active={selected.value === ''}
+              language={language}
+              onChoose={choose}
+            />
+          )}
           <DomainOptionGroup
             label={text.domains.modePrivate}
             options={privateOptions}

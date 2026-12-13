@@ -19,6 +19,7 @@ type MessageListProps = {
   pulseIds: Set<string>;
   isLoading: boolean;
   isFetching: boolean;
+  emptyLabel?: string;
   error: unknown;
   onRetry: () => void;
   shouldReduceMotion: boolean;
@@ -37,13 +38,14 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
   pulseIds,
   isLoading,
   isFetching,
+  emptyLabel = text.inbox.empty,
   error,
   onRetry,
   shouldReduceMotion,
   onSelectMessage,
   onPageChange
 }, ref) {
-  const showInitialSkeleton = Boolean(email && !error && (isLoading || isFetching) && items.length === 0);
+  const showInitialSkeleton = Boolean(email && !error && isLoading && items.length === 0);
 
   return (
     <div className="inbox-list-section inbox-message-list-section">
@@ -58,7 +60,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
         initial="hidden"
         animate="show"
         role="list"
-        aria-busy={showInitialSkeleton || undefined}
+        aria-busy={isFetching || showInitialSkeleton || undefined}
       >
         {items.map((message) => (
           <MessageRow
@@ -73,7 +75,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
         ))}
         {email && Boolean(error) && <InboxListError label={readErrorMessage(error)} actionLabel={text.common.refresh} onRetry={onRetry} />}
         {showInitialSkeleton && <MessageListSkeleton label={text.common.loading} />}
-        {email && !error && !isLoading && !isFetching && items.length === 0 && <EmptyState variant="fill" label={text.inbox.empty} />}
+        {email && !error && !isLoading && items.length === 0 && <EmptyState variant="fill" label={emptyLabel} />}
         {!email && <EmptyState variant="fill" label={text.inbox.start} />}
       </motion.div>
       {email && (

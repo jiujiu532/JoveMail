@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, CheckCircle2, CircleHelp, Globe2, Inbox, Mail, MailPlus, SlidersHorizontal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import type { User, UserOnboardingStatus } from '../../api';
+import type { MailPlanes, User, UserOnboardingStatus } from '../../api';
 import { api, patchJSON } from '../../api';
+import { useMailPlanes } from '../../hooks/useMailPlanes';
+import { queryKeys } from '../../lib/queryKeys';
 import { useText } from '../../locales';
 import type { Page } from '../../store';
 import { useAppStore } from '../../store';
 
 type OnboardingStep = {
-  id: 'welcome' | 'domain' | 'mailbox' | 'advanced' | 'admin-planes' | 'admin-pools';
+  id: 'welcome' | 'domain' | 'mailbox' | 'receive' | 'admin-planes' | 'admin-pools';
   page?: Page;
   target?: string;
   title: string;
@@ -50,11 +52,11 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   const page = useAppStore((state) => state.page);
   const setPage = useAppStore((state) => state.setPage);
   const [mode, setMode] = useState<GuideMode>(null);
-  const [stepIndex, setStepIndex] = useState(0);
+  const [position, setPosition] = useState(0);
   const [adminGuideDone, setAdminGuideDone] = useState(() => readAdminGuideDone(user.id));
-
+  const planes = useMailPlanes();
   const onboarding = useQuery({
-    queryKey: ['user-onboarding', user.id],
+    queryKey: [...queryKeys.userOnboarding, user.id],
     queryFn: () => api<UserOnboardingStatus>('/api/user/onboarding'),
     enabled: true,
     retry: false,
@@ -66,25 +68,23 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   );
   const inAdminArea =
     page.startsWith('admin-') || page === 'users' || page === 'announcements' || page === 'dns-providers';
-  const adminSteps = useMemo(() => buildAdminSteps(text), [text]);
-  const userSteps = useMemo(
-    () => buildUserSteps(text, Boolean(onboarding.data?.require_public_domain_for_quota)),
-    [onboarding.data?.require_public_domain_for_quota, text]
-  );
-  const steps = mode === 'admin' ? adminSteps : userSteps;
-  const nextStepIndex = useMemo(() => {
-    const nextStep = onboarding.data?.next_step;
-    const index = userSteps.findIndex((step) => step.id === nextStep);
-    return index >= 0 ? index : Math.min(1, userSteps.length - 1);
-  }, [onboarding.data?.next_step, userSteps]);
-  const activeStep = steps[Math.min(stepIndex, steps.length - 1)];
-  const isWelcomeStep = activeStep?.id === 'welcome';
-  const isLastUserStep = activeStep?.id === 'advanced';
-  const isLastAdminStep = activeStep?.id === 'admin-pools';
-  const canFinish = isLastUserStep && Boolean(onboarding.data?.can_complete);
-  const visible = mode !== null && !(mode === 'admin' && !inAdminArea);
   const isReplayMode = mode === 'replay';
   const isAdminMode = mode === 'admin';
+  const visible = mode !== null && !(isAdminMode && !inAdminArea);
+  const requireDomain = Boolean(onboarding.data?.require_public_domain_for_quota);
+  const canFinish = mode === 'required' && onboarding.data?.can_complete === true;
+  const domainEnabled = planes.isSuccess ? planes.data?.domain_enabled : undefined;
+  const blocked = !isAdminMode && !canFinish && domainEnabled !== true;
+  const steps = isAdminMode ? buildAdminSteps(text) : buildUserSteps(text, requireDomain);
+  // 服务端的 advanced 表示前置条件已满足，不是切页指令。重播仍按用户的点击逐步前进。
+  const needsDomain = requireDomain && (onboarding.data?.next_step === 'domain' || !onboarding.data?.has_ready_public_domain);
+  const requiredStep = canFinish ? 'receive' : needsDomain ? 'domain' : 'mailbox';
+  const requiredIndex = steps.findIndex((step) => step.id === requiredStep);
+  const stepIndex = mode === 'required' && (position > 0 || canFinish)
+    ? requiredIndex
+    : Math.min(position, steps.length - 1);
+  const activeStep = steps[stepIndex];
+  const target = visible && !blocked && activeStep?.page === page ? activeStep.target : undefined;
 
   useEffect(() => {
     setAdminGuideDone(readAdminGuideDone(user.id));
@@ -93,21 +93,16 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
   useEffect(() => {
     if (onboarding.data?.required) {
       setMode('required');
-      setStepIndex(0);
+      setPosition(0);
       return;
     }
     setMode((current) => (current === 'replay' || current === 'admin' ? current : null));
   }, [onboarding.data?.required, user.id]);
 
   useEffect(() => {
-    if (!visible || mode !== 'required' || isWelcomeStep) return;
-    setStepIndex(nextStepIndex);
-  }, [isWelcomeStep, mode, nextStepIndex, visible]);
-
-  useEffect(() => {
     if (!replayKey || !onboarding.data?.enabled) return;
     setMode('replay');
-    setStepIndex(0);
+    setPosition(0);
   }, [onboarding.data?.enabled, replayKey]);
 
   useEffect(() => {
@@ -118,115 +113,106 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
     if (user.role !== 'admin' || adminGuideDone || !userComplete || inAdminArea === false) return;
     if (mode === 'required' || mode === 'replay' || mode === 'admin') return;
     setMode('admin');
-    setStepIndex(0);
+    setPosition(0);
   }, [adminGuideDone, inAdminArea, mode, user.role, userComplete]);
 
   useEffect(() => {
-    if (!visible || !activeStep?.page) return;
-    if (mode === 'admin') {
-      if (!inAdminArea) return;
-      // 管理区只在当前步对应页时跟页；用户点了别的管理页就别拽回去。
-      return;
-    }
-    setPage(activeStep.page);
-  }, [activeStep?.page, inAdminArea, mode, setPage, visible]);
-
-  useEffect(() => {
-    document.documentElement.removeAttribute(ACTIVE_TARGET_ATTR);
-    if (!visible || !activeStep?.target) return;
-
-    document.documentElement.setAttribute(ACTIVE_TARGET_ATTR, activeStep.target);
+    if (!target) return;
+    document.documentElement.setAttribute(ACTIVE_TARGET_ATTR, target);
     const timer = window.setTimeout(() => {
-      const target = document.querySelector(`[data-onboarding-target="${activeStep.target}"]`);
-      if (target instanceof HTMLElement) {
-        target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
-      }
+      const element = document.querySelector(`[data-onboarding-target="${target}"]`);
+      element?.scrollIntoView?.({ block: 'center', inline: 'center', behavior: 'smooth' });
     }, 260);
 
     return () => {
       window.clearTimeout(timer);
       document.documentElement.removeAttribute(ACTIVE_TARGET_ATTR);
     };
-  }, [activeStep?.target, visible]);
+  }, [target]);
 
-  const updateOnboarding = useMutation({
-    mutationFn: (payload: { completed?: boolean; skipped?: boolean }) => patchJSON<UserOnboardingStatus>('/api/user/onboarding', payload),
+  const { mutate, isPending, reset } = useMutation({
+    mutationFn: (payload: { completed: true } | { skipped: true }) => patchJSON<UserOnboardingStatus>('/api/user/onboarding', payload),
     onSuccess: () => {
-      setMode(null);
-      document.documentElement.removeAttribute(ACTIVE_TARGET_ATTR);
-      queryClient.invalidateQueries({ queryKey: ['user-onboarding', user.id] });
-      queryClient.invalidateQueries({ queryKey: ['me'] });
-    },
-    onError: (error) => toast.error(error.message)
+      queryClient.invalidateQueries({ queryKey: [...queryKeys.userOnboarding, user.id] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.me });
+    }
   });
+  // 页面、用户或引导切换时解除本次 mutate 的回调，迟到的保存不能带走用户。
+  useLayoutEffect(() => reset, [mode, page, replayKey, reset, user.id]);
 
   if (!visible || !activeStep) return null;
   if (mode === 'required' && !onboarding.data?.required) return null;
   if (mode === 'replay' && !onboarding.data?.enabled) return null;
 
-  const Icon = activeStep.icon;
-  const complete = () => updateOnboarding.mutate({ completed: true });
+  const Icon = blocked ? Mail : activeStep.icon;
+  const isLast = activeStep.id === 'receive' || activeStep.id === 'admin-pools';
+  const showAdvanced = !blocked && activeStep.id === 'receive' && planes.isSuccess && planes.data?.advanced_enabled === true;
+  const busy = isPending || (blocked ? planes.isFetching : onboarding.isRefetching);
   const closeGuide = () => {
+    if (isAdminMode) {
+      writeAdminGuideDone(user.id);
+      setAdminGuideDone(true);
+    }
     setMode(null);
-    document.documentElement.removeAttribute(ACTIVE_TARGET_ATTR);
   };
-  const finishAdminGuide = () => {
-    writeAdminGuideDone(user.id);
-    setAdminGuideDone(true);
-    closeGuide();
+  const visitAdvanced = () => {
+    // 保存期间开关可能已刷新，不能依赖点击时的快照。
+    const current = queryClient.getQueryState<MailPlanes>(queryKeys.mailPlanes);
+    if (current?.status === 'success' && current.data?.advanced_enabled === true) setPage('advanced-mailboxes');
+  };
+  const finish = (explore = false) => {
+    if (isReplayMode || isAdminMode) {
+      closeGuide();
+      if (explore) visitAdvanced();
+    } else if (canFinish) {
+      mutate({ completed: true }, {
+        onSuccess: (status) => {
+          closeGuide();
+          if (explore && status.completed) visitAdvanced();
+        },
+        onError: (error) => toast.error(error.message)
+      });
+    }
   };
   const skip = () => {
-    if (isReplayMode || isAdminMode) {
-      if (isAdminMode) finishAdminGuide();
-      else closeGuide();
-      return;
-    }
-    updateOnboarding.mutate({ skipped: true });
+    if (isReplayMode || isAdminMode) closeGuide();
+    else mutate({ skipped: true }, { onSuccess: closeGuide, onError: (error) => toast.error(error.message) });
   };
-  const next = () => {
-    if (isReplayMode || isAdminMode) {
-      if ((isAdminMode && isLastAdminStep) || (!isAdminMode && isLastUserStep)) {
-        if (isAdminMode) finishAdminGuide();
-        else closeGuide();
-        return;
-      }
-      const upcoming = steps[Math.min(stepIndex + 1, steps.length - 1)];
-      if (upcoming?.page) setPage(upcoming.page);
-      setStepIndex((index) => Math.min(index + 1, steps.length - 1));
-      return;
-    }
-    if (isWelcomeStep) {
-      setStepIndex(nextStepIndex);
-      return;
-    }
-    if (canFinish) {
-      complete();
-      return;
-    }
-    void onboarding.refetch();
+  const goToStep = (index: number) => {
+    const destination = steps[index]?.page;
+    if (destination && destination !== page) setPage(destination);
+    setPosition(index);
   };
-  const primaryLabel = updateOnboarding.isPending || onboarding.isRefetching
-    ? text.common.loading
-    : isReplayMode || isAdminMode
-      ? (isAdminMode ? isLastAdminStep : isLastUserStep)
-        ? text.onboarding.finish
-        : activeStep.action
-      : isWelcomeStep
-        ? activeStep.action
-        : canFinish
-          ? text.onboarding.finish
-          : text.onboarding.checkProgress;
-  const showCompletionIcon = isReplayMode
-    ? isLastUserStep
-    : isAdminMode
-      ? isLastAdminStep
-      : canFinish;
+
+  let title = activeStep.title;
+  let body = activeStep.body;
+  let primaryLabel = activeStep.action;
+  let next = () => goToStep(stepIndex + 1);
+  if (blocked) {
+    title = text.page.inbox;
+    body = domainEnabled === false ? text.onboarding.domainClosed
+      : planes.isPending ? text.onboarding.checkingDomain : text.onboarding.domainCheckFailed;
+    primaryLabel = domainEnabled === false || planes.isPending ? '' : text.common.retry;
+    next = () => { void planes.refetch(); };
+  } else if (isLast) {
+    next = () => finish();
+  } else if (mode === 'required') {
+    if (activeStep.id === 'welcome') {
+      next = () => goToStep(requiredIndex);
+    } else if (activeStep.page !== page) {
+      primaryLabel = activeStep.id === 'domain' ? text.onboarding.domainTitle : text.onboarding.nextMailbox;
+      next = () => goToStep(stepIndex);
+    } else {
+      primaryLabel = text.onboarding.checkProgress;
+      next = () => { void onboarding.refetch(); };
+    }
+  }
 
   return (
     <div className="onboarding-guide" aria-live="polite">
       <div className="onboarding-guide-scrim" aria-hidden="true" />
       <section
-        className="onboarding-guide-panel"
+        className="onboarding-guide-panel max-xl:max-h-[45dvh] max-xl:overflow-y-auto"
         role="dialog"
         aria-labelledby="onboarding-guide-title"
         aria-describedby="onboarding-guide-desc"
@@ -236,24 +222,33 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
             <Icon size={18} aria-hidden="true" />
           </div>
           <div>
-            <span>{text.onboarding.step.replace('{current}', String(stepIndex + 1)).replace('{total}', String(steps.length))}</span>
-            <h2 id="onboarding-guide-title">{activeStep.title}</h2>
+            {!blocked && <span>{text.onboarding.step.replace('{current}', String(stepIndex + 1)).replace('{total}', String(steps.length))}</span>}
+            <h2 id="onboarding-guide-title">{title}</h2>
           </div>
         </div>
-        <p id="onboarding-guide-desc">{activeStep.body}</p>
-        <div className="onboarding-guide-dots" aria-hidden="true">
-          {steps.map((step, index) => (
-            <span key={step.id} className={index === stepIndex ? 'active' : ''} />
-          ))}
-        </div>
+        <p id="onboarding-guide-desc">{body}</p>
+        {!blocked && (
+          <div className="onboarding-guide-dots" aria-hidden="true">
+            {steps.map((step, index) => (
+              <span key={step.id} className={index === stepIndex ? 'active' : ''} />
+            ))}
+          </div>
+        )}
         <div className="onboarding-guide-actions">
-          <button className="btn-ghost" type="button" onClick={skip} disabled={updateOnboarding.isPending}>
+          <button className="btn-ghost" type="button" onClick={skip} disabled={isPending}>
             {isReplayMode || isAdminMode ? text.onboarding.close : text.onboarding.skip}
           </button>
-          <button className="btn-primary" type="button" onClick={next} disabled={updateOnboarding.isPending || onboarding.isRefetching}>
-            {primaryLabel}
-            {showCompletionIcon ? <CheckCircle2 size={15} /> : <ArrowRight size={15} />}
-          </button>
+          {showAdvanced && (
+            <button className="btn-ghost" type="button" onClick={() => finish(true)} disabled={busy}>
+              {text.onboarding.nextAdvanced}
+            </button>
+          )}
+          {primaryLabel && (
+            <button className="btn-primary" type="button" onClick={next} disabled={busy}>
+              {busy ? text.common.loading : primaryLabel}
+              {isLast ? <CheckCircle2 size={15} /> : <ArrowRight size={15} />}
+            </button>
+          )}
         </div>
       </section>
     </div>
@@ -284,14 +279,13 @@ function buildUserSteps(text: ReturnType<typeof useText>, requirePublicDomainFor
       target: 'create-mailbox',
       title: text.onboarding.mailboxTitle,
       body: text.onboarding.mailboxBody,
-      action: text.onboarding.nextAdvanced,
+      action: text.onboarding.nextReceive,
       icon: MailPlus
     },
     {
-      id: 'advanced',
-      page: 'advanced-mailboxes',
-      title: text.onboarding.advancedTitle,
-      body: text.onboarding.advancedBody,
+      id: 'receive',
+      title: text.onboarding.receiveTitle,
+      body: text.onboarding.receiveBody,
       action: text.onboarding.finish,
       icon: Mail
     }

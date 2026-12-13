@@ -3,6 +3,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { User, UserOnboardingStatus } from '../../api';
+import { OnboardingGuide } from '../../components/layout/OnboardingGuide';
+import * as openApi from '../../lib/openapiClient';
 import { queryKeys } from '../../lib/queryKeys';
 import { clearUserSession } from '../../lib/queryClient';
 import zhCN from '../../locales/zh-CN';
@@ -11,6 +14,19 @@ import { InboxPage } from '../InboxPage';
 
 vi.mock('./useActiveMailboxStream', () => ({ useActiveMailboxStream: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+
+const user: User = {
+  id: 1, email: 'new@example.test', nickname: 'new', role: 'user', enabled: true,
+  daily_limit: 0, total_limit: 0, used_today: 0, total_used: 0,
+  public_mailbox_created: 0, public_mailbox_today: 0, private_mailbox_created: 0,
+  created_at: '2026-12-13T00:00:00Z'
+};
+
+// 与控制台一样，切页就卸载收件箱，不能只检查地址偏好是否还在。
+function GuidedInbox() {
+  const page = useAppStore((state) => state.page);
+  return <>{page === 'inbox' && <InboxPage />}<OnboardingGuide user={user} /></>;
+}
 
 const oldAddress = 'old@example.test';
 const items = ['first', 'second', 'third'].map((name, index) => ({
@@ -52,6 +68,8 @@ describe('InboxPage mailbox generation', () => {
   let container: HTMLDivElement;
   const post = vi.fn<(path: string, body: unknown) => Promise<Response>>();
   const list = vi.fn<(page: number) => Response>();
+  const onboarding = vi.fn<(init: RequestInit) => Response>();
+  const emails = vi.fn<(email: string | null) => Response | Promise<Response>>();
 
   beforeEach(async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -64,6 +82,8 @@ describe('InboxPage mailbox generation', () => {
     client.setQueryData(['domains-available', ''], { domains: ['example.test'] });
     client.setQueryData(queryKeys.quotaUsage, []);
     post.mockReset();
+    onboarding.mockReset();
+    emails.mockReset().mockImplementation((email) => success({ page: 1, items: email === items[1].email ? [message] : [] }));
     list.mockReset().mockImplementation((page) => success({
       items: [{ id: page, email: page === 1 ? oldAddress : 'older@example.test', message_count: 0 }],
       total: 9, total_pages: 2, page
@@ -75,7 +95,8 @@ describe('InboxPage mailbox generation', () => {
         case '/api/mailboxes': return list(Number(url.searchParams.get('page')));
         case '/api/mailboxes/stats': return success(null);
         case '/api/quota/usage': return success([]);
-        case '/api/emails': return success({ page: 1, items: url.searchParams.get('email') === items[1].email ? [message] : [] });
+        case '/api/user/onboarding': return onboarding(init);
+        case '/api/emails': return emails(url.searchParams.get('email'));
         case '/api/email/second-message': return success({ ...message, text_content: 'Only in the second mailbox' });
         default: throw new Error(`Unexpected request: ${path}`);
       }
@@ -116,6 +137,219 @@ describe('InboxPage mailbox generation', () => {
     await settle();
   }
 
+  it.each([false, true])('keeps the receipt through onboarding refresh and completion (advanced=%s)', async (advanced) => {
+    const starting: UserOnboardingStatus = {
+      enabled: true, required: true, require_public_domain_for_quota: false, has_ready_public_domain: false,
+      has_mailbox: false, has_api_key: false, can_complete: false, next_step: 'mailbox', completed: false, skipped: false
+    };
+    let progress = { ...starting, has_mailbox: true, can_complete: true, next_step: 'advanced' };
+    onboarding.mockImplementation((init) => {
+      if (init.method === 'PATCH') progress = { ...progress, required: false, completed: true };
+      return success(progress);
+    });
+    act(() => {
+      useAppStore.setState({ email: '' });
+      client.setQueryData(queryKeys.mailPlanes, { domain_enabled: true, advanced_enabled: advanced });
+      client.setQueryData([...queryKeys.userOnboarding, user.id], starting);
+      root.render(<QueryClientProvider client={client}><GuidedInbox /></QueryClientProvider>);
+    });
+    const primary = () => button('.onboarding-guide .btn-primary');
+    expect(primary().textContent).toBe(zhCN.onboarding.start);
+    await act(async () => primary().click());
+    expect(document.documentElement.dataset.onboardingActive).toBe('create-mailbox');
+    post.mockResolvedValueOnce(success({ items }));
+    await submit(3);
+    await settle();
+    expect(post).toHaveBeenCalledOnce();
+    expect(onboarding).toHaveBeenCalledOnce();
+    expect(useAppStore.getState().page).toBe('inbox');
+    expect(receipt()?.querySelectorAll('li')).toHaveLength(3);
+    expect(document.documentElement.dataset.onboardingActive).toBeUndefined();
+    expect(primary().textContent).toBe(zhCN.onboarding.finish);
+    expect(container.querySelector('[role="dialog"]')?.textContent?.includes(zhCN.onboarding.nextAdvanced)).toBe(advanced);
+    await act(async () => primary().click());
+    await settle();
+    expect(onboarding).toHaveBeenCalledWith(expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ completed: true }) }));
+    expect(container.querySelector('.onboarding-guide')).toBeNull();
+    expect(useAppStore.getState().page).toBe('inbox');
+    await act(async () => button('.inbox-generation-receipt li:nth-child(2) button').click());
+    await settle();
+    await act(async () => button('.mail-row-select').click());
+    await settle();
+    expect(container.querySelector('.inbox-detail-pane')?.textContent).toContain('Only in the second mailbox');
+    await act(async () => button('.inbox-mobile-back').click());
+    expect(useAppStore.getState().email).toBe(items[1].email);
+    expect(receipt()?.querySelectorAll('li')).toHaveLength(3);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  function setNarrow(narrow: boolean) {
+    const match = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ ...match(query), matches: narrow }));
+  }
+
+  it.each([false, true])('opens a single address, reads the message and returns to the same address (narrow=%s)', async (narrow) => {
+    setNarrow(narrow);
+    post.mockResolvedValueOnce(success({ email: items[1].email }));
+    generate().focus();
+    await submit(1);
+    expect(container.querySelector('.inbox-message-column:not(.inbox-drilldown-hidden)')).not.toBeNull();
+    if (narrow) expect(document.activeElement).toBe(button('.inbox-mobile-stepbar button'));
+    await act(async () => button('.mail-row-select').click());
+    await settle();
+    expect(container.querySelector('.inbox-detail-pane:not(.inbox-drilldown-hidden)')?.textContent).toContain('Only in the second mailbox');
+    if (narrow) expect(document.activeElement).toBe(button('.inbox-mobile-back'));
+    await act(async () => button(narrow ? '.inbox-mobile-back' : '.mail-row-select').click());
+    if (!narrow) expect(container.querySelector('.inbox-detail-pane')?.textContent).not.toContain('Only in the second mailbox');
+    expect(container.querySelector('.inbox-message-column:not(.inbox-drilldown-hidden) .inbox-active-mailbox')?.textContent).toBe(items[1].email);
+    expect(useAppStore.getState().email).toBe(items[1].email);
+    if (narrow) {
+      expect(document.activeElement).toBe(button('.mail-row-select'));
+      await act(async () => button('.mail-row-select').click());
+      expect(container.querySelector('.inbox-detail-pane:not(.inbox-drilldown-hidden)')?.textContent).toContain('Only in the second mailbox');
+    }
+  });
+
+  it('lets a narrow reader back out of a failed message to the selected receipt row', async () => {
+    setNarrow(true);
+    post.mockResolvedValueOnce(success({ items }));
+    await submit(3);
+    const second = button('.inbox-generation-receipt li:nth-child(2) button');
+    await act(async () => second.click());
+    await settle();
+    vi.mocked(fetch).mockResolvedValueOnce(rejection('Unable to read message'));
+    await act(async () => button('.mail-row-select').click());
+    await settle();
+    expect(container.querySelector('.inbox-detail-pane')?.textContent).toContain(zhCN.common.retry);
+    expect(document.activeElement).toBe(button('.inbox-mobile-back'));
+    await act(async () => button('.inbox-mobile-back').click());
+    expect(document.activeElement).toBe(button('.mail-row-select'));
+    await act(async () => button('.inbox-mobile-stepbar button').click());
+    expect(document.activeElement).toBe(second);
+    expect(useAppStore.getState().email).toBe(items[1].email);
+  });
+
+  it('does not offer random generation when only the other address type is available', async () => {
+    act(() => client.setQueryData(['domains-available', ''], {
+      domains: [], private_domains: [],
+      public_domains: [{ domain: 'example.test', mode: 'public', root_ready: false, wildcard_ready: true }]
+    }));
+    await settle();
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
+    expect(container.textContent).not.toContain(zhCN.inbox.randomDomain);
+    expect(container.textContent).toContain(zhCN.inbox.switchAddressType.replace('{type}', zhCN.inbox.subdomainAddress));
+    await act(async () => button('.inbox-address-type button:nth-child(2)').click());
+    expect(generate().disabled).toBe(false);
+    expect(container.textContent).toContain(zhCN.inbox.randomWildcardDomain);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit private domain when no public root domain is available', async () => {
+    act(() => client.setQueryData(['domains-available', ''], {
+      domains: [], public_domains: [], private_domains: [{ domain: 'example.test', mode: 'private', root_ready: true }]
+    }));
+    await settle();
+    expect(generate().disabled).toBe(true);
+    expect(button('.inbox-domain-trigger').textContent).toContain(zhCN.inbox.selectPrivateDomain);
+    await act(async () => button('.inbox-domain-trigger').click());
+    expect(container.textContent).not.toContain(zhCN.inbox.randomDomain);
+    await act(async () => button('.inbox-domain-option').click());
+    expect(generate().disabled).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+    post.mockResolvedValueOnce(success({ email: items[0].email }));
+    await submit(1);
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/generate-email', expect.objectContaining({ domain: 'example.test' }));
+  });
+
+  it('distinguishes first domain load, failure, retry, empty results and available domains without blocking mail', async () => {
+    let fail!: () => void;
+    const domains = vi.spyOn(openApi, 'getAvailableDomains')
+      .mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')); }))
+      .mockResolvedValueOnce({ domains: [], public_domains: [], private_domains: [] })
+      .mockResolvedValueOnce({ domains: ['example.test'], public_domains: [{ id: 1, domain: 'example.test', mode: 'public', message_count: 0 }], private_domains: [] });
+    const key = { queryKey: ['domains-available', ''] };
+    act(() => {
+      useAppStore.setState({ email: items[1].email });
+      void client.resetQueries(key);
+    });
+    await settle();
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
+    expect(container.textContent).toContain('正在加载可用域名');
+    await act(async () => fail());
+    await settle();
+    expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
+    expect(container.textContent).toContain('域名加载失败');
+    expect(generate().disabled).toBe(true);
+    await act(async () => button('.mail-row-select').click());
+    await settle();
+    expect(container.querySelector('.inbox-detail-pane')?.textContent).toContain('Only in the second mailbox');
+    const before = emails.mock.calls.length;
+    await act(async () => button('.inbox-composer [role="alert"] button').click());
+    await settle();
+    expect(domains).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain(zhCN.inbox.noAvailableDomainHint);
+    expect(generate().disabled).toBe(true);
+    await act(async () => client.invalidateQueries(key));
+    await settle();
+    expect(generate().disabled).toBe(false);
+    expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
+    expect(useAppStore.getState().email).toBe(items[1].email);
+    expect(emails.mock.calls).toHaveLength(before);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('keeps the selected receipt through an unknown domain response and a successful retry', async () => {
+    post.mockResolvedValueOnce(success({ items }));
+    await submit(3);
+    await act(async () => button('.inbox-generation-receipt li:nth-child(2) button').click());
+    await settle();
+    await act(async () => button('.inbox-mobile-stepbar button').click());
+    const domains = vi.spyOn(openApi, 'getAvailableDomains').mockResolvedValueOnce({
+      domains: ['example.test'], public_domains: [{ id: 1, domain: 'example.test', mode: 'public', message_count: 0 }], private_domains: []
+    });
+    act(() => client.setQueryData(['domains-available', ''], {}));
+    await settle();
+    expect(container.textContent).not.toContain(zhCN.inbox.noAvailableDomainHint);
+    expect(generate().disabled).toBe(true);
+    await act(async () => button('.inbox-composer [role="alert"] button').click());
+    await settle();
+    expect(domains).toHaveBeenCalledOnce();
+    expect(generate().disabled).toBe(false);
+    expect(receipt()?.querySelector('[aria-current="true"]')?.textContent).toContain(items[1].email);
+    expect(useAppStore.getState().email).toBe(items[1].email);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it('keeps waiting instructions on background checks and replaces them on mail read failure', async () => {
+    const column = () => container.querySelector('.inbox-message-column');
+    const refresh = () => button(`.inbox-message-column button[title="${zhCN.common.refresh}"]`);
+    let respond!: (value: Response) => void;
+    emails.mockReturnValueOnce(new Promise((resolve) => { respond = resolve; }));
+    expect(column()?.textContent).toContain('复制邮箱地址');
+    await act(async () => refresh().click());
+    await settle();
+    expect(column()?.textContent).toContain('复制邮箱地址');
+    expect(column()?.querySelector('.mail-list-skeleton')).toBeNull();
+    await act(async () => respond(rejection('Unable to read messages')));
+    await settle();
+    expect(column()?.textContent).not.toContain('复制邮箱地址');
+    expect(column()?.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => button('.inbox-message-column [role="alert"] button').click());
+    await settle();
+    expect(column()?.textContent).toContain('复制邮箱地址');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not offer creation on a closed domain plane', async () => {
+    act(() => client.setQueryData(queryKeys.mailPlanes, { domain_enabled: false }));
+    await settle();
+    expect(container.textContent).toContain(zhCN.placeholders.planeClosed);
+    expect(container.querySelector('.inbox-composer')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('keeps the legacy single mailbox flow (reuse=%s)', async (reuse) => {
     post.mockResolvedValueOnce(success({ email: items[0].email, domain_id: 1, reuse }));
     await submit(1);
@@ -132,6 +366,7 @@ describe('InboxPage mailbox generation', () => {
     await submit(1, 6);
     expect(post).toHaveBeenCalledExactlyOnceWith('/api/domain-catalog/purchase', expect.objectContaining({ count: 1, ttl_hours: 6 }));
     expect(useAppStore.getState().email).toBe(items[0].email);
+    expect(container.querySelector('.inbox-message-column:not(.inbox-drilldown-hidden)')?.textContent).toContain(zhCN.inbox.waitingForMail);
     expect(toast.success).toHaveBeenCalledWith(zhCN.toast.emailGenerated);
     expect(receipt()).toBeNull();
   });
@@ -247,6 +482,7 @@ describe('InboxPage mailbox generation', () => {
   });
 
   it.each(['confirmed', 'unconfirmed'])('shows a late %s receipt in the visible mobile pane', async (result) => {
+    setNarrow(true);
     let deliver!: (response: Response) => void;
     post.mockReturnValueOnce(new Promise((resolve) => { deliver = resolve; }));
     await submit(3);
@@ -256,6 +492,7 @@ describe('InboxPage mailbox generation', () => {
     await settle();
     expect(receipt()).not.toBeNull();
     expect(receipt()?.closest('.inbox-mailbox-column:not(.inbox-drilldown-hidden)')).not.toBeNull();
+    expect(receipt()?.contains(document.activeElement)).toBe(true);
     expect(useAppStore.getState().email).toBe(result === 'confirmed' ? items[0].email : oldAddress);
   });
 
