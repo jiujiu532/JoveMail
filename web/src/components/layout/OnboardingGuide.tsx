@@ -116,19 +116,16 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
     setPosition(0);
   }, [adminGuideDone, inAdminArea, mode, user.role, userComplete]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!target) return;
     document.documentElement.setAttribute(ACTIVE_TARGET_ATTR, target);
-    const timer = window.setTimeout(() => {
-      const element = document.querySelector(`[data-onboarding-target="${target}"]`);
-      element?.scrollIntoView?.({ block: 'center', inline: 'center', behavior: 'smooth' });
-    }, 260);
-
+    const inset = document.querySelector<HTMLElement>('.app-inset-content');
+    const stop = inset && watchGuideTarget(inset, target);
     return () => {
-      window.clearTimeout(timer);
+      stop?.();
       document.documentElement.removeAttribute(ACTIVE_TARGET_ATTR);
     };
-  }, [target]);
+  }, [target, user.id]);
 
   const { mutate, isPending, reset } = useMutation({
     mutationFn: (payload: { completed: true } | { skipped: true }) => patchJSON<UserOnboardingStatus>('/api/user/onboarding', payload),
@@ -253,6 +250,36 @@ export function OnboardingGuide({ user, replayKey = 0 }: { user: User; replayKey
       </section>
     </div>
   );
+}
+
+// 懒加载和申请条件都可能晚于引导就绪。只在本页定位一次，不抢用户正在操作的焦点。
+function watchGuideTarget(inset: HTMLElement, target: string) {
+  const observer = new MutationObserver(reveal);
+  const stop = () => {
+    observer.disconnect();
+    inset.removeEventListener('pointerdown', stop);
+    inset.removeEventListener('keydown', stop);
+    inset.removeEventListener('wheel', stop);
+  };
+  function reveal() {
+    const element = inset.querySelector<HTMLElement>(`[data-onboarding-target="${target}"]`);
+    if (!element || element.matches(':disabled')) return;
+    stop();
+    if (inset.contains(document.activeElement)) return;
+    const rect = element.getBoundingClientRect();
+    const bounds = inset.getBoundingClientRect();
+    const panel = document.querySelector('.onboarding-guide-panel')?.getBoundingClientRect();
+    const covered = panel && rect.right > panel.left && rect.left < panel.right && rect.bottom > panel.top && rect.top < panel.bottom;
+    if (covered || rect.top < bounds.top || rect.bottom > bounds.bottom) {
+      element.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    }
+  }
+  observer.observe(inset, { childList: true, subtree: true, attributeFilter: ['disabled'] });
+  inset.addEventListener('pointerdown', stop);
+  inset.addEventListener('keydown', stop);
+  inset.addEventListener('wheel', stop, { passive: true });
+  reveal();
+  return stop;
 }
 
 function buildUserSteps(text: ReturnType<typeof useText>, requirePublicDomainForQuota: boolean): OnboardingStep[] {

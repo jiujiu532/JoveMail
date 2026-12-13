@@ -1,4 +1,3 @@
-import { AnimatePresence, useReducedMotion } from 'framer-motion';
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { User } from '../../api';
@@ -56,7 +55,6 @@ export function Console({ user }: { user: User }) {
   const [automationGuideReplayKey, setAutomationGuideReplayKey] = useState(0);
   const adminPages = new Set<Page>([...adminPageSet, 'users', 'admin-oauth', 'announcements', 'dns-providers']);
   const visiblePage: Page = user.role !== 'admin' && adminPages.has(page) ? 'inbox' : page;
-  const shouldReduceMotion = useReducedMotion();
   const text = useText();
 
   useLayoutEffect(() => {
@@ -109,33 +107,32 @@ export function Console({ user }: { user: User }) {
       <div className="app-body">
         <Sidebar user={user} />
         <Main>
-          <AppInset>
+          {/* 切页时连同滚动容器和 Suspense 旧树一起卸载；同页更新不重置工作区。 */}
+          <AppInset key={visiblePage}>
             <ErrorBoundary variant="inline">
               <Suspense fallback={<div className="page-transition-wrapper"><LoadingState label={text.common.loading} /></div>}>
-                <AnimatePresence initial={!shouldReduceMotion}>
-                  <PageTransition className="page-transition-wrapper" key={visiblePage}>
-                    {visiblePage === 'dashboard' && <Dashboard user={user} />}
-                    {visiblePage === 'inbox' && <InboxPage />}
-                    {visiblePage === 'advanced-mailboxes' && <AdvancedMailboxesPage />}
-                    {visiblePage === 'public-mailboxes' && <PublicMailboxesPage />}
-                    {visiblePage === 'share-links' && <ShareLinksPage />}
-                    {visiblePage === 'domain-management' && <DomainManagementPage user={user} />}
-                    {visiblePage === 'external-accounts' && <ExternalAccountsPage />}
-                    {visiblePage === 'feedback' && <FeedbackPage />}
-                    {visiblePage === 'api-keys' && <ApiKeysFeature user={user} />}
-                    {visiblePage === 'webhooks' && <WebhooksFeature />}
-                    {visiblePage === 'extractor-rules' && <ExtractorRulesPage />}
-                    {visiblePage === 'dns-providers' && <DNSProvidersPage />}
-                    {visiblePage === 'pricing' && <PricingPage />}
-                    {visiblePage === 'billing' && <BillingPage />}
-                    {visiblePage === 'redeem' && <RedeemPage />}
-                    {visiblePage === 'api-docs' && <APIDocsPage />}
-                    {visiblePage === 'users' && <UsersPage currentUser={user} />}
-                    {visiblePage === 'admin-oauth' && <LoginSettingsPage />}
-                    {getAdminPageElement(visiblePage)}
-                    {visiblePage === 'announcements' && <AnnouncementsPage />}
-                  </PageTransition>
-                </AnimatePresence>
+                <PageTransition className="page-transition-wrapper">
+                  {visiblePage === 'dashboard' && <Dashboard user={user} />}
+                  {visiblePage === 'inbox' && <InboxPage />}
+                  {visiblePage === 'advanced-mailboxes' && <AdvancedMailboxesPage />}
+                  {visiblePage === 'public-mailboxes' && <PublicMailboxesPage />}
+                  {visiblePage === 'share-links' && <ShareLinksPage />}
+                  {visiblePage === 'domain-management' && <DomainManagementPage user={user} />}
+                  {visiblePage === 'external-accounts' && <ExternalAccountsPage />}
+                  {visiblePage === 'feedback' && <FeedbackPage />}
+                  {visiblePage === 'api-keys' && <ApiKeysFeature user={user} />}
+                  {visiblePage === 'webhooks' && <WebhooksFeature />}
+                  {visiblePage === 'extractor-rules' && <ExtractorRulesPage />}
+                  {visiblePage === 'dns-providers' && <DNSProvidersPage />}
+                  {visiblePage === 'pricing' && <PricingPage />}
+                  {visiblePage === 'billing' && <BillingPage />}
+                  {visiblePage === 'redeem' && <RedeemPage />}
+                  {visiblePage === 'api-docs' && <APIDocsPage />}
+                  {visiblePage === 'users' && <UsersPage currentUser={user} />}
+                  {visiblePage === 'admin-oauth' && <LoginSettingsPage />}
+                  {getAdminPageElement(visiblePage)}
+                  {visiblePage === 'announcements' && <AnnouncementsPage />}
+                </PageTransition>
               </Suspense>
             </ErrorBoundary>
           </AppInset>

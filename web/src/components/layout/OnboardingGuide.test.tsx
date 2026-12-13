@@ -114,6 +114,40 @@ describe('OnboardingGuide', () => {
     await flush();
   }
 
+  it.each(['late', 'covered', 'visible', 'left', 'interacted'] as const)('locates a ready creation target once (%s)', async (scenario) => {
+    progress(NEW);
+    await renderGuide(USER);
+    const inset = document.createElement('main');
+    inset.className = 'app-inset-content';
+    inset.getBoundingClientRect = () => new DOMRect(0, 64, 390, 700);
+    container.append(inset);
+    const target = document.createElement('button');
+    target.dataset.onboardingTarget = 'create-mailbox';
+    target.scrollIntoView = vi.fn();
+    const top = scenario === 'visible' ? 200 : scenario === 'covered' ? 620 : 900;
+    target.getBoundingClientRect = () => new DOMRect(20, top, 320, 40);
+    container.querySelector<HTMLElement>('.onboarding-guide-panel')!.getBoundingClientRect = () => new DOMRect(12, 580, 366, 240);
+    vi.useFakeTimers();
+    try {
+      await act(async () => primary().click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+      if (scenario === 'left') await act(async () => useAppStore.setState({ page: 'dashboard' }));
+      if (scenario === 'interacted') inset.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      target.disabled = true;
+      inset.append(target);
+      await Promise.resolve();
+      expect(target.scrollIntoView).not.toHaveBeenCalled();
+      target.disabled = false;
+      await Promise.resolve();
+      inset.append(document.createElement('div'));
+      await Promise.resolve();
+      expect(target.scrollIntoView).toHaveBeenCalledTimes(scenario === 'late' || scenario === 'covered' ? 1 : 0);
+      expect(document.activeElement).not.toBe(target);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the domain prerequisite and only goes to the inbox when asked', async () => {
     progress({ ...NEW, require_public_domain_for_quota: true, has_ready_public_domain: false, next_step: 'domain' });
     await renderGuide(USER);
