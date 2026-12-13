@@ -92,7 +92,7 @@
   gap: 0.4rem;
   color: var(--foreground);
   font-size: 0.86rem;
-  font-weight: 750;
+  font-weight: 700;
 }
 
 .users-api-keys-heading small {
@@ -225,7 +225,7 @@
   gap: 0.45rem;
   color: var(--foreground);
   font-size: 0.82rem;
-  font-weight: 720;
+  font-weight: 700;
 }
 
 .users-api-keys-heading svg {

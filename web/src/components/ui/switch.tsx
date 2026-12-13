@@ -11,6 +11,7 @@ export interface SwitchProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   size?: SwitchSize;
 }
 
+/** 弹性拉伸开关：按压形变拉宽成胶囊，释放沿弹簧曲线过冲收圆 */
 export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch(
   { className, checked, defaultChecked = false, onCheckedChange, onClick, disabled, size = 'md', ...props },
   ref

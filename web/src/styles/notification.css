@@ -37,16 +37,21 @@
   position: absolute;
   top: -0.35rem;
   right: -0.35rem;
-  min-width: 1.1rem;
-  height: 1.1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
   border: 2px solid var(--shell);
   border-radius: 999px;
   background: var(--bad);
   color: var(--accent-foreground);
-  padding: 0 0.22rem;
+  padding: 0 0.24rem;
+  font-family: var(--font-mono);
   font-size: 0.62rem;
-  font-weight: 800;
-  line-height: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   text-align: center;
 }
 
@@ -60,7 +65,7 @@
   border: 1px solid var(--border);
   border-radius: 0.75rem;
   background: color-mix(in srgb, var(--panel) 96%, transparent);
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-lg);
   backdrop-filter: blur(18px);
 }
 
@@ -76,7 +81,7 @@
 .notification-popover-head h2 {
   margin: 0;
   font-size: 0.92rem;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .notification-popover-head p {
@@ -118,7 +123,7 @@
   color: var(--foreground);
   padding: 0 0.55rem;
   font-size: 0.74rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .notification-error-retry:disabled {
@@ -184,6 +189,7 @@
 .notification-copy small {
   color: color-mix(in srgb, var(--muted) 78%, transparent);
   font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Message Center (Unified Notification Bell) */
@@ -214,7 +220,7 @@
   align-items: center;
   gap: 0.4rem;
   font-size: 0.74rem;
-  font-weight: 660;
+  font-weight: 600;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -230,8 +236,10 @@
   border-radius: 999px;
   background: var(--focus);
   color: var(--background);
+  font-family: var(--font-mono);
   font-size: 0.6rem;
-  font-weight: 800;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
@@ -328,7 +336,7 @@
   border-radius: 0.3rem;
   background: color-mix(in srgb, var(--soft) 80%, transparent);
   font-size: 0.75rem;
-  font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 
 .message-center-markdown pre {

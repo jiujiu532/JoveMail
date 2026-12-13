@@ -1,12 +1,15 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { User } from '../../api';
+import type { User, UserOnboardingStatus } from '../../api';
+import { api } from '../../api';
 import { useText } from '../../locales';
 import type { Page } from '../../store';
 import { useAppStore } from '../../store';
 import { useShallow } from 'zustand/react/shallow';
 import { adminPageSet, getAdminPageElement } from '../../features/admin/sectionRegistry';
 import { isMobileNavigationViewport } from '../../lib/navigationBreakpoint';
+import { queryKeys } from '../../lib/queryKeys';
 import { normalizeNicknameInput } from '../../lib/userDisplay';
 import { LoadingState, PageTransition } from '../shared';
 import { ErrorBoundary } from '../shared/ErrorBoundary';
@@ -33,13 +36,22 @@ import { AppFrame } from './AppFrame';
 import { AppInset } from './AppInset';
 import { Main } from './Main';
 import { AutomationGuide } from './AutomationGuide';
+import { CommandPalette } from './CommandPalette';
 import { OnboardingGuide } from './OnboardingGuide';
+import { ShortcutsModal } from './ShortcutsModal';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import '../../styles/app-frame.css';
 import '../../styles/layout.css';
 import '../../styles/notification.css';
 import '../../styles/settings.css';
+
+function isEditableTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
 
 export function Console({ user }: { user: User }) {
   const { page, setPage, sidebarCollapsed, toggleSidebar, applySidebarRoleDefault } = useAppStore(
@@ -53,9 +65,20 @@ export function Console({ user }: { user: User }) {
   );
   const [tutorialReplayKey, setTutorialReplayKey] = useState(0);
   const [automationGuideReplayKey, setAutomationGuideReplayKey] = useState(0);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const adminPages = new Set<Page>([...adminPageSet, 'users', 'admin-oauth', 'announcements', 'dns-providers']);
   const visiblePage: Page = user.role !== 'admin' && adminPages.has(page) ? 'inbox' : page;
   const text = useText();
+
+  const onboarding = useQuery({
+    queryKey: [...queryKeys.userOnboarding, user.id],
+    queryFn: () => api<UserOnboardingStatus>('/api/user/onboarding'),
+    enabled: true,
+    retry: false,
+    staleTime: 30_000
+  });
+  const showTutorialReplay = Boolean(onboarding.data?.enabled);
 
   useLayoutEffect(() => {
     applySidebarRoleDefault(user.role);
@@ -77,32 +100,72 @@ export function Console({ user }: { user: User }) {
     });
   }, [text, user.id, user.nickname]);
 
+  // 控制台全局快捷键：⌘K/Ctrl+K 命令面板、⌘B/[ 侧栏折叠、? 快捷键帮助
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'b' || (!event.metaKey && !event.ctrlKey)) return;
-      if (event.altKey || event.shiftKey) return;
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-      ) {
+      const keyLower = event.key.toLowerCase();
+
+      // ⌘K / Ctrl+K 在输入框中也能唤起命令面板
+      if (keyLower === 'k' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        setShortcutsOpen(false);
+        setCommandPaletteOpen((open) => !open);
         return;
       }
-      if (isMobileNavigationViewport()) return;
-      event.preventDefault();
-      toggleSidebar();
+
+      if (isEditableTarget(event.target)) return;
+
+      // ⌘B / Ctrl+B 切换侧栏
+      if (keyLower === 'b' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+        if (isMobileNavigationViewport()) return;
+        event.preventDefault();
+        toggleSidebar();
+        return;
+      }
+
+      // 单键 [ 切换侧栏（弹窗未打开时生效）
+      if (
+        event.key === '[' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !commandPaletteOpen &&
+        !shortcutsOpen
+      ) {
+        if (isMobileNavigationViewport()) return;
+        event.preventDefault();
+        toggleSidebar();
+        return;
+      }
+
+      // 单键 ? 打开/关闭快捷键帮助（注意美式键盘需按下 Shift，因此不拦截 shiftKey）
+      if (event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey && !commandPaletteOpen) {
+        event.preventDefault();
+        setShortcutsOpen((open) => !open);
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleSidebar]);
+  }, [commandPaletteOpen, shortcutsOpen, toggleSidebar]);
+
+  const replayTutorial = () => setTutorialReplayKey((key) => key + 1);
+  const replayAutomationGuide = () => setAutomationGuideReplayKey((key) => key + 1);
 
   return (
     <AppFrame collapsed={sidebarCollapsed}>
       <Topbar
         user={user}
-        onReplayTutorial={() => setTutorialReplayKey((key) => key + 1)}
-        onReplayAutomationGuide={() => setAutomationGuideReplayKey((key) => key + 1)}
+        onReplayTutorial={replayTutorial}
+        onReplayAutomationGuide={replayAutomationGuide}
+        onOpenCommandPalette={() => {
+          setShortcutsOpen(false);
+          setCommandPaletteOpen(true);
+        }}
+        onOpenShortcuts={() => {
+          setCommandPaletteOpen(false);
+          setShortcutsOpen(true);
+        }}
       />
       <div className="app-body">
         <Sidebar user={user} />
@@ -140,6 +203,22 @@ export function Console({ user }: { user: User }) {
       </div>
       <OnboardingGuide user={user} replayKey={tutorialReplayKey} />
       <AutomationGuide enabled replayKey={automationGuideReplayKey} />
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        user={user}
+        onOpenShortcuts={() => {
+          setCommandPaletteOpen(false);
+          setShortcutsOpen(true);
+        }}
+      />
+      <ShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        showTutorialReplay={showTutorialReplay}
+        onReplayTutorial={replayTutorial}
+        onReplayAutomationGuide={replayAutomationGuide}
+      />
     </AppFrame>
   );
 }

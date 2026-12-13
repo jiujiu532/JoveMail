@@ -1,0 +1,34 @@
+/* 自托管开源可变字体（SIL OFL 1.1）：Public Sans / Lora / Geist Mono */
+
+@font-face {
+  font-family: "Public Sans Variable";
+  src: url("/fonts/public-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Lora Variable";
+  src: url("/fonts/lora-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono Variable";
+  src: url("/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-sans: "Public Sans Variable", "Public Sans", "Noto Sans SC", "Source Han Sans SC",
+    "HarmonyOS Sans SC", "PingFang SC", "MiSans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Lora Variable", "Lora", "Noto Serif SC", "Source Han Serif SC",
+    "Songti SC", Georgia, serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+}

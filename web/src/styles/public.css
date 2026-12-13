@@ -28,7 +28,7 @@
 .public-chrome .landing-footer-links a {
   color: var(--muted);
   font-size: 0.9rem;
-  font-weight: 650;
+  font-weight: 600;
   text-decoration: none;
 }
 
@@ -52,7 +52,7 @@
   margin: 0;
   color: var(--foreground);
   font-size: clamp(1.82rem, 3.2vw, 2.28rem);
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.04em;
   line-height: 1.12;
 }
@@ -84,13 +84,15 @@
   display: inline-flex;
   align-items: center;
   height: 1.7rem;
-  padding: 0 0.62rem;
+  padding: 0 0.65rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--soft);
   color: var(--foreground);
   font-size: 0.72rem;
-  font-weight: 720;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 button.public-page-chip {
@@ -111,8 +113,8 @@ button.public-page-chip:disabled {
   padding: 0;
   color: var(--muted);
   font-size: 1.12rem;
-  font-weight: 450;
-  line-height: 1.62;
+  font-weight: 400;
+  line-height: 1.65;
 }
 
 .public-stats {
@@ -123,15 +125,16 @@ button.public-page-chip:disabled {
 
 .public-stats-empty {
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .public-stats-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: var(--panel-radius);
   background: var(--panel);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
 
@@ -139,7 +142,7 @@ button.public-page-chip:disabled {
   display: grid;
   gap: 0.7rem;
   min-height: 5.4rem;
-  padding: 0.9rem 1.05rem 0.85rem;
+  padding: 0.95rem 1.1rem 0.9rem;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
 }
@@ -151,7 +154,7 @@ button.public-page-chip:disabled {
   gap: 0.6rem;
   color: var(--muted);
   font-size: 0.82rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .public-stat-label svg {
@@ -161,8 +164,9 @@ button.public-page-chip:disabled {
 .public-stat-number {
   margin: 0;
   color: var(--foreground);
+  font-family: var(--font-mono);
   font-size: clamp(1.45rem, 2.6vw, 1.95rem);
-  font-weight: 800;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.04em;
   line-height: 1;
@@ -192,13 +196,13 @@ button.public-page-chip:disabled {
 .public-stats-meter-row b {
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .public-stats-meter-row b {
   color: var(--foreground);
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .public-stats-meter {
@@ -273,9 +277,10 @@ button.public-page-chip:disabled {
   position: relative;
   width: 100%;
   padding: 0.35rem 0.2rem 0.15rem;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: var(--panel-radius);
   background: var(--panel);
+  box-shadow: var(--shadow-sm);
 }
 
 .public-stats .chart-svg {
@@ -343,10 +348,11 @@ button.public-page-chip:disabled {
 .public-stats-bars {
   display: grid;
   gap: 0.85rem;
-  padding: 0.85rem 0.95rem 0.95rem;
-  border: 1px solid var(--border);
+  padding: 0.9rem 1rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: var(--panel-radius);
   background: var(--panel);
+  box-shadow: var(--shadow-sm);
 }
 
 .public-stats-bars-legend {
@@ -358,7 +364,7 @@ button.public-page-chip:disabled {
   list-style: none;
   color: var(--muted);
   font-size: 0.75rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .public-stats-bars-legend li {
@@ -443,9 +449,10 @@ button.public-page-chip:disabled {
 .public-stats-overview {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: var(--panel-radius);
   background: var(--panel);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
   margin-bottom: 0.85rem;
 }
@@ -464,22 +471,24 @@ button.public-page-chip:disabled {
 .public-stats-overview-cell span {
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .public-stats-overview-cell b {
   color: var(--foreground);
+  font-family: var(--font-mono);
   font-size: 1.28rem;
-  font-weight: 800;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
 }
 
 .public-stats-rank-wrap {
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: var(--panel-radius);
   background: var(--panel);
+  box-shadow: var(--shadow-sm);
 }
 
 .public-stats-rank {
@@ -498,13 +507,13 @@ button.public-page-chip:disabled {
 .public-stats-rank th {
   color: var(--muted);
   font-size: 0.74rem;
-  font-weight: 680;
+  font-weight: 600;
 }
 
 .public-stats-rank td {
   color: var(--foreground);
   font-size: 0.88rem;
-  font-weight: 620;
+  font-weight: 600;
 }
 
 .public-stats-rank th:not(:first-child),

@@ -1,12 +1,17 @@
 :root {
+  /* 顶栏高度锁定 50px，折叠侧栏轨宽 60px、图标严格 36×36px 正方形 */
+  --app-header-height: 3.125rem;
   --app-inset-gap: 0.5rem;
   --app-inset-radius: 0.75rem;
   --sidebar-drawer-width: min(17rem, calc(100vw - 1.25rem));
-  --sidebar-icon-shell-width: calc(var(--sidebar-width-icon) + 1.5rem + 2px);
+  --sidebar-icon-size: 2.25rem;
+  --sidebar-icon-shell-width: 3.75rem;
   --sidebar-shell-width: var(--sidebar-width);
   --z-onboarding-scrim: 9000;
   --z-onboarding-target: 9010;
   --z-onboarding-panel: 9020;
+  --z-command-palette: 9200;
+  --z-shortcuts-modal: 9210;
 }
 
 .app-frame {
@@ -44,7 +49,7 @@
   background: var(--background);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--border) 66%, transparent),
-    0 18px 45px rgba(15, 15, 15, 0.03);
+    0 18px 45px rgba(20, 23, 29, 0.04);
   display: flex;
   flex-direction: column;
 }
@@ -58,7 +63,7 @@
   overflow: auto;
 }
 
-/* Fill-height chain for Gmail/Outlook workspace pages only */
+/* 远程邮箱工作区页面铺满视口高度 */
 .app-inset-content:has(.remote-workspace-page) {
   overflow: hidden;
 }
@@ -78,7 +83,7 @@
   inset: 0;
   z-index: var(--z-onboarding-scrim);
   background:
-    linear-gradient(180deg, rgba(16, 16, 16, 0.02), rgba(16, 16, 16, 0.1)),
+    linear-gradient(180deg, rgba(20, 23, 29, 0.03), rgba(20, 23, 29, 0.12)),
     color-mix(in srgb, var(--shell) 34%, transparent);
   pointer-events: none;
 }
@@ -96,8 +101,8 @@
   border-radius: 0.75rem;
   background: color-mix(in srgb, var(--panel) 94%, var(--focus-soft));
   box-shadow:
-    0 18px 50px rgba(0, 0, 0, 0.16),
-    0 0 0 1px rgba(255, 255, 255, 0.16) inset;
+    0 18px 50px rgba(20, 23, 29, 0.18),
+    0 0 0 1px color-mix(in srgb, var(--panel) 45%, transparent) inset;
   pointer-events: auto;
 }
 
@@ -128,6 +133,7 @@
 .onboarding-guide-head h2 {
   margin: 0;
   font-size: 1rem;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: 0;
 }
@@ -170,7 +176,7 @@ html[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-do
   z-index: var(--z-onboarding-target);
   outline: 3px solid var(--focus);
   outline-offset: 5px;
-  box-shadow: 0 0 0 9px var(--focus-soft), 0 14px 32px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 0 0 9px var(--focus-soft), 0 14px 32px rgba(20, 23, 29, 0.18);
 }
 
 @media (max-width: 1023px) {

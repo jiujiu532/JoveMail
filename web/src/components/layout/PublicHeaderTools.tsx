@@ -1,16 +1,12 @@
-import { Languages, Monitor, Moon, Sun } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { Languages, Moon, Sun } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { nextLanguage, nextThemeMode } from '../../lib/publicHeader';
-import { animateThemeSwitch } from '../../lib/theme';
+import { nextLanguage } from '../../lib/publicHeader';
+import { animateThemeSwitch, resolveTheme } from '../../lib/theme';
 import { useText } from '../../locales';
 import type { ThemeMode } from '../../store';
 import { useAppStore } from '../../store';
-
-const THEME_ICONS: Record<ThemeMode, typeof Sun> = {
-  system: Monitor,
-  light: Sun,
-  dark: Moon
-};
 
 type PublicHeaderToolsProps = {
   tone?: 'public' | 'console';
@@ -26,13 +22,22 @@ export function PublicHeaderTools({ tone = 'public' }: PublicHeaderToolsProps) {
     }))
   );
   const text = useText();
-  const themeLabels: Record<ThemeMode, string> = {
-    system: text.settings.system,
-    light: text.settings.light,
-    dark: text.settings.dark
-  };
-  const ThemeIcon = THEME_ICONS[theme];
-  const themeLabel = themeLabels[theme];
+  const shouldReduceMotion = Boolean(useReducedMotion());
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() => resolveTheme(theme));
+
+  // 跟随 system 时监听操作系统配色变化，确保太阳/月亮图标与实际主题保持同步
+  useEffect(() => {
+    setResolvedTheme(resolveTheme(theme));
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setResolvedTheme(media.matches ? 'dark' : 'light');
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, [theme]);
+
+  const targetTheme: ThemeMode = resolvedTheme === 'dark' ? 'light' : 'dark';
+  const themeLabel = resolvedTheme === 'dark' ? text.settings.dark : text.settings.light;
+  const nextThemeLabel = targetTheme === 'dark' ? text.settings.dark : text.settings.light;
   const languageLabel = language === 'zh-CN' ? text.settings.zhCN : text.settings.enUS;
   const buttonClass = tone === 'console' ? 'header-settings-btn' : 'landing-nav-link landing-nav-icon';
   const wrapClass = tone === 'console' ? 'header-tools' : 'landing-header-tools';
@@ -41,12 +46,23 @@ export function PublicHeaderTools({ tone = 'public' }: PublicHeaderToolsProps) {
     <div className={wrapClass} role="group" aria-label={text.settings.aria}>
       <button
         type="button"
-        className={buttonClass}
-        title={themeLabel}
+        className={`${buttonClass} header-theme-toggle`}
+        title={`${text.settings.theme}: ${themeLabel} → ${nextThemeLabel}`}
         aria-label={`${text.settings.theme}: ${themeLabel}`}
-        onClick={(event) => animateThemeSwitch(event, nextThemeMode(theme), setTheme)}
+        onClick={(event) => animateThemeSwitch(event, targetTheme, setTheme)}
       >
-        <ThemeIcon size={16} />
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={resolvedTheme}
+            className="header-theme-icon"
+            initial={shouldReduceMotion ? false : { rotate: -70, scale: 0.72, opacity: 0 }}
+            animate={{ rotate: 0, scale: 1, opacity: 1 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { rotate: 70, scale: 0.72, opacity: 0 }}
+            transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.4, 0, 0.2, 1] }}
+          >
+            {resolvedTheme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
+          </motion.span>
+        </AnimatePresence>
       </button>
       <button
         type="button"

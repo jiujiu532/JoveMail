@@ -20,7 +20,7 @@
 .admin-page-header h1 {
   margin: 0;
   font-size: 1.1rem;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .admin-page-header p {
@@ -58,7 +58,7 @@
   margin: 0;
   color: var(--foreground);
   font-size: 1.02rem;
-  font-weight: 780;
+  font-weight: 700;
   line-height: 1.25;
 }
 
@@ -74,11 +74,18 @@
   flex: 0 0 auto;
 }
 
+/* 6 张 KPI 卡片默认 3×2 均衡工整，宽屏 ≥1540px 切 6 列，平板 2 列，窄屏 1 列 */
 .admin-dashboard-metrics {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.65rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
   min-width: 0;
+}
+
+@media (min-width: 1540px) {
+  .admin-dashboard-metrics {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 
 .admin-summary-metric {
@@ -86,11 +93,11 @@
   grid-template-columns: auto minmax(0, 1fr);
   min-width: 0;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.72rem;
   border: 1px solid var(--border);
-  border-radius: 0.55rem;
+  border-radius: 0.65rem;
   background: var(--panel);
-  padding: 0.75rem;
+  padding: 0.82rem 0.88rem;
   color: var(--foreground);
   text-align: left;
 }
@@ -134,38 +141,69 @@ button.admin-summary-metric {
 .admin-summary-copy {
   display: grid;
   min-width: 0;
-  gap: 0.12rem;
+  gap: 0.28rem;
 }
 
 .admin-summary-label {
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 760;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.admin-summary-copy strong {
-  min-height: 1.8rem;
+.admin-summary-copy strong,
+.admin-summary-value {
+  min-height: 1.55rem;
   overflow: hidden;
   color: var(--foreground);
-  font-size: 1.62rem;
+  font-family: var(--font-mono);
+  font-size: 1.52rem;
   font-variant-numeric: tabular-nums;
-  font-weight: 800;
-  line-height: 1.05;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.admin-summary-copy small {
+.admin-summary-copy small,
+.admin-summary-growth {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
   overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+  padding: 0.2rem 0.48rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
-  line-height: 1.35;
+  font-weight: 500;
+  line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.admin-summary-growth-pos {
+  border-color: color-mix(in srgb, var(--good) 28%, var(--border));
+  background: color-mix(in srgb, var(--good) 10%, var(--panel));
+  color: var(--good);
+}
+
+.admin-summary-growth-neg {
+  border-color: color-mix(in srgb, var(--bad) 28%, var(--border));
+  background: color-mix(in srgb, var(--bad) 10%, var(--panel));
+  color: var(--bad);
+}
+
+.admin-summary-growth-flat {
+  color: var(--muted);
 }
 
 .admin-dashboard-grid {
@@ -196,7 +234,7 @@ button.admin-summary-metric {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  font-weight: 760;
+  font-weight: 600;
 }
 
 .admin-dashboard-panel-header p {
@@ -212,9 +250,12 @@ button.admin-summary-metric {
   border-radius: 999px;
   background: color-mix(in srgb, var(--primary) 7%, transparent);
   color: var(--primary);
-  padding: 0.22rem 0.5rem;
+  padding: 0.24rem 0.55rem;
+  font-family: var(--font-mono);
   font-size: 0.72rem;
-  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -228,18 +269,18 @@ button.admin-summary-metric {
 .admin-trend-panel {
   display: grid;
   min-width: 0;
-  gap: 0.35rem;
+  gap: 0.38rem;
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 0.55rem;
+  border-radius: 0.6rem;
   background: color-mix(in srgb, var(--soft) 44%, var(--panel));
-  padding: 0.65rem;
+  padding: 0.7rem;
 }
 
 .admin-trend-panel h3 {
   margin: 0;
   color: var(--foreground);
-  font-size: 0.78rem;
-  font-weight: 760;
+  font-size: 0.8rem;
+  font-weight: 600;
 }
 
 .admin-trend-panel .chart-empty {
@@ -248,7 +289,6 @@ button.admin-summary-metric {
 
 .admin-trend-panel .chart-x-labels {
   min-height: 1rem;
-  padding-inline: 0;
 }
 
 .admin-dashboard-action-list {
@@ -298,7 +338,7 @@ button.admin-summary-metric {
 .admin-dashboard-action b {
   overflow: hidden;
   font-size: 0.8rem;
-  font-weight: 760;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -317,10 +357,12 @@ button.admin-summary-metric {
   overflow: hidden;
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 80%, transparent);
-  padding: 0.16rem 0.45rem;
+  padding: 0.2rem 0.48rem;
+  font-family: var(--font-mono);
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
-  font-weight: 800;
+  font-weight: 600;
+  line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -378,7 +420,7 @@ button.admin-summary-metric {
   margin: 0;
   color: var(--foreground);
   font-size: 0.86rem;
-  font-weight: 760;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -386,9 +428,11 @@ button.admin-summary-metric {
 .admin-breakdown-header span {
   flex: 0 0 auto;
   color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
-  font-weight: 760;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .admin-breakdown-list {
@@ -423,9 +467,11 @@ button.admin-summary-metric {
 .admin-breakdown-row b {
   flex: 0 0 auto;
   color: var(--foreground);
+  font-family: var(--font-mono);
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
-  font-weight: 800;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .admin-breakdown-track {
@@ -551,7 +597,7 @@ button.admin-summary-metric {
   margin: 0;
   color: var(--foreground);
   font-size: 1.22rem;
-  font-weight: 780;
+  font-weight: 700;
   line-height: 1.2;
 }
 
@@ -617,7 +663,7 @@ button.admin-summary-metric {
   margin: 0;
   color: var(--foreground);
   font-size: 0.95rem;
-  font-weight: 720;
+  font-weight: 600;
   line-height: 1.25;
 }
 
@@ -763,7 +809,7 @@ button.admin-summary-metric {
 .admin-api-interface-title small {
   margin-top: 0.12rem;
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.75rem;
 }
 
@@ -794,7 +840,7 @@ button.admin-summary-metric {
 .admin-api-interface-meta span {
   color: var(--muted);
   font-size: 0.76rem;
-  font-weight: 760;
+  font-weight: 600;
 }
 
 .admin-api-interface-meta code {
@@ -879,22 +925,38 @@ button.admin-summary-metric {
   color: var(--good);
 }
 
+/* 单栏收敛设置流（最大宽 740px，行式分组，避免松散多列卡片墙） */
+.admin-oauth-page {
+  width: 100%;
+  max-width: 740px;
+  min-width: 0;
+  margin-inline: auto;
+}
+
 .admin-oauth-grid {
   display: grid;
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+  min-width: 0;
 }
 
 .admin-settings-section {
   display: grid;
-  gap: 0.85rem;
+  width: 100%;
+  max-width: 740px;
+  min-width: 0;
+  gap: 0.9rem;
 }
 
 .admin-settings-section-header {
   display: flex;
   min-height: 2rem;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  padding-bottom: 0.45rem;
 }
 
 .admin-settings-section-header h2 {
@@ -904,7 +966,7 @@ button.admin-summary-metric {
   margin: 0;
   color: var(--foreground);
   font-size: 0.95rem;
-  font-weight: 760;
+  font-weight: 600;
 }
 
 .ops-form-grid {
@@ -933,7 +995,7 @@ button.admin-summary-metric {
 .ops-field-label {
   color: var(--muted);
   font-size: 0.75rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .ops-switch-row {
@@ -952,7 +1014,7 @@ button.admin-summary-metric {
 
 .ops-switch-copy strong {
   font-size: 0.88rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .ops-switch-copy span {
@@ -1054,7 +1116,7 @@ button.admin-summary-metric {
   min-height: 8.5rem;
   max-height: 16rem;
   resize: vertical;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   line-height: 1.45;
 }
@@ -1076,12 +1138,6 @@ button.admin-summary-metric {
 
   .ops-family-controls {
     justify-content: flex-start;
-  }
-}
-
-@media (min-width: 980px) {
-  .admin-oauth-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1127,7 +1183,7 @@ button.admin-summary-metric {
   max-width: 100%;
   margin-top: 0.12rem;
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.74rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1139,25 +1195,31 @@ button.admin-summary-metric {
 
 .admin-oauth-info-row {
   display: grid;
-  grid-template-columns: minmax(5.5rem, 0.24fr) minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 0.6rem;
+  grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
   min-width: 0;
-  padding: 0.28rem 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 66%, transparent);
+  padding: 0.48rem 0;
   font-size: 0.82rem;
+}
+
+.admin-oauth-info-row:first-child {
+  border-top: 0;
+  padding-top: 0.15rem;
 }
 
 .admin-oauth-info-label {
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 760;
+  font-size: 0.74rem;
+  font-weight: 600;
 }
 
 .admin-oauth-info-value {
   min-width: 0;
   overflow: hidden;
   color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.76rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1282,7 +1344,7 @@ button.admin-summary-metric {
 .admin-domain-cell b {
   overflow: hidden;
   font-size: 0.82rem;
-  font-weight: 720;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1305,9 +1367,10 @@ button.admin-summary-metric {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  padding: 0.2rem 0.5rem;
+  padding: 0.22rem 0.52rem;
   font-size: 0.72rem;
-  font-weight: 760;
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -1479,7 +1542,7 @@ button.admin-summary-metric {
 
 .admin-audit-event b {
   font-size: 0.82rem;
-  font-weight: 760;
+  font-weight: 600;
 }
 
 .admin-audit-event small {
@@ -1548,20 +1611,32 @@ button.admin-summary-metric {
   }
 }
 
-/* ---- login settings: config fields ---- */
+/* ---- login settings: 单栏收敛行式分组 ---- */
 
 .login-config-fields {
   display: grid;
-  gap: 0.75rem;
+  min-width: 0;
+  gap: 0.8rem;
 }
 
 .admin-registration-panel {
   display: grid;
-  gap: 0.95rem;
+  min-width: 0;
+  gap: 1rem;
+}
+
+.admin-registration-panel .login-config-fields + .login-config-fields {
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  padding-top: 0.9rem;
+}
+
+.admin-registration-panel .toggle-row {
+  padding-block: 0.2rem;
 }
 
 .admin-registration-grid {
   display: grid;
+  min-width: 0;
   gap: 0.75rem;
 }
 

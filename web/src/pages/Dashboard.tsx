@@ -93,9 +93,9 @@ export function Dashboard({ user }: { user: User }) {
       <section className="panel dashboard-welcome">
         <div className="dashboard-welcome-inner">
           <UserAvatar user={user} className="dashboard-welcome-avatar" />
-          <div>
+          <div className="dashboard-welcome-copy">
             <h1>{text.dashboard.welcome} {userName}</h1>
-            <p>{user.role === 'admin' ? text.role.admin : text.role.regularUser}</p>
+            <p className="dashboard-role-badge">{user.role === 'admin' ? text.role.admin : text.role.regularUser}</p>
           </div>
         </div>
       </section>
@@ -134,7 +134,7 @@ export function Dashboard({ user }: { user: User }) {
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="dashboard-metrics grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Metric icon={Inbox} label={text.dashboard.mailboxesTotal} value={count(counts?.held_domain_mailboxes)} loading={stats.isFetching} />
         <Metric icon={Globe2} label={text.dashboard.publicMailboxes} value={count(pool?.count)} loading={domains.isFetching} hint={pool?.hint} />
         <Metric icon={MailPlus} label={text.dashboard.messagesTotal} value={count(counts?.messages)} loading={stats.isFetching} />
@@ -142,8 +142,8 @@ export function Dashboard({ user }: { user: User }) {
       </div>
 
       {quotaUsage.isSuccess && quotaUsage.data && (
-        <section className="panel">
-          <div className="panel-header">
+        <section className="panel dashboard-quota-panel">
+          <div className="panel-header dashboard-quota-header">
             <div>
               <h2>
                 {text.dashboard.quotaCardTitle}
@@ -151,7 +151,7 @@ export function Dashboard({ user }: { user: User }) {
               </h2>
             </div>
             <div className="dashboard-plan-badges">
-              <span className="badge">
+              <span className="badge dashboard-plan-pill">
                 {text.dashboard.quotaPlanLabel}: {planLabel}
               </span>
               {planExpiry && (
@@ -161,20 +161,31 @@ export function Dashboard({ user }: { user: User }) {
               )}
             </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="dashboard-quota-grid grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {CORE_QUOTA_DIMENSIONS.map((dimension) => {
               const item = quotaItems.get(dimension);
               if (!item) return null;
               const labelKey = quotaDimensionLabelKey(dimension);
+              const accountingPending = dimension === 'storage_bytes' && item.accounting_ready === false;
+              const hasFiniteLimit = !accountingPending && item.limit > 0;
+              const usageRatio = hasFiniteLimit ? Math.min(100, Math.max(0, Math.round((item.used / item.limit) * 100))) : 0;
+              const meterTone = usageRatio >= 100 ? 'is-danger' : usageRatio >= 80 ? 'is-warn' : 'is-normal';
               return (
-                <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] px-3 py-2" key={dimension}>
-                  <span className="text-sm text-[var(--muted)]">
-                    {dimension === 'mailboxes_total' ? text.dashboard.mailboxQuotaUsed : (labelKey && text.pricing.dimension[labelKey]) || dimension}
-                  </span>
-                  {dimension === 'storage_bytes' && item.accounting_ready === false ? (
-                    <span className="text-sm text-[var(--muted)]">{text.dashboard.storageAccounting}</span>
-                  ) : (
-                    <QuotaBadge used={item.used} limit={item.limit} />
+                <div className="dashboard-quota-item" key={dimension}>
+                  <div className="dashboard-quota-row">
+                    <span className="dashboard-quota-label">
+                      {dimension === 'mailboxes_total' ? text.dashboard.mailboxQuotaUsed : (labelKey && text.pricing.dimension[labelKey]) || dimension}
+                    </span>
+                    {accountingPending ? (
+                      <span className="dashboard-quota-pending">{text.dashboard.storageAccounting}</span>
+                    ) : (
+                      <QuotaBadge used={item.used} limit={item.limit} />
+                    )}
+                  </div>
+                  {hasFiniteLimit && (
+                    <div className="dashboard-quota-meter" aria-hidden="true">
+                      <span className={`dashboard-quota-meter-fill ${meterTone}`} style={{ width: `${usageRatio}%` }} />
+                    </div>
                   )}
                 </div>
               );
@@ -193,7 +204,7 @@ export function Dashboard({ user }: { user: User }) {
         </div>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <div className="dashboard-charts-grid grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <section className="panel chart-panel">
           <div className="panel-header">
             <div>

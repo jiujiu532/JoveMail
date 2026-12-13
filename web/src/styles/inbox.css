@@ -1,6 +1,8 @@
 .inbox-layout {
   display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .inbox-column,
@@ -68,7 +70,7 @@
   background: var(--panel);
   color: var(--muted);
   font-size: 0.82rem;
-  font-weight: 650;
+  font-weight: 600;
   outline: none;
   padding: 0 0.55rem;
   transition: border-color 160ms ease, background 160ms ease, color 160ms ease, box-shadow 160ms ease;
@@ -143,7 +145,7 @@
   min-width: 0;
   color: var(--foreground);
   font-size: 0.85rem;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.2;
 }
 
@@ -151,14 +153,16 @@
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  height: 1.2rem;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
   color: color-mix(in srgb, var(--muted) 82%, var(--foreground));
-  padding: 0.08rem 0.4rem;
+  padding: 0 0.42rem;
   font-size: 0.66rem;
-  font-weight: 760;
-  line-height: 1.15;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -238,7 +242,7 @@
   background: color-mix(in srgb, var(--panel) 98%, var(--soft));
   padding: 0.32rem;
   box-shadow:
-    0 18px 42px rgba(15, 15, 15, 0.14),
+    var(--shadow-lg),
     0 1px 0 color-mix(in srgb, var(--background) 72%, transparent) inset;
 }
 
@@ -252,7 +256,7 @@
   padding: 0.35rem 0.45rem 0.28rem;
   color: var(--muted);
   font-size: 0.68rem;
-  font-weight: 780;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -392,21 +396,24 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   border: 1px solid transparent;
-  border-radius: 0.5rem;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  border-radius: 0.55rem;
+  transition: background-color 160ms var(--ease-standard), border-color 160ms var(--ease-standard);
 }
 
 .mailbox-row:hover,
-.mailbox-row-active,
 .mailbox-row:focus-within {
-  border-color: color-mix(in srgb, var(--focus) 28%, var(--border));
-  background: var(--soft);
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+}
+
+.mailbox-row-active {
+  border-color: color-mix(in srgb, var(--focus) 20%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 45%, var(--panel));
 }
 
 .mailbox-row-active::before {
   position: absolute;
-  inset: 0.45rem auto 0.45rem 0;
-  width: 2px;
+  inset: 0.42rem auto 0.42rem 0.12rem;
+  width: 2.5px;
   border-radius: 999px;
   background: var(--focus);
   content: '';
@@ -586,16 +593,16 @@
   border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
   border-radius: 0.5rem;
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--panel) 96%, white), color-mix(in srgb, var(--soft) 72%, var(--panel)));
+    linear-gradient(180deg, var(--panel), color-mix(in srgb, var(--soft) 72%, var(--panel)));
   color: color-mix(in srgb, var(--muted) 86%, var(--foreground));
   font-size: 0.7rem;
-  font-weight: 820;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   line-height: 1;
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--background) 76%, transparent),
-    0 1px 2px rgba(15, 15, 15, 0.04);
+    var(--shadow-sm);
 }
 
 .sender-brand-avatar-sm {
@@ -616,7 +623,7 @@
 }
 
 .sender-brand-avatar-loaded {
-  background: color-mix(in srgb, var(--panel) 92%, white);
+  background: var(--panel);
   border-color: color-mix(in srgb, var(--border) 82%, transparent);
 }
 
@@ -780,16 +787,19 @@
   100% { background: transparent; box-shadow: 0 0 0 1px transparent; }
 }
 
-.mail-row:hover,
+.mail-row:hover {
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+}
+
 .mail-row-active {
-  border-color: color-mix(in srgb, var(--focus) 28%, var(--border));
-  background: var(--soft);
+  border-color: color-mix(in srgb, var(--focus) 22%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 45%, var(--panel));
 }
 
 .mail-row-active::before {
   position: absolute;
-  inset: 0.45rem auto 0.45rem 0;
-  width: 2px;
+  inset: 0.42rem auto 0.42rem 0.12rem;
+  width: 2.5px;
   border-radius: 999px;
   background: var(--focus);
   content: '';
@@ -808,9 +818,11 @@
   background: color-mix(in srgb, var(--focus) 10%, var(--panel));
   color: var(--foreground);
   padding: 0 0.55rem;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
-  font-weight: 760;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
   transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
 }
 
@@ -822,7 +834,9 @@
 
 .verification-code-copy-value {
   overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -884,7 +898,7 @@
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  background: #f4f6f8;
+  background: var(--background);
   color-scheme: light;
 }
 
@@ -903,7 +917,7 @@
 }
 
 .dark .message-frame {
-  background: #1a1a1a;
+  background: var(--panel);
 }
 
 .attachment-row {
@@ -955,9 +969,10 @@
     min-width: 0;
     min-height: calc(100vh - var(--app-header-height) - 2rem);
     overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--foreground) 12%, var(--border));
+    border: 1px solid var(--border);
     border-radius: 0.85rem;
     background: var(--panel);
+    box-shadow: var(--shadow-sm);
     display: flex;
     flex-direction: column;
   }
@@ -1025,12 +1040,12 @@
     min-height: 0;
     height: calc(100vh - var(--app-header-height) - 2rem);
     overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--foreground) 12%, var(--border));
+    border: 1px solid var(--border);
     border-radius: 0.85rem;
     background: var(--panel);
     display: flex;
     flex-direction: column;
-    box-shadow: 0 1px 0 color-mix(in srgb, var(--foreground) 4%, transparent);
+    box-shadow: var(--shadow-sm);
   }
 
   .inbox-workspace-pane > .remote-mail-workspace {

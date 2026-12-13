@@ -57,7 +57,7 @@
 .confirm-modal-copy h2 {
   margin: 0;
   font-size: 1rem;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .confirm-modal-copy p {
@@ -78,8 +78,10 @@
   background: var(--soft);
   color: var(--foreground);
   padding: 0.35rem 0.55rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
 }
 
 .confirm-modal-actions {
@@ -155,6 +157,7 @@
 }
 
 .metric-value {
+  font-variant-numeric: tabular-nums;
   transition: color 400ms ease;
 }
 

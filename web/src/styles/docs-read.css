@@ -24,27 +24,29 @@
 
 .docs-chapter-index {
   color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 0.78rem;
-  font-weight: 780;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.06em;
-  line-height: 1.2;
+  line-height: 1;
 }
 
 .docs-chapter-head h2 {
   margin: 0;
   color: var(--foreground);
   font-size: clamp(1.28rem, 2.1vw, 1.52rem);
-  font-weight: 780;
+  font-weight: 700;
   letter-spacing: -0.03em;
-  line-height: 1.2;
+  line-height: 1.24;
 }
 
 .docs-chapter-meta {
   grid-column: 2;
   color: var(--muted);
   font-size: 0.75rem;
-  font-weight: 650;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .docs-chapter-lead,
@@ -59,8 +61,8 @@
   padding: 0;
   color: var(--muted);
   font-size: 1.02rem;
-  font-weight: 450;
-  line-height: 1.65;
+  font-weight: 400;
+  line-height: 1.68;
 }
 
 .docs-chapter-lead p {
@@ -73,21 +75,23 @@
 
 .docs-chapter-lead strong {
   color: var(--foreground);
-  font-weight: 680;
+  font-weight: 700;
 }
 
 .docs-chapter-lead code:not(pre code) {
   color: color-mix(in srgb, var(--focus) 62%, var(--foreground));
   background: color-mix(in srgb, var(--focus-soft) 70%, var(--soft));
   border: 0;
+  font-family: var(--font-mono);
 }
 
 .docs-chapter-body {
   margin: 0.15rem 0 0;
-  padding: 1.05rem 1.15rem 1.2rem 1.35rem;
-  border: 1px solid var(--border);
+  padding: 1.15rem 1.25rem 1.25rem 1.4rem;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: 0.95rem;
-  background: color-mix(in srgb, var(--panel) 86%, var(--background));
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
 }
 
 .docs-chapter-unboxed > .docs-chapter-body {
@@ -156,13 +160,15 @@
   display: inline-flex;
   align-items: center;
   height: 1.7rem;
-  padding: 0 0.62rem;
+  padding: 0 0.65rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--soft);
   color: var(--foreground);
   font-size: 0.72rem;
-  font-weight: 720;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   text-decoration: none;
 }
 
@@ -184,26 +190,29 @@ button.public-page-chip:hover:not(:disabled) {
 .docs-code-panel {
   margin: 0.95rem 0 1.15rem;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
   border-radius: 0.85rem;
-  background: color-mix(in srgb, var(--panel) 82%, var(--background));
+  background: color-mix(in srgb, var(--panel) 88%, var(--background));
+  box-shadow: var(--shadow-sm);
 }
 
 .docs-code-panel-head {
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  min-height: 2.05rem;
-  padding: 0 0.75rem;
+  min-height: 2.1rem;
+  padding: 0 0.8rem;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--soft) 55%, var(--panel));
 }
 
 .docs-code-lang {
   color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 0.68rem;
-  font-weight: 760;
+  font-weight: 700;
   letter-spacing: 0.08em;
+  line-height: 1;
   text-transform: uppercase;
 }
 
@@ -214,7 +223,7 @@ button.public-page-chip:hover:not(:disabled) {
   color: var(--muted);
   font: inherit;
   font-size: 0.7rem;
-  font-weight: 720;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -270,7 +279,7 @@ button.public-page-chip:hover:not(:disabled) {
   margin: 1.7rem 0 0.45rem;
   color: var(--foreground);
   font-size: 1.08rem;
-  font-weight: 740;
+  font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.32;
 }
@@ -278,7 +287,7 @@ button.public-page-chip:hover:not(:disabled) {
 .docs-read .public-prose h4,
 .public-prose h4 {
   margin: 1.25rem 0 0.35rem;
-  color: color-mix(in srgb, var(--foreground) 72%, var(--muted));
+  color: color-mix(in srgb, var(--foreground) 78%, var(--muted));
   font-size: 0.98rem;
   font-weight: 700;
   letter-spacing: -0.012em;
@@ -292,29 +301,29 @@ button.public-page-chip:hover:not(:disabled) {
 .docs-read .public-prose ol > li {
   margin: 0.5rem 0;
   padding-left: 0.2rem;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--foreground) 80%, var(--muted));
   font-size: 1.02rem;
-  line-height: 1.78;
+  line-height: 1.82;
 }
 
 .docs-read .public-prose ol > li::marker,
 .public-prose ol > li::marker {
   color: var(--foreground);
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .docs-read .public-prose p,
 .public-prose p {
-  color: var(--muted);
+  color: color-mix(in srgb, var(--foreground) 80%, var(--muted));
   font-size: 1.02rem;
-  font-weight: 450;
-  line-height: 1.8;
+  font-weight: 400;
+  line-height: 1.84;
 }
 
 .docs-read .public-prose strong,
 .public-prose strong {
   color: var(--foreground);
-  font-weight: 680;
+  font-weight: 700;
 }
 
 .docs-read .public-prose code:not(pre code),
@@ -323,6 +332,7 @@ button.public-page-chip:hover:not(:disabled) {
   color: color-mix(in srgb, var(--focus) 62%, var(--foreground));
   background: color-mix(in srgb, var(--focus-soft) 70%, var(--soft));
   border: 0;
+  font-family: var(--font-mono);
 }
 
 .docs-toc-index {
@@ -330,10 +340,12 @@ button.public-page-chip:hover:not(:disabled) {
   z-index: 1;
   flex: 0 0 1.35rem;
   color: inherit;
+  font-family: var(--font-mono);
   font-size: 0.68rem;
-  font-weight: 780;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
+  line-height: 1;
   opacity: 0.62;
 }
 

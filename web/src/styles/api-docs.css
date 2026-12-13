@@ -65,14 +65,14 @@
   padding: 0.65rem 0.7rem;
   color: var(--muted);
   font-size: 0.68rem;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .api-docs-config-row b {
   overflow: hidden;
   color: var(--foreground);
   font-size: 0.78rem;
-  font-weight: 650;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -125,7 +125,7 @@
 .api-docs-field span {
   color: var(--muted);
   font-size: 0.74rem;
-  font-weight: 740;
+  font-weight: 700;
 }
 
 .api-docs-field .input:disabled {
@@ -143,7 +143,7 @@
   background: var(--panel);
   color: var(--foreground);
   padding: 0.7rem 0.75rem;
-  font: 0.8rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 0.8rem/1.55 var(--font-mono);
   outline: none;
 }
 
@@ -195,16 +195,16 @@
 .api-docs-request-target span {
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .api-docs-request-target code {
   min-width: 0;
   overflow: hidden;
   color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
-  font-weight: 720;
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -255,7 +255,7 @@
   align-items: center;
   gap: 0.35rem;
   font-size: 0.82rem;
-  font-weight: 740;
+  font-weight: 700;
 }
 
 .api-docs-call-panel pre {
@@ -268,7 +268,7 @@
   margin: 0;
   padding: 0.8rem;
   color: color-mix(in srgb, var(--foreground) 88%, var(--muted));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.76rem;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -292,11 +292,17 @@
 }
 
 .api-docs-status {
+  display: inline-flex;
+  align-items: center;
   width: fit-content;
+  height: 1.45rem;
   border-radius: 999px;
-  padding: 0.22rem 0.55rem;
+  padding: 0 0.55rem;
+  font-family: var(--font-mono);
   font-size: 0.72rem;
-  font-weight: 780;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .api-docs-status-ok {
@@ -343,7 +349,7 @@
 .api-doc-card code {
   overflow: hidden;
   color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.76rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -352,7 +358,7 @@
 .api-doc-card h3 {
   margin: 0;
   font-size: 0.96rem;
-  font-weight: 720;
+  font-weight: 700;
 }
 
 .api-doc-card p {
@@ -375,8 +381,11 @@
   background: color-mix(in srgb, var(--foreground) 8%, transparent);
   padding: 0 0.48rem;
   color: var(--foreground);
+  font-family: var(--font-mono);
   font-size: 0.7rem;
-  font-weight: 790;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .method-post {
@@ -502,7 +511,7 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.76rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -566,7 +575,7 @@
   align-items: center;
   gap: 0.35rem;
   font-size: 0.82rem;
-  font-weight: 740;
+  font-weight: 700;
 }
 
 .api-docs-history-actions {
@@ -619,11 +628,14 @@
   align-items: center;
   justify-content: center;
   min-width: 2.2rem;
+  height: 1.3rem;
   border-radius: 0.3rem;
-  padding: 0.15rem 0.35rem;
+  padding: 0 0.35rem;
   font-size: 0.68rem;
-  font-weight: 780;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   background: color-mix(in srgb, var(--foreground) 8%, transparent);
   color: var(--foreground);
 }
@@ -765,13 +777,13 @@
 .api-docs-field-head span {
   color: var(--muted);
   font-size: 0.74rem;
-  font-weight: 740;
+  font-weight: 700;
 }
 
 .api-docs-field-head small {
   color: color-mix(in srgb, var(--muted) 78%, transparent);
   font-size: 0.7rem;
-  font-weight: 720;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -815,7 +827,7 @@
   min-width: 0;
   overflow: hidden;
   font-size: 0.86rem;
-  font-weight: 760;
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -843,7 +855,7 @@
   border: 1px solid var(--border);
   border-radius: 0.55rem;
   background: color-mix(in srgb, var(--panel) 98%, transparent);
-  box-shadow: 0 1rem 2.6rem color-mix(in srgb, var(--foreground) 16%, transparent);
+  box-shadow: var(--shadow-lg);
   padding: 0.35rem;
 }
 
@@ -873,7 +885,7 @@
   min-width: 0;
   overflow: hidden;
   font-size: 0.8rem;
-  font-weight: 720;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -961,7 +973,7 @@
   color: var(--muted);
   padding: 0.38rem 0.55rem;
   font-size: 0.74rem;
-  font-weight: 760;
+  font-weight: 700;
   white-space: nowrap;
   transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
@@ -1040,26 +1052,26 @@
   margin: 0;
   color: var(--foreground);
   font-size: clamp(1.28rem, 2.1vw, 1.52rem);
-  font-weight: 780;
+  font-weight: 700;
   letter-spacing: -0.03em;
-  line-height: 1.2;
+  line-height: 1.24;
 }
 
 .api-docs-chapter h3 {
   margin: 1.55rem 0 0.4rem;
   color: var(--foreground);
   font-size: 1.08rem;
-  font-weight: 740;
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 
 .api-docs-chapter p:not(.docs-chapter-lead),
 .api-docs-chapter-lead {
   margin: 0 0 0.75rem;
-  color: var(--muted);
-  font-size: 1.02rem;
-  font-weight: 450;
-  line-height: 1.8;
+  color: color-mix(in srgb, var(--foreground) 80%, var(--muted));
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.82;
 }
 
 .api-docs-chapter-lead {
@@ -1080,7 +1092,7 @@
 .api-docs-bullet-list strong,
 .api-docs-step-list strong {
   color: var(--foreground);
-  font-weight: 680;
+  font-weight: 700;
 }
 
 .api-docs-chapter code:not(pre code),
@@ -1178,7 +1190,7 @@
   margin: 0 0 0.5rem;
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .api-docs-toc-list,
@@ -1203,7 +1215,7 @@
   color: var(--muted);
   padding: 0.38rem 0.62rem 0.38rem 0.7rem;
   font-size: 0.82rem;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.35;
   text-decoration: none;
 }
@@ -1246,7 +1258,7 @@
   border-radius: 0.85rem;
   background: var(--panel);
   padding: 0.85rem;
-  box-shadow: 0 1rem 2.5rem color-mix(in srgb, var(--foreground) 16%, transparent);
+  box-shadow: var(--shadow-lg);
 }
 
 @media (min-width: 1180px) {
@@ -1319,7 +1331,7 @@
   gap: 0.2rem;
   color: var(--bad);
   font-size: 0.72rem;
-  font-weight: 720;
+  font-weight: 700;
 }
 
 .api-docs-timeline {
@@ -1347,8 +1359,11 @@
   border-radius: 999px;
   background: var(--panel);
   color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 0.72rem;
-  font-weight: 760;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .api-docs-timeline-step.done .api-docs-timeline-marker {
@@ -1401,7 +1416,7 @@
   background: color-mix(in srgb, var(--soft) 42%, var(--panel));
   padding: 0.55rem 0.7rem;
   font-size: 0.78rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .api-docs-flow-index {
@@ -1413,8 +1428,11 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--focus-soft, var(--soft)) 70%, var(--panel));
   color: var(--foreground);
+  font-family: var(--font-mono);
   font-size: 0.7rem;
-  font-weight: 780;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .api-docs-flow-arrow {
@@ -1482,8 +1500,11 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--focus-soft, var(--soft)) 65%, var(--panel));
   color: var(--foreground);
+  font-family: var(--font-mono);
   font-size: 0.74rem;
-  font-weight: 780;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .api-docs-scenario-step-head p {
@@ -1646,7 +1667,7 @@
   list-style: none;
   padding: 0.7rem 0.85rem;
   font-size: 0.86rem;
-  font-weight: 740;
+  font-weight: 700;
 }
 
 .api-docs-reference-group > summary::-webkit-details-marker {
@@ -1655,7 +1676,8 @@
 
 .api-docs-reference-group > summary small {
   color: var(--muted);
-  font-weight: 650;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .api-docs-reference-rows {
@@ -1705,14 +1727,17 @@
 .api-docs-auth-pill {
   display: inline-flex;
   align-items: center;
+  height: 1.35rem;
   gap: 0.25rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 55%, var(--panel));
   color: var(--muted);
-  padding: 0.18rem 0.5rem;
+  padding: 0 0.52rem;
   font-size: 0.7rem;
-  font-weight: 740;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .api-docs-auth-pill-apikey {
@@ -1767,11 +1792,13 @@
 .api-docs-error-table th {
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 740;
+  font-weight: 700;
 }
 
 .api-docs-error-code {
-  font-weight: 780;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

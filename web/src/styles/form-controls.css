@@ -12,6 +12,24 @@
   width: 100%;
 }
 
+/* 工具栏紧凑下拉与表格内记录类型下拉 */
+.select-dropdown-sm.remote-mail-toolbar-select {
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 6.5rem;
+}
+
+.select-dropdown-sm.dns-compact-select {
+  min-width: 5.25rem;
+}
+
+.select-dropdown-sm.dns-compact-select .select-dropdown-trigger {
+  height: 1.9rem;
+  padding: 0 0.45rem 0 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
 .select-dropdown-trigger {
   display: inline-flex;
   width: 100%;
@@ -27,9 +45,9 @@
   padding: 0 0.6rem 0 0.7rem;
   font: inherit;
   font-size: 0.82rem;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
-  box-shadow: none;
+  box-shadow: var(--shadow-sm);
   transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -42,25 +60,26 @@
 }
 
 .select-dropdown-trigger:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--foreground) 14%, var(--border));
-  background: color-mix(in srgb, var(--soft) 70%, var(--panel));
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
 }
 
 .select-dropdown-trigger[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--focus) 45%, var(--border));
+  border-color: var(--focus);
   background: var(--panel);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-soft) 75%, transparent);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
 }
 
 .select-dropdown-trigger:focus-visible {
   outline: 0;
   border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--focus-soft);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
 }
 
 .select-dropdown-trigger:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.52;
+  box-shadow: none;
 }
 
 .select-dropdown-trigger > span {
@@ -74,7 +93,7 @@
 .select-dropdown-trigger svg {
   flex: 0 0 auto;
   color: var(--muted);
-  transition: transform 160ms ease;
+  transition: transform 180ms var(--ease-standard, ease);
 }
 
 .select-dropdown-trigger svg[data-open="true"] {
@@ -85,14 +104,12 @@
   display: grid;
   max-height: min(17rem, calc(100vh - 6rem));
   overflow: auto;
-  border: 1px solid color-mix(in srgb, var(--border) 92%, var(--foreground));
+  border: 1px solid var(--border-strong);
   border-radius: 0.65rem;
   background: var(--panel);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--foreground) 3%, transparent),
-    0 12px 32px color-mix(in srgb, var(--foreground) 12%, transparent);
+  box-shadow: var(--shadow-md);
   padding: 0.28rem;
-  animation: popover-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: popover-in 150ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .select-dropdown-option {
@@ -111,28 +128,28 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 100ms ease, color 100ms ease;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .select-dropdown-option:hover:not(:disabled),
 .select-dropdown-option[data-active="true"]:not(:disabled) {
-  background: color-mix(in srgb, var(--soft) 88%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 90%, var(--panel));
 }
 
 .select-dropdown-option[aria-selected="true"] {
-  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
+  background: color-mix(in srgb, var(--primary-soft, var(--focus-soft)) 78%, var(--panel));
   color: var(--foreground);
   font-weight: 600;
 }
 
 .select-dropdown-option[aria-selected="true"][data-active="true"]:not(:disabled),
 .select-dropdown-option[aria-selected="true"]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--focus-soft) 72%, var(--panel));
+  background: color-mix(in srgb, var(--focus-soft) 88%, var(--panel));
 }
 
 .select-dropdown-option:focus-visible {
   outline: 0;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus) 35%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus) 42%, transparent);
 }
 
 .select-dropdown-option:disabled {
@@ -148,26 +165,13 @@
 }
 
 .select-dropdown-option svg {
-  color: var(--focus);
-  opacity: 0.9;
+  color: var(--primary);
+  opacity: 0.92;
 }
 
-/* Native select fallback (API explorer and residual cases) */
-select.input:not([multiple]) {
-  appearance: none;
-  -webkit-appearance: none;
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position:
-    calc(100% - 14px) calc(50% - 2px),
-    calc(100% - 9px) calc(50% - 2px);
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
-  padding-right: 1.75rem;
-}
-
+/* 物理弹簧滑轨分段切换 */
 .segmented-tabs {
+  position: relative;
   display: inline-flex;
   max-width: 100%;
   overflow-x: auto;
@@ -175,7 +179,7 @@ select.input:not([multiple]) {
   gap: 0.16rem;
   border: 1px solid var(--border);
   border-radius: 0.65rem;
-  background: color-mix(in srgb, var(--soft) 72%, transparent);
+  background: color-mix(in srgb, var(--soft) 84%, var(--background));
   padding: 0.16rem;
   scrollbar-width: none;
 }
@@ -184,7 +188,27 @@ select.input:not([multiple]) {
   display: none;
 }
 
+.segmented-tabs-slider {
+  position: absolute;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  will-change: transform, width;
+}
+
+.segmented-tabs-slider[data-animated="true"] {
+  transition:
+    transform 340ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    width 300ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
 .segmented-tab {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   min-width: 0;
   height: 2.1rem;
@@ -197,9 +221,9 @@ select.input:not([multiple]) {
   color: var(--muted);
   padding: 0 0.7rem;
   font-size: 0.84rem;
-  font-weight: 720;
+  font-weight: 600;
   white-space: nowrap;
-  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
 
 .segmented-tabs-sm .segmented-tab {
@@ -212,16 +236,24 @@ select.input:not([multiple]) {
   color: var(--foreground);
 }
 
+/* 无滑轨测量时（如 jsdom）的静态激活态降级 */
 .segmented-tab[aria-selected="true"] {
-  border-color: color-mix(in srgb, var(--border) 72%, transparent);
-  background: var(--background);
+  border-color: color-mix(in srgb, var(--border-strong) 78%, transparent);
+  background: var(--panel);
   color: var(--foreground);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 滑轨就绪后由底层 .segmented-tabs-slider 承担背景与阴影 */
+.segmented-tabs[data-slider-ready="true"] .segmented-tab[aria-selected="true"] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 
 .segmented-tab:focus-visible {
   outline: 0;
-  box-shadow: 0 0 0 3px var(--focus-soft);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
 }
 
 .segmented-tab:disabled {
@@ -247,10 +279,12 @@ select.input:not([multiple]) {
   justify-content: center;
   border-radius: 999px;
   background: color-mix(in srgb, var(--foreground) 8%, transparent);
-  padding: 0.05rem 0.38rem;
+  padding: 0.14rem 0.38rem;
   color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 0.68rem;
-  font-weight: 780;
+  font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -274,21 +308,21 @@ select.input:not([multiple]) {
   cursor: help;
   color: var(--muted);
   line-height: 1;
-  opacity: 0.55;
-  transition: opacity 0.15s, color 0.15s;
+  opacity: 0.6;
+  transition: opacity 150ms ease, color 150ms ease;
   flex: 0 0 auto;
 }
 
 .info-tip:hover,
 .info-tip-active {
   opacity: 1;
-  color: var(--accent);
+  color: var(--primary);
 }
 
 .info-tip:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: 3px;
 }
 
 .info-tip-popup {
@@ -303,7 +337,7 @@ select.input:not([multiple]) {
   padding: 0.4rem 0.65rem;
   border-radius: 6px;
   white-space: normal;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-md);
   pointer-events: none;
   word-break: break-word;
 }
@@ -339,7 +373,7 @@ select.input:not([multiple]) {
   pointer-events: auto;
 }
 
-/* ---- compact toggle switch (binary settings) ---- */
+/* ---- 传统表单开关（同步升级物理弹性拉伸动效） ---- */
 
 .toggle-row {
   display: flex;
@@ -358,37 +392,81 @@ select.input:not([multiple]) {
 .toggle-switch {
   position: relative;
   display: inline-flex;
+  align-items: center;
   width: 40px;
   height: 22px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--border-strong) 48%, var(--soft));
   cursor: pointer;
-  transition: background 180ms ease, border-color 180ms ease;
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 180ms ease;
   flex-shrink: 0;
   padding: 0;
 }
 
+.dark .toggle-switch:not(.on) {
+  background: var(--soft);
+  border-color: var(--border-strong);
+}
+
+.toggle-switch:hover:not(:disabled):not(.on) {
+  border-color: color-mix(in srgb, var(--foreground) 24%, var(--border-strong));
+}
+
+.toggle-switch:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
+}
+
 .toggle-switch.on {
-  background: var(--foreground);
-  border-color: var(--foreground);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.toggle-switch.on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+  border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
 
 .toggle-switch-knob {
   position: absolute;
-  top: 2px;
+  top: 50%;
   left: 2px;
   width: 16px;
   height: 16px;
+  margin-top: -8px;
   border-radius: 999px;
-  background: var(--foreground);
-  transition: transform 180ms ease, background 180ms ease;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  background: var(--panel);
+  box-shadow:
+    0 1px 3px rgba(20, 23, 29, 0.2),
+    0 0 0 1px rgba(20, 23, 29, 0.06);
+  transition:
+    transform 320ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    width 220ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    background-color 180ms ease,
+    box-shadow 180ms ease;
+  will-change: transform, width;
+}
+
+.dark .toggle-switch:not(.on) .toggle-switch-knob {
+  background: color-mix(in srgb, var(--foreground) 90%, var(--muted));
+  box-shadow: 0 1px 3px rgba(15, 17, 21, 0.45);
+}
+
+.toggle-switch:active:not(:disabled) .toggle-switch-knob {
+  width: 21px;
 }
 
 .toggle-switch.on .toggle-switch-knob {
   transform: translateX(18px);
-  background: var(--background);
+  background: var(--accent-foreground);
+  box-shadow: 0 1px 3px rgba(20, 23, 29, 0.24);
+}
+
+.toggle-switch.on:active:not(:disabled) .toggle-switch-knob {
+  width: 21px;
+  transform: translateX(13px);
 }
 
 .toggle-switch:disabled {
@@ -396,71 +474,43 @@ select.input:not([multiple]) {
   cursor: not-allowed;
 }
 
-/* table-cell switch (no label, smaller) */
+/* 表格单元格紧凑开关 */
 .toggle-switch-sm {
   width: 34px;
   height: 18px;
 }
 
 .toggle-switch-sm .toggle-switch-knob {
-  top: 1.5px;
   left: 1.5px;
   width: 13px;
   height: 13px;
+  margin-top: -6.5px;
+}
+
+.toggle-switch-sm:active:not(:disabled) .toggle-switch-knob {
+  width: 17px;
 }
 
 .toggle-switch-sm.on .toggle-switch-knob {
   transform: translateX(16px);
 }
 
+.toggle-switch-sm.on:active:not(:disabled) .toggle-switch-knob {
+  width: 17px;
+  transform: translateX(12px);
+}
+
 @media (pointer: coarse), (max-width: 640px) {
   .pagination-btn,
-  .pagination-page,
-  .toggle-switch {
+  .pagination-page {
     min-width: 2.25rem;
     min-height: 2.25rem;
-  }
-
-  .pagination-btn,
-  .pagination-page {
     width: 2.25rem;
     height: 2.25rem;
   }
 
   .pagination-gap {
     height: 2.25rem;
-  }
-
-  .toggle-switch {
-    min-width: 2.5rem;
-    min-height: 2.5rem;
-    width: 3rem;
-    height: 2.5rem;
-  }
-
-  .toggle-switch-knob {
-    top: calc(50% - 0.5rem);
-    left: 0.38rem;
-  }
-
-  .toggle-switch.on .toggle-switch-knob {
-    transform: translateX(1.35rem);
-  }
-
-  .toggle-switch-sm {
-    width: 2.75rem;
-    height: 2.5rem;
-  }
-
-  .toggle-switch-sm .toggle-switch-knob {
-    top: calc(50% - 0.4rem);
-    left: 0.4rem;
-    width: 0.8rem;
-    height: 0.8rem;
-  }
-
-  .toggle-switch-sm.on .toggle-switch-knob {
-    transform: translateX(1.25rem);
   }
 }
 
@@ -475,7 +525,7 @@ select.input:not([multiple]) {
   min-width: 0;
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .user-limit-grid {
@@ -518,7 +568,7 @@ select.input:not([multiple]) {
 .user-plan-section-title {
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .user-override-header {
@@ -528,7 +578,7 @@ select.input:not([multiple]) {
   gap: 0.5rem;
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .user-override-list {
@@ -558,4 +608,39 @@ select.input:not([multiple]) {
   justify-content: flex-end;
   gap: 0.5rem;
   padding-top: 0.2rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .select-dropdown-trigger,
+  .select-dropdown-trigger svg,
+  .select-dropdown-option,
+  .segmented-tabs-slider,
+  .segmented-tabs-slider[data-animated="true"],
+  .segmented-tab,
+  .toggle-switch,
+  .toggle-switch-knob {
+    transition: none;
+  }
+
+  .select-dropdown-menu {
+    animation: none;
+  }
+
+  .toggle-switch:active:not(:disabled) .toggle-switch-knob {
+    width: 16px;
+  }
+
+  .toggle-switch.on:active:not(:disabled) .toggle-switch-knob {
+    width: 16px;
+    transform: translateX(18px);
+  }
+
+  .toggle-switch-sm:active:not(:disabled) .toggle-switch-knob {
+    width: 13px;
+  }
+
+  .toggle-switch-sm.on:active:not(:disabled) .toggle-switch-knob {
+    width: 13px;
+    transform: translateX(16px);
+  }
 }

@@ -2,6 +2,13 @@
   max-width: 72rem;
   margin: 0 auto;
   padding: 1.5rem 1.5rem 3rem;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .pricing-page {
+    padding: 1rem 0.85rem 2.25rem;
+  }
 }
 
 .public-chrome .pricing-page {
@@ -15,15 +22,16 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 1rem;
-  padding-bottom: 1rem;
+  padding-bottom: 1.1rem;
   border-bottom: 1px solid var(--border);
 }
 
 .pricing-header-copy h1 {
   margin: 0 0 0.3rem;
-  font-size: 1.7rem;
-  font-weight: 760;
-  letter-spacing: -0.02em;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.18;
 }
 
 .pricing-header-copy p {
@@ -37,29 +45,55 @@
   --pricing-cols: 4;
   display: grid;
   grid-template-columns: repeat(var(--pricing-cols), minmax(0, 1fr));
-  gap: 0.85rem;
-  margin-top: 1.35rem;
+  gap: 0.95rem;
+  margin-top: 1.45rem;
+  min-width: 0;
 }
 
 .pricing-tier {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 1.2rem 1.15rem 1.25rem;
-  border: 1px solid var(--border);
+  padding: 1.3rem 1.2rem 1.35rem;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: var(--panel-radius);
   background: var(--panel);
+  box-shadow:
+    var(--shadow-sm),
+    inset 0 1px 0 color-mix(in srgb, var(--background) 78%, transparent);
+  transition:
+    border-color 200ms var(--ease-standard),
+    box-shadow 200ms var(--ease-standard),
+    transform 200ms var(--ease-standard);
+}
+
+.pricing-tier:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
 }
 
 @media (max-width: 72rem) {
   .pricing-grid {
-    grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
   }
 }
 
 .pricing-tier-highlight {
-  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
-  box-shadow: inset 0 2px 0 var(--focus);
+  border-color: color-mix(in srgb, var(--focus) 52%, var(--border));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--focus-soft) 52%, var(--panel)), var(--panel) 48%),
+    var(--panel);
+  box-shadow:
+    var(--shadow-md),
+    inset 0 2px 0 var(--focus);
+}
+
+.pricing-tier-highlight:hover {
+  border-color: color-mix(in srgb, var(--focus) 68%, var(--border));
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 2px 0 var(--focus);
 }
 
 .pricing-tier-head {
@@ -70,18 +104,25 @@
 }
 
 .pricing-tier-name {
-  font-size: 0.95rem;
-  font-weight: 720;
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .pricing-tier-flag {
-  padding: 0.1rem 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.35rem;
+  padding: 0 0.5rem;
   border: 1px solid color-mix(in srgb, var(--focus) 40%, transparent);
   border-radius: 999px;
   background: var(--focus-soft);
   color: var(--focus);
   font-size: 0.68rem;
-  font-weight: 640;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -100,19 +141,22 @@
 .pricing-tier-price {
   display: flex;
   align-items: baseline;
-  gap: 0.3rem;
-  margin-top: 0.6rem;
+  gap: 0.35rem;
+  margin-top: 0.7rem;
 }
 
 .pricing-tier-amount {
-  font-size: 1.5rem;
-  font-weight: 780;
+  font-size: 1.6rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  line-height: 1;
 }
 
 .pricing-tier-cycle {
   color: var(--muted);
   font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .pricing-tier-cta {
@@ -155,8 +199,11 @@
 
 .pricing-tier-feature-value {
   flex: 0 0 auto;
-  font-weight: 640;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .pricing-footnote {

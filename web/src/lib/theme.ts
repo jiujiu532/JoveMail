@@ -13,9 +13,15 @@ export function resolveTheme(mode: ThemeMode) {
   return mode;
 }
 
-export function animateThemeSwitch(event: ReactMouseEvent<HTMLButtonElement>, nextMode: ThemeMode, setTheme: (theme: ThemeMode) => void) {
-  const x = event.clientX;
-  const y = event.clientY;
+export function animateThemeSwitch(
+  event: ReactMouseEvent<HTMLElement> | null | undefined,
+  nextMode: ThemeMode,
+  setTheme: (theme: ThemeMode) => void,
+) {
+  // 键盘触发（如命令面板）或无坐标事件时，回退至右上角顶栏位置
+  const hasPointerCoords = Boolean(event && (event.clientX !== 0 || event.clientY !== 0));
+  const x = hasPointerCoords && event ? event.clientX : Math.max(window.innerWidth - 72, 24);
+  const y = hasPointerCoords && event ? event.clientY : 24;
   const root = document.documentElement;
   const nextTheme = resolveTheme(nextMode);
   const currentTheme = root.classList.contains('dark') ? 'dark' : 'light';
@@ -34,7 +40,9 @@ export function animateThemeSwitch(event: ReactMouseEvent<HTMLButtonElement>, ne
     return;
   }
 
-  const endRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+  // 半径额外过冲 4%，防止最远对角线出现残余毛边
+  const endRadius =
+    Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y)) * 1.04;
 
   root.style.setProperty('--theme-x', `${x}px`);
   root.style.setProperty('--theme-y', `${y}px`);
@@ -63,9 +71,9 @@ export function animateThemeSwitch(event: ReactMouseEvent<HTMLButtonElement>, ne
   ripple.style.setProperty('--theme-x', `${x}px`);
   ripple.style.setProperty('--theme-y', `${y}px`);
   ripple.style.setProperty('--theme-radius', `${endRadius}px`);
-  ripple.style.background = nextTheme === 'dark' ? '#0f0f0f' : '#ffffff';
+  ripple.style.background = nextTheme === 'dark' ? '#14171d' : '#f8f9fb';
   document.body.appendChild(ripple);
   requestAnimationFrame(() => ripple.classList.add('theme-ripple-active'));
-  window.setTimeout(() => flushSync(applyTheme), 300);
-  window.setTimeout(() => ripple.remove(), 720);
+  window.setTimeout(() => flushSync(applyTheme), 200);
+  window.setTimeout(() => ripple.remove(), 440);
 }

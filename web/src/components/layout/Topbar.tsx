@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleHelp, Github, LogOut, PanelLeftClose, PanelLeftOpen, UserCircle } from 'lucide-react';
+import { CircleHelp, Github, LogOut, PanelLeftClose, PanelLeftOpen, Search, UserCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InboxSSEEvent, User, UserOnboardingStatus } from '../../api';
 import { api, parseFromAddress, postJSON } from '../../api';
@@ -11,22 +11,34 @@ import { useBrowserNotification } from '../../hooks/useBrowserNotification';
 import { useVisibilityChange } from '../../hooks/useVisibilityChange';
 import { MOBILE_NAVIGATION_QUERY, isMobileNavigationViewport } from '../../lib/navigationBreakpoint';
 import { clearUserSession } from '../../lib/queryClient';
+import { queryKeys } from '../../lib/queryKeys';
 import { sseStream } from '../../lib/sse';
 import { displayName, displaySubtitle } from '../../lib/userDisplay';
 import { AppLogo } from '../shared/AppLogo';
 import { UserAvatar } from '../shared';
+import { CommandPalette } from './CommandPalette';
 import { HeaderVersionCheck } from './HeaderVersionCheck';
+import { pageTitle } from './navGroups';
 import { NotificationBell } from './NotificationBell';
 import { PublicHeaderTools } from './PublicHeaderTools';
+import { ShortcutsModal } from './ShortcutsModal';
 import { UserProfileDialog } from '../../pages/UserProfileDialog';
 
-type TopbarProps = {
+export type TopbarProps = {
   user: User;
   onReplayTutorial?: () => void;
   onReplayAutomationGuide?: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenShortcuts?: () => void;
 };
 
-export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: TopbarProps) {
+export function Topbar({
+  user,
+  onReplayTutorial,
+  onReplayAutomationGuide,
+  onOpenCommandPalette,
+  onOpenShortcuts
+}: TopbarProps) {
   const { toggleSidebar, toggleMobileSidebar, closeMobileSidebar, addMailNotification, resetAwayCounts } = useAppStore(
     useShallow((s) => ({
       toggleSidebar: s.toggleSidebar,
@@ -47,12 +59,16 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
   const [isMobileNavigation, setIsMobileNavigation] = useState(isMobileNavigationViewport);
   const [accountOpen, setAccountOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [fallbackCmdkOpen, setFallbackCmdkOpen] = useState(false);
+  const [fallbackShortcutsOpen, setFallbackShortcutsOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const navigationClosed = isMobileNavigation ? !mobileSidebarOpen : sidebarCollapsed;
   const sidebarTitle = navigationClosed ? text.nav.expandSidebar : text.nav.collapseSidebar;
   const userName = displayName(user);
   const userSubtitle = displaySubtitle(user) || roleText(user.role, text);
   const accountTitle = `${userName} · ${roleText(user.role, text)}`;
+  const currentPageLabel = pageTitle(page, text);
+
   const toggleNavigation = () => {
     if (isMobileNavigation) {
       toggleMobileSidebar();
@@ -66,14 +82,17 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
   awayMailRef.current = awayMailCount;
   awayAnnRef.current = awayAnnouncementCount;
 
+  // 当 Topbar 独立挂载未由 Console 接管弹窗时，保留本地降级查询与展示
+  const managedShortcuts = Boolean(onOpenShortcuts);
   const onboarding = useQuery({
-    queryKey: ['user-onboarding', user.id],
+    queryKey: [...queryKeys.userOnboarding, user.id],
     queryFn: () => api<UserOnboardingStatus>('/api/user/onboarding'),
-    enabled: true,
+    enabled: !managedShortcuts && Boolean(onReplayTutorial),
     retry: false,
     staleTime: 30_000
   });
-  const showTutorialReplay = Boolean(onReplayTutorial && onboarding.data?.enabled);
+  const showFallbackTutorialReplay = Boolean(onReplayTutorial && onboarding.data?.enabled);
+
   const logout = useMutation({
     mutationFn: () => postJSON('/api/auth/logout', {}),
     onSuccess: () => {
@@ -110,7 +129,7 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
     };
   }, [accountOpen]);
 
-  // When user returns to the tab, show summary and refetch
+  // 切回标签页时汇总离开期间的新邮件与公告并刷新未读计数
   useVisibilityChange(() => {
     const mail = awayMailRef.current;
     const announcements = awayAnnRef.current;
@@ -123,14 +142,13 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
       );
     }
     resetAwayCounts();
-    // Refetch all unread counts
     queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
     queryClient.invalidateQueries({ queryKey: ['announcements-unread-count'] });
     queryClient.invalidateQueries({ queryKey: ['notifications'] });
     queryClient.invalidateQueries({ queryKey: ['announcements'] });
   });
 
-  // Keep one inbox stream active: InboxPage owns it on the inbox route, Topbar only covers other console pages.
+  // 保持全站单条收信流：收件箱页面由 InboxPage 持有，其余页面由 Topbar 兜底
   useEffect(() => {
     if (!email || page === 'inbox') return undefined;
     const controller = new AbortController();
@@ -164,17 +182,39 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
           );
         }
       } catch {
-        // Opportunistic stream; InboxPage owns the active mailbox stream when it is mounted.
+        // 机会型收信流，中断后由页面查询与下次连接恢复
       }
     })();
     return () => controller.abort();
   }, [email, page, addMailNotification, notify, queryClient, text]);
 
+  const handleOpenCommandPalette = () => {
+    if (onOpenCommandPalette) {
+      onOpenCommandPalette();
+      return;
+    }
+    setFallbackCmdkOpen(true);
+  };
+
+  const handleOpenShortcuts = () => {
+    if (onOpenShortcuts) {
+      onOpenShortcuts();
+      return;
+    }
+    setFallbackShortcutsOpen(true);
+  };
+
   return (
     <header className="topbar">
       <div className="app-header-inner">
         <div className="app-header-left">
-          <button className="app-header-trigger" title={sidebarTitle} aria-label={sidebarTitle} onClick={toggleNavigation}>
+          <button
+            className="app-header-trigger"
+            type="button"
+            title={sidebarTitle}
+            aria-label={sidebarTitle}
+            onClick={toggleNavigation}
+          >
             {navigationClosed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
           <div className="app-header-brand" aria-label="JoveMail">
@@ -183,29 +223,49 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
             </span>
             <span className="app-header-brand-name">JoveMail</span>
           </div>
+          {currentPageLabel && (
+            <nav className="app-header-breadcrumb" aria-label={text.nav.subtitle}>
+              <span className="app-header-breadcrumb-sep" aria-hidden="true">/</span>
+              <span className="app-header-breadcrumb-current" aria-current="page">
+                {currentPageLabel}
+              </span>
+            </nav>
+          )}
         </div>
 
         <div className="app-header-main">
-          <a className="app-header-github" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
-            <Github size={17} />
-          </a>
+          <button
+            className="app-header-cmdk"
+            type="button"
+            title={`${text.commandPalette.triggerLabel} (⌘K)`}
+            aria-label={text.commandPalette.triggerLabel}
+            aria-keyshortcuts="Meta+K Control+K"
+            onClick={handleOpenCommandPalette}
+          >
+            <Search size={14} className="app-header-cmdk-icon" aria-hidden="true" />
+            <span className="app-header-cmdk-placeholder">{text.commandPalette.triggerPlaceholder}</span>
+            <kbd className="app-header-kbd">⌘K</kbd>
+          </button>
           <NotificationBell />
-          {showTutorialReplay && (
-            <button className="app-header-tutorial" type="button" title={text.onboarding.replay} aria-label={text.onboarding.replay} onClick={onReplayTutorial}>
-              <CircleHelp size={16} />
-            </button>
-          )}
-          {onReplayAutomationGuide && (
-            <button
-              className="app-header-tutorial"
-              type="button"
-              title={text.automationGuide.replay}
-              aria-label={text.automationGuide.replay}
-              onClick={onReplayAutomationGuide}
-            >
-              <CircleHelp size={16} />
-            </button>
-          )}
+          <button
+            className="app-header-help"
+            type="button"
+            title={`${text.shortcuts.open} (?)`}
+            aria-label={text.shortcuts.open}
+            aria-keyshortcuts="Shift+?"
+            onClick={handleOpenShortcuts}
+          >
+            <CircleHelp size={16} />
+          </button>
+          <a
+            className="app-header-github"
+            href="https://github.com/jovemail/JoveMail"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="GitHub"
+          >
+            <Github size={16} />
+          </a>
           <PublicHeaderTools tone="console" />
           <div className="header-account" ref={accountMenuRef}>
             <button
@@ -265,6 +325,23 @@ export function Topbar({ user, onReplayTutorial, onReplayAutomationGuide }: Topb
         </div>
       </div>
       <UserProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} user={user} />
+      {!onOpenCommandPalette && (
+        <CommandPalette
+          open={fallbackCmdkOpen}
+          onClose={() => setFallbackCmdkOpen(false)}
+          user={user}
+          onOpenShortcuts={handleOpenShortcuts}
+        />
+      )}
+      {!onOpenShortcuts && (
+        <ShortcutsModal
+          open={fallbackShortcutsOpen}
+          onClose={() => setFallbackShortcutsOpen(false)}
+          showTutorialReplay={showFallbackTutorialReplay}
+          onReplayTutorial={onReplayTutorial}
+          onReplayAutomationGuide={onReplayAutomationGuide}
+        />
+      )}
     </header>
   );
 }

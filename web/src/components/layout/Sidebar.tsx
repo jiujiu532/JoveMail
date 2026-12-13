@@ -11,6 +11,7 @@ import {
   type SetStateAction
 } from 'react';
 import { createPortal } from 'react-dom';
+import { LayoutGroup, motion, useReducedMotion, type Transition } from 'framer-motion';
 import { ChevronRight } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useText } from '../../locales';
@@ -92,6 +93,7 @@ type SidebarBranchProps = {
   open: boolean;
   currentPage: Page;
   visuallyCollapsed: boolean;
+  pillTransition: Transition;
   activeFlyoutKey: string | null;
   setActiveFlyoutKey: (key: string | null) => void;
   setOpenBranches: Dispatch<SetStateAction<Record<string, boolean>>>;
@@ -105,6 +107,7 @@ function SidebarBranchItem({
   open,
   currentPage,
   visuallyCollapsed,
+  pillTransition,
   activeFlyoutKey,
   setActiveFlyoutKey,
   setOpenBranches,
@@ -114,6 +117,8 @@ function SidebarBranchItem({
   const anchorRef = useRef<HTMLButtonElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
   const flyoutOpen = visuallyCollapsed && activeFlyoutKey === branchKey;
+  // 折叠态或分支收起时，由父级按钮承接弹簧滑行指示器，确保始终仅有一枚活动滑块
+  const showTriggerPill = active && (visuallyCollapsed || !open);
 
   useEffect(() => {
     if (!flyoutOpen) return undefined;
@@ -139,7 +144,7 @@ function SidebarBranchItem({
     <div className={`nav-branch ${open ? 'nav-branch-open' : ''} ${active ? 'nav-branch-active' : ''}`}>
       <button
         ref={anchorRef}
-        className={`nav-item nav-branch-trigger ${active ? 'nav-branch-trigger-active' : ''}`}
+        className={`nav-item nav-branch-trigger ${active ? 'nav-branch-trigger-active' : ''} ${showTriggerPill ? 'nav-item-active' : ''}`}
         type="button"
         onClick={() => {
           if (visuallyCollapsed) {
@@ -153,6 +158,14 @@ function SidebarBranchItem({
         aria-expanded={visuallyCollapsed ? flyoutOpen : open}
         aria-haspopup={visuallyCollapsed ? 'menu' : undefined}
       >
+        {showTriggerPill && (
+          <motion.span
+            layoutId="sidebar-active-pill"
+            className="nav-active-pill"
+            aria-hidden="true"
+            transition={pillTransition}
+          />
+        )}
         <Icon size={16} />
         <span className="sidebar-label nav-item-text">{item.label}</span>
         <ChevronRight className="sidebar-label nav-branch-chevron" size={14} aria-hidden="true" />
@@ -162,6 +175,7 @@ function SidebarBranchItem({
         {item.items.map((child) => {
           const ChildIcon = child.icon;
           const childActive = active && child.page === currentPage;
+          const showChildPill = childActive && !visuallyCollapsed && open;
           return (
             <button
               key={child.page}
@@ -170,6 +184,14 @@ function SidebarBranchItem({
               onClick={() => navigateTo(child)}
               aria-current={childActive ? 'page' : undefined}
             >
+              {showChildPill && (
+                <motion.span
+                  layoutId="sidebar-active-pill"
+                  className="nav-active-pill"
+                  aria-hidden="true"
+                  transition={pillTransition}
+                />
+              )}
               <ChildIcon size={15} />
               <span className="sidebar-label nav-item-text">{child.label}</span>
             </button>
@@ -224,6 +246,7 @@ export function Sidebar({ user }: { user: User }) {
     }))
   );
   const text = useText();
+  const shouldReduceMotion = Boolean(useReducedMotion());
   const mailPlanes = useMailPlanes();
   const planeFlags = mailPlaneNavFlags(mailPlanes.data);
   const groups = useMemo(() => navGroups(user, text, planeFlags), [planeFlags, text, user]);
@@ -231,6 +254,14 @@ export function Sidebar({ user }: { user: User }) {
   const sidebarTitle = sidebarCollapsed ? text.nav.expandSidebar : text.nav.collapseSidebar;
   const [openBranches, setOpenBranches] = useState<Record<string, boolean>>({});
   const [activeFlyoutKey, setActiveFlyoutKey] = useState<string | null>(null);
+
+  const pillTransition = useMemo<Transition>(
+    () =>
+      shouldReduceMotion
+        ? { duration: 0 }
+        : { type: 'spring', stiffness: 460, damping: 34, mass: 0.72 },
+    [shouldReduceMotion]
+  );
 
   useEffect(() => {
     setOpenBranches((current) => {
@@ -276,54 +307,67 @@ export function Sidebar({ user }: { user: User }) {
         <div className="sidebar-gap" aria-hidden="true" />
         <aside className={`sidebar ${visuallyCollapsed ? 'sidebar-collapsed' : ''} ${mobileSidebarOpen ? 'sidebar-mobile-open' : 'sidebar-mobile-closed'}`}>
           <div className="sidebar-inner">
-            <nav className="sidebar-nav" aria-label={text.nav.subtitle}>
-              {groups.map((group) => (
-                <div className="sidebar-nav-group" key={group.title}>
-                  <div className="sidebar-group-title">{group.title}</div>
-                  <div className="sidebar-nav-items">
-                    {group.items.map((item) => {
-                      const Icon = item.icon;
-                      if (isNavBranch(item)) {
-                        const branchKey = branchStateKey(item);
-                        const active = item.items.some((child) => child.page === page);
-                        const open = openBranches[branchKey] ?? item.defaultOpen ?? active;
-                        return (
-                          <SidebarBranchItem
-                            key={branchKey}
-                            item={item}
-                            branchKey={branchKey}
-                            active={active}
-                            open={open}
-                            currentPage={page}
-                            visuallyCollapsed={visuallyCollapsed}
-                            activeFlyoutKey={activeFlyoutKey}
-                            setActiveFlyoutKey={setActiveFlyoutKey}
-                            setOpenBranches={setOpenBranches}
-                            navigateTo={navigateTo}
-                          />
-                        );
-                      }
+            <LayoutGroup id="console-sidebar-nav">
+              <nav className="sidebar-nav" aria-label={text.nav.subtitle}>
+                {groups.map((group) => (
+                  <div className="sidebar-nav-group" key={group.title}>
+                    <div className="sidebar-group-title">
+                      <span className="sidebar-group-title-text">{group.title}</span>
+                    </div>
+                    <div className="sidebar-nav-items">
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        if (isNavBranch(item)) {
+                          const branchKey = branchStateKey(item);
+                          const active = item.items.some((child) => child.page === page);
+                          const open = openBranches[branchKey] ?? item.defaultOpen ?? active;
+                          return (
+                            <SidebarBranchItem
+                              key={branchKey}
+                              item={item}
+                              branchKey={branchKey}
+                              active={active}
+                              open={open}
+                              currentPage={page}
+                              visuallyCollapsed={visuallyCollapsed}
+                              pillTransition={pillTransition}
+                              activeFlyoutKey={activeFlyoutKey}
+                              setActiveFlyoutKey={setActiveFlyoutKey}
+                              setOpenBranches={setOpenBranches}
+                              navigateTo={navigateTo}
+                            />
+                          );
+                        }
 
-                      const active = page === item.page;
-                      return (
-                        <button
-                          key={item.page}
-                          className={`nav-item ${active ? 'nav-item-active' : ''}`}
-                          type="button"
-                          onClick={() => navigateTo(item)}
-                          title={visuallyCollapsed ? item.label : undefined}
-                          aria-label={visuallyCollapsed ? item.label : undefined}
-                          aria-current={active ? 'page' : undefined}
-                        >
-                          <Icon size={16} />
-                          <span className="sidebar-label nav-item-text">{item.label}</span>
-                        </button>
-                      );
-                    })}
+                        const active = page === item.page;
+                        return (
+                          <button
+                            key={item.page}
+                            className={`nav-item ${active ? 'nav-item-active' : ''}`}
+                            type="button"
+                            onClick={() => navigateTo(item)}
+                            title={visuallyCollapsed ? item.label : undefined}
+                            aria-label={visuallyCollapsed ? item.label : undefined}
+                            aria-current={active ? 'page' : undefined}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="sidebar-active-pill"
+                                className="nav-active-pill"
+                                aria-hidden="true"
+                                transition={pillTransition}
+                              />
+                            )}
+                            <Icon size={16} />
+                            <span className="sidebar-label nav-item-text">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </nav>
+                ))}
+              </nav>
+            </LayoutGroup>
           </div>
           <button className="sidebar-rail" type="button" title={sidebarTitle} aria-label={sidebarTitle} onClick={toggleSidebar} />
         </aside>

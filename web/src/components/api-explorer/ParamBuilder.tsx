@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, ToggleLeft, ToggleRight } from 'lucide-react';
 import { runDeleteEffect } from '../../lib/feedback';
 import { useText } from '../../locales';
+import { SelectDropdown } from '../shared';
+
+const BOOLEAN_OPTIONS = [
+  { value: 'true', label: 'true' },
+  { value: 'false', label: 'false' },
+];
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -388,15 +394,15 @@ function JsonForm({
           />
 
           {typeof row.value === 'boolean' ? (
-            <select
+            <SelectDropdown
+              size="sm"
+              className="min-w-0 flex-1"
               value={row.value ? 'true' : 'false'}
-              onChange={(e) => onPatch(row.id, { value: e.target.value === 'true' })}
+              ariaLabel={row.key || 'boolean'}
               disabled={disabled}
-              className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm text-[var(--foreground)] outline-none focus:border-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <option value="true">true</option>
-              <option value="false">false</option>
-            </select>
+              options={BOOLEAN_OPTIONS}
+              onChange={(nextValue) => onPatch(row.id, { value: nextValue === 'true' })}
+            />
           ) : typeof row.value === 'number' ? (
             <input
               type="number"

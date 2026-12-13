@@ -26,13 +26,22 @@ export function SummaryMetric({
   onClick?: () => void;
 }) {
   const animated = useCountUp(value);
+  const growthTone = growth > 0
+    ? 'admin-summary-growth-pos'
+    : growth < 0
+      ? 'admin-summary-growth-neg'
+      : 'admin-summary-growth-flat';
   const content = (
     <>
       <span className="admin-summary-icon"><Icon size={17} aria-hidden="true" /></span>
       <span className="admin-summary-copy">
         <span className="admin-summary-label">{label}</span>
-        <strong>{loading ? <span className="metric-loading" aria-busy="true" /> : animated.toLocaleString()}</strong>
-        <small>{growthLabel.replace('{count}', formatSignedNumber(growth))}</small>
+        <strong className="admin-summary-value">
+          {loading ? <span className="metric-loading" aria-busy="true" /> : animated.toLocaleString()}
+        </strong>
+        <small className={`admin-summary-growth ${growthTone}`}>
+          {growthLabel.replace('{count}', formatSignedNumber(growth))}
+        </small>
       </span>
     </>
   );

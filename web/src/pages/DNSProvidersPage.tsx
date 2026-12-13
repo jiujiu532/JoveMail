@@ -55,6 +55,7 @@ type DNSChangeSet = {
 const emptyDesired = (): DNSRecord => ({ type: 'MX', name: '@', content: '', ttl: 300, priority: 10 });
 
 const RECORD_TYPES = ['MX', 'A', 'AAAA', 'CNAME', 'TXT', 'NS', 'SRV'] as const;
+const RECORD_TYPE_OPTIONS = RECORD_TYPES.map((t) => ({ value: t, label: t }));
 
 export function DNSProvidersPage() {
   const text = useText();
@@ -588,21 +589,18 @@ export function DNSProvidersPage() {
                         {desired.map((row, index) => (
                           <tr key={index}>
                             <td>
-                              <select
-                                className="input dns-compact-input"
+                              <SelectDropdown
+                                size="sm"
+                                className="dns-compact-select"
                                 value={row.type}
-                                onChange={(e) =>
+                                ariaLabel={dns.colType}
+                                options={RECORD_TYPE_OPTIONS}
+                                onChange={(nextType) =>
                                   setDesired((rows) =>
-                                    rows.map((r, i) => (i === index ? { ...r, type: e.target.value } : r))
+                                    rows.map((r, i) => (i === index ? { ...r, type: nextType } : r))
                                   )
                                 }
-                              >
-                                {RECORD_TYPES.map((t) => (
-                                  <option key={t} value={t}>
-                                    {t}
-                                  </option>
-                                ))}
-                              </select>
+                              />
                             </td>
                             <td>
                               <input

@@ -23,7 +23,7 @@
   background: var(--foreground);
   color: var(--background);
   font-size: 0.84rem;
-  font-weight: 680;
+  font-weight: 700;
   text-decoration: none;
   opacity: 0;
   transform: translateY(-110%);
@@ -58,7 +58,8 @@
   gap: 0.55rem;
   color: inherit;
   font-size: 1rem;
-  font-weight: 780;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   text-decoration: none;
 }
 
@@ -193,11 +194,13 @@
   gap: 0.45rem;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--background) 72%, transparent);
-  padding: 0.28rem 0.65rem;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  padding: 0.34rem 0.72rem;
   color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 640;
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   animation: landing-rise 520ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
 }
 
@@ -205,9 +208,9 @@
   max-width: 44rem;
   margin: 1.25rem 0 0;
   font-size: 3.4rem;
-  font-weight: 800;
-  letter-spacing: 0;
-  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
   animation: landing-rise 520ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
 }
 
@@ -281,9 +284,11 @@
 }
 
 .landing-stat b {
-  font-size: 2.4rem;
-  font-weight: 800;
-  letter-spacing: 0;
+  font-family: var(--font-mono);
+  font-size: 2.35rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
   line-height: 1;
 }
 
@@ -334,18 +339,28 @@
 
 .landing-how-kicker {
   margin: 0;
-  color: var(--muted);
+  color: var(--focus);
+  font-family: var(--font-mono);
   font-size: 0.74rem;
-  font-weight: 760;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .landing-how-copy h2 {
   margin: 0;
   max-width: 28rem;
-  font-size: clamp(1.35rem, 2.4vw, 1.85rem);
-  font-weight: 780;
+  font-size: clamp(1.4rem, 2.5vw, 1.95rem);
+  font-weight: 700;
   letter-spacing: -0.03em;
-  line-height: 1.25;
+  line-height: 1.22;
+}
+
+.landing-how-copy h2 em,
+.landing-hero h1 em {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 500;
 }
 
 .landing-how-list {
@@ -379,14 +394,14 @@
 
 .landing-how-list b {
   font-size: 0.92rem;
-  font-weight: 740;
+  font-weight: 700;
 }
 
 .landing-how-list span {
   color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 600;
-  line-height: 1.5;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.55;
 }
 
 .landing-how-snippet {
@@ -398,10 +413,13 @@
   min-width: 0;
   min-height: 100%;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 0.85rem;
-  background: var(--background);
-  padding: 1rem;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 0.95rem;
+  background: var(--panel);
+  padding: 1.1rem;
+  box-shadow:
+    var(--shadow-md),
+    inset 0 1px 0 color-mix(in srgb, var(--background) 80%, transparent);
 }
 
 .landing-how-snippet-head {
@@ -414,7 +432,7 @@
 .landing-how-snippet-head span {
   color: var(--foreground);
   font-size: 0.92rem;
-  font-weight: 780;
+  font-weight: 700;
 }
 
 .landing-how-snippet pre {
@@ -430,9 +448,10 @@
 
 .landing-how-snippet code {
   color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
-  font-weight: 650;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   line-height: 1.65;
   white-space: pre;
 }
@@ -441,13 +460,13 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.6;
 }
 
 .landing-how-snippet a {
   color: var(--foreground);
-  font-weight: 720;
+  font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 0.16rem;
 }
@@ -500,7 +519,8 @@
   gap: 0.55rem;
   color: inherit;
   font-size: 1.05rem;
-  font-weight: 760;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   text-decoration: none;
 }
 
@@ -532,8 +552,9 @@
 .landing-footer-links > a:not(.landing-footer-repo) {
   color: var(--muted);
   font-size: 0.9rem;
-  font-weight: 650;
+  font-weight: 600;
   text-decoration: none;
+  transition: color 160ms ease;
 }
 
 .landing-footer-links > a:not(.landing-footer-repo):hover {
@@ -648,8 +669,9 @@
 .landing-page {
   padding-top: 0;
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--background) 42%, transparent), transparent 28rem),
-    linear-gradient(90deg, color-mix(in srgb, var(--foreground) 2.5%, transparent), transparent 36%, color-mix(in srgb, var(--foreground) 2%, transparent)),
+    radial-gradient(ellipse 68% 42% at 50% -4%, color-mix(in srgb, var(--focus) 8%, transparent), transparent 68%),
+    radial-gradient(ellipse 46% 34% at 84% 12%, color-mix(in srgb, var(--good) 4%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--background) 68%, transparent), transparent 30rem),
     var(--shell);
 }
 
@@ -670,23 +692,21 @@
   transform: translateX(-50%);
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   border-radius: 1.05rem;
-  background: color-mix(in srgb, var(--background) 76%, transparent);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
   padding: 0 1.05rem;
-  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.08);
+  box-shadow: var(--shadow-md);
   backdrop-filter: blur(22px);
   transition:
-    background-color 320ms ease,
-    border-color 320ms ease,
-    box-shadow 320ms ease;
+    background-color 320ms var(--ease-standard),
+    border-color 320ms var(--ease-standard),
+    box-shadow 320ms var(--ease-standard);
 }
 
 /* Keep the bar fixed while adding a stronger surface once the hero scrolls away. */
 .landing-header.landing-header-scrolled {
-  background: color-mix(in srgb, var(--background) 92%, transparent);
-  border-color: color-mix(in srgb, var(--border) 92%, transparent);
-  box-shadow:
-    0 0.6rem 1.8rem color-mix(in srgb, var(--foreground) 8%, transparent),
-    0 0.2rem 0.5rem color-mix(in srgb, var(--foreground) 4%, transparent);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  border-color: color-mix(in srgb, var(--border-strong) 84%, transparent);
+  box-shadow: var(--shadow-lg);
   backdrop-filter: blur(28px);
 }
 
@@ -753,7 +773,7 @@
   color: var(--muted);
   padding: 0 0.88rem;
   font-size: 0.86rem;
-  font-weight: 680;
+  font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
   transition: background-color 180ms ease, color 180ms ease;
@@ -797,11 +817,12 @@
   inset: 4.5rem calc(50% - 50vw) 0;
   z-index: -1;
   background:
-    linear-gradient(to right, color-mix(in srgb, var(--border) 36%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--border) 36%, transparent) 1px, transparent 1px);
-  background-size: 4rem 4rem;
-  mask-image: linear-gradient(180deg, transparent, black 15%, black 72%, transparent);
-  opacity: 0.42;
+    radial-gradient(ellipse 52% 46% at 50% 24%, color-mix(in srgb, var(--focus) 9%, transparent), transparent 70%),
+    linear-gradient(to right, color-mix(in srgb, var(--border) 32%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--border) 32%, transparent) 1px, transparent 1px);
+  background-size: auto, 4.5rem 4.5rem, 4.5rem 4.5rem;
+  mask-image: linear-gradient(180deg, transparent, rgba(20, 23, 29, 1) 18%, rgba(20, 23, 29, 1) 68%, transparent);
+  opacity: 0.48;
   content: "";
 }
 
@@ -830,10 +851,10 @@
 .landing-hero h1 {
   max-width: 46rem;
   margin-top: 1.2rem;
-  font-size: clamp(3.4rem, 11vw, 6.5rem);
-  font-weight: 880;
+  font-size: clamp(3.3rem, 9.6vw, 5.8rem);
+  font-weight: 700;
   letter-spacing: -0.045em;
-  line-height: 0.98;
+  line-height: 1.01;
   text-wrap: balance;
 }
 
@@ -841,10 +862,10 @@
   max-width: 40rem;
   margin-top: 1.4rem;
   color: var(--muted);
-  font-size: 1.18rem;
-  font-weight: 480;
+  font-size: 1.15rem;
+  font-weight: 400;
   letter-spacing: -0.004em;
-  line-height: 1.5;
+  line-height: 1.62;
 }
 
 .landing-actions {
@@ -861,10 +882,11 @@
 .landing-hero-proof {
   display: inline-flex;
   max-width: 42rem;
-  margin-top: 1rem;
+  margin-top: 1.05rem;
   color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 650;
+  font-family: var(--font-serif);
+  font-size: 0.88rem;
+  font-weight: 500;
   line-height: 1.6;
 }
 
@@ -875,16 +897,15 @@
   gap: 0.9rem;
   margin-top: 0;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 1rem;
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--background) 96%, transparent), color-mix(in srgb, var(--soft) 36%, transparent)),
-    var(--background);
-  padding: 1rem;
+    linear-gradient(180deg, var(--panel), color-mix(in srgb, var(--background) 92%, var(--soft))),
+    var(--panel);
+  padding: 1.1rem;
   box-shadow:
-    0 1.6rem 3.5rem color-mix(in srgb, var(--foreground) 6%, transparent),
-    0 0.45rem 1.1rem color-mix(in srgb, var(--foreground) 3%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--foreground) 8%, transparent);
+    var(--shadow-lg),
+    inset 0 1px 0 color-mix(in srgb, var(--background) 84%, transparent);
   backdrop-filter: blur(18px);
   animation: landing-rise 580ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
 }
@@ -894,7 +915,7 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--foreground) 16%, transparent), transparent);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--focus) 28%, var(--border-strong)), transparent);
   pointer-events: none;
 }
 
@@ -912,8 +933,8 @@
   align-items: center;
   gap: 0.5rem;
   color: var(--foreground);
-  font-size: 1rem;
-  font-weight: 780;
+  font-size: 0.98rem;
+  font-weight: 700;
 }
 
 .landing-dns-config-head span svg {
@@ -925,9 +946,9 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.7rem;
-  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 0.72rem;
-  background: color-mix(in srgb, var(--background) 90%, transparent);
+  background: color-mix(in srgb, var(--background) 92%, var(--panel));
   padding: 0.72rem 0.72rem 0.72rem 0.85rem;
 }
 
@@ -940,16 +961,17 @@
 .landing-mx-address span {
   color: var(--muted);
   font-size: 0.68rem;
-  font-weight: 720;
+  font-weight: 600;
 }
 
 .landing-mx-address code {
   min-width: 0;
   overflow: hidden;
   color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.92rem;
-  font-weight: 780;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1002,7 +1024,7 @@
 .landing-dns-config-row span {
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 720;
+  font-weight: 600;
 }
 
 .landing-dns-label-with-tip {
@@ -1028,9 +1050,10 @@
   min-width: 0;
   overflow: hidden;
   color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.86rem;
-  font-weight: 760;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1053,16 +1076,22 @@
 }
 
 .landing-stats-grid {
-  gap: 0;
+  gap: 1px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 66%, transparent);
-  border-radius: 0.75rem;
-  background: color-mix(in srgb, var(--border) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.95rem;
+  background: color-mix(in srgb, var(--border) 68%, transparent);
+  box-shadow: var(--shadow-sm);
 }
 
 .landing-stat {
-  background: color-mix(in srgb, var(--background) 82%, transparent);
-  padding: 1.15rem 1rem;
+  background: var(--panel);
+  padding: 1.25rem 1rem;
+  transition: background-color 200ms var(--ease-standard);
+}
+
+.landing-stat:hover {
+  background: color-mix(in srgb, var(--background) 80%, var(--panel));
 }
 
 /* Decorative sparkline bars under each stat (pure CSS, monochrome) */

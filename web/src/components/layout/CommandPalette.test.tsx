@@ -1,0 +1,174 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { User } from '../../api';
+import { queryKeys } from '../../lib/queryKeys';
+import { useAppStore } from '../../store';
+import { CommandPalette } from './CommandPalette';
+
+vi.mock('framer-motion', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('framer-motion')>()),
+  useReducedMotion: () => true
+}));
+
+const regularUser: User = {
+  id: 7,
+  role: 'user',
+  nickname: 'tester',
+  email: 'tester@example.test',
+  enabled: true,
+  daily_limit: 100,
+  total_limit: 1000,
+  used_today: 0,
+  total_used: 0,
+  public_mailbox_created: 0,
+  public_mailbox_today: 0,
+  private_mailbox_created: 0,
+  created_at: '2026-01-01T00:00:00Z'
+};
+
+const adminUser: User = {
+  ...regularUser,
+  id: 1,
+  role: 'admin',
+  nickname: 'admin'
+};
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  descriptor?.set?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+describe('CommandPalette', () => {
+  let root: Root;
+  let container: HTMLElement;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    client = new QueryClient();
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: true,
+      advanced_enabled: true,
+      public_enabled: true
+    });
+    useAppStore.setState({
+      page: 'dashboard',
+      language: 'zh-CN',
+      theme: 'light',
+      sidebarCollapsed: false
+    });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    client.clear();
+    container.remove();
+  });
+
+  async function renderPalette(props: {
+    open: boolean;
+    user?: User;
+    onClose?: () => void;
+    onOpenShortcuts?: () => void;
+  }) {
+    const onClose = props.onClose ?? vi.fn();
+    const onOpenShortcuts = props.onOpenShortcuts ?? vi.fn();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <CommandPalette
+            open={props.open}
+            user={props.user ?? regularUser}
+            onClose={onClose}
+            onOpenShortcuts={onOpenShortcuts}
+          />
+        </QueryClientProvider>
+      );
+    });
+    return { onClose, onOpenShortcuts };
+  }
+
+  it('renders dialog with role-scoped navigation groups and quick actions when open', async () => {
+    await renderPalette({ open: true, user: regularUser });
+
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
+
+    const options = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    expect(options.length).toBeGreaterThan(8);
+    expect(options.some((el) => el.id === 'cmdk-item-page:api-keys')).toBe(true);
+    expect(options.some((el) => el.id === 'cmdk-item-action:theme-dark')).toBe(true);
+    expect(options.some((el) => el.id === 'cmdk-item-page:users')).toBe(false);
+
+    await renderPalette({ open: true, user: adminUser });
+    const adminOptions = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    expect(adminOptions.some((el) => el.id === 'cmdk-item-page:users')).toBe(true);
+  });
+
+  it('filters by page id, Chinese label, and English label and shows empty state', async () => {
+    await renderPalette({ open: true });
+    const input = document.body.querySelector<HTMLInputElement>('.cmdk-input')!;
+
+    await act(async () => setInputValue(input, 'api-keys'));
+    let options = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    expect(options.map((el) => el.id)).toEqual(['cmdk-item-page:api-keys']);
+
+    await act(async () => setInputValue(input, '仪表盘'));
+    options = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    expect(options.some((el) => el.id === 'cmdk-item-page:dashboard')).toBe(true);
+
+    await act(async () => setInputValue(input, 'nonexistent-xyz-command'));
+    expect(document.body.querySelectorAll('[role="option"]')).toHaveLength(0);
+    expect(document.body.querySelector('.cmdk-empty')?.textContent).toContain('未找到');
+  });
+
+  it('supports arrow navigation and Enter to jump to selected page', async () => {
+    const { onClose } = await renderPalette({ open: true });
+    const input = document.body.querySelector<HTMLInputElement>('.cmdk-input')!;
+
+    await act(async () => setInputValue(input, 'api'));
+    const options = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    expect(options.length).toBeGreaterThanOrEqual(2);
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(options[0].getAttribute('aria-selected')).toBe('false');
+    expect(options[1].getAttribute('aria-selected')).toBe('true');
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+
+    const expectedPage = options[0].id.replace('cmdk-item-page:', '');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(useAppStore.getState().page).toBe(expectedPage);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes on Escape and backdrop click', async () => {
+    const { onClose } = await renderPalette({ open: true });
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const backdrop = document.body.querySelector<HTMLElement>('.cmdk-backdrop')!;
+    await act(async () => {
+      backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});

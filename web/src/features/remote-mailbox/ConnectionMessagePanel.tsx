@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ConfirmModal, PaginationControls, StatusPill } from '../../components/shared';
+import { ConfirmModal, PaginationControls, SelectDropdown, StatusPill } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { buildEmailSrcDoc } from '../../lib/emailHtml';
 import { isSelfBoundConnection } from '../../lib/remoteFamilies';
@@ -289,30 +289,34 @@ export function ConnectionMessagePanel({
         </div>
 
         <div className="remote-mail-toolbar">
-          <select
-            className="select-control"
+          <SelectDropdown
+            size="sm"
+            className="remote-mail-toolbar-select"
             value={sourceMode}
-            onChange={(e) => {
-              setSourceMode(e.target.value as 'imported' | 'live');
+            ariaLabel={rm.sourceAria}
+            options={[
+              { value: 'imported', label: rm.sourceImported },
+              { value: 'live', label: rm.sourceLive }
+            ]}
+            onChange={(nextMode) => {
+              setSourceMode(nextMode as 'imported' | 'live');
               setSelectedId(null);
             }}
-            aria-label={rm.sourceAria}
-          >
-            <option value="imported">{rm.sourceImported}</option>
-            <option value="live">{rm.sourceLive}</option>
-          </select>
+          />
           {sourceMode === 'live' ? (
-            <select
-              className="select-control"
+            <SelectDropdown
+              size="sm"
+              className="remote-mail-toolbar-select"
               value={folder}
-              onChange={(e) => setFolder(e.target.value)}
-              aria-label={rm.folderAria}
-            >
-              <option value="inbox">Inbox</option>
-              <option value="junk">Junk</option>
-              <option value="deleted">Deleted</option>
-              <option value="all">All</option>
-            </select>
+              ariaLabel={rm.folderAria}
+              options={[
+                { value: 'inbox', label: 'Inbox' },
+                { value: 'junk', label: 'Junk' },
+                { value: 'deleted', label: 'Deleted' },
+                { value: 'all', label: 'All' }
+              ]}
+              onChange={setFolder}
+            />
           ) : null}
           <input
             className="input-control min-w-[10rem] flex-1"

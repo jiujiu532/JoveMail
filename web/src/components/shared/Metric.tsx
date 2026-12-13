@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { useCountUp } from '../../hooks/useCountUp';
 
+/** KPI 指标卡：采用等宽数字与表格对齐排印，搭配克制柔纸图标容器 */
 export function Metric({ icon: Icon, label, value, loading, hint }: {
   icon: LucideIcon;
   label: string;
@@ -11,17 +12,17 @@ export function Metric({ icon: Icon, label, value, loading, hint }: {
   const animated = useCountUp(typeof value === 'number' ? value : 0);
   return (
     <div className="metric" role="region" aria-label={label}>
-      <div className="metric-icon">
-        <Icon size={16} />
+      <div className="metric-icon" aria-hidden="true">
+        <Icon size={16} strokeWidth={1.75} />
       </div>
-      <div>
-        <div className="text-xs text-[var(--muted)]">{label}</div>
-        <div className="text-xl font-semibold metric-value">
+      <div className="metric-body">
+        <div className="metric-label">{label}</div>
+        <div className="metric-value">
           {loading ? <span className="metric-loading" aria-busy="true" />
-            : typeof value === 'string' ? <span className="text-sm text-[var(--muted)]">{value}</span>
+            : typeof value === 'string' ? <span className="metric-value-text">{value}</span>
             : animated.toLocaleString()}
         </div>
-        {hint ? <div className="mt-1 text-[0.7rem] leading-snug text-[var(--muted)]">{hint}</div> : null}
+        {hint ? <div className="metric-hint">{hint}</div> : null}
       </div>
     </div>
   );

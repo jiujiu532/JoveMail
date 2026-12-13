@@ -25,14 +25,15 @@
 
 .faq-item summary {
   cursor: pointer;
-  padding: 0.9rem 2.2rem 0.9rem 0.95rem;
+  padding: 0.95rem 2.25rem 0.95rem 1.05rem;
   color: var(--foreground);
-  font-size: 1.08rem;
-  font-weight: 740;
+  font-size: 1.05rem;
+  font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.32;
+  line-height: 1.35;
   list-style: none;
   position: relative;
+  transition: background-color 160ms ease, color 160ms ease;
 }
 
 .faq-item summary::-webkit-details-marker {
@@ -42,36 +43,38 @@
 .faq-item summary::after {
   content: '';
   position: absolute;
-  top: 1.22rem;
-  right: 0.9rem;
+  top: 1.28rem;
+  right: 1rem;
   width: 0.42rem;
   height: 0.42rem;
   border-right: 1.5px solid var(--muted);
   border-bottom: 1.5px solid var(--muted);
   transform: rotate(45deg);
+  transition: transform 180ms var(--ease-standard), top 180ms var(--ease-standard);
 }
 
 .faq-item[open] summary::after {
-  top: 1.38rem;
+  top: 1.44rem;
   transform: rotate(225deg);
 }
 
 .faq-item summary:hover {
-  color: color-mix(in srgb, var(--foreground) 82%, var(--muted));
+  background: color-mix(in srgb, var(--soft) 52%, transparent);
+  color: var(--foreground);
 }
 
 .faq-answer {
-  padding: 0.05rem 0.95rem 1.15rem;
-  color: var(--muted);
-  font-size: 1.02rem;
-  font-weight: 450;
+  padding: 0.1rem 1.05rem 1.2rem;
+  color: color-mix(in srgb, var(--foreground) 80%, var(--muted));
+  font-size: 1rem;
+  font-weight: 400;
   letter-spacing: 0;
-  line-height: 1.78;
+  line-height: 1.82;
 }
 
 .faq-answer strong {
   color: var(--foreground);
-  font-weight: 680;
+  font-weight: 700;
 }
 
 .faq-answer p,
@@ -97,7 +100,8 @@
   border: 0;
   border-radius: 0.28rem;
   background: color-mix(in srgb, var(--focus-soft) 70%, var(--soft));
-  padding: 0.05rem 0.32rem;
+  padding: 0.05rem 0.34rem;
+  font-family: var(--font-mono);
   font-size: 0.86em;
 }
 

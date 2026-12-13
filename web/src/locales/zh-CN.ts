@@ -60,6 +60,36 @@ const zhCN = {
     expandSidebar: '展开侧边栏',
     collapseSidebar: '收起侧边栏'
   },
+  commandPalette: {
+    triggerPlaceholder: '搜索页面或命令…',
+    triggerLabel: '打开全局命令面板',
+    dialogLabel: '全局命令面板',
+    searchPlaceholder: '输入页面名称、标识或快捷操作…',
+    empty: '未找到匹配的页面或命令',
+    actionsGroup: '快捷操作',
+    actionLightTheme: '切换浅色主题',
+    actionDarkTheme: '切换深色主题',
+    actionSystemTheme: '主题跟随系统',
+    actionToggleLanguage: '切换界面语言',
+    actionToggleSidebar: '折叠 / 展开侧边栏',
+    actionOpenShortcuts: '打开快捷键与帮助',
+    hintNavigate: '选择',
+    hintConfirm: '执行',
+    hintClose: '关闭',
+    currentTag: '当前'
+  },
+  shortcuts: {
+    open: '快捷键与帮助',
+    title: '快捷键与帮助',
+    sectionShortcuts: '键盘快捷键',
+    sectionGuides: '引导与向导',
+    commandPalette: '打开全局命令面板',
+    toggleSidebar: '折叠或展开侧边栏',
+    openHelp: '打开快捷键与帮助',
+    closeOverlay: '关闭当前弹窗或面板',
+    replayTutorial: '重播新手引导',
+    replayAutomation: '重播自动化向导'
+  },
   role: {
     admin: '管理员',
     user: '用户',

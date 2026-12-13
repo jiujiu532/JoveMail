@@ -1,3 +1,9 @@
+/* 用户仪表盘与生产级数据图表样式（DawmUI v4.0 Paper Console / Optical Darkroom） */
+
+.dashboard-home {
+  min-width: 0;
+}
+
 .home-kicker {
   display: inline-flex;
   width: fit-content;
@@ -9,18 +15,28 @@
   padding: 0.35rem 0.7rem;
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
-/* Dashboard welcome */
+/* 欢迎横幅 */
 .dashboard-welcome {
   overflow: hidden;
+  border-color: color-mix(in srgb, var(--border) 88%, var(--focus) 12%);
+  background:
+    linear-gradient(
+      125deg,
+      color-mix(in srgb, var(--focus) 5%, var(--panel)) 0%,
+      var(--panel) 58%
+    );
 }
+
 .dashboard-welcome-inner {
   display: flex;
+  min-width: 0;
   align-items: center;
-  gap: 1rem;
+  gap: 0.95rem;
 }
+
 .dashboard-welcome-avatar {
   display: grid;
   width: 2.75rem;
@@ -29,24 +45,78 @@
   border-radius: 0.75rem;
   background: var(--accent);
   color: var(--accent-foreground);
-  font-size: 1.2rem;
-  font-weight: 780;
+  font-size: 1.15rem;
+  font-weight: 700;
   flex-shrink: 0;
 }
-.dashboard-welcome-inner h1 {
-  margin: 0;
-  font-size: 1.15rem;
-  font-weight: 760;
-}
-.dashboard-welcome-inner p {
-  margin: 0.15rem 0 0;
-  color: var(--muted);
-  font-size: 0.8rem;
+
+.dashboard-welcome-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
 }
 
+.dashboard-welcome-inner h1 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-welcome-inner p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.dashboard-role-badge {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+  padding: 0.18rem 0.55rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+/* 顶部核心指标卡：强化等宽数字对齐与细腻纸面层次 */
+.dashboard-metrics {
+  min-width: 0;
+}
+
+.dashboard-metrics .metric {
+  min-width: 0;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.dashboard-metrics .metric:hover {
+  border-color: color-mix(in srgb, var(--border-strong) 80%, var(--focus) 20%);
+}
+
+.dashboard-metrics .metric-value {
+  margin-top: 0.15rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+/* 告警条 */
 .dashboard-alerts {
   display: grid;
   gap: 0.5rem;
+  min-width: 0;
 }
 
 .dashboard-alert {
@@ -57,9 +127,9 @@
   border: 1px solid var(--border);
   border-radius: 0.75rem;
   background: var(--panel);
-  padding: 0.75rem 0.85rem;
+  padding: 0.72rem 0.85rem;
   font-size: 0.84rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .dashboard-alert span {
@@ -80,17 +150,269 @@
   color: var(--bad);
 }
 
-/* Chart panels */
+/* 配额卡片与子条目 */
+.dashboard-quota-panel {
+  min-width: 0;
+}
+
+.dashboard-quota-header {
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.85rem;
+}
+
+.dashboard-quota-header h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+
+.dashboard-plan-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.dashboard-plan-pill,
+.dashboard-plan-expiry {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.dashboard-plan-expiry.urgent {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+
+.dashboard-quota-grid {
+  min-width: 0;
+}
+
+.dashboard-quota-item {
+  display: grid;
+  min-width: 0;
+  gap: 0.48rem;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+  padding: 0.62rem 0.78rem;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.dashboard-quota-item:hover {
+  border-color: color-mix(in srgb, var(--border-strong) 84%, var(--focus) 16%);
+  background: color-mix(in srgb, var(--soft) 62%, var(--panel));
+}
+
+.dashboard-quota-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.dashboard-quota-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-quota-pending {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dashboard-quota-item .quota-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.dashboard-quota-item .quota-badge-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dashboard-quota-meter {
+  overflow: hidden;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 72%, transparent);
+}
+
+.dashboard-quota-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 240ms var(--ease-standard);
+}
+
+.dashboard-quota-meter-fill.is-normal {
+  background: var(--primary);
+}
+
+.dashboard-quota-meter-fill.is-warn {
+  background: var(--warn);
+}
+
+.dashboard-quota-meter-fill.is-danger {
+  background: var(--bad);
+}
+
+/* 生产级图表容器 */
+.dashboard-charts-grid {
+  min-width: 0;
+}
+
 .chart-panel {
+  min-width: 0;
   overflow: hidden;
 }
+
 .chart-panel .panel-header {
-  margin-bottom: 0;
+  margin-bottom: 0.55rem;
 }
+
+.chart-panel .panel-header h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+
 .chart-wrap {
   position: relative;
   width: 100%;
+  min-width: 0;
 }
+
+/* 图表顶部轻量图例与形态切换条 */
+.chart-header-bar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  margin-bottom: 0.45rem;
+}
+
+.chart-summary {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.chart-legend-dot {
+  width: 0.48rem;
+  height: 0.48rem;
+  flex: 0 0 auto;
+  border-radius: 999px;
+}
+
+.chart-summary-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.chart-summary-label {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.chart-summary-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.15rem;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.chart-summary-unit {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 500;
+}
+
+.chart-summary-divider {
+  width: 1px;
+  height: 0.7rem;
+  background: var(--border);
+  flex: 0 0 auto;
+}
+
+.chart-type-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 0.48rem;
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+  padding: 2px;
+}
+
+.chart-type-btn {
+  display: grid;
+  width: 1.55rem;
+  height: 1.45rem;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 0.36rem;
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.chart-type-btn:hover {
+  color: var(--foreground);
+}
+
+.chart-type-btn.is-active {
+  border-color: color-mix(in srgb, var(--border) 86%, transparent);
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+.chart-type-btn:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+/* 图表画布与防裁切悬浮 Tooltip */
+.chart-canvas-stage {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
 .chart-svg {
   width: 100%;
   height: auto;
@@ -100,12 +422,119 @@
   user-select: none;
 }
 
+.chart-y-tick {
+  fill: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.chart-bar-rect {
+  transition: fill-opacity 140ms ease;
+}
+
+.chart-data-dot {
+  transition: r 140ms ease;
+}
+
+.chart-tooltip {
+  position: absolute;
+  top: 0.25rem;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 82%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  padding: 0.3rem 0.52rem;
+  box-shadow: var(--shadow-md);
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+}
+
+.chart-tooltip[data-align='start'] {
+  transform: translateX(0);
+}
+
+.chart-tooltip[data-align='center'] {
+  transform: translateX(-50%);
+}
+
+.chart-tooltip[data-align='end'] {
+  transform: translateX(-100%);
+}
+
+.chart-tooltip-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.chart-tooltip-dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.chart-tooltip-val {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.16rem;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.chart-tooltip-unit {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 500;
+}
+
+/* 加载骨架态 */
 .chart-loading .chart-svg {
   cursor: default;
 }
 
+.chart-header-skeleton {
+  min-height: 1.65rem;
+}
+
+.chart-skeleton-pill {
+  display: inline-block;
+  width: 6.5rem;
+  height: 0.72rem;
+  border-radius: 999px;
+  background: var(--soft);
+  animation: metric-shimmer 1.6s ease-in-out infinite;
+}
+
+.chart-skeleton-pill-sm {
+  width: 3.1rem;
+  height: 1.35rem;
+  border-radius: 0.45rem;
+}
+
 .chart-skeleton-svg {
-  opacity: 0.9;
+  opacity: 0.92;
+}
+
+.chart-skeleton-tick {
+  fill: color-mix(in srgb, var(--soft) 88%, var(--border));
+  animation: metric-shimmer 1.6s ease-in-out infinite;
 }
 
 .chart-skeleton-area {
@@ -120,13 +549,15 @@
   stroke-linecap: round;
   animation: metric-shimmer 1.6s ease-in-out infinite;
 }
+
+/* 空态 */
 .chart-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
-  min-height: 8rem;
+  min-height: 8.5rem;
   color: var(--muted);
   font-size: 0.78rem;
 }
@@ -140,13 +571,21 @@
   background: var(--soft);
   animation: metric-shimmer 1.4s ease-in-out infinite;
 }
+
+/* X 轴刻度：左侧 10% 对齐 SVG 44/440 Y 轴预留区，右侧 2.7% 对齐 12/440 */
 .chart-x-labels {
   display: flex;
   justify-content: space-between;
-  padding: 0 12px 4px;
+  padding: 2px 2.7% 2px 10%;
   color: var(--muted);
-  font-size: 0.62rem;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
   font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.chart-x-labels span {
+  white-space: nowrap;
 }
 
 .chart-skeleton-labels span {
@@ -166,16 +605,29 @@
   flex-wrap: wrap;
 }
 
+@media (max-width: 640px) {
+  .dashboard-welcome-inner {
+    gap: 0.75rem;
+  }
 
-/* Plan + expiry badges on quota card */
-.dashboard-plan-badges {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-}
+  .dashboard-welcome-inner h1 {
+    font-size: 1.02rem;
+    white-space: normal;
+  }
 
-.dashboard-plan-expiry.urgent {
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
-  color: var(--warn);
+  .dashboard-quota-header {
+    align-items: flex-start;
+  }
+
+  .chart-header-bar {
+    gap: 0.4rem;
+  }
+
+  .chart-summary {
+    gap: 0.35rem;
+  }
+
+  .chart-x-labels {
+    font-size: 0.6rem;
+  }
 }

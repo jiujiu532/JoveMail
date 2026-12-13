@@ -1,7 +1,15 @@
+/* View Transitions 主题切换：400ms + 标准缓动 + 内部过渡冻结，避免与浏览器动画抢跑 */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 680ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-duration: 400ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  animation-fill-mode: both;
   mix-blend-mode: normal;
 }
 
@@ -24,7 +32,7 @@ html.theme-switching::view-transition-new(root) {
   border-radius: 999px;
   pointer-events: none;
   transform: translate(-50%, -50%) scale(0);
-  transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 400ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .theme-ripple-active {

@@ -1,7 +1,7 @@
 :root {
   --control-radius: 0.5rem;
   --panel-radius: 0.85rem;
-  --ui-focus-ring: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
+  --ui-focus-ring: 0 0 0 3px var(--focus-soft);
 }
 
 .ui-button {
@@ -15,17 +15,17 @@
   padding: 0 0.75rem;
   color: var(--foreground);
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1;
   letter-spacing: 0;
   text-decoration: none;
   white-space: nowrap;
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    color 180ms ease,
-    box-shadow 180ms ease,
-    transform 180ms ease;
+    background-color 160ms var(--ease-snap, ease),
+    border-color 160ms var(--ease-snap, ease),
+    color 160ms var(--ease-snap, ease),
+    box-shadow 160ms var(--ease-snap, ease),
+    transform 160ms var(--ease-standard, ease);
 }
 
 .ui-button-sm {
@@ -53,17 +53,25 @@
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+.ui-button-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--background));
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--background));
+  box-shadow: var(--shadow-md);
 }
 
 .ui-button-secondary {
   border-color: var(--border);
   background: var(--panel);
   color: var(--foreground);
+  box-shadow: var(--shadow-sm);
 }
 
 .ui-button-outline {
   border-color: color-mix(in srgb, var(--focus) 42%, var(--border));
-  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
   color: var(--foreground);
 }
 
@@ -76,6 +84,12 @@
   border-color: color-mix(in srgb, var(--bad) 52%, transparent);
   background: var(--bad);
   color: var(--accent-foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+.ui-button-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 88%, var(--foreground));
+  border-color: color-mix(in srgb, var(--bad) 88%, var(--foreground));
 }
 
 .ui-button:hover:not(:disabled) {
@@ -83,13 +97,17 @@
 }
 
 .ui-button-secondary:hover:not(:disabled),
-.ui-button-ghost:hover:not(:disabled),
 .ui-button-outline:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--soft);
+}
+
+.ui-button-ghost:hover:not(:disabled) {
   background: var(--soft);
 }
 
 .ui-button:active:not(:disabled) {
-  transform: translateY(0) scale(0.98);
+  transform: translateY(0) scale(0.985);
   transition-duration: 80ms;
 }
 
@@ -129,10 +147,15 @@
   font-size: 0.875rem;
   letter-spacing: 0;
   outline: none;
+  box-shadow: var(--shadow-sm);
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    box-shadow 180ms ease;
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.ui-input:hover:not(:disabled):not(:focus-visible) {
+  border-color: var(--border-strong);
 }
 
 .ui-input-sm {
@@ -158,6 +181,7 @@
 .ui-input:disabled {
   background: color-mix(in srgb, var(--soft) 76%, var(--panel));
   color: color-mix(in srgb, var(--muted) 86%, var(--foreground));
+  box-shadow: none;
 }
 
 .ui-input-invalid {
@@ -169,19 +193,30 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 16%, transparent);
 }
 
+/* 弹性拉伸开关：按压拉宽成胶囊，释放沿弹簧曲线过冲收圆 */
 .ui-switch {
   position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--border-strong) 48%, var(--soft));
   padding: 0;
+  cursor: pointer;
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
+    background-color 200ms ease,
+    border-color 200ms ease,
     box-shadow 180ms ease;
+}
+
+.dark .ui-switch:not(.ui-switch-checked) {
+  background: var(--soft);
+  border-color: var(--border-strong);
+}
+
+.ui-switch:hover:not(:disabled):not(.ui-switch-checked) {
+  border-color: color-mix(in srgb, var(--foreground) 24%, var(--border-strong));
 }
 
 .ui-switch-md {
@@ -195,32 +230,57 @@
 }
 
 .ui-switch-checked {
-  border-color: var(--foreground);
-  background: var(--foreground);
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.ui-switch-checked:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+  background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
 
 .ui-switch-thumb {
   position: absolute;
+  top: 50%;
   border-radius: 999px;
-  background: var(--foreground);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  background: var(--panel);
+  box-shadow:
+    0 1px 3px rgba(20, 23, 29, 0.2),
+    0 0 0 1px rgba(20, 23, 29, 0.06);
   transition:
+    transform 320ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    width 220ms cubic-bezier(0.22, 1.18, 0.36, 1),
     background-color 180ms ease,
-    transform 180ms ease;
+    box-shadow 180ms ease;
+  will-change: transform, width;
+}
+
+.dark .ui-switch:not(.ui-switch-checked) .ui-switch-thumb {
+  background: color-mix(in srgb, var(--foreground) 90%, var(--muted));
+  box-shadow: 0 1px 3px rgba(15, 17, 21, 0.45);
 }
 
 .ui-switch-md .ui-switch-thumb {
-  top: 2px;
   left: 2px;
   width: 1rem;
   height: 1rem;
+  margin-top: -0.5rem;
 }
 
 .ui-switch-sm .ui-switch-thumb {
-  top: 1.5px;
   left: 1.5px;
   width: 0.8125rem;
   height: 0.8125rem;
+  margin-top: -0.40625rem;
+}
+
+/* 按压态水平弹性拉伸形变 */
+.ui-switch-md:active:not(:disabled) .ui-switch-thumb {
+  width: 1.32rem;
+}
+
+.ui-switch-sm:active:not(:disabled) .ui-switch-thumb {
+  width: 1.08rem;
 }
 
 .ui-switch-md.ui-switch-checked .ui-switch-thumb {
@@ -231,8 +291,20 @@
   transform: translateX(1rem);
 }
 
+/* 开启态按压时右侧锚定、向左弹性拉伸 */
+.ui-switch-md.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
+  width: 1.32rem;
+  transform: translateX(0.805rem);
+}
+
+.ui-switch-sm.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
+  width: 1.08rem;
+  transform: translateX(0.7325rem);
+}
+
 .ui-switch-checked .ui-switch-thumb {
-  background: var(--background);
+  background: var(--accent-foreground);
+  box-shadow: 0 1px 3px rgba(20, 23, 29, 0.24);
 }
 
 .ui-badge {
@@ -244,7 +316,7 @@
   gap: 0.3rem;
   border: 1px solid transparent;
   border-radius: 999px;
-  font-weight: 720;
+  font-weight: 600;
   line-height: 1;
   letter-spacing: 0;
   white-space: nowrap;
@@ -300,9 +372,7 @@
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
   background: var(--panel);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--background) 78%, transparent),
-    0 1px 0 color-mix(in srgb, var(--border) 44%, transparent);
+  box-shadow: var(--shadow-sm);
 }
 
 .ui-panel-soft {
@@ -342,8 +412,8 @@
 .ui-page-header-title {
   margin: 0;
   color: var(--foreground);
-  font-weight: 760;
-  letter-spacing: 0;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .ui-panel-title {
@@ -384,7 +454,8 @@
   margin-bottom: 0.3rem;
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 760;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -409,8 +480,7 @@
 @media (pointer: coarse), (max-width: 640px) {
   .ui-button-md,
   .ui-button-icon,
-  .ui-input-md,
-  .ui-switch-md {
+  .ui-input-md {
     min-height: 2.5rem;
   }
 
@@ -433,5 +503,37 @@
 
   .ui-page-header-actions .ui-button {
     width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-button,
+  .ui-input,
+  .ui-switch,
+  .ui-switch-thumb {
+    transition: none;
+  }
+
+  .ui-button:hover:not(:disabled),
+  .ui-button:active:not(:disabled) {
+    transform: none;
+  }
+
+  .ui-switch-md:active:not(:disabled) .ui-switch-thumb {
+    width: 1rem;
+  }
+
+  .ui-switch-md.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
+    width: 1rem;
+    transform: translateX(1.125rem);
+  }
+
+  .ui-switch-sm:active:not(:disabled) .ui-switch-thumb {
+    width: 0.8125rem;
+  }
+
+  .ui-switch-sm.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
+    width: 0.8125rem;
+    transform: translateX(1rem);
   }
 }

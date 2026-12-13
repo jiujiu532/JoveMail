@@ -1,8 +1,11 @@
 .auth-panel {
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: var(--panel-radius);
   background: var(--panel);
-  padding: 1.15rem 1.2rem 1.25rem;
+  padding: 1.25rem 1.3rem 1.35rem;
+  box-shadow:
+    var(--shadow-md),
+    inset 0 1px 0 color-mix(in srgb, var(--background) 78%, transparent);
 }
 
 .auth-heading {
@@ -13,9 +16,10 @@
 
 .auth-heading h1 {
   margin: 0;
-  font-size: 1.35rem;
-  font-weight: 780;
+  font-size: 1.38rem;
+  font-weight: 700;
   letter-spacing: -0.03em;
+  line-height: 1.2;
 }
 
 .auth-heading p {
@@ -43,8 +47,9 @@
   color: var(--muted);
   padding: 0;
   font-size: 0.82rem;
-  font-weight: 650;
+  font-weight: 600;
   cursor: pointer;
+  transition: color 160ms ease;
 }
 
 .auth-mode-switch button:hover {
@@ -63,7 +68,7 @@
 
 .auth-mode-switch .auth-mode-active {
   color: var(--foreground);
-  font-weight: 740;
+  font-weight: 700;
 }
 
 .auth-form {
@@ -79,7 +84,7 @@
 .auth-field > label {
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 680;
+  font-weight: 600;
 }
 
 .auth-form .input:-webkit-autofill,
@@ -164,7 +169,7 @@
   color: color-mix(in srgb, var(--danger, #dc2626) 82%, var(--foreground));
   padding: 0.55rem 0.65rem;
   font-size: 0.76rem;
-  font-weight: 680;
+  font-weight: 600;
   line-height: 1.45;
 }
 
@@ -189,9 +194,11 @@
   background: color-mix(in srgb, var(--soft) 70%, var(--background));
   color: var(--foreground);
   padding: 0.45rem 0.65rem;
+  font-family: var(--font-mono);
   font-size: 0.86rem;
-  font-weight: 780;
-  line-height: 1.25;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   overflow-wrap: anywhere;
 }
 
@@ -211,7 +218,7 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 650;
+  font-weight: 500;
   line-height: 1.45;
 }
 
@@ -232,7 +239,7 @@
   gap: 0.65rem;
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 760;
+  font-weight: 600;
 }
 
 .oauth-login-divider::before,
@@ -265,20 +272,22 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
   border-radius: 0.65rem;
   background: var(--background);
   color: var(--foreground);
   padding: 0.55rem 0.7rem;
   font-size: 0.84rem;
-  font-weight: 720;
+  font-weight: 600;
   line-height: 1.25;
-  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
 
 .oauth-login-button:hover {
   border-color: color-mix(in srgb, var(--focus) 38%, var(--border));
-  background: color-mix(in srgb, var(--focus) 8%, var(--background));
+  background: color-mix(in srgb, var(--focus) 7%, var(--panel));
+  box-shadow: var(--shadow-md);
   transform: translateY(-1px);
 }
 
@@ -368,7 +377,7 @@
   margin: 0;
   color: var(--foreground);
   font-size: 0.92rem;
-  font-weight: 780;
+  font-weight: 700;
 }
 
 .oauth-error-alert p {
@@ -462,7 +471,8 @@
 .legal-page-content h1 {
   margin: 2rem 0 1rem;
   font-size: 1.6rem;
-  font-weight: 800;
+  font-weight: 700;
+  letter-spacing: -0.03em;
 }
 
 .legal-page-content h2 {
@@ -476,12 +486,12 @@
 .legal-page-content h3 {
   margin: 1.5rem 0 0.5rem;
   font-size: 1.1rem;
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .legal-page-content p {
   margin: 0.75rem 0;
-  line-height: 1.75;
+  line-height: 1.78;
 }
 
 .legal-page-content ul {
@@ -491,17 +501,18 @@
 
 .legal-page-content li {
   margin: 0.35rem 0;
-  line-height: 1.65;
+  line-height: 1.68;
 }
 
 .legal-page-content strong {
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .legal-page-content code {
   padding: 0.15rem 0.4rem;
   border-radius: 0.3rem;
   background: var(--soft);
+  font-family: var(--font-mono);
   font-size: 0.88em;
 }
 
@@ -527,5 +538,5 @@
 
 .legal-page-content th {
   background: var(--soft);
-  font-weight: 650;
+  font-weight: 600;
 }

@@ -62,6 +62,36 @@ const enUS: typeof zhCN = {
     expandSidebar: 'Expand sidebar',
     collapseSidebar: 'Collapse sidebar'
   },
+  commandPalette: {
+    triggerPlaceholder: 'Search pages or commands…',
+    triggerLabel: 'Open command palette',
+    dialogLabel: 'Command palette',
+    searchPlaceholder: 'Type a page name, ID, or quick action…',
+    empty: 'No matching pages or commands',
+    actionsGroup: 'Quick Actions',
+    actionLightTheme: 'Switch to Light theme',
+    actionDarkTheme: 'Switch to Dark theme',
+    actionSystemTheme: 'Use System theme',
+    actionToggleLanguage: 'Switch interface language',
+    actionToggleSidebar: 'Toggle sidebar',
+    actionOpenShortcuts: 'Open shortcuts & help',
+    hintNavigate: 'Navigate',
+    hintConfirm: 'Run',
+    hintClose: 'Close',
+    currentTag: 'Current'
+  },
+  shortcuts: {
+    open: 'Shortcuts & Help',
+    title: 'Shortcuts & Help',
+    sectionShortcuts: 'Keyboard Shortcuts',
+    sectionGuides: 'Guides',
+    commandPalette: 'Open command palette',
+    toggleSidebar: 'Toggle sidebar',
+    openHelp: 'Open shortcuts & help',
+    closeOverlay: 'Close dialog or panel',
+    replayTutorial: 'Replay onboarding tour',
+    replayAutomation: 'Replay automation guide'
+  },
   role: {
     admin: 'Admin',
     user: 'User',

@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type { APIKey } from '../../api';
 import { api } from '../../api';
 import { useText } from '../../locales';
-import { LoadingIndicator } from '../shared';
+import { LoadingIndicator, SelectDropdown } from '../shared';
 
 export type ApiKeySelectorProps = {
   value: string;
@@ -96,8 +96,26 @@ export function ApiKeySelector({ value, onChange, onStatusChange, placeholder }:
     onChange(selectedFullKey);
   };
 
-  const handleSelect = async (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const id = event.target.value;
+  const selectPlaceholder = isLoading
+    ? text.apiDocs.apiKeyLoading
+    : error
+      ? text.apiDocs.apiKeyLoadError
+      : hasKeys
+        ? text.apiDocs.apiKeySelectPlaceholder
+        : text.apiDocs.apiKeyNoSaved;
+
+  const savedKeyOptions = useMemo(() => {
+    if (isLoading || error || !hasKeys || !keys) return [];
+    return [
+      { value: '', label: text.apiDocs.apiKeySelectPlaceholder },
+      ...keys.map((key) => ({
+        value: String(key.id),
+        label: `${key.name} (${key.key_prefix}****)`
+      }))
+    ];
+  }, [error, hasKeys, isLoading, keys, text.apiDocs.apiKeySelectPlaceholder]);
+
+  const handleSelect = async (id: string) => {
     selectedIdRef.current = id;
     setSelectValue(id);
     setRevealFailedId(null);
@@ -174,27 +192,15 @@ export function ApiKeySelector({ value, onChange, onStatusChange, placeholder }:
           )}
         </div>
       ) : (
-        <select
-          className="input"
+        <SelectDropdown
+          className="form-select-dropdown"
           value={selectValue}
+          options={savedKeyOptions}
           onChange={handleSelect}
+          ariaLabel={text.apiDocs.apiKeySaved}
+          placeholder={selectPlaceholder}
           disabled={isLoading || Boolean(error) || !hasKeys || revealLoading}
-        >
-          <option value="">
-            {isLoading
-              ? text.apiDocs.apiKeyLoading
-              : error
-                ? text.apiDocs.apiKeyLoadError
-                : hasKeys
-                  ? text.apiDocs.apiKeySelectPlaceholder
-                  : text.apiDocs.apiKeyNoSaved}
-          </option>
-          {keys?.map((key) => (
-            <option key={key.id} value={String(key.id)}>
-              {key.name} ({key.key_prefix}****)
-            </option>
-          ))}
-        </select>
+        />
       )}
 
       {mode === 'saved' && revealLoadingId && (
