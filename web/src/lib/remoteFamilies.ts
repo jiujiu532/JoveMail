@@ -19,6 +19,9 @@ export type RemoteFamilyId = (typeof REMOTE_FAMILY_ORDER)[number];
 export const HOSTED_REMOTE_FAMILIES = ['gmail', 'outlook'] as const;
 export type HostedRemoteFamily = (typeof HOSTED_REMOTE_FAMILIES)[number];
 
+// 支持自绑的类型不一定能从本站号池抽取。
+export const PURCHASABLE_FAMILY = 'outlook' as const;
+
 export function isHostedRemoteFamily(family: string): family is HostedRemoteFamily {
   return family === 'gmail' || family === 'outlook';
 }

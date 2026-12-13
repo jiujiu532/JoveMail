@@ -12,7 +12,7 @@ import {
 import type { RemoteConnection, RemoteFamily } from '../features/remote-mailbox/types';
 import { useAdvancedCatalog, useMailPlanes } from '../hooks/useMailPlanes';
 import { queryKeys } from '../lib/queryKeys';
-import { isSelfBoundConnection, remoteFamilyLabel } from '../lib/remoteFamilies';
+import { isSelfBoundConnection, PURCHASABLE_FAMILY, remoteFamilyLabel } from '../lib/remoteFamilies';
 import { useText } from '../locales';
 import { MailPlaneLayout } from './mail/MailPlaneLayout';
 import { PurchaseCountField, PurchaseNotice, PurchasePlaneStatus } from './mail/PurchaseCountField';
@@ -21,8 +21,6 @@ import { firstPurchasedMailboxId } from '../lib/walletPurchase';
 import { ApiError } from '../api';
 import '../styles/inbox.css';
 import '../styles/automation.css';
-
-const PURCHASABLE_FAMILY = 'outlook' as const;
 
 function hostedFamilyOf(connection: RemoteConnection): RemoteFamily {
   return connection.provider_kind.startsWith('gmail') || connection.provider_kind === 'generic_imap'

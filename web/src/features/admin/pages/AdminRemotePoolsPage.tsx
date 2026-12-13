@@ -5,9 +5,9 @@ import type { MailPlaneFamily, MailPlanes, MessageSummary, PaginatedResponse } f
 import { patchJSON } from '../../../api';
 import { ConfirmModal, DataTable, EmptyState, PaginationControls } from '../../../components/shared';
 import { Button, Input, Switch } from '../../../components/ui';
-import { useMailPlanes } from '../../../hooks/useMailPlanes';
+import { useAdvancedCatalog, useMailPlanes } from '../../../hooks/useMailPlanes';
 import { queryKeys } from '../../../lib/queryKeys';
-import { remoteFamilyLabel } from '../../../lib/remoteFamilies';
+import { isHostedRemoteFamily, PURCHASABLE_FAMILY, remoteFamilyLabel } from '../../../lib/remoteFamilies';
 import { useText } from '../../../locales';
 import {
   deleteAdminRemoteInventoryMessage,
@@ -42,11 +42,60 @@ function normalizeAdminMessages(
   return data;
 }
 
+type FamilyDraft = Partial<Pick<MailPlaneFamily, 'sell_enabled' | 'reclaim_hours'>>;
+type PoolLabels = ReturnType<typeof useText>['adminPlaceholders'];
+
+function familyCapability(family: string, labels: PoolLabels) {
+  if (family === PURCHASABLE_FAMILY) return labels.saleAndBinding;
+  return isHostedRemoteFamily(family) ? labels.bindingOnly : labels.presetOnly;
+}
+
+// 服务端按类型整行替换，缺字段或重复的行不能作为编辑基准。
+function completeFamilies(rows: MailPlaneFamily[] | undefined, drafts: Record<string, FamilyDraft>) {
+  if (!Array.isArray(rows) || rows.some((row) =>
+    typeof row?.family !== 'string' || !row.family || typeof row.sell_enabled !== 'boolean' ||
+    !Number.isSafeInteger(row.reclaim_hours) || row.reclaim_hours < 0
+  )) return [];
+  const names = new Set(rows.map((row) => row.family));
+  // 刷新漏掉正在编辑的行时，不能只提交其余行再清空全部草稿。
+  const missingDraft = Object.entries(drafts).some(([family, draft]) => Object.keys(draft).length > 0 && !names.has(family));
+  return names.size === rows.length && !missingDraft ? rows : [];
+}
+
+function supplyStatus(
+  enabled: boolean | undefined,
+  saved: MailPlaneFamily | undefined,
+  catalog: ReturnType<typeof useAdvancedCatalog>,
+  labels: PoolLabels
+) {
+  if (enabled === undefined) return labels.settingsUnverified;
+  if (!enabled) return labels.checkAccess;
+  if (!saved) return labels.settingsUnverified;
+  if (catalog.isFetching) return labels.checkingSupply;
+  if (!catalog.isSuccess || catalog.isStale || !Array.isArray(catalog.data?.items)) return labels.supplyUnverified;
+
+  // 目录只列已开售类型。设置和汇总必须一致，不能从下方库存分页推算。
+  if (catalog.data.items.some((item) => !item?.family || item.sell_enabled !== true)) return labels.supplyUnverified;
+  const listed = catalog.data.items.filter((item) => item.family === PURCHASABLE_FAMILY);
+  if (!saved.sell_enabled) return listed.length === 0 ? labels.checkSale : labels.supplyUnverified;
+  if (listed.length !== 1) return labels.supplyUnverified;
+  const { available } = listed[0];
+  if (!Number.isSafeInteger(available) || available < 0) return labels.supplyUnverified;
+  return available === 0 ? labels.checkStock : labels.siteStock.replace('{count}', String(available));
+}
+
 export function AdminRemotePoolsPage() {
   const text = useText();
+  const labels = text.adminPlaceholders;
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
-  const [families, setFamilies] = useState<MailPlaneFamily[]>([]);
+  const catalog = useAdvancedCatalog();
+  const [drafts, setDrafts] = useState<Record<string, FamilyDraft>>({});
+  const savedFamilies = completeFamilies(planes.data?.families, drafts);
+  const savedOutlook = savedFamilies.find((row) => row.family === PURCHASABLE_FAMILY);
+  const enabled = planes.isSuccess && !planes.isStale && !planes.isFetching &&
+    typeof planes.data?.advanced_enabled === 'boolean' ? planes.data.advanced_enabled : undefined;
+  const families = savedFamilies.map((saved) => ({ ...saved, ...drafts[saved.family] }));
   const [inventoryPage, setInventoryPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [messagePage, setMessagePage] = useState(1);
@@ -55,17 +104,25 @@ export function AdminRemotePoolsPage() {
     deleteProvider: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    if (!planes.data) return;
-    setFamilies(planes.data.families.map((row) => ({ ...row })));
-  }, [planes.data]);
+  // 只覆盖手动修改的字段。刷新后即使类型顺序变化，也保留草稿并采用其余新值。
+  function edit<K extends keyof FamilyDraft>(saved: MailPlaneFamily, key: K, value: MailPlaneFamily[K]) {
+    setDrafts((current) => {
+      const next = { ...current[saved.family], [key]: value };
+      if (saved[key] === value) delete next[key];
+      return { ...current, [saved.family]: next };
+    });
+  }
+
+  const changed = (row: MailPlaneFamily, index: number) =>
+    row.sell_enabled !== savedFamilies[index].sell_enabled || row.reclaim_hours !== savedFamilies[index].reclaim_hours;
 
   const save = useMutation({
-    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', { families }),
+    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', { families: families.filter(changed) }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.mailPlanes, data);
+      setDrafts({});
       queryClient.invalidateQueries({ queryKey: queryKeys.advancedCatalog });
-      toast.success(text.adminPlaceholders.planesSaved);
+      toast.success(labels.poolsSaved);
     },
     onError: (error: Error) => toast.error(error.message)
   });
@@ -115,62 +172,85 @@ export function AdminRemotePoolsPage() {
   return (
     <AdminPageFrame
       title={text.page['admin-remote-pools']}
-      description={text.adminPlaceholders.poolsDesc}
+      description={labels.poolsDesc}
       isLoading={planes.isLoading}
-      error={planes.error instanceof Error ? planes.error : null}
+      error={planes.isError && !planes.data ? new Error(labels.settingsUnverified) : null}
       onRetry={() => planes.refetch()}
       actions={(
-        <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
-          {text.adminPlaceholders.savePlanes}
+        <Button
+          variant="primary"
+          loading={save.isPending}
+          disabled={enabled === undefined || catalog.isFetching || !families.some(changed)}
+          onClick={() => save.mutate()}
+        >
+          {labels.savePools}
         </Button>
       )}
     >
-      {families.length === 0 ? (
-        <EmptyState label={text.adminPlaceholders.empty} />
-      ) : (
-        <section className="panel p-4">
-          {families.map((row, index) => (
+      <section className="panel p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+          <div className="ops-switch-copy" role="status">
+            {enabled !== undefined && <strong>{enabled ? labels.advancedOpen : labels.advancedClosed}</strong>}
+            <span>{planes.isFetching ? labels.checkingSupply : supplyStatus(enabled, savedOutlook, catalog, labels)}</span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={planes.isFetching || catalog.isFetching}
+            disabled={save.isPending}
+            onClick={() => { void planes.refetch(); void catalog.refetch(); }}
+          >
+            {labels.refreshSupply}
+          </Button>
+        </div>
+        {families.length === 0 && <EmptyState label={labels.empty} />}
+        {families.map((row, index) => {
+          const saved = savedFamilies[index];
+          const name = remoteFamilyLabel(row.family, text);
+          return (
             <div key={row.family} className="ops-family-row">
-              <strong>{remoteFamilyLabel(row.family, text)}</strong>
+              <strong>{name}</strong>
               <div className="ops-family-controls">
+                <div className="ops-switch-copy flex-[1_1_14rem]">
+                  <span>{familyCapability(row.family, labels)}</span>
+                  {changed(row, index) && (
+                    <span role="status">
+                      {labels.draftUnsaved}{' '}
+                      {enabled !== undefined && (saved.sell_enabled ? labels.savedSaleOn : labels.savedSaleOff)
+                        .replace('{hours}', String(saved.reclaim_hours))}
+                    </span>
+                  )}
+                </div>
                 <label className="ops-inline-switch">
-                  <span>{text.adminPlaceholders.sellEnabled}</span>
+                  <span>{labels.sellEnabled}</span>
                   <Switch
+                    aria-label={`${name} ${labels.sellEnabled}`}
                     checked={row.sell_enabled}
-                    onCheckedChange={(checked) => {
-                      setFamilies((current) =>
-                        current.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, sell_enabled: checked } : item
-                        )
-                      );
-                    }}
+                    disabled={save.isPending}
+                    onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
                   />
                 </label>
                 <label className="ops-field">
-                  <span className="ops-field-label">{text.adminPlaceholders.reclaimHours}</span>
+                  <span className="ops-field-label">{labels.reclaimHours}</span>
                   <Input
+                    aria-label={`${name} ${labels.reclaimHours}`}
                     className="ops-compact-number"
                     controlSize="sm"
                     type="number"
                     min={0}
+                    disabled={save.isPending}
                     value={String(row.reclaim_hours)}
                     onChange={(event) => {
                       const next = Number(event.target.value);
-                      setFamilies((current) =>
-                        current.map((item, itemIndex) =>
-                          itemIndex === index
-                            ? { ...item, reclaim_hours: Number.isFinite(next) && next >= 0 ? next : 0 }
-                            : item
-                        )
-                      );
+                      edit(saved, 'reclaim_hours', Number.isFinite(next) && next >= 0 ? next : 0);
                     }}
                   />
                 </label>
               </div>
             </div>
-          ))}
-        </section>
-      )}
+          );
+        })}
+      </section>
 
       <section className="panel admin-table-panel">
         <div className="panel-header admin-panel-header">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { MailPlanes } from '../../../api';
@@ -13,40 +13,56 @@ export function AdminMailPlanesPage() {
   const text = useText();
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
-  const [domainEnabled, setDomainEnabled] = useState(true);
-  const [advancedEnabled, setAdvancedEnabled] = useState(true);
-  const [publicEnabled, setPublicEnabled] = useState(true);
-  const [domainBuyMin, setDomainBuyMin] = useState(1);
-  const [domainBuyMax, setDomainBuyMax] = useState(20);
-  const [domainTtlMin, setDomainTtlMin] = useState(0);
-  const [domainTtlMax, setDomainTtlMax] = useState(72);
+  const labels = text.adminPlaceholders;
+  const saved = {
+    domain_enabled: planes.data?.domain_enabled,
+    advanced_enabled: planes.data?.advanced_enabled,
+    public_enabled: planes.data?.public_enabled,
+    domain_buy_min: planes.data?.domain_buy_min,
+    domain_buy_max: planes.data?.domain_buy_max,
+    domain_ttl_min_hours: planes.data?.domain_ttl_min_hours,
+    domain_ttl_max_hours: planes.data?.domain_ttl_max_hours
+  };
+  const [draft, setDraft] = useState<Partial<typeof saved>>({});
+  const form = { ...saved, ...draft };
 
-  useEffect(() => {
-    if (!planes.data) return;
-    setDomainEnabled(planes.data.domain_enabled);
-    setAdvancedEnabled(planes.data.advanced_enabled);
-    setPublicEnabled(planes.data.public_enabled);
-    setDomainBuyMin(planes.data.domain_buy_min ?? 1);
-    setDomainBuyMax(planes.data.domain_buy_max ?? 20);
-    setDomainTtlMin(planes.data.domain_ttl_min_hours ?? 0);
-    setDomainTtlMax(planes.data.domain_ttl_max_hours ?? 72);
-  }, [planes.data]);
+  function edit<K extends keyof typeof saved>(key: K, value: (typeof saved)[K]) {
+    setDraft((current) => {
+      const next = { ...current, [key]: value };
+      if (saved[key] === value) delete next[key];
+      return next;
+    });
+  }
+
+  const switches = [
+    ['domain_enabled', labels.domainPlane],
+    ['advanced_enabled', labels.advancedPlane],
+    ['public_enabled', labels.publicPlane]
+  ] as const;
+  const limits = [
+    ['domain_buy_min', labels.domainBuyMin, 1],
+    ['domain_buy_max', labels.domainBuyMax, 1],
+    ['domain_ttl_min_hours', labels.domainTtlMin, 0],
+    ['domain_ttl_max_hours', labels.domainTtlMax, 0]
+  ] as const;
+  const changes = [...switches, ...limits].filter(([key]) => form[key] !== saved[key]);
+  const dirty = changes.length > 0;
+  const incomplete = switches.some(([key]) => typeof saved[key] !== 'boolean') ||
+    limits.some(([key, , min]) => {
+      const value = saved[key];
+      return value === undefined || !Number.isSafeInteger(value) || value < min;
+    });
+  const verified = planes.isSuccess && !planes.isStale && !planes.isFetching && !incomplete;
 
   const save = useMutation({
-    mutationFn: () =>
-      patchJSON<MailPlanes>('/api/admin/mail-planes', {
-        domain_enabled: domainEnabled,
-        advanced_enabled: advancedEnabled,
-        public_enabled: publicEnabled,
-        domain_buy_min: domainBuyMin,
-        domain_buy_max: domainBuyMax,
-        domain_ttl_min_hours: domainTtlMin,
-        domain_ttl_max_hours: domainTtlMax
-      }),
+    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes',
+      Object.fromEntries(changes.map(([key]) => [key, form[key]]))
+    ),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.mailPlanes, data);
+      setDraft({});
       queryClient.invalidateQueries({ queryKey: queryKeys.advancedCatalog });
-      toast.success(text.adminPlaceholders.planesSaved);
+      toast.success(labels.planesSaved);
     },
     onError: (error: Error) => toast.error(error.message)
   });
@@ -54,80 +70,67 @@ export function AdminMailPlanesPage() {
   return (
     <AdminPageFrame
       title={text.page['admin-mail-planes']}
-      description={text.adminPlaceholders.planeHint}
+      description={labels.planeHint}
       isLoading={planes.isLoading}
-      error={planes.error instanceof Error ? planes.error : null}
+      error={!planes.isLoading && incomplete ? new Error(labels.settingsUnverified) : null}
       onRetry={() => planes.refetch()}
       actions={(
-        <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
-          {text.adminPlaceholders.savePlanes}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {dirty && <span className="text-sm" role="status">{labels.draftUnsaved}</span>}
+          <Button
+            variant="primary"
+            loading={save.isPending}
+            disabled={!dirty || !verified}
+            onClick={() => save.mutate()}
+          >
+            {labels.savePlanes}
+          </Button>
+        </div>
       )}
     >
       <section className="panel grid gap-4 p-4">
-        <label className="ops-switch-row">
-          <span className="ops-switch-copy">
-            <strong>{text.adminPlaceholders.domainPlane}</strong>
-          </span>
-          <Switch checked={domainEnabled} onCheckedChange={setDomainEnabled} />
-        </label>
-        <label className="ops-switch-row">
-          <span className="ops-switch-copy">
-            <strong>{text.adminPlaceholders.advancedPlane}</strong>
-          </span>
-          <Switch checked={advancedEnabled} onCheckedChange={setAdvancedEnabled} />
-        </label>
-        <label className="ops-switch-row">
-          <span className="ops-switch-copy">
-            <strong>{text.adminPlaceholders.publicPlane}</strong>
-          </span>
-          <Switch checked={publicEnabled} onCheckedChange={setPublicEnabled} />
-        </label>
+        {!verified && (
+          <div className="flex flex-wrap items-center gap-2" role="alert">
+            {labels.settingsUnverified}
+            <Button variant="secondary" size="sm" loading={planes.isFetching} onClick={() => planes.refetch()}>
+              {text.common.retry}
+            </Button>
+          </div>
+        )}
+        {switches.map(([key, label]) => (
+          <label key={key} className="ops-switch-row">
+            <span className="ops-switch-copy">
+              <strong>{label}</strong>
+              {key === 'advanced_enabled' && (
+                <span>
+                  {verified && (saved.advanced_enabled ? labels.advancedOpen : labels.advancedClosed)}{' '}
+                  {labels.advancedPoolHint}
+                </span>
+              )}
+            </span>
+            <Switch
+              aria-label={label}
+              checked={form[key]}
+              disabled={save.isPending}
+              onCheckedChange={(checked) => edit(key, checked)}
+            />
+          </label>
+        ))}
         <div className="ops-form-grid ops-form-grid-2">
-          <label className="ops-field">
-            <span className="ops-field-label">{text.adminPlaceholders.domainBuyMin}</span>
-            <Input
-              className="ops-compact-number"
-              controlSize="sm"
-              type="number"
-              min={1}
-              value={String(domainBuyMin)}
-              onChange={(event) => setDomainBuyMin(Number(event.target.value) || 1)}
-            />
-          </label>
-          <label className="ops-field">
-            <span className="ops-field-label">{text.adminPlaceholders.domainBuyMax}</span>
-            <Input
-              className="ops-compact-number"
-              controlSize="sm"
-              type="number"
-              min={1}
-              value={String(domainBuyMax)}
-              onChange={(event) => setDomainBuyMax(Number(event.target.value) || 1)}
-            />
-          </label>
-          <label className="ops-field">
-            <span className="ops-field-label">{text.adminPlaceholders.domainTtlMin}</span>
-            <Input
-              className="ops-compact-number"
-              controlSize="sm"
-              type="number"
-              min={0}
-              value={String(domainTtlMin)}
-              onChange={(event) => setDomainTtlMin(Number(event.target.value) || 0)}
-            />
-          </label>
-          <label className="ops-field">
-            <span className="ops-field-label">{text.adminPlaceholders.domainTtlMax}</span>
-            <Input
-              className="ops-compact-number"
-              controlSize="sm"
-              type="number"
-              min={0}
-              value={String(domainTtlMax)}
-              onChange={(event) => setDomainTtlMax(Number(event.target.value) || 0)}
-            />
-          </label>
+          {limits.map(([key, label, min]) => (
+            <label key={key} className="ops-field">
+              <span className="ops-field-label">{label}</span>
+              <Input
+                className="ops-compact-number"
+                controlSize="sm"
+                type="number"
+                min={min}
+                disabled={save.isPending}
+                value={String(form[key])}
+                onChange={(event) => edit(key, Number(event.target.value) || min)}
+              />
+            </label>
+          ))}
         </div>
       </section>
     </AdminPageFrame>
