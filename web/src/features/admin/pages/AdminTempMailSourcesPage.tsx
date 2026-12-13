@@ -52,6 +52,7 @@ function draftFromSource(row: PublicSource | undefined): Draft {
 
 export function AdminTempMailSourcesPage() {
   const text = useText();
+  const labels = text.adminPlaceholders;
   const queryClient = useQueryClient();
   const sourcesQuery = useQuery({
     queryKey: queryKeys.publicSources,
@@ -104,24 +105,24 @@ export function AdminTempMailSourcesPage() {
     onSuccess: async (_data, sourceId) => {
       setDrafts((current) => ({
         ...current,
-        [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), site_secret: '' }
+        [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), site_secret: '', base_url: '' }
       }));
-      toast.success(text.adminPlaceholders.sourceSaved);
+      toast.success(labels.sourceSaved);
       await queryClient.invalidateQueries({ queryKey: queryKeys.publicSources });
     },
     onError: (error: Error) => toast.error(error.message)
   });
 
   const modeOptions = [
-    { value: 'none', label: text.adminPlaceholders.credentialModeNone },
-    { value: 'site_or_user', label: text.adminPlaceholders.credentialModeSiteOrUser },
-    { value: 'user_only', label: text.adminPlaceholders.credentialModeUserOnly }
+    { value: 'none', label: labels.credentialModeNone },
+    { value: 'site_or_user', label: labels.credentialModeSiteOrUser },
+    { value: 'user_only', label: labels.credentialModeUserOnly }
   ];
 
   return (
     <AdminPageFrame
       title={text.page['admin-temp-mail-sources']}
-      description={text.adminPlaceholders.publicSourcesDesc}
+      description={labels.publicSourcesDesc}
       isLoading={sourcesQuery.isLoading}
       error={sourcesQuery.error instanceof Error ? sourcesQuery.error : null}
       onRetry={() => sourcesQuery.refetch()}
@@ -129,11 +130,32 @@ export function AdminTempMailSourcesPage() {
       <section className="panel p-4">
         <div className="ops-source-list">
           {PUBLIC_SOURCE_IDS.map((sourceId) => {
+            const row = byId.get(sourceId);
             const draft = drafts[sourceId] ?? EMPTY_DRAFT;
+            const isDirty = Boolean(
+              draft.site_secret.trim() ||
+              draft.base_url.trim() ||
+              (row && (draft.enabled !== row.enabled || draft.credential_mode !== row.credential_mode))
+            );
+            const needsSiteKey = draft.credential_mode === 'site_or_user';
+            const keyStatusPill = !needsSiteKey ? (
+              <span className="mail-inline-chip">{labels.siteKeyNotRequired}</span>
+            ) : row?.site_configured ? (
+              <span className="status-pill status-ok">{labels.siteKeyConfigured}</span>
+            ) : (
+              <span className="status-pill status-warn">{labels.siteKeyNotConfigured}</span>
+            );
+
             return (
               <div key={sourceId} className="ops-source-row">
                 <div className="ops-source-head">
-                  <strong>{sourceLabel(sourceId, text)}</strong>
+                  <div className="ops-source-badges">
+                    <strong className="text-sm font-semibold">{sourceLabel(sourceId, text)}</strong>
+                    {keyStatusPill}
+                    {isDirty ? (
+                      <span className="status-pill status-warn" role="status">{labels.unsavedChanges}</span>
+                    ) : null}
+                  </div>
                   <label className="ops-inline-switch">
                     <span>{text.common.enabled}</span>
                     <Switch
@@ -149,9 +171,9 @@ export function AdminTempMailSourcesPage() {
                 </div>
                 <div className="ops-source-fields">
                   <label className="ops-field">
-                    <span className="ops-field-label">{text.adminPlaceholders.credentialMode}</span>
+                    <span className="ops-field-label">{labels.credentialMode}</span>
                     <SelectDropdown
-                      ariaLabel={text.adminPlaceholders.credentialMode}
+                      ariaLabel={labels.credentialMode}
                       size="sm"
                       value={draft.credential_mode}
                       options={modeOptions}
@@ -167,13 +189,13 @@ export function AdminTempMailSourcesPage() {
                     />
                   </label>
                   <label className="ops-field">
-                    <span className="ops-field-label">{text.adminPlaceholders.siteSecret}</span>
+                    <span className="ops-field-label">{labels.siteSecret}</span>
                     <Input
                       controlSize="sm"
                       type="password"
                       autoComplete="off"
                       value={draft.site_secret}
-                      placeholder={text.adminPlaceholders.siteSecretPlaceholder}
+                      placeholder={labels.siteSecretPlaceholder}
                       onChange={(event) => {
                         setDrafts((current) => ({
                           ...current,
@@ -183,10 +205,11 @@ export function AdminTempMailSourcesPage() {
                     />
                   </label>
                   <label className="ops-field">
-                    <span className="ops-field-label">{text.adminPlaceholders.baseUrl}</span>
+                    <span className="ops-field-label">{labels.baseUrl}</span>
                     <Input
                       controlSize="sm"
                       value={draft.base_url}
+                      placeholder="https://…"
                       onChange={(event) => {
                         setDrafts((current) => ({
                           ...current,
@@ -195,13 +218,30 @@ export function AdminTempMailSourcesPage() {
                       }}
                     />
                   </label>
-                  <div className="ops-source-save">
+                  <div className="ops-source-save gap-2">
+                    {isDirty ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        type="button"
+                        disabled={save.isPending && save.variables === sourceId}
+                        onClick={() => {
+                          setDrafts((current) => ({
+                            ...current,
+                            [sourceId]: draftFromSource(row)
+                          }));
+                        }}
+                      >
+                        {labels.discardDraft}
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
+                      variant={isDirty ? 'primary' : 'secondary'}
                       loading={save.isPending && save.variables === sourceId}
                       onClick={() => save.mutate(sourceId)}
                     >
-                      {text.adminPlaceholders.saveSource}
+                      {labels.saveSource}
                     </Button>
                   </div>
                 </div>

@@ -76,7 +76,14 @@ export function AdminMailPlanesPage() {
       onRetry={() => planes.refetch()}
       actions={(
         <div className="flex flex-wrap items-center gap-2">
-          {dirty && <span className="text-sm" role="status">{labels.draftUnsaved}</span>}
+          {dirty ? (
+            <>
+              <span className="status-pill status-warn" role="status">{labels.draftUnsaved}</span>
+              <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setDraft({})}>
+                {labels.discardDraft}
+              </Button>
+            </>
+          ) : null}
           <Button
             variant="primary"
             loading={save.isPending}
@@ -90,33 +97,37 @@ export function AdminMailPlanesPage() {
     >
       <section className="panel grid gap-4 p-4">
         {!verified && (
-          <div className="flex flex-wrap items-center gap-2" role="alert">
-            {labels.settingsUnverified}
+          <div className="ops-supply-banner" role="alert">
+            <span className="text-xs font-medium text-[var(--warn)]">{labels.settingsUnverified}</span>
             <Button variant="secondary" size="sm" loading={planes.isFetching} onClick={() => planes.refetch()}>
               {text.common.retry}
             </Button>
           </div>
         )}
-        {switches.map(([key, label]) => (
-          <label key={key} className="ops-switch-row">
-            <span className="ops-switch-copy">
-              <strong>{label}</strong>
-              {key === 'advanced_enabled' && (
-                <span>
-                  {verified && (saved.advanced_enabled ? labels.advancedOpen : labels.advancedClosed)}{' '}
-                  {labels.advancedPoolHint}
-                </span>
-              )}
-            </span>
-            <Switch
-              aria-label={label}
-              checked={form[key]}
-              disabled={save.isPending}
-              onCheckedChange={(checked) => edit(key, checked)}
-            />
-          </label>
-        ))}
-        <div className="ops-form-grid ops-form-grid-2">
+        <div className="grid gap-2.5">
+          {switches.map(([key, label]) => (
+            <label key={key} className="ops-plane-card">
+              <span className="ops-switch-copy">
+                <strong>{label}</strong>
+                {key === 'domain_enabled' ? <span>{labels.domainPlaneDesc}</span> : null}
+                {key === 'public_enabled' ? <span>{labels.publicPlaneDesc}</span> : null}
+                {key === 'advanced_enabled' && (
+                  <span>
+                    {verified && (saved.advanced_enabled ? labels.advancedOpen : labels.advancedClosed)}{' '}
+                    {labels.advancedPoolHint}
+                  </span>
+                )}
+              </span>
+              <Switch
+                aria-label={label}
+                checked={form[key]}
+                disabled={save.isPending}
+                onCheckedChange={(checked) => edit(key, checked)}
+              />
+            </label>
+          ))}
+        </div>
+        <div className="ops-form-grid ops-form-grid-2 border-t border-[var(--border)] pt-3">
           {limits.map(([key, label, min]) => (
             <label key={key} className="ops-field">
               <span className="ops-field-label">{label}</span>

@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Search } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConfirmModal, DataTable, PaginationControls, SegmentedTabs } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, PaginationControls, SegmentedTabs } from '../../../components/shared';
 import type { DataTableColumn, DataTableRow } from '../../../components/shared';
+import { Input } from '../../../components/ui';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
@@ -43,33 +44,59 @@ export function AdminSiteDomainsPage() {
     onError: (error) => toast.error(error instanceof Error ? error.message : String(error))
   });
 
+  const healthBadge = (health?: string) => {
+    if (health === 'healthy' || health === 'ok') {
+      return <span className="status-pill status-ok">{text.adminSiteDomains.healthHealthy}</span>;
+    }
+    if (health === 'degraded' || health === 'warning') {
+      return <span className="status-pill status-warn">{text.adminSiteDomains.healthDegraded}</span>;
+    }
+    if (health === 'failed' || health === 'error' || health === 'unhealthy') {
+      return <span className="status-pill status-bad">{text.adminSiteDomains.healthFailed}</span>;
+    }
+    return <span className="status-pill">{health || text.adminSiteDomains.healthUnknown}</span>;
+  };
+
+  const stageLabel = (stage?: string) => {
+    if (stage === 'junior') return <span className="mail-inline-chip">{text.donate.stageJunior}</span>;
+    if (stage === 'middle') return <span className="mail-inline-chip">{text.donate.stageMiddle}</span>;
+    if (stage === 'senior') return <span className="mail-inline-chip">{text.donate.stageSenior}</span>;
+    return <span className="text-xs text-[var(--muted)]">—</span>;
+  };
+
   const columns: DataTableColumn[] = [
     { key: 'domain', header: text.domains.domain, minWidth: '13rem' },
-    { key: 'origin', header: text.adminSiteDomains.originAll, width: '8rem' },
+    { key: 'origin', header: text.adminSiteDomains.colOrigin, width: '7.5rem' },
     { key: 'owner', header: text.adminSiteDomains.owner, minWidth: '12rem' },
-    { key: 'mx', header: text.adminSiteDomains.mx, align: 'center', width: '6rem' },
-    { key: 'health', header: text.adminSiteDomains.health, width: '8rem' },
-    { key: 'wildcard', header: text.adminSiteDomains.wildcard, align: 'center', width: '6rem' },
-    { key: 'mailboxes', header: text.adminSiteDomains.mailboxes, align: 'right', width: '6rem' },
-    { key: 'messages', header: text.adminSiteDomains.messages, align: 'right', width: '6rem' },
-    { key: 'joined', header: text.adminSiteDomains.joined, width: '8rem' },
+    { key: 'mx', header: text.adminSiteDomains.mx, align: 'center', width: '5.5rem' },
+    { key: 'health', header: text.adminSiteDomains.health, width: '7rem' },
+    { key: 'wildcard', header: text.adminSiteDomains.wildcard, align: 'center', width: '5.5rem' },
+    { key: 'mailboxes', header: text.adminSiteDomains.mailboxes, align: 'right', width: '5.5rem' },
+    { key: 'messages', header: text.adminSiteDomains.messages, align: 'right', width: '5.5rem' },
+    { key: 'joined', header: text.adminSiteDomains.joined, width: '7.5rem' },
     { key: 'stage', header: text.adminSiteDomains.stage, width: '6rem' },
-    { key: 'actions', role: 'actions', header: text.domains.actions, align: 'right', width: '7rem' }
+    { key: 'actions', role: 'actions', header: text.domains.actions, align: 'right', width: '6.5rem' }
   ];
 
   const rows: DataTableRow[] = (list.data?.items || []).map((row) => ({
     key: row.id,
     cells: [
       <span key="domain" className="font-medium">{row.domain}</span>,
-      row.origin === 'site' ? text.adminSiteDomains.originSite : text.adminSiteDomains.originUser,
-      row.owner_email || (row.owner_id ? `#${row.owner_id}` : '-'),
-      row.mx_verified ? text.common.yes : text.common.no,
-      row.health || '-',
-      row.wildcard_enabled ? text.common.yes : text.common.no,
-      row.mailbox_count,
-      row.message_count,
-      row.donated_at ? relativeTime(row.donated_at) : '-',
-      row.stage || '-',
+      <span key="origin" className="mail-inline-chip">
+        {row.origin === 'site' ? text.adminSiteDomains.originSite : text.adminSiteDomains.originUser}
+      </span>,
+      row.owner_email || (row.owner_id ? `#${row.owner_id}` : '—'),
+      <span key="mx" className={`status-pill ${row.mx_verified ? 'status-ok' : 'status-bad'}`}>
+        {row.mx_verified ? text.common.yes : text.common.no}
+      </span>,
+      <span key="health">{healthBadge(row.health)}</span>,
+      <span key="wildcard" className={`status-pill ${row.wildcard_enabled ? 'status-ok' : ''}`}>
+        {row.wildcard_enabled ? text.common.yes : text.common.no}
+      </span>,
+      <span key="mailboxes" className="tabular-nums">{row.mailbox_count}</span>,
+      <span key="messages" className="tabular-nums">{row.message_count}</span>,
+      row.donated_at ? relativeTime(row.donated_at) : '—',
+      <span key="stage">{stageLabel(row.stage)}</span>,
       <button key="kick" className="btn-ghost" type="button" onClick={() => setKicking(row)}>
         {text.adminSiteDomains.kick}
       </button>
@@ -88,11 +115,28 @@ export function AdminSiteDomainsPage() {
       )}
     >
       <section className="panel admin-table-panel">
-        <div className="panel-header admin-panel-header">
-          <div className="flex items-center gap-2">
+        <DataTableToolbar
+          actions={(
+            <SegmentedTabs
+              value={origin}
+              items={[
+                { value: 'all', label: text.adminSiteDomains.originAll },
+                { value: 'site', label: text.adminSiteDomains.originSite },
+                { value: 'user', label: text.adminSiteDomains.originUser }
+              ]}
+              onValueChange={(value) => {
+                setOrigin(value as OriginFilter);
+                setPage(1);
+              }}
+              ariaLabel={text.adminSiteDomains.originAll}
+              size="sm"
+            />
+          )}
+        >
+          <div className="external-toolbar-search">
             <Search size={14} aria-hidden="true" />
-            <input
-              className="input"
+            <Input
+              controlSize="sm"
               value={q}
               onChange={(event) => {
                 setQ(event.target.value);
@@ -101,21 +145,7 @@ export function AdminSiteDomainsPage() {
               placeholder={text.adminSiteDomains.search}
             />
           </div>
-          <SegmentedTabs
-            value={origin}
-            items={[
-              { value: 'all', label: text.adminSiteDomains.originAll },
-              { value: 'site', label: text.adminSiteDomains.originSite },
-              { value: 'user', label: text.adminSiteDomains.originUser }
-            ]}
-            onValueChange={(value) => {
-              setOrigin(value as OriginFilter);
-              setPage(1);
-            }}
-            ariaLabel={text.adminSiteDomains.originAll}
-            size="sm"
-          />
-        </div>
+        </DataTableToolbar>
         <DataTable
           ariaLabel={text.page['admin-site-domains']}
           density="compact"

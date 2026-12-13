@@ -188,7 +188,7 @@ export function AdminRemotePoolsPage() {
       )}
     >
       <section className="panel p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+        <div className="ops-supply-banner">
           <div className="ops-switch-copy" role="status">
             {enabled !== undefined && <strong>{enabled ? labels.advancedOpen : labels.advancedClosed}</strong>}
             <span>{planes.isFetching ? labels.checkingSupply : supplyStatus(enabled, savedOutlook, catalog, labels)}</span>
@@ -296,7 +296,28 @@ export function AdminRemotePoolsPage() {
               canDeleteProvider(row.provider_kind)
                 ? text.adminPlaceholders.providerGraph
                 : text.adminPlaceholders.providerImap,
-              row.inventory_status,
+              <span
+                key="status"
+                className={`status-pill ${
+                  row.inventory_status === 'available'
+                    ? 'status-ok'
+                    : row.inventory_status === 'leased'
+                      ? 'status-warn'
+                      : row.inventory_status === 'disabled'
+                        ? 'status-bad'
+                        : ''
+                }`}
+              >
+                {row.inventory_status === 'available'
+                  ? labels.inventoryAvailable
+                  : row.inventory_status === 'leased'
+                    ? labels.inventoryLeased
+                    : row.inventory_status === 'cooldown'
+                      ? labels.inventoryCooldown
+                      : row.inventory_status === 'disabled'
+                        ? labels.inventoryDisabled
+                        : row.inventory_status}
+              </span>,
               isLeased(row) ? `${text.adminPlaceholders.leased} #${row.assignee_user_id}` : '—',
               row.assigned_at ? new Date(row.assigned_at).toLocaleString() : '—'
             ]

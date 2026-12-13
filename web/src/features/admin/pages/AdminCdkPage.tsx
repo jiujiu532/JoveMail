@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Plus, RefreshCw, X } from 'lucide-react';
+import { Copy, Download, Plus, RefreshCw, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO } from '../../../api';
 import { api, quotaDimensionLabelKey } from '../../../api';
@@ -31,6 +31,27 @@ const QUOTA_DIMENSIONS = QUOTA_DIMENSION_KEYS;
 
 type TypeFilter = '' | CDKCodeType;
 type StatusFilter = '' | 'active' | 'void';
+type StorageUnit = 'B' | 'MB' | 'GB';
+
+function unitMultiplier(unit: StorageUnit) {
+  if (unit === 'GB') return 1024 * 1024 * 1024;
+  if (unit === 'MB') return 1024 * 1024;
+  return 1;
+}
+
+function downloadCodesTxt(items: AdminCDKCreatedDTO[]) {
+  const content = items.map((item) => item.code).join('\n') + '\n';
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  anchor.download = `jovemail-cdks-${stamp}.txt`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
 
 export function AdminCdkPage() {
   const text = useText();
@@ -56,53 +77,61 @@ export function AdminCdkPage() {
     onError: (error: Error) => toast.error(error.message)
   });
 
-  const typeLabel = (type: string) => {
-    if (type === 'balance') return text.adminCdk.typeBalance;
-    if (type === 'plan') return text.adminCdk.typePlan;
-    if (type === 'addon') return text.adminCdk.typeAddon;
-    return type;
+  const typeBadge = (type: string) => {
+    if (type === 'balance') return <span className="status-pill status-ok">{text.adminCdk.typeBalance}</span>;
+    if (type === 'plan') return <span className="status-pill status-warn">{text.adminCdk.typePlan}</span>;
+    if (type === 'addon') return <span className="status-pill">{text.adminCdk.typeAddon}</span>;
+    return <span className="status-pill">{type}</span>;
   };
 
-  const statusLabel = (status: string) => {
-    if (status === 'void') return text.adminCdk.statusVoid;
-    return text.adminCdk.statusActive;
+  const statusBadge = (status: string) => {
+    if (status === 'void') return <span className="status-pill status-bad">{text.adminCdk.statusVoid}</span>;
+    return <span className="status-pill status-ok">{text.adminCdk.statusActive}</span>;
   };
 
   const columns: DataTableColumn[] = [
     { key: 'prefix', header: text.adminCdk.colPrefix, minWidth: '12rem' },
     { key: 'type', header: text.adminCdk.colType, width: '7rem' },
     { key: 'status', header: text.adminCdk.colStatus, width: '7rem' },
-    { key: 'uses', header: text.adminCdk.colUses, align: 'right', width: '8rem' },
+    { key: 'uses', header: text.adminCdk.colUses, align: 'right', width: '9.5rem' },
     { key: 'batch', header: text.adminCdk.colBatch, width: '8rem' },
     { key: 'expires', header: text.adminCdk.colExpires, width: '9rem' },
     { key: 'created', header: text.adminCdk.colCreated, align: 'right', width: '9rem' },
     { key: 'actions', role: 'actions', header: text.adminCdk.colAction, align: 'right', width: '7rem' }
   ];
 
-  const rows: DataTableRow[] = (list.data?.items || []).map((row) => ({
-    key: row.id,
-    cells: [
-      <code key="prefix">{row.prefix}</code>,
-      typeLabel(row.type),
-      statusLabel(row.status),
-      <span className="tabular-nums" key="uses">{row.redeem_count} / {row.max_uses}</span>,
-      row.batch || '-',
-      row.expires_at ? relativeTime(row.expires_at) : text.adminCdk.never,
-      relativeTime(row.created_at),
-      row.status === 'void' ? (
-        '-'
-      ) : (
-        <button
-          className="btn-ghost"
-          type="button"
-          onClick={() => setVoiding(row.id)}
-          aria-label={text.adminCdk.void}
-        >
-          {text.adminCdk.void}
-        </button>
-      )
-    ]
-  }));
+  const rows: DataTableRow[] = (list.data?.items || []).map((row) => {
+    const ratio = row.max_uses > 0 ? Math.min(100, Math.round((row.redeem_count / row.max_uses) * 100)) : 0;
+    return {
+      key: row.id,
+      cells: [
+        <code key="prefix">{row.prefix}</code>,
+        <span key="type">{typeBadge(row.type)}</span>,
+        <span key="status">{statusBadge(row.status)}</span>,
+        <span className="ops-cdk-progress" key="uses">
+          <span className="ops-cdk-bar" aria-hidden="true">
+            <span className="ops-cdk-bar-fill" style={{ width: `${ratio}%` }} />
+          </span>
+          <span>{row.redeem_count} / {row.max_uses}</span>
+        </span>,
+        row.batch ? <span key="batch" className="mail-inline-chip">{row.batch}</span> : '—',
+        row.expires_at ? relativeTime(row.expires_at) : text.adminCdk.never,
+        relativeTime(row.created_at),
+        row.status === 'void' ? (
+          '—'
+        ) : (
+          <button
+            className="btn-ghost"
+            type="button"
+            onClick={() => setVoiding(row.id)}
+            aria-label={text.adminCdk.void}
+          >
+            {text.adminCdk.void}
+          </button>
+        )
+      ]
+    };
+  });
 
   return (
     <AdminPageFrame
@@ -221,7 +250,8 @@ function IssueCDKDialog({
   const [planID, setPlanID] = useState('');
   const [durationDays, setDurationDays] = useState('30');
   const [dimension, setDimension] = useState('storage_bytes');
-  const [extra, setExtra] = useState('104857600');
+  const [extra, setExtra] = useState('100');
+  const [storageUnit, setStorageUnit] = useState<StorageUnit>('MB');
   const [deadlineHours, setDeadlineHours] = useState('24');
   const [maxUses, setMaxUses] = useState('100');
   const [count, setCount] = useState('1');
@@ -243,13 +273,27 @@ function IssueCDKDialog({
     [plans.data]
   );
 
+  const isStorageDimension = dimension === 'storage_bytes';
+  const resolvedExtraBytes = useMemo(() => {
+    const raw = Number(extra);
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    return isStorageDimension ? Math.round(raw * unitMultiplier(storageUnit)) : Math.trunc(raw);
+  }, [extra, isStorageDimension, storageUnit]);
+
+  const yuanHint = useMemo(() => {
+    const value = Number(cents);
+    if (!Number.isInteger(value) || value < 1) return '';
+    return text.adminCdk.amountYuanHint.replace('{yuan}', (value / 100).toFixed(2));
+  }, [cents, text.adminCdk.amountYuanHint]);
+
   const resetForm = () => {
     setType('balance');
     setCents('100');
     setPlanID('');
     setDurationDays('30');
     setDimension('storage_bytes');
-    setExtra('104857600');
+    setExtra('100');
+    setStorageUnit('MB');
     setDeadlineHours('24');
     setMaxUses('100');
     setCount('1');
@@ -283,7 +327,7 @@ function IssueCDKDialog({
       }
       payload = { plan_id: id, duration_days: days };
     } else {
-      const extraValue = Number(extra);
+      const extraValue = resolvedExtraBytes;
       const hours = Number(deadlineHours);
       if (!quotaDimensionLabelKey(dimension) || !Number.isInteger(extraValue) || extraValue < 1 || !Number.isInteger(hours) || hours < 1) {
         throw new Error(text.adminCdk.payloadInvalid);
@@ -349,41 +393,71 @@ function IssueCDKDialog({
       </div>
       {created.length > 0 ? (
         <div className="grid gap-3">
-          {created.map((item, index) => (
-            <div key={item.id} className="created-key-copy">
-              <span>
-                <b>{item.prefix}</b>
-                <small>{typeLabelFor(item.type, text)}</small>
-              </span>
+          {created.length > 1 ? (
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="secondary"
+                size="sm"
                 type="button"
-                leadingIcon={<Copy size={15} />}
+                leadingIcon={<Copy size={14} />}
                 onClick={(event) => {
-                  void copy(item.code, {
-                    celebrate: true,
+                  const all = created.map((item) => item.code).join('\n');
+                  void copy(all, {
                     event,
-                    label: text.adminCdk.copied,
-                    toastMessage: text.adminCdk.copied
-                  }).then((ok) => {
-                    if (ok) setCopiedIndex(index);
+                    toastMessage: text.adminCdk.copiedAll.replace('{count}', String(created.length))
                   });
                 }}
               >
-                {copiedIndex === index ? text.adminCdk.copied : text.adminCdk.copyCode}
+                {text.adminCdk.copyAll.replace('{count}', String(created.length))}
               </Button>
-              <Input
-                className="created-key-value"
-                value={item.code}
-                readOnly
-                autoComplete="off"
-                spellCheck={false}
-                aria-label={text.adminCdk.copyCode}
-                onFocus={(event) => event.currentTarget.select()}
-                onClick={(event) => event.currentTarget.select()}
-              />
+              <Button
+                variant="secondary"
+                size="sm"
+                type="button"
+                leadingIcon={<Download size={14} />}
+                onClick={() => downloadCodesTxt(created)}
+              >
+                {text.adminCdk.downloadTxt}
+              </Button>
             </div>
-          ))}
+          ) : null}
+          <div className="grid max-h-80 gap-2.5 overflow-y-auto pr-1">
+            {created.map((item, index) => (
+              <div key={item.id} className="created-key-copy">
+                <span>
+                  <b>{item.prefix}</b>
+                  <small>{typeLabelFor(item.type, text)}</small>
+                </span>
+                <Button
+                  variant="secondary"
+                  type="button"
+                  leadingIcon={<Copy size={15} />}
+                  onClick={(event) => {
+                    void copy(item.code, {
+                      celebrate: true,
+                      event,
+                      label: text.adminCdk.copied,
+                      toastMessage: text.adminCdk.copied
+                    }).then((ok) => {
+                      if (ok) setCopiedIndex(index);
+                    });
+                  }}
+                >
+                  {copiedIndex === index ? text.adminCdk.copied : text.adminCdk.copyCode}
+                </Button>
+                <Input
+                  className="created-key-value"
+                  value={item.code}
+                  readOnly
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label={text.adminCdk.copyCode}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onClick={(event) => event.currentTarget.select()}
+                />
+              </div>
+            ))}
+          </div>
           <div className="confirm-modal-actions">
             <Button variant="primary" type="button" onClick={handleClose}>
               {text.common.close}
@@ -409,6 +483,7 @@ function IssueCDKDialog({
             <label className="grid gap-1 text-sm">
               <span>{text.adminCdk.cents}</span>
               <Input type="number" min="1" step="1" value={cents} onChange={(event) => setCents(event.target.value)} required />
+              {yuanHint ? <span className="text-xs text-[var(--muted)] tabular-nums">{yuanHint}</span> : null}
             </label>
           ) : null}
           {type === 'plan' ? (
@@ -438,7 +513,15 @@ function IssueCDKDialog({
                 <span>{text.adminCdk.dimension}</span>
                 <SelectDropdown
                   value={dimension}
-                  onChange={setDimension}
+                  onChange={(nextDim) => {
+                    setDimension(nextDim);
+                    if (nextDim === 'storage_bytes') {
+                      setStorageUnit('MB');
+                      setExtra('100');
+                    } else {
+                      setExtra('10');
+                    }
+                  }}
                   ariaLabel={text.adminCdk.dimension}
                   options={QUOTA_DIMENSIONS.map((name) => {
                     const key = quotaDimensionLabelKey(name);
@@ -446,24 +529,52 @@ function IssueCDKDialog({
                   })}
                 />
               </label>
-              <label className="grid gap-1 text-sm">
+              <div className="grid gap-1 text-sm">
                 <span>{text.adminCdk.extra}</span>
-                <Input type="number" min="1" step="1" value={extra} onChange={(event) => setExtra(event.target.value)} required />
-              </label>
+                <div className={isStorageDimension ? 'grid grid-cols-[minmax(0,1fr)_auto] gap-2' : ''}>
+                  <Input
+                    type="number"
+                    min="1"
+                    step={isStorageDimension && storageUnit !== 'B' ? 'any' : '1'}
+                    value={extra}
+                    onChange={(event) => setExtra(event.target.value)}
+                    required
+                  />
+                  {isStorageDimension ? (
+                    <SelectDropdown
+                      ariaLabel={text.adminCdk.extra}
+                      value={storageUnit}
+                      onChange={(value) => setStorageUnit(value as StorageUnit)}
+                      options={[
+                        { value: 'MB', label: text.adminCdk.unitMB },
+                        { value: 'GB', label: text.adminCdk.unitGB },
+                        { value: 'B', label: text.adminCdk.unitBytes }
+                      ]}
+                    />
+                  ) : null}
+                </div>
+                {isStorageDimension && resolvedExtraBytes > 0 ? (
+                  <span className="text-xs text-[var(--muted)] tabular-nums">
+                    {text.adminCdk.bytesPreview.replace('{bytes}', resolvedExtraBytes.toLocaleString())}
+                  </span>
+                ) : null}
+              </div>
               <label className="grid gap-1 text-sm">
                 <span>{text.adminCdk.deadlineHours}</span>
                 <Input type="number" min="1" step="1" value={deadlineHours} onChange={(event) => setDeadlineHours(event.target.value)} required />
               </label>
             </>
           ) : null}
-          <label className="grid gap-1 text-sm">
-            <span>{text.adminCdk.maxUses}</span>
-            <Input type="number" min="1" step="1" value={maxUses} onChange={(event) => setMaxUses(event.target.value)} required />
-          </label>
-          <label className="grid gap-1 text-sm">
-            <span>{text.adminCdk.count}</span>
-            <Input type="number" min="1" max="50" step="1" value={count} onChange={(event) => setCount(event.target.value)} required />
-          </label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="grid gap-1 text-sm">
+              <span>{text.adminCdk.maxUses}</span>
+              <Input type="number" min="1" step="1" value={maxUses} onChange={(event) => setMaxUses(event.target.value)} required />
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span>{text.adminCdk.count}</span>
+              <Input type="number" min="1" max="50" step="1" value={count} onChange={(event) => setCount(event.target.value)} required />
+            </label>
+          </div>
           <label className="grid gap-1 text-sm">
             <span>{text.adminCdk.batch}</span>
             <Input value={batch} onChange={(event) => setBatch(event.target.value)} />
