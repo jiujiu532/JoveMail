@@ -18966,6 +18966,9 @@
       "MailPlaneFamily": {
         "additionalProperties": false,
         "properties": {
+          "bind_enabled": {
+            "type": "boolean"
+          },
           "family": {
             "type": "string"
           },

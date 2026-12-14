@@ -946,6 +946,7 @@ type SystemQuotaSettings struct {
 type MailPlaneFamilySetting struct {
 	Family       string `json:"family"`
 	SellEnabled  bool   `json:"sell_enabled"`
+	BindEnabled  *bool  `json:"bind_enabled,omitempty"`
 	ReclaimHours int    `json:"reclaim_hours"`
 }
 

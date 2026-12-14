@@ -479,6 +479,7 @@ export type SystemQuotaSettings = {
 export type MailPlaneFamily = {
   family: string;
   sell_enabled: boolean;
+  bind_enabled?: boolean;
   reclaim_hours: number;
 };
 

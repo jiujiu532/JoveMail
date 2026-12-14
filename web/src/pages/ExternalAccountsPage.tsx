@@ -1,25 +1,37 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Download,
   Inbox,
   KeyRound,
   Layers,
+  Mail,
   Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Tag,
   Trash2,
-  Upload
+  Upload,
+  X
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConfirmModal, IconButton, SegmentedTabs } from '../components/shared';
-import { Button, Input, PageHeader, Panel } from '../components/ui';
+import {
+  ConfirmModal,
+  DataTable,
+  DataTableToolbar,
+  DataTableViewOptions,
+  DialogShell,
+  IconButton,
+  PaginationControls,
+  SegmentedTabs,
+  SelectDropdown,
+  type DataTableColumn,
+  type DataTableSortState
+} from '../components/shared';
+import { Button } from '../components/ui';
 import { ConnectionCreateDialog, gmailFamilyConfig, outlookFamilyConfig } from '../features/remote-mailbox';
 import { AutoAuthJobsPanel } from '../features/remote-mailbox/AutoAuthJobsPanel';
 import { BatchImportDialog } from '../features/remote-mailbox/BatchImportDialog';
@@ -40,17 +52,19 @@ import {
   type RemoteConnection,
   type RemoteFamily
 } from '../features/remote-mailbox/types';
+import { useMailPlanes } from '../hooks/useMailPlanes';
 import { copy } from '../lib/clipboard';
 import { relativeTime } from '../lib/display';
-import type { HostedRemoteFamily } from '../lib/remoteFamilies';
-import { isHostedRemoteFamily, isSelfBoundConnection, REMOTE_FAMILY_ORDER, remoteFamilyLabel } from '../lib/remoteFamilies';
+import { isSelfBoundConnection, remoteFamilyLabel } from '../lib/remoteFamilies';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
+import '../styles/admin.css';
 import '../styles/automation.css';
 
-type FamilyFilter = 'all' | RemoteFamily;
 type StatusFilter = 'all' | 'healthy' | 'reauth' | 'error';
-type BulkToolsMode = 'auto-auth' | 'refresh';
+
+const DEFAULT_MANAGED_FAMILIES: RemoteFamily[] = ['outlook', 'gmail'];
+const EXTERNAL_PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 function familyOf(connection: RemoteConnection): RemoteFamily {
   return connection.provider_kind.startsWith('gmail') || connection.provider_kind === 'generic_imap'
@@ -68,6 +82,13 @@ function statusBucketOf(status: string): 'healthy' | 'reauth' | 'error' {
   return 'error';
 }
 
+function statusRank(status: string): number {
+  const bucket = statusBucketOf(status);
+  if (bucket === 'healthy') return 0;
+  if (bucket === 'reauth') return 1;
+  return 2;
+}
+
 export function ExternalAccountsPage() {
   const text = useText();
   const language = useAppStore((state) => state.language);
@@ -77,108 +98,145 @@ export function ExternalAccountsPage() {
   const setPage = useAppStore((state) => state.setPage);
   const queryClient = useQueryClient();
 
-  const [createFamily, setCreateFamily] = useState<HostedRemoteFamily | null>(null);
-  const [importFamily, setImportFamily] = useState<HostedRemoteFamily | null>(null);
-  const [exportFamily, setExportFamily] = useState<RemoteFamily | null>(null);
+  const mailPlanes = useMailPlanes();
+
+  // 根据管理员后台配置过滤已开启的外部邮箱服务（默认 Outlook + Gmail）
+  const enabledFamilies = useMemo<RemoteFamily[]>(() => {
+    const serverFamilies = mailPlanes.data?.families;
+    if (!Array.isArray(serverFamilies) || serverFamilies.length === 0) {
+      return DEFAULT_MANAGED_FAMILIES;
+    }
+    const byName = new Map(serverFamilies.map((row) => [row.family, row]));
+    return DEFAULT_MANAGED_FAMILIES.filter((family) => {
+      const cfg = byName.get(family);
+      return cfg ? cfg.bind_enabled !== false : true;
+    });
+  }, [mailPlanes.data?.families]);
+
+  const [selectedFamily, setSelectedFamily] = useState<RemoteFamily>('outlook');
+  const activeFamily: RemoteFamily | null = useMemo(() => {
+    if (enabledFamilies.length === 0) return null;
+    return enabledFamilies.includes(selectedFamily) ? selectedFamily : enabledFamilies[0];
+  }, [enabledFamilies, selectedFamily]);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [refreshModalOpen, setRefreshModalOpen] = useState(false);
+  const [autoAuthModalOpen, setAutoAuthModalOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [detailTarget, setDetailTarget] = useState<{ connection: RemoteConnection; mode: ConnectionDetailMode } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<RemoteConnection | null>(null);
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
 
   const [search, setSearch] = useState('');
-  const [familyFilter, setFamilyFilter] = useState<FamilyFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+  const [sortState, setSortState] = useState<DataTableSortState | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [toolsFamily, setToolsFamily] = useState<RemoteFamily>('outlook');
-  const [toolsMode, setToolsMode] = useState<BulkToolsMode>('auto-auth');
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const [page, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const uiCopy = useMemo(
     () =>
       isZh
         ? {
-            statTotal: '总自绑号',
-            statHealthy: '健康',
-            statReauth: '需重授权',
-            statError: '异常',
-            emptySub: '可逐个添加或批量导入 Outlook / Gmail 凭据；也可在下方使用密码自动授权一键换取 Outlook 刷新令牌。',
+            importOne: '导入账号',
+            batchImport: '批量导入',
+            batchRefresh: '批量刷新',
+            refreshCreds: '刷新凭证',
+            refreshModalTitle: '批量刷新任务',
+            refreshModalDesc: '按当前服务商并发拉取最新邮件，支持优先刷新已勾选账号。',
+            autoAuthModalTitle: 'Outlook 凭证刷新（密码自动授权）',
+            autoAuthModalDesc: '使用 Outlook 邮箱密码换取加密存储的 Graph 刷新令牌，密码仅用于当次换取、不落盘。',
+            statusAll: '全部状态',
+            statusHealthy: '健康',
+            statusReauth: '需重授权',
+            statusError: '异常',
+            colAccount: '邮箱账号',
+            colStatus: '状态',
+            colLastSync: '最近同步',
+            colActions: '操作',
+            selectAll: '全选当前页',
             resetFilters: '重置筛选',
-            modeAria: '批量工具模式',
-            modeAutoAuth: '密码自动授权',
-            modeRefresh: '批量刷新',
-            familyAria: '批量工具平台',
-            collapseTools: '收起',
-            expandTools: '展开',
-            gmailAutoAuthTitle: '密码自动授权仅适用于 Outlook',
-            gmailAutoAuthDesc:
-              'Gmail 使用 OAuth / 应用专用密码接入，请通过「批量导入」添加账号，或切换到「批量刷新」同步现有 Gmail 自绑号。',
-            switchToOutlookAuth: '切到 Outlook 自动授权',
-            switchToGmailRefresh: '切到 Gmail 批量刷新',
-            refreshSelectedMeta: (count: number) => `已勾选 ${count} 个账号，启动后将优先刷新所选账号`,
-            refreshAllMeta: (count: number) =>
-              count > 0 ? `未勾选特定账号时，将刷新全部 ${count} 个自绑号` : '当前平台暂无可刷新的自绑账号',
-            refreshIssueMeta: (count: number) => `${count} 个待处理（需重授权或异常）`
+            emptyTitle: (name: string) => `还没有导入 ${name} 账号`,
+            emptyDescOutlook: '支持单个导入、批量导入凭据，或使用「刷新凭证」一键通过密码换取 Outlook 刷新令牌。',
+            emptyDescGmail: '支持单个导入或批量导入 Gmail 应用专用密码 / IMAP 凭据，导入后即可在高级邮箱统一收信。',
+            disabledTitle: '管理员暂未开启外部邮箱服务',
+            disabledDesc: '请联系管理员在后台「号池与平台管理」中开启外部自绑接入后再使用。',
+            tabsAria: '外部邮箱服务切换'
           }
         : {
-            statTotal: 'Total bound',
-            statHealthy: 'Healthy',
-            statReauth: 'Reauth',
-            statError: 'Error',
-            emptySub:
-              'Add accounts individually, batch import credentials, or run Outlook password auto-auth below to exchange refresh tokens.',
+            importOne: 'Import account',
+            batchImport: 'Batch import',
+            batchRefresh: 'Bulk refresh',
+            refreshCreds: 'Refresh credentials',
+            refreshModalTitle: 'Bulk refresh jobs',
+            refreshModalDesc: 'Sync the active provider concurrently, targeting selected accounts when checked.',
+            autoAuthModalTitle: 'Outlook credential refresh (Auto-auth)',
+            autoAuthModalDesc: 'Exchange Outlook passwords for encrypted Graph refresh tokens. Passwords are never persisted.',
+            statusAll: 'All statuses',
+            statusHealthy: 'Healthy',
+            statusReauth: 'Reauth needed',
+            statusError: 'Error',
+            colAccount: 'Account',
+            colStatus: 'Status',
+            colLastSync: 'Last sync',
+            colActions: 'Actions',
+            selectAll: 'Select all on page',
             resetFilters: 'Reset filters',
-            modeAria: 'Bulk tools mode',
-            modeAutoAuth: 'Auto-auth',
-            modeRefresh: 'Bulk refresh',
-            familyAria: 'Bulk tools provider',
-            collapseTools: 'Collapse',
-            expandTools: 'Expand',
-            gmailAutoAuthTitle: 'Password auto-auth is Outlook-only',
-            gmailAutoAuthDesc:
-              'Gmail accounts use OAuth or app passwords. Use Batch import to add accounts, or switch to Bulk refresh to sync bound Gmail mailboxes.',
-            switchToOutlookAuth: 'Switch to Outlook auto-auth',
-            switchToGmailRefresh: 'Switch to Gmail bulk refresh',
-            refreshSelectedMeta: (count: number) => `${count} selected — bulk refresh will target selected accounts`,
-            refreshAllMeta: (count: number) =>
-              count > 0 ? `Will refresh all ${count} self-bound accounts when none are selected` : 'No self-bound accounts in this provider yet',
-            refreshIssueMeta: (count: number) => `${count} need attention`
+            emptyTitle: (name: string) => `No ${name} accounts yet`,
+            emptyDescOutlook: 'Import a single account, batch import credentials, or refresh Outlook tokens via password auto-auth.',
+            emptyDescGmail: 'Import a single account or batch import Gmail app password / IMAP credentials.',
+            disabledTitle: 'No external mail providers enabled',
+            disabledDesc: 'Ask an administrator to enable external self-binding for at least one provider.',
+            tabsAria: 'External mail provider tabs'
           },
     [isZh]
   );
 
-  const gmailConnections = useQuery({
-    queryKey: remoteMailboxKeys.connections('gmail'),
-    queryFn: () => listRemoteConnections('gmail')
-  });
+  const outlookEnabled = enabledFamilies.includes('outlook');
+  const gmailEnabled = enabledFamilies.includes('gmail');
+
   const outlookConnections = useQuery({
     queryKey: remoteMailboxKeys.connections('outlook'),
-    queryFn: () => listRemoteConnections('outlook')
+    queryFn: () => listRemoteConnections('outlook'),
+    enabled: outlookEnabled
+  });
+  const gmailConnections = useQuery({
+    queryKey: remoteMailboxKeys.connections('gmail'),
+    queryFn: () => listRemoteConnections('gmail'),
+    enabled: gmailEnabled
   });
 
-  const mineRows = useMemo(
-    () =>
-      [...(gmailConnections.data ?? []), ...(outlookConnections.data ?? [])].filter((row) =>
-        isSelfBoundConnection(row.access_mode)
-      ),
-    [gmailConnections.data, outlookConnections.data]
+  const outlookRows = useMemo(
+    () => (outlookConnections.data ?? []).filter((row) => isSelfBoundConnection(row.access_mode)),
+    [outlookConnections.data]
+  );
+  const gmailRows = useMemo(
+    () => (gmailConnections.data ?? []).filter((row) => isSelfBoundConnection(row.access_mode)),
+    [gmailConnections.data]
   );
 
-  const accountStats = useMemo(() => {
-    let healthy = 0;
-    let reauth = 0;
-    let error = 0;
-    for (const row of mineRows) {
-      const bucket = statusBucketOf(row.status);
-      if (bucket === 'healthy') healthy += 1;
-      else if (bucket === 'reauth') reauth += 1;
-      else error += 1;
+  const activeRows = useMemo(() => {
+    if (activeFamily === 'outlook') return outlookRows;
+    if (activeFamily === 'gmail') return gmailRows;
+    return [];
+  }, [activeFamily, gmailRows, outlookRows]);
+
+  const activeQuery = activeFamily === 'gmail' ? gmailConnections : outlookConnections;
+
+  // 切换服务商 Tab 时清理当前页勾选并回到第 1 页
+  useEffect(() => {
+    setSelectedIds([]);
+    setCurrentPage(1);
+    if (activeFamily !== 'outlook') {
+      setAutoAuthModalOpen(false);
     }
-    return { total: mineRows.length, healthy, reauth, error };
-  }, [mineRows]);
+  }, [activeFamily]);
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return mineRows.filter((row) => {
-      if (familyFilter !== 'all' && familyOf(row) !== familyFilter) return false;
+    return activeRows.filter((row) => {
       if (statusFilter !== 'all' && statusBucketOf(row.status) !== statusFilter) return false;
       if (!query) return true;
       const haystack = [
@@ -189,26 +247,46 @@ export function ExternalAccountsPage() {
       ].join(' ').toLowerCase();
       return haystack.includes(query);
     });
-  }, [familyFilter, mineRows, search, statusFilter]);
+  }, [activeRows, search, statusFilter]);
+
+  const sortedRows = useMemo(() => {
+    if (!sortState) return filteredRows;
+    const dir = sortState.direction === 'asc' ? 1 : -1;
+    return [...filteredRows].sort((a, b) => {
+      if (sortState.key === 'account') {
+        return a.address.localeCompare(b.address, undefined, { sensitivity: 'base' }) * dir;
+      }
+      if (sortState.key === 'status') {
+        return (statusRank(a.status) - statusRank(b.status)) * dir;
+      }
+      if (sortState.key === 'lastSync') {
+        const ta = a.last_sync_at ? new Date(a.last_sync_at).getTime() : 0;
+        const tb = b.last_sync_at ? new Date(b.last_sync_at).getTime() : 0;
+        return (ta - tb) * dir;
+      }
+      return 0;
+    });
+  }, [filteredRows, sortState]);
+
+  const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedRows = useMemo(
+    () => sortedRows.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [sortedRows, safePage, pageSize]
+  );
 
   const selectedRows = useMemo(
-    () => mineRows.filter((row) => selectedIds.includes(row.id)),
-    [mineRows, selectedIds]
+    () => activeRows.filter((row) => selectedIds.includes(row.id)),
+    [activeRows, selectedIds]
   );
-  const selectedGmailIds = useMemo(
-    () => selectedRows.filter((row) => familyOf(row) === 'gmail').map((row) => row.id),
-    [selectedRows]
-  );
-  const selectedOutlookIds = useMemo(
-    () => selectedRows.filter((row) => familyOf(row) === 'outlook').map((row) => row.id),
-    [selectedRows]
-  );
+  const activeSelectedIds = useMemo(() => selectedRows.map((row) => row.id), [selectedRows]);
 
-  const invalidateBoth = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['remote-connections', 'gmail'] }),
-      queryClient.invalidateQueries({ queryKey: ['remote-connections', 'outlook'] })
-    ]);
+  const pageIds = useMemo(() => pagedRows.map((row) => row.id), [pagedRows]);
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
+
+  const invalidateActive = async () => {
+    if (!activeFamily) return;
+    await queryClient.invalidateQueries({ queryKey: ['remote-connections', activeFamily] });
   };
 
   const syncOne = useMutation({
@@ -216,7 +294,7 @@ export function ExternalAccountsPage() {
     onSuccess: async (_data, row) => {
       toast.success(rm.synced);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(row.id) });
-      await invalidateBoth();
+      await invalidateActive();
     },
     onError: (err: Error) => toast.error(err.message)
   });
@@ -229,56 +307,49 @@ export function ExternalAccountsPage() {
       setSelectedIds((current) => current.filter((id) => id !== row.id));
       queryClient.removeQueries({ queryKey: remoteMailboxKeys.messages(row.id) });
       queryClient.removeQueries({ queryKey: remoteMailboxKeys.aliases(row.id) });
-      await invalidateBoth();
+      await invalidateActive();
     },
     onError: (err: Error) => toast.error(err.message)
   });
 
   const bulkSync = useMutation({
-    mutationFn: async (groups: Array<{ family: RemoteFamily; ids: number[] }>) => {
-      let okTotal = 0;
-      let allTotal = 0;
-      for (const group of groups) {
-        if (group.ids.length === 0) continue;
-        const result = await bulkSyncRemoteConnections(group.family, group.ids);
-        const rows = result.results || [];
-        okTotal += rows.filter((item) => item.status === 'healthy' || item.status === 'ok').length;
-        allTotal += rows.length;
-      }
-      return { okTotal, allTotal };
+    mutationFn: async () => {
+      if (!activeFamily || activeSelectedIds.length === 0) return { okTotal: 0, allTotal: 0 };
+      const result = await bulkSyncRemoteConnections(activeFamily, activeSelectedIds);
+      const rows = result.results || [];
+      return {
+        okTotal: rows.filter((item) => item.status === 'healthy' || item.status === 'ok').length,
+        allTotal: rows.length
+      };
     },
     onSuccess: async ({ okTotal, allTotal }) => {
       toast.success(rm.bulkSynced.replace('{ok}', String(okTotal)).replace('{total}', String(allTotal)));
-      await invalidateBoth();
+      await invalidateActive();
     },
     onError: (err: Error) => toast.error(err.message)
   });
 
   const bulkDelete = useMutation({
-    mutationFn: async (groups: Array<{ family: RemoteFamily; ids: number[] }>) => {
-      let deleted = 0;
-      let total = 0;
-      for (const group of groups) {
-        if (group.ids.length === 0) continue;
-        const result = await bulkDeleteRemoteConnections(group.family, group.ids);
-        const rows = result.results || [];
-        deleted += rows.filter((item) => item.status === 'deleted').length;
-        total += rows.length;
-      }
-      return { deleted, total };
+    mutationFn: async () => {
+      if (!activeFamily || activeSelectedIds.length === 0) return { deleted: 0, total: 0, ids: [] as number[] };
+      const ids = [...activeSelectedIds];
+      const result = await bulkDeleteRemoteConnections(activeFamily, ids);
+      const rows = result.results || [];
+      return {
+        deleted: rows.filter((item) => item.status === 'deleted').length,
+        total: rows.length,
+        ids
+      };
     },
-    onSuccess: async ({ deleted, total }, groups) => {
+    onSuccess: async ({ deleted, total, ids }) => {
       toast.success(rm.bulkDeleted.replace('{deleted}', String(deleted)).replace('{total}', String(total)));
-      const removedIds = new Set(groups.flatMap((group) => group.ids));
-      setSelectedIds((current) => current.filter((id) => !removedIds.has(id)));
+      const removed = new Set(ids);
+      setSelectedIds((current) => current.filter((id) => !removed.has(id)));
       setPendingBulkDelete(false);
-      await invalidateBoth();
+      await invalidateActive();
     },
     onError: (err: Error) => toast.error(err.message)
   });
-
-  const hostedFamilies = REMOTE_FAMILY_ORDER.filter(isHostedRemoteFamily);
-  const unhostedFamilies = REMOTE_FAMILY_ORDER.filter((family) => !isHostedRemoteFamily(family));
 
   const toggleSelect = (id: number, checked: boolean) => {
     setSelectedIds((current) => {
@@ -287,542 +358,556 @@ export function ExternalAccountsPage() {
     });
   };
 
-  const toggleStatusStat = (target: StatusFilter) => {
-    setStatusFilter((current) => (current === target ? 'all' : target));
-  };
+  const toggleSelectPage = useCallback((checked: boolean) => {
+    setSelectedIds((current) => {
+      if (checked) {
+        const merged = new Set(current);
+        pageIds.forEach((id) => merged.add(id));
+        return Array.from(merged);
+      }
+      const removeSet = new Set(pageIds);
+      return current.filter((id) => !removeSet.has(id));
+    });
+  }, [pageIds]);
 
-  const activeGroups = [
-    ...(selectedGmailIds.length > 0 ? [{ family: 'gmail' as RemoteFamily, ids: selectedGmailIds }] : []),
-    ...(selectedOutlookIds.length > 0 ? [{ family: 'outlook' as RemoteFamily, ids: selectedOutlookIds }] : [])
-  ];
-
-  const exportableFamily: RemoteFamily | null =
-    selectedGmailIds.length > 0 && selectedOutlookIds.length === 0
-      ? 'gmail'
-      : selectedOutlookIds.length > 0 && selectedGmailIds.length === 0
-        ? 'outlook'
-        : null;
+  const columns = useMemo<DataTableColumn[]>(() => [
+    {
+      key: 'select',
+      header: (
+        <input
+          type="checkbox"
+          checked={allOnPageSelected}
+          aria-label={uiCopy.selectAll}
+          disabled={pagedRows.length === 0}
+          onChange={(event) => toggleSelectPage(event.target.checked)}
+        />
+      ),
+      width: '2.75rem',
+      align: 'center',
+      hideable: false
+    },
+    {
+      key: 'account',
+      header: uiCopy.colAccount,
+      viewLabel: uiCopy.colAccount,
+      sortLabel: uiCopy.colAccount,
+      minWidth: '18rem',
+      hideable: false,
+      sortable: true,
+      mobileTitle: true
+    },
+    {
+      key: 'status',
+      header: uiCopy.colStatus,
+      viewLabel: uiCopy.colStatus,
+      sortLabel: uiCopy.colStatus,
+      align: 'center',
+      width: '7.5rem',
+      sortable: true,
+      mobileBadge: true
+    },
+    {
+      key: 'lastSync',
+      header: uiCopy.colLastSync,
+      viewLabel: uiCopy.colLastSync,
+      sortLabel: uiCopy.colLastSync,
+      width: '9rem',
+      sortable: true,
+      mobilePriority: 1
+    },
+    {
+      key: 'actions',
+      role: 'actions',
+      header: uiCopy.colActions,
+      viewLabel: uiCopy.colActions,
+      align: 'right',
+      minWidth: '15rem',
+      hideable: false
+    }
+  ], [allOnPageSelected, pagedRows.length, toggleSelectPage, uiCopy.colAccount, uiCopy.colActions, uiCopy.colLastSync, uiCopy.colStatus, uiCopy.selectAll]);
 
   const currentDetail = detailTarget
-    ? mineRows.find((row) => row.id === detailTarget.connection.id) ?? detailTarget.connection
+    ? activeRows.find((row) => row.id === detailTarget.connection.id) ?? detailTarget.connection
     : null;
 
-  const toolsFamilyRows = useMemo(
-    () => mineRows.filter((row) => familyOf(row) === toolsFamily),
-    [mineRows, toolsFamily]
+  const activeFamilyName = activeFamily ? remoteFamilyLabel(activeFamily, text) : '';
+  const activeConfig = configOf(activeFamily ?? 'outlook');
+
+  const tabItems = useMemo(
+    () =>
+      enabledFamilies.map((family) => {
+        const count = family === 'outlook' ? outlookRows.length : gmailRows.length;
+        return {
+          value: family,
+          label: (
+            <span className="external-tab-label">
+              <span>{remoteFamilyLabel(family, text)}</span>
+              {count > 0 ? <span className="external-tab-count">{count}</span> : null}
+            </span>
+          )
+        };
+      }),
+    [enabledFamilies, gmailRows.length, outlookRows.length, text]
   );
-  const toolsFamilyCount = toolsFamilyRows.length;
-  const toolsFamilyIssues = useMemo(
-    () => toolsFamilyRows.filter((row) => statusBucketOf(row.status) !== 'healthy').length,
-    [toolsFamilyRows]
-  );
-  const toolsSelectedIds = toolsFamily === 'gmail' ? selectedGmailIds : selectedOutlookIds;
 
   return (
-    <div className="automation-page external-account-page">
-      <Panel className="automation-panel">
-        <PageHeader
-          title={text.page['external-accounts']}
-          actions={(
-            <>
-              <Button
-                variant="secondary"
-                size="sm"
-                trailingIcon={<ArrowRight size={14} />}
-                onClick={() => setPage('advanced-mailboxes')}
-              >
-                {labels.goReadAdvanced}
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon={<RefreshCw size={14} className={gmailConnections.isFetching || outlookConnections.isFetching ? 'animate-spin' : ''} />}
-                onClick={() => { void invalidateBoth(); }}
-              >
-                {text.common.refresh}
-              </Button>
-            </>
-          )}
-        />
+    <div className="admin-table-page external-account-page">
+      {/* 顶层 Hub 风格页头：左标题徽标 + 右侧已开启的外部邮箱服务 Tabs + 读信快捷入口 */}
+      <header className="external-hub-header">
+        <div className="external-hub-title">
+          <span className="console-hub-title-icon" aria-hidden="true">
+            <Mail size={17} />
+          </span>
+          <h1>{text.page['external-accounts']}</h1>
+        </div>
 
-        {/* 仅在已有自绑号时展示顶部快捷操作与统计摘要条，空态操作统一收口在聚焦空态卡 */}
-        {mineRows.length > 0 ? (
-          <div className="external-command-strip">
-            <div className="external-bind-row" data-onboarding-target="external-connect">
-              {hostedFamilies.map((family) => (
-                <Button
-                  key={family}
-                  variant="primary"
-                  size="sm"
-                  leadingIcon={<Plus size={14} />}
-                  onClick={() => setCreateFamily(family)}
-                >
-                  {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
-                </Button>
-              ))}
-              {hostedFamilies.map((family) => (
-                <Button
-                  key={`import-${family}`}
-                  variant="secondary"
-                  size="sm"
-                  leadingIcon={<Upload size={14} />}
-                  onClick={() => setImportFamily(family)}
-                >
-                  {labels.externalBatchImport} · {remoteFamilyLabel(family, text)}
-                </Button>
-              ))}
-            </div>
+        <div className="external-hub-controls">
+          {tabItems.length > 0 && activeFamily ? (
+            <SegmentedTabs
+              variant="surface"
+              size="md"
+              value={activeFamily}
+              ariaLabel={uiCopy.tabsAria}
+              items={tabItems}
+              onValueChange={(value) => setSelectedFamily(value as RemoteFamily)}
+            />
+          ) : null}
+          <Button
+            variant="secondary"
+            size="sm"
+            trailingIcon={<ArrowRight size={14} />}
+            onClick={() => setPage('advanced-mailboxes')}
+          >
+            {labels.goReadAdvanced}
+          </Button>
+        </div>
+      </header>
 
-            <div className="external-stats-row" aria-label={uiCopy.statTotal}>
-              <button
-                type="button"
-                className={`external-stat-chip ${statusFilter === 'all' ? 'is-active' : ''}`}
-                onClick={() => setStatusFilter('all')}
-              >
-                <span className="external-stat-label">{uiCopy.statTotal}</span>
-                <span className="external-stat-value">{accountStats.total}</span>
-              </button>
-              <button
-                type="button"
-                className={`external-stat-chip is-good ${statusFilter === 'healthy' ? 'is-active' : ''}`}
-                onClick={() => toggleStatusStat('healthy')}
-              >
-                <span className="external-stat-dot" aria-hidden="true" />
-                <span className="external-stat-label">{uiCopy.statHealthy}</span>
-                <span className="external-stat-value">{accountStats.healthy}</span>
-              </button>
-              <button
-                type="button"
-                className={`external-stat-chip is-warn ${accountStats.reauth > 0 ? 'has-alert' : ''} ${statusFilter === 'reauth' ? 'is-active' : ''}`}
-                onClick={() => toggleStatusStat('reauth')}
-              >
-                <span className="external-stat-dot" aria-hidden="true" />
-                <span className="external-stat-label">{uiCopy.statReauth}</span>
-                <span className="external-stat-value">{accountStats.reauth}</span>
-              </button>
-              {accountStats.error > 0 ? (
-                <button
-                  type="button"
-                  className={`external-stat-chip is-bad has-alert ${statusFilter === 'error' ? 'is-active' : ''}`}
-                  onClick={() => toggleStatusStat('error')}
-                >
-                  <span className="external-stat-dot" aria-hidden="true" />
-                  <span className="external-stat-label">{uiCopy.statError}</span>
-                  <span className="external-stat-value">{accountStats.error}</span>
-                </button>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-
-        {mineRows.length > 0 ? (
-          <div className="external-toolbar">
-            <div className="external-toolbar-search">
-              <Search size={14} aria-hidden="true" />
-              <Input
-                controlSize="sm"
-                value={search}
-                placeholder={labels.externalSearch}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <SegmentedTabs
-                size="sm"
-                value={familyFilter}
-                ariaLabel={text.page['external-accounts']}
-                items={[
-                  { value: 'all', label: labels.externalFilterAll },
-                  { value: 'gmail', label: remoteFamilyLabel('gmail', text) },
-                  { value: 'outlook', label: remoteFamilyLabel('outlook', text) }
-                ]}
-                onValueChange={(value) => setFamilyFilter(value as FamilyFilter)}
-              />
-            </div>
-          </div>
-        ) : null}
-
-        {selectedRows.length > 0 ? (
-          <div className="external-bulk-bar" role="region" aria-label={labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}>
-            <span className="text-xs font-semibold text-[var(--foreground)]">
-              {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="secondary"
-                leadingIcon={<RefreshCw size={13} />}
-                loading={bulkSync.isPending}
-                onClick={() => bulkSync.mutate(activeGroups)}
-              >
-                {labels.externalSyncNow}
-              </Button>
-              {exportableFamily ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leadingIcon={<Download size={13} />}
-                  onClick={() => setExportFamily(exportableFamily)}
-                >
-                  {labels.externalExportCreds}
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="danger"
-                leadingIcon={<Trash2 size={13} />}
-                onClick={() => setPendingBulkDelete(true)}
-              >
-                {text.common.delete}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setSelectedIds([])}
-              >
-                {labels.externalClearSelection}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {mineRows.length === 0 ? (
+      {!activeFamily ? (
+        <section className="panel admin-table-panel external-workspace-panel">
           <div className="external-empty-card" role="status" aria-live="polite">
             <span className="external-empty-badge" aria-hidden="true">
               <Inbox size={19} />
             </span>
-            <p className="external-empty-title">{labels.externalEmpty}</p>
-            <p className="external-empty-desc">{uiCopy.emptySub}</p>
-            <div className="external-empty-actions" data-onboarding-target="external-connect">
-              <div className="external-empty-actions-primary">
-                {hostedFamilies.map((family) => (
+            <p className="external-empty-title">{uiCopy.disabledTitle}</p>
+            <p className="external-empty-desc">{uiCopy.disabledDesc}</p>
+          </div>
+        </section>
+      ) : (
+        <section className="panel admin-table-panel external-workspace-panel">
+          <DataTableToolbar
+            className="table-open-toolbar external-open-toolbar"
+            search={(
+              <label className="table-toolbar-search">
+                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder={labels.externalSearch}
+                  aria-label={labels.externalSearch}
+                />
+                {search ? (
+                  <button
+                    type="button"
+                    className="table-toolbar-search-clear"
+                    onClick={() => {
+                      setSearch('');
+                      setCurrentPage(1);
+                    }}
+                    aria-label={text.common.clear}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </label>
+            )}
+            filters={(
+              <SelectDropdown
+                size="sm"
+                className="external-status-filter"
+                value={statusFilter}
+                ariaLabel={uiCopy.colStatus}
+                onChange={(value) => {
+                  setStatusFilter(value as StatusFilter);
+                  setCurrentPage(1);
+                }}
+                options={[
+                  { value: 'all', label: uiCopy.statusAll },
+                  { value: 'healthy', label: uiCopy.statusHealthy },
+                  { value: 'reauth', label: uiCopy.statusReauth },
+                  { value: 'error', label: uiCopy.statusError }
+                ]}
+              />
+            )}
+            actions={(
+              <div className="external-toolbar-actions" data-onboarding-target="external-connect">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leadingIcon={<Plus size={14} />}
+                  onClick={() => setCreateOpen(true)}
+                >
+                  {uiCopy.importOne}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<Upload size={14} />}
+                  onClick={() => setImportOpen(true)}
+                >
+                  {uiCopy.batchImport}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<Layers size={14} />}
+                  disabled={activeRows.length === 0}
+                  onClick={() => setRefreshModalOpen(true)}
+                >
+                  {uiCopy.batchRefresh}
+                </Button>
+                {activeFamily === 'outlook' ? (
                   <Button
-                    key={`empty-add-${family}`}
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<KeyRound size={14} />}
+                    onClick={() => setAutoAuthModalOpen(true)}
+                  >
+                    {uiCopy.refreshCreds}
+                  </Button>
+                ) : null}
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={() => { void invalidateActive(); }}
+                  className={activeQuery.isFetching ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              </div>
+            )}
+            viewOptions={(
+              <DataTableViewOptions
+                columns={columns}
+                hiddenColumnKeys={hiddenColumns}
+                onHiddenColumnKeysChange={setHiddenColumns}
+                label={text.common.view}
+                menuLabel={text.common.toggleColumns}
+                resetLabel={text.common.reset}
+              />
+            )}
+          />
+
+          {selectedRows.length > 0 ? (
+            <div className="external-bulk-bar" role="region" aria-label={labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}>
+              <span className="text-xs font-semibold text-[var(--foreground)]">
+                {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leadingIcon={<RefreshCw size={13} />}
+                  loading={bulkSync.isPending}
+                  onClick={() => bulkSync.mutate()}
+                >
+                  {labels.externalSyncNow}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leadingIcon={<Download size={13} />}
+                  onClick={() => setExportOpen(true)}
+                >
+                  {labels.externalExportCreds}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  leadingIcon={<Trash2 size={13} />}
+                  onClick={() => setPendingBulkDelete(true)}
+                >
+                  {text.common.delete}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelectedIds([])}
+                >
+                  {labels.externalClearSelection}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {activeRows.length === 0 ? (
+            <div className="table-empty-stage" role="status" aria-live="polite">
+              <div className="external-empty-card is-flat">
+                <span className="external-empty-badge" aria-hidden="true">
+                  <Inbox size={19} />
+                </span>
+                <p className="external-empty-title">{uiCopy.emptyTitle(activeFamilyName)}</p>
+                <p className="external-empty-desc">
+                  {activeFamily === 'outlook' ? uiCopy.emptyDescOutlook : uiCopy.emptyDescGmail}
+                </p>
+                <div className="external-empty-actions-row">
+                  <Button
                     variant="primary"
                     size="sm"
                     leadingIcon={<Plus size={14} />}
-                    onClick={() => setCreateFamily(family)}
+                    onClick={() => setCreateOpen(true)}
                   >
-                    {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
+                    {uiCopy.importOne}
                   </Button>
-                ))}
-              </div>
-              <div className="external-empty-actions-secondary">
-                {hostedFamilies.map((family) => (
                   <Button
-                    key={`empty-import-${family}`}
                     variant="secondary"
                     size="sm"
-                    leadingIcon={<Upload size={13} />}
-                    onClick={() => setImportFamily(family)}
+                    leadingIcon={<Upload size={14} />}
+                    onClick={() => setImportOpen(true)}
                   >
-                    {labels.externalBatchImport} · {remoteFamilyLabel(family, text)}
+                    {uiCopy.batchImport}
                   </Button>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : filteredRows.length === 0 ? (
-          <div className="external-empty-card is-compact" role="status" aria-live="polite">
-            <p className="external-empty-title">{labels.externalNoMatch}</p>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setSearch('');
-                setFamilyFilter('all');
-                setStatusFilter('all');
-              }}
-            >
-              {uiCopy.resetFilters}
-            </Button>
-          </div>
-        ) : (
-          <ul className="external-account-list">
-            {filteredRows.map((row) => {
-              const fam = familyOf(row);
-              const bucket = statusBucketOf(row.status);
-              const checked = selectedIds.includes(row.id);
-              const statusClass = bucket === 'healthy' ? 'status-ok' : bucket === 'reauth' ? 'status-warn' : 'status-bad';
-              const statusLabel =
-                bucket === 'healthy'
-                  ? labels.externalStatusHealthy
-                  : bucket === 'reauth'
-                    ? labels.externalStatusReauth
-                    : labels.externalStatusError;
-              const isSyncingThis = syncOne.isPending && syncOne.variables?.id === row.id;
-
-              return (
-                <li key={row.id} className="external-account-row">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    aria-label={row.address}
-                    onChange={(event) => toggleSelect(row.id, event.target.checked)}
-                  />
-                  <div className="external-account-main">
-                    <div className="external-account-title-line">
-                      <span className="truncate text-sm font-medium text-[var(--foreground)]">
-                        {row.display_name || row.address}
-                      </span>
-                      <span className="mail-inline-chip">{remoteFamilyLabel(fam, text)}</span>
-                      <span className={`status-pill ${statusClass}`}>{statusLabel}</span>
-                      {(row.tags ?? []).map((tag) => (
-                        <span key={tag.id} className="mail-inline-chip">{tag.name}</span>
-                      ))}
-                    </div>
-                    <div className="external-account-meta-line">
-                      <span className="truncate font-mono text-xs">{row.address}</span>
-                      <span>·</span>
-                      <span>
-                        {row.last_sync_at
-                          ? labels.externalLastSync.replace('{time}', relativeTime(row.last_sync_at))
-                          : labels.externalNeverSynced}
-                      </span>
-                      {row.note ? (
-                        <>
-                          <span>·</span>
-                          <span className="truncate">{row.note}</span>
-                        </>
-                      ) : null}
-                    </div>
-                    {row.last_error ? (
-                      <div className="external-account-error">{row.last_error}</div>
-                    ) : null}
-                  </div>
-                  <div className="external-account-actions">
-                    <IconButton
-                      title={labels.copyAddress}
-                      onClick={(event) => {
-                        void copy(row.address, {
-                          event,
-                          toastMessage: labels.addressCopied
-                        });
-                      }}
-                    >
-                      <Copy size={14} aria-hidden="true" />
-                    </IconButton>
+                  {activeFamily === 'outlook' ? (
                     <Button
+                      variant="secondary"
                       size="sm"
-                      variant="ghost"
-                      leadingIcon={<RefreshCw size={13} className={isSyncingThis ? 'animate-spin' : ''} />}
-                      disabled={isSyncingThis}
-                      onClick={() => syncOne.mutate(row)}
+                      leadingIcon={<KeyRound size={14} />}
+                      onClick={() => setAutoAuthModalOpen(true)}
                     >
-                      {labels.externalSyncNow}
+                      {uiCopy.refreshCreds}
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      leadingIcon={<SlidersHorizontal size={13} />}
-                      onClick={() => setDetailTarget({ connection: row, mode: 'metadata' })}
-                    >
-                      {labels.externalEditMeta}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      leadingIcon={<KeyRound size={13} />}
-                      onClick={() => setDetailTarget({ connection: row, mode: 'credentials' })}
-                    >
-                      {labels.externalEditCreds}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      leadingIcon={<Tag size={13} />}
-                      onClick={() => setDetailTarget({ connection: row, mode: 'aliases' })}
-                    >
-                      {labels.externalEditAliases}
-                    </Button>
-                    <IconButton
-                      title={text.common.delete}
-                      onClick={() => setPendingDelete(row)}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </IconButton>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
-        {unhostedFamilies.length > 0 ? (
-          <div className="external-unhosted-row border-t border-[var(--border)] pt-3">
-            <span className="external-unhosted-label">{labels.unhostedFamily}</span>
-            {unhostedFamilies.map((family) => (
-              <span
-                key={family}
-                className="external-unhosted-chip"
-                title={labels.unhostedHint}
-              >
-                {remoteFamilyLabel(family, text)}
-              </span>
-            ))}
-          </div>
-        ) : null}
-      </Panel>
-
-      {/* 独立批量同步与自动授权面板（默认收起，避免进页占满下半屏与上方空态/列表抢焦点） */}
-      <Panel className="automation-panel external-tools-panel">
-        <div className="external-tools-header">
-          <div className="external-tools-heading">
-            <span className="external-tools-icon" aria-hidden="true">
-              <Layers size={15} />
-            </span>
-            <div className="external-tools-heading-copy">
-              <div className="external-tools-title">
-                <span>{labels.externalBulkTools}</span>
-              </div>
-              <p className="external-tools-desc">{labels.externalBulkToolsDesc}</p>
-            </div>
-          </div>
-
-          <div className="external-tools-controls">
-            <SegmentedTabs
-              size="sm"
-              value={toolsMode}
-              ariaLabel={uiCopy.modeAria}
-              items={[
-                { value: 'auto-auth', label: uiCopy.modeAutoAuth },
-                { value: 'refresh', label: uiCopy.modeRefresh }
-              ]}
-              onValueChange={(value) => {
-                setToolsMode(value as BulkToolsMode);
-                if (!toolsOpen) setToolsOpen(true);
-              }}
-            />
-            <SegmentedTabs
-              size="sm"
-              value={toolsFamily}
-              ariaLabel={uiCopy.familyAria}
-              items={[
-                { value: 'outlook', label: remoteFamilyLabel('outlook', text) },
-                { value: 'gmail', label: remoteFamilyLabel('gmail', text) }
-              ]}
-              onValueChange={(value) => {
-                setToolsFamily(value as RemoteFamily);
-                if (!toolsOpen) setToolsOpen(true);
-              }}
-            />
-            <span className="external-tools-count-pill">
-              {labels.externalAccountCount.replace('{count}', String(toolsFamilyCount))}
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              trailingIcon={toolsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              aria-expanded={toolsOpen}
-              onClick={() => setToolsOpen((open) => !open)}
-            >
-              {toolsOpen ? uiCopy.collapseTools : uiCopy.expandTools}
-            </Button>
-          </div>
-        </div>
-
-        {toolsOpen ? (
-          <div className="external-tools-stage">
-            {toolsMode === 'auto-auth' ? (
-              toolsFamily === 'outlook' ? (
-                <AutoAuthJobsPanel family="outlook" />
-              ) : (
-                <div className="external-tools-notice" role="status">
-                  <span className="external-tools-notice-icon" aria-hidden="true">
-                    <KeyRound size={17} />
-                  </span>
-                  <div className="external-tools-notice-body">
-                    <strong>{uiCopy.gmailAutoAuthTitle}</strong>
-                    <p>{uiCopy.gmailAutoAuthDesc}</p>
-                    <div className="external-tools-notice-actions">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        onClick={() => setToolsFamily('outlook')}
-                      >
-                        {uiCopy.switchToOutlookAuth}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => setToolsMode('refresh')}
-                      >
-                        {uiCopy.switchToGmailRefresh}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        leadingIcon={<Upload size={13} />}
-                        onClick={() => setImportFamily('gmail')}
-                      >
-                        {labels.externalBatchImport} · {remoteFamilyLabel('gmail', text)}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )
-            ) : (
-              <div className="external-tools-refresh-wrap">
-                <div className="external-tools-refresh-meta">
-                  <span>
-                    {toolsSelectedIds.length > 0
-                      ? uiCopy.refreshSelectedMeta(toolsSelectedIds.length)
-                      : uiCopy.refreshAllMeta(toolsFamilyCount)}
-                  </span>
-                  {toolsFamilyIssues > 0 ? (
-                    <span className="external-tools-issue-pill">
-                      {uiCopy.refreshIssueMeta(toolsFamilyIssues)}
-                    </span>
                   ) : null}
                 </div>
-                <RefreshJobsPanel
-                  family={toolsFamily}
-                  selectedConnectionIds={toolsSelectedIds}
-                  canCreate={toolsFamilyCount > 0}
-                />
               </div>
-            )}
-          </div>
-        ) : null}
-      </Panel>
+            </div>
+          ) : sortedRows.length === 0 ? (
+            <div className="table-empty-stage" role="status" aria-live="polite">
+              <div className="external-empty-card is-flat is-compact">
+                <p className="external-empty-title">{labels.externalNoMatch}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                    setCurrentPage(1);
+                  }}
+                >
+                  {uiCopy.resetFilters}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <DataTable
+              ariaLabel={`${text.page['external-accounts']} - ${activeFamilyName}`}
+              columns={columns}
+              hiddenColumnKeys={hiddenColumns}
+              onHiddenColumnKeysChange={setHiddenColumns}
+              sortState={sortState}
+              onSortChange={(nextSort) => {
+                setSortState(nextSort);
+                setCurrentPage(1);
+              }}
+              rows={pagedRows.map((row) => {
+                const bucket = statusBucketOf(row.status);
+                const checked = selectedIds.includes(row.id);
+                const statusClass = bucket === 'healthy' ? 'status-ok' : bucket === 'reauth' ? 'status-warn' : 'status-bad';
+                const statusLabel =
+                  bucket === 'healthy'
+                    ? labels.externalStatusHealthy
+                    : bucket === 'reauth'
+                      ? labels.externalStatusReauth
+                      : labels.externalStatusError;
+                const isSyncingThis = syncOne.isPending && syncOne.variables?.id === row.id;
 
+                return {
+                  key: row.id,
+                  cells: [
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      aria-label={row.address}
+                      onChange={(event) => toggleSelect(row.id, event.target.checked)}
+                    />,
+                    <div className="external-table-account-cell">
+                      <div className="external-account-title-line">
+                        <span className="truncate font-mono text-sm font-medium text-[var(--foreground)]">
+                          {row.address}
+                        </span>
+                        {row.display_name && row.display_name !== row.address ? (
+                          <span className="truncate text-xs text-[var(--muted)]">{row.display_name}</span>
+                        ) : null}
+                        {(row.tags ?? []).map((tag) => (
+                          <span key={tag.id} className="mail-inline-chip">{tag.name}</span>
+                        ))}
+                      </div>
+                      {row.note ? (
+                        <div className="external-account-meta-line">
+                          <span className="truncate">{row.note}</span>
+                        </div>
+                      ) : null}
+                      {row.last_error ? (
+                        <div className="external-account-error">{row.last_error}</div>
+                      ) : null}
+                    </div>,
+                    <span className={`status-pill ${statusClass}`}>{statusLabel}</span>,
+                    <span className="text-xs text-[var(--muted)] tabular-nums">
+                      {row.last_sync_at
+                        ? relativeTime(row.last_sync_at)
+                        : labels.externalNeverSynced}
+                    </span>,
+                    <div className="table-actions">
+                      <IconButton
+                        title={labels.copyAddress}
+                        onClick={(event) => {
+                          void copy(row.address, {
+                            event,
+                            toastMessage: labels.addressCopied
+                          });
+                        }}
+                      >
+                        <Copy size={14} aria-hidden="true" />
+                      </IconButton>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        leadingIcon={<RefreshCw size={13} className={isSyncingThis ? 'animate-spin' : ''} />}
+                        disabled={isSyncingThis}
+                        onClick={() => syncOne.mutate(row)}
+                      >
+                        {labels.externalSyncNow}
+                      </Button>
+                      <IconButton
+                        title={labels.externalEditMeta}
+                        onClick={() => setDetailTarget({ connection: row, mode: 'metadata' })}
+                      >
+                        <SlidersHorizontal size={14} aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        title={labels.externalEditCreds}
+                        onClick={() => setDetailTarget({ connection: row, mode: 'credentials' })}
+                      >
+                        <KeyRound size={14} aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        title={labels.externalEditAliases}
+                        onClick={() => setDetailTarget({ connection: row, mode: 'aliases' })}
+                      >
+                        <Tag size={14} aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        title={text.common.delete}
+                        onClick={() => setPendingDelete(row)}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </IconButton>
+                    </div>
+                  ]
+                };
+              })}
+            />
+          )}
+
+          <PaginationControls
+            page={safePage}
+            totalPages={totalPages}
+            totalItems={sortedRows.length}
+            onPageChange={setCurrentPage}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={EXTERNAL_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={(nextSize) => {
+              setPageSize(nextSize);
+              setCurrentPage(1);
+            }}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
+        </section>
+      )}
+
+      {/* 导入单个账号弹窗 */}
       <ConnectionCreateDialog
-        open={createFamily === 'gmail'}
-        config={gmailFamilyConfig}
-        onClose={() => setCreateFamily(null)}
+        open={createOpen && activeFamily !== null}
+        config={activeConfig}
+        onClose={() => setCreateOpen(false)}
       />
-      <ConnectionCreateDialog
-        open={createFamily === 'outlook'}
-        config={outlookFamilyConfig}
-        onClose={() => setCreateFamily(null)}
-      />
+
+      {/* 批量导入账号弹窗 */}
       <BatchImportDialog
-        open={importFamily === 'gmail'}
-        config={gmailFamilyConfig}
-        onClose={() => setImportFamily(null)}
+        open={importOpen && activeFamily !== null}
+        config={activeConfig}
+        onClose={() => setImportOpen(false)}
       />
-      <BatchImportDialog
-        open={importFamily === 'outlook'}
-        config={outlookFamilyConfig}
-        onClose={() => setImportFamily(null)}
-      />
+
+      {/* 批量刷新任务弹窗 */}
+      {activeFamily ? (
+        <DialogShell
+          open={refreshModalOpen}
+          className="modal-panel external-tool-modal"
+          titleId="external-refresh-jobs-title"
+          descriptionId="external-refresh-jobs-desc"
+          onClose={() => setRefreshModalOpen(false)}
+        >
+          <div className="modal-header">
+            <div>
+              <h2 id="external-refresh-jobs-title">{uiCopy.refreshModalTitle} · {activeFamilyName}</h2>
+              <p id="external-refresh-jobs-desc">{uiCopy.refreshModalDesc}</p>
+            </div>
+            <IconButton title={text.common.close} onClick={() => setRefreshModalOpen(false)}>
+              <X size={16} aria-hidden="true" />
+            </IconButton>
+          </div>
+          <div className="external-tool-modal-body">
+            <RefreshJobsPanel
+              family={activeFamily}
+              selectedConnectionIds={activeSelectedIds}
+              canCreate={activeRows.length > 0}
+            />
+          </div>
+        </DialogShell>
+      ) : null}
+
+      {/* Outlook 专属：密码刷新凭证弹窗 */}
+      {activeFamily === 'outlook' ? (
+        <DialogShell
+          open={autoAuthModalOpen}
+          className="modal-panel external-tool-modal"
+          titleId="external-auto-auth-title"
+          descriptionId="external-auto-auth-desc"
+          onClose={() => setAutoAuthModalOpen(false)}
+        >
+          <div className="modal-header">
+            <div>
+              <h2 id="external-auto-auth-title">{uiCopy.autoAuthModalTitle}</h2>
+              <p id="external-auto-auth-desc">{uiCopy.autoAuthModalDesc}</p>
+            </div>
+            <IconButton title={text.common.close} onClick={() => setAutoAuthModalOpen(false)}>
+              <X size={16} aria-hidden="true" />
+            </IconButton>
+          </div>
+          <div className="external-tool-modal-body">
+            <AutoAuthJobsPanel family="outlook" />
+          </div>
+        </DialogShell>
+      ) : null}
+
       <ExportCredentialsDialog
-        open={exportFamily !== null}
-        config={configOf(exportFamily ?? 'outlook')}
-        connectionIds={exportFamily === 'gmail' ? selectedGmailIds : selectedOutlookIds}
-        onClose={() => setExportFamily(null)}
+        open={exportOpen && activeFamily !== null}
+        config={activeConfig}
+        connectionIds={activeSelectedIds}
+        onClose={() => setExportOpen(false)}
       />
+
       <ConnectionDetailDialog
         mode={detailTarget?.mode ?? null}
         connection={currentDetail}
-        config={configOf(currentDetail ? familyOf(currentDetail) : 'outlook')}
+        config={activeConfig}
         onClose={() => setDetailTarget(null)}
       />
+
       <ConfirmModal
         open={pendingDelete != null}
         title={rm.deleteConnection}
@@ -836,6 +921,7 @@ export function ExternalAccountsPage() {
         }}
         onCancel={() => setPendingDelete(null)}
       />
+
       <ConfirmModal
         open={pendingBulkDelete}
         title={rm.bulkDeleteTitle}
@@ -844,7 +930,7 @@ export function ExternalAccountsPage() {
         cancelText={text.common.cancel}
         danger
         confirmLoading={bulkDelete.isPending}
-        onConfirm={() => bulkDelete.mutate(activeGroups)}
+        onConfirm={() => bulkDelete.mutate()}
         onCancel={() => setPendingBulkDelete(false)}
       />
     </div>

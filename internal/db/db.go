@@ -1062,6 +1062,20 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 	return settings, nil
 }
 
+func boolPtr(v bool) *bool {
+	return &v
+}
+
+func normalizedFamilyBindEnabled(family string, raw *bool) *bool {
+	if !models.IsManagedRemoteFamily(family) {
+		return boolPtr(false)
+	}
+	if raw == nil {
+		return boolPtr(true)
+	}
+	return boolPtr(*raw)
+}
+
 func DecodeMailPlaneFamilySettings(raw string) ([]models.MailPlaneFamilySetting, error) {
 	raw = strings.TrimSpace(raw)
 	var stored []models.MailPlaneFamilySetting
@@ -1080,6 +1094,7 @@ func DecodeMailPlaneFamilySettings(raw string) ([]models.MailPlaneFamilySetting,
 			row.ReclaimHours = 0
 		}
 		row.Family = family
+		row.BindEnabled = normalizedFamilyBindEnabled(family, row.BindEnabled)
 		byFamily[family] = row
 	}
 	out := make([]models.MailPlaneFamilySetting, 0, len(models.AllRemoteFamilies()))
@@ -1088,7 +1103,10 @@ func DecodeMailPlaneFamilySettings(raw string) ([]models.MailPlaneFamilySetting,
 			out = append(out, row)
 			continue
 		}
-		out = append(out, models.MailPlaneFamilySetting{Family: family})
+		out = append(out, models.MailPlaneFamilySetting{
+			Family:      family,
+			BindEnabled: normalizedFamilyBindEnabled(family, nil),
+		})
 	}
 	return out, nil
 }
@@ -1108,6 +1126,7 @@ func EncodeMailPlaneFamilySettings(rows []models.MailPlaneFamilySetting) (string
 			row.ReclaimHours = 0
 		}
 		row.Family = family
+		row.BindEnabled = normalizedFamilyBindEnabled(family, row.BindEnabled)
 		byFamily[family] = row
 	}
 	for i, row := range normalized {
@@ -1129,6 +1148,22 @@ func MailPlaneFamilySellEnabled(rows []models.MailPlaneFamilySetting, family str
 		}
 	}
 	return false
+}
+
+// MailPlaneFamilyBindEnabled 返回某外部邮箱平台是否允许用户自绑/导入。
+func MailPlaneFamilyBindEnabled(rows []models.MailPlaneFamilySetting, family string) bool {
+	if !models.IsManagedRemoteFamily(family) {
+		return false
+	}
+	for _, row := range rows {
+		if row.Family == family {
+			if row.BindEnabled == nil {
+				return true
+			}
+			return *row.BindEnabled
+		}
+	}
+	return true
 }
 
 // EnsureBillingSettings 照 EnsureLoginSettings 模式维护计费通道单例配置。

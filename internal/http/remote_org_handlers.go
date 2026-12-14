@@ -386,6 +386,9 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 	if !okFamily {
 		return
 	}
+	if !h.requireRemoteFamilyBindEnabled(c, family) {
+		return
+	}
 	var req remoteBatchImportRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())

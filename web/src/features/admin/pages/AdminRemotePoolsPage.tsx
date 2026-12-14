@@ -43,7 +43,7 @@ function normalizeAdminMessages(
   return data;
 }
 
-type FamilyDraft = Partial<Pick<MailPlaneFamily, 'sell_enabled' | 'reclaim_hours'>>;
+type FamilyDraft = Partial<Pick<MailPlaneFamily, 'sell_enabled' | 'bind_enabled' | 'reclaim_hours'>>;
 type PoolLabels = ReturnType<typeof useText>['adminPlaceholders'];
 
 function familyCapability(family: string, labels: PoolLabels) {
@@ -116,7 +116,10 @@ export function AdminRemotePoolsPage() {
   }
 
   const changed = (row: MailPlaneFamily, index: number) =>
-    row.sell_enabled !== savedFamilies[index].sell_enabled || row.reclaim_hours !== savedFamilies[index].reclaim_hours;
+    row.sell_enabled !== savedFamilies[index].sell_enabled ||
+    row.reclaim_hours !== savedFamilies[index].reclaim_hours ||
+    (isHostedRemoteFamily(row.family) &&
+      (row.bind_enabled !== false) !== (savedFamilies[index].bind_enabled !== false));
 
   const save = useMutation({
     mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', { families: families.filter(changed) }),
@@ -261,6 +264,18 @@ export function AdminRemotePoolsPage() {
                       />
                       <span className="ops-inline-metric-unit">{isZh ? '小时' : 'h'}</span>
                     </label>
+                    {isHostedRemoteFamily(row.family) ? (
+                      <label className="ops-inline-metric">
+                        <span className="ops-inline-metric-label">{isZh ? '外部自绑' : 'Self-bind'}</span>
+                        <Switch
+                          size="sm"
+                          aria-label={`${name} ${isZh ? '外部自绑' : 'Self-bind'}`}
+                          checked={row.bind_enabled !== false}
+                          disabled={save.isPending}
+                          onCheckedChange={(checked) => edit(saved, 'bind_enabled', checked)}
+                        />
+                      </label>
+                    ) : null}
                   </div>
                 </div>
               );

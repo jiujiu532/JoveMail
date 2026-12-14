@@ -13,6 +13,7 @@ import (
 type mailPlaneFamilyDTO struct {
 	Family       string `json:"family"`
 	SellEnabled  bool   `json:"sell_enabled"`
+	BindEnabled  *bool  `json:"bind_enabled,omitempty"`
 	ReclaimHours int    `json:"reclaim_hours"`
 }
 
@@ -65,9 +66,11 @@ func toMailPlaneSettingsDTO(settings *models.SystemMailPlaneSettings, families [
 		Families:          make([]mailPlaneFamilyDTO, 0, len(families)),
 	}
 	for _, row := range families {
+		bindEnabled := appdb.MailPlaneFamilyBindEnabled(families, row.Family)
 		out.Families = append(out.Families, mailPlaneFamilyDTO{
 			Family:       row.Family,
 			SellEnabled:  row.SellEnabled,
+			BindEnabled:  &bindEnabled,
 			ReclaimHours: row.ReclaimHours,
 		})
 	}
@@ -84,6 +87,26 @@ func (h *Handler) loadMailPlaneSettings() (*models.SystemMailPlaneSettings, []mo
 		return nil, nil, err
 	}
 	return settings, families, nil
+}
+
+func (h *Handler) requireRemoteFamilyBindEnabled(c *gin.Context, family string) bool {
+	if h.DB == nil || !h.DB.Migrator().HasTable(&models.SystemMailPlaneSettings{}) {
+		if !models.IsManagedRemoteFamily(family) {
+			fail(c, http.StatusForbidden, "this external mail provider is disabled by administrator")
+			return false
+		}
+		return true
+	}
+	_, families, err := h.loadMailPlaneSettings()
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	if !appdb.MailPlaneFamilyBindEnabled(families, family) {
+		fail(c, http.StatusForbidden, "this external mail provider is disabled by administrator")
+		return false
+	}
+	return true
 }
 
 func (h *Handler) getMailPlanes(c *gin.Context) {
@@ -243,11 +266,21 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 				if current.Family != family {
 					continue
 				}
+				if row.BindEnabled != nil {
+					v := *row.BindEnabled && models.IsManagedRemoteFamily(family)
+					next.BindEnabled = &v
+				} else {
+					next.BindEnabled = current.BindEnabled
+				}
 				merged[i] = next
 				replaced = true
 				break
 			}
 			if !replaced {
+				if row.BindEnabled != nil {
+					v := *row.BindEnabled && models.IsManagedRemoteFamily(family)
+					next.BindEnabled = &v
+				}
 				merged = append(merged, next)
 			}
 		}

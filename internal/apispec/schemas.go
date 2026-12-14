@@ -871,6 +871,7 @@ func Schemas() map[string]Schema {
 		"MailPlaneFamily": objectSchema([]string{"family", "sell_enabled", "reclaim_hours"}, map[string]any{
 			"family":        stringSchema(""),
 			"sell_enabled":  boolSchema(),
+			"bind_enabled":  boolSchema(),
 			"reclaim_hours": integerSchema("int32"),
 		}),
 		"MailPlanesData": objectSchema([]string{"domain_enabled", "advanced_enabled", "public_enabled", "advanced_buy_min", "advanced_buy_max", "public_buy_min", "public_buy_max", "public_ttl_min_hours", "public_ttl_max_hours", "families"}, map[string]any{

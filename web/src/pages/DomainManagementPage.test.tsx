@@ -144,7 +144,7 @@ describe('DomainManagementPage donate axis', () => {
       domain: `d${String(index + 1).padStart(2, '0')}.example.test`,
       pool_membership: index < 8 ? 'in' : 'none'
     }));
-    const manyLedgers = Array.from({ length: 8 }, (_, index) => ({
+    const manyLedgers = Array.from({ length: 10 }, (_, index) => ({
       id: 200 + index,
       domain_id: 100 + index,
       user_id: USER.id,
@@ -178,10 +178,10 @@ describe('DomainManagementPage donate axis', () => {
       await Promise.resolve();
     });
 
-    // 默认每页 10 条域名 + 每页 6 条捐域成长
+    // 默认每页 10 条域名 + 每页 8 条捐域成长
     expect(container.textContent).toContain('d01.example.test');
     expect(container.textContent).not.toContain('d11.example.test');
-    expect(container.querySelectorAll('.donate-slot').length).toBe(6);
+    expect(container.querySelectorAll('.donate-slot').length).toBe(8);
 
     const paginations = container.querySelectorAll('nav.pagination');
     expect(paginations.length).toBe(2);

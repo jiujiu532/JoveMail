@@ -261,6 +261,9 @@ func (h *Handler) createRemoteConnection(c *gin.Context) {
 	if !okFamily {
 		return
 	}
+	if !h.requireRemoteFamilyBindEnabled(c, family) {
+		return
+	}
 	var req remoteConnectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())

@@ -25,7 +25,7 @@ import '../styles/domains.css';
 import '../features/donate/donate.css';
 
 const DOMAIN_PAGE_SIZE_OPTIONS = [10, 20, 50];
-const DONATE_PAGE_SIZE_OPTIONS = [6, 12, 24];
+const DONATE_PAGE_SIZE_OPTIONS = [8, 16, 24];
 
 export function DomainManagementPage({ user }: { user: User }) {
   const queryClient = useQueryClient();
@@ -47,7 +47,7 @@ export function DomainManagementPage({ user }: { user: User }) {
   const [inactivePage, setInactivePage] = useState(1);
   const [inactivePageSize, setInactivePageSize] = useState(10);
   const [donatePage, setDonatePage] = useState(1);
-  const [donatePageSize, setDonatePageSize] = useState(6);
+  const [donatePageSize, setDonatePageSize] = useState(8);
   const [pendingModeDomainIds, setPendingModeDomainIds] = useState<number[]>([]);
   const [pendingPoolId, setPendingPoolId] = useState<number | null>(null);
   const [donateTarget, setDonateTarget] = useState<Domain | null>(null);

@@ -3464,6 +3464,7 @@ export interface components {
             total_pages: number;
         };
         MailPlaneFamily: {
+            bind_enabled?: boolean;
             family: string;
             /** Format: int32 */
             reclaim_hours: number;

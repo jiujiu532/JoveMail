@@ -176,6 +176,9 @@ func (h *Handler) createRemoteAutoAuthJob(c *gin.Context) {
 	if !okFamily {
 		return
 	}
+	if !h.requireRemoteFamilyBindEnabled(c, family) {
+		return
+	}
 	var req createRemoteAutoAuthJobRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid request body")
