@@ -108,6 +108,7 @@ export function PublicMailboxesPage() {
   const [enteredTtl, setTtlHours] = useState<number>();
   const [credential, setCredentialChoice] = useState<PublicCredentialOrigin>('site');
   const [userSecret, setUserSecret] = useState('');
+  const [editingCredential, setEditingCredential] = useState(false);
   const [mobileStep, setMobileStep] = useState<'mailboxes' | 'messages' | 'detail'>('mailboxes');
   const [receipt, setReceipt] = useState<MailPurchaseReceiptState | null>(null);
 
@@ -180,6 +181,7 @@ export function PublicMailboxesPage() {
     },
     onSuccess: async () => {
       setUserSecret('');
+      setEditingCredential(false);
       toast.success(text.placeholders.publicCredentialConfigured);
       await invalidatePurchaseQuery(queryClient, queryKeys.publicSources);
     },
@@ -450,6 +452,7 @@ export function PublicMailboxesPage() {
                         setSelectedSourceId(row.source_id);
                         setCredentialChoice(row.credential_mode === 'none' ? 'none' : row.credential_mode === 'user_only' ? 'user' : 'site');
                         setUserSecret('');
+                        setEditingCredential(false);
                         setMobileStep('mailboxes');
                       }}
                     >
@@ -490,54 +493,79 @@ export function PublicMailboxesPage() {
                       </div>
                     ) : null}
                     {needsUserKey ? (
-                      <div className="grid gap-2">
-                        {!sourceIssue && (
-                          <p className="text-xs text-[var(--muted)]" role="status">
-                            {userConfigured ? labels.publicCredentialConfigured : labels.publicNeedMyCredential}
-                          </p>
-                        )}
-                        <label className="grid gap-1 text-xs">
-                          <span className="text-[var(--muted)]">{text.placeholders.publicMyCredential}</span>
-                          <Input
-                            controlSize="sm"
-                            type="password"
-                            autoComplete="off"
-                            value={userSecret}
-                            placeholder={text.placeholders.publicCredentialPlaceholder}
-                            onChange={(event) => setUserSecret(event.target.value)}
-                          />
-                        </label>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={!!sourceIssue || !userSecret.trim() || saveCredential.isPending}
-                          loading={saveCredential.isPending}
-                          onClick={() => saveCredential.mutate()}
-                        >
-                          {text.placeholders.publicSaveCredential}
-                        </Button>
-                      </div>
+                      userConfigured && !editingCredential ? (
+                        <div className="public-cred-configured-row" role="status">
+                          <span className="public-cred-configured-copy">
+                            <CheckCircle2 size={13} className="shrink-0 text-[var(--good)]" aria-hidden="true" />
+                            <span>{labels.publicCredentialConfigured}</span>
+                          </span>
+                          <button
+                            type="button"
+                            className="public-cred-edit-link"
+                            disabled={!!sourceIssue}
+                            onClick={() => setEditingCredential(true)}
+                          >
+                            {isZh ? '更换密钥' : 'Update key'}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="grid gap-1.5">
+                          {!sourceIssue && (
+                            <p className="text-[11px] text-[var(--muted)]" role="status">
+                              {userConfigured ? labels.publicCredentialConfigured : labels.publicNeedMyCredential}
+                            </p>
+                          )}
+                          <div className="public-cred-inline-form">
+                            <Input
+                              controlSize="sm"
+                              type="password"
+                              autoComplete="off"
+                              value={userSecret}
+                              aria-label={text.placeholders.publicMyCredential}
+                              placeholder={text.placeholders.publicCredentialPlaceholder}
+                              onChange={(event) => setUserSecret(event.target.value)}
+                            />
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={!!sourceIssue || !userSecret.trim() || saveCredential.isPending}
+                              loading={saveCredential.isPending}
+                              onClick={() => saveCredential.mutate()}
+                            >
+                              {text.placeholders.publicSaveCredential}
+                            </Button>
+                          </div>
+                        </div>
+                      )
                     ) : null}
                     {!sourceIssue && needsSiteKey && !siteConfigured && (
                       <p role="status" className="text-xs text-[var(--warn)]">{labels.publicNeedSiteCredential}</p>
                     )}
                   </div>
                 ) : null}
-                <PurchaseCountField quantity={quantity} available={!sourceIssue && credentialReady} />
-                <label className="grid gap-1 text-sm">
-                  <span className="text-[var(--muted)]">{labels.publicTtlHours}</span>
-                  <Input
-                    controlSize="sm"
-                    type="number"
-                    min={sourceIssue ? undefined : ttlMin}
-                    max={sourceIssue ? undefined : ttlMax}
-                    invalid={!sourceIssue && !ttlValid}
-                    value={String(ttlHours)}
-                    onChange={(event) => setTtlHours(clamp(Number(event.target.value), ttlMin, ttlMax))}
-                  />
-                </label>
+                <PurchaseCountField
+                  quantity={quantity}
+                  available={!sourceIssue && credentialReady}
+                  pairField={(
+                    <label className="grid min-w-0 gap-1" title={labels.publicTtlHours}>
+                      <span className="inbox-metric-label">
+                        {isZh ? `有效小时 (${ttlMin}–${ttlMax})` : `TTL (${ttlMin}–${ttlMax}h)`}
+                      </span>
+                      <Input
+                        controlSize="sm"
+                        type="number"
+                        min={sourceIssue ? undefined : ttlMin}
+                        max={sourceIssue ? undefined : ttlMax}
+                        invalid={!sourceIssue && !ttlValid}
+                        aria-label={labels.publicTtlHours}
+                        value={String(ttlHours)}
+                        onChange={(event) => setTtlHours(clamp(Number(event.target.value), ttlMin, ttlMax))}
+                      />
+                    </label>
+                  )}
+                />
                 {!sourceIssue && (
-                  <p className="text-xs text-[var(--muted)]">
+                  <p className="text-[11px] text-[var(--muted)]">
                     {labels.publicTtlRange.replace('{min}', String(ttlMin)).replace('{max}', String(ttlMax))}
                   </p>
                 )}
@@ -643,7 +671,12 @@ export function PublicMailboxesPage() {
                   {labels.backToBoxes}
                 </button>
               ) : null}
-              <h2>{text.inbox.messages}</h2>
+              <div className="inbox-header-title-row">
+                <h2>{text.inbox.messages}</h2>
+                {selectedBox ? (
+                  <span className="inbox-header-count">{messages.length}</span>
+                ) : null}
+              </div>
               {selectedBox ? <p className="truncate">{selectedBox.address}</p> : null}
             </div>
             {selectedBox ? (

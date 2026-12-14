@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Trash2 } from 'lucide-react';
+import { ArrowLeft, CloudDownload, Copy, MailOpen, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ConfirmModal, PaginationControls, SelectDropdown, StatusPill } from '../../components/shared';
+import { ConfirmModal, IconButton, PaginationControls, SelectDropdown, SenderBrandAvatar, StatusPill } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { copy } from '../../lib/clipboard';
+import { extractCode } from '../../lib/display';
 import { buildEmailSrcDoc } from '../../lib/emailHtml';
 import { isSelfBoundConnection } from '../../lib/remoteFamilies';
+import { VerificationCodeCopyButton } from '../../lib/VerificationCodeCopyButton';
 import { useText } from '../../locales';
 import { useDebouncedValue } from './debounce';
 import { resolveLiveMessageBodyMode, resolveRemoteMessageBodyMode } from './messageBodyMode';
@@ -39,6 +42,7 @@ type Props = {
   mobileStage: MobileMailStage;
   onMobileStageChange: (stage: MobileMailStage) => void;
   onBackToAccounts?: () => void;
+  triPane?: boolean;
 };
 
 function isImapProvider(providerKind: string): boolean {
@@ -78,7 +82,8 @@ export function ConnectionMessagePanel({
   family,
   mobileStage,
   onMobileStageChange,
-  onBackToAccounts
+  onBackToAccounts,
+  triPane = false
 }: Props) {
   const text = useText();
   const rm = text.remoteMailbox;
@@ -269,26 +274,94 @@ export function ConnectionMessagePanel({
     </Button>
   ) : null;
 
+  const importedCode = importedDetail ? extractCode(importedDetail) : '';
+  const liveCode = selectedLive
+    ? extractCode({
+        subject: selectedLive.subject,
+        preview: selectedLive.preview,
+        text_content: selectedLive.body_text,
+        html_content: selectedLive.body_html
+      })
+    : '';
+
   return (
     <section
-      className="remote-mail-workspace"
+      className={`remote-mail-workspace ${triPane ? 'is-tri-pane' : ''}`}
       data-mobile-stage={mobileStage}
       data-preview={previewActive ? 'on' : 'off'}
       aria-label={rm.mailAria.replace('{address}', connection.address)}
     >
-      <div className="remote-mail-list-pane">
-        <div className="remote-pane-header">
-          {onBackToAccounts ? (
-            <Button variant="ghost" size="sm" leadingIcon={<ArrowLeft size={14} />} onClick={onBackToAccounts}>
-              {rm.backToConnections}
-            </Button>
-          ) : null}
-          <div className="remote-pane-header-copy">
-            <div className="automation-primary-cell">{connection.address}</div>
+      <div className={`remote-mail-list-pane ${triPane ? 'panel inbox-column inbox-message-column' : ''}`}>
+        {triPane ? (
+          <>
+            {onBackToAccounts ? (
+              <div className="inbox-mobile-stepbar">
+                <button className="btn-ghost" type="button" onClick={onBackToAccounts}>
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  {rm.backToConnections}
+                </button>
+                <span>{text.inbox.messages}</span>
+              </div>
+            ) : null}
+            <div className="panel-header inbox-column-header">
+              <div className="min-w-0 flex-1">
+                <div className="inbox-header-title-row">
+                  <h2>{text.inbox.messages}</h2>
+                  {list.length > 0 ? (
+                    <span className="inbox-header-count">
+                      {messages.data?.kind === 'imported' ? messages.data.total : list.length}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="truncate">{connection.address}</p>
+              </div>
+              <div className="inbox-message-actions">
+                <IconButton
+                  title={text.placeholders.copyAddress}
+                  onClick={(event) => {
+                    void copy(connection.address, {
+                      event,
+                      toastMessage: text.placeholders.addressCopied
+                    });
+                  }}
+                >
+                  <Copy size={15} aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  title={text.placeholders.syncHint || text.placeholders.syncNew}
+                  disabled={syncNow.isPending}
+                  className={syncNow.isPending ? 'is-refetching' : ''}
+                  onClick={() => syncNow.mutate()}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                </IconButton>
+                {canManage ? (
+                  <IconButton
+                    title={text.placeholders.pullAllHint || text.placeholders.pullAll}
+                    disabled={pullAll.isPending}
+                    className={pullAll.isPending ? 'is-pending' : ''}
+                    onClick={() => pullAll.mutate()}
+                  >
+                    <CloudDownload size={15} aria-hidden="true" />
+                  </IconButton>
+                ) : null}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="remote-pane-header">
+            {onBackToAccounts ? (
+              <Button variant="ghost" size="sm" leadingIcon={<ArrowLeft size={14} />} onClick={onBackToAccounts}>
+                {rm.backToConnections}
+              </Button>
+            ) : null}
+            <div className="remote-pane-header-copy">
+              <div className="automation-primary-cell">{connection.address}</div>
+            </div>
           </div>
-        </div>
+        )}
 
-        <div className="remote-mail-toolbar">
+        <div className={triPane ? 'remote-tri-filter-bar' : 'remote-mail-toolbar'}>
           <SelectDropdown
             size="sm"
             className="remote-mail-toolbar-select"
@@ -318,33 +391,58 @@ export function ConnectionMessagePanel({
               onChange={setFolder}
             />
           ) : null}
-          <input
-            className="input-control min-w-[10rem] flex-1"
-            value={searchQ}
-            onChange={(e) => setSearchQ(e.target.value)}
-            placeholder={rm.mailSearchPlaceholder}
-            aria-label={rm.mailSearchAria}
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={syncNow.isPending}
-            title={text.placeholders.syncHint}
-            onClick={() => syncNow.mutate()}
-          >
-            {text.placeholders.syncNew}
-          </Button>
-          {canManage ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={pullAll.isPending}
-              title={text.placeholders.pullAllHint}
-              onClick={() => pullAll.mutate()}
-            >
-              {text.placeholders.pullAll}
-            </Button>
-          ) : null}
+          {triPane ? (
+            <label className="remote-tri-search">
+              <Search size={14} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
+              <input
+                type="search"
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                placeholder={rm.mailSearchPlaceholder}
+                aria-label={rm.mailSearchAria}
+              />
+              {searchQ ? (
+                <button
+                  type="button"
+                  className="remote-tri-search-clear"
+                  onClick={() => setSearchQ('')}
+                  aria-label={text.common.clear}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              ) : null}
+            </label>
+          ) : (
+            <>
+              <input
+                className="input-control min-w-[10rem] flex-1"
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                placeholder={rm.mailSearchPlaceholder}
+                aria-label={rm.mailSearchAria}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={syncNow.isPending}
+                title={text.placeholders.syncHint}
+                onClick={() => syncNow.mutate()}
+              >
+                {text.placeholders.syncNew}
+              </Button>
+              {canManage ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={pullAll.isPending}
+                  title={text.placeholders.pullAllHint}
+                  onClick={() => pullAll.mutate()}
+                >
+                  {text.placeholders.pullAll}
+                </Button>
+              ) : null}
+            </>
+          )}
         </div>
 
         {previewActive ? (
@@ -365,6 +463,58 @@ export function ConnectionMessagePanel({
               hint={sourceMode === 'live' ? rm.emptyLiveHint : rm.emptyImportedHint}
               action={previewOn ? undefined : previewToggle}
             />
+          ) : triPane ? (
+            <div className="mail-list inbox-scroll-list" role="list">
+              {list.map((item) => {
+                const isLive = sourceMode === 'live';
+                const id = isLive ? (item as LiveRemoteMessage).provider_message_id : (item as { id: string }).id;
+                const subject = item.subject;
+                const fromName = 'from_name' in item ? item.from_name : undefined;
+                const from = item.from_address;
+                const seen = isLive ? (item as LiveRemoteMessage).is_read : Boolean((item as { seen?: boolean }).seen);
+                const stamp = isLive
+                  ? (item as LiveRemoteMessage).received_at
+                  : (item as { created_at?: string }).created_at;
+                const preview = 'preview' in item ? item.preview : '';
+                const code = extractCode({ subject, preview });
+                return (
+                  <div
+                    key={id}
+                    className={`mail-row ${selectedId === id ? 'mail-row-active' : ''}`}
+                    role="listitem"
+                  >
+                    <button
+                      type="button"
+                      className="mail-row-select remote-tri-mail-select"
+                      aria-current={selectedId === id ? 'true' : undefined}
+                      onClick={() => {
+                        setSelectedId(id);
+                        onMobileStageChange('detail');
+                        if (!previewActive && !isLive && !seen) markRead.mutate(id);
+                      }}
+                    >
+                      <span className="public-msg-row">
+                        <SenderBrandAvatar fromAddress={from} fromName={fromName} size="sm" />
+                        <span className="grid min-w-0 gap-0.5">
+                          <span className="public-msg-top">
+                            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+                              {!seen ? <span className="remote-unread-dot" aria-label={rm.unread} /> : null}
+                              <span className={`min-w-0 flex-1 truncate text-sm ${seen ? 'font-medium' : 'font-semibold'} text-[var(--foreground)]`}>
+                                {subject || noSubject}
+                              </span>
+                            </span>
+                            {stamp ? <time className="public-msg-time">{formatListStamp(stamp)}</time> : null}
+                          </span>
+                          <span className="public-msg-from">{fromName || from}</span>
+                          {preview ? <span className="public-msg-snippet">{preview}</span> : null}
+                        </span>
+                      </span>
+                    </button>
+                    {code ? <VerificationCodeCopyButton code={code} compact className="mail-code-pill" /> : null}
+                  </div>
+                );
+              })}
+            </div>
           ) : (
             <ul className="remote-message-list">
               {list.map((item) => {
@@ -407,13 +557,13 @@ export function ConnectionMessagePanel({
         </div>
 
         {showImportedPager ? (
-          <div className="remote-pane-pager">
+          <div className={triPane ? 'remote-tri-pager' : 'remote-pane-pager'}>
             <PaginationControls page={page} totalPages={importedTotalPages} onPageChange={setPage} />
           </div>
         ) : null}
 
         {showLivePager ? (
-          <div className="remote-pane-pager remote-live-pager flex flex-wrap items-center gap-2">
+          <div className={`${triPane ? 'remote-tri-pager' : 'remote-pane-pager'} remote-live-pager flex flex-wrap items-center gap-2`}>
             <Button
               variant="secondary"
               size="sm"
@@ -439,57 +589,129 @@ export function ConnectionMessagePanel({
         ) : null}
       </div>
 
-      <div className="remote-mail-detail-pane">
-        <div className="remote-pane-header remote-pane-header-mobile">
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon={<ArrowLeft size={14} />}
+      <div className={`remote-mail-detail-pane ${triPane ? `panel mail-detail-panel ${!selectedId ? 'mail-detail-empty' : ''}` : ''}`}>
+        {triPane ? (
+          <button
+            className="btn-ghost inbox-mobile-back"
+            type="button"
             onClick={() => onMobileStageChange('list')}
           >
+            <ArrowLeft size={14} aria-hidden="true" />
             {rm.mailList}
-          </Button>
-        </div>
+          </button>
+        ) : (
+          <div className="remote-pane-header remote-pane-header-mobile">
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon={<ArrowLeft size={14} />}
+              onClick={() => onMobileStageChange('list')}
+            >
+              {rm.mailList}
+            </Button>
+          </div>
+        )}
 
         {!selectedId ? (
-          <PaneEmpty title={rm.pickMessageTitle} hint={rm.pickMessageHint} />
+          triPane ? (
+            <div className="mail-empty-stage" role="status">
+              <span className="mail-empty-stage-icon" aria-hidden="true">
+                <MailOpen size={20} strokeWidth={1.75} />
+              </span>
+              <p className="mail-empty-stage-title">{text.inbox.selectMessage}</p>
+            </div>
+          ) : (
+            <PaneEmpty title={rm.pickMessageTitle} hint={rm.pickMessageHint} />
+          )
         ) : sourceMode === 'live' ? (
           selectedLive ? (
-            <article className="remote-message-detail">
-              <header className="remote-message-detail-header">
-                <div className="min-w-0">
-                  <h3>{selectedLive.subject || noSubject}</h3>
-                  <p>
-                    {selectedLive.from_name
-                      ? `${selectedLive.from_name} <${selectedLive.from_address}>`
-                      : selectedLive.from_address}
-                  </p>
-                  <p className="automation-muted-cell">
+            triPane ? (
+              <>
+                <div className="panel-header">
+                  <div className="mail-detail-title-row">
+                    <SenderBrandAvatar
+                      fromAddress={selectedLive.from_address}
+                      fromName={selectedLive.from_name}
+                      size="lg"
+                      className="mail-detail-avatar"
+                    />
+                    <div className="min-w-0">
+                      <h2 className="truncate">{selectedLive.subject || noSubject}</h2>
+                      <p className="truncate">
+                        {selectedLive.from_name
+                          ? `${selectedLive.from_name} <${selectedLive.from_address}>`
+                          : selectedLive.from_address}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className="mb-3 mt-2.5 grid gap-1 text-xs text-[var(--muted)]">
+                  <div>
                     {rm.liveMeta.replace('{folder}', selectedLive.folder)}
                     {selectedLive.has_attachments ? ` · ${rm.hasAttachments}` : ''}
                     {liveIsImap ? ` · ${rm.imapReadonly}` : ` · ${rm.graphSnapshot}`}
                     {selectedLive.received_at ? ` · ${formatListStamp(selectedLive.received_at)}` : ''}
-                  </p>
-                  <p className="automation-hint">{rm.liveNoWriteback}</p>
+                  </div>
                 </div>
-              </header>
-              {liveBodyMode === 'html' ? (
-                <iframe
-                  className="remote-message-frame"
-                  title={selectedLive.subject || liveBodyTitle}
-                  aria-label={selectedLive.subject || liveBodyTitle}
-                  sandbox="allow-downloads"
-                  referrerPolicy="no-referrer"
-                  srcDoc={buildEmailSrcDoc(selectedLive.body_html || '')}
-                />
-              ) : liveBodyMode === 'text' ? (
-                <pre className="remote-message-body">
-                  {(selectedLive.body_text || selectedLive.preview || '').trim() || rm.noBodyText}
-                </pre>
-              ) : (
-                <PaneEmpty title={rm.noBody} />
-              )}
-            </article>
+                {liveCode ? (
+                  <div className="message-code-row">
+                    <VerificationCodeCopyButton code={liveCode} />
+                  </div>
+                ) : null}
+                {liveBodyMode === 'html' ? (
+                  <iframe
+                    className="message-frame"
+                    title={selectedLive.subject || liveBodyTitle}
+                    aria-label={selectedLive.subject || liveBodyTitle}
+                    sandbox="allow-downloads"
+                    referrerPolicy="no-referrer"
+                    srcDoc={buildEmailSrcDoc(selectedLive.body_html || '')}
+                  />
+                ) : liveBodyMode === 'text' ? (
+                  <div className="message-rendered-text">
+                    {(selectedLive.body_text || selectedLive.preview || '').trim() || rm.noBodyText}
+                  </div>
+                ) : (
+                  <PaneEmpty title={rm.noBody} />
+                )}
+              </>
+            ) : (
+              <article className="remote-message-detail">
+                <header className="remote-message-detail-header">
+                  <div className="min-w-0">
+                    <h3>{selectedLive.subject || noSubject}</h3>
+                    <p>
+                      {selectedLive.from_name
+                        ? `${selectedLive.from_name} <${selectedLive.from_address}>`
+                        : selectedLive.from_address}
+                    </p>
+                    <p className="automation-muted-cell">
+                      {rm.liveMeta.replace('{folder}', selectedLive.folder)}
+                      {selectedLive.has_attachments ? ` · ${rm.hasAttachments}` : ''}
+                      {liveIsImap ? ` · ${rm.imapReadonly}` : ` · ${rm.graphSnapshot}`}
+                      {selectedLive.received_at ? ` · ${formatListStamp(selectedLive.received_at)}` : ''}
+                    </p>
+                    <p className="automation-hint">{rm.liveNoWriteback}</p>
+                  </div>
+                </header>
+                {liveBodyMode === 'html' ? (
+                  <iframe
+                    className="remote-message-frame"
+                    title={selectedLive.subject || liveBodyTitle}
+                    aria-label={selectedLive.subject || liveBodyTitle}
+                    sandbox="allow-downloads"
+                    referrerPolicy="no-referrer"
+                    srcDoc={buildEmailSrcDoc(selectedLive.body_html || '')}
+                  />
+                ) : liveBodyMode === 'text' ? (
+                  <pre className="remote-message-body">
+                    {(selectedLive.body_text || selectedLive.preview || '').trim() || rm.noBodyText}
+                  </pre>
+                ) : (
+                  <PaneEmpty title={rm.noBody} />
+                )}
+              </article>
+            )
           ) : (
             <PaneEmpty title={rm.liveNotFound} />
           )
@@ -500,47 +722,104 @@ export function ConnectionMessagePanel({
         ) : !previewActive && (detail.isLoading || !detail.data) ? (
           <PaneEmpty title={text.common.loading} />
         ) : importedDetail ? (
-          <article className="remote-message-detail">
-            <header className="remote-message-detail-header">
-              <div className="min-w-0">
-                <h3>{importedDetail.subject || noSubject}</h3>
-                <p>
-                  {importedDetail.from_name
-                    ? `${importedDetail.from_name} <${importedDetail.from_address}>`
-                    : importedDetail.from_address}
-                </p>
-                <p className="automation-muted-cell">
+          triPane ? (
+            <>
+              <div className="panel-header">
+                <div className="mail-detail-title-row min-w-0 flex-1">
+                  <SenderBrandAvatar
+                    fromAddress={importedDetail.from_address}
+                    fromName={importedDetail.from_name}
+                    size="lg"
+                    className="mail-detail-avatar"
+                  />
+                  <div className="min-w-0">
+                    <h2 className="truncate">{importedDetail.subject || noSubject}</h2>
+                    <p className="truncate">
+                      {importedDetail.from_name
+                        ? `${importedDetail.from_name} <${importedDetail.from_address}>`
+                        : importedDetail.from_address}
+                    </p>
+                  </div>
+                </div>
+                {canManage && sourceMode === 'imported' && !previewActive ? (
+                  <IconButton
+                    title={text.placeholders.deleteLocalCopy}
+                    disabled={removeMessage.isPending}
+                    onClick={() => setPendingDeleteId(importedDetail.id)}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </IconButton>
+                ) : null}
+              </div>
+              <div className="mb-3 mt-2.5 grid gap-1 text-xs text-[var(--muted)]">
+                <div>
                   {rm.recipientPrefix.replace('{recipient}', importedDetail.recipient)}
                   {importedDetail.created_at ? ` · ${formatListStamp(importedDetail.created_at)}` : ''}
-                </p>
+                </div>
               </div>
-              {canManage && sourceMode === 'imported' && !previewActive ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  leadingIcon={<Trash2 size={14} />}
-                  disabled={removeMessage.isPending}
-                  onClick={() => setPendingDeleteId(importedDetail.id)}
-                >
-                  {text.placeholders.deleteLocalCopy}
-                </Button>
+              {importedCode ? (
+                <div className="message-code-row">
+                  <VerificationCodeCopyButton code={importedCode} />
+                </div>
               ) : null}
-            </header>
-            {selectedBodyMode === 'html' ? (
-              <iframe
-                className="remote-message-frame"
-                title={importedDetail.subject || importedBodyTitle}
-                aria-label={importedDetail.subject || importedBodyTitle}
-                sandbox="allow-downloads"
-                referrerPolicy="no-referrer"
-                srcDoc={buildEmailSrcDoc(importedDetail.html_content || '')}
-              />
-            ) : selectedBodyMode === 'text' ? (
-              <pre className="remote-message-body">{importedDetail.text_content}</pre>
-            ) : (
-              <PaneEmpty title={rm.noBody} />
-            )}
-          </article>
+              {selectedBodyMode === 'html' ? (
+                <iframe
+                  className="message-frame"
+                  title={importedDetail.subject || importedBodyTitle}
+                  aria-label={importedDetail.subject || importedBodyTitle}
+                  sandbox="allow-downloads"
+                  referrerPolicy="no-referrer"
+                  srcDoc={buildEmailSrcDoc(importedDetail.html_content || '')}
+                />
+              ) : selectedBodyMode === 'text' ? (
+                <div className="message-rendered-text">{importedDetail.text_content}</div>
+              ) : (
+                <PaneEmpty title={rm.noBody} />
+              )}
+            </>
+          ) : (
+            <article className="remote-message-detail">
+              <header className="remote-message-detail-header">
+                <div className="min-w-0">
+                  <h3>{importedDetail.subject || noSubject}</h3>
+                  <p>
+                    {importedDetail.from_name
+                      ? `${importedDetail.from_name} <${importedDetail.from_address}>`
+                      : importedDetail.from_address}
+                  </p>
+                  <p className="automation-muted-cell">
+                    {rm.recipientPrefix.replace('{recipient}', importedDetail.recipient)}
+                    {importedDetail.created_at ? ` · ${formatListStamp(importedDetail.created_at)}` : ''}
+                  </p>
+                </div>
+                {canManage && sourceMode === 'imported' && !previewActive ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={<Trash2 size={14} />}
+                    disabled={removeMessage.isPending}
+                    onClick={() => setPendingDeleteId(importedDetail.id)}
+                  >
+                    {text.placeholders.deleteLocalCopy}
+                  </Button>
+                ) : null}
+              </header>
+              {selectedBodyMode === 'html' ? (
+                <iframe
+                  className="remote-message-frame"
+                  title={importedDetail.subject || importedBodyTitle}
+                  aria-label={importedDetail.subject || importedBodyTitle}
+                  sandbox="allow-downloads"
+                  referrerPolicy="no-referrer"
+                  srcDoc={buildEmailSrcDoc(importedDetail.html_content || '')}
+                />
+              ) : selectedBodyMode === 'text' ? (
+                <pre className="remote-message-body">{importedDetail.text_content}</pre>
+              ) : (
+                <PaneEmpty title={rm.noBody} />
+              )}
+            </article>
+          )
         ) : (
           <PaneEmpty title={text.common.loading} />
         )}

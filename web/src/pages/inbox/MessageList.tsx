@@ -5,7 +5,7 @@ import type { MessageSummary } from '../../api';
 import { EmptyState, PaginationControls, SenderBrandAvatar } from '../../components/shared';
 import { extractCode, relativeTime } from '../../lib/display';
 import { VerificationCodeCopyButton } from '../../lib/VerificationCodeCopyButton';
-import { formatCount, mailListVariants, mailRowVariants } from './utils';
+import { mailListVariants, mailRowVariants } from './utils';
 import type { InboxText } from './types';
 
 type MessageListProps = {
@@ -31,7 +31,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
   text,
   email,
   items,
-  total,
+  total: _total,
   page,
   totalPages,
   selectedID,
@@ -49,10 +49,6 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
 
   return (
     <div className="inbox-list-section inbox-message-list-section">
-      <div className="inbox-section-heading">
-        <p>{text.inbox.messages}</p>
-        <span>{formatCount(total === 1 ? text.inbox.messageCountOne : text.inbox.messageCount, total)}</span>
-      </div>
       <motion.div
         ref={ref}
         className="mail-list inbox-scroll-list"

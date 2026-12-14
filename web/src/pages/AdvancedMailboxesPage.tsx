@@ -184,6 +184,7 @@ export function AdvancedMailboxesPage() {
         key={`${activeSource}-${selected.id}`}
         connection={selected}
         family={selectedFamily}
+        triPane
         mobileStage={mobileStage}
         onMobileStageChange={setMobileStage}
         onBackToAccounts={() => {

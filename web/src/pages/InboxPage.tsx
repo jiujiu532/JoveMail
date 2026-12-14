@@ -23,7 +23,7 @@ import { useActiveMailboxStream } from './inbox/useActiveMailboxStream';
 import { invalidateMailboxInventory, useInboxQueries, validDomainList } from './inbox/useInboxQueries';
 import { useMailboxGeneration } from './inbox/useMailboxGeneration';
 import { useMailboxSelection } from './inbox/useMailboxSelection';
-import { domainAvailabilityGroups } from './inbox/utils';
+import { domainAvailabilityGroups, formatCount } from './inbox/utils';
 import { useMailPlanes } from '../hooks/useMailPlanes';
 import { OneTimeLinkCard, shareErrorMessage } from './ShareLinksPage';
 import { MailPlaneLayout } from './mail/MailPlaneLayout';
@@ -358,7 +358,6 @@ export function InboxPage() {
         <div className="panel-header inbox-column-header">
           <div className="min-w-0">
             <h2>{text.page.inbox}</h2>
-            <p className="[overflow-wrap:anywhere]">{email || text.inbox.noEmail}</p>
           </div>
         </div>
 
@@ -450,9 +449,14 @@ export function InboxPage() {
         </div>
 
         <div className="panel-header inbox-column-header" data-onboarding-target="inbox-messages">
-          <div className="min-w-0">
-            <h2>{text.inbox.messages}</h2>
-            <p className="truncate">{email || text.inbox.noEmail}</p>
+          <div className="min-w-0 flex-1">
+            <div className="inbox-header-title-row">
+              <h2>{text.inbox.messages}</h2>
+              <span className="inbox-header-count">
+                {formatCount(inbox.emailTotal === 1 ? text.inbox.messageCountOne : text.inbox.messageCount, inbox.emailTotal)}
+              </span>
+            </div>
+            <p className="truncate inbox-active-mailbox">{email || text.inbox.noEmail}</p>
           </div>
           <div className="inbox-message-actions">
             {email && (
@@ -476,11 +480,6 @@ export function InboxPage() {
           </div>
         </div>
 
-        {email && (
-          <div className="inbox-active-mailbox">
-            <code>{email}</code>
-          </div>
-        )}
         {mailboxShareLink && <OneTimeLinkCard link={mailboxShareLink} onClose={() => setMailboxShareLink(null)} />}
 
         <MessageList

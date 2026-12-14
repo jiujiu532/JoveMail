@@ -1,4 +1,4 @@
-import { useId, type RefObject } from 'react';
+import { useId, type ReactNode, type RefObject } from 'react';
 import { Button, Input } from '../../components/ui';
 import { useText } from '../../locales';
 import type { useMailPlanes } from '../../hooks/useMailPlanes';
@@ -28,12 +28,13 @@ export function PurchaseNotice({ issue }: { issue: PurchaseIssue }) {
   );
 }
 
-export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain }: {
+export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain, pairField }: {
   quantity: Quantity;
   inputRef?: RefObject<HTMLInputElement | null>;
   available?: boolean;
   stock?: number;
   mixedDomain?: boolean;
+  pairField?: ReactNode;
 }) {
   const text = useText();
   const labels = text.placeholders;
@@ -47,26 +48,34 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
   const single = conditional ? labels.mixedDomainSingle : labels.buySingle;
   const remaining = { holding: labels.buyHolding, daily: labels.buyDaily, publicDaily: labels.buyPublicDaily };
   const shortage = { holding: labels.buyHoldingLow, daily: labels.buyDailyLow, publicDaily: labels.buyPublicDailyLow };
+  const countLabel = (
+    <label className="grid min-w-0 gap-1">
+      <span className="inbox-metric-label">{domain ? text.inbox.buyCount : labels.buyCount}</span>
+      <Input
+        ref={inputRef}
+        controlSize="sm"
+        type="number"
+        min={legal ? limits.min : undefined}
+        max={legal ? limits.max : undefined}
+        value={quantity.value}
+        invalid={invalid}
+        aria-describedby={id}
+        onChange={(event) => quantity.setValue(event.target.value)}
+      />
+    </label>
+  );
   return (
-    <div className="grid min-w-0 gap-1 text-sm">
-      <label className="grid gap-1">
-        <span className="text-[var(--muted)]">{domain ? text.inbox.buyCount : labels.buyCount}</span>
-        <Input
-          ref={inputRef}
-          controlSize="sm"
-          type="number"
-          min={legal ? limits.min : undefined}
-          max={legal ? limits.max : undefined}
-          value={quantity.value}
-          invalid={invalid}
-          aria-describedby={id}
-          onChange={(event) => quantity.setValue(event.target.value)}
-        />
-      </label>
-      <div id={id} className="grid min-w-0 gap-1 text-xs leading-relaxed text-[var(--muted)] [overflow-wrap:anywhere]">
+    <div className="grid min-w-0 gap-1.5 text-sm">
+      {pairField ? (
+        <div className="inbox-composer-metrics-row">
+          {countLabel}
+          {pairField}
+        </div>
+      ) : countLabel}
+      <div id={id} className="grid min-w-0 gap-0.5 text-[11px] leading-snug text-[var(--muted)] [overflow-wrap:anywhere]">
         {available && quantity.issue && <PurchaseNotice issue={quantity.issue} />}
         {limits && (
-          <div role="status">
+          <div role="status" className="grid gap-0.5">
             <p className="font-medium text-[var(--foreground)]">
               {(limits.max < limits.min ? labels.buyMinimum : limits.min === limits.max ? single : range)
                 .replace('{min}', String(limits.min)).replace('{max}', String(limits.max))}

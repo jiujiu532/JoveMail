@@ -252,7 +252,10 @@ describe('InboxPage mailbox generation', () => {
     change(container.querySelector<HTMLInputElement>('.inbox-search-input')!, 'test');
     await act(async () => useAppStore.setState({ email: message.recipient }));
     await settle();
-    const counts = () => Array.from(container.querySelectorAll('.inbox-list-section .inbox-section-heading > span'), (node) => node.textContent);
+    const counts = () => [
+      container.querySelector('.inbox-mailbox-list-section .inbox-section-heading > span')?.textContent,
+      container.querySelector('.inbox-message-column .inbox-header-count')?.textContent
+    ];
     expect(counts()).toEqual([`${total} 个邮箱`, `${total} 封邮件`]);
     act(() => useAppStore.setState({ language: 'en-US' }));
     expect(counts()).toEqual(total === 1 ? ['1 mailbox', '1 message'] : [`${total} mailboxes`, `${total} messages`]);
