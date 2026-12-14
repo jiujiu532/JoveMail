@@ -11,7 +11,7 @@ import { useAppStore } from '../store';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { boolBadge, domainModeLabel, formatDomainExpiry } from '../lib/display';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip, SegmentedTabs } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip, PaginationControls, SegmentedTabs } from '../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../components/shared';
 import { donateDomain, drawDonateReward, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
 import { DonateSlotMachine } from '../features/donate/DonateSlotMachine';
@@ -23,6 +23,9 @@ import type { InstallStatus } from '../api';
 import '../styles/admin.css';
 import '../styles/domains.css';
 import '../features/donate/donate.css';
+
+const DOMAIN_PAGE_SIZE_OPTIONS = [10, 20, 50];
+const DONATE_PAGE_SIZE_OPTIONS = [6, 12, 24];
 
 export function DomainManagementPage({ user }: { user: User }) {
   const queryClient = useQueryClient();
@@ -37,6 +40,14 @@ export function DomainManagementPage({ user }: { user: User }) {
   const [managedSortState, setManagedSortState] = useState<DataTableSortState | null>(null);
   const [waitingSortState, setWaitingSortState] = useState<DataTableSortState | null>(null);
   const [inactiveSortState, setInactiveSortState] = useState<DataTableSortState | null>(null);
+  const [managedPage, setManagedPage] = useState(1);
+  const [managedPageSize, setManagedPageSize] = useState(10);
+  const [waitingPage, setWaitingPage] = useState(1);
+  const [waitingPageSize, setWaitingPageSize] = useState(10);
+  const [inactivePage, setInactivePage] = useState(1);
+  const [inactivePageSize, setInactivePageSize] = useState(10);
+  const [donatePage, setDonatePage] = useState(1);
+  const [donatePageSize, setDonatePageSize] = useState(6);
   const [pendingModeDomainIds, setPendingModeDomainIds] = useState<number[]>([]);
   const [pendingPoolId, setPendingPoolId] = useState<number | null>(null);
   const [donateTarget, setDonateTarget] = useState<Domain | null>(null);
@@ -110,6 +121,40 @@ export function DomainManagementPage({ user }: { user: User }) {
       expiry: (domain) => dateValue(domain.domain_expires_at),
     }),
     [inactiveDomains, inactiveSortState]
+  );
+
+  // 客户端分页切片：数据量增长时稳定受控，不撑爆页面高度
+  const managedTotalPages = Math.max(1, Math.ceil(sortedManagedDomains.length / managedPageSize));
+  const safeManagedPage = Math.min(managedPage, managedTotalPages);
+  const pagedManagedDomains = useMemo(
+    () => sortedManagedDomains.slice((safeManagedPage - 1) * managedPageSize, safeManagedPage * managedPageSize),
+    [sortedManagedDomains, safeManagedPage, managedPageSize]
+  );
+
+  const waitingTotalPages = Math.max(1, Math.ceil(sortedWaitingDomains.length / waitingPageSize));
+  const safeWaitingPage = Math.min(waitingPage, waitingTotalPages);
+  const pagedWaitingDomains = useMemo(
+    () => sortedWaitingDomains.slice((safeWaitingPage - 1) * waitingPageSize, safeWaitingPage * waitingPageSize),
+    [sortedWaitingDomains, safeWaitingPage, waitingPageSize]
+  );
+
+  const inactiveTotalPages = Math.max(1, Math.ceil(sortedInactiveDomains.length / inactivePageSize));
+  const safeInactivePage = Math.min(inactivePage, inactiveTotalPages);
+  const pagedInactiveDomains = useMemo(
+    () => sortedInactiveDomains.slice((safeInactivePage - 1) * inactivePageSize, safeInactivePage * inactivePageSize),
+    [sortedInactiveDomains, safeInactivePage, inactivePageSize]
+  );
+
+  const donateLedgers = useMemo(() => donateMe.data?.ledgers || [], [donateMe.data?.ledgers]);
+  const donateTotalPages = Math.max(1, Math.ceil(donateLedgers.length / donatePageSize));
+  const safeDonatePage = Math.min(donatePage, donateTotalPages);
+  const pagedDonateLedgers = useMemo(
+    () => donateLedgers.slice((safeDonatePage - 1) * donatePageSize, safeDonatePage * donatePageSize),
+    [donateLedgers, safeDonatePage, donatePageSize]
+  );
+  const totalAvailableDraws = useMemo(
+    () => donateLedgers.reduce((sum, item) => sum + Math.max(0, item.draws_available || 0), 0),
+    [donateLedgers]
   );
 
   const refreshAllDomains = useMutation({
@@ -281,6 +326,7 @@ export function DomainManagementPage({ user }: { user: User }) {
 
         <section className="panel admin-table-panel">
           <DataTableToolbar
+            className="table-open-toolbar"
             viewOptions={(
               <DataTableViewOptions
                 columns={managedColumns}
@@ -292,9 +338,9 @@ export function DomainManagementPage({ user }: { user: User }) {
               />
             )}
           >
-            <div className="admin-table-toolbar-copy">
+            <div className="admin-table-toolbar-copy domain-section-copy">
               <h2>{text.domains.manageTitle}</h2>
-              <p>{managedDomains.length} {text.domains.domain}</p>
+              <span className="domain-section-count">{managedDomains.length} {text.domains.domain}</span>
             </div>
           </DataTableToolbar>
         {domains.isLoading ? (
@@ -302,14 +348,18 @@ export function DomainManagementPage({ user }: { user: User }) {
         ) : domains.isError ? (
           <EmptyState label={text.domains.domainsError} />
         ) : (
+          <>
           <DataTable
             ariaLabel={text.domains.manageTitle}
             columns={managedColumns}
             hiddenColumnKeys={managedHiddenColumns}
             onHiddenColumnKeysChange={setManagedHiddenColumns}
             sortState={managedSortState}
-            onSortChange={setManagedSortState}
-            rows={sortedManagedDomains.map((domain) => {
+            onSortChange={(nextSort) => {
+              setManagedSortState(nextSort);
+              setManagedPage(1);
+            }}
+            rows={pagedManagedDomains.map((domain) => {
               const canEdit = domain.owner_id === user.id;
               const modeBusy = pendingModeDomainIds.includes(domain.id);
               const inPool = domain.pool_membership === 'in';
@@ -368,11 +418,25 @@ export function DomainManagementPage({ user }: { user: User }) {
             })}
             emptyLabel={text.domains.noDomains}
           />
+          <PaginationControls
+            page={safeManagedPage}
+            totalPages={managedTotalPages}
+            onPageChange={setManagedPage}
+            rowsPerPage={managedPageSize}
+            rowsPerPageOptions={DOMAIN_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={(nextSize) => {
+              setManagedPageSize(nextSize);
+              setManagedPage(1);
+            }}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
+          </>
         )}
         </section>
       {!domains.isLoading && !domains.isError && waitingDomains.length > 0 && (
         <section className="panel admin-table-panel domain-waiting-panel">
           <DataTableToolbar
+            className="table-open-toolbar"
             viewOptions={(
               <DataTableViewOptions
                 columns={waitingColumns}
@@ -397,8 +461,11 @@ export function DomainManagementPage({ user }: { user: User }) {
             hiddenColumnKeys={waitingHiddenColumns}
             onHiddenColumnKeysChange={setWaitingHiddenColumns}
             sortState={waitingSortState}
-            onSortChange={setWaitingSortState}
-            rows={sortedWaitingDomains.map((domain) => {
+            onSortChange={(nextSort) => {
+              setWaitingSortState(nextSort);
+              setWaitingPage(1);
+            }}
+            rows={pagedWaitingDomains.map((domain) => {
               const isConfirming = confirmDeleteId === domain.id;
               const busy = checkWaitingMX.isPending || deleteWaitingDomain.isPending;
               const pendingDelete = pendingDeleteAt(domain);
@@ -458,11 +525,24 @@ export function DomainManagementPage({ user }: { user: User }) {
               };
             })}
           />
+          <PaginationControls
+            page={safeWaitingPage}
+            totalPages={waitingTotalPages}
+            onPageChange={setWaitingPage}
+            rowsPerPage={waitingPageSize}
+            rowsPerPageOptions={DOMAIN_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={(nextSize) => {
+              setWaitingPageSize(nextSize);
+              setWaitingPage(1);
+            }}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
         </section>
       )}
       {!domains.isLoading && !domains.isError && inactiveDomains.length > 0 && (
         <section className="panel admin-table-panel">
           <DataTableToolbar
+            className="table-open-toolbar"
             viewOptions={(
               <DataTableViewOptions
                 columns={inactiveColumns}
@@ -487,8 +567,11 @@ export function DomainManagementPage({ user }: { user: User }) {
             hiddenColumnKeys={inactiveHiddenColumns}
             onHiddenColumnKeysChange={setInactiveHiddenColumns}
             sortState={inactiveSortState}
-            onSortChange={setInactiveSortState}
-            rows={sortedInactiveDomains.map((domain) => ({
+            onSortChange={(nextSort) => {
+              setInactiveSortState(nextSort);
+              setInactivePage(1);
+            }}
+            rows={pagedInactiveDomains.map((domain) => ({
               key: domain.id,
               cells: [
                 <span className="domain-name-cell font-medium" style={{ display: 'inline-block', maxWidth: '100%' }}>{domain.domain}</span>,
@@ -512,47 +595,87 @@ export function DomainManagementPage({ user }: { user: User }) {
               ],
             }))}
           />
+          <PaginationControls
+            page={safeInactivePage}
+            totalPages={inactiveTotalPages}
+            onPageChange={setInactivePage}
+            rowsPerPage={inactivePageSize}
+            rowsPerPageOptions={DOMAIN_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={(nextSize) => {
+              setInactivePageSize(nextSize);
+              setInactivePage(1);
+            }}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
         </section>
       )}
-      <section className="panel admin-table-panel">
-        <DataTableToolbar>
-          <div className="admin-table-toolbar-copy">
+      <section className="panel admin-table-panel donate-growth-panel">
+        <div className="donate-growth-header">
+          <div className="donate-growth-header-main">
             <h2>{text.donate.growthTitle}</h2>
-            <p>
-              {donateBlocked ? text.donate.blockedHint : text.donate.minStay.replace('{days}', String(donateMe.data?.min_stay_days ?? 7))}
-              {' · '}
-              {text.donate.exitCount
-                .replace('{count}', String(donateMe.data?.donate_exit_count ?? 0))
-                .replace('{limit}', String(donateMe.data?.exit_limit ?? 3))}
+            <p className="donate-growth-meta">
+              <span>{donateBlocked ? text.donate.blockedHint : text.donate.minStay.replace('{days}', String(donateMe.data?.min_stay_days ?? 7))}</span>
+              <span className="donate-meta-sep" aria-hidden="true" />
+              <span>
+                {text.donate.exitCount
+                  .replace('{count}', String(donateMe.data?.donate_exit_count ?? 0))
+                  .replace('{limit}', String(donateMe.data?.exit_limit ?? 3))}
+              </span>
             </p>
           </div>
-        </DataTableToolbar>
-        {(donateMe.data?.ledgers || []).length === 0 ? (
+          {donateLedgers.length > 0 ? (
+            <div className="donate-growth-summary" aria-label={text.donate.growthTitle}>
+              <span className="donate-summary-item">
+                {donateLedgers.length} {text.domains.domain}
+              </span>
+              <span className="donate-meta-sep" aria-hidden="true" />
+              <span className={`donate-summary-item ${totalAvailableDraws > 0 ? 'is-active' : ''}`}>
+                {text.donate.drawsLeft.replace('{count}', String(totalAvailableDraws))}
+              </span>
+            </div>
+          ) : null}
+        </div>
+        {donateLedgers.length === 0 ? (
           <EmptyState label={text.donate.growthEmpty} />
         ) : (
-          <div className="donate-growth">
-            {(donateMe.data?.ledgers || []).map((ledger) => {
-              const stage = machine[ledger.stage];
-              return (
-                <DonateSlotMachine
-                  key={ledger.id}
-                  stage={ledger.stage}
-                  theme={stage?.style?.theme}
-                  domain={ledger.domain}
-                  label={stage?.style?.label || stageLabel(ledger.stage, text)}
-                  growthDays={ledger.growth_days}
-                  promoteAfterDays={stage?.promote_after_days}
-                  drawEveryDays={stage?.draw_every_days}
-                  eligibleFrom={ledger.eligible_from}
-                  prizes={stage?.prizes}
-                  draws={ledger.draws_available}
-                  pending={drawMutation.isPending}
-                  last={lastDraw[ledger.id] || null}
-                  onDraw={() => drawMutation.mutate(ledger.id)}
-                />
-              );
-            })}
-          </div>
+          <>
+            <div className={`donate-growth ${pagedDonateLedgers.length === 1 ? 'is-single' : 'is-grid'}`}>
+              {pagedDonateLedgers.map((ledger) => {
+                const stage = machine[ledger.stage];
+                return (
+                  <DonateSlotMachine
+                    key={ledger.id}
+                    stage={ledger.stage}
+                    theme={stage?.style?.theme}
+                    domain={ledger.domain}
+                    label={stage?.style?.label || stageLabel(ledger.stage, text)}
+                    growthDays={ledger.growth_days}
+                    promoteAfterDays={stage?.promote_after_days}
+                    drawEveryDays={stage?.draw_every_days}
+                    eligibleFrom={ledger.eligible_from}
+                    prizes={stage?.prizes}
+                    draws={ledger.draws_available}
+                    pending={drawMutation.isPending}
+                    last={lastDraw[ledger.id] || null}
+                    onDraw={() => drawMutation.mutate(ledger.id)}
+                  />
+                );
+              })}
+            </div>
+            <PaginationControls
+              className="donate-growth-pagination"
+              page={safeDonatePage}
+              totalPages={donateTotalPages}
+              onPageChange={setDonatePage}
+              rowsPerPage={donatePageSize}
+              rowsPerPageOptions={DONATE_PAGE_SIZE_OPTIONS}
+              onRowsPerPageChange={(nextSize) => {
+                setDonatePageSize(nextSize);
+                setDonatePage(1);
+              }}
+              rowsPerPageLabel={text.common.rowsPerPage}
+            />
+          </>
         )}
       </section>
       </div>

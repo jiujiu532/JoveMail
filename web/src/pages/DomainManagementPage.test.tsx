@@ -136,4 +136,75 @@ describe('DomainManagementPage donate axis', () => {
     });
     expect(container.textContent).toContain('管理我的 DNS 提供商');
   });
+
+  it('paginates managed domains and donate growth ledgers', async () => {
+    const manyDomains: Domain[] = Array.from({ length: 12 }, (_, index) => ({
+      ...DOMAIN,
+      id: 100 + index,
+      domain: `d${String(index + 1).padStart(2, '0')}.example.test`,
+      pool_membership: index < 8 ? 'in' : 'none'
+    }));
+    const manyLedgers = Array.from({ length: 8 }, (_, index) => ({
+      id: 200 + index,
+      domain_id: 100 + index,
+      user_id: USER.id,
+      status: 'active',
+      domain: `d${String(index + 1).padStart(2, '0')}.example.test`,
+      stage: (index % 3 === 0 ? 'junior' : index % 3 === 1 ? 'middle' : 'senior') as 'junior' | 'middle' | 'senior',
+      growth_days: index * 7,
+      draws_available: index % 2,
+      eligible_from: '2026-01-01T00:00:00Z',
+      created_at: '2026-01-01T00:00:00Z'
+    }));
+    const meWithLedgers: DonateMe = {
+      ...ME,
+      donate_blocked: false,
+      donate_exit_count: 0,
+      ledgers: manyLedgers
+    };
+    fetchDonateMe.mockResolvedValue(meWithLedgers);
+    client.setQueryData(queryKeys.domains.all, manyDomains);
+    client.setQueryData(queryKeys.donate.me, meWithLedgers);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DomainManagementPage user={USER} />
+        </QueryClientProvider>
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 默认每页 10 条域名 + 每页 6 条捐域成长
+    expect(container.textContent).toContain('d01.example.test');
+    expect(container.textContent).not.toContain('d11.example.test');
+    expect(container.querySelectorAll('.donate-slot').length).toBe(6);
+
+    const paginations = container.querySelectorAll('nav.pagination');
+    expect(paginations.length).toBe(2);
+
+    // 切换到域名表第 2 页
+    const domainPage2 = Array.from(paginations[0].querySelectorAll('button.pagination-page')).find(
+      (btn) => btn.textContent?.trim() === '2'
+    ) as HTMLButtonElement | undefined;
+    expect(domainPage2).toBeTruthy();
+    await act(async () => {
+      domainPage2!.click();
+    });
+    expect(container.textContent).toContain('d11.example.test');
+    expect(container.textContent).toContain('d12.example.test');
+
+    // 切换到捐域成长第 2 页
+    const donatePage2 = Array.from(paginations[1].querySelectorAll('button.pagination-page')).find(
+      (btn) => btn.textContent?.trim() === '2'
+    ) as HTMLButtonElement | undefined;
+    expect(donatePage2).toBeTruthy();
+    await act(async () => {
+      donatePage2!.click();
+    });
+    expect(container.querySelectorAll('.donate-slot').length).toBe(2);
+  });
 });

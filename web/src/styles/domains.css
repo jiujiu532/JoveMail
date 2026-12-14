@@ -22,6 +22,19 @@
   gap: 0.5rem;
 }
 
+.domain-section-copy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.65rem;
+}
+
+.domain-section-count {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .domain-waiting-panel {
   margin-top: 0.85rem;
 }

@@ -91,32 +91,30 @@ export function PaginationControls({
           {pageLabel(safePage)}
         </span>
       )}
-      {safeTotal > 1 ? (
-        <div className="pagination-controls">
-          <button className="pagination-btn" type="button" disabled={safePage <= 1} onClick={() => goToPage(1)} title={pageLabel(1)} aria-label={pageLabel(1)}>
-            <ChevronsLeft size={15} aria-hidden="true" />
-            <span className="sr-only">{pageLabel(1)}</span>
-          </button>
-          <button className="pagination-btn" type="button" disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)} title={text.dashboard.prev} aria-label={text.dashboard.prev}>
-            <ChevronLeft size={15} aria-hidden="true" />
-            <span className="sr-only">{text.dashboard.prev}</span>
-          </button>
-          <div className="pagination-pages pagination-pages-full">
-            {renderPageItems(pageItems, 'full')}
-          </div>
-          <div className="pagination-pages pagination-pages-compact">
-            {renderPageItems(compactPageItems, 'compact')}
-          </div>
-          <button className="pagination-btn" type="button" disabled={safePage >= safeTotal} onClick={() => goToPage(safePage + 1)} title={text.dashboard.next} aria-label={text.dashboard.next}>
-            <ChevronRight size={15} aria-hidden="true" />
-            <span className="sr-only">{text.dashboard.next}</span>
-          </button>
-          <button className="pagination-btn" type="button" disabled={safePage >= safeTotal} onClick={() => goToPage(safeTotal)} title={pageLabel(safeTotal)} aria-label={pageLabel(safeTotal)}>
-            <ChevronsRight size={15} aria-hidden="true" />
-            <span className="sr-only">{pageLabel(safeTotal)}</span>
-          </button>
+      <div className="pagination-controls">
+        <button className="pagination-btn" type="button" disabled={safePage <= 1} onClick={() => goToPage(1)} title={pageLabel(1)} aria-label={pageLabel(1)}>
+          <ChevronsLeft size={15} aria-hidden="true" />
+          <span className="sr-only">{pageLabel(1)}</span>
+        </button>
+        <button className="pagination-btn" type="button" disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)} title={text.dashboard.prev} aria-label={text.dashboard.prev}>
+          <ChevronLeft size={15} aria-hidden="true" />
+          <span className="sr-only">{text.dashboard.prev}</span>
+        </button>
+        <div className="pagination-pages pagination-pages-full">
+          {renderPageItems(pageItems, 'full')}
         </div>
-      ) : null}
+        <div className="pagination-pages pagination-pages-compact">
+          {renderPageItems(compactPageItems, 'compact')}
+        </div>
+        <button className="pagination-btn" type="button" disabled={safePage >= safeTotal} onClick={() => goToPage(safePage + 1)} title={text.dashboard.next} aria-label={text.dashboard.next}>
+          <ChevronRight size={15} aria-hidden="true" />
+          <span className="sr-only">{text.dashboard.next}</span>
+        </button>
+        <button className="pagination-btn" type="button" disabled={safePage >= safeTotal} onClick={() => goToPage(safeTotal)} title={pageLabel(safeTotal)} aria-label={pageLabel(safeTotal)}>
+          <ChevronsRight size={15} aria-hidden="true" />
+          <span className="sr-only">{pageLabel(safeTotal)}</span>
+        </button>
+      </div>
     </nav>
   );
 }
