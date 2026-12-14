@@ -154,19 +154,20 @@
   padding-inline: 1.1rem;
 }
 
-/* 桌面端收件工作区与三段式锁高台账页（域名邮箱 / 高级邮箱 / 公共邮箱 / 远程工作区 / 外部邮箱）锁死视口高度，仅中间数据区局部滚动 */
+/* 桌面端收件工作区与三段式锁高台账页（域名邮箱 / 高级邮箱 / 公共邮箱 / 远程工作区 / 外部邮箱 / 分享链接 / API 密钥 / Webhooks）锁死视口高度，仅中间数据区局部滚动 */
 @media (min-width: 1024px) {
   .app-inset-content:has(.remote-workspace-page),
   .app-inset-content:has(.inbox-layout),
-  .app-inset-content:has(.external-account-page) {
+  .app-inset-content:has(.console-list-page) {
     overflow: hidden;
     display: flex;
     flex-direction: column;
     padding: 0.75rem 1rem;
   }
 
-  /* 外部邮箱直接使用 .app-inset 作为外层大圆角页容器，去除外层内边距以让底部分页细线全幅贯通左右 */
-  .app-inset-content:has(.external-account-page) {
+  /* 列表台账页与收件工作区直接使用 .app-inset 作为唯一外层大圆角容器，零多余内边距套壳 */
+  .app-inset-content:has(.console-list-page),
+  .app-inset-content:has(.inbox-layout) {
     padding: 0;
   }
 
@@ -175,9 +176,9 @@
   .app-inset-content:has(.remote-workspace-page) .page-transition-wrapper > *,
   .app-inset-content:has(.inbox-layout) > *,
   .app-inset-content:has(.inbox-layout) .page-transition-wrapper,
-  .app-inset-content:has(.external-account-page) > *,
-  .app-inset-content:has(.external-account-page) .page-transition-wrapper,
-  .app-inset-content:has(.external-account-page) .page-transition-wrapper > * {
+  .app-inset-content:has(.console-list-page) > *,
+  .app-inset-content:has(.console-list-page) .page-transition-wrapper,
+  .app-inset-content:has(.console-list-page) .page-transition-wrapper > * {
     min-height: 0;
     flex: 1 1 0;
     height: 100%;

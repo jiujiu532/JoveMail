@@ -3214,14 +3214,18 @@
   }
 }
 
-/* ========== 外部邮箱 DawmUI 标准三段式工作台（直接复用 .app-inset 外框，固定页眉+工具栏+底部分页，仅中间数据表格滚动） ========== */
+/* ========== 全站统一 DawmUI 三段式锁高台账页（直接复用 .app-inset，固定页眉/KPI/工具栏/底部分页，仅中间表格滚动） ========== */
+.console-list-page,
 .external-account-page {
   display: flex;
   flex-direction: column;
   gap: 0;
   min-height: 0;
+  width: 100%;
+  min-width: 0;
 }
 
+.console-list-shell,
 .external-page-card {
   display: flex;
   flex: 1 1 0;
@@ -3234,6 +3238,7 @@
   overflow: visible;
 }
 
+.console-list-head,
 .external-card-head {
   flex: 0 0 auto;
   display: flex;
@@ -3245,6 +3250,7 @@
   background: transparent;
 }
 
+.console-list-title,
 .external-hub-title {
   display: inline-flex;
   align-items: center;
@@ -3252,6 +3258,7 @@
   min-width: 0;
 }
 
+.console-list-title h1,
 .external-hub-title h1 {
   margin: 0;
   font-size: 1.25rem;
@@ -3259,6 +3266,19 @@
   line-height: 1.3;
   letter-spacing: -0.015em;
   color: var(--foreground);
+}
+
+.console-list-head-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.console-list-head-actions > :is(.ui-button, .btn-primary, .btn-secondary, .icon-btn) {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  line-height: 1;
 }
 
 .external-hub-controls {
@@ -3296,6 +3316,7 @@
   line-height: 1;
 }
 
+.console-list-body,
 .external-card-body {
   display: flex;
   flex: 1 1 0;
@@ -3305,7 +3326,19 @@
   padding: 0.9rem 1.5rem 1rem;
 }
 
-/* 第一块：固定不动的独立圆角工具栏框（0.75rem 圆角，直接落在 .app-inset 上） */
+.console-list-body > .table-summary-strip {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.console-list-body > .table-summary-strip .table-summary-card {
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--border) 82%, transparent);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 第一块：固定不动的独立圆角工具栏框（支持常规筛选态与批量勾选态原位无跳动切换） */
+.console-list-toolbar,
 .external-toolbar-box {
   flex: 0 0 auto;
   display: flex;
@@ -3313,32 +3346,108 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.65rem;
+  min-height: 3.375rem;
   padding: 0.55rem 0.75rem;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 0.75rem;
   background: var(--panel);
   box-shadow: var(--shadow-sm);
+  transition: background-color 180ms ease, border-color 180ms ease;
 }
 
+.console-list-toolbar.is-selection-mode,
+.external-toolbar-box.is-selection-mode {
+  border-color: color-mix(in srgb, var(--focus) 36%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 56%, var(--panel));
+}
+
+.toolbar-selection-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.toolbar-selection-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.75rem;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--focus) 14%, var(--panel));
+  color: var(--focus);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar-selection-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+}
+
+.toolbar-selection-right > :is(.ui-button, .btn-primary, .btn-secondary, .btn-danger) {
+  height: 2.125rem;
+  line-height: 1;
+}
+
+.console-list-toolbar-left,
 .external-toolbar-left {
   display: flex;
   flex: 1 1 15rem;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
   min-width: 0;
 }
 
+.console-list-toolbar-right,
+.external-toolbar-right {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.console-list-toolbar-search,
 .external-toolbar-search {
   flex: 1 1 9.5rem;
-  max-width: 15.5rem;
+  max-width: 16.5rem;
   min-width: 8.5rem;
   height: 2.125rem;
   background: color-mix(in srgb, var(--background) 55%, var(--panel));
 }
 
+.console-list-toolbar-search input,
 .external-toolbar-search input {
   height: 100%;
+}
+
+.console-list-toolbar-utils,
+.external-toolbar-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.console-list-toolbar-utils .data-table-view-trigger,
+.external-toolbar-utils .data-table-view-trigger {
+  height: 2.125rem;
+  background: var(--panel);
+}
+
+.console-list-toolbar-utils > .icon-btn,
+.external-toolbar-utils > .icon-btn {
+  width: 2.125rem;
+  height: 2.125rem;
+  min-height: 2.125rem;
+  background: var(--panel);
 }
 
 .external-status-filter {
@@ -3400,6 +3509,7 @@
 }
 
 /* 第二块：唯一可滚动的独立圆角数据表格框（单层细描边、内嵌粘性表头与克制滚动条） */
+.console-list-table-box,
 .external-table-box {
   display: flex;
   flex: 1 1 0;
@@ -3412,6 +3522,7 @@
   overflow: hidden;
 }
 
+.console-list-table-box .data-table-shell,
 .external-table-box .data-table-shell {
   flex: 1 1 0;
   min-height: 0;
@@ -3422,10 +3533,12 @@
   background: transparent;
 }
 
+.console-list-table-box .data-table tbody tr:last-child td,
 .external-table-box .data-table tbody tr:last-child td {
   border-bottom: 0;
 }
 
+.console-list-table-box .data-table-mobile-empty,
 .external-table-box .data-table-mobile-empty {
   border: 0;
   border-radius: 0;
@@ -3487,6 +3600,7 @@
 }
 
 /* 第三块：固定在 .app-inset 底部的全幅贯通 1px 超细线分页器（绝不再套圆角框） */
+.console-list-pager-bar,
 .external-pager-bar {
   flex: 0 0 auto;
   border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
@@ -3494,10 +3608,84 @@
   padding: 0.75rem 1.5rem;
 }
 
+.console-list-pager-bar .pagination,
 .external-pager-bar .external-pagination {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
+}
+
+/* ApiKeysTable 内嵌分页器反向抵消 .console-list-body 内边距，保持 100% 全幅贯通左右 */
+.console-list-body > .api-keys-inline-pager {
+  margin: 0.25rem -1.5rem -1rem;
+}
+
+@media (max-width: 1023px) {
+  .console-list-body > .api-keys-inline-pager {
+    margin: 0.25rem calc(var(--inset-pad-x, 1rem) * -1) -1rem;
+  }
+}
+
+/* 提取规则页：去掉外层 .ui-panel 套壳大框，直接落在 .app-inset 上，减少嵌套至 <= 2 层 */
+.extractor-page-flat {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.extractor-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.extractor-page-head h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--foreground);
+}
+
+.extractor-page-flat .extractor-composer,
+.extractor-page-flat .extractor-sandbox {
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  box-shadow: var(--shadow-sm);
+}
+
+.extractor-page-flat .extractor-presets-block {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.extractor-page-flat .extractor-list-card {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 0.85rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.extractor-page-flat .extractor-list-toolbar {
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+}
+
+.extractor-page-flat .extractor-rule-row {
+  background: color-mix(in srgb, var(--soft) 32%, var(--panel));
+}
+
+/* API 密钥表格在 1440px 下收敛进度条宽度避免多余横向滚动条 */
+.api-keys-list-page .quota-thermometer {
+  min-width: 5.75rem;
 }
 
 .external-tool-modal {
@@ -3526,6 +3714,10 @@
 }
 
 @media (max-width: 1023px) {
+  .console-list-shell,
+  .console-list-body,
+  .console-list-table-box,
+  .console-list-table-box .data-table-shell,
   .external-page-card,
   .external-card-body,
   .external-table-box,
@@ -3534,18 +3726,22 @@
     min-height: auto;
   }
 
+  .console-list-table-box .data-table-shell,
   .external-table-box .data-table-shell {
     overflow: visible;
   }
 
+  .console-list-head,
   .external-card-head {
     padding: 0.25rem 0 0;
   }
 
+  .console-list-body,
   .external-card-body {
     padding: 0.85rem 0 1rem;
   }
 
+  .console-list-pager-bar,
   .external-pager-bar {
     margin-inline: calc(var(--inset-pad-x, 1rem) * -1);
     padding: 0.75rem var(--inset-pad-x, 1rem) 0.15rem;
@@ -3558,6 +3754,8 @@
     justify-content: space-between;
   }
 
+  .console-list-toolbar-left,
+  .console-list-toolbar-right,
   .external-toolbar-left,
   .external-toolbar-right {
     width: 100%;
@@ -3565,6 +3763,7 @@
     justify-content: flex-start;
   }
 
+  .console-list-toolbar-search,
   .external-toolbar-search {
     max-width: none;
     flex: 1 1 100%;

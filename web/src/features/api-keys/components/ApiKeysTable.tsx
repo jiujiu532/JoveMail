@@ -3,9 +3,9 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, KeyRound, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { DataTable, DataTableToolbar, DataTableViewOptions, IconButton, QuotaThermometer, SegmentedTabs } from '../../../components/shared';
+import { DataTable, DataTableViewOptions, IconButton, PaginationControls, QuotaThermometer, SegmentedTabs } from '../../../components/shared';
 import type { DataTableColumn, DataTableSortState, SegmentedTabItem } from '../../../components/shared';
-import { Switch } from '../../../components/ui';
+import { Button, Switch } from '../../../components/ui';
 import { copy } from '../../../lib/clipboard';
 import { formatAPIKeyExpiry, relativeTime } from '../../../lib/display';
 import { notifySuccess } from '../../../lib/feedback';
@@ -17,18 +17,20 @@ import type { APIKey } from '../types';
 
 type ApiKeyStatusFilter = 'all' | 'enabled' | 'disabled';
 
+const API_KEY_PAGE_SIZE_OPTIONS = [10, 20, 50];
+
 type ApiKeysTableProps = {
   keys: APIKey[];
   isLoading: boolean;
   isRefreshing?: boolean;
   onRefresh?: () => void;
-  onCreateClick?: () => void;
-  createButtonRef?: RefObject<HTMLButtonElement | null>;
   selectedKeyIds: number[];
   onSelectedKeyIdsChange: Dispatch<SetStateAction<number[]>>;
   deletePending: boolean;
   deletingKeyIds?: number[];
+  deleteTriggerRef?: RefObject<HTMLButtonElement | null>;
   onRequestDelete: (targets: APIKey[], targetElement: HTMLElement | null) => void;
+  onRequestBulkDelete: () => void;
 };
 
 export function ApiKeysTable({
@@ -36,13 +38,13 @@ export function ApiKeysTable({
   isLoading,
   isRefreshing = false,
   onRefresh,
-  onCreateClick,
-  createButtonRef,
   selectedKeyIds,
   onSelectedKeyIdsChange,
   deletePending,
   deletingKeyIds = [],
-  onRequestDelete
+  deleteTriggerRef,
+  onRequestDelete,
+  onRequestBulkDelete
 }: ApiKeysTableProps) {
   const queryClient = useQueryClient();
   const text = useText();
@@ -53,6 +55,8 @@ export function ApiKeysTable({
   const [sortState, setSortState] = useState<DataTableSortState | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<ApiKeyStatusFilter>('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
 
   const statusCounts = useMemo(() => {
@@ -157,7 +161,7 @@ export function ApiKeysTable({
     {
       key: 'select',
       align: 'center',
-      width: '5.5rem',
+      width: '2.75rem',
       hideable: false,
       mobileBadge: true,
       header: (
@@ -173,155 +177,170 @@ export function ApiKeysTable({
             aria-label={text.apiKeys.selectAll}
           />
           <span className="sr-only">{text.apiKeys.selectAll}</span>
-          <span style={{ fontSize: '0.68rem', marginLeft: '0.25rem' }}>{text.apiKeys.selectAll}</span>
         </label>
       )
     },
-    { key: 'name', header: text.apiKeys.name, minWidth: '9rem', sortable: true, sortLabel: String(text.apiKeys.name), mobileTitle: true },
-    { key: 'key', header: text.apiKeys.key, minWidth: '13rem', mobileSubtitle: true },
-    { key: 'enabled', header: text.apiKeys.enabled, align: 'center', width: '6rem', sortable: true, sortLabel: String(text.apiKeys.enabled), mobileBadge: true },
-    { key: 'today', header: text.apiKeys.today, align: 'center', width: '8rem', sortable: true, sortLabel: String(text.apiKeys.today), mobilePriority: 1 },
-    { key: 'total', header: text.apiKeys.total, align: 'center', width: '8rem', sortable: true, sortLabel: String(text.apiKeys.total), mobilePriority: 2 },
-    { key: 'expires', header: text.apiKeys.expires, width: '8rem', sortable: true, sortLabel: String(text.apiKeys.expires), mobilePriority: 3 },
-    { key: 'created', header: text.common.createdAt, width: '8rem', sortable: true, sortLabel: String(text.common.createdAt), mobilePriority: 4 },
-    { key: 'last-used', header: text.apiKeys.lastUsed, width: '8rem', sortable: true, sortLabel: String(text.apiKeys.lastUsed), mobilePriority: 5 },
-    { key: 'actions', role: 'actions', header: text.apiKeys.actions, align: 'right', width: '5rem', hideable: false }
+    { key: 'name', header: text.apiKeys.name, minWidth: '8.5rem', sortable: true, sortLabel: String(text.apiKeys.name), mobileTitle: true },
+    { key: 'key', header: text.apiKeys.key, minWidth: '11.5rem', mobileSubtitle: true },
+    { key: 'enabled', header: text.apiKeys.enabled, align: 'center', width: '4.75rem', sortable: true, sortLabel: String(text.apiKeys.enabled), mobileBadge: true },
+    { key: 'today', header: text.apiKeys.today, align: 'center', width: '6.75rem', sortable: true, sortLabel: String(text.apiKeys.today), mobilePriority: 1 },
+    { key: 'total', header: text.apiKeys.total, align: 'center', width: '7.25rem', sortable: true, sortLabel: String(text.apiKeys.total), mobilePriority: 2 },
+    { key: 'expires', header: text.apiKeys.expires, width: '5.5rem', sortable: true, sortLabel: String(text.apiKeys.expires), mobilePriority: 3 },
+    { key: 'created', header: text.common.createdAt, width: '5.5rem', sortable: true, sortLabel: String(text.common.createdAt), mobilePriority: 4 },
+    { key: 'last-used', header: text.apiKeys.lastUsed, width: '5.5rem', sortable: true, sortLabel: String(text.apiKeys.lastUsed), mobilePriority: 5 },
+    { key: 'actions', role: 'actions', header: text.apiKeys.actions, align: 'right', width: '4rem', hideable: false }
   ], [allKeysSelected, deletePending, filteredKeys.length, someKeysSelected, text, toggleSelectAllKeys]);
   const sortedKeys = useMemo(
     () => sortApiKeys(filteredKeys, sortState),
     [filteredKeys, sortState]
   );
 
-  const isTrulyEmpty = !isLoading && keys.length === 0;
+  const totalPages = Math.max(1, Math.ceil(sortedKeys.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedKeys = useMemo(
+    () => sortedKeys.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [sortedKeys, safePage, pageSize]
+  );
 
   const emptyContent = hasActiveFilter && keys.length > 0 ? (
-    <div className="table-rich-empty">
-      <span className="table-rich-empty-icon" aria-hidden="true">
-        <Search size={20} />
-      </span>
-      <p className="table-rich-empty-title">
+    <div className="external-empty-stage is-compact" role="status" aria-live="polite">
+      <p className="external-empty-title">
         {isZh ? '没有匹配的 API 密钥' : 'No matching API keys'}
       </p>
-      <p className="table-rich-empty-desc">
-        {isZh
-          ? '尝试清空搜索关键词或切换到「全部」状态查看已有密钥。'
-          : 'Try clearing your search term or switching back to All to inspect existing keys.'}
-      </p>
-      <div className="table-rich-empty-actions">
-        <button type="button" className="btn-secondary" onClick={resetFilters}>
-          {text.common.reset}
-        </button>
-      </div>
+      <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
+        {text.common.reset}
+      </Button>
     </div>
   ) : (
-    <div className="table-rich-empty">
-      <span className="table-rich-empty-icon" aria-hidden="true">
-        <KeyRound size={20} />
+    <div className="external-empty-stage" role="status" aria-live="polite">
+      <span className="external-empty-badge" aria-hidden="true">
+        <KeyRound size={18} />
       </span>
-      <p className="table-rich-empty-title">{text.apiKeys.empty}</p>
-      <p className="table-rich-empty-desc">{text.apiKeys.quotaHint}</p>
-      {onCreateClick ? (
-        <div className="table-rich-empty-actions">
-          <button
-            type="button"
-            ref={isTrulyEmpty ? createButtonRef : undefined}
-            data-onboarding-target={isTrulyEmpty ? 'create-api-key' : undefined}
-            className="btn-primary"
-            onClick={onCreateClick}
-          >
-            <KeyRound size={15} />
-            {text.apiKeys.createButton}
-          </button>
-        </div>
-      ) : null}
+      <p className="external-empty-title">{text.apiKeys.empty}</p>
+      <p className="external-empty-desc">{text.apiKeys.quotaHint}</p>
     </div>
   );
 
-  if (isTrulyEmpty) {
-    return (
-      <div className="table-empty-stage" role="status" aria-live="polite">
-        {emptyContent}
-      </div>
-    );
-  }
-
   return (
     <>
-      <DataTableToolbar
-        className="table-open-toolbar"
-        search={(
-          <label className="table-toolbar-search">
-            <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-            <input
-              type="search"
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              placeholder={isZh ? '搜索密钥名称或前缀...' : 'Search key name or prefix...'}
-              aria-label={isZh ? '搜索密钥名称或前缀' : 'Search key name or prefix'}
-            />
-            {searchTerm ? (
-              <button
-                type="button"
-                className="table-toolbar-search-clear"
-                onClick={() => setSearchTerm('')}
-                aria-label={text.common.clear}
-                title={text.common.clear}
+      <div
+        className={`console-list-toolbar ${selectedKeyIds.length > 0 ? 'is-selection-mode' : ''}`}
+        role="toolbar"
+        aria-label={isZh ? 'API 密钥筛选与操作工具栏' : 'API keys toolbar'}
+      >
+        {selectedKeyIds.length > 0 ? (
+          <>
+            <div className="toolbar-selection-left">
+              <span className="toolbar-selection-badge">
+                {isZh ? `已选 ${selectedKeyIds.length} 项` : `${selectedKeyIds.length} selected`}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => onSelectedKeyIdsChange([])}
               >
-                <X size={12} aria-hidden="true" />
-              </button>
-            ) : null}
-          </label>
-        )}
-        filters={(
-          <SegmentedTabs
-            size="sm"
-            className="table-toolbar-filter-tabs"
-            value={statusFilter}
-            items={statusTabs}
-            onValueChange={setStatusFilter}
-            ariaLabel={isZh ? '按状态筛选 API 密钥' : 'Filter API keys by status'}
-          />
-        )}
-        viewOptions={(
-          <div className="table-toolbar-right-group">
-            {onRefresh ? (
-              <button
-                type="button"
-                className="table-toolbar-refresh"
-                onClick={onRefresh}
-                disabled={isRefreshing}
-                aria-label={text.common.refresh}
-                title={text.common.refresh}
+                {isZh ? '取消选择' : 'Clear'}
+              </Button>
+            </div>
+            <div className="toolbar-selection-right">
+              <Button
+                size="sm"
+                variant="danger"
+                ref={deleteTriggerRef}
+                disabled={deletePending}
+                leadingIcon={<Trash2 size={14} />}
+                onClick={onRequestBulkDelete}
               >
-                <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : undefined} aria-hidden="true" />
-                <span>{text.common.refresh}</span>
-              </button>
-            ) : null}
-            <DataTableViewOptions
-              columns={columns}
-              hiddenColumnKeys={hiddenColumnKeys}
-              onHiddenColumnKeysChange={setHiddenColumnKeys}
-              label={text.common.view}
-              menuLabel={isZh ? '显示列' : 'Visible columns'}
-              resetLabel={text.common.reset}
-              emptyLabel={text.common.noToggleColumns}
-            />
-          </div>
+                {text.apiKeys.deleteSelected} ({selectedKeyIds.length})
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="console-list-toolbar-left">
+              <label className="table-toolbar-search console-list-toolbar-search">
+                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(event) => {
+                    setSearchTerm(event.target.value);
+                    setPage(1);
+                  }}
+                  placeholder={isZh ? '搜索密钥名称或前缀...' : 'Search key name or prefix...'}
+                  aria-label={isZh ? '搜索密钥名称或前缀' : 'Search key name or prefix'}
+                />
+                {searchTerm ? (
+                  <button
+                    type="button"
+                    className="table-toolbar-search-clear"
+                    onClick={() => {
+                      setSearchTerm('');
+                      setPage(1);
+                    }}
+                    aria-label={text.common.clear}
+                    title={text.common.clear}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </label>
+              <SegmentedTabs
+                size="sm"
+                className="table-toolbar-filter-tabs"
+                value={statusFilter}
+                items={statusTabs}
+                onValueChange={(next) => {
+                  setStatusFilter(next);
+                  setPage(1);
+                }}
+                ariaLabel={isZh ? '按状态筛选 API 密钥' : 'Filter API keys by status'}
+              />
+            </div>
+            <div className="console-list-toolbar-right">
+              <div className="console-list-toolbar-utils">
+                <DataTableViewOptions
+                  columns={columns}
+                  hiddenColumnKeys={hiddenColumnKeys}
+                  onHiddenColumnKeysChange={setHiddenColumnKeys}
+                  label={text.common.view}
+                  menuLabel={isZh ? '显示列' : 'Visible columns'}
+                  resetLabel={text.common.reset}
+                  emptyLabel={text.common.noToggleColumns}
+                />
+                {onRefresh ? (
+                  <IconButton
+                    title={text.common.refresh}
+                    onClick={onRefresh}
+                    disabled={isRefreshing}
+                    className={isRefreshing ? 'is-pending' : ''}
+                  >
+                    <RefreshCw size={15} />
+                  </IconButton>
+                ) : null}
+              </div>
+            </div>
+          </>
         )}
-      />
-      <DataTable
-      ariaLabel={text.apiKeys.title}
-      columns={columns}
-      hiddenColumnKeys={hiddenColumnKeys}
-      onHiddenColumnKeysChange={setHiddenColumnKeys}
-      sortState={sortState}
-      onSortChange={setSortState}
-      hiddenLabel={text.common.noColumnsSelected}
-      showAllColumnsLabel={text.common.showAllColumns}
-      emptyLabel={emptyContent}
-      loading={isLoading}
-      loadingLabel={text.common.loading}
-      rows={sortedKeys.map((key) => {
+      </div>
+
+      <div className="console-list-table-box">
+        <DataTable
+          ariaLabel={text.apiKeys.title}
+          columns={columns}
+          hiddenColumnKeys={hiddenColumnKeys}
+          onHiddenColumnKeysChange={setHiddenColumnKeys}
+          sortState={sortState}
+          onSortChange={(nextSort) => {
+            setSortState(nextSort);
+            setPage(1);
+          }}
+          hiddenLabel={text.common.noColumnsSelected}
+          showAllColumnsLabel={text.common.showAllColumns}
+          emptyLabel={emptyContent}
+          loading={isLoading}
+          loadingLabel={text.common.loading}
+          rows={pagedKeys.map((key) => {
         const maskedKey = maskAPIKey(key.key_prefix);
         const keyDeleting = deletingKeyIdSet.has(key.id);
         const keyToggling = togglingKeyIdSet.has(key.id);
@@ -381,7 +400,24 @@ export function ApiKeysTable({
           ]
         };
       })}
-      />
+        />
+      </div>
+
+      <div className="console-list-pager-bar api-keys-inline-pager">
+        <PaginationControls
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={sortedKeys.length}
+          onPageChange={setPage}
+          rowsPerPage={pageSize}
+          rowsPerPageOptions={API_KEY_PAGE_SIZE_OPTIONS}
+          onRowsPerPageChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          rowsPerPageLabel={text.common.rowsPerPage}
+        />
+      </div>
     </>
   );
 }

@@ -482,9 +482,9 @@ export function ExternalAccountsPage() {
   );
 
   return (
-    <div className="admin-table-page external-account-page">
-      {/* DawmUI 标准三段式大圆角页容器：一体化页眉 → 独立圆角工具栏框 → 独立圆角数据表格框 → 贯通细线分页器 */}
-      <section className="external-page-card">
+    <div className="console-list-page external-account-page">
+      {/* DawmUI 标准三段式工作台：直接复用 .app-inset，固定页眉与工具栏，仅中间数据表格滚动 */}
+      <section className="console-list-shell external-page-card">
         <header className="external-card-head">
           <div className="external-hub-title">
             <span className="console-hub-title-icon" aria-hidden="true">
@@ -530,120 +530,29 @@ export function ExternalAccountsPage() {
         ) : (
           <>
             <div className="external-card-body">
-              {/* 第一块：独立圆角工具栏框（左筛选，右唯一实心主按钮 + 次要工具 | 视图与刷新） */}
-              <div className="external-toolbar-box" role="toolbar" aria-label={uiCopy.toolbarAria}>
-                <div className="external-toolbar-left">
-                  <label className="table-toolbar-search external-toolbar-search">
-                    <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                    <input
-                      type="search"
-                      value={search}
-                      onChange={(event) => {
-                        setSearch(event.target.value);
-                        setCurrentPage(1);
-                      }}
-                      placeholder={labels.externalSearch}
-                      aria-label={labels.externalSearch}
-                    />
-                    {search ? (
-                      <button
-                        type="button"
-                        className="table-toolbar-search-clear"
-                        onClick={() => {
-                          setSearch('');
-                          setCurrentPage(1);
-                        }}
-                        aria-label={text.common.clear}
-                      >
-                        <X size={13} aria-hidden="true" />
-                      </button>
-                    ) : null}
-                  </label>
-                  <SelectDropdown
-                    size="sm"
-                    className="external-status-filter"
-                    value={statusFilter}
-                    ariaLabel={uiCopy.colStatus}
-                    onChange={(value) => {
-                      setStatusFilter(value as StatusFilter);
-                      setCurrentPage(1);
-                    }}
-                    options={[
-                      { value: 'all', label: uiCopy.statusAll },
-                      { value: 'healthy', label: uiCopy.statusHealthy },
-                      { value: 'reauth', label: uiCopy.statusReauth },
-                      { value: 'error', label: uiCopy.statusError }
-                    ]}
-                  />
-                </div>
-
-                <div className="external-toolbar-right" data-onboarding-target="external-connect">
-                  <div className="external-toolbar-ops">
-                    {activeFamily === 'outlook' ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        leadingIcon={<KeyRound size={14} />}
-                        onClick={() => setAutoAuthModalOpen(true)}
-                      >
-                        {uiCopy.refreshCreds}
-                      </Button>
-                    ) : null}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leadingIcon={<Layers size={14} />}
-                      disabled={activeRows.length === 0}
-                      onClick={() => setRefreshModalOpen(true)}
-                    >
-                      {uiCopy.batchRefresh}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leadingIcon={<Upload size={14} />}
-                      onClick={() => setImportOpen(true)}
-                    >
-                      {uiCopy.batchImport}
-                    </Button>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      leadingIcon={<Plus size={14} />}
-                      onClick={() => setCreateOpen(true)}
-                    >
-                      {uiCopy.importOne}
-                    </Button>
-                  </div>
-                  <span className="external-toolbar-divider" aria-hidden="true" />
-                  <div className="external-toolbar-utils">
-                    <DataTableViewOptions
-                      columns={columns}
-                      hiddenColumnKeys={hiddenColumns}
-                      onHiddenColumnKeysChange={setHiddenColumns}
-                      label={text.common.view}
-                      menuLabel={text.common.toggleColumns}
-                      resetLabel={text.common.reset}
-                    />
-                    <IconButton
-                      title={text.common.refresh}
-                      onClick={() => { void invalidateActive(); }}
-                      className={activeQuery.isFetching ? 'is-pending' : ''}
-                    >
-                      <RefreshCw size={15} />
-                    </IconButton>
-                  </div>
-                </div>
-              </div>
-
-              {/* 第二块：独立圆角数据表格框（含平滑批量操作条、表头、骨架屏与克制无重复按钮空态） */}
-              <div className="external-table-box">
+              {/* 第一块：固定独立圆角工具栏框（勾选行时原位切换为批量操作态，不挤跳下方表格） */}
+              <div
+                className={`external-toolbar-box ${selectedRows.length > 0 ? 'is-selection-mode' : ''}`}
+                role="toolbar"
+                aria-label={selectedRows.length > 0
+                  ? labels.externalSelectedCount.replace('{count}', String(selectedRows.length))
+                  : uiCopy.toolbarAria}
+              >
                 {selectedRows.length > 0 ? (
-                  <div className="external-bulk-bar" role="region" aria-label={labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}>
-                    <span className="external-bulk-count">
-                      {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
-                    </span>
-                    <div className="external-bulk-actions">
+                  <>
+                    <div className="toolbar-selection-left">
+                      <span className="toolbar-selection-badge">
+                        {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setSelectedIds([])}
+                      >
+                        {labels.externalClearSelection}
+                      </Button>
+                    </div>
+                    <div className="toolbar-selection-right">
                       <Button
                         size="sm"
                         variant="secondary"
@@ -669,16 +578,118 @@ export function ExternalAccountsPage() {
                       >
                         {text.common.delete}
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setSelectedIds([])}
-                      >
-                        {labels.externalClearSelection}
-                      </Button>
                     </div>
-                  </div>
-                ) : null}
+                  </>
+                ) : (
+                  <>
+                    <div className="external-toolbar-left">
+                      <label className="table-toolbar-search external-toolbar-search">
+                        <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                        <input
+                          type="search"
+                          value={search}
+                          onChange={(event) => {
+                            setSearch(event.target.value);
+                            setCurrentPage(1);
+                          }}
+                          placeholder={labels.externalSearch}
+                          aria-label={labels.externalSearch}
+                        />
+                        {search ? (
+                          <button
+                            type="button"
+                            className="table-toolbar-search-clear"
+                            onClick={() => {
+                              setSearch('');
+                              setCurrentPage(1);
+                            }}
+                            aria-label={text.common.clear}
+                          >
+                            <X size={13} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </label>
+                      <SelectDropdown
+                        size="sm"
+                        className="external-status-filter"
+                        value={statusFilter}
+                        ariaLabel={uiCopy.colStatus}
+                        onChange={(value) => {
+                          setStatusFilter(value as StatusFilter);
+                          setCurrentPage(1);
+                        }}
+                        options={[
+                          { value: 'all', label: uiCopy.statusAll },
+                          { value: 'healthy', label: uiCopy.statusHealthy },
+                          { value: 'reauth', label: uiCopy.statusReauth },
+                          { value: 'error', label: uiCopy.statusError }
+                        ]}
+                      />
+                    </div>
+
+                    <div className="external-toolbar-right" data-onboarding-target="external-connect">
+                      <div className="external-toolbar-ops">
+                        {activeFamily === 'outlook' ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            leadingIcon={<KeyRound size={14} />}
+                            onClick={() => setAutoAuthModalOpen(true)}
+                          >
+                            {uiCopy.refreshCreds}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          leadingIcon={<Layers size={14} />}
+                          disabled={activeRows.length === 0}
+                          onClick={() => setRefreshModalOpen(true)}
+                        >
+                          {uiCopy.batchRefresh}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          leadingIcon={<Upload size={14} />}
+                          onClick={() => setImportOpen(true)}
+                        >
+                          {uiCopy.batchImport}
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          leadingIcon={<Plus size={14} />}
+                          onClick={() => setCreateOpen(true)}
+                        >
+                          {uiCopy.importOne}
+                        </Button>
+                      </div>
+                      <span className="external-toolbar-divider" aria-hidden="true" />
+                      <div className="external-toolbar-utils">
+                        <DataTableViewOptions
+                          columns={columns}
+                          hiddenColumnKeys={hiddenColumns}
+                          onHiddenColumnKeysChange={setHiddenColumns}
+                          label={text.common.view}
+                          menuLabel={text.common.toggleColumns}
+                          resetLabel={text.common.reset}
+                        />
+                        <IconButton
+                          title={text.common.refresh}
+                          onClick={() => { void invalidateActive(); }}
+                          className={activeQuery.isFetching ? 'is-pending' : ''}
+                        >
+                          <RefreshCw size={15} />
+                        </IconButton>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* 第二块：唯一可滚动的独立圆角数据表格框（粘性表头、骨架屏与克制无重复按钮空态） */}
+              <div className="external-table-box">
 
                 <DataTable
                   ariaLabel={`${text.page['external-accounts']} - ${activeFamilyName}`}

@@ -11,8 +11,9 @@ import { relativeTime } from '../lib/display';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { useCopyState } from '../hooks/useCopyState';
 import { useTableUrlState } from '../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DateTimePicker, DialogShell, EmptyState, IconButton, PaginationControls, SegmentedTabs } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableViewOptions, DateTimePicker, DialogShell, EmptyState, IconButton, PaginationControls, SegmentedTabs } from '../components/shared';
 import type { DataTableColumn, SegmentedTabItem } from '../components/shared';
+import { Button } from '../components/ui';
 import { MailboxList } from './inbox/MailboxList';
 import { MAILBOX_PAGE_SIZE } from './inbox/utils';
 import '../styles/admin.css';
@@ -104,7 +105,6 @@ export function ShareLinksPage() {
   }, [list, normalizedSearch, nowMs, statusFilter, text]);
 
   const hasActiveFilter = Boolean(normalizedSearch) || statusFilter !== 'all';
-  const isTrulyEmpty = !links.isLoading && !links.isError && totalCount === 0 && list.length === 0 && !hasActiveFilter;
   const resetFilters = () => {
     setSearchTerm('');
     setStatusFilter('all');
@@ -143,214 +143,199 @@ export function ShareLinksPage() {
   const rotatingLinkId = rotate.isPending ? rotate.variables?.id : null;
 
   const emptyContent = hasActiveFilter && list.length > 0 ? (
-    <div className="table-rich-empty">
-      <span className="table-rich-empty-icon" aria-hidden="true">
-        <Search size={20} />
-      </span>
-      <p className="table-rich-empty-title">
+    <div className="external-empty-stage is-compact" role="status" aria-live="polite">
+      <p className="external-empty-title">
         {isZh ? '没有匹配的分享链接' : 'No matching share links'}
       </p>
-      <p className="table-rich-empty-desc">
-        {isZh
-          ? '尝试调整关键词或切换状态筛选，查看当前页其他分享链接。'
-          : 'Try adjusting your search query or status filter to see other links on this page.'}
-      </p>
-      <div className="table-rich-empty-actions">
-        <button type="button" className="btn-secondary" onClick={resetFilters}>
-          {text.common.reset}
-        </button>
-      </div>
+      <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
+        {text.common.reset}
+      </Button>
     </div>
   ) : (
-    <div className="table-rich-empty">
-      <span className="table-rich-empty-icon" aria-hidden="true">
-        <Share2 size={20} />
+    <div className="external-empty-stage" role="status" aria-live="polite">
+      <span className="external-empty-badge" aria-hidden="true">
+        <Share2 size={18} />
       </span>
-      <p className="table-rich-empty-title">{text.shareLinks.empty}</p>
-      <p className="table-rich-empty-desc">{text.shareLinks.desc}</p>
-      <div className="table-rich-empty-actions">
-        <button type="button" className="btn-primary" onClick={() => setCreateOpen(true)}>
-          <Share2 size={15} />
-          {isZh ? '创建分享链接' : text.shareLinks.createButton}
-        </button>
-      </div>
+      <p className="external-empty-title">{text.shareLinks.empty}</p>
+      <p className="external-empty-desc">{text.shareLinks.desc}</p>
     </div>
   );
 
   return (
-    <div className="admin-table-page share-links-page">
-      <div className="admin-table-page-header">
-        <div className="admin-table-page-title">
-          <h1>{text.shareLinks.title}</h1>
-        </div>
-        {!isTrulyEmpty ? (
-          <button className="btn-primary admin-table-page-primary" onClick={() => setCreateOpen(true)}>
-            <Share2 size={16} />
-            {text.shareLinks.createButton}
-          </button>
-        ) : null}
-      </div>
+    <div className="console-list-page share-links-page">
+      <section className="console-list-shell">
+        <header className="console-list-head">
+          <div className="console-list-title">
+            <h1>{text.shareLinks.title}</h1>
+          </div>
+          <div className="console-list-head-actions">
+            <Button
+              variant="primary"
+              size="sm"
+              leadingIcon={<Share2 size={15} />}
+              onClick={() => setCreateOpen(true)}
+            >
+              {text.shareLinks.createButton}
+            </Button>
+          </div>
+        </header>
 
-      <section className="panel admin-table-panel">
-        {oneTimeLink && <OneTimeLinkCard link={oneTimeLink} onClose={() => setOneTimeLink(null)} />}
-        <div className="table-summary-strip table-summary-strip-3" aria-label={isZh ? '分享链接指标概览' : 'Share links summary'}>
-          <div className="table-summary-card">
-            <div className="table-summary-head">
-              <span className="table-summary-label">{isZh ? '链接总数' : 'Total Links'}</span>
-              <span className="table-summary-icon" data-tone="primary" aria-hidden="true">
-                <Link2 size={15} />
-              </span>
+        <div className="console-list-body">
+          {oneTimeLink && <OneTimeLinkCard link={oneTimeLink} onClose={() => setOneTimeLink(null)} />}
+          <div className="table-summary-strip table-summary-strip-3" aria-label={isZh ? '分享链接指标概览' : 'Share links summary'}>
+            <div className="table-summary-card">
+              <div className="table-summary-head">
+                <span className="table-summary-label">{isZh ? '链接总数' : 'Total Links'}</span>
+                <span className="table-summary-icon" data-tone="primary" aria-hidden="true">
+                  <Link2 size={15} />
+                </span>
+              </div>
+              <div className="table-summary-value">{totalCount}</div>
+              <div className="table-summary-meta">
+                {isZh ? `当前页 ${list.length} 条` : `${list.length} on page`}
+              </div>
             </div>
-            <div className="table-summary-value">{totalCount}</div>
-            <div className="table-summary-meta">
-              {isZh ? `当前页 ${list.length} 条` : `${list.length} on page`}
+            <div className="table-summary-card">
+              <div className="table-summary-head">
+                <span className="table-summary-label">{isZh ? '生效中' : 'Active'}</span>
+                <span className="table-summary-icon" data-tone="good" aria-hidden="true">
+                  <CheckCircle2 size={15} />
+                </span>
+              </div>
+              <div className="table-summary-value" data-tone={summary.activeCount > 0 ? 'good' : undefined}>
+                {summary.activeCount}
+              </div>
+              <div className="table-summary-meta">
+                {isZh ? `已失效 ${summary.inactiveCount} 条` : `${summary.inactiveCount} inactive`}
+              </div>
+            </div>
+            <div className="table-summary-card">
+              <div className="table-summary-head">
+                <span className="table-summary-label">{isZh ? '累计访问' : 'Total Visits'}</span>
+                <span className="table-summary-icon" data-tone="warn" aria-hidden="true">
+                  <Eye size={15} />
+                </span>
+              </div>
+              <div className="table-summary-value">{summary.totalAccesses}</div>
+              <div className="table-summary-meta">
+                {isZh ? `已设密钥 ${summary.keySetCount} 条` : `${summary.keySetCount} keyed`}
+              </div>
             </div>
           </div>
-          <div className="table-summary-card">
-            <div className="table-summary-head">
-              <span className="table-summary-label">{isZh ? '生效中' : 'Active'}</span>
-              <span className="table-summary-icon" data-tone="good" aria-hidden="true">
-                <CheckCircle2 size={15} />
-              </span>
-            </div>
-            <div className="table-summary-value" data-tone={summary.activeCount > 0 ? 'good' : undefined}>
-              {summary.activeCount}
-            </div>
-            <div className="table-summary-meta">
-              {isZh ? `已失效 ${summary.inactiveCount} 条` : `${summary.inactiveCount} inactive`}
-            </div>
-          </div>
-          <div className="table-summary-card">
-            <div className="table-summary-head">
-              <span className="table-summary-label">{isZh ? '累计访问' : 'Total Visits'}</span>
-              <span className="table-summary-icon" data-tone="warn" aria-hidden="true">
-                <Eye size={15} />
-              </span>
-            </div>
-            <div className="table-summary-value">{summary.totalAccesses}</div>
-            <div className="table-summary-meta">
-              {isZh ? `已设密钥 ${summary.keySetCount} 条` : `${summary.keySetCount} keyed`}
-            </div>
-          </div>
-        </div>
-        {links.isError ? (
-          <EmptyState label={links.error.message} />
-        ) : isTrulyEmpty ? (
-          <div className="table-empty-stage" role="status" aria-live="polite">
-            {emptyContent}
-          </div>
-        ) : (
-          <>
-            <DataTableToolbar
-              className="share-links-toolbar table-open-toolbar"
-              search={(
-                <label className="table-toolbar-search">
-                  <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                  <input
-                    type="search"
-                    value={searchTerm}
-                    onChange={(event) => setSearchTerm(event.target.value)}
-                    placeholder={isZh ? '搜索目标邮箱或 Token 前缀...' : 'Search target email or token prefix...'}
-                    aria-label={isZh ? '搜索目标邮箱或 Token 前缀' : 'Search target email or token prefix'}
-                  />
-                  {searchTerm ? (
-                    <button
-                      type="button"
-                      className="table-toolbar-search-clear"
-                      onClick={() => setSearchTerm('')}
-                      aria-label={text.common.clear}
-                      title={text.common.clear}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                </label>
-              )}
-              filters={(
-                <SegmentedTabs
-                  size="sm"
-                  className="table-toolbar-filter-tabs"
-                  value={statusFilter}
-                  items={statusTabs}
-                  onValueChange={setStatusFilter}
-                  ariaLabel={isZh ? '按状态筛选分享链接' : 'Filter share links by status'}
+
+          <div className="console-list-toolbar" role="toolbar" aria-label={isZh ? '分享链接筛选与操作工具栏' : 'Share links toolbar'}>
+            <div className="console-list-toolbar-left">
+              <label className="table-toolbar-search console-list-toolbar-search">
+                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(event) => setSearchTerm(event.target.value)}
+                  placeholder={isZh ? '搜索目标邮箱或 Token 前缀...' : 'Search target email or token prefix...'}
+                  aria-label={isZh ? '搜索目标邮箱或 Token 前缀' : 'Search target email or token prefix'}
                 />
-              )}
-              viewOptions={(
-                <div className="table-toolbar-right-group">
+                {searchTerm ? (
                   <button
                     type="button"
-                    className="table-toolbar-refresh"
-                    onClick={() => void links.refetch()}
-                    disabled={links.isFetching}
-                    aria-label={text.common.refresh}
-                    title={text.common.refresh}
+                    className="table-toolbar-search-clear"
+                    onClick={() => setSearchTerm('')}
+                    aria-label={text.common.clear}
+                    title={text.common.clear}
                   >
-                    <RefreshCw size={14} className={links.isFetching ? 'animate-spin' : undefined} aria-hidden="true" />
-                    <span>{text.common.refresh}</span>
+                    <X size={12} aria-hidden="true" />
                   </button>
-                  <DataTableViewOptions
-                    columns={shareLinkColumns}
-                    hiddenColumnKeys={hiddenColumnKeys}
-                    onHiddenColumnKeysChange={setHiddenColumnKeys}
-                    label={text.common.view}
-                    menuLabel={isZh ? '显示列' : 'Visible columns'}
-                    resetLabel={text.common.reset}
-                    emptyLabel={text.common.noToggleColumns}
-                  />
-                </div>
-              )}
-            />
-            <DataTable
-              ariaLabel={text.shareLinks.title}
-              columns={shareLinkColumns}
-              hiddenColumnKeys={hiddenColumnKeys}
-              onHiddenColumnKeysChange={setHiddenColumnKeys}
-              hiddenLabel={text.common.noColumnsSelected}
-              showAllColumnsLabel={text.common.showAllColumns}
-              emptyLabel={emptyContent}
-              loading={links.isLoading}
-              loadingLabel={text.common.loading}
-              rows={filteredList.map((link) => ({
-                key: link.id,
-                cells: [
-                  shareTarget(link, text),
-                  <code className="automation-code">{link.token_prefix}</code>,
-                  shareStatus(link, text, nowMs),
-                  link.key_set ? text.common.yes : text.common.no,
-                  formatDateTime(link.expires_at, text.shareLinks.noExpiry),
-                  link.access_count,
-                  link.last_accessed_at ? relativeTime(link.last_accessed_at) : '-',
-                  <div className="table-actions" data-share-link-id={link.id}>
-                    <IconButton title={text.shareLinks.logs} onClick={() => setLogsTarget(link)}>
-                      <ListChecks size={14} />
-                    </IconButton>
-                    <IconButton title={text.shareLinks.rotate} onClick={() => setRotateTarget(link)} disabled={rotatingLinkId === link.id}>
-                      {rotatingLinkId === link.id ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                    </IconButton>
-                    <IconButton title={text.shareLinks.deleteLink} onClick={(event) => {
-                      const row = (event.currentTarget as HTMLElement).closest('tr, .data-table-mobile-card') as HTMLElement | null;
-                      setDissolveTarget(row);
-                      setDeleteTarget(link);
-                    }} disabled={deletingLinkId === link.id}>
-                      {deletingLinkId === link.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-                    </IconButton>
-                  </div>
-                ]
-              }))}
-            />
-            <PaginationControls
-              page={links.data?.page || page}
-              totalPages={links.data?.total_pages || 1}
-              totalItems={links.data?.total}
-              onPageChange={setPage}
-              rowsPerPage={pageSize}
-              rowsPerPageOptions={SHARE_PAGE_SIZE_OPTIONS}
-              onRowsPerPageChange={setPageSize}
-              rowsPerPageLabel={text.common.rowsPerPage}
-            />
-          </>
-        )}
+                ) : null}
+              </label>
+              <SegmentedTabs
+                size="sm"
+                className="table-toolbar-filter-tabs"
+                value={statusFilter}
+                items={statusTabs}
+                onValueChange={setStatusFilter}
+                ariaLabel={isZh ? '按状态筛选分享链接' : 'Filter share links by status'}
+              />
+            </div>
+            <div className="console-list-toolbar-right">
+              <div className="console-list-toolbar-utils">
+                <DataTableViewOptions
+                  columns={shareLinkColumns}
+                  hiddenColumnKeys={hiddenColumnKeys}
+                  onHiddenColumnKeysChange={setHiddenColumnKeys}
+                  label={text.common.view}
+                  menuLabel={isZh ? '显示列' : 'Visible columns'}
+                  resetLabel={text.common.reset}
+                  emptyLabel={text.common.noToggleColumns}
+                />
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={() => void links.refetch()}
+                  disabled={links.isFetching}
+                  className={links.isFetching ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              </div>
+            </div>
+          </div>
+
+          <div className="console-list-table-box">
+            {links.isError ? (
+              <EmptyState label={links.error.message} />
+            ) : (
+              <DataTable
+                ariaLabel={text.shareLinks.title}
+                columns={shareLinkColumns}
+                hiddenColumnKeys={hiddenColumnKeys}
+                onHiddenColumnKeysChange={setHiddenColumnKeys}
+                hiddenLabel={text.common.noColumnsSelected}
+                showAllColumnsLabel={text.common.showAllColumns}
+                emptyLabel={emptyContent}
+                loading={links.isLoading}
+                loadingLabel={text.common.loading}
+                rows={filteredList.map((link) => ({
+                  key: link.id,
+                  cells: [
+                    shareTarget(link, text),
+                    <code className="automation-code">{link.token_prefix}</code>,
+                    shareStatus(link, text, nowMs),
+                    link.key_set ? text.common.yes : text.common.no,
+                    formatDateTime(link.expires_at, text.shareLinks.noExpiry),
+                    link.access_count,
+                    link.last_accessed_at ? relativeTime(link.last_accessed_at) : '-',
+                    <div className="table-actions" data-share-link-id={link.id}>
+                      <IconButton title={text.shareLinks.logs} onClick={() => setLogsTarget(link)}>
+                        <ListChecks size={14} />
+                      </IconButton>
+                      <IconButton title={text.shareLinks.rotate} onClick={() => setRotateTarget(link)} disabled={rotatingLinkId === link.id}>
+                        {rotatingLinkId === link.id ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                      </IconButton>
+                      <IconButton title={text.shareLinks.deleteLink} onClick={(event) => {
+                        const row = (event.currentTarget as HTMLElement).closest('tr, .data-table-mobile-card') as HTMLElement | null;
+                        setDissolveTarget(row);
+                        setDeleteTarget(link);
+                      }} disabled={deletingLinkId === link.id}>
+                        {deletingLinkId === link.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                      </IconButton>
+                    </div>
+                  ]
+                }))}
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={links.data?.page || page}
+            totalPages={links.data?.total_pages || 1}
+            totalItems={links.data?.total ?? totalCount}
+            onPageChange={setPage}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={SHARE_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={setPageSize}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
+        </div>
       </section>
 
       {createOpen && (

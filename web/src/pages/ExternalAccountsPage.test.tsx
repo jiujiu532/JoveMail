@@ -85,13 +85,15 @@ describe('ExternalAccountsPage', () => {
     expect(container.textContent).toContain('刷新凭证');
     expect(container.textContent).not.toContain('尚未托管');
 
-    // 勾选当前行触发批量操作条
+    // 勾选当前行后，顶部工具栏原位切换为批量操作态（不再在表格框内额外顶出批量条）
     const rowCheckbox = container.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!;
     act(() => {
       rowCheckbox.click();
     });
-    expect(container.textContent).toContain('已选 1 项');
-    expect(container.textContent).toContain('导出凭据');
+    const activeToolbar = container.querySelector('.external-toolbar-box.is-selection-mode');
+    expect(activeToolbar?.textContent).toContain('已选 1 项');
+    expect(activeToolbar?.textContent).toContain('导出凭据');
+    expect(container.querySelector('.external-table-box .external-bulk-bar')).toBeNull();
 
     // 统一分页器展示「总计：1」
     const pagination = container.querySelector('nav.pagination');

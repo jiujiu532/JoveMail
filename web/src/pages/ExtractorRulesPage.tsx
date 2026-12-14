@@ -18,9 +18,8 @@ import {
 import { type FormEvent, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { api, postJSON } from '../api';
-import { EmptyState, IconButton, InfoTip, StatusPill, TitleWithHelp } from '../components/shared';
-import { Badge, Button, Input, PageHeader, Panel } from '../components/ui';
-import type { HelpBlock } from '../lib/automationHelp';
+import { EmptyState, IconButton, InfoTip, StatusPill } from '../components/shared';
+import { Badge, Button, Input } from '../components/ui';
 import { copy } from '../lib/clipboard';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
@@ -270,21 +269,6 @@ export function ExtractorRulesPage() {
     [isZh]
   );
 
-  const help = useMemo<HelpBlock>(
-    () => ({
-      title: text.extractorRules.title,
-      summary: text.extractorRules.helpSummary,
-      steps: [
-        text.extractorRules.helpStep1,
-        text.extractorRules.helpStep2,
-        text.extractorRules.helpStep3,
-        text.extractorRules.helpStep4
-      ],
-      tips: [text.extractorRules.helpTip1, text.extractorRules.helpTip2]
-    }),
-    [text]
-  );
-
   const rules = useQuery({
     queryKey: ['extractor-rules'],
     queryFn: () => api<ExtractorRule[]>('/api/extractor-rules')
@@ -382,28 +366,25 @@ export function ExtractorRulesPage() {
   };
 
   return (
-    <div className="automation-page extractor-page">
-      <Panel className="automation-panel extractor-panel">
-        <PageHeader
-          title={<TitleWithHelp title={text.extractorRules.title} help={help} />}
-          actions={
-            <div className="extractor-header-actions">
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon={<RefreshCw size={14} className={rules.isFetching ? 'animate-spin' : ''} />}
-                onClick={() => {
-                  void rules.refetch();
-                }}
-              >
-                {text.common.refresh}
-              </Button>
-            </div>
-          }
-        />
+    <div className="extractor-page-flat">
+      <header className="extractor-page-head">
+        <h1>{text.extractorRules.title}</h1>
+        <div className="console-list-head-actions">
+          <IconButton
+            title={text.common.refresh}
+            onClick={() => {
+              void rules.refetch();
+            }}
+            disabled={rules.isFetching}
+            className={rules.isFetching ? 'is-pending' : ''}
+          >
+            <RefreshCw size={15} />
+          </IconButton>
+        </div>
+      </header>
 
-        {/* 两列工作区：左侧规则构建表单 + 右侧实时正则试匹配沙盒 */}
-        <div className="extractor-workbench">
+      {/* 两列工作区：左侧规则构建表单 + 右侧实时正则试匹配沙盒（直接落在 .app-inset 上，无多余外层大框） */}
+      <div className="extractor-workbench">
           <form
             className="extractor-composer panel-inset"
             data-onboarding-target="extractor-create"
@@ -638,7 +619,7 @@ export function ExtractorRulesPage() {
         </div>
 
         {/* 规则列表工具条与内容区 */}
-        <section className="extractor-list-section">
+        <section className="extractor-list-section extractor-list-card">
           <div className="extractor-list-toolbar">
             <div className="extractor-list-heading">
               <h2 className="extractor-list-title">{uiCopy.listTitle}</h2>
@@ -761,7 +742,6 @@ export function ExtractorRulesPage() {
             </ul>
           )}
         </section>
-      </Panel>
     </div>
   );
 }

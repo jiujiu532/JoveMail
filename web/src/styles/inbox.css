@@ -1411,18 +1411,23 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    max-width: min(100%, 62rem);
-    margin-inline: auto;
+    max-width: none;
+    margin-inline: 0;
     overflow: hidden;
   }
 
   .inbox-column,
   .inbox-detail-pane,
+  .inbox-detail-pane > .panel,
   .mail-detail-panel,
-  .inbox-workspace-pane {
+  .inbox-workspace-pane,
+  .inbox-empty-stage-pane {
     flex: 1 1 0;
     height: 100%;
     min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .inbox-layout.inbox-layout-empty-stage {
@@ -1445,7 +1450,7 @@
     overflow: hidden;
     grid-template-columns: minmax(17.5rem, 21rem) minmax(19rem, 23.5rem) minmax(0, 1fr);
     align-items: stretch;
-    gap: 0.85rem;
+    gap: 0;
   }
 
   .inbox-layout-workspace {
@@ -1456,17 +1461,41 @@
     grid-template-columns: minmax(19rem, 22rem) minmax(0, 1fr);
   }
 
-  .inbox-workspace-pane {
+  /* 桌面分栏直接复用 .app-inset 大圆角外框，栏间以 1px 细竖线自然分隔，零套娃圆角盒 */
+  .inbox-layout > .inbox-column,
+  .inbox-layout > .inbox-detail-pane,
+  .inbox-layout > .inbox-workspace-pane,
+  .inbox-layout > .inbox-empty-stage-pane {
     min-width: 0;
     min-height: 0;
     height: 100%;
     overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 0.85rem;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
     background: var(--panel);
+  }
+
+  .inbox-layout > :not(:last-child) {
+    border-right: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  }
+
+  .inbox-layout > .inbox-column:first-child {
+    background: color-mix(in srgb, var(--soft) 24%, var(--panel));
+  }
+
+  .inbox-layout > .inbox-detail-pane > .panel,
+  .inbox-layout > .inbox-detail-pane > .mail-detail-panel {
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--panel);
+  }
+
+  .inbox-workspace-pane {
     display: flex;
     flex-direction: column;
-    box-shadow: var(--shadow-sm);
   }
 
   .inbox-workspace-pane > .remote-mail-workspace {
