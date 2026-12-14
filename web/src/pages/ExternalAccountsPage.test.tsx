@@ -141,4 +141,28 @@ describe('ExternalAccountsPage', () => {
     expect(tabLabels.some((label) => label.includes('Outlook'))).toBe(true);
     expect(tabLabels.some((label) => label.includes('Gmail'))).toBe(false);
   });
+
+  it('keeps a single primary CTA and table headers in empty state under the three-section shell', async () => {
+    client.setQueryData(remoteMailboxKeys.connections('outlook'), []);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <ExternalAccountsPage />
+        </QueryClientProvider>
+      );
+    });
+
+    expect(container.querySelector('.external-page-card')).toBeTruthy();
+    expect(container.querySelector('.external-toolbar-box')).toBeTruthy();
+    expect(container.querySelector('.external-table-box')).toBeTruthy();
+    expect(container.querySelector('.external-pager-bar')).toBeTruthy();
+    // 空态下保留表头且单屏仅一个「导入账号」主按钮，不重复堆砌第二套按钮
+    expect(container.querySelectorAll('thead th').length).toBeGreaterThanOrEqual(4);
+    const importButtons = Array.from(container.querySelectorAll('button')).filter((btn) =>
+      btn.textContent?.includes('导入账号')
+    );
+    expect(importButtons.length).toBe(1);
+    expect(container.textContent).toContain('还没有导入 Outlook 账号');
+  });
 });

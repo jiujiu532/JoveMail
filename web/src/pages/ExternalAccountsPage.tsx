@@ -21,7 +21,6 @@ import { toast } from 'sonner';
 import {
   ConfirmModal,
   DataTable,
-  DataTableToolbar,
   DataTableViewOptions,
   DialogShell,
   IconButton,
@@ -159,11 +158,12 @@ export function ExternalAccountsPage() {
             selectAll: '全选当前页',
             resetFilters: '重置筛选',
             emptyTitle: (name: string) => `还没有导入 ${name} 账号`,
-            emptyDescOutlook: '支持单个导入、批量导入凭据，或使用「刷新凭证」一键通过密码换取 Outlook 刷新令牌。',
-            emptyDescGmail: '支持单个导入或批量导入 Gmail 应用专用密码 / IMAP 凭据，导入后即可在高级邮箱统一收信。',
+            emptyDescOutlook: '点击上方「导入账号」或「批量导入」接入凭据，也可通过「刷新凭证」一键换取令牌。',
+            emptyDescGmail: '点击上方「导入账号」或「批量导入」接入 Gmail 应用专用密码或 IMAP 凭据。',
             disabledTitle: '管理员暂未开启外部邮箱服务',
             disabledDesc: '请联系管理员在后台「号池与平台管理」中开启外部自绑接入后再使用。',
-            tabsAria: '外部邮箱服务切换'
+            tabsAria: '外部邮箱服务切换',
+            toolbarAria: '外部邮箱筛选与操作工具栏'
           }
         : {
             importOne: 'Import account',
@@ -185,11 +185,12 @@ export function ExternalAccountsPage() {
             selectAll: 'Select all on page',
             resetFilters: 'Reset filters',
             emptyTitle: (name: string) => `No ${name} accounts yet`,
-            emptyDescOutlook: 'Import a single account, batch import credentials, or refresh Outlook tokens via password auto-auth.',
-            emptyDescGmail: 'Import a single account or batch import Gmail app password / IMAP credentials.',
+            emptyDescOutlook: 'Use "Import account" or "Batch import" above, or refresh Outlook tokens via password auto-auth.',
+            emptyDescGmail: 'Use "Import account" or "Batch import" above to add Gmail app password or IMAP credentials.',
             disabledTitle: 'No external mail providers enabled',
             disabledDesc: 'Ask an administrator to enable external self-binding for at least one provider.',
-            tabsAria: 'External mail provider tabs'
+            tabsAria: 'External mail provider tabs',
+            toolbarAria: 'External accounts filter and action toolbar'
           },
     [isZh]
   );
@@ -450,383 +451,372 @@ export function ExternalAccountsPage() {
     [enabledFamilies, gmailRows.length, outlookRows.length, text]
   );
 
+  const hasActiveFilter = search.trim().length > 0 || statusFilter !== 'all';
+
+  const tableEmptyNode = hasActiveFilter && activeRows.length > 0 ? (
+    <div className="external-empty-stage is-compact" role="status" aria-live="polite">
+      <p className="external-empty-title">{labels.externalNoMatch}</p>
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        onClick={() => {
+          setSearch('');
+          setStatusFilter('all');
+          setCurrentPage(1);
+        }}
+      >
+        {uiCopy.resetFilters}
+      </Button>
+    </div>
+  ) : (
+    <div className="external-empty-stage" role="status" aria-live="polite">
+      <span className="external-empty-badge" aria-hidden="true">
+        <Inbox size={18} />
+      </span>
+      <p className="external-empty-title">{uiCopy.emptyTitle(activeFamilyName)}</p>
+      <p className="external-empty-desc">
+        {activeFamily === 'outlook' ? uiCopy.emptyDescOutlook : uiCopy.emptyDescGmail}
+      </p>
+    </div>
+  );
+
   return (
     <div className="admin-table-page external-account-page">
-      {/* 顶层 Hub 风格页头：左标题徽标 + 右侧已开启的外部邮箱服务 Tabs + 读信快捷入口 */}
-      <header className="external-hub-header">
-        <div className="external-hub-title">
-          <span className="console-hub-title-icon" aria-hidden="true">
-            <Mail size={17} />
-          </span>
-          <h1>{text.page['external-accounts']}</h1>
-        </div>
-
-        <div className="external-hub-controls">
-          {tabItems.length > 0 && activeFamily ? (
-            <SegmentedTabs
-              variant="surface"
-              size="md"
-              value={activeFamily}
-              ariaLabel={uiCopy.tabsAria}
-              items={tabItems}
-              onValueChange={(value) => setSelectedFamily(value as RemoteFamily)}
-            />
-          ) : null}
-          <Button
-            variant="secondary"
-            size="sm"
-            trailingIcon={<ArrowRight size={14} />}
-            onClick={() => setPage('advanced-mailboxes')}
-          >
-            {labels.goReadAdvanced}
-          </Button>
-        </div>
-      </header>
-
-      {!activeFamily ? (
-        <section className="panel admin-table-panel external-workspace-panel">
-          <div className="external-empty-card" role="status" aria-live="polite">
-            <span className="external-empty-badge" aria-hidden="true">
-              <Inbox size={19} />
+      {/* DawmUI 标准三段式大圆角页容器：一体化页眉 → 独立圆角工具栏框 → 独立圆角数据表格框 → 贯通细线分页器 */}
+      <section className="external-page-card">
+        <header className="external-card-head">
+          <div className="external-hub-title">
+            <span className="console-hub-title-icon" aria-hidden="true">
+              <Mail size={17} />
             </span>
-            <p className="external-empty-title">{uiCopy.disabledTitle}</p>
-            <p className="external-empty-desc">{uiCopy.disabledDesc}</p>
+            <h1>{text.page['external-accounts']}</h1>
           </div>
-        </section>
-      ) : (
-        <section className="panel admin-table-panel external-workspace-panel">
-          <DataTableToolbar
-            className="table-open-toolbar external-open-toolbar"
-            search={(
-              <label className="table-toolbar-search">
-                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(event) => {
-                    setSearch(event.target.value);
-                    setCurrentPage(1);
-                  }}
-                  placeholder={labels.externalSearch}
-                  aria-label={labels.externalSearch}
-                />
-                {search ? (
-                  <button
-                    type="button"
-                    className="table-toolbar-search-clear"
-                    onClick={() => {
-                      setSearch('');
-                      setCurrentPage(1);
-                    }}
-                    aria-label={text.common.clear}
-                  >
-                    <X size={13} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </label>
-            )}
-            filters={(
-              <SelectDropdown
-                size="sm"
-                className="external-status-filter"
-                value={statusFilter}
-                ariaLabel={uiCopy.colStatus}
-                onChange={(value) => {
-                  setStatusFilter(value as StatusFilter);
-                  setCurrentPage(1);
-                }}
-                options={[
-                  { value: 'all', label: uiCopy.statusAll },
-                  { value: 'healthy', label: uiCopy.statusHealthy },
-                  { value: 'reauth', label: uiCopy.statusReauth },
-                  { value: 'error', label: uiCopy.statusError }
-                ]}
-              />
-            )}
-            actions={(
-              <div className="external-toolbar-actions" data-onboarding-target="external-connect">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  leadingIcon={<Plus size={14} />}
-                  onClick={() => setCreateOpen(true)}
-                >
-                  {uiCopy.importOne}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  leadingIcon={<Upload size={14} />}
-                  onClick={() => setImportOpen(true)}
-                >
-                  {uiCopy.batchImport}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  leadingIcon={<Layers size={14} />}
-                  disabled={activeRows.length === 0}
-                  onClick={() => setRefreshModalOpen(true)}
-                >
-                  {uiCopy.batchRefresh}
-                </Button>
-                {activeFamily === 'outlook' ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leadingIcon={<KeyRound size={14} />}
-                    onClick={() => setAutoAuthModalOpen(true)}
-                  >
-                    {uiCopy.refreshCreds}
-                  </Button>
-                ) : null}
-                <IconButton
-                  title={text.common.refresh}
-                  onClick={() => { void invalidateActive(); }}
-                  className={activeQuery.isFetching ? 'is-pending' : ''}
-                >
-                  <RefreshCw size={15} />
-                </IconButton>
-              </div>
-            )}
-            viewOptions={(
-              <DataTableViewOptions
-                columns={columns}
-                hiddenColumnKeys={hiddenColumns}
-                onHiddenColumnKeysChange={setHiddenColumns}
-                label={text.common.view}
-                menuLabel={text.common.toggleColumns}
-                resetLabel={text.common.reset}
-              />
-            )}
-          />
 
-          {selectedRows.length > 0 ? (
-            <div className="external-bulk-bar" role="region" aria-label={labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}>
-              <span className="text-xs font-semibold text-[var(--foreground)]">
-                {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leadingIcon={<RefreshCw size={13} />}
-                  loading={bulkSync.isPending}
-                  onClick={() => bulkSync.mutate()}
-                >
-                  {labels.externalSyncNow}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leadingIcon={<Download size={13} />}
-                  onClick={() => setExportOpen(true)}
-                >
-                  {labels.externalExportCreds}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  leadingIcon={<Trash2 size={13} />}
-                  onClick={() => setPendingBulkDelete(true)}
-                >
-                  {text.common.delete}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setSelectedIds([])}
-                >
-                  {labels.externalClearSelection}
-                </Button>
+          <div className="external-hub-controls">
+            {tabItems.length > 0 && activeFamily ? (
+              <SegmentedTabs
+                variant="surface"
+                size="md"
+                value={activeFamily}
+                ariaLabel={uiCopy.tabsAria}
+                items={tabItems}
+                onValueChange={(value) => setSelectedFamily(value as RemoteFamily)}
+              />
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              trailingIcon={<ArrowRight size={14} />}
+              onClick={() => setPage('advanced-mailboxes')}
+            >
+              {labels.goReadAdvanced}
+            </Button>
+          </div>
+        </header>
+
+        {!activeFamily ? (
+          <div className="external-card-body">
+            <div className="external-table-box">
+              <div className="external-empty-stage" role="status" aria-live="polite">
+                <span className="external-empty-badge" aria-hidden="true">
+                  <Inbox size={18} />
+                </span>
+                <p className="external-empty-title">{uiCopy.disabledTitle}</p>
+                <p className="external-empty-desc">{uiCopy.disabledDesc}</p>
               </div>
             </div>
-          ) : null}
+          </div>
+        ) : (
+          <>
+            <div className="external-card-body">
+              {/* 第一块：独立圆角工具栏框（左筛选，右唯一实心主按钮 + 次要工具 | 视图与刷新） */}
+              <div className="external-toolbar-box" role="toolbar" aria-label={uiCopy.toolbarAria}>
+                <div className="external-toolbar-left">
+                  <label className="table-toolbar-search external-toolbar-search">
+                    <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={(event) => {
+                        setSearch(event.target.value);
+                        setCurrentPage(1);
+                      }}
+                      placeholder={labels.externalSearch}
+                      aria-label={labels.externalSearch}
+                    />
+                    {search ? (
+                      <button
+                        type="button"
+                        className="table-toolbar-search-clear"
+                        onClick={() => {
+                          setSearch('');
+                          setCurrentPage(1);
+                        }}
+                        aria-label={text.common.clear}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </label>
+                  <SelectDropdown
+                    size="sm"
+                    className="external-status-filter"
+                    value={statusFilter}
+                    ariaLabel={uiCopy.colStatus}
+                    onChange={(value) => {
+                      setStatusFilter(value as StatusFilter);
+                      setCurrentPage(1);
+                    }}
+                    options={[
+                      { value: 'all', label: uiCopy.statusAll },
+                      { value: 'healthy', label: uiCopy.statusHealthy },
+                      { value: 'reauth', label: uiCopy.statusReauth },
+                      { value: 'error', label: uiCopy.statusError }
+                    ]}
+                  />
+                </div>
 
-          {activeRows.length === 0 ? (
-            <div className="table-empty-stage" role="status" aria-live="polite">
-              <div className="external-empty-card is-flat">
-                <span className="external-empty-badge" aria-hidden="true">
-                  <Inbox size={19} />
-                </span>
-                <p className="external-empty-title">{uiCopy.emptyTitle(activeFamilyName)}</p>
-                <p className="external-empty-desc">
-                  {activeFamily === 'outlook' ? uiCopy.emptyDescOutlook : uiCopy.emptyDescGmail}
-                </p>
-                <div className="external-empty-actions-row">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    leadingIcon={<Plus size={14} />}
-                    onClick={() => setCreateOpen(true)}
-                  >
-                    {uiCopy.importOne}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leadingIcon={<Upload size={14} />}
-                    onClick={() => setImportOpen(true)}
-                  >
-                    {uiCopy.batchImport}
-                  </Button>
-                  {activeFamily === 'outlook' ? (
+                <div className="external-toolbar-right" data-onboarding-target="external-connect">
+                  <div className="external-toolbar-ops">
+                    {activeFamily === 'outlook' ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leadingIcon={<KeyRound size={14} />}
+                        onClick={() => setAutoAuthModalOpen(true)}
+                      >
+                        {uiCopy.refreshCreds}
+                      </Button>
+                    ) : null}
                     <Button
                       variant="secondary"
                       size="sm"
-                      leadingIcon={<KeyRound size={14} />}
-                      onClick={() => setAutoAuthModalOpen(true)}
+                      leadingIcon={<Layers size={14} />}
+                      disabled={activeRows.length === 0}
+                      onClick={() => setRefreshModalOpen(true)}
                     >
-                      {uiCopy.refreshCreds}
+                      {uiCopy.batchRefresh}
                     </Button>
-                  ) : null}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leadingIcon={<Upload size={14} />}
+                      onClick={() => setImportOpen(true)}
+                    >
+                      {uiCopy.batchImport}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leadingIcon={<Plus size={14} />}
+                      onClick={() => setCreateOpen(true)}
+                    >
+                      {uiCopy.importOne}
+                    </Button>
+                  </div>
+                  <span className="external-toolbar-divider" aria-hidden="true" />
+                  <div className="external-toolbar-utils">
+                    <DataTableViewOptions
+                      columns={columns}
+                      hiddenColumnKeys={hiddenColumns}
+                      onHiddenColumnKeysChange={setHiddenColumns}
+                      label={text.common.view}
+                      menuLabel={text.common.toggleColumns}
+                      resetLabel={text.common.reset}
+                    />
+                    <IconButton
+                      title={text.common.refresh}
+                      onClick={() => { void invalidateActive(); }}
+                      className={activeQuery.isFetching ? 'is-pending' : ''}
+                    >
+                      <RefreshCw size={15} />
+                    </IconButton>
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : sortedRows.length === 0 ? (
-            <div className="table-empty-stage" role="status" aria-live="polite">
-              <div className="external-empty-card is-flat is-compact">
-                <p className="external-empty-title">{labels.externalNoMatch}</p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setSearch('');
-                    setStatusFilter('all');
-                    setCurrentPage(1);
-                  }}
-                >
-                  {uiCopy.resetFilters}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <DataTable
-              ariaLabel={`${text.page['external-accounts']} - ${activeFamilyName}`}
-              columns={columns}
-              hiddenColumnKeys={hiddenColumns}
-              onHiddenColumnKeysChange={setHiddenColumns}
-              sortState={sortState}
-              onSortChange={(nextSort) => {
-                setSortState(nextSort);
-                setCurrentPage(1);
-              }}
-              rows={pagedRows.map((row) => {
-                const bucket = statusBucketOf(row.status);
-                const checked = selectedIds.includes(row.id);
-                const statusClass = bucket === 'healthy' ? 'status-ok' : bucket === 'reauth' ? 'status-warn' : 'status-bad';
-                const statusLabel =
-                  bucket === 'healthy'
-                    ? labels.externalStatusHealthy
-                    : bucket === 'reauth'
-                      ? labels.externalStatusReauth
-                      : labels.externalStatusError;
-                const isSyncingThis = syncOne.isPending && syncOne.variables?.id === row.id;
 
-                return {
-                  key: row.id,
-                  cells: [
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      aria-label={row.address}
-                      onChange={(event) => toggleSelect(row.id, event.target.checked)}
-                    />,
-                    <div className="external-table-account-cell">
-                      <div className="external-account-title-line">
-                        <span className="truncate font-mono text-sm font-medium text-[var(--foreground)]">
-                          {row.address}
-                        </span>
-                        {row.display_name && row.display_name !== row.address ? (
-                          <span className="truncate text-xs text-[var(--muted)]">{row.display_name}</span>
-                        ) : null}
-                        {(row.tags ?? []).map((tag) => (
-                          <span key={tag.id} className="mail-inline-chip">{tag.name}</span>
-                        ))}
-                      </div>
-                      {row.note ? (
-                        <div className="external-account-meta-line">
-                          <span className="truncate">{row.note}</span>
-                        </div>
-                      ) : null}
-                      {row.last_error ? (
-                        <div className="external-account-error">{row.last_error}</div>
-                      ) : null}
-                    </div>,
-                    <span className={`status-pill ${statusClass}`}>{statusLabel}</span>,
-                    <span className="text-xs text-[var(--muted)] tabular-nums">
-                      {row.last_sync_at
-                        ? relativeTime(row.last_sync_at)
-                        : labels.externalNeverSynced}
-                    </span>,
-                    <div className="table-actions">
-                      <IconButton
-                        title={labels.copyAddress}
-                        onClick={(event) => {
-                          void copy(row.address, {
-                            event,
-                            toastMessage: labels.addressCopied
-                          });
-                        }}
-                      >
-                        <Copy size={14} aria-hidden="true" />
-                      </IconButton>
+              {/* 第二块：独立圆角数据表格框（含平滑批量操作条、表头、骨架屏与克制无重复按钮空态） */}
+              <div className="external-table-box">
+                {selectedRows.length > 0 ? (
+                  <div className="external-bulk-bar" role="region" aria-label={labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}>
+                    <span className="external-bulk-count">
+                      {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
+                    </span>
+                    <div className="external-bulk-actions">
                       <Button
                         size="sm"
-                        variant="ghost"
-                        leadingIcon={<RefreshCw size={13} className={isSyncingThis ? 'animate-spin' : ''} />}
-                        disabled={isSyncingThis}
-                        onClick={() => syncOne.mutate(row)}
+                        variant="secondary"
+                        leadingIcon={<RefreshCw size={13} />}
+                        loading={bulkSync.isPending}
+                        onClick={() => bulkSync.mutate()}
                       >
                         {labels.externalSyncNow}
                       </Button>
-                      <IconButton
-                        title={labels.externalEditMeta}
-                        onClick={() => setDetailTarget({ connection: row, mode: 'metadata' })}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        leadingIcon={<Download size={13} />}
+                        onClick={() => setExportOpen(true)}
                       >
-                        <SlidersHorizontal size={14} aria-hidden="true" />
-                      </IconButton>
-                      <IconButton
-                        title={labels.externalEditCreds}
-                        onClick={() => setDetailTarget({ connection: row, mode: 'credentials' })}
+                        {labels.externalExportCreds}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        leadingIcon={<Trash2 size={13} />}
+                        onClick={() => setPendingBulkDelete(true)}
                       >
-                        <KeyRound size={14} aria-hidden="true" />
-                      </IconButton>
-                      <IconButton
-                        title={labels.externalEditAliases}
-                        onClick={() => setDetailTarget({ connection: row, mode: 'aliases' })}
+                        {text.common.delete}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setSelectedIds([])}
                       >
-                        <Tag size={14} aria-hidden="true" />
-                      </IconButton>
-                      <IconButton
-                        title={text.common.delete}
-                        onClick={() => setPendingDelete(row)}
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </IconButton>
+                        {labels.externalClearSelection}
+                      </Button>
                     </div>
-                  ]
-                };
-              })}
-            />
-          )}
+                  </div>
+                ) : null}
 
-          <PaginationControls
-            page={safePage}
-            totalPages={totalPages}
-            totalItems={sortedRows.length}
-            onPageChange={setCurrentPage}
-            rowsPerPage={pageSize}
-            rowsPerPageOptions={EXTERNAL_PAGE_SIZE_OPTIONS}
-            onRowsPerPageChange={(nextSize) => {
-              setPageSize(nextSize);
-              setCurrentPage(1);
-            }}
-            rowsPerPageLabel={text.common.rowsPerPage}
-          />
-        </section>
-      )}
+                <DataTable
+                  ariaLabel={`${text.page['external-accounts']} - ${activeFamilyName}`}
+                  columns={columns}
+                  hiddenColumnKeys={hiddenColumns}
+                  onHiddenColumnKeysChange={setHiddenColumns}
+                  sortState={sortState}
+                  onSortChange={(nextSort) => {
+                    setSortState(nextSort);
+                    setCurrentPage(1);
+                  }}
+                  loading={activeQuery.isLoading}
+                  error={activeQuery.isError}
+                  onRetry={() => { void activeQuery.refetch(); }}
+                  retryPending={activeQuery.isFetching}
+                  emptyLabel={tableEmptyNode}
+                  rows={pagedRows.map((row) => {
+                    const bucket = statusBucketOf(row.status);
+                    const checked = selectedIds.includes(row.id);
+                    const statusClass = bucket === 'healthy' ? 'status-ok' : bucket === 'reauth' ? 'status-warn' : 'status-bad';
+                    const statusLabel =
+                      bucket === 'healthy'
+                        ? labels.externalStatusHealthy
+                        : bucket === 'reauth'
+                          ? labels.externalStatusReauth
+                          : labels.externalStatusError;
+                    const isSyncingThis = syncOne.isPending && syncOne.variables?.id === row.id;
+
+                    return {
+                      key: row.id,
+                      selected: checked,
+                      cells: [
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={row.address}
+                          onChange={(event) => toggleSelect(row.id, event.target.checked)}
+                        />,
+                        <div className="external-table-account-cell">
+                          <div className="external-account-title-line">
+                            <span className="truncate font-mono text-sm font-medium text-[var(--foreground)]">
+                              {row.address}
+                            </span>
+                            {row.display_name && row.display_name !== row.address ? (
+                              <span className="truncate text-xs text-[var(--muted)]">{row.display_name}</span>
+                            ) : null}
+                            {(row.tags ?? []).map((tag) => (
+                              <span key={tag.id} className="mail-inline-chip">{tag.name}</span>
+                            ))}
+                          </div>
+                          {row.note ? (
+                            <div className="external-account-meta-line">
+                              <span className="truncate">{row.note}</span>
+                            </div>
+                          ) : null}
+                          {row.last_error ? (
+                            <div className="external-account-error">{row.last_error}</div>
+                          ) : null}
+                        </div>,
+                        <span className={`status-pill ${statusClass}`}>{statusLabel}</span>,
+                        <span className="text-xs text-[var(--muted)] tabular-nums">
+                          {row.last_sync_at
+                            ? relativeTime(row.last_sync_at)
+                            : labels.externalNeverSynced}
+                        </span>,
+                        <div className="table-actions">
+                          <IconButton
+                            title={labels.copyAddress}
+                            onClick={(event) => {
+                              void copy(row.address, {
+                                event,
+                                toastMessage: labels.addressCopied
+                              });
+                            }}
+                          >
+                            <Copy size={14} aria-hidden="true" />
+                          </IconButton>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            leadingIcon={<RefreshCw size={13} className={isSyncingThis ? 'animate-spin' : ''} />}
+                            disabled={isSyncingThis}
+                            onClick={() => syncOne.mutate(row)}
+                          >
+                            {labels.externalSyncNow}
+                          </Button>
+                          <IconButton
+                            title={labels.externalEditMeta}
+                            onClick={() => setDetailTarget({ connection: row, mode: 'metadata' })}
+                          >
+                            <SlidersHorizontal size={14} aria-hidden="true" />
+                          </IconButton>
+                          <IconButton
+                            title={labels.externalEditCreds}
+                            onClick={() => setDetailTarget({ connection: row, mode: 'credentials' })}
+                          >
+                            <KeyRound size={14} aria-hidden="true" />
+                          </IconButton>
+                          <IconButton
+                            title={labels.externalEditAliases}
+                            onClick={() => setDetailTarget({ connection: row, mode: 'aliases' })}
+                          >
+                            <Tag size={14} aria-hidden="true" />
+                          </IconButton>
+                          <IconButton
+                            title={text.common.delete}
+                            onClick={() => setPendingDelete(row)}
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                          </IconButton>
+                        </div>
+                      ]
+                    };
+                  })}
+                />
+              </div>
+            </div>
+
+            {/* 第三块：贯通大容器左右的 1px 超细线隔开的全局统一分页器（不套圆角框） */}
+            <div className="external-pager-bar">
+              <PaginationControls
+                className="external-pagination"
+                page={safePage}
+                totalPages={totalPages}
+                totalItems={sortedRows.length}
+                onPageChange={setCurrentPage}
+                rowsPerPage={pageSize}
+                rowsPerPageOptions={EXTERNAL_PAGE_SIZE_OPTIONS}
+                onRowsPerPageChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setCurrentPage(1);
+                }}
+                rowsPerPageLabel={text.common.rowsPerPage}
+              />
+            </div>
+          </>
+        )}
+      </section>
 
       {/* 导入单个账号弹窗 */}
       <ConnectionCreateDialog
@@ -856,7 +846,7 @@ export function ExternalAccountsPage() {
               <h2 id="external-refresh-jobs-title">{uiCopy.refreshModalTitle} · {activeFamilyName}</h2>
               <p id="external-refresh-jobs-desc">{uiCopy.refreshModalDesc}</p>
             </div>
-            <IconButton title={text.common.close} onClick={() => setRefreshModalOpen(false)}>
+            <IconButton className="modal-close-btn" title={text.common.close} onClick={() => setRefreshModalOpen(false)}>
               <X size={16} aria-hidden="true" />
             </IconButton>
           </div>
@@ -884,7 +874,7 @@ export function ExternalAccountsPage() {
               <h2 id="external-auto-auth-title">{uiCopy.autoAuthModalTitle}</h2>
               <p id="external-auto-auth-desc">{uiCopy.autoAuthModalDesc}</p>
             </div>
-            <IconButton title={text.common.close} onClick={() => setAutoAuthModalOpen(false)}>
+            <IconButton className="modal-close-btn" title={text.common.close} onClick={() => setAutoAuthModalOpen(false)}>
               <X size={16} aria-hidden="true" />
             </IconButton>
           </div>

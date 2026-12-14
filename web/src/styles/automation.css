@@ -3214,15 +3214,26 @@
   }
 }
 
-/* ========== 外部邮箱 Hub 顶栏 + 工具栏 + 弹窗工作台（对标套餐与账单 Tabs 风格） ========== */
-.external-hub-header {
+/* ========== 外部邮箱 DawmUI 标准三段式工作台（大圆角页容器 + 独立工具栏框 + 独立表格框 + 贯通细线分页器） ========== */
+.external-page-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 1rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.external-card-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem 1.25rem;
-  padding-bottom: 0.9rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  padding: 0.95rem 1.25rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  background: var(--panel);
 }
 
 .external-hub-title {
@@ -3234,7 +3245,7 @@
 
 .external-hub-title h1 {
   margin: 0;
-  font-size: 1.38rem;
+  font-size: 1.2rem;
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: -0.015em;
@@ -3245,11 +3256,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.6rem;
 }
 
 .external-hub-controls > .ui-button {
-  height: 2.25rem;
+  height: 2.5rem;
+  line-height: 1;
 }
 
 .external-tab-label {
@@ -3275,28 +3287,156 @@
   line-height: 1;
 }
 
-.external-workspace-panel {
-  margin-top: 0.95rem;
+.external-card-body {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem 1rem;
+}
+
+/* 第一块：独立圆角工具栏框（同心圆角 0.75rem） */
+.external-toolbar-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.65rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+}
+
+.external-toolbar-left {
+  display: flex;
+  flex: 1 1 15rem;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.external-toolbar-search {
+  flex: 1 1 9.5rem;
+  max-width: 15.5rem;
+  min-width: 8.5rem;
+  height: 2.125rem;
+  background: var(--panel);
+}
+
+.external-toolbar-search input {
+  height: 100%;
 }
 
 .external-status-filter {
-  min-width: 7.5rem;
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 6.75rem;
 }
 
-.external-toolbar-actions {
+.external-status-filter .select-dropdown-trigger {
+  height: 2.125rem;
+  background: var(--panel);
+}
+
+.external-toolbar-right {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.external-toolbar-ops {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.4rem;
 }
 
-.external-toolbar-actions > .ui-button,
-.external-toolbar-actions > .icon-btn {
-  height: 2.15rem;
+.external-toolbar-ops > .ui-button {
+  height: 2.125rem;
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.external-toolbar-actions > .icon-btn {
-  width: 2.15rem;
+.external-toolbar-divider {
+  width: 1px;
+  height: 1.2rem;
+  flex: none;
+  background: color-mix(in srgb, var(--border-strong) 72%, transparent);
+}
+
+.external-toolbar-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.external-toolbar-utils .data-table-view-trigger {
+  height: 2.125rem;
+  background: var(--panel);
+}
+
+.external-toolbar-utils > .icon-btn {
+  width: 2.125rem;
+  height: 2.125rem;
+  min-height: 2.125rem;
+  background: var(--panel);
+}
+
+/* 第二块：独立圆角数据表格框（单层细描边、无双层套盒） */
+.external-table-box {
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.75rem;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.external-table-box .data-table-shell {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.external-table-box .data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.external-table-box .data-table-mobile-empty {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.external-table-box .external-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin: 0;
+  padding: 0.55rem 0.85rem;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--focus) 24%, var(--border));
+  border-radius: 0;
+  background: color-mix(in srgb, var(--focus-soft) 52%, var(--panel));
+}
+
+.external-bulk-count {
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.external-bulk-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .external-table-account-cell {
@@ -3305,19 +3445,35 @@
   min-width: 0;
 }
 
-.external-empty-card.is-flat {
-  border: 0;
-  background: transparent;
-  padding: 2rem 1rem;
+/* 表格内置克制空态：单层留白，零重复主按钮 */
+.external-empty-stage {
+  display: grid;
+  justify-items: center;
+  gap: 0.45rem;
+  padding: 3rem 1.25rem;
+  text-align: center;
 }
 
-.external-empty-actions-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  margin-top: 0.35rem;
+.external-empty-stage .external-empty-desc {
+  max-width: 38rem;
+}
+
+.external-empty-stage.is-compact {
+  padding: 2.25rem 1.25rem;
+  gap: 0.75rem;
+}
+
+/* 第三块：贯通大容器左右的 1px 超细线分页器（绝不再套圆角框） */
+.external-pager-bar {
+  border-top: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+  background: color-mix(in srgb, var(--soft) 22%, var(--panel));
+  padding: 0.75rem 1.25rem;
+}
+
+.external-pager-bar .external-pagination {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .external-tool-modal {
@@ -3346,13 +3502,41 @@
 }
 
 @media (max-width: 760px) {
+  .external-card-head {
+    padding: 0.85rem 1rem;
+  }
+
+  .external-card-body {
+    padding: 0.85rem 1rem 0.9rem;
+  }
+
+  .external-pager-bar {
+    padding: 0.7rem 1rem;
+  }
+
   .external-hub-controls {
     width: 100%;
     justify-content: space-between;
   }
 
-  .external-toolbar-actions {
+  .external-toolbar-left,
+  .external-toolbar-right {
     width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .external-toolbar-search {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  .external-status-filter {
+    width: 100%;
+  }
+
+  .external-toolbar-divider {
+    display: none;
   }
 }
 
