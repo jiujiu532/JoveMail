@@ -90,7 +90,7 @@ export function ExternalAccountsPage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [toolsFamily, setToolsFamily] = useState<RemoteFamily>('outlook');
   const [toolsMode, setToolsMode] = useState<BulkToolsMode>('auto-auth');
-  const [toolsOpen, setToolsOpen] = useState(true);
+  const [toolsOpen, setToolsOpen] = useState(false);
 
   const uiCopy = useMemo(
     () =>
@@ -346,73 +346,75 @@ export function ExternalAccountsPage() {
           )}
         />
 
-        {/* 顶部操作与紧凑统计摘要条 */}
-        <div className="external-command-strip">
-          <div className="external-bind-row" data-onboarding-target="external-connect">
-            {hostedFamilies.map((family) => (
-              <Button
-                key={family}
-                variant="primary"
-                size="sm"
-                leadingIcon={<Plus size={14} />}
-                onClick={() => setCreateFamily(family)}
-              >
-                {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
-              </Button>
-            ))}
-            {hostedFamilies.map((family) => (
-              <Button
-                key={`import-${family}`}
-                variant="secondary"
-                size="sm"
-                leadingIcon={<Upload size={14} />}
-                onClick={() => setImportFamily(family)}
-              >
-                {labels.externalBatchImport} · {remoteFamilyLabel(family, text)}
-              </Button>
-            ))}
-          </div>
+        {/* 仅在已有自绑号时展示顶部快捷操作与统计摘要条，空态操作统一收口在聚焦空态卡 */}
+        {mineRows.length > 0 ? (
+          <div className="external-command-strip">
+            <div className="external-bind-row" data-onboarding-target="external-connect">
+              {hostedFamilies.map((family) => (
+                <Button
+                  key={family}
+                  variant="primary"
+                  size="sm"
+                  leadingIcon={<Plus size={14} />}
+                  onClick={() => setCreateFamily(family)}
+                >
+                  {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
+                </Button>
+              ))}
+              {hostedFamilies.map((family) => (
+                <Button
+                  key={`import-${family}`}
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<Upload size={14} />}
+                  onClick={() => setImportFamily(family)}
+                >
+                  {labels.externalBatchImport} · {remoteFamilyLabel(family, text)}
+                </Button>
+              ))}
+            </div>
 
-          <div className="external-stats-row" aria-label={uiCopy.statTotal}>
-            <button
-              type="button"
-              className={`external-stat-chip ${statusFilter === 'all' ? 'is-active' : ''}`}
-              onClick={() => setStatusFilter('all')}
-            >
-              <span className="external-stat-label">{uiCopy.statTotal}</span>
-              <span className="external-stat-value">{accountStats.total}</span>
-            </button>
-            <button
-              type="button"
-              className={`external-stat-chip is-good ${statusFilter === 'healthy' ? 'is-active' : ''}`}
-              onClick={() => toggleStatusStat('healthy')}
-            >
-              <span className="external-stat-dot" aria-hidden="true" />
-              <span className="external-stat-label">{uiCopy.statHealthy}</span>
-              <span className="external-stat-value">{accountStats.healthy}</span>
-            </button>
-            <button
-              type="button"
-              className={`external-stat-chip is-warn ${accountStats.reauth > 0 ? 'has-alert' : ''} ${statusFilter === 'reauth' ? 'is-active' : ''}`}
-              onClick={() => toggleStatusStat('reauth')}
-            >
-              <span className="external-stat-dot" aria-hidden="true" />
-              <span className="external-stat-label">{uiCopy.statReauth}</span>
-              <span className="external-stat-value">{accountStats.reauth}</span>
-            </button>
-            {accountStats.error > 0 ? (
+            <div className="external-stats-row" aria-label={uiCopy.statTotal}>
               <button
                 type="button"
-                className={`external-stat-chip is-bad has-alert ${statusFilter === 'error' ? 'is-active' : ''}`}
-                onClick={() => toggleStatusStat('error')}
+                className={`external-stat-chip ${statusFilter === 'all' ? 'is-active' : ''}`}
+                onClick={() => setStatusFilter('all')}
+              >
+                <span className="external-stat-label">{uiCopy.statTotal}</span>
+                <span className="external-stat-value">{accountStats.total}</span>
+              </button>
+              <button
+                type="button"
+                className={`external-stat-chip is-good ${statusFilter === 'healthy' ? 'is-active' : ''}`}
+                onClick={() => toggleStatusStat('healthy')}
               >
                 <span className="external-stat-dot" aria-hidden="true" />
-                <span className="external-stat-label">{uiCopy.statError}</span>
-                <span className="external-stat-value">{accountStats.error}</span>
+                <span className="external-stat-label">{uiCopy.statHealthy}</span>
+                <span className="external-stat-value">{accountStats.healthy}</span>
               </button>
-            ) : null}
+              <button
+                type="button"
+                className={`external-stat-chip is-warn ${accountStats.reauth > 0 ? 'has-alert' : ''} ${statusFilter === 'reauth' ? 'is-active' : ''}`}
+                onClick={() => toggleStatusStat('reauth')}
+              >
+                <span className="external-stat-dot" aria-hidden="true" />
+                <span className="external-stat-label">{uiCopy.statReauth}</span>
+                <span className="external-stat-value">{accountStats.reauth}</span>
+              </button>
+              {accountStats.error > 0 ? (
+                <button
+                  type="button"
+                  className={`external-stat-chip is-bad has-alert ${statusFilter === 'error' ? 'is-active' : ''}`}
+                  onClick={() => toggleStatusStat('error')}
+                >
+                  <span className="external-stat-dot" aria-hidden="true" />
+                  <span className="external-stat-label">{uiCopy.statError}</span>
+                  <span className="external-stat-value">{accountStats.error}</span>
+                </button>
+              ) : null}
+            </div>
           </div>
-        </div>
+        ) : null}
 
         {mineRows.length > 0 ? (
           <div className="external-toolbar">
@@ -504,18 +506,33 @@ export function ExternalAccountsPage() {
             </span>
             <p className="external-empty-title">{labels.externalEmpty}</p>
             <p className="external-empty-desc">{uiCopy.emptySub}</p>
-            <div className="external-empty-actions">
-              {hostedFamilies.map((family) => (
-                <Button
-                  key={`empty-add-${family}`}
-                  variant={family === 'outlook' ? 'primary' : 'secondary'}
-                  size="sm"
-                  leadingIcon={<Plus size={14} />}
-                  onClick={() => setCreateFamily(family)}
-                >
-                  {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
-                </Button>
-              ))}
+            <div className="external-empty-actions" data-onboarding-target="external-connect">
+              <div className="external-empty-actions-primary">
+                {hostedFamilies.map((family) => (
+                  <Button
+                    key={`empty-add-${family}`}
+                    variant="primary"
+                    size="sm"
+                    leadingIcon={<Plus size={14} />}
+                    onClick={() => setCreateFamily(family)}
+                  >
+                    {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
+                  </Button>
+                ))}
+              </div>
+              <div className="external-empty-actions-secondary">
+                {hostedFamilies.map((family) => (
+                  <Button
+                    key={`empty-import-${family}`}
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Upload size={13} />}
+                    onClick={() => setImportFamily(family)}
+                  >
+                    {labels.externalBatchImport} · {remoteFamilyLabel(family, text)}
+                  </Button>
+                ))}
+              </div>
             </div>
           </div>
         ) : filteredRows.length === 0 ? (
@@ -661,16 +678,19 @@ export function ExternalAccountsPage() {
         ) : null}
       </Panel>
 
-      {/* 独立舒展的批量同步与自动授权面板（默认展开，单层收起，无双重折叠） */}
+      {/* 独立批量同步与自动授权面板（默认收起，避免进页占满下半屏与上方空态/列表抢焦点） */}
       <Panel className="automation-panel external-tools-panel">
         <div className="external-tools-header">
           <div className="external-tools-heading">
             <span className="external-tools-icon" aria-hidden="true">
               <Layers size={15} />
             </span>
-            <div className="page-title-with-tip external-tools-title">
-              <span>{labels.externalBulkTools}</span>
-              <InfoTip wide text={labels.externalBulkToolsDesc} />
+            <div className="external-tools-heading-copy">
+              <div className="page-title-with-tip external-tools-title">
+                <span>{labels.externalBulkTools}</span>
+                <InfoTip wide text={labels.externalBulkToolsDesc} />
+              </div>
+              <p className="external-tools-desc">{labels.externalBulkToolsDesc}</p>
             </div>
           </div>
 

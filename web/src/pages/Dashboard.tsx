@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Activity, AlertTriangle, ArrowRight, Globe2, HardDrive, Inbox, KeyRound, MailPlus } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowRight, Globe2, HardDrive, Inbox, MailPlus } from 'lucide-react';
 import { useState } from 'react';
 import type { AppNotification, DomainAvailability, PlanDTO, QuotaUsageItem, User } from '../api';
 import { api, quotaDimensionLabelKey } from '../api';
@@ -63,6 +63,7 @@ export function Dashboard({ user }: { user: User }) {
   const pool = domains.isSuccess && domains.fetchStatus === 'idle' ? publicDomainMetric(domains.data, text.dashboard) : undefined;
 
   const [defaultRange] = useState<DateRangeValue>(() => createPresetDateRange(7));
+  const [mountNow] = useState(() => Date.now());
   const [dateRange, setDateRange] = useState<DateRangeValue>(defaultRange);
   const isDefaultRange = dateRange.start === defaultRange.start && dateRange.end === defaultRange.end;
   const rangeDays = Math.max(1, countDateRangeDays(dateRange));
@@ -110,7 +111,7 @@ export function Dashboard({ user }: { user: User }) {
   const planLabel = user.plan_id == null
     ? text.dashboard.quotaPlanFree
     : (user.plan_name || (currentPlan ? (currentPlan.name || currentPlan.code) : `#${user.plan_id}`));
-  const planExpiry = planExpirySummary(user.plan_expires_at, text);
+  const planExpiry = planExpirySummary(user.plan_expires_at, text, mountNow);
   const urgentNotifications = (notifications.data || []).filter(
     (item) => item.type === 'MX_FAILED' || item.type === 'DOMAIN_EXPIRING' || item.type === 'DOMAIN_EXPIRED',
   );
@@ -154,24 +155,8 @@ export function Dashboard({ user }: { user: User }) {
               className="btn-primary dashboard-quick-btn"
               onClick={() => navigate('inbox')}
             >
-              <Inbox size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>{text.page.inbox}</span>
-            </button>
-            <button
-              type="button"
-              className="btn-secondary dashboard-quick-btn"
-              onClick={() => navigate('domain-management')}
-            >
-              <Globe2 size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>{text.page['domain-management']}</span>
-            </button>
-            <button
-              type="button"
-              className="btn-secondary dashboard-quick-btn"
-              onClick={() => navigate('api-keys')}
-            >
-              <KeyRound size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>{text.page['api-keys']}</span>
+              <MailPlus size={15} strokeWidth={1.85} aria-hidden="true" />
+              <span>{text.dashboard.quickGenerate}</span>
             </button>
           </div>
         </div>
@@ -332,80 +317,74 @@ export function Dashboard({ user }: { user: User }) {
         </div>
       )}
 
-      <div className="dashboard-trends-toolbar">
-        <div className="dashboard-trends-heading">
-          <h2>{text.dashboard.trendsTitle}</h2>
+      <section className="panel dashboard-trends-panel">
+        <div className="dashboard-trends-toolbar">
+          <div className="dashboard-trends-heading">
+            <h2>{text.dashboard.trendsTitle}</h2>
+            <span className="chart-range-pill">{rangePillLabel}</span>
+          </div>
+          <DateRangePicker
+            value={dateRange}
+            onChange={setDateRange}
+            ariaLabel={text.dashboard.trendsRangeAria}
+            align="end"
+          />
         </div>
-        <DateRangePicker
-          value={dateRange}
-          onChange={setDateRange}
-          ariaLabel={text.dashboard.trendsRangeAria}
-          align="end"
-        />
-      </div>
 
-      <div className="dashboard-charts-grid grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <section className="panel chart-panel">
-          <div className="panel-header chart-panel-header">
-            <div>
-              <h2>{text.dashboard.chartMessages}<InfoTip text={rangeHintText} /></h2>
+        <div className="dashboard-charts-grid grid md:grid-cols-2 lg:grid-cols-3">
+          <div className="chart-column">
+            <div className="chart-column-header">
+              <h3>{text.dashboard.chartMessages}<InfoTip text={rangeHintText} /></h3>
             </div>
-            <span className="chart-range-pill">{rangePillLabel}</span>
+            <LineChart
+              data={timeseries.data?.messages || []}
+              labels={timeseries.data?.days || []}
+              color="var(--primary)"
+              unit={text.dashboard.chartUnitMessages}
+              loading={timeseries.isLoading}
+              emptyLabel={text.dashboard.chartEmptyMessages}
+              ariaLabel={text.dashboard.chartMessages}
+            />
           </div>
-          <LineChart
-            data={timeseries.data?.messages || []}
-            labels={timeseries.data?.days || []}
-            color="var(--primary)"
-            unit={text.dashboard.chartUnitMessages}
-            loading={timeseries.isLoading}
-            emptyLabel={text.dashboard.chartEmptyMessages}
-            ariaLabel={text.dashboard.chartMessages}
-          />
-        </section>
-        <section className="panel chart-panel">
-          <div className="panel-header chart-panel-header">
-            <div>
-              <h2>{text.dashboard.chartDomains}<InfoTip text={rangeHintText} /></h2>
+          <div className="chart-column">
+            <div className="chart-column-header">
+              <h3>{text.dashboard.chartDomains}<InfoTip text={rangeHintText} /></h3>
             </div>
-            <span className="chart-range-pill">{rangePillLabel}</span>
+            <LineChart
+              data={timeseries.data?.domains || []}
+              labels={timeseries.data?.days || []}
+              color="var(--good)"
+              unit={text.dashboard.chartUnitDomains}
+              loading={timeseries.isLoading}
+              emptyLabel={text.dashboard.chartEmptyDomains}
+              ariaLabel={text.dashboard.chartDomains}
+            />
           </div>
-          <LineChart
-            data={timeseries.data?.domains || []}
-            labels={timeseries.data?.days || []}
-            color="var(--good)"
-            unit={text.dashboard.chartUnitDomains}
-            loading={timeseries.isLoading}
-            emptyLabel={text.dashboard.chartEmptyDomains}
-            ariaLabel={text.dashboard.chartDomains}
-          />
-        </section>
-        <section className="panel chart-panel">
-          <div className="panel-header chart-panel-header">
-            <div>
-              <h2>{text.dashboard.chartApiCalls}<InfoTip text={rangeHintText} /></h2>
+          <div className="chart-column">
+            <div className="chart-column-header">
+              <h3>{text.dashboard.chartApiCalls}<InfoTip text={rangeHintText} /></h3>
             </div>
-            <span className="chart-range-pill">{rangePillLabel}</span>
+            <LineChart
+              data={timeseries.data?.api_calls || []}
+              labels={timeseries.data?.days || []}
+              color="var(--warn)"
+              unit={text.dashboard.chartUnitCalls}
+              loading={timeseries.isLoading}
+              emptyLabel={text.dashboard.chartEmptyApiCalls}
+              ariaLabel={text.dashboard.chartApiCalls}
+            />
           </div>
-          <LineChart
-            data={timeseries.data?.api_calls || []}
-            labels={timeseries.data?.days || []}
-            color="var(--warn)"
-            unit={text.dashboard.chartUnitCalls}
-            loading={timeseries.isLoading}
-            emptyLabel={text.dashboard.chartEmptyApiCalls}
-            ariaLabel={text.dashboard.chartApiCalls}
-          />
-        </section>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }
 
-function planExpirySummary(value: string | undefined, text: ReturnType<typeof useText>) {
+function planExpirySummary(value: string | undefined, text: ReturnType<typeof useText>, nowMs: number) {
   if (!value) return null;
   const expiry = new Date(value).getTime();
   if (Number.isNaN(expiry)) return null;
-  const diffDays = Math.floor((expiry - Date.now()) / 86_400_000);
+  const diffDays = Math.floor((expiry - nowMs) / 86_400_000);
   if (diffDays < 0) {
     return { label: text.dashboard.planExpired, title: value, urgent: true };
   }

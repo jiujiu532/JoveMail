@@ -1258,7 +1258,7 @@
 .table-summary-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.65rem;
+  gap: 0.75rem;
   margin-bottom: 0.85rem;
 }
 
@@ -1272,89 +1272,81 @@
 
 .table-summary-card {
   display: flex;
+  flex-direction: column;
   min-width: 0;
-  align-items: center;
-  gap: 0.72rem;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 0.68rem;
-  background: color-mix(in srgb, var(--soft) 38%, var(--panel));
-  padding: 0.72rem 0.85rem;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--background) 70%, transparent),
-    var(--shadow-sm);
+  border: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+  padding: 0.82rem 0.95rem;
+  box-shadow: none;
   transition: border-color 160ms ease, background-color 160ms ease;
 }
 
 .table-summary-card:hover {
-  border-color: color-mix(in srgb, var(--border-strong) 90%, transparent);
-  background: color-mix(in srgb, var(--soft) 54%, var(--panel));
+  border-color: color-mix(in srgb, var(--border-strong) 72%, transparent);
+  background: color-mix(in srgb, var(--soft) 60%, var(--panel));
+}
+
+.table-summary-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.42rem;
 }
 
 .table-summary-icon {
   display: inline-grid;
-  width: 2.15rem;
-  height: 2.15rem;
+  width: 1.85rem;
+  height: 1.85rem;
   flex: 0 0 auto;
   place-items: center;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 0.56rem;
-  background: var(--panel);
+  border: 0;
+  border-radius: 0.48rem;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
   color: var(--muted);
 }
 
 .table-summary-icon[data-tone="primary"] {
-  border-color: color-mix(in srgb, var(--primary) 26%, var(--border));
   background: color-mix(in srgb, var(--primary-soft) 72%, var(--panel));
   color: var(--primary);
 }
 
 .table-summary-icon[data-tone="good"] {
-  border-color: color-mix(in srgb, var(--good) 28%, var(--border));
   background: color-mix(in srgb, var(--good) 12%, var(--panel));
   color: var(--good);
 }
 
 .table-summary-icon[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--warn) 30%, var(--border));
   background: color-mix(in srgb, var(--warn) 13%, var(--panel));
   color: var(--warn);
 }
 
 .table-summary-icon[data-tone="bad"] {
-  border-color: color-mix(in srgb, var(--bad) 30%, var(--border));
   background: color-mix(in srgb, var(--bad) 12%, var(--panel));
   color: var(--bad);
 }
 
-.table-summary-body {
-  display: grid;
-  min-width: 0;
-  gap: 0.14rem;
-}
-
 .table-summary-label {
+  min-width: 0;
   color: var(--muted);
   font-size: 0.78rem;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.table-summary-value-row {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  gap: 0.42rem;
-}
-
 .table-summary-value {
+  display: block;
+  min-width: 0;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 1.18rem;
+  font-size: 1.4rem;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.15;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
@@ -1375,24 +1367,58 @@
 }
 
 .table-summary-meta {
+  display: block;
+  min-width: 0;
+  margin-top: 0.25rem;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 400;
-  line-height: 1.25;
+  line-height: 1.35;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 开放式表格工具栏：左侧搜索 + 分段筛选胶囊，右侧刷新 + 视图列控制 */
-.table-open-toolbar {
+/* 开放式表格工具栏：外卡内去重套框，使用轻发丝线分隔 */
+.table-open-toolbar,
+.admin-table-panel > .data-table-toolbar.table-open-toolbar {
   width: 100%;
   flex-wrap: wrap;
   gap: 0.6rem 0.75rem;
-  padding: 0.55rem 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 0.68rem;
-  background: color-mix(in srgb, var(--soft) 32%, var(--panel));
+  padding: 0.1rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+:is(.admin-table-panel, .api-key-panel, .webhooks-panel, .automation-panel) .data-table-shell {
+  border-inline: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:is(.admin-table-panel, .api-key-panel, .webhooks-panel, .automation-panel) .data-table thead th:first-child,
+:is(.admin-table-panel, .api-key-panel, .webhooks-panel, .automation-panel) .data-table thead th:last-child,
+:is(.admin-table-panel, .api-key-panel, .webhooks-panel, .automation-panel) .data-table tbody tr:last-child td:first-child,
+:is(.admin-table-panel, .api-key-panel, .webhooks-panel, .automation-panel) .data-table tbody tr:last-child td:last-child {
+  border-radius: 0;
+}
+
+:is(.admin-table-panel, .api-key-panel, .webhooks-panel, .automation-panel) .data-table-shell + .pagination {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0.75rem;
+}
+
+/* 列表真正为空时的聚焦空态舞台（无空洞表头、无双重套框） */
+.table-empty-stage {
+  display: grid;
+  place-items: center;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 34%, var(--panel));
+  padding: 0.75rem 1rem;
 }
 
 .table-open-toolbar .data-table-toolbar-main {
@@ -1638,8 +1664,9 @@
     gap: 0.5rem;
   }
 
-  .table-open-toolbar {
-    padding: 0.55rem;
+  .table-open-toolbar,
+  .admin-table-panel > .data-table-toolbar.table-open-toolbar {
+    padding: 0.1rem 0;
   }
 
   .table-open-toolbar .data-table-toolbar-search {

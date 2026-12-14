@@ -13,6 +13,7 @@ type WebhookStatusFilter = 'all' | 'enabled' | 'disabled';
 type WebhooksTableProps = {
   endpoints: WebhookEndpointDTO[];
   isLoading: boolean;
+  isTrulyEmpty?: boolean;
   isRefreshing?: boolean;
   onRefresh?: () => void;
   onCreateClick?: () => void;
@@ -28,6 +29,7 @@ type WebhooksTableProps = {
 export function WebhooksTable({
   endpoints,
   isLoading,
+  isTrulyEmpty: isTrulyEmptyProp,
   isRefreshing = false,
   onRefresh,
   onCreateClick,
@@ -134,6 +136,16 @@ export function WebhooksTable({
       ) : null}
     </div>
   );
+
+  const isTrulyEmpty = isTrulyEmptyProp ?? (!isLoading && endpoints.length === 0 && !hasActiveFilter);
+
+  if (isTrulyEmpty) {
+    return (
+      <div className="table-empty-stage" role="status" aria-live="polite">
+        {emptyContent}
+      </div>
+    );
+  }
 
   return (
     <>

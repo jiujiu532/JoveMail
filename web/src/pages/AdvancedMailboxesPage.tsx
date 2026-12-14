@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Copy, MailOpen } from 'lucide-react';
+import { ArrowRight, Copy, KeyRound, MailOpen, PackageOpen, ShieldCheck, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
-import { EmptyState, IconButton, InfoTip } from '../components/shared';
+import { IconButton, InfoTip } from '../components/shared';
 import { Button } from '../components/ui';
 import { ConnectionMessagePanel, type MobileMailStage } from '../features/remote-mailbox/ConnectionMessagePanel';
 import {
@@ -175,6 +175,9 @@ export function AdvancedMailboxesPage() {
     return <PurchasePlaneStatus planes={planes} title={text.page['advanced-mailboxes']} description={text.placeholders.advancedDesc} />;
   }
 
+  const isZh = language === 'zh-CN';
+  const hasSelectedWorkspace = Boolean(selected && selectedFamily);
+
   const workspace =
     selected && selectedFamily ? (
       <ConnectionMessagePanel
@@ -189,34 +192,197 @@ export function AdvancedMailboxesPage() {
           setMobileStage('list');
         }}
       />
-    ) : (
-      <div className="remote-pane-empty remote-pane-empty-main" role="status">
-        <div className="mail-empty-stage">
-          <span className="mail-empty-stage-icon" aria-hidden="true">
-            <MailOpen size={20} strokeWidth={1.75} />
-          </span>
-          <p className="mail-empty-stage-title">{text.inbox.selectMessage}</p>
-          <p className="mail-empty-stage-desc">
-            {activeSource === 'site' ? text.placeholders.siteRentedEmpty : text.placeholders.advancedMineEmpty}
-          </p>
-          {activeSource === 'mine' && mineRows.length === 0 ? (
+    ) : undefined;
+
+  const emptyStage = !hasSelectedWorkspace ? (
+    <div className="mail-stage-canvas" role="status">
+      {activeSource === 'mine' ? (
+        mineRows.length > 0 ? (
+          <>
+            <div className="mail-stage-hero">
+              <span className="mail-stage-badge" aria-hidden="true">
+                <MailOpen size={22} strokeWidth={1.75} />
+              </span>
+              <h3 className="mail-stage-title">{text.inbox.selectMessage}</h3>
+              <p className="mail-stage-desc">
+                {isZh
+                  ? `左侧已有 ${mineRows.length} 个自绑外部账号，点选任意账号即可同步收件箱并阅读正文。`
+                  : `${mineRows.length} self-bound account(s) ready. Pick one on the left to sync and read mail.`}
+              </p>
+            </div>
+            <div className="mail-stage-actions">
+              <Button
+                size="sm"
+                trailingIcon={<ArrowRight size={14} aria-hidden="true" />}
+                onClick={() => {
+                  setSelectedMineId(mineRows[0].id);
+                  setMobileStage('list');
+                }}
+              >
+                {isZh ? '打开首个邮箱' : 'Open first account'}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mail-stage-hero">
+              <span className="mail-stage-badge" aria-hidden="true">
+                <KeyRound size={22} strokeWidth={1.75} />
+              </span>
+              <h3 className="mail-stage-title">
+                {isZh ? '接入你的外部邮箱开始收信' : 'Connect your own mailbox'}
+              </h3>
+              <p className="mail-stage-desc">{text.placeholders.advancedMineEmpty}</p>
+            </div>
+
+            <div className={`mail-stage-cards ${onSale ? '' : 'is-single'}`}>
+              <div className="mail-stage-card">
+                <span className="mail-stage-card-head">
+                  <KeyRound size={15} aria-hidden="true" />
+                  {isZh ? '导入自有 Gmail / Outlook' : 'Import Gmail / Outlook'}
+                </span>
+                <p>
+                  {isZh
+                    ? '前往「外部邮箱」绑定 OAuth 或 IMAP 凭据，绑定后回到此处统一同步读信。'
+                    : 'Bind OAuth or IMAP credentials under External Accounts, then read messages here.'}
+                </p>
+              </div>
+              {onSale ? (
+                <div className="mail-stage-card">
+                  <span className="mail-stage-card-head">
+                    <Sparkles size={15} aria-hidden="true" />
+                    {isZh ? '或租用本站号池' : 'Or use site shelf'}
+                  </span>
+                  <p>
+                    {isZh
+                      ? '无需准备自有凭据，直接切换到本站货架即可按需租用 Outlook 邮箱。'
+                      : 'Switch to the site shelf to rent ready-to-use Outlook mailboxes on demand.'}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="mail-stage-actions">
+              <Button
+                size="sm"
+                trailingIcon={<ArrowRight size={14} aria-hidden="true" />}
+                onClick={() => useAppStore.getState().setPage('external-accounts')}
+              >
+                {text.page['external-accounts']}
+              </Button>
+              {onSale ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setSource('site');
+                    setMobileStage('list');
+                  }}
+                >
+                  {isZh ? '切换到本站货架' : 'Open site shelf'}
+                </Button>
+              ) : null}
+            </div>
+            {offSale ? (
+              <p className="mail-stage-note">
+                {isZh
+                  ? '当前仅开放自绑外部账号读信，请在外部邮箱完成导入。'
+                  : 'Currently self-bound accounts only—import credentials in External Accounts.'}
+              </p>
+            ) : null}
+          </>
+        )
+      ) : siteRows.length > 0 ? (
+        <>
+          <div className="mail-stage-hero">
+            <span className="mail-stage-badge" aria-hidden="true">
+              <MailOpen size={22} strokeWidth={1.75} />
+            </span>
+            <h3 className="mail-stage-title">{text.inbox.selectMessage}</h3>
+            <p className="mail-stage-desc">
+              {isZh
+                ? `左侧已有 ${siteRows.length} 个租用中的邮箱，点选任意邮箱即可拉取新信并查看详情。`
+                : `${siteRows.length} rented mailbox(es) ready. Select one on the left to fetch and read mail.`}
+            </p>
+          </div>
+          <div className="mail-stage-actions">
+            <Button
+              size="sm"
+              trailingIcon={<ArrowRight size={14} aria-hidden="true" />}
+              onClick={() => {
+                setSelectedSiteId(siteRows[0].id);
+                setMobileStage('list');
+              }}
+            >
+              {isZh ? '打开首个邮箱' : 'Open first mailbox'}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="mail-stage-hero">
+            <span className="mail-stage-badge" aria-hidden="true">
+              <PackageOpen size={22} strokeWidth={1.75} />
+            </span>
+            <h3 className="mail-stage-title">
+              {isZh ? '从本站货架租用高级邮箱' : 'Rent a hosted Outlook mailbox'}
+            </h3>
+            <p className="mail-stage-desc">{text.placeholders.siteRentedEmpty}</p>
+          </div>
+
+          <ol className="mail-stage-steps">
+            <li className="mail-stage-step is-current">
+              <div className="mail-stage-step-head">
+                <span className="mail-stage-step-num">01</span>
+                <PackageOpen size={14} className="mail-stage-step-icon" aria-hidden="true" />
+              </div>
+              <p className="mail-stage-step-title">{isZh ? '确认货架数量' : 'Choose quantity'}</p>
+              <p className="mail-stage-step-copy">
+                {isZh ? '在左侧查看当前库存与可申请数量范围' : 'Check current stock and allowed range on the left'}
+              </p>
+            </li>
+            <li className="mail-stage-step">
+              <div className="mail-stage-step-head">
+                <span className="mail-stage-step-num">02</span>
+                <Sparkles size={14} className="mail-stage-step-icon" aria-hidden="true" />
+              </div>
+              <p className="mail-stage-step-title">{isZh ? '一键分配邮箱' : 'Instant assignment'}</p>
+              <p className="mail-stage-step-copy">
+                {isZh ? '下单后立即交付独立 Outlook 邮箱并自动选中' : 'Dedicated Outlook mailboxes are assigned right away'}
+              </p>
+            </li>
+            <li className="mail-stage-step">
+              <div className="mail-stage-step-head">
+                <span className="mail-stage-step-num">03</span>
+                <ShieldCheck size={14} className="mail-stage-step-icon" aria-hidden="true" />
+              </div>
+              <p className="mail-stage-step-title">{isZh ? '同屏同步读信' : 'Sync & read live'}</p>
+              <p className="mail-stage-step-copy">
+                {isZh ? '直接在此工作台同步最新邮件、搜索与复制验证码' : 'Sync new mail, search, and copy codes in one workspace'}
+              </p>
+            </li>
+          </ol>
+
+          <div className="mail-stage-actions">
             <Button
               size="sm"
               variant="secondary"
               trailingIcon={<ArrowRight size={14} aria-hidden="true" />}
               onClick={() => useAppStore.getState().setPage('external-accounts')}
             >
-              {text.page['external-accounts']}
+              {isZh ? '或绑定自有外部邮箱' : 'Or bind external account'}
             </Button>
-          ) : null}
-        </div>
-      </div>
-    );
+          </div>
+        </>
+      )}
+    </div>
+  ) : undefined;
 
   return (
     <MailPlaneLayout
       mobileStep={selected ? (mobileStage === 'detail' ? 'detail' : 'messages') : 'mailboxes'}
       workspace={workspace}
+      emptyStage={emptyStage}
       left={(
         <>
           <div className="panel-header inbox-column-header">
@@ -302,7 +468,9 @@ export function AdvancedMailboxesPage() {
                 <span>{siteRows.length}</span>
               </div>
               {siteRows.length === 0 ? (
-                <EmptyState variant="quiet" label={text.placeholders.siteRentedEmpty} />
+                <div className="mail-left-compact-empty" role="status">
+                  <span>{isZh ? '暂未租用邮箱 · 在上方货架申请' : 'No rented mailboxes · Request above'}</span>
+                </div>
               ) : (
                 <div className="grid gap-1.5">
                   {siteRows.map((row) => {
@@ -354,7 +522,9 @@ export function AdvancedMailboxesPage() {
               )}
             </>
           ) : mineRows.length === 0 ? (
-            <EmptyState variant="quiet" label={text.placeholders.advancedMineEmpty} />
+            <div className="mail-left-compact-empty" role="status">
+              <span>{isZh ? '自绑账号 0 个 · 去外部邮箱导入' : '0 self-bound · Import in External Accounts'}</span>
+            </div>
           ) : (
             <div className="grid gap-1.5">
               {mineRows.map((row) => {

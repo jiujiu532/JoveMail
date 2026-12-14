@@ -2847,9 +2847,8 @@
   gap: 0.25rem;
 }
 
-/* 提取规则与外部邮箱共享精致空态卡 */
-.extractor-empty-card,
-.external-empty-card {
+/* 提取规则空态卡 */
+.extractor-empty-card {
   display: grid;
   justify-items: center;
   gap: 0.5rem;
@@ -2860,9 +2859,21 @@
   text-align: center;
 }
 
+/* 外部邮箱聚焦空态卡：柔和浅底无重虚线套盒，主次操作清晰收口 */
+.external-empty-card {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  padding: 2.35rem 1.25rem;
+  border: 0;
+  border-radius: 0.72rem;
+  background: color-mix(in srgb, var(--soft) 38%, var(--panel));
+  text-align: center;
+}
+
 .extractor-empty-card.is-compact,
 .external-empty-card.is-compact {
-  padding: 1.35rem 1.15rem;
+  padding: 1.4rem 1.15rem;
 }
 
 .extractor-empty-badge,
@@ -2897,10 +2908,18 @@
 
 .external-empty-actions {
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+}
+
+.external-empty-actions-primary,
+.external-empty-actions-secondary {
+  display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.5rem;
-  margin-top: 0.15rem;
 }
 
 /* ---- 外部邮箱页（ExternalAccountsPage）操作摘要条与独立批量工具面板 ---- */
@@ -2910,10 +2929,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.65rem 1rem;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid var(--border);
-  border-radius: 0.7rem;
-  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+  padding: 0 0 0.75rem;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  border-radius: 0;
+  background: transparent;
 }
 
 .external-stats-row {
@@ -3007,7 +3027,13 @@
 .external-tools-heading {
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.external-tools-heading-copy {
+  display: grid;
+  gap: 0.12rem;
   min-width: 0;
 }
 
@@ -3028,6 +3054,14 @@
   font-size: 0.94rem;
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+.external-tools-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.4;
 }
 
 .external-tools-controls {
@@ -3112,9 +3146,9 @@
   align-items: flex-start;
   gap: 0.8rem;
   padding: 1rem 1.05rem;
-  border: 1px dashed var(--border-strong);
-  border-radius: 0.75rem;
-  background: color-mix(in srgb, var(--soft) 40%, var(--panel));
+  border: 0;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
 }
 
 .external-tools-notice-icon {

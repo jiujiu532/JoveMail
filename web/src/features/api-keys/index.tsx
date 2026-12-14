@@ -27,6 +27,7 @@ export function ApiKeysFeature({ user }: { user: User }) {
   const keys = useApiKeysQuery();
   const mailboxStats = useApiKeyMailboxStatsQuery();
   const keyList = useMemo(() => keys.data ?? [], [keys.data]);
+  const isTrulyEmpty = !keys.isLoading && !keys.isError && keyList.length === 0;
   const selectedKeys = keyList.filter((key) => selectedKeyIds.includes(key.id));
   const selectedCount = selectedKeys.length;
   const helperMessages = buildApiKeyHelperMessages(text, user, mailboxStats.data);
@@ -155,93 +156,87 @@ export function ApiKeysFeature({ user }: { user: User }) {
             </span>
           }
           actions={
-            <>
-              {selectedCount > 0 && (
+            !isTrulyEmpty ? (
+              <>
+                {selectedCount > 0 && (
+                  <Button
+                    variant="danger"
+                    ref={deleteTriggerRef}
+                    onClick={() => requestDelete(selectedKeys, null)}
+                    disabled={deleteKeys.isPending}
+                    leadingIcon={<Trash2 size={16} />}
+                  >
+                    {text.apiKeys.deleteSelected} ({selectedCount})
+                  </Button>
+                )}
                 <Button
-                  variant="danger"
-                  ref={deleteTriggerRef}
-                  onClick={() => requestDelete(selectedKeys, null)}
-                  disabled={deleteKeys.isPending}
-                  leadingIcon={<Trash2 size={16} />}
+                  variant="primary"
+                  ref={createTriggerRef}
+                  data-onboarding-target="create-api-key"
+                  onClick={() => setCreateOpen(true)}
+                  leadingIcon={<KeyRound size={16} />}
                 >
-                  {text.apiKeys.deleteSelected} ({selectedCount})
+                  {text.apiKeys.createButton}
                 </Button>
-              )}
-              <Button
-                variant="primary"
-                ref={createTriggerRef}
-                data-onboarding-target="create-api-key"
-                onClick={() => setCreateOpen(true)}
-                leadingIcon={<KeyRound size={16} />}
-              >
-                {text.apiKeys.createButton}
-              </Button>
-            </>
+              </>
+            ) : undefined
           }
         />
         <div className="table-summary-strip" aria-label={isZh ? 'API 密钥指标概览' : 'API keys summary'}>
           <div className="table-summary-card">
-            <span className="table-summary-icon" data-tone="primary" aria-hidden="true">
-              <KeyRound size={16} />
-            </span>
-            <div className="table-summary-body">
+            <div className="table-summary-head">
               <span className="table-summary-label">{isZh ? '密钥总数' : 'Total Keys'}</span>
-              <div className="table-summary-value-row">
-                <span className="table-summary-value">{keyList.length}</span>
-                <span className="table-summary-meta">
-                  {isZh ? `已停用 ${summary.disabledCount} 个` : `${summary.disabledCount} disabled`}
-                </span>
-              </div>
+              <span className="table-summary-icon" data-tone="primary" aria-hidden="true">
+                <KeyRound size={15} />
+              </span>
+            </div>
+            <div className="table-summary-value">{keyList.length}</div>
+            <div className="table-summary-meta">
+              {isZh ? `已停用 ${summary.disabledCount} 个` : `${summary.disabledCount} disabled`}
             </div>
           </div>
           <div className="table-summary-card">
-            <span className="table-summary-icon" data-tone="good" aria-hidden="true">
-              <ShieldCheck size={16} />
-            </span>
-            <div className="table-summary-body">
+            <div className="table-summary-head">
               <span className="table-summary-label">{isZh ? '启用中' : 'Enabled'}</span>
-              <div className="table-summary-value-row">
-                <span className="table-summary-value" data-tone={summary.enabledCount > 0 ? 'good' : undefined}>
-                  {summary.enabledCount}
-                </span>
-                <span className="table-summary-meta">
-                  {keyList.length > 0
-                    ? `${Math.round((summary.enabledCount / keyList.length) * 100)}%`
-                    : (isZh ? '待创建' : 'Ready')}
-                </span>
-              </div>
+              <span className="table-summary-icon" data-tone="good" aria-hidden="true">
+                <ShieldCheck size={15} />
+              </span>
+            </div>
+            <div className="table-summary-value" data-tone={summary.enabledCount > 0 ? 'good' : undefined}>
+              {summary.enabledCount}
+            </div>
+            <div className="table-summary-meta">
+              {keyList.length > 0
+                ? `${Math.round((summary.enabledCount / keyList.length) * 100)}%`
+                : (isZh ? '待创建' : 'Ready')}
             </div>
           </div>
           <div className="table-summary-card">
-            <span className="table-summary-icon" data-tone="warn" aria-hidden="true">
-              <Activity size={16} />
-            </span>
-            <div className="table-summary-body">
+            <div className="table-summary-head">
               <span className="table-summary-label">{isZh ? '今日调用' : 'Calls Today'}</span>
-              <div className="table-summary-value-row">
-                <span className="table-summary-value">{summary.todayCalls}</span>
-                <span className="table-summary-meta">
-                  {isZh ? `累计 ${summary.totalCalls} 次` : `${summary.totalCalls} total`}
-                </span>
-              </div>
+              <span className="table-summary-icon" data-tone="warn" aria-hidden="true">
+                <Activity size={15} />
+              </span>
+            </div>
+            <div className="table-summary-value">{summary.todayCalls}</div>
+            <div className="table-summary-meta">
+              {isZh ? `累计 ${summary.totalCalls} 次` : `${summary.totalCalls} total`}
             </div>
           </div>
           <div className="table-summary-card" title={todayPublicQuotaText || text.apiKeys.quotaScopeDesc}>
-            <span className="table-summary-icon" data-tone={publicQuotaTone || 'muted'} aria-hidden="true">
-              <Gauge size={16} />
-            </span>
-            <div className="table-summary-body">
+            <div className="table-summary-head">
               <span className="table-summary-label">{isZh ? '公开域今日额度' : 'Public Domain Quota'}</span>
-              <div className="table-summary-value-row">
-                <span className="table-summary-value" data-tone={publicQuotaTone}>
-                  {publicMailboxDailyLimit > 0
-                    ? `${publicMailboxToday} / ${publicMailboxDailyLimit}`
-                    : `${publicMailboxToday} / ${text.apiKeys.unlimitedShort}`}
-                </span>
-                <span className="table-summary-meta">
-                  {isZh ? '私有域不限' : 'Private unlimited'}
-                </span>
-              </div>
+              <span className="table-summary-icon" data-tone={publicQuotaTone || 'muted'} aria-hidden="true">
+                <Gauge size={15} />
+              </span>
+            </div>
+            <div className="table-summary-value" data-tone={publicQuotaTone}>
+              {publicMailboxDailyLimit > 0
+                ? `${publicMailboxToday} / ${publicMailboxDailyLimit}`
+                : `${publicMailboxToday} / ${text.apiKeys.unlimitedShort}`}
+            </div>
+            <div className="table-summary-meta">
+              {isZh ? '私有域不限' : 'Private unlimited'}
             </div>
           </div>
         </div>
@@ -257,6 +252,7 @@ export function ApiKeysFeature({ user }: { user: User }) {
               void mailboxStats.refetch();
             }}
             onCreateClick={() => setCreateOpen(true)}
+            createButtonRef={createTriggerRef}
             selectedKeyIds={selectedKeyIds}
             onSelectedKeyIdsChange={setSelectedKeyIds}
             deletePending={deleteKeys.isPending}

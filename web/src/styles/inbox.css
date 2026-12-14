@@ -162,6 +162,282 @@
   line-height: 1.55;
 }
 
+/* 三大收件工作区统一的「空态合并引导舞台」样式（无纯黑白） */
+.inbox-empty-stage-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: clamp(1.75rem, 3.8vw, 3rem) clamp(1.25rem, 3.5vw, 2.5rem);
+  background:
+    radial-gradient(66% 52% at 50% 22%, color-mix(in srgb, var(--primary) 9%, transparent) 0%, transparent 72%),
+    radial-gradient(52% 44% at 50% 84%, color-mix(in srgb, var(--soft) 58%, transparent) 0%, transparent 72%),
+    var(--panel);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--border-strong) 72%, transparent) transparent;
+}
+
+.inbox-empty-stage-pane::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.inbox-empty-stage-pane::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.inbox-empty-stage-pane::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-strong) 72%, transparent);
+}
+
+.mail-stage-canvas {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100%, 40rem);
+  margin: auto;
+  gap: 1.35rem;
+  text-align: center;
+}
+
+.mail-stage-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.mail-stage-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.35rem;
+  height: 3.35rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--primary) 16%, var(--panel)),
+    color-mix(in srgb, var(--soft) 72%, var(--panel))
+  );
+  color: var(--primary);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--primary) 7%, transparent),
+    var(--shadow-sm);
+}
+
+.mail-stage-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 8%, var(--panel));
+  padding: 0.2rem 0.68rem;
+  color: var(--primary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.mail-stage-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: clamp(1.12rem, 1.7vw, 1.32rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
+}
+
+.mail-stage-desc {
+  margin: 0;
+  max-width: 31rem;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 400;
+  line-height: 1.62;
+}
+
+.mail-stage-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mail-stage-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.42rem;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+  padding: 0.88rem 0.92rem;
+  text-align: left;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.mail-stage-step.is-done {
+  border-color: color-mix(in srgb, var(--good) 32%, var(--border));
+  background: color-mix(in srgb, var(--good) 6%, var(--panel));
+}
+
+.mail-stage-step.is-current {
+  border-color: color-mix(in srgb, var(--primary) 36%, var(--border));
+  background: color-mix(in srgb, var(--primary) 6%, var(--panel));
+}
+
+.mail-stage-step-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.mail-stage-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.35rem;
+  min-width: 1.85rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel));
+  padding: 0 0.42rem;
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mail-stage-step.is-done .mail-stage-step-num {
+  background: color-mix(in srgb, var(--good) 14%, var(--panel));
+  color: var(--good);
+}
+
+.mail-stage-step-icon {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.mail-stage-step.is-done .mail-stage-step-icon {
+  color: var(--good);
+}
+
+.mail-stage-step.is-current .mail-stage-step-icon {
+  color: var(--primary);
+}
+
+.mail-stage-step-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.83rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.mail-stage-step-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.mail-stage-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.72rem;
+  width: 100%;
+}
+
+.mail-stage-cards.is-single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 26rem;
+}
+
+.mail-stage-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+  padding: 0.9rem 0.98rem;
+  text-align: left;
+}
+
+.mail-stage-card-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  color: var(--foreground);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.mail-stage-card-head svg {
+  color: var(--primary);
+  flex: 0 0 auto;
+}
+
+.mail-stage-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 400;
+  line-height: 1.52;
+}
+
+.mail-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.mail-stage-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.mail-left-compact-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border: 1px dashed color-mix(in srgb, var(--border-strong) 82%, transparent);
+  border-radius: 0.62rem;
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+  padding: 0.56rem 0.72rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
 .inbox-composer .input,
 .inbox-composer .btn-primary {
   width: 100%;
@@ -1115,6 +1391,19 @@
     display: block;
   }
 
+  .inbox-layout-empty-stage {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .inbox-empty-stage-pane {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+    padding: 1.5rem 1.15rem;
+  }
+
   .inbox-drilldown-hidden {
     display: none !important;
   }
@@ -1173,6 +1462,17 @@
     height: 100%;
     min-height: 0;
   }
+
+  .inbox-layout.inbox-layout-empty-stage {
+    overflow-y: auto;
+    padding-bottom: 0.5rem;
+  }
+
+  .inbox-layout.inbox-layout-empty-stage > .inbox-column,
+  .inbox-layout.inbox-layout-empty-stage > .inbox-empty-stage-pane {
+    flex: 0 0 auto;
+    height: auto;
+  }
 }
 
 @media (min-width: 1280px) {
@@ -1188,6 +1488,10 @@
 
   .inbox-layout-workspace {
     grid-template-columns: minmax(18rem, 21.5rem) minmax(0, 1fr);
+  }
+
+  .inbox-layout-empty-stage {
+    grid-template-columns: minmax(19rem, 22rem) minmax(0, 1fr);
   }
 
   .inbox-workspace-pane {
@@ -1240,9 +1544,17 @@
   .inbox-layout-workspace {
     grid-template-columns: clamp(18.5rem, 20vw, 23.5rem) minmax(0, 1fr);
   }
+
+  .inbox-layout-empty-stage {
+    grid-template-columns: clamp(19rem, 21vw, 23.5rem) minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 767px) {
+  .mail-stage-steps,
+  .mail-stage-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .inbox-mobile-hidden {
     display: none !important;
   }

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, KeyRound, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -23,6 +23,7 @@ type ApiKeysTableProps = {
   isRefreshing?: boolean;
   onRefresh?: () => void;
   onCreateClick?: () => void;
+  createButtonRef?: RefObject<HTMLButtonElement | null>;
   selectedKeyIds: number[];
   onSelectedKeyIdsChange: Dispatch<SetStateAction<number[]>>;
   deletePending: boolean;
@@ -36,6 +37,7 @@ export function ApiKeysTable({
   isRefreshing = false,
   onRefresh,
   onCreateClick,
+  createButtonRef,
   selectedKeyIds,
   onSelectedKeyIdsChange,
   deletePending,
@@ -190,6 +192,8 @@ export function ApiKeysTable({
     [filteredKeys, sortState]
   );
 
+  const isTrulyEmpty = !isLoading && keys.length === 0;
+
   const emptyContent = hasActiveFilter && keys.length > 0 ? (
     <div className="table-rich-empty">
       <span className="table-rich-empty-icon" aria-hidden="true">
@@ -218,7 +222,13 @@ export function ApiKeysTable({
       <p className="table-rich-empty-desc">{text.apiKeys.quotaHint}</p>
       {onCreateClick ? (
         <div className="table-rich-empty-actions">
-          <button type="button" className="btn-primary" onClick={onCreateClick}>
+          <button
+            type="button"
+            ref={isTrulyEmpty ? createButtonRef : undefined}
+            data-onboarding-target={isTrulyEmpty ? 'create-api-key' : undefined}
+            className="btn-primary"
+            onClick={onCreateClick}
+          >
             <KeyRound size={15} />
             {text.apiKeys.createButton}
           </button>
@@ -226,6 +236,14 @@ export function ApiKeysTable({
       ) : null}
     </div>
   );
+
+  if (isTrulyEmpty) {
+    return (
+      <div className="table-empty-stage" role="status" aria-live="polite">
+        {emptyContent}
+      </div>
+    );
+  }
 
   return (
     <>
