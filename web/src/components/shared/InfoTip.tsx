@@ -1,5 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useCallback, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent
+} from 'react';
 import { createPortal } from 'react-dom';
+import { CircleHelp } from 'lucide-react';
 import { useText } from '../../locales';
 
 interface InfoTipProps {
@@ -22,17 +32,41 @@ const FALLBACK_TOOLTIP_HEIGHT = 36;
 const FALLBACK_WIDE_TOOLTIP_WIDTH = 360;
 const FALLBACK_WIDE_TOOLTIP_HEIGHT = 160;
 
+// 复用 DawnUI 07-19 Intent Tooltip 的“预热组”延迟机制：冷悬停短暂防误触，500ms 内连续扫过即时跟随。
+const COLD_INTENT_DELAY_MS = 80;
+const WARM_GROUP_WINDOW_MS = 500;
+const HOVER_BRIDGE_GRACE_MS = 90;
+
+let lastWarmTimestamp = 0;
+
 export function InfoTip({ text, label, wide = false }: InfoTipProps) {
   const copy = useText();
   const [visible, setVisible] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [pos, setPos] = useState<InfoTipPosition>({});
   const [placement, setPlacement] = useState<InfoTipPlacement>('top');
   const iconRef = useRef<HTMLSpanElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
-  const hoverRef = useRef(false);
+  const hoverTriggerRef = useRef(false);
+  const hoverPopupRef = useRef(false);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const tooltipId = useId();
   const accessibleLabel = label || text.split('\n')[0] || copy.common.help;
+
+  const clearTimers = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearTimers, [clearTimers]);
 
   const recalc = useCallback(() => {
     if (!iconRef.current) return;
@@ -79,17 +113,24 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
   }, [visible, pinned, recalc]);
 
   useEffect(() => {
-    if (!pinned) return;
+    if (!pinned && !visible) return;
     const dismiss = (event: MouseEvent) => {
+      if (!pinned) return;
       const target = event.target as Node;
       if (iconRef.current?.contains(target) || popupRef.current?.contains(target)) return;
       setPinned(false);
-      if (!hoverRef.current) setVisible(false);
+      if (!hoverTriggerRef.current && !hoverPopupRef.current) {
+        setVisible(false);
+        lastWarmTimestamp = Date.now();
+      }
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        clearTimers();
         setPinned(false);
         setVisible(false);
+        setHovered(false);
+        lastWarmTimestamp = Date.now();
       }
     };
     document.addEventListener('mousedown', dismiss);
@@ -98,15 +139,48 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
       document.removeEventListener('mousedown', dismiss);
       document.removeEventListener('keydown', key);
     };
-  }, [pinned]);
+  }, [pinned, visible, clearTimers]);
+
+  const scheduleOpen = useCallback((immediate = false) => {
+    clearTimers();
+    const isWarm = Date.now() - lastWarmTimestamp < WARM_GROUP_WINDOW_MS;
+    if (immediate || isWarm) {
+      setVisible(true);
+      lastWarmTimestamp = Date.now();
+      return;
+    }
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      if (hoverTriggerRef.current) {
+        setVisible(true);
+        lastWarmTimestamp = Date.now();
+      }
+    }, COLD_INTENT_DELAY_MS);
+  }, [clearTimers]);
+
+  const scheduleClose = useCallback(() => {
+    clearTimers();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      if (!hoverTriggerRef.current && !hoverPopupRef.current) {
+        setHovered(false);
+        setVisible((current) => {
+          if (current) lastWarmTimestamp = Date.now();
+          return false;
+        });
+      }
+    }, HOVER_BRIDGE_GRACE_MS);
+  }, [clearTimers]);
 
   const togglePinned = useCallback(() => {
+    clearTimers();
     setPinned((current) => {
       const next = !current;
-      setVisible(next || hoverRef.current);
+      setVisible(next || hoverTriggerRef.current);
+      lastWarmTimestamp = Date.now();
       return next;
     });
-  }, []);
+  }, [clearTimers]);
 
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLSpanElement>) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -116,14 +190,32 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
   }, [togglePinned]);
 
   const show = pinned || visible;
-  const active = pinned || hoverRef.current;
+  const active = pinned || hovered;
 
   return (
     <span
       ref={iconRef}
-      className={`info-tip info-tip-trigger ${active ? 'info-tip-active' : ''}`}
-      onMouseEnter={() => { hoverRef.current = true; setVisible(true); }}
-      onMouseLeave={() => { hoverRef.current = false; if (!pinned) setVisible(false); }}
+      className={`info-tip info-tip-trigger ${active ? 'info-tip-active' : ''} ${pinned ? 'info-tip-pinned' : ''}`}
+      onMouseEnter={() => {
+        hoverTriggerRef.current = true;
+        setHovered(true);
+        scheduleOpen(false);
+      }}
+      onMouseLeave={() => {
+        hoverTriggerRef.current = false;
+        if (!pinned) scheduleClose();
+      }}
+      onFocus={() => {
+        setHovered(true);
+        scheduleOpen(true);
+      }}
+      onBlur={() => {
+        if (!pinned && !hoverTriggerRef.current && !hoverPopupRef.current) {
+          setHovered(false);
+          setVisible(false);
+          lastWarmTimestamp = Date.now();
+        }
+      }}
       onClick={(event) => { event.stopPropagation(); togglePinned(); }}
       onKeyDown={handleKeyDown}
       role="button"
@@ -132,23 +224,7 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
       aria-describedby={show ? tooltipId : undefined}
       aria-expanded={show}
     >
-      <svg
-        className="info-tip-glyph"
-        width="11"
-        height="11"
-        viewBox="0 0 12 12"
-        fill="none"
-        aria-hidden="true"
-      >
-        <path
-          d="M4.2 4.35a1.85 1.85 0 0 1 3.58.62c0 1.25-1.78 1.53-1.78 2.63"
-          stroke="currentColor"
-          strokeWidth="1.55"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="6" cy="9.65" r="0.8" fill="currentColor" />
-      </svg>
+      <CircleHelp className="info-tip-glyph" strokeWidth={1.75} aria-hidden="true" />
       {show && createPortal(
         <div
           ref={popupRef}
@@ -157,6 +233,17 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
           className={`info-tip-popup info-tip-surface ${wide ? 'info-tip-popup-wide' : ''} ${pinned ? 'info-tip-popup-pinned' : ''}`}
           data-placement={placement}
           style={pos}
+          onMouseEnter={() => {
+            hoverPopupRef.current = true;
+            if (closeTimerRef.current !== null) {
+              window.clearTimeout(closeTimerRef.current);
+              closeTimerRef.current = null;
+            }
+          }}
+          onMouseLeave={() => {
+            hoverPopupRef.current = false;
+            if (!pinned && !hoverTriggerRef.current) scheduleClose();
+          }}
         >
           {text}
         </div>,

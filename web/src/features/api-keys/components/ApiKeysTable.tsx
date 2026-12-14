@@ -1,22 +1,28 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Copy, Loader2, Trash2 } from 'lucide-react';
+import { Copy, KeyRound, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { DataTable, DataTableToolbar, DataTableViewOptions, IconButton, QuotaThermometer } from '../../../components/shared';
-import type { DataTableColumn, DataTableSortState } from '../../../components/shared';
+import { DataTable, DataTableToolbar, DataTableViewOptions, IconButton, QuotaThermometer, SegmentedTabs } from '../../../components/shared';
+import type { DataTableColumn, DataTableSortState, SegmentedTabItem } from '../../../components/shared';
 import { Switch } from '../../../components/ui';
 import { copy } from '../../../lib/clipboard';
 import { formatAPIKeyExpiry, relativeTime } from '../../../lib/display';
 import { notifySuccess } from '../../../lib/feedback';
 import { cn } from '../../../lib/utils';
 import { useText } from '../../../locales';
+import { useAppStore } from '../../../store';
 import { apiKeysQueryKey, revealApiKey, setApiKeyEnabled } from '../queries';
 import type { APIKey } from '../types';
+
+type ApiKeyStatusFilter = 'all' | 'enabled' | 'disabled';
 
 type ApiKeysTableProps = {
   keys: APIKey[];
   isLoading: boolean;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
+  onCreateClick?: () => void;
   selectedKeyIds: number[];
   onSelectedKeyIdsChange: Dispatch<SetStateAction<number[]>>;
   deletePending: boolean;
@@ -27,6 +33,9 @@ type ApiKeysTableProps = {
 export function ApiKeysTable({
   keys,
   isLoading,
+  isRefreshing = false,
+  onRefresh,
+  onCreateClick,
   selectedKeyIds,
   onSelectedKeyIdsChange,
   deletePending,
@@ -35,16 +44,58 @@ export function ApiKeysTable({
 }: ApiKeysTableProps) {
   const queryClient = useQueryClient();
   const text = useText();
+  const isZh = useAppStore((s) => s.language) === 'zh-CN';
   const [copyingKeyId, setCopyingKeyId] = useState<number | null>(null);
   const [togglingKeyIds, setTogglingKeyIds] = useState<number[]>([]);
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
   const [sortState, setSortState] = useState<DataTableSortState | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<ApiKeyStatusFilter>('all');
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
-  const selectedCount = keys.filter((key) => selectedKeyIds.includes(key.id)).length;
+
+  const statusCounts = useMemo(() => {
+    let enabled = 0;
+    for (const key of keys) {
+      if (key.enabled) enabled += 1;
+    }
+    return {
+      all: keys.length,
+      enabled,
+      disabled: keys.length - enabled
+    };
+  }, [keys]);
+
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const filteredKeys = useMemo(() => (
+    keys.filter((key) => {
+      if (statusFilter === 'enabled' && !key.enabled) return false;
+      if (statusFilter === 'disabled' && key.enabled) return false;
+      if (!normalizedSearch) return true;
+      return (
+        key.name.toLowerCase().includes(normalizedSearch) ||
+        key.key_prefix.toLowerCase().includes(normalizedSearch)
+      );
+    })
+  ), [keys, normalizedSearch, statusFilter]);
+
+  const hasActiveFilter = Boolean(normalizedSearch) || statusFilter !== 'all';
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+  };
+
+  const statusTabs = useMemo<Array<SegmentedTabItem<ApiKeyStatusFilter>>>(() => [
+    { value: 'all', label: isZh ? '全部' : 'All', badge: statusCounts.all },
+    { value: 'enabled', label: isZh ? '启用' : text.common.enabled, badge: statusCounts.enabled },
+    { value: 'disabled', label: isZh ? '停用' : text.common.disabled, badge: statusCounts.disabled }
+  ], [isZh, statusCounts.all, statusCounts.disabled, statusCounts.enabled, text.common.disabled, text.common.enabled]);
+
+  const visibleKeyIds = useMemo(() => filteredKeys.map((key) => key.id), [filteredKeys]);
+  const selectedVisibleCount = filteredKeys.filter((key) => selectedKeyIds.includes(key.id)).length;
   const deletingKeyIdSet = useMemo(() => new Set(deletingKeyIds), [deletingKeyIds]);
   const togglingKeyIdSet = useMemo(() => new Set(togglingKeyIds), [togglingKeyIds]);
-  const allKeysSelected = keys.length > 0 && selectedCount === keys.length;
-  const someKeysSelected = selectedCount > 0 && !allKeysSelected;
+  const allKeysSelected = filteredKeys.length > 0 && selectedVisibleCount === filteredKeys.length;
+  const someKeysSelected = selectedVisibleCount > 0 && !allKeysSelected;
   const toggleKey = useMutation({
     mutationFn: (key: APIKey) => setApiKeyEnabled(key, !key.enabled),
     onSuccess: () => {
@@ -91,8 +142,14 @@ export function ApiKeysTable({
   };
 
   const toggleSelectAllKeys = useCallback(() => {
-    onSelectedKeyIdsChange(allKeysSelected ? [] : keys.map((key) => key.id));
-  }, [allKeysSelected, keys, onSelectedKeyIdsChange]);
+    onSelectedKeyIdsChange((current) => {
+      if (allKeysSelected) {
+        const visibleSet = new Set(visibleKeyIds);
+        return current.filter((id) => !visibleSet.has(id));
+      }
+      return [...new Set([...current, ...visibleKeyIds])];
+    });
+  }, [allKeysSelected, visibleKeyIds, onSelectedKeyIdsChange]);
 
   const columns = useMemo<DataTableColumn[]>(() => [
     {
@@ -106,7 +163,7 @@ export function ApiKeysTable({
           <input
             type="checkbox"
             checked={allKeysSelected}
-            disabled={keys.length === 0 || deletePending}
+            disabled={filteredKeys.length === 0 || deletePending}
             ref={(node) => {
               if (node) node.indeterminate = someKeysSelected;
             }}
@@ -127,24 +184,116 @@ export function ApiKeysTable({
     { key: 'created', header: text.common.createdAt, width: '8rem', sortable: true, sortLabel: String(text.common.createdAt), mobilePriority: 4 },
     { key: 'last-used', header: text.apiKeys.lastUsed, width: '8rem', sortable: true, sortLabel: String(text.apiKeys.lastUsed), mobilePriority: 5 },
     { key: 'actions', role: 'actions', header: text.apiKeys.actions, align: 'right', width: '5rem', hideable: false }
-  ], [allKeysSelected, deletePending, keys.length, someKeysSelected, text, toggleSelectAllKeys]);
+  ], [allKeysSelected, deletePending, filteredKeys.length, someKeysSelected, text, toggleSelectAllKeys]);
   const sortedKeys = useMemo(
-    () => sortApiKeys(keys, sortState),
-    [keys, sortState]
+    () => sortApiKeys(filteredKeys, sortState),
+    [filteredKeys, sortState]
+  );
+
+  const emptyContent = hasActiveFilter && keys.length > 0 ? (
+    <div className="table-rich-empty">
+      <span className="table-rich-empty-icon" aria-hidden="true">
+        <Search size={20} />
+      </span>
+      <p className="table-rich-empty-title">
+        {isZh ? '没有匹配的 API 密钥' : 'No matching API keys'}
+      </p>
+      <p className="table-rich-empty-desc">
+        {isZh
+          ? '尝试清空搜索关键词或切换到「全部」状态查看已有密钥。'
+          : 'Try clearing your search term or switching back to All to inspect existing keys.'}
+      </p>
+      <div className="table-rich-empty-actions">
+        <button type="button" className="btn-secondary" onClick={resetFilters}>
+          {text.common.reset}
+        </button>
+      </div>
+    </div>
+  ) : (
+    <div className="table-rich-empty">
+      <span className="table-rich-empty-icon" aria-hidden="true">
+        <KeyRound size={20} />
+      </span>
+      <p className="table-rich-empty-title">{text.apiKeys.empty}</p>
+      <p className="table-rich-empty-desc">{text.apiKeys.quotaHint}</p>
+      {onCreateClick ? (
+        <div className="table-rich-empty-actions">
+          <button type="button" className="btn-primary" onClick={onCreateClick}>
+            <KeyRound size={15} />
+            {text.apiKeys.createButton}
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 
   return (
     <>
       <DataTableToolbar
-        viewOptions={(
-          <DataTableViewOptions
-            columns={columns}
-            hiddenColumnKeys={hiddenColumnKeys}
-            onHiddenColumnKeysChange={setHiddenColumnKeys}
-            label={text.common.view}
-            menuLabel={text.common.toggleColumns}
-            resetLabel={text.common.reset}
+        className="table-open-toolbar"
+        search={(
+          <label className="table-toolbar-search">
+            <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder={isZh ? '搜索密钥名称或前缀...' : 'Search key name or prefix...'}
+              aria-label={isZh ? '搜索密钥名称或前缀' : 'Search key name or prefix'}
+            />
+            {searchTerm ? (
+              <button
+                type="button"
+                className="table-toolbar-search-clear"
+                onClick={() => setSearchTerm('')}
+                aria-label={text.common.clear}
+                title={text.common.clear}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            ) : null}
+          </label>
+        )}
+        filters={(
+          <SegmentedTabs
+            size="sm"
+            className="table-toolbar-filter-tabs"
+            value={statusFilter}
+            items={statusTabs}
+            onValueChange={setStatusFilter}
+            ariaLabel={isZh ? '按状态筛选 API 密钥' : 'Filter API keys by status'}
           />
+        )}
+        state={hasActiveFilter ? (
+          <span className="table-toolbar-result-pill">
+            {filteredKeys.length} / {keys.length}
+          </span>
+        ) : undefined}
+        viewOptions={(
+          <div className="table-toolbar-right-group">
+            {onRefresh ? (
+              <button
+                type="button"
+                className="table-toolbar-refresh"
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                aria-label={text.common.refresh}
+                title={text.common.refresh}
+              >
+                <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+                <span>{text.common.refresh}</span>
+              </button>
+            ) : null}
+            <DataTableViewOptions
+              columns={columns}
+              hiddenColumnKeys={hiddenColumnKeys}
+              onHiddenColumnKeysChange={setHiddenColumnKeys}
+              label={text.common.view}
+              menuLabel={isZh ? '显示列' : 'Visible columns'}
+              resetLabel={text.common.reset}
+              emptyLabel={text.common.noToggleColumns}
+            />
+          </div>
         )}
       />
       <DataTable
@@ -156,7 +305,7 @@ export function ApiKeysTable({
       onSortChange={setSortState}
       hiddenLabel={text.common.noColumnsSelected}
       showAllColumnsLabel={text.common.showAllColumns}
-      emptyLabel={isLoading ? text.common.loading : text.apiKeys.empty}
+      emptyLabel={emptyContent}
       loading={isLoading}
       loadingLabel={text.common.loading}
       rows={sortedKeys.map((key) => {

@@ -1,10 +1,17 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Check, Copy, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  Infinity as InfinityIcon,
+  Layers,
+  Sparkles,
+  X
+} from 'lucide-react';
 import { toast } from 'sonner';
-import type { PlanDTO, PlanQuotaValues } from '../api';
+import type { CheckoutResultDTO, PlanDTO, PlanQuotaValues } from '../api';
 import { api, postJSON, quotaDimensionLabelKey } from '../api';
-import type { CheckoutResultDTO } from '../api';
 import { checkoutErrorMessage } from '../lib/billingErrors';
 import { QUOTA_DIMENSION_KEYS } from '../lib/quotaDimensions';
 import { useText } from '../locales';
@@ -12,7 +19,7 @@ import { useAppStore } from '../store';
 import { queryKeys } from '../lib/queryKeys';
 import { formatQuotaValue } from '../lib/pricingQuota';
 import { Button } from '../components/ui';
-import { DialogShell, IconButton, SegmentedTabs } from '../components/shared';
+import { DialogShell, IconButton, SegmentedTabs, type SegmentedTabItem } from '../components/shared';
 import '../styles/pricing.css';
 
 type BillingCycle = 'monthly' | 'quarterly' | 'yearly';
@@ -24,9 +31,69 @@ const CYCLE_MONTHS: Record<Exclude<BillingCycle, 'monthly'>, number> = {
 
 const DIMENSION_KEYS = QUOTA_DIMENSION_KEYS;
 
-const DIMENSION_LOCALE_KEYS = DIMENSION_KEYS.map((key) => quotaDimensionLabelKey(key));
-
 type DimensionKey = (typeof DIMENSION_KEYS)[number];
+
+// 卡片内精选展示的 7 项高频配额，其余维度统一收进下方完整对比矩阵。
+const CORE_DIMENSION_KEYS: readonly DimensionKey[] = [
+  'mailboxes_total',
+  'domains',
+  'api_keys',
+  'api_call_daily',
+  'remote_connections',
+  'mailbox_retention_days',
+  'message_size_mb'
+];
+
+// 完整配额对比矩阵分组定义（按业务域分组，未命中维度自动归入末尾兜底组）。
+const MATRIX_GROUP_DEFS: ReadonlyArray<{
+  id: 'mail' | 'api' | 'planes';
+  titleZh: string;
+  titleEn: string;
+  keys: readonly DimensionKey[];
+}> = [
+  {
+    id: 'mail',
+    titleZh: '邮箱与域名',
+    titleEn: 'Mailboxes & Domains',
+    keys: [
+      'mailboxes_total',
+      'domains',
+      'domain_mailbox_daily',
+      'domain_rps',
+      'mailbox_retention_days',
+      'message_size_mb',
+      'storage_bytes'
+    ]
+  },
+  {
+    id: 'api',
+    titleZh: 'API 与自动化',
+    titleEn: 'API & Automation',
+    keys: [
+      'api_keys',
+      'api_call_daily',
+      'api_call_monthly',
+      'webhooks',
+      'webhook_deliveries_daily',
+      'share_links',
+      'remote_connections'
+    ]
+  },
+  {
+    id: 'planes',
+    titleZh: '高级与公共平面',
+    titleEn: 'Advanced & Public Planes',
+    keys: [
+      'public_mailbox_daily',
+      'advanced_lease_total',
+      'advanced_lease_daily',
+      'advanced_rps',
+      'public_box_total',
+      'public_box_daily',
+      'public_rps'
+    ]
+  }
+];
 
 // /api/plans 不可用时的兜底价格表（design.md §9），保持页面在旧后端/迁移前可用。
 type FallbackTier = { code: 'free' | 'plus' | 'pro' | 'max'; priceMonthlyCents: number; highlight?: boolean };
@@ -107,6 +174,12 @@ function planDisplayName(plan: { code: string; name?: string }, text: ReturnType
   return localized?.name || stored || plan.code;
 }
 
+function formatPriceNumber(cents: number): string {
+  if (cents <= 0) return '0';
+  const amount = cents / 100;
+  return Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
+}
+
 type PricingPageProps = {
   variant?: 'console' | 'public';
   signedIn?: boolean;
@@ -117,7 +190,9 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
   const language = useAppStore((state) => state.language);
   const setPage = useAppStore((state) => state.setPage);
   const isPublic = variant === 'public';
+  const isEn = language === 'en-US';
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
+  const [matrixOpen, setMatrixOpen] = useState(false);
   const [manualDialog, setManualDialog] = useState<CheckoutResultDTO | null>(null);
   const [copiedOrderNo, setCopiedOrderNo] = useState(false);
 
@@ -163,35 +238,92 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
   }, [plansQuery.data, plansQuery.isError, text]);
 
   const cycleTabs = useMemo(() => {
-    const tabs: Array<{ value: BillingCycle; label: string }> = [
-      { value: 'monthly', label: text.pricing.cycleMonthly }
-    ];
-    // 兜底/显式价场景下折扣标签才有意义：目录加载失败（无显式季年价）时保留通用折扣；
-    // 目录可用且全部档位都显式配置了季/年价时，折扣推导不成立，隐藏标签。
     const plans = plansQuery.data?.plans;
     const catalogLoaded = Boolean(plans && plans.length > 0);
-    const allExplicit = catalogLoaded && plans!.every((plan) =>
-      cycle === 'quarterly' ? plan.price_quarterly_cents > 0 : plan.price_yearly_cents > 0
-    );
-    const quarterlyLabel = allExplicit
-      ? text.pricing.cycleQuarterly
-      : `${text.pricing.cycleQuarterly} ×0.9`;
-    const yearlyLabel = allExplicit
-      ? text.pricing.cycleYearly
-      : `${text.pricing.cycleYearly} ×0.7`;
-    tabs.push({ value: 'quarterly', label: quarterlyLabel });
-    tabs.push({ value: 'yearly', label: yearlyLabel });
-    return tabs;
-  }, [plansQuery.data, text.pricing]);
+    const paidPlans = catalogLoaded ? plans!.filter((plan) => plan.price_monthly_cents > 0) : [];
+    const quarterlyAllExplicit = paidPlans.length > 0 && paidPlans.every((plan) => plan.price_quarterly_cents > 0);
+    const yearlyAllExplicit = paidPlans.length > 0 && paidPlans.every((plan) => plan.price_yearly_cents > 0);
 
-  // 折算到每月展示：API 价为周期总价（季=月×2.7、年=月×8.4）；兜底表用月价×折扣。
+    const hasQuarterlyDiscount = !quarterlyAllExplicit
+      || paidPlans.some((plan) => plan.price_quarterly_cents < plan.price_monthly_cents * CYCLE_MONTHS.quarterly);
+    const hasYearlyDiscount = !yearlyAllExplicit
+      || paidPlans.some((plan) => plan.price_yearly_cents < plan.price_monthly_cents * CYCLE_MONTHS.yearly);
+
+    const tabs: Array<SegmentedTabItem<BillingCycle>> = [
+      { value: 'monthly', label: text.pricing.cycleMonthly },
+      {
+        value: 'quarterly',
+        label: text.pricing.cycleQuarterly,
+        badge: hasQuarterlyDiscount ? (isEn ? '-10%' : '9 折') : undefined
+      },
+      {
+        value: 'yearly',
+        label: text.pricing.cycleYearly,
+        badge: hasYearlyDiscount ? (isEn ? '-30%' : '7 折') : undefined
+      }
+    ];
+    return tabs;
+  }, [plansQuery.data, text.pricing, isEn]);
+
+  // 计算周期总价与折合月价：API 价为周期总价（季=月×2.7、年=月×8.4）；兜底表用月价×折扣。
+  const cycleTotalCentsFor = (tier: PricingTier, targetCycle: BillingCycle) => {
+    if (tier.monthlyCents <= 0) return 0;
+    if (targetCycle === 'monthly') return tier.monthlyCents;
+    if (targetCycle === 'quarterly') {
+      return tier.quarterlyCents || Math.round(tier.monthlyCents * CYCLE_MONTHS.quarterly * CYCLE_DISCOUNT.quarterly);
+    }
+    return tier.yearlyCents || Math.round(tier.monthlyCents * CYCLE_MONTHS.yearly * CYCLE_DISCOUNT.yearly);
+  };
+
   const perMonthCentsFor = (tier: PricingTier) => {
     if (cycle === 'monthly') return tier.monthlyCents;
-    const cycleTotal = cycle === 'quarterly'
-      ? (tier.quarterlyCents || Math.round(tier.monthlyCents * CYCLE_MONTHS[cycle] * CYCLE_DISCOUNT[cycle]))
-      : (tier.yearlyCents || Math.round(tier.monthlyCents * CYCLE_MONTHS[cycle] * CYCLE_DISCOUNT[cycle]));
+    const cycleTotal = cycleTotalCentsFor(tier, cycle);
     return Math.round(cycleTotal / CYCLE_MONTHS[cycle]);
   };
+
+  const savingsPercentFor = (tier: PricingTier) => {
+    if (cycle === 'monthly' || tier.monthlyCents <= 0) return 0;
+    const fullTotal = tier.monthlyCents * CYCLE_MONTHS[cycle];
+    const discountedTotal = cycleTotalCentsFor(tier, cycle);
+    if (discountedTotal >= fullTotal) return 0;
+    return Math.round(((fullTotal - discountedTotal) / fullTotal) * 100);
+  };
+
+  const dimensionLabel = (key: DimensionKey) => {
+    const localeKey = quotaDimensionLabelKey(key);
+    return (
+      (localeKey && text.pricing.dimension[localeKey as keyof typeof text.pricing.dimension])
+      || key
+    );
+  };
+
+  // 构建完整配额矩阵分组，确保 QUOTA_DIMENSION_KEYS 全部 21 项无一遗漏。
+  const matrixGroups = useMemo(() => {
+    const validSet = new Set<DimensionKey>(DIMENSION_KEYS);
+    const assigned = new Set<DimensionKey>();
+    const groups = MATRIX_GROUP_DEFS.map((group) => {
+      const keys = group.keys.filter((key) => {
+        if (!validSet.has(key)) return false;
+        assigned.add(key);
+        return true;
+      });
+      return {
+        id: group.id,
+        title: isEn ? group.titleEn : group.titleZh,
+        keys
+      };
+    }).filter((group) => group.keys.length > 0);
+
+    const remaining = DIMENSION_KEYS.filter((key) => !assigned.has(key));
+    if (remaining.length > 0) {
+      groups.push({
+        id: 'planes',
+        title: isEn ? 'Other Quotas' : '其他配额',
+        keys: remaining
+      });
+    }
+    return groups;
+  }, [isEn]);
 
   const goToLoginForConsolePricing = () => {
     if (isPublic) {
@@ -265,28 +397,45 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
       <header className="pricing-header">
         <div className="pricing-header-copy">
           {isPublic && <h1>{text.pricing.title}</h1>}
-          <p>{text.pricing.subtitle}</p>
+          <p className="pricing-subtitle">{text.pricing.subtitle}</p>
         </div>
-        <SegmentedTabs
-          value={cycle}
-          items={cycleTabs}
-          onValueChange={(value) => setCycle(value)}
-          ariaLabel={text.pricing.cycleAria}
-        />
+        <div className="pricing-cycle-wrap">
+          <SegmentedTabs
+            className="pricing-cycle-tabs"
+            value={cycle}
+            items={cycleTabs}
+            onValueChange={(value) => setCycle(value)}
+            ariaLabel={text.pricing.cycleAria}
+          />
+        </div>
       </header>
 
       {plansQuery.isPending ? (
-        <div className="pricing-grid" style={{ '--pricing-cols': FALLBACK_TIERS.length } as CSSProperties} aria-busy="true" aria-label={text.common.loading}>
+        <div
+          className="pricing-grid"
+          style={{ '--pricing-cols': FALLBACK_TIERS.length } as CSSProperties}
+          aria-busy="true"
+          aria-label={text.common.loading}
+        >
           {FALLBACK_TIERS.map((tier) => (
-            <section className="pricing-tier" key={`skeleton-${tier.code}`}>
+            <section
+              className={`pricing-tier ${tier.highlight ? 'pricing-tier-highlight' : ''}`}
+              key={`skeleton-${tier.code}`}
+            >
               <div className="pricing-tier-head">
                 <span className="pricing-tier-name">{text.pricing.plan[tier.code].name}</span>
               </div>
               <p className="pricing-tier-tagline">{text.pricing.plan[tier.code].tagline}</p>
-              <div className="pricing-tier-price pricing-skeleton-line pricing-skeleton-amount" />
+              <div className="pricing-tier-price-block">
+                <div className="pricing-skeleton-line pricing-skeleton-amount" />
+                <div className="pricing-tier-price-meta" aria-hidden="true" />
+              </div>
               <div className="pricing-tier-cta pricing-skeleton-line pricing-skeleton-cta" aria-hidden="true" />
+              <div className="pricing-tier-section-label">
+                <span className="pricing-skeleton-line pricing-skeleton-label" />
+              </div>
               <ul className="pricing-tier-features" aria-hidden="true">
-                {DIMENSION_KEYS.map((key) => (
+                {CORE_DIMENSION_KEYS.map((key) => (
                   <li key={key}>
                     <span className="pricing-tier-feature-name pricing-skeleton-line" />
                   </li>
@@ -298,23 +447,66 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
       ) : (
         <div className="pricing-grid" style={{ '--pricing-cols': Math.max(tiers.length, 1) } as CSSProperties}>
           {tiers.map((tier) => {
-            const cents = perMonthCentsFor(tier);
+            const perMonthCents = perMonthCentsFor(tier);
+            const totalCents = cycleTotalCentsFor(tier, cycle);
+            const savingsPct = savingsPercentFor(tier);
+            const isPaidDiscounted = cycle !== 'monthly' && tier.monthlyCents > 0;
+            const cycleUnitLabel = cycle === 'quarterly'
+              ? (isEn ? 'quarter' : '季')
+              : (isEn ? 'year' : '年');
+
             return (
-              <section className={`pricing-tier ${tier.highlight ? 'pricing-tier-highlight' : ''}`} key={tier.id ?? tier.code}>
+              <section
+                className={`pricing-tier ${tier.highlight ? 'pricing-tier-highlight' : ''}`}
+                key={tier.id ?? tier.code}
+              >
+                {tier.highlight ? <span className="pricing-tier-top-glow" aria-hidden="true" /> : null}
                 <div className="pricing-tier-head">
                   <span className="pricing-tier-name">{tier.name}</span>
-                  {tier.highlight ? <span className="pricing-tier-flag">{text.pricing.popular}</span> : null}
+                  {tier.highlight ? (
+                    <span className="pricing-tier-flag">
+                      <Sparkles size={11} aria-hidden="true" />
+                      <span>{text.pricing.popular}</span>
+                    </span>
+                  ) : null}
                 </div>
                 <p className="pricing-tier-tagline">{tier.tagline}</p>
-                <div className="pricing-tier-price">
-                  <span className="pricing-tier-amount">
-                    {cents === 0 ? '¥0' : `¥${(cents / 100).toFixed(2)}`}
-                  </span>
-                  <span className="pricing-tier-cycle">/ {text.pricing.perMonth}</span>
+
+                <div className="pricing-tier-price-block">
+                  <div className="pricing-tier-price">
+                    <span className="pricing-tier-currency" aria-hidden="true">¥</span>
+                    <span className="pricing-tier-amount">{formatPriceNumber(perMonthCents)}</span>
+                    <span className="pricing-tier-cycle">/ {text.pricing.perMonth}</span>
+                  </div>
+                  <div className="pricing-tier-price-meta">
+                    {isPaidDiscounted ? (
+                      <>
+                        <span className="pricing-tier-billed">
+                          {isEn
+                            ? `¥${formatPriceNumber(totalCents)} / ${cycleUnitLabel}`
+                            : `${cycle === 'quarterly' ? text.pricing.cycleQuarterly : text.pricing.cycleYearly} ¥${formatPriceNumber(totalCents)}`}
+                        </span>
+                        {savingsPct > 0 ? (
+                          <span className="pricing-tier-save-pill">
+                            {isEn ? `Save ${savingsPct}%` : `省 ${savingsPct}%`}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : tier.monthlyCents <= 0 ? (
+                      <span className="pricing-tier-billed">
+                        {isEn ? 'Forever free · No card needed' : '永久免费 · 无需绑卡'}
+                      </span>
+                    ) : (
+                      <span className="pricing-tier-billed">
+                        {isEn ? 'Billed monthly · Cancel anytime' : '按月灵活计费 · 随时升降档'}
+                      </span>
+                    )}
+                  </div>
                 </div>
+
                 <Button
                   variant={tier.highlight ? 'primary' : 'secondary'}
-                  className="pricing-tier-cta"
+                  className={`pricing-tier-cta ${tier.highlight ? 'pricing-tier-cta-featured' : ''}`}
                   disabled={
                     (checkout.isPending && checkout.variables?.id === tier.id)
                     || (tier.monthlyCents > 0 && tier.id == null)
@@ -325,15 +517,25 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                     ? text.pricing.startFree
                     : (tier.id == null ? text.pricing.checkoutUnavailable : text.pricing.subscribe)}
                 </Button>
+
+                <div className="pricing-tier-section-label">
+                  <span>{isEn ? 'Core Quotas' : '核心高频配额'}</span>
+                  <span className="pricing-tier-section-count">{CORE_DIMENSION_KEYS.length}</span>
+                </div>
+
                 <ul className="pricing-tier-features">
-                  {DIMENSION_KEYS.map((key, index) => {
+                  {CORE_DIMENSION_KEYS.map((key) => {
                     const formatted = formatQuota(tier.quota[key]);
-                    const label = (DIMENSION_LOCALE_KEYS[index] && text.pricing.dimension[DIMENSION_LOCALE_KEYS[index] as keyof typeof text.pricing.dimension]) || key;
+                    const unlimited = formatted === null;
                     return (
-                      <li key={key}>
-                        <Check size={13} aria-hidden="true" />
-                        <span className="pricing-tier-feature-name">{label}</span>
-                        <span className="pricing-tier-feature-value">{formatted ?? text.pricing.unlimited}</span>
+                      <li key={key} className={unlimited ? 'is-unlimited' : undefined}>
+                        <span className={`pricing-tier-feature-icon ${unlimited ? 'is-infinity' : ''}`} aria-hidden="true">
+                          {unlimited ? <InfinityIcon size={13} /> : <Check size={13} />}
+                        </span>
+                        <span className="pricing-tier-feature-name">{dimensionLabel(key)}</span>
+                        <span className={`pricing-tier-feature-value ${unlimited ? 'is-unlimited' : ''}`}>
+                          {formatted ?? text.pricing.unlimited}
+                        </span>
                       </li>
                     );
                   })}
@@ -343,6 +545,92 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
           })}
         </div>
       )}
+
+      {tiers.length > 0 ? (
+        <section className="pricing-matrix-card" aria-label={isEn ? 'Full quota comparison' : '完整配额对比矩阵'}>
+          <div className="pricing-matrix-header">
+            <div className="pricing-matrix-title-group">
+              <span className="pricing-matrix-icon" aria-hidden="true">
+                <Layers size={16} />
+              </span>
+              <div className="pricing-matrix-copy">
+                <div className="pricing-matrix-title-row">
+                  <span className="pricing-matrix-title">
+                    {isEn ? 'Full Quota Matrix' : '完整配额对比矩阵'}
+                  </span>
+                  <span className="pricing-matrix-count-pill">
+                    {isEn ? `${DIMENSION_KEYS.length} metrics` : `${DIMENSION_KEYS.length} 项全维度`}
+                  </span>
+                </div>
+                <p className="pricing-matrix-desc">
+                  {isEn
+                    ? 'Side-by-side comparison across mailbox, API automation, and advanced/public planes.'
+                    : '按邮箱与域名、API 与自动化、高级与公共平面分组，横向核对全档位配额上限。'}
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="pricing-matrix-toggle"
+              aria-expanded={matrixOpen}
+              trailingIcon={
+                <ChevronDown
+                  size={15}
+                  className={`pricing-matrix-chevron ${matrixOpen ? 'is-open' : ''}`}
+                  aria-hidden="true"
+                />
+              }
+              onClick={() => setMatrixOpen((open) => !open)}
+            >
+              {matrixOpen
+                ? (isEn ? 'Collapse matrix' : '收起完整对比')
+                : (isEn ? 'Expand all quotas' : '展开全部配额')}
+            </Button>
+          </div>
+
+          {matrixOpen ? (
+            <div className="pricing-matrix-scroll">
+              <table className="pricing-matrix-table">
+                <thead>
+                  <tr>
+                    <th scope="col" className="pricing-matrix-dim-col">
+                      {isEn ? 'Quota Metric' : '配额维度'}
+                    </th>
+                    {tiers.map((tier) => (
+                      <th
+                        key={tier.id ?? tier.code}
+                        scope="col"
+                        className={`pricing-matrix-tier-col ${tier.highlight ? 'is-featured' : ''}`}
+                      >
+                        <span className="pricing-matrix-tier-head">
+                          <span>{tier.name}</span>
+                          {tier.highlight ? (
+                            <span className="pricing-matrix-featured-dot" aria-hidden="true" />
+                          ) : null}
+                        </span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {matrixGroups.map((group) => (
+                    <MatrixGroupRows
+                      key={group.id}
+                      title={group.title}
+                      keys={group.keys}
+                      tiers={tiers}
+                      dimensionLabel={dimensionLabel}
+                      formatQuota={formatQuota}
+                      unlimitedLabel={text.pricing.unlimited}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       <p className="pricing-footnote">{plansQuery.isError ? text.pricing.loadFailedHint : text.pricing.footnote}</p>
 
@@ -392,5 +680,55 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
         )}
       </DialogShell>
     </div>
+  );
+}
+
+function MatrixGroupRows({
+  title,
+  keys,
+  tiers,
+  dimensionLabel,
+  formatQuota,
+  unlimitedLabel
+}: {
+  title: string;
+  keys: readonly DimensionKey[];
+  tiers: PricingTier[];
+  dimensionLabel: (key: DimensionKey) => string;
+  formatQuota: (value: number | undefined) => string | null;
+  unlimitedLabel: string;
+}) {
+  return (
+    <>
+      <tr className="pricing-matrix-group-row">
+        <th colSpan={tiers.length + 1} scope="colgroup">
+          {title}
+        </th>
+      </tr>
+      {keys.map((key) => (
+        <tr key={key} className="pricing-matrix-data-row">
+          <td className="pricing-matrix-dim-cell">{dimensionLabel(key)}</td>
+          {tiers.map((tier) => {
+            const formatted = formatQuota(tier.quota[key]);
+            const unlimited = formatted === null;
+            return (
+              <td
+                key={tier.id ?? tier.code}
+                className={`pricing-matrix-val-cell ${tier.highlight ? 'is-featured' : ''}`}
+              >
+                {unlimited ? (
+                  <span className="pricing-matrix-unlimited">
+                    <InfinityIcon size={13} aria-hidden="true" />
+                    <span>{unlimitedLabel}</span>
+                  </span>
+                ) : (
+                  <span className="pricing-matrix-num">{formatted}</span>
+                )}
+              </td>
+            );
+          })}
+        </tr>
+      ))}
+    </>
   );
 }

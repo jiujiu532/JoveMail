@@ -755,6 +755,27 @@
   background: color-mix(in srgb, var(--soft) 68%, var(--panel));
 }
 
+.data-table-view-trigger[data-active="true"] {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 36%, var(--panel));
+}
+
+.data-table-view-trigger-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.15rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  padding: 0 0.36rem;
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
 .data-table-view-trigger[aria-expanded="true"] {
   border-color: var(--focus);
   background: var(--panel);
@@ -838,13 +859,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.32rem 0.5rem 0.42rem;
-  margin-bottom: 0.2rem;
+  padding: 0.38rem 0.52rem 0.46rem;
+  margin-bottom: 0.22rem;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
 }
 
 .data-table-view-menu-title {
-  color: var(--muted);
+  color: var(--foreground);
   font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -857,48 +878,55 @@
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 88%, var(--panel));
-  padding: 0.12rem 0.45rem;
+  padding: 0.1rem 0.46rem;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
+}
+
+.data-table-view-count[data-filtered="true"] {
+  border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 72%, var(--panel));
+  color: var(--primary);
 }
 
 .data-table-view-options {
   display: grid;
   flex: 1 1 auto;
   min-height: 0;
-  gap: 0.08rem;
+  gap: 0.12rem;
   max-height: min(16.5rem, calc(100vh - 10rem));
   overflow: auto;
+  padding-block: 0.08rem;
 }
 
-/* shadcn DropdownMenuCheckboxItem 风格选项行 */
+/* shadcn DropdownMenuCheckboxItem 风格选项行 + DawmUI 暖陶土勾选框 */
 .data-table-view-option {
   position: relative;
   display: grid;
   grid-template-columns: 1rem minmax(0, 1fr);
   align-items: center;
-  gap: 0.48rem;
-  min-height: 2.05rem;
+  gap: 0.52rem;
+  min-height: 2rem;
   border-radius: 0.42rem;
-  padding: 0.36rem 0.5rem;
+  padding: 0.34rem 0.5rem;
   color: var(--foreground);
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   font-weight: 500;
   cursor: pointer;
   user-select: none;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .data-table-view-option:hover {
-  background: color-mix(in srgb, var(--soft) 90%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 86%, var(--panel));
 }
 
 .data-table-view-option:has(input:focus-visible) {
-  background: color-mix(in srgb, var(--soft) 90%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 88%, var(--panel));
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent);
 }
 
@@ -908,7 +936,25 @@
   height: 1rem;
   align-items: center;
   justify-content: center;
-  color: var(--primary);
+  border: 1.5px solid color-mix(in srgb, var(--border-strong) 92%, var(--muted));
+  border-radius: 0.28rem;
+  background: color-mix(in srgb, var(--background) 60%, var(--panel));
+  color: var(--accent-foreground);
+  transition:
+    background-color 140ms var(--ease-snap, ease),
+    border-color 140ms var(--ease-snap, ease),
+    box-shadow 140ms var(--ease-snap, ease);
+}
+
+.data-table-view-option[data-checked="true"] .data-table-view-option-indicator {
+  border-color: var(--primary);
+  background: var(--primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.data-table-view-option:not([data-checked="true"]):hover .data-table-view-option-indicator {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border-strong));
+  background: var(--panel);
 }
 
 .data-table-view-option-label {
@@ -1202,5 +1248,421 @@
 
   .pagination-pages-compact {
     display: none;
+  }
+}
+
+/* ============================================================================
+ * 开放式表格工具栏、紧凑 KPI 概览条与精修空态（DawmUI + shadcn/ui 暖纸体系）
+ * ============================================================================ */
+
+.table-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+}
+
+.admin-table-panel > .table-summary-strip {
+  margin-bottom: 0;
+}
+
+.table-summary-strip-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.table-summary-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.72rem;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 0.68rem;
+  background: color-mix(in srgb, var(--soft) 38%, var(--panel));
+  padding: 0.72rem 0.85rem;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--background) 70%, transparent),
+    var(--shadow-sm);
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.table-summary-card:hover {
+  border-color: color-mix(in srgb, var(--border-strong) 90%, transparent);
+  background: color-mix(in srgb, var(--soft) 54%, var(--panel));
+}
+
+.table-summary-icon {
+  display: inline-grid;
+  width: 2.15rem;
+  height: 2.15rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.56rem;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.table-summary-icon[data-tone="primary"] {
+  border-color: color-mix(in srgb, var(--primary) 26%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 72%, var(--panel));
+  color: var(--primary);
+}
+
+.table-summary-icon[data-tone="good"] {
+  border-color: color-mix(in srgb, var(--good) 28%, var(--border));
+  background: color-mix(in srgb, var(--good) 12%, var(--panel));
+  color: var(--good);
+}
+
+.table-summary-icon[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--border));
+  background: color-mix(in srgb, var(--warn) 13%, var(--panel));
+  color: var(--warn);
+}
+
+.table-summary-icon[data-tone="bad"] {
+  border-color: color-mix(in srgb, var(--bad) 30%, var(--border));
+  background: color-mix(in srgb, var(--bad) 12%, var(--panel));
+  color: var(--bad);
+}
+
+.table-summary-body {
+  display: grid;
+  min-width: 0;
+  gap: 0.14rem;
+}
+
+.table-summary-label {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-summary-value-row {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.42rem;
+}
+
+.table-summary-value {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 1.18rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-summary-value[data-tone="good"] {
+  color: var(--good);
+}
+
+.table-summary-value[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.table-summary-value[data-tone="bad"] {
+  color: var(--bad);
+}
+
+.table-summary-meta {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 400;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 开放式表格工具栏：左侧搜索 + 分段筛选胶囊，右侧刷新 + 视图列控制 */
+.table-open-toolbar {
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 0.6rem 0.75rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.68rem;
+  background: color-mix(in srgb, var(--soft) 32%, var(--panel));
+}
+
+.table-open-toolbar .data-table-toolbar-main {
+  gap: 0.55rem;
+}
+
+.table-open-toolbar .data-table-toolbar-search {
+  flex: 1 1 14rem;
+  max-width: 21rem;
+}
+
+.table-open-toolbar .data-table-toolbar-actions {
+  margin-left: auto;
+  gap: 0.48rem;
+}
+
+.table-toolbar-search {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 2.25rem;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  padding: 0 0.55rem 0 0.68rem;
+  color: var(--muted);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.table-toolbar-search:hover {
+  border-color: var(--border-strong);
+}
+
+.table-toolbar-search:focus-within {
+  border-color: var(--focus);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
+  color: var(--foreground);
+}
+
+.table-toolbar-search-icon {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+.table-toolbar-search:focus-within .table-toolbar-search-icon {
+  color: var(--primary);
+}
+
+.table-toolbar-search input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--foreground);
+  font-size: 0.85rem;
+  font-weight: 400;
+  outline: none;
+}
+
+.table-toolbar-search input::placeholder {
+  color: color-mix(in srgb, var(--muted) 84%, transparent);
+}
+
+.table-toolbar-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.table-toolbar-search-clear {
+  display: inline-flex;
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 88%, transparent);
+  color: var(--muted);
+  padding: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.table-toolbar-search-clear:hover {
+  background: color-mix(in srgb, var(--border-strong) 55%, var(--soft));
+  color: var(--foreground);
+}
+
+.table-toolbar-search-clear:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+.table-toolbar-filter-tabs {
+  height: 2.25rem;
+  box-sizing: border-box;
+}
+
+.table-toolbar-filter-tabs .segmented-tab {
+  height: 1.75rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.table-toolbar-result-pill {
+  display: inline-flex;
+  height: 1.7rem;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary-soft) 56%, var(--panel));
+  padding: 0 0.56rem;
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table-toolbar-right-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.table-toolbar-refresh {
+  display: inline-flex;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.38rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  color: var(--foreground);
+  padding: 0 0.72rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+
+.table-toolbar-refresh:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+}
+
+.table-toolbar-refresh:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
+}
+
+.table-toolbar-refresh:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  box-shadow: none;
+}
+
+.table-toolbar-refresh svg {
+  color: var(--muted);
+}
+
+.table-toolbar-refresh:hover:not(:disabled) svg {
+  color: var(--foreground);
+}
+
+/* 精致升级空态（支持首次空态与筛选无结果态） */
+.table-rich-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 2.25rem 1.25rem;
+  text-align: center;
+}
+
+.table-rich-empty-icon {
+  display: inline-grid;
+  width: 2.85rem;
+  height: 2.85rem;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary-soft) 58%, var(--panel));
+  color: var(--primary);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary-soft) 32%, transparent);
+  margin-bottom: 0.15rem;
+}
+
+.table-rich-empty-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.table-rich-empty-desc {
+  max-width: 24rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.825rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.table-rich-empty-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+@media (max-width: 960px) {
+  .table-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .table-summary-strip-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .table-summary-strip,
+  .table-summary-strip-3 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  .table-open-toolbar {
+    padding: 0.55rem;
+  }
+
+  .table-open-toolbar .data-table-toolbar-search {
+    max-width: none;
+  }
+
+  .table-open-toolbar .data-table-toolbar-actions {
+    margin-left: 0;
+    justify-content: space-between;
+  }
+
+  .table-toolbar-right-group {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-summary-card,
+  .table-toolbar-search,
+  .table-toolbar-search-clear,
+  .table-toolbar-refresh,
+  .data-table-view-option-indicator {
+    transition: none;
   }
 }

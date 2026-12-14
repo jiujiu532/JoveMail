@@ -127,6 +127,13 @@ export function DataTableViewOptions({
     getColumnLabel?.(column) ?? column.viewLabel ?? column.header
   );
 
+  const triggerAriaLabel =
+    typeof label === 'string' && typeof menuLabel === 'string'
+      ? `${label} (${menuLabel})`
+      : typeof menuLabel === 'string'
+        ? menuLabel
+        : undefined;
+
   return (
     <div className={['data-table-view', className || ''].filter(Boolean).join(' ')}>
       <button
@@ -134,13 +141,20 @@ export function DataTableViewOptions({
         className="data-table-view-trigger"
         type="button"
         disabled={triggerDisabled}
+        aria-label={triggerAriaLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
+        data-active={hasHiddenHideableColumns ? 'true' : undefined}
         onClick={() => setOpen((current) => !current)}
       >
         <Columns3 size={14} aria-hidden="true" />
         <span>{label}</span>
+        {hasHiddenHideableColumns ? (
+          <span className="data-table-view-trigger-badge" aria-hidden="true">
+            {visibleCount}/{hideableColumns.length}
+          </span>
+        ) : null}
         <ChevronDown className="data-table-view-trigger-chevron" size={14} aria-hidden="true" data-open={open ? 'true' : undefined} />
       </button>
       <FloatingDropdown
@@ -156,7 +170,12 @@ export function DataTableViewOptions({
       >
         <div className="data-table-view-menu-head">
           <span id={`${id}-label`} className="data-table-view-menu-title">{menuLabel}</span>
-          <span className="data-table-view-count">{visibleCount}/{hideableColumns.length}</span>
+          <span
+            className="data-table-view-count"
+            data-filtered={hasHiddenHideableColumns ? 'true' : undefined}
+          >
+            {visibleCount}/{hideableColumns.length}
+          </span>
         </div>
         <div className="data-table-view-options">
           {hideableColumns.length > 0 ? hideableColumns.map((column) => {
@@ -174,7 +193,7 @@ export function DataTableViewOptions({
                   onChange={(event) => setColumnVisible(column.key, event.currentTarget.checked)}
                 />
                 <span className="data-table-view-option-indicator" aria-hidden="true">
-                  {visible ? <Check size={14} strokeWidth={2.2} /> : null}
+                  {visible ? <Check size={11} strokeWidth={2.75} /> : null}
                 </span>
                 <span className="data-table-view-option-label">{renderColumnLabel(column)}</span>
               </label>

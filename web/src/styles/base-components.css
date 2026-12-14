@@ -625,25 +625,26 @@
   background: color-mix(in srgb, var(--focus) 12%, var(--soft));
 }
 
-/* InfoTip 精致圆形 `?` 徽标与暖调牛皮纸/暖咖暗房浮层（高特异度压过旧版 form-controls 规则） */
+/* InfoTip：shadcn/Lucide 极简透明幽灵 CircleHelp 图标 + DawnUI 弹簧微交互与预热提示浮层 */
 .info-tip.info-tip-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  margin-left: 0.35rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: 0.2rem;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--border-strong) 82%, var(--border));
+  border: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--soft) 74%, var(--panel));
-  color: var(--muted);
+  background: transparent;
+  color: color-mix(in srgb, var(--muted) 82%, transparent);
+  cursor: pointer;
   opacity: 1;
   transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    box-shadow 150ms ease;
+    background-color 160ms ease,
+    color 160ms ease,
+    box-shadow 180ms ease,
+    transform 240ms cubic-bezier(0.22, 1.18, 0.36, 1);
 }
 
 .page-title-with-tip .info-tip.info-tip-trigger,
@@ -652,59 +653,99 @@
   margin-left: 0;
 }
 
+.field-label-with-tip .info-tip.info-tip-trigger {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
 .info-tip.info-tip-trigger:hover,
 .info-tip.info-tip-trigger.info-tip-active {
   opacity: 1;
-  border-color: color-mix(in srgb, var(--focus) 52%, var(--border));
-  background: color-mix(in srgb, var(--focus) 12%, var(--panel));
-  color: var(--focus);
-  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--focus) 24%, transparent);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  color: var(--primary);
+}
+
+.info-tip.info-tip-trigger:hover .info-tip-glyph,
+.info-tip.info-tip-trigger.info-tip-active .info-tip-glyph {
+  transform: scale(1.08);
+}
+
+.info-tip.info-tip-trigger:active {
+  transform: scale(0.92);
+}
+
+.info-tip.info-tip-trigger.info-tip-pinned {
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+  color: var(--primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 26%, transparent);
 }
 
 .dark .info-tip.info-tip-trigger {
-  border-color: color-mix(in srgb, var(--border-strong) 90%, var(--border));
-  background: color-mix(in srgb, var(--soft) 86%, var(--panel));
+  color: color-mix(in srgb, var(--muted) 88%, transparent);
 }
 
 .dark .info-tip.info-tip-trigger:hover,
 .dark .info-tip.info-tip-trigger.info-tip-active {
-  border-color: color-mix(in srgb, var(--focus) 58%, var(--border-strong));
-  background: color-mix(in srgb, var(--focus) 16%, var(--panel));
-  color: var(--focus);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+
+.dark .info-tip.info-tip-trigger.info-tip-pinned {
+  background: color-mix(in srgb, var(--primary) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 34%, transparent);
 }
 
 .info-tip.info-tip-trigger:focus-visible {
   outline: 0;
-  border-color: var(--focus);
-  color: var(--focus);
-  box-shadow: 0 0 0 3px var(--focus-soft);
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  box-shadow: 0 0 0 2.5px var(--focus-soft);
   border-radius: 999px;
 }
 
 .info-tip-glyph {
   display: block;
   flex: 0 0 auto;
+  width: 0.96rem;
+  height: 0.96rem;
+  transition: transform 240ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+h1 .info-tip-glyph,
+.admin-page-header h1 .info-tip-glyph,
+.admin-table-page-title h1 .info-tip-glyph {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+
+.field-label-with-tip .info-tip-glyph {
+  width: 0.88rem;
+  height: 0.88rem;
 }
 
 @keyframes info-tip-surface-in-top {
   from {
     opacity: 0;
-    margin-top: 4px;
+    margin-top: 5px;
+    scale: 0.96;
   }
   to {
     opacity: 1;
     margin-top: 0;
+    scale: 1;
   }
 }
 
 @keyframes info-tip-surface-in-bottom {
   from {
     opacity: 0;
-    margin-top: -4px;
+    margin-top: -5px;
+    scale: 0.96;
   }
   to {
     opacity: 1;
     margin-top: 0;
+    scale: 1;
   }
 }
 
@@ -715,12 +756,13 @@
   color: var(--foreground);
   padding: 0.55rem 0.78rem;
   font-size: 0.8rem;
-  line-height: 1.55;
+  line-height: 1.58;
+  pointer-events: auto;
   box-shadow:
     0 14px 32px -8px rgba(44, 34, 24, 0.16),
     0 4px 10px -2px rgba(44, 34, 24, 0.08);
   backdrop-filter: blur(10px);
-  animation: info-tip-surface-in-top 150ms var(--ease-standard, ease) both;
+  animation: info-tip-surface-in-top 180ms cubic-bezier(0.22, 1.18, 0.36, 1) both;
 }
 
 .info-tip-popup.info-tip-surface[data-placement="bottom"] {
@@ -1967,7 +2009,9 @@
     animation: none;
   }
 
-  .info-tip.info-tip-trigger {
+  .info-tip.info-tip-trigger,
+  .info-tip-glyph {
     transition: none;
+    transform: none;
   }
 }

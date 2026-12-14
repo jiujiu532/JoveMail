@@ -1,15 +1,21 @@
 import { useMemo, useState } from 'react';
-import { Edit3, ListChecks, Play, RefreshCw, Trash2 } from 'lucide-react';
+import { Edit3, ListChecks, Play, Plus, RefreshCw, Search, Trash2, Webhook, X } from 'lucide-react';
 import type { WebhookEndpointDTO, WebhookPendingAction, WebhookPendingTarget } from '../types';
 import { useText } from '../../../locales';
+import { useAppStore } from '../../../store';
 import { relativeTime } from '../../../lib/display';
-import { DataTable, DataTableToolbar, DataTableViewOptions, IconButton } from '../../../components/shared';
-import type { DataTableColumn } from '../../../components/shared';
+import { DataTable, DataTableToolbar, DataTableViewOptions, IconButton, SegmentedTabs } from '../../../components/shared';
+import type { DataTableColumn, SegmentedTabItem } from '../../../components/shared';
 import { Switch } from '../../../components/ui';
+
+type WebhookStatusFilter = 'all' | 'enabled' | 'disabled';
 
 type WebhooksTableProps = {
   endpoints: WebhookEndpointDTO[];
   isLoading: boolean;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
+  onCreateClick?: () => void;
   onToggleEnabled: (endpoint: WebhookEndpointDTO) => void;
   onEdit: (endpoint: WebhookEndpointDTO) => void;
   onTest: (endpoint: WebhookEndpointDTO) => void;
@@ -22,6 +28,9 @@ type WebhooksTableProps = {
 export function WebhooksTable({
   endpoints,
   isLoading,
+  isRefreshing = false,
+  onRefresh,
+  onCreateClick,
   onToggleEnabled,
   onEdit,
   onTest,
@@ -31,7 +40,48 @@ export function WebhooksTable({
   pendingTargets = []
 }: WebhooksTableProps) {
   const text = useText();
+  const isZh = useAppStore((s) => s.language) === 'zh-CN';
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<WebhookStatusFilter>('all');
+
+  const statusCounts = useMemo(() => {
+    let enabled = 0;
+    for (const endpoint of endpoints) {
+      if (endpoint.enabled) enabled += 1;
+    }
+    return {
+      all: endpoints.length,
+      enabled,
+      disabled: endpoints.length - enabled
+    };
+  }, [endpoints]);
+
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const filteredEndpoints = useMemo(() => (
+    endpoints.filter((endpoint) => {
+      if (statusFilter === 'enabled' && !endpoint.enabled) return false;
+      if (statusFilter === 'disabled' && endpoint.enabled) return false;
+      if (!normalizedSearch) return true;
+      return (
+        endpoint.name.toLowerCase().includes(normalizedSearch) ||
+        endpoint.url.toLowerCase().includes(normalizedSearch)
+      );
+    })
+  ), [endpoints, normalizedSearch, statusFilter]);
+
+  const hasActiveFilter = Boolean(normalizedSearch) || statusFilter !== 'all';
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+  };
+
+  const statusTabs = useMemo<Array<SegmentedTabItem<WebhookStatusFilter>>>(() => [
+    { value: 'all', label: isZh ? '全部' : 'All', badge: statusCounts.all },
+    { value: 'enabled', label: isZh ? '启用' : text.common.enabled, badge: statusCounts.enabled },
+    { value: 'disabled', label: isZh ? '停用' : text.common.disabled, badge: statusCounts.disabled }
+  ], [isZh, statusCounts.all, statusCounts.disabled, statusCounts.enabled, text.common.disabled, text.common.enabled]);
+
   const isActionPending = (endpoint: WebhookEndpointDTO, action: WebhookPendingAction) => (
     pendingTargets.some((target) => target.endpointId === endpoint.id && target.action === action)
   );
@@ -48,18 +98,110 @@ export function WebhooksTable({
     { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '16rem', hideable: false }
   ], [text]);
 
+  const emptyContent = hasActiveFilter && endpoints.length > 0 ? (
+    <div className="table-rich-empty">
+      <span className="table-rich-empty-icon" aria-hidden="true">
+        <Search size={20} />
+      </span>
+      <p className="table-rich-empty-title">
+        {isZh ? '没有匹配的 Webhook 端点' : 'No matching webhook endpoints'}
+      </p>
+      <p className="table-rich-empty-desc">
+        {isZh
+          ? '尝试调整搜索关键词或切换到「全部」状态查看当前页其他端点。'
+          : 'Try adjusting your search query or switching back to All to inspect other endpoints.'}
+      </p>
+      <div className="table-rich-empty-actions">
+        <button type="button" className="btn-secondary" onClick={resetFilters}>
+          {text.common.reset}
+        </button>
+      </div>
+    </div>
+  ) : (
+    <div className="table-rich-empty">
+      <span className="table-rich-empty-icon" aria-hidden="true">
+        <Webhook size={20} />
+      </span>
+      <p className="table-rich-empty-title">{text.webhooks.empty}</p>
+      <p className="table-rich-empty-desc">{text.webhooks.dialogDesc}</p>
+      {onCreateClick ? (
+        <div className="table-rich-empty-actions">
+          <button type="button" className="btn-primary" onClick={onCreateClick}>
+            <Plus size={15} />
+            {text.webhooks.createButton}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+
   return (
     <>
       <DataTableToolbar
-        viewOptions={(
-          <DataTableViewOptions
-            columns={columns}
-            hiddenColumnKeys={hiddenColumnKeys}
-            onHiddenColumnKeysChange={setHiddenColumnKeys}
-            label={text.common.view}
-            menuLabel={text.common.toggleColumns}
-            resetLabel={text.common.reset}
+        className="table-open-toolbar"
+        search={(
+          <label className="table-toolbar-search">
+            <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder={isZh ? '搜索名称或目标 URL...' : 'Search name or endpoint URL...'}
+              aria-label={isZh ? '搜索 Webhook 名称或目标 URL' : 'Search webhook name or endpoint URL'}
+            />
+            {searchTerm ? (
+              <button
+                type="button"
+                className="table-toolbar-search-clear"
+                onClick={() => setSearchTerm('')}
+                aria-label={text.common.clear}
+                title={text.common.clear}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            ) : null}
+          </label>
+        )}
+        filters={(
+          <SegmentedTabs
+            size="sm"
+            className="table-toolbar-filter-tabs"
+            value={statusFilter}
+            items={statusTabs}
+            onValueChange={setStatusFilter}
+            ariaLabel={isZh ? '按状态筛选 Webhook 端点' : 'Filter webhook endpoints by status'}
           />
+        )}
+        state={hasActiveFilter ? (
+          <span className="table-toolbar-result-pill">
+            {filteredEndpoints.length} / {endpoints.length}
+          </span>
+        ) : undefined}
+        viewOptions={(
+          <div className="table-toolbar-right-group">
+            {onRefresh ? (
+              <button
+                type="button"
+                className="table-toolbar-refresh"
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                aria-label={text.common.refresh}
+                title={text.common.refresh}
+              >
+                <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+                <span>{text.common.refresh}</span>
+              </button>
+            ) : null}
+            <DataTableViewOptions
+              columns={columns}
+              hiddenColumnKeys={hiddenColumnKeys}
+              onHiddenColumnKeysChange={setHiddenColumnKeys}
+              label={text.common.view}
+              menuLabel={isZh ? '显示列' : 'Visible columns'}
+              resetLabel={text.common.reset}
+              emptyLabel={text.common.noToggleColumns}
+            />
+          </div>
         )}
       />
       <DataTable
@@ -69,10 +211,10 @@ export function WebhooksTable({
         onHiddenColumnKeysChange={setHiddenColumnKeys}
         hiddenLabel={text.common.noColumnsSelected}
         showAllColumnsLabel={text.common.showAllColumns}
-        emptyLabel={text.webhooks.empty}
+        emptyLabel={emptyContent}
         loading={isLoading}
         loadingLabel={text.common.loading}
-        rows={endpoints.map((endpoint) => ({
+        rows={filteredEndpoints.map((endpoint) => ({
         key: endpoint.id,
         cells: [
           <span className="automation-primary-cell">{endpoint.name}</span>,

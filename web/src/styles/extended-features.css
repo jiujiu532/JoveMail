@@ -720,25 +720,152 @@
   display: none;
 }
 
-/* ========== 5. CDK 兑换页 ========== */
+/* ========== 5. CDK 兑换页 & 订单账单商业台 ========== */
+.redeem-page {
+  gap: 1.05rem;
+}
+
 .redeem-hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
-  gap: 0.9rem;
-  align-items: start;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.automation-panel.redeem-console-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--primary) 26%, var(--border));
+  background:
+    radial-gradient(
+      90% 62% at 10% 0%,
+      color-mix(in srgb, var(--primary) 10%, transparent) 0%,
+      transparent 72%
+    ),
+    var(--panel);
+}
+
+.redeem-console-body {
+  display: grid;
+  gap: 1rem;
+}
+
+.redeem-console-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+}
+
+.redeem-console-icon {
+  display: inline-grid;
+  width: 2.55rem;
+  height: 2.55rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--border));
+  border-radius: 0.72rem;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--primary) 18%, var(--panel)),
+    var(--primary-soft)
+  );
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.redeem-console-copy {
+  min-width: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.redeem-console-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.redeem-console-title {
+  color: var(--foreground);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+.redeem-console-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.redeem-form {
+  display: grid;
+  gap: 0.65rem;
 }
 
 .redeem-form-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.55rem;
+  gap: 0.6rem;
   align-items: end;
 }
 
 .redeem-code-input {
   font-family: var(--font-mono);
+  font-size: 0.95rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
+}
+
+.redeem-submit-btn.ui-button-primary,
+.billing-primary-cta.ui-button-primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--accent-foreground);
+  box-shadow:
+    var(--shadow-sm),
+    0 6px 16px -6px color-mix(in srgb, var(--primary) 42%, transparent);
+}
+
+.redeem-submit-btn.ui-button-primary:hover:not(:disabled),
+.billing-primary-cta.ui-button-primary:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+  background: color-mix(in srgb, var(--primary) 90%, var(--foreground));
+  box-shadow:
+    var(--shadow-md),
+    0 8px 20px -6px color-mix(in srgb, var(--primary) 50%, transparent);
+}
+
+.dark .redeem-submit-btn.ui-button-primary,
+.dark .billing-primary-cta.ui-button-primary {
+  color: var(--shell);
+}
+
+.redeem-quick-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 0.62rem;
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+  padding: 0.58rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.redeem-quick-strip-icon {
+  flex: 0 0 auto;
+  color: var(--primary);
 }
 
 .redeem-receipt-card {
@@ -750,30 +877,434 @@
   padding: 0.85rem 0.95rem;
 }
 
+.automation-panel.redeem-types-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.redeem-types-eyebrow {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
 .redeem-type-pills {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.55rem;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
 }
 
 .redeem-type-tile {
+  flex: 1 1 0;
   display: grid;
-  gap: 0.2rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.65rem;
-  background: var(--soft);
-  padding: 0.65rem 0.72rem;
+  border-radius: 0.72rem;
+  background: color-mix(in srgb, var(--soft) 62%, var(--panel));
+  padding: 0.72rem 0.82rem;
+  transition: border-color 160ms var(--ease-standard), background-color 160ms var(--ease-standard);
 }
 
-.redeem-type-tile strong {
-  font-size: 0.82rem;
+.redeem-type-tile:hover {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 92%, var(--panel));
+}
+
+.redeem-type-icon {
+  display: inline-grid;
+  width: 2.2rem;
+  height: 2.2rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 0.6rem;
+  border: 1px solid transparent;
+}
+
+.redeem-type-icon-balance {
+  border-color: color-mix(in srgb, var(--good) 28%, transparent);
+  background: color-mix(in srgb, var(--good) 12%, var(--panel));
+  color: var(--good);
+}
+
+.redeem-type-icon-plan {
+  border-color: color-mix(in srgb, var(--primary) 30%, transparent);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.redeem-type-icon-addon {
+  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+  background: color-mix(in srgb, var(--warn) 14%, var(--panel));
+  color: var(--warn);
+}
+
+.redeem-type-copy {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.redeem-type-copy strong {
+  color: var(--foreground);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.redeem-type-copy span {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.redeem-history-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.redeem-history-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+/* ========== 5b. 订单与余额工作台 ========== */
+.dashboard-home.billing-page {
+  display: grid;
+  gap: 1.05rem;
+  min-width: 0;
+}
+
+.billing-kpi-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.95rem;
+  min-width: 0;
+}
+
+.billing-kpi-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.55rem;
+  min-width: 0;
+  padding: 1.05rem 1.15rem;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.billing-kpi-card-primary {
+  border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
+  background:
+    radial-gradient(
+      95% 75% at 0% 0%,
+      color-mix(in srgb, var(--primary) 12%, transparent) 0%,
+      transparent 70%
+    ),
+    var(--panel);
+}
+
+.billing-kpi-top {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.billing-kpi-icon {
+  display: inline-grid;
+  width: 2rem;
+  height: 2rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.58rem;
+  background: var(--soft);
   color: var(--foreground);
 }
 
-.redeem-type-tile span {
-  font-size: 0.73rem;
+.billing-kpi-icon-primary {
+  border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.billing-kpi-label {
   color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.billing-kpi-main-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 0.85rem;
+}
+
+.billing-kpi-value {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 1.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.billing-kpi-value-accent {
+  color: var(--primary);
+}
+
+.billing-kpi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.billing-kpi-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.billing-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(20rem, 1fr);
+  gap: 1rem;
+  align-items: start;
+  min-width: 0;
+}
+
+.billing-records-col {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.billing-claim-col {
+  min-width: 0;
+}
+
+.panel.billing-section-panel {
+  display: grid;
+  gap: 0.8rem;
+  padding: 1.05rem 1.15rem;
+}
+
+.panel-header.billing-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-bottom: 0;
+}
+
+.billing-panel-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.billing-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.3rem;
+  padding: 0 0.46rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.billing-order-code {
+  display: inline-block;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--soft);
+  padding: 0.14rem 0.4rem;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel.billing-claim-panel {
+  display: grid;
+  gap: 1rem;
+  padding: 1.1rem 1.15rem;
+  border-color: color-mix(in srgb, var(--border-strong) 82%, var(--border));
+}
+
+.billing-claim-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.billing-claim-icon {
+  display: inline-grid;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+  border-radius: 0.65rem;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.billing-claim-head-copy {
+  min-width: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.billing-claim-head-copy h2 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.billing-claim-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.77rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.billing-claim-form {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.billing-field {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.billing-field-label {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.billing-claim-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0.8rem 0 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 0.55rem;
+}
+
+.billing-claim-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.55rem;
+  color: var(--muted);
+  font-size: 0.74rem;
   line-height: 1.45;
+}
+
+.billing-step-num {
+  display: inline-grid;
+  width: 1.2rem;
+  height: 1.2rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 商业台共享精致空态（圆形徽章图标 + 引导文案 + 操作按钮） */
+.billing-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 1.65rem 1rem;
+  text-align: center;
+}
+
+.billing-empty-badge {
+  display: inline-grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.billing-empty-badge-soft {
+  border-color: var(--border);
+  background: var(--soft);
+  color: var(--muted);
+}
+
+.billing-empty-copy {
+  display: grid;
+  gap: 0.22rem;
+  max-width: 26rem;
+}
+
+.billing-empty-title {
+  color: var(--foreground);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.billing-empty-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.billing-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
 }
 
 /* ========== 6. 管理后台可视化配置 ========== */
@@ -867,6 +1398,20 @@
 }
 
 /* ========== 响应式断点 ========== */
+@media (max-width: 1040px) {
+  .billing-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .billing-kpi-card-primary {
+    grid-column: 1 / -1;
+  }
+
+  .billing-workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 900px) {
   .feedback-workspace {
     grid-template-columns: minmax(0, 1fr);
@@ -891,6 +1436,10 @@
 }
 
 @media (max-width: 640px) {
+  .billing-kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .public-source-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -904,8 +1453,7 @@
     justify-content: flex-start;
   }
 
-  .redeem-form-row,
-  .redeem-type-pills {
+  .redeem-form-row {
     grid-template-columns: minmax(0, 1fr);
   }
 

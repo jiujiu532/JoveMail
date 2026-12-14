@@ -3,9 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
   ChevronDown,
+  ChevronUp,
   Copy,
   Download,
+  Inbox,
   KeyRound,
+  Layers,
   Plus,
   RefreshCw,
   Search,
@@ -15,7 +18,7 @@ import {
   Upload
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConfirmModal, EmptyState, IconButton, InfoTip, SegmentedTabs } from '../components/shared';
+import { ConfirmModal, IconButton, InfoTip, SegmentedTabs } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { ConnectionCreateDialog, gmailFamilyConfig, outlookFamilyConfig } from '../features/remote-mailbox';
 import { AutoAuthJobsPanel } from '../features/remote-mailbox/AutoAuthJobsPanel';
@@ -47,6 +50,7 @@ import '../styles/automation.css';
 
 type FamilyFilter = 'all' | RemoteFamily;
 type StatusFilter = 'all' | 'healthy' | 'reauth' | 'error';
+type BulkToolsMode = 'auto-auth' | 'refresh';
 
 function familyOf(connection: RemoteConnection): RemoteFamily {
   return connection.provider_kind.startsWith('gmail') || connection.provider_kind === 'generic_imap'
@@ -66,6 +70,8 @@ function statusBucketOf(status: string): 'healthy' | 'reauth' | 'error' {
 
 export function ExternalAccountsPage() {
   const text = useText();
+  const language = useAppStore((state) => state.language);
+  const isZh = language === 'zh-CN';
   const labels = text.placeholders;
   const rm = text.remoteMailbox;
   const setPage = useAppStore((state) => state.setPage);
@@ -83,6 +89,61 @@ export function ExternalAccountsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [toolsFamily, setToolsFamily] = useState<RemoteFamily>('outlook');
+  const [toolsMode, setToolsMode] = useState<BulkToolsMode>('auto-auth');
+  const [toolsOpen, setToolsOpen] = useState(true);
+
+  const uiCopy = useMemo(
+    () =>
+      isZh
+        ? {
+            statTotal: '总自绑号',
+            statHealthy: '健康',
+            statReauth: '需重授权',
+            statError: '异常',
+            emptySub: '可逐个添加或批量导入 Outlook / Gmail 凭据；也可在下方使用密码自动授权一键换取 Outlook 刷新令牌。',
+            resetFilters: '重置筛选',
+            modeAria: '批量工具模式',
+            modeAutoAuth: '密码自动授权',
+            modeRefresh: '批量刷新',
+            familyAria: '批量工具平台',
+            collapseTools: '收起',
+            expandTools: '展开',
+            gmailAutoAuthTitle: '密码自动授权仅适用于 Outlook',
+            gmailAutoAuthDesc:
+              'Gmail 使用 OAuth / 应用专用密码接入，请通过「批量导入」添加账号，或切换到「批量刷新」同步现有 Gmail 自绑号。',
+            switchToOutlookAuth: '切到 Outlook 自动授权',
+            switchToGmailRefresh: '切到 Gmail 批量刷新',
+            refreshSelectedMeta: (count: number) => `已勾选 ${count} 个账号，启动后将优先刷新所选账号`,
+            refreshAllMeta: (count: number) =>
+              count > 0 ? `未勾选特定账号时，将刷新全部 ${count} 个自绑号` : '当前平台暂无可刷新的自绑账号',
+            refreshIssueMeta: (count: number) => `${count} 个待处理（需重授权或异常）`
+          }
+        : {
+            statTotal: 'Total bound',
+            statHealthy: 'Healthy',
+            statReauth: 'Reauth',
+            statError: 'Error',
+            emptySub:
+              'Add accounts individually, batch import credentials, or run Outlook password auto-auth below to exchange refresh tokens.',
+            resetFilters: 'Reset filters',
+            modeAria: 'Bulk tools mode',
+            modeAutoAuth: 'Auto-auth',
+            modeRefresh: 'Bulk refresh',
+            familyAria: 'Bulk tools provider',
+            collapseTools: 'Collapse',
+            expandTools: 'Expand',
+            gmailAutoAuthTitle: 'Password auto-auth is Outlook-only',
+            gmailAutoAuthDesc:
+              'Gmail accounts use OAuth or app passwords. Use Batch import to add accounts, or switch to Bulk refresh to sync bound Gmail mailboxes.',
+            switchToOutlookAuth: 'Switch to Outlook auto-auth',
+            switchToGmailRefresh: 'Switch to Gmail bulk refresh',
+            refreshSelectedMeta: (count: number) => `${count} selected — bulk refresh will target selected accounts`,
+            refreshAllMeta: (count: number) =>
+              count > 0 ? `Will refresh all ${count} self-bound accounts when none are selected` : 'No self-bound accounts in this provider yet',
+            refreshIssueMeta: (count: number) => `${count} need attention`
+          },
+    [isZh]
+  );
 
   const gmailConnections = useQuery({
     queryKey: remoteMailboxKeys.connections('gmail'),
@@ -100,6 +161,19 @@ export function ExternalAccountsPage() {
       ),
     [gmailConnections.data, outlookConnections.data]
   );
+
+  const accountStats = useMemo(() => {
+    let healthy = 0;
+    let reauth = 0;
+    let error = 0;
+    for (const row of mineRows) {
+      const bucket = statusBucketOf(row.status);
+      if (bucket === 'healthy') healthy += 1;
+      else if (bucket === 'reauth') reauth += 1;
+      else error += 1;
+    }
+    return { total: mineRows.length, healthy, reauth, error };
+  }, [mineRows]);
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -213,6 +287,10 @@ export function ExternalAccountsPage() {
     });
   };
 
+  const toggleStatusStat = (target: StatusFilter) => {
+    setStatusFilter((current) => (current === target ? 'all' : target));
+  };
+
   const activeGroups = [
     ...(selectedGmailIds.length > 0 ? [{ family: 'gmail' as RemoteFamily, ids: selectedGmailIds }] : []),
     ...(selectedOutlookIds.length > 0 ? [{ family: 'outlook' as RemoteFamily, ids: selectedOutlookIds }] : [])
@@ -229,7 +307,16 @@ export function ExternalAccountsPage() {
     ? mineRows.find((row) => row.id === detailTarget.connection.id) ?? detailTarget.connection
     : null;
 
-  const toolsFamilyCount = mineRows.filter((row) => familyOf(row) === toolsFamily).length;
+  const toolsFamilyRows = useMemo(
+    () => mineRows.filter((row) => familyOf(row) === toolsFamily),
+    [mineRows, toolsFamily]
+  );
+  const toolsFamilyCount = toolsFamilyRows.length;
+  const toolsFamilyIssues = useMemo(
+    () => toolsFamilyRows.filter((row) => statusBucketOf(row.status) !== 'healthy').length,
+    [toolsFamilyRows]
+  );
+  const toolsSelectedIds = toolsFamily === 'gmail' ? selectedGmailIds : selectedOutlookIds;
 
   return (
     <div className="automation-page external-account-page">
@@ -259,29 +346,72 @@ export function ExternalAccountsPage() {
           )}
         />
 
-        <div className="external-bind-row" data-onboarding-target="external-connect">
-          {hostedFamilies.map((family) => (
-            <Button
-              key={family}
-              variant="primary"
-              size="sm"
-              leadingIcon={<Plus size={14} />}
-              onClick={() => setCreateFamily(family)}
+        {/* 顶部操作与紧凑统计摘要条 */}
+        <div className="external-command-strip">
+          <div className="external-bind-row" data-onboarding-target="external-connect">
+            {hostedFamilies.map((family) => (
+              <Button
+                key={family}
+                variant="primary"
+                size="sm"
+                leadingIcon={<Plus size={14} />}
+                onClick={() => setCreateFamily(family)}
+              >
+                {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
+              </Button>
+            ))}
+            {hostedFamilies.map((family) => (
+              <Button
+                key={`import-${family}`}
+                variant="secondary"
+                size="sm"
+                leadingIcon={<Upload size={14} />}
+                onClick={() => setImportFamily(family)}
+              >
+                {labels.externalBatchImport} · {remoteFamilyLabel(family, text)}
+              </Button>
+            ))}
+          </div>
+
+          <div className="external-stats-row" aria-label={uiCopy.statTotal}>
+            <button
+              type="button"
+              className={`external-stat-chip ${statusFilter === 'all' ? 'is-active' : ''}`}
+              onClick={() => setStatusFilter('all')}
             >
-              {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
-            </Button>
-          ))}
-          {hostedFamilies.map((family) => (
-            <Button
-              key={`import-${family}`}
-              variant="secondary"
-              size="sm"
-              leadingIcon={<Upload size={14} />}
-              onClick={() => setImportFamily(family)}
+              <span className="external-stat-label">{uiCopy.statTotal}</span>
+              <span className="external-stat-value">{accountStats.total}</span>
+            </button>
+            <button
+              type="button"
+              className={`external-stat-chip is-good ${statusFilter === 'healthy' ? 'is-active' : ''}`}
+              onClick={() => toggleStatusStat('healthy')}
             >
-              {labels.externalBatchImport} · {remoteFamilyLabel(family, text)}
-            </Button>
-          ))}
+              <span className="external-stat-dot" aria-hidden="true" />
+              <span className="external-stat-label">{uiCopy.statHealthy}</span>
+              <span className="external-stat-value">{accountStats.healthy}</span>
+            </button>
+            <button
+              type="button"
+              className={`external-stat-chip is-warn ${accountStats.reauth > 0 ? 'has-alert' : ''} ${statusFilter === 'reauth' ? 'is-active' : ''}`}
+              onClick={() => toggleStatusStat('reauth')}
+            >
+              <span className="external-stat-dot" aria-hidden="true" />
+              <span className="external-stat-label">{uiCopy.statReauth}</span>
+              <span className="external-stat-value">{accountStats.reauth}</span>
+            </button>
+            {accountStats.error > 0 ? (
+              <button
+                type="button"
+                className={`external-stat-chip is-bad has-alert ${statusFilter === 'error' ? 'is-active' : ''}`}
+                onClick={() => toggleStatusStat('error')}
+              >
+                <span className="external-stat-dot" aria-hidden="true" />
+                <span className="external-stat-label">{uiCopy.statError}</span>
+                <span className="external-stat-value">{accountStats.error}</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {mineRows.length > 0 ? (
@@ -368,9 +498,42 @@ export function ExternalAccountsPage() {
         ) : null}
 
         {mineRows.length === 0 ? (
-          <EmptyState variant="quiet" label={labels.externalEmpty} />
+          <div className="external-empty-card" role="status" aria-live="polite">
+            <span className="external-empty-badge" aria-hidden="true">
+              <Inbox size={19} />
+            </span>
+            <p className="external-empty-title">{labels.externalEmpty}</p>
+            <p className="external-empty-desc">{uiCopy.emptySub}</p>
+            <div className="external-empty-actions">
+              {hostedFamilies.map((family) => (
+                <Button
+                  key={`empty-add-${family}`}
+                  variant={family === 'outlook' ? 'primary' : 'secondary'}
+                  size="sm"
+                  leadingIcon={<Plus size={14} />}
+                  onClick={() => setCreateFamily(family)}
+                >
+                  {labels.addSelfBound} · {remoteFamilyLabel(family, text)}
+                </Button>
+              ))}
+            </div>
+          </div>
         ) : filteredRows.length === 0 ? (
-          <EmptyState variant="quiet" label={labels.externalNoMatch} />
+          <div className="external-empty-card is-compact" role="status" aria-live="polite">
+            <p className="external-empty-title">{labels.externalNoMatch}</p>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setSearch('');
+                setFamilyFilter('all');
+                setStatusFilter('all');
+              }}
+            >
+              {uiCopy.resetFilters}
+            </Button>
+          </div>
         ) : (
           <ul className="external-account-list">
             {filteredRows.map((row) => {
@@ -498,44 +661,129 @@ export function ExternalAccountsPage() {
         ) : null}
       </Panel>
 
-      <details className="external-tools-disclosure">
-        <summary className="external-tools-summary">
-          <div className="min-w-0">
-            <div className="page-title-with-tip text-sm font-semibold text-[var(--foreground)]">
+      {/* 独立舒展的批量同步与自动授权面板（默认展开，单层收起，无双重折叠） */}
+      <Panel className="automation-panel external-tools-panel">
+        <div className="external-tools-header">
+          <div className="external-tools-heading">
+            <span className="external-tools-icon" aria-hidden="true">
+              <Layers size={15} />
+            </span>
+            <div className="page-title-with-tip external-tools-title">
               <span>{labels.externalBulkTools}</span>
-              <span onClick={(event) => event.stopPropagation()}>
-                <InfoTip wide text={labels.externalBulkToolsDesc} />
-              </span>
+              <InfoTip wide text={labels.externalBulkToolsDesc} />
             </div>
           </div>
-          <ChevronDown size={16} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
-        </summary>
-        <div className="external-tools-body">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+
+          <div className="external-tools-controls">
+            <SegmentedTabs
+              size="sm"
+              value={toolsMode}
+              ariaLabel={uiCopy.modeAria}
+              items={[
+                { value: 'auto-auth', label: uiCopy.modeAutoAuth },
+                { value: 'refresh', label: uiCopy.modeRefresh }
+              ]}
+              onValueChange={(value) => {
+                setToolsMode(value as BulkToolsMode);
+                if (!toolsOpen) setToolsOpen(true);
+              }}
+            />
             <SegmentedTabs
               size="sm"
               value={toolsFamily}
-              ariaLabel={labels.externalBulkTools}
+              ariaLabel={uiCopy.familyAria}
               items={[
                 { value: 'outlook', label: remoteFamilyLabel('outlook', text) },
                 { value: 'gmail', label: remoteFamilyLabel('gmail', text) }
               ]}
-              onValueChange={(value) => setToolsFamily(value as RemoteFamily)}
+              onValueChange={(value) => {
+                setToolsFamily(value as RemoteFamily);
+                if (!toolsOpen) setToolsOpen(true);
+              }}
             />
-            <span className="font-mono text-xs tabular-nums text-[var(--muted)]">
+            <span className="external-tools-count-pill">
               {labels.externalAccountCount.replace('{count}', String(toolsFamilyCount))}
             </span>
-          </div>
-          <div className="grid gap-4">
-            <RefreshJobsPanel
-              family={toolsFamily}
-              selectedConnectionIds={toolsFamily === 'gmail' ? selectedGmailIds : selectedOutlookIds}
-              canCreate={toolsFamilyCount > 0}
-            />
-            {toolsFamily === 'outlook' ? <AutoAuthJobsPanel family="outlook" /> : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              trailingIcon={toolsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              aria-expanded={toolsOpen}
+              onClick={() => setToolsOpen((open) => !open)}
+            >
+              {toolsOpen ? uiCopy.collapseTools : uiCopy.expandTools}
+            </Button>
           </div>
         </div>
-      </details>
+
+        {toolsOpen ? (
+          <div className="external-tools-stage">
+            {toolsMode === 'auto-auth' ? (
+              toolsFamily === 'outlook' ? (
+                <AutoAuthJobsPanel family="outlook" />
+              ) : (
+                <div className="external-tools-notice" role="status">
+                  <span className="external-tools-notice-icon" aria-hidden="true">
+                    <KeyRound size={17} />
+                  </span>
+                  <div className="external-tools-notice-body">
+                    <strong>{uiCopy.gmailAutoAuthTitle}</strong>
+                    <p>{uiCopy.gmailAutoAuthDesc}</p>
+                    <div className="external-tools-notice-actions">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setToolsFamily('outlook')}
+                      >
+                        {uiCopy.switchToOutlookAuth}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setToolsMode('refresh')}
+                      >
+                        {uiCopy.switchToGmailRefresh}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon={<Upload size={13} />}
+                        onClick={() => setImportFamily('gmail')}
+                      >
+                        {labels.externalBatchImport} · {remoteFamilyLabel('gmail', text)}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="external-tools-refresh-wrap">
+                <div className="external-tools-refresh-meta">
+                  <span>
+                    {toolsSelectedIds.length > 0
+                      ? uiCopy.refreshSelectedMeta(toolsSelectedIds.length)
+                      : uiCopy.refreshAllMeta(toolsFamilyCount)}
+                  </span>
+                  {toolsFamilyIssues > 0 ? (
+                    <span className="external-tools-issue-pill">
+                      {uiCopy.refreshIssueMeta(toolsFamilyIssues)}
+                    </span>
+                  ) : null}
+                </div>
+                <RefreshJobsPanel
+                  family={toolsFamily}
+                  selectedConnectionIds={toolsSelectedIds}
+                  canCreate={toolsFamilyCount > 0}
+                />
+              </div>
+            )}
+          </div>
+        ) : null}
+      </Panel>
 
       <ConnectionCreateDialog
         open={createFamily === 'gmail'}

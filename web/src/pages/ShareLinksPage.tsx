@@ -1,17 +1,18 @@
 import { FormEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, ListChecks, Loader2, RefreshCw, Share2, Trash2, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Eye, Link2, ListChecks, Loader2, RefreshCw, Search, Share2, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { MailboxInfo, PaginatedResponse, ShareLinkAccessLogDTO, ShareLinkDTO } from '../api';
 import { api, postJSON } from '../api';
 import { useText } from '../locales';
+import { useAppStore } from '../store';
 import { copy } from '../lib/clipboard';
 import { relativeTime } from '../lib/display';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { useCopyState } from '../hooks/useCopyState';
 import { useTableUrlState } from '../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DateTimePicker, DialogShell, EmptyState, IconButton, InfoTip, PaginationControls } from '../components/shared';
-import type { DataTableColumn } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DateTimePicker, DialogShell, EmptyState, IconButton, InfoTip, PaginationControls, SegmentedTabs } from '../components/shared';
+import type { DataTableColumn, SegmentedTabItem } from '../components/shared';
 import { MailboxList } from './inbox/MailboxList';
 import { MAILBOX_PAGE_SIZE } from './inbox/utils';
 import '../styles/admin.css';
@@ -19,6 +20,8 @@ import '../styles/automation.css';
 import '../styles/inbox.css';
 
 const SHARE_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+type ShareStatusFilter = 'all' | 'active' | 'inactive';
 
 export function shareErrorMessage(error: unknown, text: ReturnType<typeof useText>) {
   const message = error instanceof Error ? error.message : '';
@@ -38,12 +41,15 @@ export function shareErrorMessage(error: unknown, text: ReturnType<typeof useTex
 
 export function ShareLinksPage() {
   const text = useText();
+  const isZh = useAppStore((s) => s.language) === 'zh-CN';
   const queryClient = useQueryClient();
   const { page, setPage, pageSize, setPageSize } = useTableUrlState({
     defaultPageSize: 10,
     pageSizeOptions: SHARE_PAGE_SIZE_OPTIONS
   });
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<ShareStatusFilter>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [logsTarget, setLogsTarget] = useState<ShareLinkDTO | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ShareLinkDTO | null>(null);
@@ -55,7 +61,60 @@ export function ShareLinksPage() {
     queryFn: () => api<PaginatedResponse<ShareLinkDTO>>(`/api/share-links?page=${page}&per_page=${pageSize}`),
     retry: false
   });
-  const list = links.data?.items || [];
+  const [mountNow] = useState(() => Date.now());
+  const nowMs = links.dataUpdatedAt || mountNow;
+  const list = useMemo(() => links.data?.items ?? [], [links.data?.items]);
+  const totalCount = links.data?.total ?? list.length;
+
+  const summary = useMemo(() => {
+    let activeCount = 0;
+    let totalAccesses = 0;
+    let keySetCount = 0;
+    for (const item of list) {
+      if (isShareLinkActive(item, nowMs)) activeCount += 1;
+      totalAccesses += item.access_count || 0;
+      if (item.key_set) keySetCount += 1;
+    }
+    return {
+      activeCount,
+      inactiveCount: list.length - activeCount,
+      totalAccesses,
+      keySetCount
+    };
+  }, [list, nowMs]);
+
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const filteredList = useMemo(() => {
+    return list.filter((link) => {
+      const active = isShareLinkActive(link, nowMs);
+      if (statusFilter === 'active' && !active) return false;
+      if (statusFilter === 'inactive' && active) return false;
+      if (!normalizedSearch) return true;
+      const target = shareTargetText(link, text).toLowerCase();
+      const email = (link.mailbox_email || '').toLowerCase();
+      const token = (link.token_prefix || '').toLowerCase();
+      const mailboxId = link.mailbox_id ? String(link.mailbox_id) : '';
+      return (
+        target.includes(normalizedSearch) ||
+        email.includes(normalizedSearch) ||
+        token.includes(normalizedSearch) ||
+        mailboxId.includes(normalizedSearch)
+      );
+    });
+  }, [list, normalizedSearch, nowMs, statusFilter, text]);
+
+  const hasActiveFilter = Boolean(normalizedSearch) || statusFilter !== 'all';
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+  };
+
+  const statusTabs = useMemo<Array<SegmentedTabItem<ShareStatusFilter>>>(() => [
+    { value: 'all', label: isZh ? '全部' : 'All', badge: list.length },
+    { value: 'active', label: isZh ? '生效中' : 'Active', badge: summary.activeCount },
+    { value: 'inactive', label: isZh ? '已失效' : 'Inactive', badge: summary.inactiveCount }
+  ], [isZh, list.length, summary.activeCount, summary.inactiveCount]);
+
   const shareLinkColumns = useMemo<DataTableColumn[]>(() => [
     { key: 'target', header: text.shareLinks.target, minWidth: '14rem', mobileTitle: true },
     { key: 'token', header: text.shareLinks.tokenPrefix, minWidth: '12rem', hideable: true, mobileSubtitle: true },
@@ -82,6 +141,41 @@ export function ShareLinksPage() {
   const deletingLinkId = deleteLink.isPending ? deleteLink.variables?.id : null;
   const rotatingLinkId = rotate.isPending ? rotate.variables?.id : null;
 
+  const emptyContent = hasActiveFilter && list.length > 0 ? (
+    <div className="table-rich-empty">
+      <span className="table-rich-empty-icon" aria-hidden="true">
+        <Search size={20} />
+      </span>
+      <p className="table-rich-empty-title">
+        {isZh ? '没有匹配的分享链接' : 'No matching share links'}
+      </p>
+      <p className="table-rich-empty-desc">
+        {isZh
+          ? '尝试调整关键词或切换状态筛选，查看当前页其他分享链接。'
+          : 'Try adjusting your search query or status filter to see other links on this page.'}
+      </p>
+      <div className="table-rich-empty-actions">
+        <button type="button" className="btn-secondary" onClick={resetFilters}>
+          {text.common.reset}
+        </button>
+      </div>
+    </div>
+  ) : (
+    <div className="table-rich-empty">
+      <span className="table-rich-empty-icon" aria-hidden="true">
+        <Share2 size={20} />
+      </span>
+      <p className="table-rich-empty-title">{text.shareLinks.empty}</p>
+      <p className="table-rich-empty-desc">{text.shareLinks.desc}</p>
+      <div className="table-rich-empty-actions">
+        <button type="button" className="btn-primary" onClick={() => setCreateOpen(true)}>
+          <Share2 size={15} />
+          {isZh ? '创建分享链接' : text.shareLinks.createButton}
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="admin-table-page share-links-page">
       <div className="admin-table-page-header">
@@ -99,24 +193,115 @@ export function ShareLinksPage() {
 
       <section className="panel admin-table-panel">
         {oneTimeLink && <OneTimeLinkCard link={oneTimeLink} onClose={() => setOneTimeLink(null)} />}
-        <DataTableToolbar
-          className="share-links-toolbar"
-          state={(
-            <div className="admin-table-toolbar-copy">
-              <h2>{text.shareLinks.title}</h2>
-              <p>{links.data?.total ?? 0} {text.shareLinks.count}</p>
+        <div className="table-summary-strip table-summary-strip-3" aria-label={isZh ? '分享链接指标概览' : 'Share links summary'}>
+          <div className="table-summary-card">
+            <span className="table-summary-icon" data-tone="primary" aria-hidden="true">
+              <Link2 size={16} />
+            </span>
+            <div className="table-summary-body">
+              <span className="table-summary-label">{isZh ? '链接总数' : 'Total Links'}</span>
+              <div className="table-summary-value-row">
+                <span className="table-summary-value">{totalCount}</span>
+                <span className="table-summary-meta">
+                  {isZh ? `当前页 ${list.length} 条` : `${list.length} on page`}
+                </span>
+              </div>
             </div>
+          </div>
+          <div className="table-summary-card">
+            <span className="table-summary-icon" data-tone="good" aria-hidden="true">
+              <CheckCircle2 size={16} />
+            </span>
+            <div className="table-summary-body">
+              <span className="table-summary-label">{isZh ? '生效中' : 'Active'}</span>
+              <div className="table-summary-value-row">
+                <span className="table-summary-value" data-tone={summary.activeCount > 0 ? 'good' : undefined}>
+                  {summary.activeCount}
+                </span>
+                <span className="table-summary-meta">
+                  {isZh ? `已失效 ${summary.inactiveCount} 条` : `${summary.inactiveCount} inactive`}
+                </span>
+              </div>
+            </div>
+          </div>
+          <div className="table-summary-card">
+            <span className="table-summary-icon" data-tone="warn" aria-hidden="true">
+              <Eye size={16} />
+            </span>
+            <div className="table-summary-body">
+              <span className="table-summary-label">{isZh ? '累计访问' : 'Total Visits'}</span>
+              <div className="table-summary-value-row">
+                <span className="table-summary-value">{summary.totalAccesses}</span>
+                <span className="table-summary-meta">
+                  {isZh ? `已设密钥 ${summary.keySetCount} 条` : `${summary.keySetCount} keyed`}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <DataTableToolbar
+          className="share-links-toolbar table-open-toolbar"
+          search={(
+            <label className="table-toolbar-search">
+              <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(event) => setSearchTerm(event.target.value)}
+                placeholder={isZh ? '搜索目标邮箱或 Token 前缀...' : 'Search target email or token prefix...'}
+                aria-label={isZh ? '搜索目标邮箱或 Token 前缀' : 'Search target email or token prefix'}
+              />
+              {searchTerm ? (
+                <button
+                  type="button"
+                  className="table-toolbar-search-clear"
+                  onClick={() => setSearchTerm('')}
+                  aria-label={text.common.clear}
+                  title={text.common.clear}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              ) : null}
+            </label>
           )}
-          viewOptions={(
-            <DataTableViewOptions
-              columns={shareLinkColumns}
-              hiddenColumnKeys={hiddenColumnKeys}
-              onHiddenColumnKeysChange={setHiddenColumnKeys}
-              label={text.common.view}
-              menuLabel={text.common.toggleColumns}
-              resetLabel={text.common.reset}
-              emptyLabel={text.common.noToggleColumns}
+          filters={(
+            <SegmentedTabs
+              size="sm"
+              className="table-toolbar-filter-tabs"
+              value={statusFilter}
+              items={statusTabs}
+              onValueChange={setStatusFilter}
+              ariaLabel={isZh ? '按状态筛选分享链接' : 'Filter share links by status'}
             />
+          )}
+          state={hasActiveFilter ? (
+            <span className="table-toolbar-result-pill">
+              {filteredList.length} / {list.length}
+            </span>
+          ) : undefined}
+          viewOptions={(
+            <div className="table-toolbar-right-group">
+              <button
+                type="button"
+                className="table-toolbar-refresh"
+                onClick={() => void links.refetch()}
+                disabled={links.isFetching}
+                aria-label={text.common.refresh}
+                title={text.common.refresh}
+              >
+                <RefreshCw size={14} className={links.isFetching ? 'animate-spin' : undefined} aria-hidden="true" />
+                <span>{text.common.refresh}</span>
+              </button>
+              <DataTableViewOptions
+                columns={shareLinkColumns}
+                hiddenColumnKeys={hiddenColumnKeys}
+                onHiddenColumnKeysChange={setHiddenColumnKeys}
+                label={text.common.view}
+                menuLabel={isZh ? '显示列' : 'Visible columns'}
+                resetLabel={text.common.reset}
+                emptyLabel={text.common.noToggleColumns}
+              />
+            </div>
           )}
         />
         {links.isError ? (
@@ -129,10 +314,10 @@ export function ShareLinksPage() {
             onHiddenColumnKeysChange={setHiddenColumnKeys}
             hiddenLabel={text.common.noColumnsSelected}
             showAllColumnsLabel={text.common.showAllColumns}
-            emptyLabel={text.shareLinks.empty}
+            emptyLabel={emptyContent}
             loading={links.isLoading}
             loadingLabel={text.common.loading}
-            rows={list.map((link) => ({
+            rows={filteredList.map((link) => ({
               key: link.id,
               cells: [
                 shareTarget(link, text),
@@ -456,6 +641,15 @@ function publicShareURL(link: ShareLinkDTO) {
   }
   if (!link.token) return '';
   return `${window.location.origin}/share/${encodeURIComponent(link.token)}`;
+}
+
+function isShareLinkActive(link: ShareLinkDTO, nowMs: number) {
+  if (link.revoked_at) return false;
+  if (link.expires_at) {
+    const expiresAt = Date.parse(link.expires_at);
+    if (Number.isFinite(expiresAt) && expiresAt <= nowMs) return false;
+  }
+  return true;
 }
 
 function shareStatus(link: ShareLinkDTO, text: ReturnType<typeof useText>) {

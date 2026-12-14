@@ -2278,3 +2278,914 @@
   }
 }
 
+
+/* ---- 提取规则页（ExtractorRulesPage）两列工作台与试匹配沙盒 ---- */
+.extractor-header-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.extractor-count-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.9rem;
+  padding: 0 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.extractor-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.extractor-composer,
+.extractor-sandbox {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+  padding: 1rem 1.05rem;
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+}
+
+.extractor-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.extractor-card-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.extractor-icon-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--primary-soft) 80%, var(--panel));
+  color: var(--primary);
+}
+
+.extractor-icon-badge.is-sandbox {
+  border-color: color-mix(in srgb, var(--focus) 26%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 72%, var(--panel));
+  color: var(--focus);
+}
+
+/* 常用规则预设胶囊条 */
+.extractor-presets-block {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--panel) 84%, var(--soft));
+}
+
+.extractor-presets-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.extractor-presets-label svg {
+  color: var(--primary);
+}
+
+.extractor-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+}
+
+.extractor-preset-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  max-width: 100%;
+  min-height: 1.9rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary-soft) 36%, var(--panel));
+  color: var(--foreground);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+}
+
+.extractor-preset-pill:hover {
+  border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 62%, var(--panel));
+}
+
+.extractor-preset-pill:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--focus-soft);
+}
+
+.extractor-preset-pill.is-active {
+  border-color: color-mix(in srgb, var(--primary) 58%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 84%, var(--panel));
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.extractor-preset-pill.is-applied {
+  border-color: color-mix(in srgb, var(--good) 55%, var(--border));
+  background: color-mix(in srgb, var(--good) 14%, var(--panel));
+}
+
+.extractor-preset-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+.extractor-preset-code {
+  padding: 0.14rem 0.36rem;
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--panel) 88%, var(--soft));
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.extractor-preset-pill.is-active .extractor-preset-code {
+  color: var(--foreground);
+}
+
+.extractor-input-invalid {
+  border-color: color-mix(in srgb, var(--bad) 75%, var(--border)) !important;
+}
+
+.extractor-input-invalid:focus,
+.extractor-input-invalid:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent) !important;
+}
+
+/* 表单底部内联操作栏 */
+.extractor-form-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 0.9rem;
+  margin-top: auto;
+  padding-top: 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+}
+
+.extractor-form-footer .automation-hint {
+  flex: 1 1 14rem;
+}
+
+.extractor-form-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-left: auto;
+}
+
+/* 右侧实时试匹配沙盒 */
+.extractor-sandbox-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.extractor-sample-textarea {
+  display: block;
+  width: 100%;
+  min-height: 6.5rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--panel);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.extractor-sample-textarea:hover:not(:focus) {
+  border-color: var(--border-strong);
+}
+
+.extractor-sample-textarea:focus,
+.extractor-sample-textarea:focus-visible {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--focus-soft);
+}
+
+.extractor-sandbox-result {
+  display: grid;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 0.6rem;
+  padding: 0.72rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--panel);
+}
+
+.extractor-sandbox-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.extractor-sandbox-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--border));
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--bad) 8%, var(--panel));
+  color: var(--bad);
+}
+
+.extractor-sandbox-error svg {
+  flex: 0 0 auto;
+  margin-top: 0.1rem;
+}
+
+.extractor-sandbox-error-body {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  font-size: 0.78rem;
+}
+
+.extractor-sandbox-error-body strong {
+  font-weight: 600;
+}
+
+.extractor-sandbox-error-body code {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  overflow-wrap: anywhere;
+}
+
+.extractor-match-panel {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.extractor-match-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  font-size: 0.76rem;
+}
+
+.extractor-match-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--good);
+  font-weight: 600;
+}
+
+.extractor-match-first-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.extractor-match-first-hint code {
+  padding: 0.1rem 0.38rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--border));
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--panel));
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.extractor-highlight-preview {
+  max-height: 7.5rem;
+  overflow: auto;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.extractor-highlight {
+  padding: 0.06rem 0.22rem;
+  border-radius: 0.28rem;
+  background: color-mix(in srgb, var(--warn) 24%, var(--panel));
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.extractor-highlight.is-first {
+  background: color-mix(in srgb, var(--primary) 26%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent);
+}
+
+.extractor-match-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.extractor-match-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  max-width: 100%;
+  padding: 0.22rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 60%, var(--panel));
+  color: var(--foreground);
+  font-size: 0.73rem;
+  line-height: 1.1;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.extractor-match-chip:hover {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 50%, var(--panel));
+}
+
+.extractor-match-chip.is-first {
+  border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 68%, var(--panel));
+}
+
+.extractor-match-index {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.extractor-match-value {
+  overflow: hidden;
+  max-width: 15rem;
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 规则列表区 */
+.extractor-list-section {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+}
+
+.extractor-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.extractor-list-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.extractor-list-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.extractor-list-search {
+  position: relative;
+  flex: 1 1 15rem;
+  max-width: 22rem;
+}
+
+.extractor-list-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 0.65rem;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.extractor-list-search input {
+  padding-left: 2rem;
+  padding-right: 1.9rem;
+}
+
+.extractor-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 0.45rem;
+  display: inline-grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  transform: translateY(-50%);
+}
+
+.extractor-search-clear:hover {
+  background: var(--soft);
+  color: var(--foreground);
+}
+
+.extractor-rule-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.extractor-rule-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  padding: 0.8rem 0.95rem;
+  border-top: 1px solid var(--border);
+  transition: background-color 140ms ease;
+}
+
+.extractor-rule-row:first-child {
+  border-top: 0;
+}
+
+.extractor-rule-row:hover {
+  background: color-mix(in srgb, var(--soft) 52%, transparent);
+}
+
+.extractor-rule-main {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.extractor-rule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.extractor-rule-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  min-width: 0;
+}
+
+.extractor-rule-pattern {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.22rem 0.5rem;
+}
+
+.extractor-rule-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.extractor-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.4rem;
+  padding: 0.1rem 0.48rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 64%, var(--panel));
+  color: var(--foreground);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.extractor-scope-chip.is-muted {
+  color: var(--muted);
+}
+
+.extractor-rule-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+
+/* 提取规则与外部邮箱共享精致空态卡 */
+.extractor-empty-card,
+.external-empty-card {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  padding: 2rem 1.25rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+  text-align: center;
+}
+
+.extractor-empty-card.is-compact,
+.external-empty-card.is-compact {
+  padding: 1.35rem 1.15rem;
+}
+
+.extractor-empty-badge,
+.external-empty-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-bottom: 0.15rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary-soft) 68%, var(--panel));
+  color: var(--primary);
+}
+
+.extractor-empty-title,
+.external-empty-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.extractor-empty-desc,
+.external-empty-desc {
+  margin: 0 0 0.25rem;
+  max-width: 34rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.external-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.15rem;
+}
+
+/* ---- 外部邮箱页（ExternalAccountsPage）操作摘要条与独立批量工具面板 ---- */
+.external-command-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+}
+
+.external-stats-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.external-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 1.85rem;
+  padding: 0.2rem 0.62rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.external-stat-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--foreground);
+}
+
+.external-stat-chip.is-active {
+  border-color: color-mix(in srgb, var(--focus) 45%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 52%, var(--panel));
+  color: var(--foreground);
+}
+
+.external-stat-chip.has-alert.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--border));
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+}
+
+.external-stat-chip.has-alert.is-bad {
+  border-color: color-mix(in srgb, var(--bad) 42%, var(--border));
+  background: color-mix(in srgb, var(--bad) 10%, var(--panel));
+}
+
+.external-stat-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.external-stat-chip.is-good .external-stat-dot {
+  background: var(--good);
+}
+
+.external-stat-chip.is-warn .external-stat-dot {
+  background: var(--warn);
+}
+
+.external-stat-chip.is-bad .external-stat-dot {
+  background: var(--bad);
+}
+
+.external-stat-label {
+  white-space: nowrap;
+}
+
+.external-stat-value {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 独立批量同步与自动授权面板 */
+.external-tools-panel {
+  gap: 0.9rem;
+}
+
+.external-tools-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem 1rem;
+}
+
+.external-tools-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.external-tools-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--primary-soft) 78%, var(--panel));
+  color: var(--primary);
+}
+
+.external-tools-title {
+  color: var(--foreground);
+  font-size: 0.94rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.external-tools-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.external-tools-count-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.85rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.external-tools-stage {
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+}
+
+/* 消除批量面板内部的嵌套卡片厚重边框，统一融为面板内嵌工作台 */
+.external-tools-stage .auto-auth {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+
+.external-tools-refresh-wrap {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.external-tools-refresh-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--soft) 52%, var(--panel));
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.external-tools-issue-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.52rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+  color: var(--warn);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.external-tools-stage .remote-refresh-panel {
+  margin: 0;
+  padding: 0.35rem 0.75rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 24%, var(--panel));
+}
+
+.external-tools-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  padding: 1rem 1.05rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 40%, var(--panel));
+}
+
+.external-tools-notice-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2.3rem;
+  height: 2.3rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--primary-soft) 72%, var(--panel));
+  color: var(--primary);
+}
+
+.external-tools-notice-body {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.external-tools-notice-body strong {
+  color: var(--foreground);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.external-tools-notice-body p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.external-tools-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.35rem;
+}
+
+@media (max-width: 960px) {
+  .extractor-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .extractor-rule-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .extractor-rule-actions {
+    justify-content: flex-start;
+  }
+
+  .extractor-list-search {
+    max-width: none;
+    width: 100%;
+  }
+
+  .external-tools-notice {
+    flex-direction: column;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .extractor-preset-pill,
+  .extractor-sample-textarea,
+  .extractor-match-chip,
+  .extractor-rule-row,
+  .external-stat-chip {
+    transition: none;
+  }
+}
