@@ -184,11 +184,6 @@ export function WebhooksTable({
             ariaLabel={isZh ? '按状态筛选 Webhook 端点' : 'Filter webhook endpoints by status'}
           />
         )}
-        state={hasActiveFilter ? (
-          <span className="table-toolbar-result-pill">
-            {filteredEndpoints.length} / {endpoints.length}
-          </span>
-        ) : undefined}
         viewOptions={(
           <div className="table-toolbar-right-group">
             {onRefresh ? (

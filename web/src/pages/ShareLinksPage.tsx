@@ -279,11 +279,6 @@ export function ShareLinksPage() {
                   ariaLabel={isZh ? '按状态筛选分享链接' : 'Filter share links by status'}
                 />
               )}
-              state={hasActiveFilter ? (
-                <span className="table-toolbar-result-pill">
-                  {filteredList.length} / {list.length}
-                </span>
-              ) : undefined}
               viewOptions={(
                 <div className="table-toolbar-right-group">
                   <button

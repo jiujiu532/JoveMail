@@ -388,9 +388,6 @@ export function ExtractorRulesPage() {
           title={<TitleWithHelp title={text.extractorRules.title} help={help} />}
           actions={
             <div className="extractor-header-actions">
-              <span className="extractor-count-pill" aria-live="polite">
-                {list.length} {uiCopy.ruleCountUnit}
-              </span>
               <Button
                 variant="secondary"
                 size="sm"

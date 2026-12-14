@@ -190,9 +190,6 @@ export function Dashboard({ user }: { user: User }) {
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const isDefaultRange = dateRange.start === defaultRange.start && dateRange.end === defaultRange.end;
   const rangeDays = Math.max(1, countDateRangeDays(dateRange));
-  const rangePillLabel = isDefaultRange
-    ? text.dashboard.last7Days
-    : text.dashboard.rangeDaysPill.replace('{days}', String(rangeDays));
   const rangeHintText = text.dashboard.rangeWindowHint
     .replace('{start}', dateRange.start)
     .replace('{end}', dateRange.end)
@@ -508,7 +505,6 @@ export function Dashboard({ user }: { user: User }) {
               {text.dashboard.trendsTitle}
               <InfoTip text={rangeHintText} />
             </h2>
-            <span className="chart-range-pill">{rangePillLabel}</span>
           </div>
           <div className="dashboard-trends-controls">
             <div
@@ -619,9 +615,6 @@ export function Dashboard({ user }: { user: User }) {
               <span className="dashboard-trend-summary-title">
                 <i className="dashboard-trend-tab-dot" style={{ background: activeTrend.color }} aria-hidden="true" />
                 <span>{isZh ? '区间统计' : 'Period Summary'}</span>
-              </span>
-              <span className="dashboard-trend-summary-days">
-                {isZh ? `${rangeDays} 天` : `${rangeDays}d`}
               </span>
             </div>
 

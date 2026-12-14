@@ -282,11 +282,6 @@ export function ApiKeysTable({
             ariaLabel={isZh ? '按状态筛选 API 密钥' : 'Filter API keys by status'}
           />
         )}
-        state={hasActiveFilter ? (
-          <span className="table-toolbar-result-pill">
-            {filteredKeys.length} / {keys.length}
-          </span>
-        ) : undefined}
         viewOptions={(
           <div className="table-toolbar-right-group">
             {onRefresh ? (

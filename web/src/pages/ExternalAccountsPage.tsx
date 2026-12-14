@@ -433,23 +433,11 @@ export function ExternalAccountsPage() {
                 value={familyFilter}
                 ariaLabel={text.page['external-accounts']}
                 items={[
-                  { value: 'all', label: `${labels.externalFilterAll} (${mineRows.length})` },
+                  { value: 'all', label: labels.externalFilterAll },
                   { value: 'gmail', label: remoteFamilyLabel('gmail', text) },
                   { value: 'outlook', label: remoteFamilyLabel('outlook', text) }
                 ]}
                 onValueChange={(value) => setFamilyFilter(value as FamilyFilter)}
-              />
-              <SegmentedTabs
-                size="sm"
-                value={statusFilter}
-                ariaLabel={labels.externalStatusHealthy}
-                items={[
-                  { value: 'all', label: labels.externalFilterAll },
-                  { value: 'healthy', label: labels.externalStatusHealthy },
-                  { value: 'reauth', label: labels.externalStatusReauth },
-                  { value: 'error', label: labels.externalStatusError }
-                ]}
-                onValueChange={(value) => setStatusFilter(value as StatusFilter)}
               />
             </div>
           </div>
