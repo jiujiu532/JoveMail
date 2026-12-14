@@ -849,17 +849,8 @@
 }
 
 .ops-plane-card {
-  display: flex;
-  flex-wrap: wrap;
   min-width: 0;
   max-width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.68rem;
-  background: color-mix(in srgb, var(--soft) 50%, var(--panel));
-  padding: 0.75rem 0.9rem;
 }
 
 .ops-supply-banner {

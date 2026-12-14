@@ -259,8 +259,10 @@ export function DomainManagementPage({ user }: { user: User }) {
       <div className="admin-table-page domain-management-page">
         <div className="admin-table-page-header">
           <div className="admin-table-page-title">
-            <h1>{text.domains.manageTitle}<InfoTip text={pageDescription} /></h1>
-            <p>{pageDescription}</p>
+            <h1 className="page-title-with-tip">
+              <span>{text.domains.manageTitle}</span>
+              <InfoTip wide text={pageDescription} />
+            </h1>
           </div>
           <div className="admin-table-page-actions domain-management-actions">
             {user.role === 'admin' ? (
@@ -386,8 +388,10 @@ export function DomainManagementPage({ user }: { user: User }) {
             )}
           >
             <div className="admin-table-toolbar-copy">
-              <h2>{text.domains.waitingTitle}<InfoTip text={text.domains.waitingDesc} /></h2>
-              <p>{text.domains.waitingDesc}</p>
+              <h2 className="page-title-with-tip">
+                <span>{text.domains.waitingTitle}</span>
+                <InfoTip wide text={text.domains.waitingDesc} />
+              </h2>
             </div>
           </DataTableToolbar>
           <DataTable
@@ -474,8 +478,10 @@ export function DomainManagementPage({ user }: { user: User }) {
             )}
           >
             <div className="admin-table-toolbar-copy">
-              <h2>{text.domains.inactiveTitle}<InfoTip text={text.domains.inactiveDesc} /></h2>
-              <p>{text.domains.inactiveDesc}</p>
+              <h2 className="page-title-with-tip">
+                <span>{text.domains.inactiveTitle}</span>
+                <InfoTip wide text={text.domains.inactiveDesc} />
+              </h2>
             </div>
           </DataTableToolbar>
           <DataTable

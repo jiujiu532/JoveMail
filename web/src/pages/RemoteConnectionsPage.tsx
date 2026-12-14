@@ -19,7 +19,6 @@ export function RemoteConnectionsPage() {
       <Panel className="automation-panel">
         <PageHeader
           title={<TitleWithHelp title={rm.handoffTitle} help={rm.handoffHelp} />}
-          description={rm.handoffDesc}
         />
 
         <div className="remote-handoff-grid">

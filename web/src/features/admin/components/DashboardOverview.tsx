@@ -176,13 +176,16 @@ export function DashboardOverview({
               <h2>
                 {text.admin.dashboard.timelineTitle}
                 <InfoTip
-                  text={text.admin.dashboard.timelineRangeHint
-                    .replace('{start}', dateRange.start)
-                    .replace('{end}', dateRange.end)
-                    .replace('{days}', String(rangeDays))}
+                  wide
+                  text={[
+                    text.admin.dashboard.timelineDesc,
+                    text.admin.dashboard.timelineRangeHint
+                      .replace('{start}', dateRange.start)
+                      .replace('{end}', dateRange.end)
+                      .replace('{days}', String(rangeDays))
+                  ].join('\n')}
                 />
               </h2>
-              <p>{text.admin.dashboard.timelineDesc}</p>
             </div>
             <span className="admin-dashboard-api-chip">
               <Activity size={14} aria-hidden="true" />
@@ -235,8 +238,10 @@ export function DashboardOverview({
         <section className="panel admin-dashboard-side-panel">
           <div className="panel-header admin-dashboard-panel-header">
             <div>
-              <h2>{text.admin.dashboard.riskTitle}</h2>
-              <p>{text.admin.dashboard.riskDesc}</p>
+              <h2 className="page-title-with-tip">
+                <span>{text.admin.dashboard.riskTitle}</span>
+                <InfoTip wide text={text.admin.dashboard.riskDesc} />
+              </h2>
             </div>
           </div>
           <div className="admin-dashboard-action-list">

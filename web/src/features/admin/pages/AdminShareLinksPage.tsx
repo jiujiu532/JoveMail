@@ -9,7 +9,7 @@ import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { queryErrorMessage } from '../utils/adminFormatting';
@@ -115,8 +115,10 @@ export function AdminShareLinksPanel() {
       {!inHub && (
         <div className="panel-header admin-panel-header">
           <div>
-            <h2>{text.admin.shareLinks.title}</h2>
-            <p>{text.admin.shareLinks.desc}</p>
+            <h2 className="page-title-with-tip">
+              <span>{text.admin.shareLinks.title}</span>
+              <InfoTip wide text={text.admin.shareLinks.desc} />
+            </h2>
           </div>
           {refreshButton}
         </div>

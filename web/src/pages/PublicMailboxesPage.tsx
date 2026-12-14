@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Copy, MailOpen, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError, type MessageDetail, type MessageSummary } from '../api';
-import { EmptyState, IconButton, SenderBrandAvatar } from '../components/shared';
+import { EmptyState, IconButton, InfoTip, SenderBrandAvatar } from '../components/shared';
 import { Button, Input } from '../components/ui';
 import {
   deletePublicMailbox,
@@ -262,8 +262,10 @@ export function PublicMailboxesPage() {
         <>
           <div className="panel-header inbox-column-header">
             <div>
-              <h2>{text.page['public-mailboxes']}</h2>
-              <p>{text.placeholders.publicPageDesc}</p>
+              <h2 className="page-title-with-tip">
+                <span>{text.page['public-mailboxes']}</span>
+                <InfoTip wide text={text.placeholders.publicPageDesc} />
+              </h2>
             </div>
           </div>
 
@@ -505,7 +507,7 @@ export function PublicMailboxesPage() {
                 </button>
               ) : null}
               <h2>{text.inbox.messages}</h2>
-              <p className="truncate">{selectedBox ? selectedBox.address : text.placeholders.publicPickBox}</p>
+              {selectedBox ? <p className="truncate">{selectedBox.address}</p> : null}
             </div>
             {selectedBox ? (
               <div className="flex shrink-0 items-center gap-1">

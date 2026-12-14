@@ -190,8 +190,8 @@ describe('ConsoleHubHeader', () => {
       </AdminPageFrame>
     );
     expect(container.querySelectorAll('h1')).toHaveLength(1);
-    expect(panel().querySelector('p')?.textContent).toBe('Details');
-    act(() => panel().querySelector('button')!.click());
+    expect(panel().querySelector('.info-tip')?.getAttribute('aria-label')).toBe('Details');
+    act(() => panel().querySelector<HTMLButtonElement>('.admin-page-actions button')!.click());
     expect(action).toHaveBeenCalledOnce();
     const frame = (
       <AdminPageFrame title="Audit">

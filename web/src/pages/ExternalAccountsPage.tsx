@@ -15,7 +15,7 @@ import {
   Upload
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConfirmModal, EmptyState, IconButton, SegmentedTabs } from '../components/shared';
+import { ConfirmModal, EmptyState, IconButton, InfoTip, SegmentedTabs } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { ConnectionCreateDialog, gmailFamilyConfig, outlookFamilyConfig } from '../features/remote-mailbox';
 import { AutoAuthJobsPanel } from '../features/remote-mailbox/AutoAuthJobsPanel';
@@ -236,7 +236,7 @@ export function ExternalAccountsPage() {
       <Panel className="automation-panel">
         <PageHeader
           title={text.page['external-accounts']}
-          description={labels.externalDesc}
+          hint={labels.externalDesc}
           actions={(
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -501,8 +501,12 @@ export function ExternalAccountsPage() {
       <details className="external-tools-disclosure">
         <summary className="external-tools-summary">
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-[var(--foreground)]">{labels.externalBulkTools}</div>
-            <div className="text-xs text-[var(--muted)]">{labels.externalBulkToolsDesc}</div>
+            <div className="page-title-with-tip text-sm font-semibold text-[var(--foreground)]">
+              <span>{labels.externalBulkTools}</span>
+              <span onClick={(event) => event.stopPropagation()}>
+                <InfoTip wide text={labels.externalBulkToolsDesc} />
+              </span>
+            </div>
           </div>
           <ChevronDown size={16} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
         </summary>

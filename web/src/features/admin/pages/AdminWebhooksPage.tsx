@@ -14,7 +14,7 @@ import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Badge } from '../../../components/ui';
 import { AdminPageFrame } from '../components/AdminPageFrame';
@@ -119,8 +119,10 @@ export function AdminWebhooksPanel() {
       {!inHub && (
         <div className="panel-header admin-panel-header">
           <div>
-            <h2>{text.admin.webhooks.title}</h2>
-            <p>{text.admin.webhooks.desc}</p>
+            <h2 className="page-title-with-tip">
+              <span>{text.admin.webhooks.title}</span>
+              <InfoTip wide text={text.admin.webhooks.desc} />
+            </h2>
           </div>
           {refreshButton}
         </div>

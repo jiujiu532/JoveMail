@@ -10,7 +10,7 @@ import { useText } from '../locales';
 import { queryKeys } from '../lib/queryKeys';
 import { relativeTime } from '../lib/display';
 import { Button, Input } from '../components/ui';
-import { DataTable, OrderStatusPill, PaginationControls } from '../components/shared';
+import { DataTable, InfoTip, OrderStatusPill, PaginationControls } from '../components/shared';
 import type { DataTableColumn, DataTableRow } from '../components/shared';
 import '../styles/admin.css';
 
@@ -116,8 +116,10 @@ export function BillingPage() {
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2>{text.billing.ordersTitle}</h2>
-            <p className="text-xs text-[var(--muted)]">{text.billing.ordersDesc}</p>
+            <h2 className="page-title-with-tip">
+              <span>{text.billing.ordersTitle}</span>
+              <InfoTip wide text={text.billing.ordersDesc} />
+            </h2>
           </div>
         </div>
         <DataTable
@@ -178,11 +180,11 @@ export function BillingPage() {
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2>
-              {text.billing.claimTitle}
-              <Wallet size={15} className="inline-block ml-1 opacity-60" aria-hidden="true" />
+            <h2 className="page-title-with-tip">
+              <span>{text.billing.claimTitle}</span>
+              <Wallet size={15} className="inline-block opacity-60" aria-hidden="true" />
+              <InfoTip wide text={text.billing.claimDesc} />
             </h2>
-            <p className="text-xs text-[var(--muted)]">{text.billing.claimDesc}</p>
           </div>
         </div>
         <form className="grid gap-3 max-w-md" onSubmit={submitClaim}>

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, CheckCircle2, Gift, Sparkles, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
-import { DataTable, PaginationControls } from '../components/shared';
+import { DataTable, InfoTip, PaginationControls } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { relativeTime } from '../lib/display';
 import { queryKeys } from '../lib/queryKeys';
@@ -73,11 +73,13 @@ export function RedeemPage() {
     <div className="automation-page">
       <div className="redeem-hero-grid">
         <Panel className="automation-panel">
-          <PageHeader description={text.redeem.desc} />
           <form className="grid gap-3" onSubmit={submit}>
             <div className="redeem-form-row">
               <label className="grid gap-1 text-sm">
-                <span className="text-xs font-medium text-[var(--muted)]">{text.redeem.code}</span>
+                <span className="field-label-with-tip text-xs font-medium text-[var(--muted)]">
+                  <span>{text.redeem.code}</span>
+                  <InfoTip wide text={[text.redeem.desc, text.redeem.pasteHint, text.redeem.quotaHint].filter(Boolean).join('\n')} />
+                </span>
                 <Input
                   className="redeem-code-input"
                   value={code}
@@ -97,8 +99,6 @@ export function RedeemPage() {
                 {text.redeem.submit}
               </Button>
             </div>
-            <p className="text-xs text-[var(--muted)]">{text.redeem.pasteHint}</p>
-            <p className="text-xs text-[var(--muted)]">{text.redeem.quotaHint}</p>
           </form>
 
           {recent ? (

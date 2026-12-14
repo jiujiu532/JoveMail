@@ -147,27 +147,29 @@ export function AdminTempMailSourcesPage() {
             );
 
             return (
-              <div key={sourceId} className="ops-source-row">
+              <div key={sourceId} className={`ops-source-row ops-toggle-card ${draft.enabled ? 'is-enabled' : ''} ${isDirty ? 'is-dirty' : ''}`}>
                 <div className="ops-source-head">
                   <div className="ops-source-badges">
                     <strong className="text-sm font-semibold">{sourceLabel(sourceId, text)}</strong>
                     {keyStatusPill}
                     {isDirty ? (
-                      <span className="status-pill status-warn" role="status">{labels.unsavedChanges}</span>
+                      <span className="ops-draft-badge" role="status">
+                        <span className="ops-draft-dot" aria-hidden="true" />
+                        {labels.unsavedChanges}
+                      </span>
                     ) : null}
                   </div>
-                  <label className="ops-inline-switch">
-                    <span>{text.common.enabled}</span>
-                    <Switch
-                      checked={draft.enabled}
-                      onCheckedChange={(checked) => {
-                        setDrafts((current) => ({
-                          ...current,
-                          [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), enabled: checked }
-                        }));
-                      }}
-                    />
-                  </label>
+                  <Switch
+                    size="sm"
+                    aria-label={`${sourceLabel(sourceId, text)} ${text.common.enabled}`}
+                    checked={draft.enabled}
+                    onCheckedChange={(checked) => {
+                      setDrafts((current) => ({
+                        ...current,
+                        [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), enabled: checked }
+                      }));
+                    }}
+                  />
                 </div>
                 <div className="ops-source-fields">
                   <label className="ops-field">

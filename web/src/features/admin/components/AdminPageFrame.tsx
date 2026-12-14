@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
+import { InfoTip } from '../../../components/shared';
 import { useText } from '../../../locales';
 import '../../../styles/admin.css';
 
@@ -74,9 +75,18 @@ export function AdminPageFrame({
       {(!inHub || description || showActions) && (
         <div className="admin-page-header">
           {(!inHub || description) && (
-            <div>
-              {!inHub && <h1>{title}</h1>}
-              {description && <p>{description}</p>}
+            <div className="min-w-0">
+              {!inHub ? (
+                <h1 className="page-title-with-tip">
+                  <span>{title}</span>
+                  {description ? <InfoTip wide text={description} /> : null}
+                </h1>
+              ) : description ? (
+                <span className="page-title-with-tip admin-hub-subhead">
+                  <span className="admin-hub-subhead-label">{title}</span>
+                  <InfoTip wide text={description} />
+                </span>
+              ) : null}
             </div>
           )}
           {showActions && <div className="admin-page-actions">{actions}</div>}

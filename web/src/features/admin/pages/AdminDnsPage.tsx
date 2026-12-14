@@ -195,6 +195,7 @@ export function AdminDnsPage() {
                   <InfoTip text={text.admin.dnsCheck.enabledDesc} />
                 </span>
                 <Switch
+                  size="sm"
                   checked={settingsForm.enabled}
                   onCheckedChange={(checked) => setSettingsForm((current) => ({ ...current, enabled: checked }))}
                   aria-label={text.admin.dnsCheck.enabled}
@@ -206,6 +207,7 @@ export function AdminDnsPage() {
                   <InfoTip text={text.admin.dnsCheck.checkInactiveDesc} />
                 </span>
                 <Switch
+                  size="sm"
                   checked={settingsForm.check_inactive}
                   onCheckedChange={(checked) => setSettingsForm((current) => ({ ...current, check_inactive: checked }))}
                   aria-label={text.admin.dnsCheck.checkInactive}

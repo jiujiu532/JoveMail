@@ -3,7 +3,7 @@ import { useContext, useMemo, useState } from 'react';
 import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Button } from '../../../components/ui';
 import { closeAdminFeedbackTicket, getAdminFeedbackTicket, listAdminFeedbackTickets, replyAdminFeedbackTicket } from '../../feedback/feedbackApi';
@@ -95,8 +95,10 @@ function AdminFeedbackPanel() {
       {!inHub && (
         <div className="panel-header admin-panel-header">
           <div>
-            <h2>{text.admin.feedback.title}</h2>
-            <p>{text.admin.feedback.desc}</p>
+            <h2 className="page-title-with-tip">
+              <span>{text.admin.feedback.title}</span>
+              <InfoTip wide text={text.admin.feedback.desc} />
+            </h2>
           </div>
           {refreshButton}
         </div>

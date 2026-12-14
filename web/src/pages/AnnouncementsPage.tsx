@@ -165,8 +165,10 @@ export function AnnouncementsPage() {
       <section className="panel">
         <div className="panel-header admin-panel-header">
           <div>
-            <h2>{text.announcements.listTitle}<InfoTip text={text.announcements.pageDesc} /></h2>
-            <p>{text.announcements.listDesc}</p>
+            <h2 className="page-title-with-tip">
+              <span>{text.announcements.listTitle}</span>
+              <InfoTip wide text={[text.announcements.pageDesc, text.announcements.listDesc].filter(Boolean).join('\n')} />
+            </h2>
           </div>
         </div>
 

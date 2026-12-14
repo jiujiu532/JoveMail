@@ -104,44 +104,66 @@ export function AdminMailPlanesPage() {
             </Button>
           </div>
         )}
-        <div className="grid gap-2.5" data-onboarding-target="admin-mail-planes">
-          {switches.map(([key, label]) => (
-            <label key={key} className="ops-plane-card">
-              <span className="ops-switch-copy">
-                <strong>{label}</strong>
-                {key === 'domain_enabled' ? <span>{labels.domainPlaneDesc}</span> : null}
-                {key === 'public_enabled' ? <span>{labels.publicPlaneDesc}</span> : null}
-                {key === 'advanced_enabled' && (
-                  <span>
-                    {verified && (saved.advanced_enabled ? labels.advancedOpen : labels.advancedClosed)}{' '}
-                    {labels.advancedPoolHint}
-                  </span>
-                )}
-              </span>
-              <Switch
-                aria-label={label}
-                checked={form[key]}
-                disabled={save.isPending}
-                onCheckedChange={(checked) => edit(key, checked)}
-              />
-            </label>
-          ))}
+        <div className="ops-toggle-grid" data-onboarding-target="admin-mail-planes">
+          {switches.map(([key, label]) => {
+            const isChanged = form[key] !== saved[key];
+            return (
+              <div
+                key={key}
+                className={`ops-plane-card ops-toggle-card ${form[key] ? 'is-enabled' : ''} ${isChanged ? 'is-dirty' : ''}`}
+              >
+                <div className="ops-toggle-card-head">
+                  <div className="ops-toggle-card-copy">
+                    <div className="ops-toggle-card-title-row">
+                      <strong>{label}</strong>
+                      {isChanged && (
+                        <span className="ops-draft-badge" role="status">
+                          <span className="ops-draft-dot" aria-hidden="true" />
+                          {labels.draftUnsaved}
+                        </span>
+                      )}
+                    </div>
+                    <p className="ops-toggle-card-desc">
+                      {key === 'domain_enabled' ? labels.domainPlaneDesc : null}
+                      {key === 'public_enabled' ? labels.publicPlaneDesc : null}
+                      {key === 'advanced_enabled' && (
+                        <>
+                          {verified && (saved.advanced_enabled ? labels.advancedOpen : labels.advancedClosed)}{' '}
+                          {labels.advancedPoolHint}
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <Switch
+                    size="sm"
+                    aria-label={label}
+                    checked={form[key]}
+                    disabled={save.isPending}
+                    onCheckedChange={(checked) => edit(key, checked)}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
-        <div className="ops-form-grid ops-form-grid-2 border-t border-[var(--border)] pt-3">
-          {limits.map(([key, label, min]) => (
-            <label key={key} className="ops-field">
-              <span className="ops-field-label">{label}</span>
-              <Input
-                className="ops-compact-number"
-                controlSize="sm"
-                type="number"
-                min={min}
-                disabled={save.isPending}
-                value={String(form[key])}
-                onChange={(event) => edit(key, Number(event.target.value) || min)}
-              />
-            </label>
-          ))}
+        <div className="ops-limits-grid border-t border-[var(--border)] pt-3.5">
+          {limits.map(([key, label, min]) => {
+            const isChanged = form[key] !== saved[key];
+            return (
+              <label key={key} className={`ops-inline-metric-tile ${isChanged ? 'is-dirty' : ''}`}>
+                <span className="ops-inline-metric-label">{label}</span>
+                <Input
+                  className="ops-compact-number"
+                  controlSize="sm"
+                  type="number"
+                  min={min}
+                  disabled={save.isPending}
+                  value={String(form[key])}
+                  onChange={(event) => edit(key, Number(event.target.value) || min)}
+                />
+              </label>
+            );
+          })}
         </div>
       </section>
     </AdminPageFrame>

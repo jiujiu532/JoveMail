@@ -248,6 +248,7 @@ export function AdminOAuthPage() {
                     <div className="toggle-row">
                       <span className="toggle-row-label">{text.common.enabled}</span>
                       <Switch
+                        size="sm"
                         checked={form.enabled}
                         onCheckedChange={(checked) => setFormValue(provider.provider, 'enabled', checked)}
                         aria-label={text.common.enabled}

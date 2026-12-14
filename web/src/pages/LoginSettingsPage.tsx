@@ -444,6 +444,7 @@ export function LoginSettingsPage() {
               <div className="toggle-row admin-oauth-edit-toggle">
                 <span className="toggle-row-label">{text.common.enabled}</span>
                 <Switch
+                  size="sm"
                   checked={editingForm.enabled}
                   onCheckedChange={(checked) => setFormValue(editingProvider.provider, 'enabled', checked)}
                   aria-label={text.common.enabled}
@@ -597,6 +598,7 @@ export function LoginSettingsPage() {
                   <span className="admin-registration-toggle-hint">{text.loginSettings.registrationOpenHint}</span>
                 </span>
                 <Switch
+                  size="sm"
                   checked={registrationForm.registration_open}
                   onCheckedChange={(checked) => setRegistrationForm((form) => ({ ...form, registration_open: checked }))}
                   aria-label={text.loginSettings.registrationOpenLabel}
@@ -608,6 +610,7 @@ export function LoginSettingsPage() {
                   <span className="admin-registration-toggle-hint">{text.loginSettings.emailRegistrationHint}</span>
                 </span>
                 <Switch
+                  size="sm"
                   checked={registrationForm.email_registration_enabled}
                   onCheckedChange={(checked) => {
                     if (checked && !currentFormEmailTested) {
@@ -758,6 +761,7 @@ export function LoginSettingsPage() {
               <div className="toggle-row">
                 <span className="toggle-row-label">{text.common.enabled}</span>
                 <Switch
+                  size="sm"
                   checked={turnstileForm.enabled}
                   onCheckedChange={(checked) => setTurnstileForm((f) => ({ ...f, enabled: checked }))}
                   aria-label={text.turnstile.title}
@@ -830,6 +834,7 @@ export function LoginSettingsPage() {
                 <span className="toggle-row-label">{text.common.enabled}</span>
                 <Switch
                   ref={passkeyToggleButtonRef}
+                  size="sm"
                   checked={passkeyEnabled}
                   onCheckedChange={handleTogglePasskey}
                   disabled={saveLoginSettings.isPending}

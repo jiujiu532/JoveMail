@@ -249,7 +249,6 @@ export function ProviderMailboxManager({ config }: Props) {
       <Panel className="automation-panel remote-workspace-panel">
         <PageHeader
           title={<TitleWithHelp title={family.pageTitle} help={family.help} />}
-          description={family.pageDescription}
           actions={
             <div className="table-actions">
               <Button variant="secondary" leadingIcon={<Upload size={16} />} onClick={() => setImportOpen(true)}>

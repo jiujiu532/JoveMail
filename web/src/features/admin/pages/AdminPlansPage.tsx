@@ -391,15 +391,15 @@ export function AdminPlansPage() {
                 </label>
                 <div className="flex flex-col gap-2 self-end pb-1">
                   <div className="flex items-center gap-2">
-                    <Switch checked={form.is_active} onCheckedChange={(checked) => setForm({ ...form, is_active: checked })} />
+                    <Switch size="sm" checked={form.is_active} onCheckedChange={(checked) => setForm({ ...form, is_active: checked })} />
                     <span>{text.admin.plans.fieldActive}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Switch checked={form.listed} onCheckedChange={(checked) => setForm({ ...form, listed: checked })} />
+                    <Switch size="sm" checked={form.listed} onCheckedChange={(checked) => setForm({ ...form, listed: checked })} />
                     <span>{text.admin.plans.fieldListed}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Switch checked={form.featured} onCheckedChange={(checked) => setForm({ ...form, featured: checked })} />
+                    <Switch size="sm" checked={form.featured} onCheckedChange={(checked) => setForm({ ...form, featured: checked })} />
                     <span>{text.admin.plans.fieldFeatured}</span>
                   </div>
                 </div>

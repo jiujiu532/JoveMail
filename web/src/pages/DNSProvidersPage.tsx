@@ -12,7 +12,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { api, postJSON } from '../api';
-import { ConfirmModal, EmptyState, SelectDropdown, StatusPill, TitleWithHelp } from '../components/shared';
+import { ConfirmModal, EmptyState, InfoTip, SelectDropdown, StatusPill, TitleWithHelp } from '../components/shared';
 import { Button, PageHeader, Panel } from '../components/ui';
 import type { HelpBlock } from '../lib/automationHelp';
 import { dnsErrorMessage } from '../lib/dnsErrors';
@@ -272,7 +272,6 @@ export function DNSProvidersPage() {
       <Panel className="automation-panel dns-panel">
         <PageHeader
           title={<TitleWithHelp title={dns.title} help={help} />}
-          description={dns.desc}
         />
 
         <nav className="dns-stepper" aria-label={dns.stepperAria}>
@@ -293,8 +292,10 @@ export function DNSProvidersPage() {
         <section className="dns-section">
           <div className="dns-section-head">
             <div>
-              <h3 className="dns-section-title">{dns.stepAccount}</h3>
-              <p className="dns-section-desc">{dns.accountDesc}</p>
+              <h3 className="dns-section-title page-title-with-tip">
+                <span>{dns.stepAccount}</span>
+                <InfoTip wide text={dns.accountDesc} />
+              </h3>
             </div>
             <Button
               variant="secondary"
@@ -429,8 +430,10 @@ export function DNSProvidersPage() {
         <section className={`dns-section ${!selectedProviderId ? 'is-disabled' : ''}`}>
           <div className="dns-section-head">
             <div>
-              <h3 className="dns-section-title">{dns.zoneAndRecords}</h3>
-              <p className="dns-section-desc">{dns.zoneAndRecordsDesc}</p>
+              <h3 className="dns-section-title page-title-with-tip">
+                <span>{dns.zoneAndRecords}</span>
+                <InfoTip wide text={dns.zoneAndRecordsDesc} />
+              </h3>
             </div>
             <div className="dns-toolbar">
               <Button
@@ -727,8 +730,10 @@ export function DNSProvidersPage() {
         <section className="dns-section">
           <div className="dns-section-head">
             <div>
-              <h3 className="dns-section-title">{dns.changeSetsTitle}</h3>
-              <p className="dns-section-desc">{dns.changeSetsDesc}</p>
+              <h3 className="dns-section-title page-title-with-tip">
+                <span>{dns.changeSetsTitle}</span>
+                <InfoTip wide text={dns.changeSetsDesc} />
+              </h3>
             </div>
           </div>
           {changeSets.isError ? (

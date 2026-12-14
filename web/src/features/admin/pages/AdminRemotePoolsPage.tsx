@@ -3,12 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { MailPlaneFamily, MailPlanes, MessageSummary, PaginatedResponse } from '../../../api';
 import { patchJSON } from '../../../api';
-import { ConfirmModal, DataTable, EmptyState, PaginationControls } from '../../../components/shared';
+import { ConfirmModal, DataTable, EmptyState, InfoTip, PaginationControls } from '../../../components/shared';
 import { Button, Input, Switch } from '../../../components/ui';
 import { useAdvancedCatalog, useMailPlanes } from '../../../hooks/useMailPlanes';
 import { queryKeys } from '../../../lib/queryKeys';
 import { isHostedRemoteFamily, PURCHASABLE_FAMILY, remoteFamilyLabel } from '../../../lib/remoteFamilies';
 import { useText } from '../../../locales';
+import { useAppStore } from '../../../store';
 import {
   deleteAdminRemoteInventoryMessage,
   listAdminRemoteInventory,
@@ -86,6 +87,7 @@ function supplyStatus(
 
 export function AdminRemotePoolsPage() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const labels = text.adminPlaceholders;
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
@@ -203,60 +205,77 @@ export function AdminRemotePoolsPage() {
             {labels.refreshSupply}
           </Button>
         </div>
-        {families.length === 0 && <EmptyState label={labels.empty} />}
-        {families.map((row, index) => {
-          const saved = savedFamilies[index];
-          const name = remoteFamilyLabel(row.family, text);
-          return (
-            <div key={row.family} className="ops-family-row">
-              <strong>{name}</strong>
-              <div className="ops-family-controls">
-                <div className="ops-switch-copy flex-[1_1_14rem]">
-                  <span>{familyCapability(row.family, labels)}</span>
-                  {changed(row, index) && (
-                    <span role="status">
-                      {labels.draftUnsaved}{' '}
-                      {enabled !== undefined && (saved.sell_enabled ? labels.savedSaleOn : labels.savedSaleOff)
-                        .replace('{hours}', String(saved.reclaim_hours))}
-                    </span>
-                  )}
+        {families.length === 0 ? (
+          <EmptyState label={labels.empty} />
+        ) : (
+          <div className="ops-toggle-grid">
+            {families.map((row, index) => {
+              const saved = savedFamilies[index];
+              const name = remoteFamilyLabel(row.family, text);
+              const isChanged = changed(row, index);
+              const savedTooltip =
+                isChanged && enabled !== undefined
+                  ? (saved.sell_enabled ? labels.savedSaleOn : labels.savedSaleOff).replace('{hours}', String(saved.reclaim_hours))
+                  : undefined;
+              return (
+                <div
+                  key={row.family}
+                  className={`ops-family-row ops-toggle-card ${row.sell_enabled ? 'is-enabled' : ''} ${isChanged ? 'is-dirty' : ''}`}
+                >
+                  <div className="ops-toggle-card-head">
+                    <div className="ops-toggle-card-copy">
+                      <div className="ops-toggle-card-title-row">
+                        <strong>{name}</strong>
+                        {isChanged && (
+                          <span className="ops-draft-badge" role="status" title={savedTooltip}>
+                            <span className="ops-draft-dot" aria-hidden="true" />
+                            {labels.draftUnsaved}
+                          </span>
+                        )}
+                      </div>
+                      <p className="ops-toggle-card-desc">{familyCapability(row.family, labels)}</p>
+                    </div>
+                    <Switch
+                      size="sm"
+                      aria-label={`${name} ${labels.sellEnabled}`}
+                      checked={row.sell_enabled}
+                      disabled={save.isPending}
+                      onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
+                    />
+                  </div>
+                  <div className="ops-toggle-card-footer">
+                    <label className="ops-inline-metric">
+                      <span className="ops-inline-metric-label">{isZh ? '回收时间' : labels.reclaimHours}</span>
+                      <Input
+                        aria-label={`${name} ${labels.reclaimHours}`}
+                        className="ops-compact-number"
+                        controlSize="sm"
+                        type="number"
+                        min={0}
+                        disabled={save.isPending}
+                        value={String(row.reclaim_hours)}
+                        onChange={(event) => {
+                          const next = Number(event.target.value);
+                          edit(saved, 'reclaim_hours', Number.isFinite(next) && next >= 0 ? next : 0);
+                        }}
+                      />
+                      <span className="ops-inline-metric-unit">{isZh ? '小时' : 'h'}</span>
+                    </label>
+                  </div>
                 </div>
-                <label className="ops-inline-switch">
-                  <span>{labels.sellEnabled}</span>
-                  <Switch
-                    aria-label={`${name} ${labels.sellEnabled}`}
-                    checked={row.sell_enabled}
-                    disabled={save.isPending}
-                    onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
-                  />
-                </label>
-                <label className="ops-field">
-                  <span className="ops-field-label">{labels.reclaimHours}</span>
-                  <Input
-                    aria-label={`${name} ${labels.reclaimHours}`}
-                    className="ops-compact-number"
-                    controlSize="sm"
-                    type="number"
-                    min={0}
-                    disabled={save.isPending}
-                    value={String(row.reclaim_hours)}
-                    onChange={(event) => {
-                      const next = Number(event.target.value);
-                      edit(saved, 'reclaim_hours', Number.isFinite(next) && next >= 0 ? next : 0);
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-          );
-        })}
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <section className="panel admin-table-panel">
         <div className="panel-header admin-panel-header">
           <div>
-            <h2>{text.adminPlaceholders.inventory}</h2>
-            <p>{text.adminPlaceholders.inventoryHint}</p>
+            <h2 className="page-title-with-tip">
+              <span>{text.adminPlaceholders.inventory}</span>
+              <InfoTip wide text={text.adminPlaceholders.inventoryHint} />
+            </h2>
           </div>
         </div>
         <DataTable

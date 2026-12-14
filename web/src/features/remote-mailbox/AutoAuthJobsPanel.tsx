@@ -3,6 +3,7 @@ import { AlertCircle, Eraser, Inbox, KeyRound, Play, ShieldCheck, Square } from 
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import '../../styles/auto-auth-jobs.css';
+import { InfoTip } from '../../components/shared';
 import { Badge, Button } from '../../components/ui';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
@@ -287,8 +288,10 @@ export function AutoAuthJobsPanel({ family }: Props) {
               <KeyRound size={16} />
             </span>
             <div className="auto-auth-title-group">
-              <h3 className="auto-auth-title">{rm.autoAuthTitle}</h3>
-              <p className="auto-auth-subtitle">{rm.autoAuthHint}</p>
+              <h3 className="auto-auth-title page-title-with-tip">
+                <span>{rm.autoAuthTitle}</span>
+                <InfoTip wide text={rm.autoAuthHint} />
+              </h3>
             </div>
           </div>
           <span

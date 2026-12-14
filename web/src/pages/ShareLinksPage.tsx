@@ -10,7 +10,7 @@ import { relativeTime } from '../lib/display';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { useCopyState } from '../hooks/useCopyState';
 import { useTableUrlState } from '../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DateTimePicker, DialogShell, EmptyState, IconButton, PaginationControls } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DateTimePicker, DialogShell, EmptyState, IconButton, InfoTip, PaginationControls } from '../components/shared';
 import type { DataTableColumn } from '../components/shared';
 import { MailboxList } from './inbox/MailboxList';
 import { MAILBOX_PAGE_SIZE } from './inbox/utils';
@@ -86,8 +86,10 @@ export function ShareLinksPage() {
     <div className="admin-table-page share-links-page">
       <div className="admin-table-page-header">
         <div className="admin-table-page-title">
-          <h1>{text.shareLinks.title}</h1>
-          <p>{text.shareLinks.desc}</p>
+          <h1 className="page-title-with-tip">
+            <span>{text.shareLinks.title}</span>
+            <InfoTip wide text={text.shareLinks.desc} />
+          </h1>
         </div>
         <button className="btn-primary admin-table-page-primary" onClick={() => setCreateOpen(true)}>
             <Share2 size={16} />

@@ -94,7 +94,6 @@ export function ExtractorRulesPage() {
       <Panel className="automation-panel">
         <PageHeader
           title={<TitleWithHelp title={text.extractorRules.title} help={help} />}
-          description={text.extractorRules.desc}
           actions={
             <Button
               variant="primary"

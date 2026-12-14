@@ -155,6 +155,7 @@ export function EditUserDialog({
           <div className="toggle-row">
             <span className="toggle-row-label">{text.users.enabled}</span>
             <Switch
+              size="sm"
               checked={form.enabled}
               disabled={isSelf}
               onCheckedChange={(checked) => set('enabled', checked)}

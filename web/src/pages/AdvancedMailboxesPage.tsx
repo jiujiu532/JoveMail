@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Copy, MailOpen } from 'lucide-react';
 import { toast } from 'sonner';
-import { EmptyState, IconButton } from '../components/shared';
+import { EmptyState, IconButton, InfoTip } from '../components/shared';
 import { Button } from '../components/ui';
 import { ConnectionMessagePanel, type MobileMailStage } from '../features/remote-mailbox/ConnectionMessagePanel';
 import {
@@ -221,8 +221,10 @@ export function AdvancedMailboxesPage() {
         <>
           <div className="panel-header inbox-column-header">
             <div>
-              <h2>{text.page['advanced-mailboxes']}</h2>
-              <p>{text.placeholders.advancedDesc}</p>
+              <h2 className="page-title-with-tip">
+                <span>{text.page['advanced-mailboxes']}</span>
+                <InfoTip wide text={text.placeholders.advancedDesc} />
+              </h2>
             </div>
           </div>
           <div className="inbox-pane-scroll">
