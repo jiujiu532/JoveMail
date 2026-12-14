@@ -395,18 +395,26 @@
   color: var(--bad);
 }
 
-/* ③ 黄金首屏左右 2 栏工作台：左「最近邮件」+ 右「配额使用」 */
+/* ⑤ 底部双栏工作区：左「最近邮件（定高框内滚动）」+ 右「配额总览（零多余留白）」 */
 .dashboard-main-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   min-width: 0;
-  align-items: stretch;
+  align-items: start;
 }
 
 @media (min-width: 1024px) {
   .dashboard-main-grid:not(.is-single) {
     grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  /* 锁定双栏容器精确匹配右侧 2×3 配额网格自然高度，彻底杜绝列表增长拉出无用空白 */
+  .dashboard-main-grid:not(.is-single) > .dashboard-recent-panel,
+  .dashboard-main-grid:not(.is-single) > .dashboard-quota-panel {
+    height: 17.75rem;
+    overflow: hidden;
   }
 }
 
@@ -500,11 +508,33 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 
 .dashboard-recent-list {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
   gap: 0.38rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 0.2rem;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--border-strong) 75%, transparent) transparent;
+}
+
+.dashboard-recent-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.dashboard-recent-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dashboard-recent-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-strong) 72%, transparent);
 }
 
 .dashboard-recent-item {
@@ -627,10 +657,10 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 0.55rem;
+  gap: 0.45rem;
   flex: 1;
-  min-height: 11.5rem;
-  padding: 1.25rem 1rem;
+  min-height: 10.5rem;
+  padding: 0.75rem 1rem;
 }
 
 .dashboard-recent-medallion {
@@ -908,6 +938,8 @@
 
 .dashboard-quota-grid {
   min-width: 0;
+  flex: 1;
+  align-content: space-between;
 }
 
 .dashboard-quota-item {
