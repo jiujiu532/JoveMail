@@ -192,11 +192,11 @@
   white-space: nowrap;
 }
 
-/* 公共邮箱左栏：下拉选源 + 扁平无套壳密钥与下单区 */
+/* 公共邮箱左栏：极简紧凑下拉选源 + 单行并排下单，把空间留给下方「已买的箱」 */
 .public-source-section {
   display: grid;
   min-width: 0;
-  gap: 0.48rem;
+  gap: 0.38rem;
 }
 
 .public-source-section > .inbox-section-heading {
@@ -208,7 +208,7 @@
 }
 
 .public-source-select .select-dropdown-trigger {
-  height: 2.35rem;
+  height: 2.05rem;
   width: 100%;
   background: color-mix(in srgb, var(--background) 55%, var(--panel));
 }
@@ -233,33 +233,77 @@
 
 .public-source-option-mode {
   flex: 0 0 auto;
-  padding: 0.1rem 0.42rem;
+  padding: 0.08rem 0.38rem;
   border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
   color: var(--muted);
-  font-size: 0.67rem;
+  font-size: 0.66rem;
   font-weight: 500;
   line-height: 1.2;
-}
-
-.public-source-hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.45;
 }
 
 .public-order-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.52rem;
-  padding-top: 0.25rem;
+  gap: 0.38rem;
+}
+
+.public-inline-order-row {
+  display: grid;
+  grid-template-columns: 6.4rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.public-inline-count {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.3rem;
+  height: 2rem;
+  padding: 0 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--background) 55%, var(--panel));
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.public-inline-count:focus-within {
+  border-color: color-mix(in srgb, var(--focus) 52%, var(--border));
+  box-shadow: 0 0 0 3px var(--focus-soft);
+}
+
+.public-inline-count-tag {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.public-inline-count input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.public-inline-submit {
+  width: 100%;
+  height: 2rem !important;
 }
 
 .public-cred-panel {
   display: grid;
-  gap: 0.42rem;
+  gap: 0.35rem;
 }
 
 .public-cred-mode-tabs {

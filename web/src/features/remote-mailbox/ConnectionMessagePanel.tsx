@@ -6,7 +6,6 @@ import {
   CheckCheck,
   CloudDownload,
   Copy,
-  Download,
   Inbox,
   Mail,
   MailOpen,
@@ -21,11 +20,11 @@ import { toast } from 'sonner';
 import { ConfirmModal, IconButton, SelectDropdown, SenderBrandAvatar } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { copy } from '../../lib/clipboard';
-import { extractCode } from '../../lib/display';
-import { buildEmailSrcDoc } from '../../lib/emailHtml';
+import { extractCode, relativeTime } from '../../lib/display';
 import { isSelfBoundConnection } from '../../lib/remoteFamilies';
 import { VerificationCodeCopyButton } from '../../lib/VerificationCodeCopyButton';
 import { useText } from '../../locales';
+import { MailDetailEmptyStage, MailDetailReader, type MailDetailAttachment } from '../../pages/mail/MailDetailReader';
 import { useAppStore } from '../../store';
 import { useDebouncedValue } from './debounce';
 import { resolveLiveMessageBodyMode, resolveRemoteMessageBodyMode } from './messageBodyMode';
@@ -97,46 +96,7 @@ function folderBadgeMeta(folder: string | undefined, isZh: boolean) {
   if (norm === 'deleted' || norm === 'trash') {
     return { label: isZh ? '已删除' : 'Deleted', tone: 'muted' as const };
   }
-  return { label: isZh ? '收件箱' : 'Inbox', tone: 'inbox' as const };
-}
-
-function formatListStamp(iso?: string, language = 'zh-CN') {
-  if (!iso) return '';
-  const stamp = new Date(iso);
-  if (Number.isNaN(stamp.getTime())) return '';
-  const now = new Date();
-  const sameDay =
-    stamp.getFullYear() === now.getFullYear() &&
-    stamp.getMonth() === now.getMonth() &&
-    stamp.getDate() === now.getDate();
-  if (sameDay) {
-    return stamp.toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' });
-  }
-  return stamp.toLocaleString(language, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-}
-
-function formatFullStamp(iso?: string, language = 'zh-CN') {
-  if (!iso) return '';
-  const stamp = new Date(iso);
-  if (Number.isNaN(stamp.getTime())) return '';
-  return stamp.toLocaleString(language);
-}
-
-function formatBytes(value: number) {
-  if (!Number.isFinite(value) || value <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let next = value;
-  let unit = 0;
-  while (next >= 1024 && unit < units.length - 1) {
-    next /= 1024;
-    unit += 1;
-  }
-  return `${next >= 10 || unit === 0 ? next.toFixed(0) : next.toFixed(1)} ${units[unit]}`;
+  return null;
 }
 
 function PaneEmpty({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
@@ -170,7 +130,6 @@ export function ConnectionMessagePanel({
   const [sourceMode, setSourceMode] = useState<'imported' | 'live'>('imported');
   const [folder, setFolder] = useState<'all' | 'inbox' | 'junk'>('all');
   const [searchQ, setSearchQ] = useState('');
-  const [bodyMode, setBodyMode] = useState<'html' | 'text'>('html');
   const debouncedSearch = useDebouncedValue(searchQ);
   const previewAvailable = import.meta.env.DEV;
   const [previewOn, setPreviewOn] = useState(() => previewAvailable);
@@ -181,11 +140,7 @@ export function ConnectionMessagePanel({
     setCheckedIds(new Set());
   }, [debouncedSearch, sourceMode, folder, connection.id]);
 
-  useEffect(() => {
-    setBodyMode('html');
-  }, [selectedId, sourceMode]);
-
-  // 已导入与实时列表统一改为纯滚轮无限加载，去掉页码分页器
+  // 纯滚轮无限加载，去掉底部分页器
   const messages = useInfiniteQuery({
     queryKey: [
       ...remoteMailboxKeys.messages(connection.id),
@@ -283,7 +238,6 @@ export function ConnectionMessagePanel({
 
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = messages;
 
-  // 滚轮触底自动续拉下一页
   useEffect(() => {
     if (previewActive || !hasNextPage || isFetchingNextPage) return undefined;
     const node = sentinelRef.current;
@@ -420,8 +374,6 @@ export function ConnectionMessagePanel({
   const selectedBodyMode = importedDetail ? resolveRemoteMessageBodyMode(importedDetail) : 'empty';
   const liveBodyMode = selectedLive ? resolveLiveMessageBodyMode(selectedLive) : 'empty';
   const noSubject = text.common.noSubject;
-  const liveBodyTitle = rm.liveBodyTitle;
-  const importedBodyTitle = rm.importedBodyTitle;
   const protocolLabel = protocolBadgeLabel(connection.provider_kind, liveSource);
   const totalCount =
     firstPage?.kind === 'imported' ? (firstPage.total ?? list.length) : list.length;
@@ -459,17 +411,16 @@ export function ConnectionMessagePanel({
 
   const handleFolderClick = (nextFolder: 'all' | 'inbox' | 'junk') => {
     setFolder(nextFolder);
-    // 已导入模式没有按文件夹区分，点「收件箱 / 垃圾邮件」时无缝切至实时模式拉取对应文件夹
     if (nextFolder !== 'all' && sourceMode !== 'live') {
       setSourceMode('live');
     }
   };
 
   const handleListScroll = (event: React.UIEvent<HTMLDivElement>) => {
-    if (previewActive || !messages.hasNextPage || messages.isFetchingNextPage) return;
+    if (previewActive || !hasNextPage || isFetchingNextPage) return;
     const el = event.currentTarget;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
-      void messages.fetchNextPage();
+      void fetchNextPage();
     }
   };
 
@@ -505,16 +456,10 @@ export function ConnectionMessagePanel({
 
   const activeFolderTab = sourceMode === 'imported' ? 'all' : folder;
 
-  // 右栏公共渲染助手（已导入 & 实时模式共享同一精致读信头与正文容器）
   const renderDetailContent = () => {
     if (!selectedId) {
       return triPane ? (
-        <div className="mail-empty-stage" role="status">
-          <span className="mail-empty-stage-icon" aria-hidden="true">
-            <MailOpen size={20} strokeWidth={1.75} />
-          </span>
-          <p className="mail-empty-stage-title">{text.inbox.selectMessage}</p>
-        </div>
+        <MailDetailEmptyStage title={text.inbox.selectMessage} />
       ) : (
         <PaneEmpty title={rm.pickMessageTitle} hint={rm.pickMessageHint} />
       );
@@ -522,138 +467,39 @@ export function ConnectionMessagePanel({
 
     if (sourceMode === 'live') {
       if (!selectedLive) return <PaneEmpty title={rm.liveNotFound} />;
-      const hasHtml = liveBodyMode === 'html' && Boolean(selectedLive.body_html?.trim());
-      const hasText = Boolean((selectedLive.body_text || selectedLive.preview || '').trim());
-      const showHtml = hasHtml && (bodyMode === 'html' || !hasText);
-      const copySource = (selectedLive.body_text || selectedLive.preview || '').trim();
-      const folderMeta = folderBadgeMeta(selectedLive.folder, isZh);
-      const fromLine =
-        selectedLive.from_name && selectedLive.from_name !== selectedLive.from_address
-          ? `${selectedLive.from_name} <${selectedLive.from_address}>`
-          : selectedLive.from_address;
-      const liveAttachments = liveAttachmentsQuery.data || [];
+      const liveAttachments: MailDetailAttachment[] = (liveAttachmentsQuery.data || []).map((att) => ({
+        id: att.id,
+        name: att.name || text.shared.attachment,
+        sizeBytes: att.size,
+        href: remoteLiveAttachmentUrl(family, connection.id, selectedLive.provider_message_id, att.id)
+      }));
 
       return (
-        <>
-          <div className="panel-header">
-            <div className="mail-detail-title-row min-w-0 flex-1">
-              <SenderBrandAvatar
-                fromAddress={selectedLive.from_address}
-                fromName={selectedLive.from_name}
-                size="lg"
-                className="mail-detail-avatar"
-              />
-              <div className="min-w-0 flex-1">
-                <h2 className="mail-detail-subject truncate" title={selectedLive.subject || noSubject}>
-                  {selectedLive.subject || noSubject}
-                </h2>
-                <p className="truncate" title={fromLine}>{fromLine}</p>
-              </div>
-            </div>
-            <div className="mail-detail-header-actions">
-              {copySource ? (
-                <IconButton
-                  title={isZh ? '复制正文' : 'Copy text'}
-                  onClick={(event) => {
-                    void copy(copySource, { event, toastMessage: text.common.copied });
-                  }}
-                >
-                  <Copy size={15} aria-hidden="true" />
-                </IconButton>
-              ) : null}
-              {!previewActive && !liveIsImap ? (
-                <a
-                  className="icon-button"
-                  href={remoteLiveRawUrl(family, connection.id, selectedLive.provider_message_id)}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={text.inbox.downloadEml}
-                  aria-label={text.inbox.downloadEml}
-                >
-                  <Download size={15} aria-hidden="true" />
-                </a>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="mail-detail-meta-bar">
-            <div className="mail-detail-meta-row">
-              <span className="mail-detail-meta-chip truncate" title={connection.address}>
-                <span className="mail-detail-meta-key">{text.shared.to}</span>
-                <span className="truncate">{connection.address}</span>
-              </span>
-              <span className="mail-detail-meta-badges">
-                {hasHtml && hasText ? (
-                  <span className="mail-mode-switch" role="group" aria-label={isZh ? '正文视图' : 'Body view'}>
-                    <button type="button" className={showHtml ? 'is-active' : ''} onClick={() => setBodyMode('html')}>
-                      HTML
-                    </button>
-                    <button type="button" className={!showHtml ? 'is-active' : ''} onClick={() => setBodyMode('text')}>
-                      {isZh ? '纯文本' : 'Text'}
-                    </button>
-                  </span>
-                ) : null}
-                <span className={`remote-folder-pill is-${folderMeta.tone}`}>{folderMeta.label}</span>
-                <span className="remote-proto-pill">{protocolLabel}</span>
-                {selectedLive.received_at ? (
-                  <time className="mail-detail-meta-time">{formatFullStamp(selectedLive.received_at, language)}</time>
-                ) : null}
-              </span>
-            </div>
-            {liveCode ? (
-              <div className="mail-detail-code-banner">
-                <span className="mail-detail-code-label">{isZh ? '识别验证码' : 'Verification code'}</span>
-                <VerificationCodeCopyButton code={liveCode} />
-              </div>
-            ) : null}
-          </div>
-
-          {selectedLive.has_attachments && !liveIsImap && !previewActive ? (
-            <div className="mail-detail-attachments" aria-label={text.shared.attachments}>
-              {liveAttachmentsQuery.isLoading ? (
-                <span className="text-xs text-[var(--muted)]">{text.common.loading}</span>
-              ) : liveAttachments.length > 0 ? (
-                liveAttachments.map((att) => (
-                  <a
-                    key={att.id}
-                    className="mail-attachment-chip"
-                    href={remoteLiveAttachmentUrl(family, connection.id, selectedLive.provider_message_id, att.id)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <Paperclip size={13} aria-hidden="true" />
-                    <span className="truncate">{att.name || text.shared.attachment}</span>
-                    <span className="mail-attachment-size">{formatBytes(att.size)}</span>
-                  </a>
-                ))
-              ) : (
-                <span className="mail-attachment-chip is-static">
-                  <Paperclip size={13} aria-hidden="true" />
-                  <span>{rm.hasAttachments}</span>
-                </span>
-              )}
-            </div>
-          ) : null}
-
-          <div className="mail-detail-body-wrap">
-            {showHtml ? (
-              <iframe
-                className="message-frame"
-                title={selectedLive.subject || liveBodyTitle}
-                aria-label={selectedLive.subject || liveBodyTitle}
-                sandbox="allow-downloads"
-                referrerPolicy="no-referrer"
-                srcDoc={buildEmailSrcDoc(selectedLive.body_html || '')}
-              />
-            ) : hasText ? (
-              <div className="message-rendered-text">
-                {(selectedLive.body_text || selectedLive.preview || '').trim() || rm.noBodyText}
-              </div>
-            ) : (
-              <PaneEmpty title={rm.noBody} />
-            )}
-          </div>
-        </>
+        <MailDetailReader
+          id={`live-${selectedLive.provider_message_id}`}
+          subject={selectedLive.subject}
+          fromName={selectedLive.from_name}
+          fromAddress={selectedLive.from_address}
+          recipient={connection.address}
+          timestamp={selectedLive.received_at}
+          htmlContent={liveBodyMode === 'html' ? selectedLive.body_html : undefined}
+          textContent={selectedLive.body_text || selectedLive.preview}
+          code={liveCode}
+          folderBadge={folderBadgeMeta(selectedLive.folder, isZh)}
+          downloadEmlHref={
+            !previewActive && !liveIsImap
+              ? remoteLiveRawUrl(family, connection.id, selectedLive.provider_message_id)
+              : undefined
+          }
+          attachments={!liveIsImap && !previewActive ? liveAttachments : undefined}
+          attachmentsLoading={Boolean(selectedLive.has_attachments && !liveIsImap && !previewActive && liveAttachmentsQuery.isLoading)}
+          hasAttachmentsFallbackLabel={
+            selectedLive.has_attachments && !liveIsImap && !previewActive && liveAttachments.length === 0
+              ? rm.hasAttachments
+              : undefined
+          }
+          emptyBodyLabel={rm.noBody}
+        />
       );
     }
 
@@ -662,148 +508,38 @@ export function ConnectionMessagePanel({
     if (!previewActive && (detail.isLoading || !detail.data)) return <PaneEmpty title={text.common.loading} />;
     if (!importedDetail) return <PaneEmpty title={text.common.loading} />;
 
-    const hasHtml = selectedBodyMode === 'html' && Boolean(importedDetail.html_content?.trim());
-    const hasText = Boolean(importedDetail.text_content?.trim());
-    const showHtml = hasHtml && (bodyMode === 'html' || !hasText);
-    const copySource = (importedDetail.text_content || '').trim();
-    const fromLine =
-      importedDetail.from_name && importedDetail.from_name !== importedDetail.from_address
-        ? `${importedDetail.from_name} <${importedDetail.from_address}>`
-        : importedDetail.from_address;
-    const attachments = importedDetail.attachments || [];
+    const attachments: MailDetailAttachment[] = !previewActive
+      ? (importedDetail.attachments || []).map((att) => ({
+          id: att.id,
+          name: att.filename || `${text.shared.attachment} ${att.sequence}`,
+          sizeBytes: att.size_bytes,
+          href: att.download_url || (att.downloadable ? remoteMessageAttachmentUrl(family, connection.id, importedDetail.id, att.id) : '')
+        }))
+      : [];
 
     return (
-      <>
-        <div className="panel-header">
-          <div className="mail-detail-title-row min-w-0 flex-1">
-            <SenderBrandAvatar
-              fromAddress={importedDetail.from_address}
-              fromName={importedDetail.from_name}
-              size="lg"
-              className="mail-detail-avatar"
-            />
-            <div className="min-w-0 flex-1">
-              <h2 className="mail-detail-subject truncate" title={importedDetail.subject || noSubject}>
-                {importedDetail.subject || noSubject}
-              </h2>
-              <p className="truncate" title={fromLine}>{fromLine}</p>
-            </div>
-          </div>
-          <div className="mail-detail-header-actions">
-            {copySource ? (
-              <IconButton
-                title={isZh ? '复制正文' : 'Copy text'}
-                onClick={(event) => {
-                  void copy(copySource, { event, toastMessage: text.common.copied });
-                }}
-              >
-                <Copy size={15} aria-hidden="true" />
-              </IconButton>
-            ) : null}
-            {!previewActive ? (
-              <a
-                className="icon-button"
-                href={remoteMessageRawUrl(family, connection.id, importedDetail.id)}
-                target="_blank"
-                rel="noreferrer"
-                title={text.inbox.downloadEml}
-                aria-label={text.inbox.downloadEml}
-              >
-                <Download size={15} aria-hidden="true" />
-              </a>
-            ) : null}
-            {canManage && !previewActive ? (
-              <IconButton
-                title={text.placeholders.deleteLocalCopy}
-                disabled={removeMessages.isPending}
-                onClick={() => setPendingDeleteIds([importedDetail.id])}
-              >
-                <Trash2 size={15} aria-hidden="true" />
-              </IconButton>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="mail-detail-meta-bar">
-          <div className="mail-detail-meta-row">
-            <span className="mail-detail-meta-chip truncate" title={importedDetail.recipient}>
-              <span className="mail-detail-meta-key">{text.shared.to}</span>
-              <span className="truncate">{importedDetail.recipient}</span>
-            </span>
-            <span className="mail-detail-meta-badges">
-              {hasHtml && hasText ? (
-                <span className="mail-mode-switch" role="group" aria-label={isZh ? '正文视图' : 'Body view'}>
-                  <button type="button" className={showHtml ? 'is-active' : ''} onClick={() => setBodyMode('html')}>
-                    HTML
-                  </button>
-                  <button type="button" className={!showHtml ? 'is-active' : ''} onClick={() => setBodyMode('text')}>
-                    {isZh ? '纯文本' : 'Text'}
-                  </button>
-                </span>
-              ) : null}
-              <span className="remote-proto-pill">{protocolLabel}</span>
-              {importedDetail.created_at ? (
-                <time className="mail-detail-meta-time">{formatFullStamp(importedDetail.created_at, language)}</time>
-              ) : null}
-            </span>
-          </div>
-          {importedCode ? (
-            <div className="mail-detail-code-banner">
-              <span className="mail-detail-code-label">{isZh ? '识别验证码' : 'Verification code'}</span>
-              <VerificationCodeCopyButton code={importedCode} />
-            </div>
-          ) : null}
-        </div>
-
-        {attachments.length > 0 && !previewActive ? (
-          <div className="mail-detail-attachments" aria-label={text.shared.attachments}>
-            {attachments.map((att) => {
-              const href = att.download_url || (att.downloadable ? remoteMessageAttachmentUrl(family, connection.id, importedDetail.id, att.id) : '');
-              return href ? (
-                <a key={att.id} className="mail-attachment-chip" href={href} target="_blank" rel="noreferrer">
-                  <Paperclip size={13} aria-hidden="true" />
-                  <span className="truncate">{att.filename || `${text.shared.attachment} ${att.sequence}`}</span>
-                  <span className="mail-attachment-size">{formatBytes(att.size_bytes)}</span>
-                </a>
-              ) : (
-                <span key={att.id} className="mail-attachment-chip is-static">
-                  <Paperclip size={13} aria-hidden="true" />
-                  <span className="truncate">{att.filename || `${text.shared.attachment} ${att.sequence}`}</span>
-                  <span className="mail-attachment-size">{formatBytes(att.size_bytes)}</span>
-                </span>
-              );
-            })}
-            {attachments.length > 1 ? (
-              <a
-                className="mail-attachment-chip is-zip"
-                href={remoteMessageAttachmentsZipUrl(family, connection.id, importedDetail.id)}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <Download size={13} aria-hidden="true" />
-                <span>{isZh ? '全部下载' : 'Download all'}</span>
-              </a>
-            ) : null}
-          </div>
-        ) : null}
-
-        <div className="mail-detail-body-wrap">
-          {showHtml ? (
-            <iframe
-              className="message-frame"
-              title={importedDetail.subject || importedBodyTitle}
-              aria-label={importedDetail.subject || importedBodyTitle}
-              sandbox="allow-downloads"
-              referrerPolicy="no-referrer"
-              srcDoc={buildEmailSrcDoc(importedDetail.html_content || '')}
-            />
-          ) : hasText ? (
-            <div className="message-rendered-text">{importedDetail.text_content}</div>
-          ) : (
-            <PaneEmpty title={rm.noBody} />
-          )}
-        </div>
-      </>
+      <MailDetailReader
+        id={`imported-${importedDetail.id}`}
+        subject={importedDetail.subject}
+        fromName={importedDetail.from_name}
+        fromAddress={importedDetail.from_address}
+        recipient={importedDetail.recipient}
+        timestamp={importedDetail.created_at}
+        htmlContent={selectedBodyMode === 'html' ? importedDetail.html_content : undefined}
+        textContent={importedDetail.text_content}
+        code={importedCode}
+        downloadEmlHref={!previewActive ? remoteMessageRawUrl(family, connection.id, importedDetail.id) : undefined}
+        attachments={attachments}
+        attachmentsZipHref={
+          !previewActive && attachments.length > 1
+            ? remoteMessageAttachmentsZipUrl(family, connection.id, importedDetail.id)
+            : undefined
+        }
+        onDelete={canManage && !previewActive ? () => setPendingDeleteIds([importedDetail.id]) : undefined}
+        deleteTitle={text.placeholders.deleteLocalCopy}
+        deleteDisabled={removeMessages.isPending}
+        emptyBodyLabel={rm.noBody}
+      />
     );
   };
 
@@ -904,7 +640,7 @@ export function ConnectionMessagePanel({
           })}
         </div>
 
-        {/* 精简筛选搜索行：来源模式（已导入/实时） + 搜索框 */}
+        {/* 精简筛选搜索行 */}
         <div className={triPane ? 'remote-tri-filter-bar' : 'remote-mail-toolbar'}>
           <SelectDropdown
             size="sm"
@@ -944,7 +680,7 @@ export function ConnectionMessagePanel({
           </label>
         </div>
 
-        {/* 复选框多选批量操作栏：不抢原筛选行，勾选时自然展开在下方 */}
+        {/* 复选框多选批量操作栏 */}
         {visibleCheckedCount > 0 && !previewActive ? (
           <div className="remote-mail-bulk-bar" role="region" aria-label={isZh ? '已选邮件操作' : 'Selected mail actions'}>
             <div className="remote-mail-bulk-left">
@@ -1013,8 +749,9 @@ export function ConnectionMessagePanel({
               action={previewOn ? undefined : previewToggle}
             />
           ) : (
+            /* 统一采用与域名邮箱一致的紧凑两行条形列表（仅左侧多一枚轻量复选框） */
             <div
-              className="mail-list inbox-scroll-list remote-card-list"
+              className="mail-list inbox-scroll-list"
               role="list"
               onScroll={handleListScroll}
             >
@@ -1029,20 +766,18 @@ export function ConnectionMessagePanel({
                   ? (item as LiveRemoteMessage).received_at
                   : (item as { created_at?: string }).created_at;
                 const preview = 'preview' in item ? item.preview : '';
-                const recipient = isLive ? connection.address : ((item as { recipient?: string }).recipient || connection.address);
                 const hasAttachments = isLive
                   ? Boolean((item as LiveRemoteMessage).has_attachments)
                   : Boolean((item as { attachment_count?: number }).attachment_count);
-                const folderMeta = isLive
-                  ? folderBadgeMeta((item as LiveRemoteMessage).folder, isZh)
-                  : folderBadgeMeta('inbox', isZh);
+                const folderMeta = isLive ? folderBadgeMeta((item as LiveRemoteMessage).folder, isZh) : null;
                 const code = extractCode({ subject, preview });
                 const isChecked = checkedIds.has(id);
+                const isActive = selectedId === id;
 
                 return (
                   <div
                     key={id}
-                    className={`remote-mail-card ${selectedId === id ? 'is-active' : ''} ${!seen ? 'is-unread' : ''} ${isChecked ? 'is-checked' : ''}`}
+                    className={`mail-row mail-row-remote ${isActive ? 'mail-row-active' : ''} ${isChecked ? 'is-checked' : ''}`}
                     role="listitem"
                   >
                     <button
@@ -1060,8 +795,8 @@ export function ConnectionMessagePanel({
 
                     <button
                       type="button"
-                      className="remote-mail-card-main"
-                      aria-current={selectedId === id ? 'true' : undefined}
+                      className="mail-row-select"
+                      aria-current={isActive ? 'true' : undefined}
                       onClick={() => {
                         setSelectedId(id);
                         onMobileStageChange('detail');
@@ -1070,43 +805,43 @@ export function ConnectionMessagePanel({
                         }
                       }}
                     >
-                      <div className="remote-mail-card-head">
-                        <span className="remote-mail-card-sender">
-                          {!seen ? <span className="remote-unread-dot" aria-label={rm.unread} /> : null}
-                          <span className="truncate">{fromName || from}</span>
-                          {hasAttachments ? (
-                            <Paperclip size={12} className="shrink-0 text-[var(--muted)]" aria-label={rm.hasAttachments} />
-                          ) : null}
-                        </span>
-                        <span className="remote-mail-card-right">
-                          <span className={`remote-folder-pill is-${folderMeta.tone}`}>{folderMeta.label}</span>
-                          {stamp ? <time className="public-msg-time">{formatListStamp(stamp, language)}</time> : null}
-                        </span>
+                      <div className="mail-row-summary">
+                        <SenderBrandAvatar fromAddress={from} fromName={fromName} size="sm" className="mail-row-avatar" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            {isActive ? (
+                              <MailOpen size={14} className="shrink-0 text-[var(--focus)]" aria-hidden="true" />
+                            ) : !seen ? (
+                              <span className="remote-unread-dot" aria-label={rm.unread} />
+                            ) : null}
+                            <span className={`truncate text-sm ${seen ? 'font-medium' : 'font-semibold'}`}>
+                              {subject || noSubject}
+                            </span>
+                            {hasAttachments ? (
+                              <Paperclip size={12} className="shrink-0 text-[var(--muted)]" aria-label={rm.hasAttachments} />
+                            ) : null}
+                          </div>
+                          <div className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                            <span className="truncate">{fromName || from}</span>
+                            {folderMeta ? (
+                              <span className={`remote-folder-pill is-${folderMeta.tone}`}>{folderMeta.label}</span>
+                            ) : null}
+                          </div>
+                        </div>
                       </div>
-
-                      {recipient ? (
-                        <div className="remote-mail-card-to truncate">to: {recipient}</div>
-                      ) : null}
-
-                      <div className="remote-mail-card-subject-row">
-                        <span className="remote-mail-card-subject">{subject || noSubject}</span>
+                      <div className="mail-row-side">
+                        {stamp ? <time className="text-xs text-[var(--muted)]">{relativeTime(stamp)}</time> : null}
                       </div>
-
-                      {preview ? <p className="remote-mail-card-preview">{preview}</p> : null}
                     </button>
 
-                    {code ? (
-                      <div className="remote-mail-card-code">
-                        <VerificationCodeCopyButton code={code} compact className="mail-code-pill" />
-                      </div>
-                    ) : null}
+                    {code ? <VerificationCodeCopyButton code={code} compact className="mail-code-pill" /> : null}
                   </div>
                 );
               })}
 
-              {!previewActive && messages.hasNextPage ? (
+              {!previewActive && hasNextPage ? (
                 <div ref={sentinelRef} className="mail-scroll-sentinel" aria-live="polite">
-                  {messages.isFetchingNextPage ? <span>{text.common.loading}</span> : null}
+                  {isFetchingNextPage ? <span>{text.common.loading}</span> : null}
                 </div>
               ) : null}
             </div>

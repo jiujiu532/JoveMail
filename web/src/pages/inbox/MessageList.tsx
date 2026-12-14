@@ -193,7 +193,7 @@ export const MessageRow = memo(function MessageRow({
           </div>
           <div className="mail-row-side">
             <time className="text-xs text-[var(--muted)]">{relativeTime(message.created_at)}</time>
-            <ChevronDown size={15} className={expanded ? 'rotate-180' : ''} />
+            <ChevronDown size={14} className={`mail-row-mobile-chevron ${expanded ? 'rotate-180' : ''}`} />
           </div>
         </button>
         {code && <VerificationCodeCopyButton code={code} compact className="mail-code-pill" />}

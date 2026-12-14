@@ -1735,138 +1735,24 @@
   color: #faf8f3;
 }
 
-.remote-card-list {
-  display: grid;
-  align-content: start;
-  gap: 0.42rem;
-}
-
-.remote-mail-card {
-  position: relative;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
+.mail-row-remote {
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.55rem;
-  padding: 0.65rem 0.7rem;
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 0.62rem;
-  background: color-mix(in srgb, var(--panel) 94%, var(--soft));
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
 
-.remote-mail-card > .remote-mail-checkbox {
-  margin-top: 0.14rem;
+.mail-row-remote.is-checked:not(.mail-row-active) {
+  border-color: color-mix(in srgb, var(--primary) 32%, var(--border));
+  background: color-mix(in srgb, var(--primary) 6%, var(--panel));
 }
 
-.remote-mail-card:hover {
-  border-color: color-mix(in srgb, var(--border-strong) 92%, transparent);
-  background: color-mix(in srgb, var(--soft) 52%, var(--panel));
+.mail-row-mobile-chevron {
+  display: none;
 }
 
-.remote-mail-card.is-checked {
-  border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
-  background: color-mix(in srgb, var(--primary) 5%, var(--panel));
-}
-
-.remote-mail-card.is-active {
-  border-color: color-mix(in srgb, var(--focus) 38%, var(--border));
-  background: color-mix(in srgb, var(--focus-soft) 45%, var(--panel));
-  box-shadow: var(--shadow-sm);
-}
-
-.remote-mail-card.is-active::before {
-  position: absolute;
-  inset: 0.48rem auto 0.48rem 0.12rem;
-  width: 2.5px;
-  border-radius: 999px;
-  background: var(--focus);
-  content: '';
-}
-
-.remote-mail-card-main {
-  display: grid;
-  min-width: 0;
-  gap: 0.22rem;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.remote-mail-card-main:focus-visible {
-  outline: none;
-}
-
-.remote-mail-card-head {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.45rem;
-}
-
-.remote-mail-card-sender {
-  display: inline-flex;
-  min-width: 0;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 0.34rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.remote-mail-card-right {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 0.36rem;
-}
-
-.remote-mail-card-to {
-  color: var(--muted);
-  font-size: 0.71rem;
-  font-family: var(--font-mono);
-}
-
-.remote-mail-card-subject-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.remote-mail-card-subject {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--foreground);
-  font-size: 0.84rem;
-  font-weight: 500;
-  line-height: 1.38;
-}
-
-.remote-mail-card.is-unread .remote-mail-card-subject {
-  font-weight: 700;
-}
-
-.remote-mail-card-preview {
-  margin: 0;
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--muted);
-  font-size: 0.75rem;
-  line-height: 1.45;
-}
-
-.remote-mail-card-code {
-  grid-column: 2;
-  margin-top: 0.1rem;
+@media (max-width: 1279px) {
+  .mail-row-mobile-chevron {
+    display: inline-block;
+  }
 }
 
 /* 高级邮箱独立三列内的中栏筛选条与邮件列表微调 */

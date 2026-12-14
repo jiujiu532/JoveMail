@@ -28,13 +28,15 @@ export function PurchaseNotice({ issue }: { issue: PurchaseIssue }) {
   );
 }
 
-export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain, pairField }: {
+export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain, pairField, inlineAction }: {
   quantity: Quantity;
   inputRef?: RefObject<HTMLInputElement | null>;
   available?: boolean;
   stock?: number;
   mixedDomain?: boolean;
   pairField?: ReactNode;
+  /** 紧凑模式：数量输入框与主提交按钮并排同行，把左栏垂直空间让给下方邮箱列表 */
+  inlineAction?: ReactNode;
 }) {
   const text = useText();
   const labels = text.placeholders;
@@ -48,25 +50,37 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
   const single = conditional ? labels.mixedDomainSingle : labels.buySingle;
   const remaining = { holding: labels.buyHolding, daily: labels.buyDaily, publicDaily: labels.buyPublicDaily };
   const shortage = { holding: labels.buyHoldingLow, daily: labels.buyDailyLow, publicDaily: labels.buyPublicDailyLow };
+  const countInput = (
+    <Input
+      ref={inputRef}
+      controlSize="sm"
+      type="number"
+      min={legal ? limits.min : undefined}
+      max={legal ? limits.max : undefined}
+      value={quantity.value}
+      invalid={invalid}
+      aria-label={domain ? text.inbox.buyCount : labels.buyCount}
+      aria-describedby={id}
+      onChange={(event) => quantity.setValue(event.target.value)}
+    />
+  );
   const countLabel = (
     <label className="grid min-w-0 gap-1">
       <span className="inbox-metric-label">{domain ? text.inbox.buyCount : labels.buyCount}</span>
-      <Input
-        ref={inputRef}
-        controlSize="sm"
-        type="number"
-        min={legal ? limits.min : undefined}
-        max={legal ? limits.max : undefined}
-        value={quantity.value}
-        invalid={invalid}
-        aria-describedby={id}
-        onChange={(event) => quantity.setValue(event.target.value)}
-      />
+      {countInput}
     </label>
   );
   return (
-    <div className="grid min-w-0 gap-1.5 text-sm">
-      {pairField ? (
+    <div className="grid min-w-0 gap-1 text-sm">
+      {inlineAction ? (
+        <div className="public-inline-order-row">
+          <label className="public-inline-count" title={domain ? text.inbox.buyCount : labels.buyCount}>
+            <span className="public-inline-count-tag">{domain ? text.inbox.buyCount : '数量'}</span>
+            {countInput}
+          </label>
+          {inlineAction}
+        </div>
+      ) : pairField ? (
         <div className="inbox-composer-metrics-row">
           {countLabel}
           {pairField}

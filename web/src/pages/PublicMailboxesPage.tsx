@@ -18,12 +18,12 @@ import type { PublicCredentialOrigin, PublicPurchaseRequest, PublicSource, Publi
 import { useMailPlanes } from '../hooks/useMailPlanes';
 import { copy } from '../lib/clipboard';
 import { extractCode, relativeTime } from '../lib/display';
-import { buildEmailSrcDoc } from '../lib/emailHtml';
 import { queryKeys } from '../lib/queryKeys';
 import { VerificationCodeCopyButton } from '../lib/VerificationCodeCopyButton';
 import { firstPurchasedMailboxId, validRange } from '../lib/walletPurchase';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
+import { MailDetailEmptyStage, MailDetailReader } from './mail/MailDetailReader';
 import { MailPlaneLayout } from './mail/MailPlaneLayout';
 import { MailPurchaseReceipt, type MailPurchaseReceiptState } from './mail/MailPurchaseReceipt';
 import { PurchaseCountField, PurchaseNotice, PurchasePlaneStatus } from './mail/PurchaseCountField';
@@ -411,9 +411,15 @@ export function PublicMailboxesPage() {
       left={(
         <>
           <div className="panel-header inbox-column-header">
-            <div>
+            <div className="min-w-0">
               <h2>{text.page['public-mailboxes']}</h2>
             </div>
+            {!sourceIssue && sources.length > 0 ? (
+              <span className="mailbox-header-stat-pill" title={text.placeholders.publicSources}>
+                <span className="mailbox-header-stat-label">{isZh ? '公共源' : 'Sources'}</span>
+                <strong className="mailbox-header-stat-val">{sources.length}</strong>
+              </span>
+            ) : null}
           </div>
 
           <div className="inbox-pane-scroll">
@@ -432,10 +438,6 @@ export function PublicMailboxesPage() {
           ) : null}
 
           <div className="public-source-section">
-            <div className="inbox-section-heading">
-              <p>{text.placeholders.publicSources}</p>
-              {!sourceIssue && <span className="mail-source-count">{sources.length}</span>}
-            </div>
             {sourceIssue && <PurchaseNotice issue={sourceIssue} />}
             {!sourceIssue && sources.length === 0 && (
               <PurchaseNotice issue={{ message: labels.publicSourcesEmpty, retry: () => sourcesQuery.refetch({ cancelRefetch: false }) }} />
@@ -447,7 +449,7 @@ export function PublicMailboxesPage() {
                 className="public-source-select"
                 value={selectedSource ? selectedSource.source_id : ''}
                 ariaLabel={text.placeholders.publicSources}
-                placeholder={isZh ? '请选择公共源…' : 'Choose a public source…'}
+                placeholder={isZh ? '选择公共源…' : 'Choose a public source…'}
                 disabled={Boolean(sourceIssue)}
                 options={sources.map((row) => {
                   const modeLabel = row.credential_mode === 'none'
@@ -481,11 +483,7 @@ export function PublicMailboxesPage() {
               <p role="status" className="text-xs text-[var(--muted)]">{labels.publicSourceGone}</p>
             )}
             {selectedSource ? (
-              <div className="public-order-grid">
-                <p className="public-source-hint">
-                  {sourceHint(selectedSource.source_id, isZh)}
-                  {ttlMin > 0 ? (isZh ? ` · 本站自动清理 ${ttlMin}h` : ` · Local retention ${ttlMin}h`) : ''}
-                </p>
+              <div className="public-order-grid" title={sourceHint(selectedSource.source_id, isZh)}>
                 {selectedSource.credential_mode !== 'none' ? (
                   <div className="public-cred-panel">
                     {selectedSource.credential_mode === 'site_or_user' ? (
@@ -523,16 +521,11 @@ export function PublicMailboxesPage() {
                             disabled={!!sourceIssue}
                             onClick={() => setEditingCredential(true)}
                           >
-                            {isZh ? '更换密钥' : 'Update key'}
+                            {isZh ? '更换' : 'Update'}
                           </button>
                         </div>
                       ) : (
                         <div className="grid gap-1">
-                          {!sourceIssue && (
-                            <p className="public-cred-status-text" role="status">
-                              {userConfigured ? labels.publicCredentialConfigured : labels.publicNeedMyCredential}
-                            </p>
-                          )}
                           <div className="public-cred-inline-form">
                             <Input
                               controlSize="sm"
@@ -540,7 +533,7 @@ export function PublicMailboxesPage() {
                               autoComplete="off"
                               value={userSecret}
                               aria-label={text.placeholders.publicMyCredential}
-                              placeholder={text.placeholders.publicCredentialPlaceholder}
+                              placeholder={userConfigured ? text.placeholders.publicCredentialPlaceholder : labels.publicNeedMyCredential}
                               onChange={(event) => setUserSecret(event.target.value)}
                             />
                             <Button
@@ -553,6 +546,9 @@ export function PublicMailboxesPage() {
                               {text.placeholders.publicSaveCredential}
                             </Button>
                           </div>
+                          {!sourceIssue && !userConfigured ? (
+                            <span className="sr-only" role="status">{labels.publicNeedMyCredential}</span>
+                          ) : null}
                         </div>
                       )
                     ) : null}
@@ -564,18 +560,21 @@ export function PublicMailboxesPage() {
                 <PurchaseCountField
                   quantity={quantity}
                   available={!sourceIssue && credentialReady}
+                  inlineAction={(
+                    <Button
+                      size="sm"
+                      className="public-inline-submit"
+                      disabled={buyDisabled}
+                      loading={purchase.isPending}
+                      onClick={() => {
+                        if (buyDisabled) return;
+                        purchase.mutate({ source_id: selectedSource.source_id, count: quantity.count, ttl_hours: ttlHours, credential });
+                      }}
+                    >
+                      {quantity.submitLabel}
+                    </Button>
+                  )}
                 />
-                <Button
-                  className="w-full"
-                  disabled={buyDisabled}
-                  loading={purchase.isPending}
-                  onClick={() => {
-                    if (buyDisabled) return;
-                    purchase.mutate({ source_id: selectedSource.source_id, count: quantity.count, ttl_hours: ttlHours, credential });
-                  }}
-                >
-                  {quantity.submitLabel}
-                </Button>
               </div>
             ) : null}
           </div>
@@ -706,37 +705,53 @@ export function PublicMailboxesPage() {
             <EmptyState variant="fill" label={text.inbox.empty} />
           ) : (
             <div className="mail-list inbox-scroll-list" role="list">
-              {messages.map((message) => (
-                <button
-                  key={message.id}
-                  type="button"
-                  className={`mail-row ${selectedMessageId === message.id ? 'mail-row-active' : ''}`}
-                  onClick={() => {
-                    setSelectedMessageId(message.id);
-                    setMobileStep('detail');
-                  }}
-                >
-                  <span className="public-msg-row">
-                    <SenderBrandAvatar
-                      fromAddress={message.from_address}
-                      fromName={message.from_name}
-                      size="sm"
-                    />
-                    <span className="grid min-w-0 gap-0.5">
-                      <span className="public-msg-top">
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--foreground)]">
-                          {message.subject || text.common.noSubject}
-                        </span>
+              {messages.map((message) => {
+                const code = extractCode(message);
+                const isActive = selectedMessageId === message.id;
+                return (
+                  <div
+                    key={message.id}
+                    className={`mail-row ${isActive ? 'mail-row-active' : ''}`}
+                    role="listitem"
+                  >
+                    <button
+                      type="button"
+                      className="mail-row-select"
+                      aria-current={isActive ? 'true' : undefined}
+                      onClick={() => {
+                        setSelectedMessageId(message.id);
+                        setMobileStep('detail');
+                      }}
+                    >
+                      <div className="mail-row-summary">
+                        <SenderBrandAvatar
+                          fromAddress={message.from_address}
+                          fromName={message.from_name}
+                          size="sm"
+                          className="mail-row-avatar"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            {isActive ? <MailOpen size={14} className="shrink-0 text-[var(--focus)]" aria-hidden="true" /> : null}
+                            <span className="truncate text-sm font-medium text-[var(--foreground)]">
+                              {message.subject || text.common.noSubject}
+                            </span>
+                          </div>
+                          <div className="truncate text-xs text-[var(--muted)]">
+                            {message.from_name || message.from_address}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mail-row-side">
                         {message.created_at ? (
-                          <span className="public-msg-time">{relativeTime(message.created_at)}</span>
+                          <time className="text-xs text-[var(--muted)]">{relativeTime(message.created_at)}</time>
                         ) : null}
-                      </span>
-                      <span className="public-msg-from">{message.from_name || message.from_address}</span>
-                      {message.preview ? <span className="public-msg-snippet">{message.preview}</span> : null}
-                    </span>
-                  </span>
-                </button>
-              ))}
+                      </div>
+                    </button>
+                    {code ? <VerificationCodeCopyButton code={code} compact className="mail-code-pill" /> : null}
+                  </div>
+                );
+              })}
             </div>
           )}
         </>
@@ -771,12 +786,6 @@ function PublicMessageDetail({
   onBack?: () => void;
 }) {
   const text = useText();
-  const language = useAppStore((state) => state.language);
-  const [bodyMode, setBodyMode] = useState<'html' | 'text'>('html');
-
-  useEffect(() => {
-    setBodyMode('html');
-  }, [message?.id]);
 
   if (loading) {
     return (
@@ -822,115 +831,26 @@ function PublicMessageDetail({
   if (!message) {
     return (
       <aside className="panel mail-detail-panel mail-detail-empty">
-        <div className="mail-empty-stage">
-          <span className="mail-empty-stage-icon" aria-hidden="true">
-            <MailOpen size={20} strokeWidth={1.75} />
-          </span>
-          <p className="mail-empty-stage-title">{text.inbox.selectMessage}</p>
-        </div>
+        <MailDetailEmptyStage title={text.inbox.selectMessage} />
       </aside>
     );
   }
 
-  const code = extractCode(message);
-  const hasHtml = Boolean(message.html_content?.trim());
-  const hasText = Boolean(message.text_content?.trim());
-  const showHtml = hasHtml && (bodyMode === 'html' || !hasText);
-  const plainCopySource = (message.text_content || '').trim();
-  const isZh = language === 'zh-CN';
-  const fromLine = message.from_name && message.from_address && message.from_name !== message.from_address
-    ? `${message.from_name} <${message.from_address}>`
-    : (message.from_name || message.from_address || 'unknown');
-
   return (
     <aside className="panel mail-detail-panel">
-      {onBack ? (
-        <button className="btn-ghost inbox-mobile-back" type="button" onClick={onBack}>
-          <ArrowLeft size={14} aria-hidden="true" />
-          {text.placeholders.backToMessages}
-        </button>
-      ) : null}
-      <div className="panel-header">
-        <div className="mail-detail-title-row min-w-0 flex-1">
-          <SenderBrandAvatar
-            fromAddress={message.from_address}
-            fromName={message.from_name}
-            size="lg"
-            className="mail-detail-avatar"
-          />
-          <div className="min-w-0 flex-1">
-            <h2 className="mail-detail-subject truncate" title={message.subject || text.common.noSubject}>
-              {message.subject || text.common.noSubject}
-            </h2>
-            <p className="truncate" title={fromLine}>{fromLine}</p>
-          </div>
-        </div>
-        <div className="mail-detail-header-actions">
-          {plainCopySource ? (
-            <IconButton
-              title={isZh ? '复制正文' : 'Copy text'}
-              onClick={(event) => {
-                void copy(plainCopySource, { event, toastMessage: text.common.copied });
-              }}
-            >
-              <Copy size={15} aria-hidden="true" />
-            </IconButton>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="mail-detail-meta-bar">
-        <div className="mail-detail-meta-row">
-          <span className="mail-detail-meta-chip truncate" title={message.recipient}>
-            <span className="mail-detail-meta-key">{text.shared.to}</span>
-            <span className="truncate">{message.recipient}</span>
-          </span>
-          <span className="mail-detail-meta-badges">
-            {hasHtml && hasText ? (
-              <span className="mail-mode-switch" role="group" aria-label={isZh ? '正文视图' : 'Body view'}>
-                <button
-                  type="button"
-                  className={showHtml ? 'is-active' : ''}
-                  onClick={() => setBodyMode('html')}
-                >
-                  {text.placeholders.viewHtml}
-                </button>
-                <button
-                  type="button"
-                  className={!showHtml ? 'is-active' : ''}
-                  onClick={() => setBodyMode('text')}
-                >
-                  {text.placeholders.viewText}
-                </button>
-              </span>
-            ) : null}
-            <time className="mail-detail-meta-time">{new Date(message.created_at).toLocaleString(language)}</time>
-          </span>
-        </div>
-        {code ? (
-          <div className="mail-detail-code-banner">
-            <span className="mail-detail-code-label">{isZh ? '识别验证码' : 'Verification code'}</span>
-            <VerificationCodeCopyButton code={code} />
-          </div>
-        ) : null}
-      </div>
-
-      <div className="mail-detail-body-wrap">
-        {showHtml ? (
-          <iframe
-            className="message-frame"
-            title={`${text.inbox.messages}: ${message.subject || text.common.noSubject}`}
-            aria-label={`${text.inbox.messages}: ${message.subject || text.common.noSubject}`}
-            sandbox="allow-downloads"
-            referrerPolicy="no-referrer"
-            srcDoc={buildEmailSrcDoc(message.html_content || '')}
-          />
-        ) : hasText ? (
-          <div className="message-rendered-text">{message.text_content}</div>
-        ) : (
-          <EmptyState variant="fill" label={text.inbox.empty} />
-        )}
-      </div>
+      <MailDetailReader
+        id={`public-${message.id}`}
+        subject={message.subject}
+        fromName={message.from_name}
+        fromAddress={message.from_address}
+        recipient={message.recipient}
+        timestamp={message.created_at}
+        htmlContent={message.html_content}
+        textContent={message.text_content}
+        code={extractCode(message)}
+        onBack={onBack}
+        backLabel={text.placeholders.backToMessages}
+      />
     </aside>
   );
 }
