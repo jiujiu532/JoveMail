@@ -8,7 +8,7 @@ import { relativeTime } from '../../../lib/display';
 import { currentText, useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, DataTableToolbar, DataTableViewOptions, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { DataTable, DataTableToolbar, DataTableViewOptions, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { SeverityPill } from '../components/SeverityPill';
@@ -239,7 +239,7 @@ export function AdminAuditLog() {
         <>
           <div className="panel-header admin-panel-header">
             <div>
-              <h2>{text.admin.auditLogs.title}<InfoTip text={text.admin.auditLogs.desc} /></h2>
+              <h2>{text.admin.auditLogs.title}</h2>
             </div>
             <div className="table-actions">
               {refreshButton}
@@ -353,7 +353,7 @@ export function AdminAuditLog() {
             </div>,
             <SeverityPill severity={auditSeverityLevel(log.severity)}>{auditSeverityLabel(log.severity)}</SeverityPill>,
             log.actor || '-',
-            <span className="admin-log-target">{log.target || '-'}{log.target && <InfoTip text={log.target} />}</span>
+            <span className="admin-log-target" title={log.target || undefined}>{log.target || '-'}</span>
           ]
         }))}
       />

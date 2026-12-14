@@ -8,7 +8,7 @@ import { relativeTime } from '../lib/display';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { useText } from '../locales';
-import { ConfirmModal, DataTable, InfoTip } from '../components/shared';
+import { ConfirmModal, DataTable } from '../components/shared';
 import { simpleMarkdownToHTML } from '../lib/markdown';
 import '../styles/admin.css';
 
@@ -103,7 +103,7 @@ export function AnnouncementsPage() {
       <section className="panel">
         <div className="panel-header admin-panel-header">
           <div>
-            <h2>{text.announcements.newAnnouncement}<InfoTip text={text.announcements.createHint} /></h2>
+            <h2>{text.announcements.newAnnouncement}</h2>
           </div>
         </div>
 
@@ -165,10 +165,7 @@ export function AnnouncementsPage() {
       <section className="panel">
         <div className="panel-header admin-panel-header">
           <div>
-            <h2 className="page-title-with-tip">
-              <span>{text.announcements.listTitle}</span>
-              <InfoTip wide text={[text.announcements.pageDesc, text.announcements.listDesc].filter(Boolean).join('\n')} />
-            </h2>
+            <h2>{text.announcements.listTitle}</h2>
           </div>
         </div>
 

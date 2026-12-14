@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Copy, Layers, MailOpen, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError, type MessageDetail, type MessageSummary } from '../api';
-import { EmptyState, IconButton, InfoTip, SenderBrandAvatar } from '../components/shared';
+import { EmptyState, IconButton, SenderBrandAvatar } from '../components/shared';
 import { Button, Input } from '../components/ui';
 import {
   deletePublicMailbox,
@@ -400,10 +400,7 @@ export function PublicMailboxesPage() {
         <>
           <div className="panel-header inbox-column-header">
             <div>
-              <h2 className="page-title-with-tip">
-                <span>{text.page['public-mailboxes']}</span>
-                <InfoTip wide text={text.placeholders.publicPageDesc} />
-              </h2>
+              <h2>{text.page['public-mailboxes']}</h2>
             </div>
           </div>
 

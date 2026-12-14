@@ -522,8 +522,24 @@
   flex: 0 0 auto;
   max-width: 100%;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 0.5rem;
+}
+
+.ui-page-header-actions > :is(.ui-button, .btn-primary, .btn-secondary, .btn-ghost, .icon-btn) {
+  display: inline-flex;
+  height: 2.25rem;
+  min-height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.ui-page-header-actions > .icon-btn {
+  width: 2.25rem;
+  padding: 0;
 }
 
 @media (pointer: coarse), (max-width: 640px) {

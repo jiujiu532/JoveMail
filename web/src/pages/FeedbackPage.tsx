@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, MessageSquarePlus, RefreshCw, Send } from 'lucide-react';
-import { EmptyState, InfoTip, SegmentedTabs } from '../components/shared';
+import { EmptyState, SegmentedTabs } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { createFeedbackTicket, getFeedbackTicket, listFeedbackTickets, replyFeedbackTicket } from '../features/feedback/feedbackApi';
 import type { FeedbackTicket } from '../features/feedback/types';
@@ -118,9 +118,8 @@ export function FeedbackPage() {
             }}
           >
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="page-title-with-tip text-sm font-semibold text-[var(--foreground)]">
-                <span>{text.feedback.newTicket}</span>
-                <InfoTip wide text={text.feedback.newTicketDesc} />
+              <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                {text.feedback.newTicket}
               </h3>
             </div>
             <label className="grid gap-1 text-sm">

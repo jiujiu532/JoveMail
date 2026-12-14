@@ -18,7 +18,7 @@ import { WebhookSecretCard } from './components/WebhookSecretCard';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import { useTableUrlState } from '../../hooks/useTableUrlState';
-import { ConfirmModal, EmptyState, InfoTip, PaginationControls } from '../../components/shared';
+import { ConfirmModal, EmptyState, PaginationControls } from '../../components/shared';
 import { Button, PageHeader, Panel } from '../../components/ui';
 import '../../styles/automation.css';
 
@@ -146,16 +146,7 @@ export function WebhooksFeature() {
       <Panel className="webhooks-panel">
         <PageHeader
           className="api-key-panel-header"
-          title={
-            <span className="page-title-with-tip">
-              <span>{text.webhooks.title}</span>
-              <InfoTip
-                wide
-                label={text.common.helpFor.replace('{title}', text.webhooks.title)}
-                text={text.webhooks.desc}
-              />
-            </span>
-          }
+          title={text.webhooks.title}
           actions={
             !isTrulyEmpty ? (
               <Button variant="primary" onClick={() => setEditorTarget('new')} leadingIcon={<Plus size={16} />}>

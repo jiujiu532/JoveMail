@@ -6,15 +6,14 @@ import { notifySuccess, runDeleteEffect } from '../../lib/feedback';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import { Button, PageHeader, Panel } from '../../components/ui';
-import { EmptyState, InfoTip } from '../../components/shared';
+import { EmptyState } from '../../components/shared';
 import { apiKeysQueryKey, deleteApiKeys, useApiKeyMailboxStatsQuery, useApiKeysQuery } from './queries';
-import { buildApiKeyHelperMessages } from './quotaMessages';
 import { ApiKeysTable } from './components/ApiKeysTable';
 import { CreateApiKeyDialog } from './components/CreateApiKeyDialog';
 import { DeleteApiKeysDialog } from './components/DeleteApiKeysDialog';
 import type { APIKey, User } from './types';
 
-export function ApiKeysFeature({ user }: { user: User }) {
+export function ApiKeysFeature({ user: _user }: { user: User }) {
   const queryClient = useQueryClient();
   const text = useText();
   const isZh = useAppStore((s) => s.language) === 'zh-CN';
@@ -30,7 +29,6 @@ export function ApiKeysFeature({ user }: { user: User }) {
   const isTrulyEmpty = !keys.isLoading && !keys.isError && keyList.length === 0;
   const selectedKeys = keyList.filter((key) => selectedKeyIds.includes(key.id));
   const selectedCount = selectedKeys.length;
-  const helperMessages = buildApiKeyHelperMessages(text, user, mailboxStats.data);
   const publicMailboxToday = mailboxStats.data?.public_mailbox_today ?? 0;
   const publicMailboxDailyLimit =
     mailboxStats.data?.api_key_public_mailbox_daily_limit ??
@@ -137,16 +135,7 @@ export function ApiKeysFeature({ user }: { user: User }) {
       <Panel className="api-key-panel">
         <PageHeader
           className="api-key-panel-header"
-          title={
-            <span className="page-title-with-tip">
-              <span>{text.apiKeys.title}</span>
-              <InfoTip
-                wide
-                label={text.common.helpFor.replace('{title}', text.apiKeys.title)}
-                text={helperMessages.join('\n')}
-              />
-            </span>
-          }
+          title={text.apiKeys.title}
           actions={
             !isTrulyEmpty ? (
               <>

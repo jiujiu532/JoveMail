@@ -33,11 +33,9 @@ import type { TimeseriesStats } from '../types';
 import { useText } from '../locales';
 import {
   DateRangePicker,
-  InfoTip,
   Metric,
   QuotaBadge,
   SegmentedTabs,
-  countDateRangeDays,
   createPresetDateRange,
   type DateRangeValue
 } from '../components/shared';
@@ -190,11 +188,6 @@ export function Dashboard({ user }: { user: User }) {
   const [trendChartType, setTrendChartType] = useState<ChartDisplayType>('area');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const isDefaultRange = dateRange.start === defaultRange.start && dateRange.end === defaultRange.end;
-  const rangeDays = Math.max(1, countDateRangeDays(dateRange));
-  const rangeHintText = text.dashboard.rangeWindowHint
-    .replace('{start}', dateRange.start)
-    .replace('{end}', dateRange.end)
-    .replace('{days}', String(rangeDays));
 
   const recentEmails = useQuery({
     queryKey: ['dashboard-recent-emails', RECENT_EMAILS_LIMIT],
@@ -502,10 +495,7 @@ export function Dashboard({ user }: { user: User }) {
       <section className="panel dashboard-trends-panel">
         <div className="dashboard-trends-toolbar">
           <div className="dashboard-trends-heading">
-            <h2>
-              {text.dashboard.trendsTitle}
-              <InfoTip text={rangeHintText} />
-            </h2>
+            <h2>{text.dashboard.trendsTitle}</h2>
           </div>
           <div className="dashboard-trends-controls">
             <SegmentedTabs
@@ -817,10 +807,7 @@ export function Dashboard({ user }: { user: User }) {
           <section className="panel dashboard-quota-panel">
             <div className="dashboard-panel-head">
               <div className="dashboard-panel-title-group">
-                <h2>
-                  {text.dashboard.quotaCardTitle}
-                  <InfoTip text={text.dashboard.quotaCardDesc} />
-                </h2>
+                <h2>{text.dashboard.quotaCardTitle}</h2>
               </div>
               <span className="dashboard-count-pill">{planLabel}</span>
             </div>

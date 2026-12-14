@@ -18,7 +18,7 @@ import {
   Upload
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConfirmModal, IconButton, InfoTip, SegmentedTabs } from '../components/shared';
+import { ConfirmModal, IconButton, SegmentedTabs } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { ConnectionCreateDialog, gmailFamilyConfig, outlookFamilyConfig } from '../features/remote-mailbox';
 import { AutoAuthJobsPanel } from '../features/remote-mailbox/AutoAuthJobsPanel';
@@ -323,11 +323,10 @@ export function ExternalAccountsPage() {
       <Panel className="automation-panel">
         <PageHeader
           title={text.page['external-accounts']}
-          hint={labels.externalDesc}
           actions={(
-            <div className="flex flex-wrap items-center gap-2">
+            <>
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
                 trailingIcon={<ArrowRight size={14} />}
                 onClick={() => setPage('advanced-mailboxes')}
@@ -342,7 +341,7 @@ export function ExternalAccountsPage() {
               >
                 {text.common.refresh}
               </Button>
-            </div>
+            </>
           )}
         />
 
@@ -674,9 +673,8 @@ export function ExternalAccountsPage() {
               <Layers size={15} />
             </span>
             <div className="external-tools-heading-copy">
-              <div className="page-title-with-tip external-tools-title">
+              <div className="external-tools-title">
                 <span>{labels.externalBulkTools}</span>
-                <InfoTip wide text={labels.externalBulkToolsDesc} />
               </div>
               <p className="external-tools-desc">{labels.externalBulkToolsDesc}</p>
             </div>

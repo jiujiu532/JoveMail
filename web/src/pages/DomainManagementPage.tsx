@@ -29,7 +29,6 @@ export function DomainManagementPage({ user }: { user: User }) {
   const text = useText();
   const language = useAppStore((state) => state.language);
   const setPage = useAppStore((state) => state.setPage);
-  const pageDescription = user.role === 'admin' ? text.domains.adminDesc : text.domains.manageDesc;
   const [addOpen, setAddOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [managedHiddenColumns, setManagedHiddenColumns] = useState<string[]>([]);
@@ -259,14 +258,11 @@ export function DomainManagementPage({ user }: { user: User }) {
       <div className="admin-table-page domain-management-page">
         <div className="admin-table-page-header">
           <div className="admin-table-page-title">
-            <h1 className="page-title-with-tip">
-              <span>{text.domains.manageTitle}</span>
-              <InfoTip wide text={pageDescription} />
-            </h1>
+            <h1>{text.domains.manageTitle}</h1>
           </div>
           <div className="admin-table-page-actions domain-management-actions">
             {user.role === 'admin' ? (
-              <button className="btn-ghost" type="button" onClick={() => setPage('dns-providers')}>
+              <button className="btn-secondary" type="button" onClick={() => setPage('dns-providers')}>
                 {text.domains.openDnsProviders}
               </button>
             ) : null}
@@ -672,7 +668,6 @@ function domainHealthBadge(domain: Domain, text: ReturnType<typeof useText>) {
   return (
     <span className="domain-status-tooltip-wrap">
       {boolBadge(true)}
-      <InfoTip text={domainStatusInfo(domain)} />
     </span>
   );
 }

@@ -416,7 +416,6 @@ export function ExtractorRulesPage() {
                 </span>
                 <span className="automation-compose-title">
                   <span>{text.extractorRules.compose}</span>
-                  <InfoTip text={text.extractorRules.composeHint} />
                 </span>
               </div>
               {regexEval.state === 'invalid' ? (
@@ -460,10 +459,7 @@ export function ExtractorRulesPage() {
 
             <div className="automation-form-grid">
               <label className="api-key-field">
-                <span className="field-label-with-tip">
-                  {text.extractorRules.name}
-                  <InfoTip text={text.extractorRules.nameTip} />
-                </span>
+                <span>{text.extractorRules.name}</span>
                 <input
                   ref={nameInputRef}
                   className="input"
@@ -486,10 +482,7 @@ export function ExtractorRulesPage() {
                 />
               </label>
               <label className="api-key-field">
-                <span className="field-label-with-tip">
-                  {text.extractorRules.sender}
-                  <InfoTip text={text.extractorRules.senderTip} />
-                </span>
+                <span>{text.extractorRules.sender}</span>
                 <input
                   className="input"
                   value={senderContains}
@@ -498,10 +491,7 @@ export function ExtractorRulesPage() {
                 />
               </label>
               <label className="api-key-field">
-                <span className="field-label-with-tip">
-                  {text.extractorRules.subject}
-                  <InfoTip text={text.extractorRules.subjectTip} />
-                </span>
+                <span>{text.extractorRules.subject}</span>
                 <input
                   className="input"
                   value={subjectContains}
@@ -547,7 +537,6 @@ export function ExtractorRulesPage() {
                 </span>
                 <span className="automation-compose-title">
                   <span>{uiCopy.sandboxTitle}</span>
-                  <InfoTip wide text={uiCopy.sandboxTip} />
                 </span>
               </div>
               <div className="extractor-sandbox-tools">

@@ -6,7 +6,7 @@ import type { User } from '../api';
 import { api, patchJSON } from '../api';
 import type { MeResponse, OAuthProvider, PublicLoginSettings } from '../types';
 import { roleText, useText } from '../locales';
-import { DialogShell, IconButton, InfoTip, LoadingIndicator, UserAvatar } from '../components/shared';
+import { DialogShell, IconButton, LoadingIndicator, UserAvatar } from '../components/shared';
 import { notifySuccess } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { registerPasskey, type PasskeyCredentialSummary } from '../lib/passkeys';
@@ -143,7 +143,7 @@ export function UserProfileDialog({ open, onClose, user }: { open: boolean; onCl
     >
             <div className="modal-header">
               <div>
-                <h2 id="profile-dialog-title">{text.profile.title}<InfoTip text={text.profile.desc} /></h2>
+                <h2 id="profile-dialog-title">{text.profile.title}</h2>
               </div>
               <IconButton title={text.common.close} onClick={onClose}>
                 <X size={16} />

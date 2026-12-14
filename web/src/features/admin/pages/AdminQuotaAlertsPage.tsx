@@ -5,7 +5,7 @@ import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, InfoTip, PaginationControls } from '../../../components/shared';
+import { DataTable, PaginationControls } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { SeverityPill } from '../components/SeverityPill';
 import {
@@ -46,12 +46,9 @@ export function AdminQuotaAlertsPage() {
       <section className="panel admin-table-panel" id="admin-quota-alerts">
         <div className="panel-header admin-panel-header">
           <div>
-            <h2 className="page-title-with-tip">
-              <span>{text.admin.quotaAlerts.title}</span>
-              <InfoTip wide text={text.admin.quotaAlerts.desc} />
-            </h2>
+            <h2>{text.admin.quotaAlerts.title}</h2>
           </div>
-          <button className="btn-ghost" type="button" onClick={() => setPage('users')} aria-label={text.admin.quotaAlerts.goToUsers || text.admin.domainHealth.goToUsers}>
+          <button className="btn-secondary" type="button" onClick={() => setPage('users')} aria-label={text.admin.quotaAlerts.goToUsers || text.admin.domainHealth.goToUsers}>
             {text.admin.quotaAlerts.goToUsers || text.admin.domainHealth.goToUsers}
           </button>
         </div>

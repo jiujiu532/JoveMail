@@ -272,10 +272,7 @@ export function BillingPage() {
           <section className="panel billing-section-panel">
             <div className="panel-header billing-panel-header">
               <div className="billing-panel-heading">
-                <h2 className="page-title-with-tip">
-                  <span>{text.billing.ordersTitle}</span>
-                  <InfoTip wide text={text.billing.ordersDesc} />
-                </h2>
+                <h2>{text.billing.ordersTitle}</h2>
                 <span className="billing-count-pill">{ordersTotal}</span>
               </div>
               <Button
