@@ -9,13 +9,17 @@ export function MessageDrawer({
   loading,
   error,
   onBack,
-  onRetry
+  onRetry,
+  onDelete,
+  deleting
 }: {
   message?: MessageDetail;
   loading: boolean;
   error?: unknown;
   onBack?: () => void;
   onRetry?: () => void;
+  onDelete?: (id: string) => void;
+  deleting?: boolean;
 }) {
   const text = useText();
 
@@ -51,6 +55,9 @@ export function MessageDrawer({
         code={code}
         downloadEmlHref={`/api/email/${message.id}/raw`}
         attachments={attachments}
+        onDelete={onDelete ? () => onDelete(message.id) : undefined}
+        deleteTitle={text.common.delete}
+        deleteDisabled={deleting}
         onBack={onBack}
         backLabel={text.inbox.backToMessages}
       />

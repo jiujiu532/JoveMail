@@ -405,6 +405,18 @@
   margin-bottom: 0;
 }
 
+.public-box-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding-right: 0.35rem;
+}
+
+.public-box-row-actions .icon-btn {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
 .public-msg-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeft, Copy, Download, MailOpen, Paperclip, Trash2 } from 'lucide-react';
+import { ArrowLeft, ClipboardCopy, Download, MailOpen, Paperclip, Trash2 } from 'lucide-react';
 import { EmptyState, IconButton, SenderBrandAvatar } from '../../components/shared';
 import { copy } from '../../lib/clipboard';
 import { buildEmailSrcDoc } from '../../lib/emailHtml';
@@ -141,12 +141,12 @@ export function MailDetailReader({
         <div className="mail-detail-header-actions">
           {copySource ? (
             <IconButton
-              title={isZh ? '复制正文' : 'Copy text'}
+              title={isZh ? '复制邮件正文' : 'Copy message text'}
               onClick={(event) => {
                 void copy(copySource, { event, toastMessage: text.common.copied });
               }}
             >
-              <Copy size={15} aria-hidden="true" />
+              <ClipboardCopy size={15} aria-hidden="true" />
             </IconButton>
           ) : null}
           {downloadEmlHref ? (

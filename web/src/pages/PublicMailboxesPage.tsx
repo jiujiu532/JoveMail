@@ -618,27 +618,29 @@ export function PublicMailboxesPage() {
                         </span>
                       </span>
                     </button>
-                    <IconButton
-                      title={labels.copyAddress}
-                      className="shrink-0"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void copy(row.address, {
-                          event,
-                          toastMessage: labels.addressCopied
-                        });
-                      }}
-                    >
-                      <Copy size={13} aria-hidden="true" />
-                    </IconButton>
-                    <IconButton
-                      title={text.common.delete}
-                      className="shrink-0"
-                      onClick={() => removeBox.mutate(row.id)}
-                      disabled={removeBox.isPending}
-                    >
-                      <Trash2 size={13} aria-hidden="true" />
-                    </IconButton>
+                    <div className="public-box-row-actions">
+                      <IconButton
+                        title={labels.copyAddress}
+                        className="shrink-0"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void copy(row.address, {
+                            event,
+                            toastMessage: labels.addressCopied
+                          });
+                        }}
+                      >
+                        <Copy size={13} aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        title={text.common.delete}
+                        className="shrink-0"
+                        onClick={() => removeBox.mutate(row.id)}
+                        disabled={removeBox.isPending}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </IconButton>
+                    </div>
                   </div>
                 );
               })}

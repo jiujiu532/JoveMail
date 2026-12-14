@@ -28,13 +28,15 @@ export function PurchaseNotice({ issue }: { issue: PurchaseIssue }) {
   );
 }
 
-export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain, pairField, inlineAction }: {
+export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain, pairField, compactPair, inlineAction }: {
   quantity: Quantity;
   inputRef?: RefObject<HTMLInputElement | null>;
   available?: boolean;
   stock?: number;
   mixedDomain?: boolean;
   pairField?: ReactNode;
+  /** 紧凑双列模式：用内联短前缀替代独立标签行，节省垂直空间 */
+  compactPair?: boolean;
   /** 紧凑模式：数量输入框与主提交按钮并排同行，把左栏垂直空间让给下方邮箱列表 */
   inlineAction?: ReactNode;
 }) {
@@ -79,6 +81,14 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
             {countInput}
           </label>
           {inlineAction}
+        </div>
+      ) : pairField && compactPair ? (
+        <div className="inbox-composer-metrics-row">
+          <label className="public-inline-count" title={domain ? text.inbox.buyCount : labels.buyCount}>
+            <span className="public-inline-count-tag">{domain ? text.inbox.buyCount : '数量'}</span>
+            {countInput}
+          </label>
+          {pairField}
         </div>
       ) : pairField ? (
         <div className="inbox-composer-metrics-row">

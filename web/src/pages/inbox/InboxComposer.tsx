@@ -78,7 +78,7 @@ export function InboxComposer({
   const canGenerate = domainState === 'ready' && hasOptions && (!privateOnly || privateOptions.some((option) => option.value === domainName));
 
   return (
-    <div className="inbox-composer grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--soft)] p-3">
+    <div className="inbox-composer">
       <SegmentedTabs
         variant="solid"
         size="sm"
@@ -87,13 +87,13 @@ export function InboxComposer({
         value={addressType}
         ariaLabel={text.inbox.addressType}
         items={[
-          { value: 'root', label: text.inbox.rootAddress, icon: <AtSign size={14} aria-hidden="true" /> },
-          { value: 'subdomain', label: text.inbox.subdomainAddress, icon: <Network size={14} aria-hidden="true" /> }
+          { value: 'root', label: text.inbox.rootAddress, icon: <AtSign size={13} aria-hidden="true" /> },
+          { value: 'subdomain', label: text.inbox.subdomainAddress, icon: <Network size={13} aria-hidden="true" /> }
         ]}
         onValueChange={onAddressTypeChange}
       />
       <input
-        className="input"
+        className="input inbox-composer-input"
         placeholder={text.inbox.customPrefix}
         aria-label={text.inbox.customPrefix}
         value={prefix}
@@ -143,10 +143,11 @@ export function InboxComposer({
         inputRef={countInputRef}
         mixedDomain={mixedDomain}
         available={canGenerate && !rulesIssue}
+        compactPair
         pairField={(
-          <label className="grid min-w-0 gap-1" title={text.inbox.ttlHours}>
-            <span className="inbox-metric-label">
-              {language === 'zh-CN' ? '有效小时 (0 不限)' : 'TTL (0 = never)'}
+          <label className="public-inline-count" title={text.inbox.ttlHours}>
+            <span className="public-inline-count-tag">
+              {language === 'zh-CN' ? '小时' : 'TTL'}
             </span>
             <Input
               controlSize="sm"
@@ -163,12 +164,12 @@ export function InboxComposer({
       {validationMessage && <p role="status" className="text-xs text-[var(--bad)]">{validationMessage}</p>}
       <button
         ref={generateButtonRef}
-        className="btn-primary"
+        className="btn-primary inbox-composer-submit"
         data-onboarding-target="create-mailbox"
         onClick={onGenerate}
         disabled={isGenerating || !canGenerate || !!rulesIssue || !quantity.valid || Boolean(validationMessage)}
       >
-        {isGenerating ? <Loader2 size={16} className="animate-spin" /> : <MailPlus size={16} />}
+        {isGenerating ? <Loader2 size={15} className="animate-spin" /> : <MailPlus size={15} />}
         {text.inbox.generate}
       </button>
     </div>

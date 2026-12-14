@@ -12,11 +12,13 @@ import {
   Paperclip,
   RefreshCw,
   Search,
+  Share2,
   Trash2,
   X
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
+import { postJSON, type ShareLinkDTO } from '../../api';
 import { ConfirmModal, IconButton, SelectDropdown, SenderBrandAvatar } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { copy } from '../../lib/clipboard';
@@ -25,6 +27,7 @@ import { isSelfBoundConnection } from '../../lib/remoteFamilies';
 import { VerificationCodeCopyButton } from '../../lib/VerificationCodeCopyButton';
 import { useText } from '../../locales';
 import { MailDetailEmptyStage, MailDetailReader, type MailDetailAttachment } from '../../pages/mail/MailDetailReader';
+import { OneTimeLinkCard, shareErrorMessage } from '../../pages/ShareLinksPage';
 import { useAppStore } from '../../store';
 import { useDebouncedValue } from './debounce';
 import { resolveLiveMessageBodyMode, resolveRemoteMessageBodyMode } from './messageBodyMode';
@@ -127,6 +130,7 @@ export function ConnectionMessagePanel({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
+  const [shareLink, setShareLink] = useState<ShareLinkDTO | null>(null);
   const [sourceMode, setSourceMode] = useState<'imported' | 'live'>('imported');
   const [folder, setFolder] = useState<'all' | 'inbox' | 'junk'>('all');
   const [searchQ, setSearchQ] = useState('');
@@ -139,6 +143,10 @@ export function ConnectionMessagePanel({
     setSelectedId(null);
     setCheckedIds(new Set());
   }, [debouncedSearch, sourceMode, folder, connection.id]);
+
+  useEffect(() => {
+    setShareLink(null);
+  }, [connection.id]);
 
   // 纯滚轮无限加载，去掉底部分页器
   const messages = useInfiniteQuery({
@@ -354,6 +362,20 @@ export function ConnectionMessagePanel({
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
     },
     onError: (err: Error) => toast.error(err.message)
+  });
+
+  const shareConnection = useMutation({
+    mutationFn: () =>
+      postJSON<ShareLinkDTO>('/api/share-links', {
+        resource_type: 'remote_connection',
+        remote_connection_id: connection.id
+      }),
+    onSuccess: (link) => {
+      setShareLink(link);
+      void queryClient.invalidateQueries({ queryKey: ['share-links'] });
+      toast.success(text.shareLinks.mailboxCreatedFromInbox);
+    },
+    onError: (err) => toast.error(shareErrorMessage(err, text))
   });
 
   const pullAll = useMutation({
@@ -583,6 +605,15 @@ export function ConnectionMessagePanel({
                 >
                   <Copy size={15} aria-hidden="true" />
                 </IconButton>
+                {canManage ? (
+                  <IconButton
+                    title={text.shareLinks.shareMailbox}
+                    disabled={shareConnection.isPending}
+                    onClick={() => shareConnection.mutate()}
+                  >
+                    <Share2 size={15} aria-hidden="true" />
+                  </IconButton>
+                ) : null}
                 <IconButton
                   title={text.placeholders.syncHint || text.placeholders.syncNew}
                   disabled={syncNow.isPending || messages.isFetching}
@@ -606,6 +637,7 @@ export function ConnectionMessagePanel({
                 ) : null}
               </div>
             </div>
+            {shareLink ? <OneTimeLinkCard link={shareLink} onClose={() => setShareLink(null)} /> : null}
           </>
         ) : (
           <div className="remote-pane-header">

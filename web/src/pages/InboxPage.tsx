@@ -10,7 +10,7 @@ import { useAppStore } from '../store';
 import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
 import { notifySuccess, runDeleteContainerEffect, runDeleteEffect } from '../lib/feedback';
-import { IconButton } from '../components/shared';
+import { ConfirmModal, IconButton } from '../components/shared';
 import { Button } from '../components/ui';
 import { InboxActions } from './inbox/InboxActions';
 import { InboxComposer } from './inbox/InboxComposer';
@@ -49,6 +49,7 @@ export function InboxPage() {
   const mailboxSearchRef = useRef<HTMLInputElement>(null);
   const countInputRef = useRef<HTMLInputElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [pendingDeleteMessageId, setPendingDeleteMessageId] = useState<string | null>(null);
   const [emailCopied, markEmailCopied] = useCopyState();
   const [mailboxShareLink, setMailboxShareLink] = useState<ShareLinkDTO | null>(null);
   const [mobileStep, setMobileStep] = useState<'mailboxes' | 'messages' | 'detail'>('mailboxes');
@@ -105,6 +106,22 @@ export function InboxPage() {
       queryClient.invalidateQueries({ queryKey: ['mailbox-stats'] });
       setSelectedID('');
       notifySuccess(text.toast.inboxCleared, { burst: false });
+    },
+    onError: (error) => toast.error(error.message)
+  });
+
+  const deleteEmail = useMutation({
+    mutationFn: (id: string) => api(`/api/email/${encodeURIComponent(id)}`, { method: 'DELETE', apiKey }),
+    onSuccess: (_data, id) => {
+      setPendingDeleteMessageId(null);
+      if (selectedID === id) {
+        setSelectedID('');
+        setMobileStep('messages');
+      }
+      queryClient.invalidateQueries({ queryKey: ['emails'] });
+      queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
+      queryClient.invalidateQueries({ queryKey: ['mailbox-stats'] });
+      notifySuccess(language === 'zh-CN' ? '邮件已删除' : 'Message deleted', { burst: false });
     },
     onError: (error) => toast.error(error.message)
   });
@@ -504,6 +521,21 @@ export function InboxPage() {
             loading={Boolean(selectedID) && inbox.detail.isLoading}
             error={selectedID ? inbox.detail.error : null}
             onRetry={() => inbox.detail.refetch()}
+            onDelete={(id) => setPendingDeleteMessageId(id)}
+            deleting={deleteEmail.isPending}
+          />
+          <ConfirmModal
+            open={Boolean(pendingDeleteMessageId)}
+            title={text.common.delete}
+            description={language === 'zh-CN' ? '确定永久删除这封邮件吗？此操作无法撤销。' : 'Permanently delete this message? This cannot be undone.'}
+            confirmText={text.common.delete}
+            cancelText={text.common.cancel}
+            danger
+            confirmLoading={deleteEmail.isPending}
+            onCancel={() => setPendingDeleteMessageId(null)}
+            onConfirm={() => {
+              if (pendingDeleteMessageId) deleteEmail.mutate(pendingDeleteMessageId);
+            }}
           />
         </div>
       )}
