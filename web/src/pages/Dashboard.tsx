@@ -210,7 +210,7 @@ export function Dashboard({ user }: { user: User }) {
   const hasQuotaSection = quotaUsage.isSuccess && Boolean(quotaUsage.data);
 
   return (
-    <div className="dashboard-home grid gap-4" role="main">
+    <div className="dashboard-home grid gap-5" role="main">
       {/* ① 极简紧凑页头栏（无巨幅欢迎卡，把黄金首屏留给活数据与操作） */}
       <header className="dashboard-topbar-strip">
         <div className="dashboard-topbar-left">
@@ -247,7 +247,7 @@ export function Dashboard({ user }: { user: User }) {
         <div className="dashboard-topbar-actions">
           <button
             type="button"
-            className="btn-secondary dashboard-strip-btn"
+            className="dashboard-header-btn"
             onClick={handleRefreshAll}
             disabled={isRefreshing}
           >
@@ -256,11 +256,11 @@ export function Dashboard({ user }: { user: User }) {
           </button>
           <button
             type="button"
-            className="dashboard-plan-link"
+            className="dashboard-header-btn is-accent"
             onClick={() => navigate('pricing')}
           >
             <span>{text.page.pricing}</span>
-            <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+            <ArrowRight size={14} strokeWidth={1.9} aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -451,14 +451,7 @@ export function Dashboard({ user }: { user: User }) {
                   <InfoTip text={text.dashboard.quotaCardDesc} />
                 </h2>
               </div>
-              <button
-                type="button"
-                className="dashboard-inline-link"
-                onClick={() => navigate('pricing')}
-              >
-                <span>{text.page.pricing}</span>
-                <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
-              </button>
+              <span className="dashboard-count-pill">{planLabel}</span>
             </div>
             <div className="dashboard-quota-grid grid gap-2 sm:grid-cols-2">
               {GRID_QUOTA_DIMENSIONS.map((dimension) => {

@@ -18,15 +18,15 @@
   font-weight: 600;
 }
 
-/* ① 极简紧凑页头栏（无巨幅欢迎大框，释放黄金首屏高度） */
+/* ① 紧凑页头栏：左侧全部状态胶囊严格统一 28px 高，右侧全部操作按钮严格统一 34px 高 */
 .dashboard-topbar-strip {
   display: flex;
   min-width: 0;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.6rem 1rem;
-  padding: 0.1rem 0.15rem 0.2rem;
+  gap: 0.75rem 1rem;
+  padding: 0.2rem 0.15rem 0.1rem;
 }
 
 .dashboard-topbar-left {
@@ -40,7 +40,7 @@
 .dashboard-topbar-left h1 {
   margin: 0;
   color: var(--foreground);
-  font-size: 1.28rem;
+  font-size: 1.35rem;
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.02em;
@@ -51,31 +51,37 @@
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.38rem;
+  gap: 0.42rem;
 }
 
 .dashboard-role-badge,
 .dashboard-welcome-plan,
-.dashboard-welcome-expiry {
+.dashboard-welcome-expiry,
+.dashboard-storage-pill {
   display: inline-flex;
+  box-sizing: border-box;
+  height: 1.75rem;
   width: fit-content;
   max-width: 100%;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.3rem;
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
-  padding: 0.2rem 0.58rem;
+  padding: 0 0.64rem;
   color: var(--muted);
   font-size: 0.78rem;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .dashboard-welcome-plan strong {
   color: var(--foreground);
   font-family: var(--font-mono);
+  font-size: 0.78rem;
   font-weight: 600;
+  line-height: 1;
 }
 
 .dashboard-welcome-expiry {
@@ -92,8 +98,63 @@
 .dashboard-topbar-actions {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
   flex-shrink: 0;
+}
+
+.dashboard-header-btn {
+  display: inline-flex;
+  box-sizing: border-box;
+  height: 2.125rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.38rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 78%, var(--border));
+  border-radius: 0.6rem;
+  background: var(--panel);
+  padding: 0 0.85rem;
+  color: var(--foreground);
+  font-size: 0.83rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.dashboard-header-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+}
+
+.dashboard-header-btn.is-accent:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border-strong));
+  background: color-mix(in srgb, var(--primary) 8%, var(--panel));
+  color: var(--primary);
+}
+
+.dashboard-header-btn svg {
+  flex-shrink: 0;
+  transition: transform 160ms var(--ease-standard);
+}
+
+.dashboard-header-btn.is-accent:hover svg {
+  transform: translateX(2px);
+}
+
+.dashboard-header-btn:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+.dashboard-header-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .dashboard-strip-btn {
@@ -101,12 +162,12 @@
   padding: 0 0.72rem;
   font-size: 0.8125rem;
   font-weight: 500;
-  border-radius: 999px;
+  border-radius: 0.55rem;
 }
 
 .dashboard-quick-btn {
-  height: 2.2rem;
-  padding: 0 0.95rem;
+  height: 2.25rem;
+  padding: 0 1rem;
   font-size: 0.85rem;
   font-weight: 600;
   white-space: nowrap;
@@ -124,10 +185,10 @@
   flex-direction: column;
   align-items: stretch;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.65rem;
   min-width: 0;
-  min-height: 5.35rem;
-  padding: 0.8rem 0.95rem 0.85rem;
+  min-height: 6.15rem;
+  padding: 0.95rem 1.05rem;
   border: 1px solid var(--border);
   border-radius: var(--panel-radius, 0.85rem);
   background: var(--panel);
@@ -779,30 +840,20 @@
   color: var(--warn);
 }
 
-/* 总存储收纳芯片与套餐定价轻巧入口 */
-.dashboard-storage-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
-  padding: 0.26rem 0.65rem;
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 500;
-  line-height: 1.15;
-}
-
+/* 总存储胶囊内部元素归零内外边距，确保与同排状态胶囊严格等高（28px） */
 .dashboard-storage-label {
   color: var(--muted);
   white-space: nowrap;
+  line-height: 1;
 }
 
 .dashboard-storage-pill .quota-badge {
   display: inline-flex;
   align-items: center;
+  min-height: 0;
+  height: auto;
   padding: 0;
+  margin: 0;
   border: 0;
   background: transparent;
   line-height: 1;
@@ -811,7 +862,7 @@
 .dashboard-storage-pill .quota-badge-value {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
