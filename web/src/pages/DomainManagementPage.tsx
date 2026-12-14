@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Clock3, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Clock3, Gift, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Domain, User, UserOnboardingStatus } from '../api';
 import { api, patchJSON, postJSON } from '../api';
@@ -14,6 +14,7 @@ import { boolBadge, domainModeLabel, formatDomainExpiry } from '../lib/display';
 import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip, PaginationControls, SegmentedTabs } from '../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../components/shared';
 import { donateDomain, drawDonateReward, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
+import { DonatePrizeGuideDialog } from '../features/donate/DonatePrizeGuideDialog';
 import { DonateSlotMachine } from '../features/donate/DonateSlotMachine';
 import type { DonateDrawResult } from '../features/donate/types';
 import { parseMachineJSON } from '../features/donate/types';
@@ -52,6 +53,7 @@ export function DomainManagementPage({ user }: { user: User }) {
   const [pendingPoolId, setPendingPoolId] = useState<number | null>(null);
   const [donateTarget, setDonateTarget] = useState<Domain | null>(null);
   const [leaveTarget, setLeaveTarget] = useState<Domain | null>(null);
+  const [prizeGuideOpen, setPrizeGuideOpen] = useState(false);
   const [lastDraw, setLastDraw] = useState<Record<number, DonateDrawResult>>({});
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
   const domains = useQuery({ queryKey: queryKeys.domains.all, queryFn: () => api<Domain[]>('/api/domains'), retry: false, staleTime: 30_000 });
@@ -626,17 +628,27 @@ export function DomainManagementPage({ user }: { user: User }) {
               </span>
             </p>
           </div>
-          {donateLedgers.length > 0 ? (
-            <div className="donate-growth-summary" aria-label={text.donate.growthTitle}>
-              <span className="donate-summary-item">
-                {donateLedgers.length} {text.domains.domain}
-              </span>
-              <span className="donate-meta-sep" aria-hidden="true" />
-              <span className={`donate-summary-item ${totalAvailableDraws > 0 ? 'is-active' : ''}`}>
-                {text.donate.drawsLeft.replace('{count}', String(totalAvailableDraws))}
-              </span>
-            </div>
-          ) : null}
+          <div className="donate-growth-header-right">
+            <button
+              type="button"
+              className="donate-guide-trigger"
+              onClick={() => setPrizeGuideOpen(true)}
+            >
+              <Gift size={13} aria-hidden="true" />
+              <span>{text.donate.prizeGuide}</span>
+            </button>
+            {donateLedgers.length > 0 ? (
+              <div className="donate-growth-summary" aria-label={text.donate.growthTitle}>
+                <span className="donate-summary-item">
+                  {donateLedgers.length} {text.domains.domain}
+                </span>
+                <span className="donate-meta-sep" aria-hidden="true" />
+                <span className={`donate-summary-item ${totalAvailableDraws > 0 ? 'is-active' : ''}`}>
+                  {text.donate.drawsLeft.replace('{count}', String(totalAvailableDraws))}
+                </span>
+              </div>
+            ) : null}
+          </div>
         </div>
         {donateLedgers.length === 0 ? (
           <EmptyState label={text.donate.growthEmpty} />
@@ -660,6 +672,7 @@ export function DomainManagementPage({ user }: { user: User }) {
                     draws={ledger.draws_available}
                     pending={drawMutation.isPending}
                     last={lastDraw[ledger.id] || null}
+                    showPrizePool={false}
                     onDraw={() => drawMutation.mutate(ledger.id)}
                   />
                 );
@@ -683,6 +696,12 @@ export function DomainManagementPage({ user }: { user: User }) {
         )}
       </section>
       </div>
+      <DonatePrizeGuideDialog
+        open={prizeGuideOpen}
+        machine={machine}
+        minStayDays={donateMe.data?.min_stay_days ?? 7}
+        onClose={() => setPrizeGuideOpen(false)}
+      />
       <AddDomainDialog open={addOpen} initialMode={addDomainInitialMode} onClose={() => setAddOpen(false)} />
       <ConfirmModal
         open={donateTarget != null}

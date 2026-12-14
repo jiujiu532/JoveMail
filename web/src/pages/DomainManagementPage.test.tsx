@@ -160,7 +160,30 @@ describe('DomainManagementPage donate axis', () => {
       ...ME,
       donate_blocked: false,
       donate_exit_count: 0,
-      ledgers: manyLedgers
+      ledgers: manyLedgers,
+      machine_json: JSON.stringify({
+        junior: {
+          style: { theme: 'bronze', label: '初级' },
+          promote_after_days: 14,
+          draw_every_days: 7,
+          prizes: [
+            { id: 'empty', kind: 'empty', weight: 50, label: '空奖' },
+            { id: 'bal', kind: 'balance', weight: 50, label: '余额 1.00' }
+          ]
+        },
+        middle: {
+          style: { theme: 'silver', label: '中级' },
+          promote_after_days: 30,
+          draw_every_days: 7,
+          prizes: [{ id: 'api', kind: 'quota_delta', weight: 100, label: '日调用 +200' }]
+        },
+        senior: {
+          style: { theme: 'gold', label: '高级' },
+          promote_after_days: 0,
+          draw_every_days: 7,
+          prizes: [{ id: 'boost', kind: 'growth_boost', weight: 100, label: '余额 5.00' }]
+        }
+      })
     };
     fetchDonateMe.mockResolvedValue(meWithLedgers);
     client.setQueryData(queryKeys.domains.all, manyDomains);
@@ -206,5 +229,19 @@ describe('DomainManagementPage donate axis', () => {
       donatePage2!.click();
     });
     expect(container.querySelectorAll('.donate-slot').length).toBe(2);
+
+    // 卡片底部不再重复堆叠「奖池一览」，改为头部统一「奖池说明」入口
+    expect(container.querySelectorAll('.donate-slot-prizes').length).toBe(0);
+    const guideBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('奖池说明')
+    ) as HTMLButtonElement | undefined;
+    expect(guideBtn).toBeTruthy();
+    await act(async () => {
+      guideBtn!.click();
+    });
+    expect(document.body.textContent).toContain('各档位奖池说明');
+    expect(document.body.textContent).toContain('稳满 14 天晋级');
+    expect(document.body.textContent).toContain('日调用 +200');
+    expect(document.body.textContent).toContain('余额 5.00');
   });
 });

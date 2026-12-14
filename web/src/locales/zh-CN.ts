@@ -3021,7 +3021,13 @@ const zhCN = {
     pullLever: '拉杆抽奖',
     lastWin: '最近开奖',
     drawMiss: '遗憾未中奖，下次好运',
-    eligibleAfter: '{date} 起计成长'
+    eligibleAfter: '{date} 起计成长',
+    prizeGuide: '奖池说明',
+    prizeGuideTitle: '各档位奖池说明',
+    prizeGuideDesc: '域名稳留满 {days} 天后开始累计成长天数；拉杆抽奖按当前档位奖池权重随机开出 1 项奖励。',
+    prizeGuidePromote: '稳满 {days} 天晋级',
+    prizeGuideOngoing: '持续累计',
+    prizeGuideEmpty: '暂未配置奖品'
   },
   adminSiteDomains: {
     desc: '只列仍在站点域名池的域。出池后库存行消失，历史在域名奖励。',

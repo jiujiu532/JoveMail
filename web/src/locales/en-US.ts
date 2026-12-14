@@ -3021,7 +3021,13 @@ const enUS: typeof zhCN = {
     pullLever: 'Pull lever',
     lastWin: 'Last draw',
     drawMiss: 'No prize this time',
-    eligibleAfter: 'Growth starts {date}'
+    eligibleAfter: 'Growth starts {date}',
+    prizeGuide: 'Prize pools',
+    prizeGuideTitle: 'Reward tier prize pools',
+    prizeGuideDesc: 'Growth starts after {days} days in the pool. Each pull rolls 1 prize by tier weight.',
+    prizeGuidePromote: '{days}d to promote',
+    prizeGuideOngoing: 'Ongoing',
+    prizeGuideEmpty: 'No prizes configured'
   },
   adminSiteDomains: {
     desc: 'Only domains still in the site pool. Exited rows disappear; history lives on Domain Rewards.',

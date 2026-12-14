@@ -54,6 +54,138 @@
   background: color-mix(in srgb, var(--muted) 48%, transparent);
 }
 
+.donate-growth-header-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.donate-guide-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  height: 1.8rem;
+  padding: 0 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 72%, transparent);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+}
+
+.donate-guide-trigger:hover {
+  border-color: color-mix(in srgb, var(--focus) 45%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 45%, var(--panel));
+  color: var(--focus);
+}
+
+.donate-guide-trigger svg {
+  color: var(--focus);
+}
+
+/* 统一各档位奖池说明弹窗 */
+.donate-guide-modal {
+  width: min(100%, 52rem);
+}
+
+.donate-guide-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+}
+
+.donate-guide-title svg {
+  color: var(--focus);
+}
+
+.donate-guide-body {
+  padding: 1rem 1.25rem 1.25rem;
+}
+
+.donate-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.donate-guide-tier {
+  --slot-accent: #b26434;
+  --slot-accent-soft: color-mix(in srgb, #b26434 12%, transparent);
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  padding: 0.9rem 0.95rem;
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 42%, var(--panel));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.donate-guide-tier::before {
+  content: '';
+  position: absolute;
+  inset: 0 0.9rem auto;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--slot-accent) 82%, transparent) 0%,
+    color-mix(in srgb, var(--slot-accent) 20%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+.donate-guide-tier-head {
+  display: grid;
+  gap: 0.28rem;
+}
+
+.donate-guide-tier-title {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  font-size: 0.88rem;
+  color: var(--foreground);
+}
+
+.donate-guide-tier-sub {
+  margin-left: auto;
+  color: var(--slot-accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.donate-guide-tier-rule {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.donate-guide-prize-list {
+  margin-top: 0;
+  gap: 0.42rem;
+}
+
+.donate-guide-empty {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+@media (max-width: 780px) {
+  .donate-guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .donate-growth-summary {
   display: inline-flex;
   align-items: center;
@@ -72,7 +204,7 @@
 .donate-growth {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.25rem), 16.85rem));
-  align-items: start;
+  align-items: stretch;
   gap: 0.7rem;
   padding: 0.8rem 0 0.2rem;
 }
@@ -84,8 +216,9 @@
   --slot-sheen: color-mix(in srgb, #e39a62 24%, transparent);
   position: relative;
   display: grid;
+  grid-template-rows: 1fr auto auto;
   gap: 0.5rem;
-  padding: 0.68rem 0.78rem 0.62rem;
+  padding: 0.72rem 0.78rem 0.72rem;
   border-radius: 0.75rem;
   background: color-mix(in srgb, var(--soft) 44%, var(--panel));
   box-shadow:
@@ -149,6 +282,7 @@
 
 .donate-slot-top {
   display: grid;
+  align-content: start;
   gap: 0.45rem;
   min-width: 0;
 }

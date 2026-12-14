@@ -32,6 +32,8 @@ type Props = {
   onDraw: () => void;
   pending?: boolean;
   last?: DonateDrawResult | null;
+  /** 是否在单卡底部内联展开奖池；页面已有统一「奖池说明」入口时可关闭以保持卡片精巧 */
+  showPrizePool?: boolean;
 };
 
 function defaultThemeForStage(stage: DonateStage) {
@@ -53,7 +55,8 @@ export function DonateSlotMachine({
   draws,
   onDraw,
   pending,
-  last
+  last,
+  showPrizePool = true
 }: Props) {
   const text = useText();
   const [spinning, setSpinning] = useState(false);
@@ -242,7 +245,7 @@ export function DonateSlotMachine({
             : text.donate.pullLever}
       </Button>
 
-      {prizeItems.length > 0 || last ? (
+      {(showPrizePool && prizeItems.length > 0) || last ? (
         <div className="donate-slot-foot">
           {last ? (
             <p className={`donate-slot-result ${last.granted ? 'is-granted' : ''}`} role="status">
@@ -255,7 +258,7 @@ export function DonateSlotMachine({
             </p>
           ) : null}
 
-          {prizeItems.length > 0 ? (
+          {showPrizePool && prizeItems.length > 0 ? (
             <details className="donate-slot-prizes">
               <summary>
                 <ChevronRight size={13} className="donate-slot-prizes-chevron" aria-hidden="true" />
