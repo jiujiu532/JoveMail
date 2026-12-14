@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Copy, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, Copy, MailOpen, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError, type MessageDetail, type MessageSummary } from '../api';
 import { EmptyState, IconButton, SenderBrandAvatar } from '../components/shared';
@@ -267,6 +267,7 @@ export function PublicMailboxesPage() {
             </div>
           </div>
 
+          <div className="inbox-pane-scroll">
           {receipt ? (
             <MailPurchaseReceipt
               receipt={receipt}
@@ -482,6 +483,7 @@ export function PublicMailboxesPage() {
               })}
             </div>
           )}
+          </div>
         </>
       )}
       middle={(
@@ -650,7 +652,16 @@ function PublicMessageDetail({
     );
   }
   if (!message) {
-    return <aside className="panel mail-detail-panel mail-detail-empty text-sm text-[var(--muted)]">{text.inbox.selectMessage}</aside>;
+    return (
+      <aside className="panel mail-detail-panel mail-detail-empty">
+        <div className="mail-empty-stage">
+          <span className="mail-empty-stage-icon" aria-hidden="true">
+            <MailOpen size={20} strokeWidth={1.75} />
+          </span>
+          <p className="mail-empty-stage-title">{text.inbox.selectMessage}</p>
+        </div>
+      </aside>
+    );
   }
 
   const code = extractCode(message);
@@ -659,7 +670,7 @@ function PublicMessageDetail({
   const showHtml = hasHtml && (bodyMode === 'html' || !hasText);
 
   return (
-    <aside className="panel mail-detail-panel min-h-96">
+    <aside className="panel mail-detail-panel">
       {onBack ? (
         <button className="btn-ghost inbox-mobile-back" type="button" onClick={onBack}>
           <ArrowLeft size={14} aria-hidden="true" />

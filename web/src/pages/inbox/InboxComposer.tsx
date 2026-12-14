@@ -138,23 +138,25 @@ export function InboxComposer({
         />
       )}
       {(domainState === 'ready' || domainState === 'empty') && rulesIssue && <PurchaseNotice issue={rulesIssue} />}
-      <PurchaseCountField
-        quantity={quantity}
-        inputRef={countInputRef}
-        mixedDomain={mixedDomain}
-        available={canGenerate && !rulesIssue}
-      />
-      <label className="grid gap-1 text-sm">
-        <span className="text-[var(--muted)]">{text.inbox.ttlHours}</span>
-        <Input
-          controlSize="sm"
-          type="number"
-          min={rulesIssue ? undefined : ttlMin}
-          max={rulesIssue ? undefined : ttlMax}
-          value={String(ttlHours)}
-          onChange={(event) => onTtlHoursChange(Number(event.target.value))}
+      <div className="inbox-composer-metrics-row">
+        <PurchaseCountField
+          quantity={quantity}
+          inputRef={countInputRef}
+          mixedDomain={mixedDomain}
+          available={canGenerate && !rulesIssue}
         />
-      </label>
+        <label className="grid gap-1 text-sm">
+          <span className="text-[var(--muted)]">{text.inbox.ttlHours}</span>
+          <Input
+            controlSize="sm"
+            type="number"
+            min={rulesIssue ? undefined : ttlMin}
+            max={rulesIssue ? undefined : ttlMax}
+            value={String(ttlHours)}
+            onChange={(event) => onTtlHoursChange(Number(event.target.value))}
+          />
+        </label>
+      </div>
       {validationMessage && <p role="status" className="text-xs text-[var(--bad)]">{validationMessage}</p>}
       <button
         ref={generateButtonRef}

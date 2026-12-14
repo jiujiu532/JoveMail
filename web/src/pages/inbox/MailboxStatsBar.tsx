@@ -11,9 +11,9 @@ export function MailboxStatsBar({ text, stats }: MailboxStatsBarProps) {
   if (!stats) return null;
 
   return (
-    <div className="grid gap-1 rounded-lg border border-[var(--border)] bg-[var(--soft)] p-3 text-sm">
-      <div className="flex items-center gap-2">
-        <Inbox size={14} className="text-[var(--muted)]" />
+    <div className="mailbox-stats-bar">
+      <div className="mailbox-stats-row">
+        <Inbox size={14} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
         <span>
           {stats.public_mailbox_daily_limit > 0
             ? text.inbox.publicMailboxStats
@@ -26,13 +26,13 @@ export function MailboxStatsBar({ text, stats }: MailboxStatsBarProps) {
           }
         </span>
       </div>
-      <div className="flex items-center gap-2">
-        <Inbox size={14} className="text-[var(--muted)]" />
+      <div className="mailbox-stats-row">
+        <Inbox size={14} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
         <span>{text.inbox.privateMailboxStats.replace('{total}', String(stats.private_mailbox_created))}</span>
       </div>
       {stats.require_public_domain && !stats.has_public_domain && (
-        <div className="flex items-center gap-2 text-[var(--bad)]">
-          <ShieldAlert size={14} />
+        <div className="mailbox-stats-row text-[var(--bad)]">
+          <ShieldAlert size={14} className="shrink-0" aria-hidden="true" />
           <span>{text.inbox.requirePublicDomainHint}</span>
         </div>
       )}

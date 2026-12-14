@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy } from 'lucide-react';
+import { ArrowRight, Copy, MailOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { EmptyState, IconButton } from '../components/shared';
 import { Button } from '../components/ui';
@@ -191,10 +191,25 @@ export function AdvancedMailboxesPage() {
       />
     ) : (
       <div className="remote-pane-empty remote-pane-empty-main" role="status">
-        <p className="remote-pane-empty-title">{text.inbox.selectMessage}</p>
-        <p className="remote-pane-empty-text">
-          {activeSource === 'site' ? text.placeholders.siteRentedEmpty : text.placeholders.advancedMineEmpty}
-        </p>
+        <div className="mail-empty-stage">
+          <span className="mail-empty-stage-icon" aria-hidden="true">
+            <MailOpen size={20} strokeWidth={1.75} />
+          </span>
+          <p className="mail-empty-stage-title">{text.inbox.selectMessage}</p>
+          <p className="mail-empty-stage-desc">
+            {activeSource === 'site' ? text.placeholders.siteRentedEmpty : text.placeholders.advancedMineEmpty}
+          </p>
+          {activeSource === 'mine' && mineRows.length === 0 ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              trailingIcon={<ArrowRight size={14} aria-hidden="true" />}
+              onClick={() => useAppStore.getState().setPage('external-accounts')}
+            >
+              {text.page['external-accounts']}
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
 
@@ -210,6 +225,7 @@ export function AdvancedMailboxesPage() {
               <p>{text.placeholders.advancedDesc}</p>
             </div>
           </div>
+          <div className="inbox-pane-scroll">
           <div className="mail-source-switcher" data-onboarding-target="advanced-workspace" role="group" aria-label={text.page['advanced-mailboxes']}>
             <button
               type="button"
@@ -382,6 +398,7 @@ export function AdvancedMailboxesPage() {
               })}
             </div>
           )}
+          </div>
         </>
       )}
     />

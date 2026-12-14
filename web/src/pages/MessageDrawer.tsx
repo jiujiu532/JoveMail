@@ -1,4 +1,4 @@
-import { Paperclip } from 'lucide-react';
+import { MailOpen, Paperclip } from 'lucide-react';
 import type { AttachmentMetadata, MessageDetail } from '../api';
 import { extractCode } from '../lib/display';
 import { VerificationCodeCopyButton } from '../lib/VerificationCodeCopyButton';
@@ -23,11 +23,22 @@ export function MessageDrawer({
 
   if (loading) return <MessageDetailSkeleton label={text.common.loading} />;
   if (error) return <MessageDetailError label={readErrorMessage(error)} actionLabel={text.common.retry} onRetry={onRetry} />;
-  if (!message) return <aside className="panel mail-detail-panel mail-detail-empty text-sm text-[var(--muted)]">{text.inbox.selectMessage}</aside>;
+  if (!message) {
+    return (
+      <aside className="panel mail-detail-panel mail-detail-empty">
+        <div className="mail-empty-stage">
+          <span className="mail-empty-stage-icon" aria-hidden="true">
+            <MailOpen size={20} strokeWidth={1.75} />
+          </span>
+          <p className="mail-empty-stage-title">{text.inbox.selectMessage}</p>
+        </div>
+      </aside>
+    );
+  }
   const code = extractCode(message);
   const hasHtml = Boolean(message.html_content?.trim());
   return (
-    <aside className="panel mail-detail-panel min-h-96">
+    <aside className="panel mail-detail-panel">
       {onBack && (
         <button className="btn-ghost inbox-mobile-back" type="button" onClick={onBack}>
           {text.inbox.backToMessages}

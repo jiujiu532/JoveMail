@@ -248,6 +248,7 @@ export function InboxPage() {
           </div>
         </div>
 
+        <div className="inbox-pane-scroll">
         <InboxComposer
           text={text}
           language={language}
@@ -324,6 +325,7 @@ export function InboxPage() {
           onDeleteMailbox={handleDeleteMailbox}
           setConfirmingId={setConfirmingId}
         />
+        </div>
         </>
       )}
       middle={(
