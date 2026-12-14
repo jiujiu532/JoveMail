@@ -364,7 +364,7 @@ export function Dashboard({ user }: { user: User }) {
     : activeTrend.stats.avg.toFixed(1);
 
   return (
-    <div className="dashboard-home grid gap-5" role="main">
+    <div className="dashboard-home grid gap-4" role="main">
       {/* ① 极简紧凑页头栏（无巨幅欢迎卡，把黄金首屏留给活数据与操作） */}
       <header className="dashboard-topbar-strip">
         <div className="dashboard-topbar-left">
@@ -596,8 +596,8 @@ export function Dashboard({ user }: { user: User }) {
               onChartTypeChange={setTrendChartType}
               showHeader={false}
               minNonZeroPoints={1}
-              viewWidth={740}
-              viewHeight={216}
+              viewWidth={760}
+              viewHeight={166}
               emptyLabel={activeTrend.emptyLabel}
               emptyHint={activeTrend.emptyHint}
               emptyAction={
