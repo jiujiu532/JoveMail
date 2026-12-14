@@ -85,7 +85,9 @@ describe('ExternalAccountsPage', () => {
     expect(container.textContent).toContain('刷新凭证');
     expect(container.textContent).not.toContain('尚未托管');
 
-    // 勾选当前行后，工具栏保留第一行常规控件并在同容器内展开第二行批量操作（不替换原有工具栏，也不在表格内额外顶出批量条）
+    // 未勾选时第二行批量操作栏也常驻展示（已选 0 项），勾选后自动切为激活态且不替换第一行常规控件
+    const idleSelectionRow = container.querySelector('.external-toolbar-box .toolbar-selection-row');
+    expect(idleSelectionRow?.textContent).toContain('已选 0 项');
     const rowCheckbox = container.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!;
     act(() => {
       rowCheckbox.click();

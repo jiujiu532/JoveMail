@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Edit3, ListChecks, Play, RefreshCw, Search, Trash2, Webhook, X } from 'lucide-react';
 import type { WebhookEndpointDTO, WebhookPendingAction, WebhookPendingTarget } from '../types';
 import { useText } from '../../../locales';
@@ -15,6 +15,10 @@ type WebhooksTableProps = {
   isLoading: boolean;
   isRefreshing?: boolean;
   onRefresh?: () => void;
+  selectedIds: number[];
+  onSelectedIdsChange: (ids: number[]) => void;
+  bulkDeletePending?: boolean;
+  onRequestBulkDelete: () => void;
   onToggleEnabled: (endpoint: WebhookEndpointDTO) => void;
   onEdit: (endpoint: WebhookEndpointDTO) => void;
   onTest: (endpoint: WebhookEndpointDTO) => void;
@@ -29,6 +33,10 @@ export function WebhooksTable({
   isLoading,
   isRefreshing = false,
   onRefresh,
+  selectedIds,
+  onSelectedIdsChange,
+  bulkDeletePending = false,
+  onRequestBulkDelete,
   onToggleEnabled,
   onEdit,
   onTest,
@@ -83,7 +91,50 @@ export function WebhooksTable({
   const isActionPending = (endpoint: WebhookEndpointDTO, action: WebhookPendingAction) => (
     pendingTargets.some((target) => target.endpointId === endpoint.id && target.action === action)
   );
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const visibleSelectedCount = useMemo(
+    () => filteredEndpoints.filter((endpoint) => selectedIdSet.has(endpoint.id)).length,
+    [filteredEndpoints, selectedIdSet]
+  );
+  const allVisibleSelected = filteredEndpoints.length > 0 && visibleSelectedCount === filteredEndpoints.length;
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
+
+  const toggleSelectAll = useCallback(() => {
+    if (allVisibleSelected) {
+      const visibleIds = new Set(filteredEndpoints.map((item) => item.id));
+      onSelectedIdsChange(selectedIds.filter((id) => !visibleIds.has(id)));
+      return;
+    }
+    const next = new Set(selectedIds);
+    for (const item of filteredEndpoints) next.add(item.id);
+    onSelectedIdsChange(Array.from(next));
+  }, [allVisibleSelected, filteredEndpoints, onSelectedIdsChange, selectedIds]);
+
+  const toggleSelectRow = (id: number) => {
+    onSelectedIdsChange(selectedIds.includes(id) ? selectedIds.filter((item) => item !== id) : [...selectedIds, id]);
+  };
+
   const columns = useMemo<DataTableColumn[]>(() => [
+    {
+      key: 'select',
+      width: '2.75rem',
+      align: 'center',
+      hideable: false,
+      header: (
+        <label className="table-select">
+          <input
+            type="checkbox"
+            checked={allVisibleSelected}
+            ref={(input) => {
+              if (input) input.indeterminate = someVisibleSelected;
+            }}
+            disabled={filteredEndpoints.length === 0 || bulkDeletePending}
+            onChange={toggleSelectAll}
+            aria-label={isZh ? '全选 Webhook 端点' : 'Select all webhook endpoints'}
+          />
+        </label>
+      )
+    },
     { key: 'name', header: text.webhooks.name, minWidth: '10rem', mobileTitle: true },
     { key: 'url', header: text.webhooks.url, minWidth: '18rem', mobileSubtitle: true },
     { key: 'scope', header: text.webhooks.scope, align: 'center', width: '8rem', mobileBadge: true },
@@ -94,7 +145,7 @@ export function WebhooksTable({
     { key: 'created', header: text.common.createdAt, width: '8rem', mobilePriority: 4 },
     { key: 'secret', header: text.webhooks.secret, width: '9rem', mobilePriority: 5 },
     { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '16rem', hideable: false }
-  ], [text]);
+  ], [allVisibleSelected, bulkDeletePending, filteredEndpoints.length, isZh, someVisibleSelected, text, toggleSelectAll]);
 
   const emptyContent = hasActiveFilter && endpoints.length > 0 ? (
     <div className="external-empty-stage is-compact" role="status" aria-live="polite">
@@ -117,7 +168,11 @@ export function WebhooksTable({
 
   return (
     <>
-      <div className="console-list-toolbar" role="toolbar" aria-label={isZh ? 'Webhooks 筛选与操作工具栏' : 'Webhooks toolbar'}>
+      <div
+        className={`console-list-toolbar ${selectedIds.length > 0 ? 'is-selection-mode' : ''}`}
+        role="toolbar"
+        aria-label={isZh ? 'Webhooks 筛选与操作工具栏' : 'Webhooks toolbar'}
+      >
         <div className="console-list-toolbar-row">
           <div className="console-list-toolbar-left">
             <label className="table-toolbar-search console-list-toolbar-search">
@@ -174,6 +229,35 @@ export function WebhooksTable({
             </div>
           </div>
         </div>
+        <div className="toolbar-selection-row">
+          <div className="toolbar-selection-left">
+            <span className="toolbar-selection-badge">
+              {isZh ? `已选 ${selectedIds.length} 项` : `${selectedIds.length} selected`}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={selectedIds.length === 0}
+              onClick={() => onSelectedIdsChange([])}
+            >
+              {isZh ? '取消选择' : 'Clear'}
+            </Button>
+          </div>
+          <div className="toolbar-selection-right">
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={selectedIds.length === 0 || bulkDeletePending}
+              loading={bulkDeletePending}
+              leadingIcon={<Trash2 size={14} />}
+              onClick={onRequestBulkDelete}
+            >
+              {selectedIds.length > 0
+                ? `${text.common.delete} (${selectedIds.length})`
+                : text.common.delete}
+            </Button>
+          </div>
+        </div>
       </div>
 
       <div className="console-list-table-box">
@@ -189,7 +273,17 @@ export function WebhooksTable({
           loadingLabel={text.common.loading}
           rows={filteredEndpoints.map((endpoint) => ({
             key: endpoint.id,
+            selected: selectedIdSet.has(endpoint.id),
             cells: [
+              <label className="table-select">
+                <input
+                  type="checkbox"
+                  checked={selectedIdSet.has(endpoint.id)}
+                  disabled={isActionPending(endpoint, 'delete') || bulkDeletePending}
+                  onChange={() => toggleSelectRow(endpoint.id)}
+                  aria-label={`${isZh ? '选择 Webhook' : 'Select webhook'} ${endpoint.name}`}
+                />
+              </label>,
               <span className="automation-primary-cell">{endpoint.name}</span>,
               { content: <code className="automation-code">{endpoint.url}</code>, title: endpoint.url },
               scopeLabel(endpoint, text),

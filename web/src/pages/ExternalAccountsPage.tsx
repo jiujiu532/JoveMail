@@ -530,7 +530,7 @@ export function ExternalAccountsPage() {
         ) : (
           <>
             <div className="external-card-body">
-              {/* 第一块：固定独立圆角工具栏框（勾选行时原位切换为批量操作态，不挤跳下方表格） */}
+              {/* 第一块：固定独立圆角工具栏框（第二行批量操作栏常驻展示，未勾选时按钮置灰、勾选后自动激活） */}
               <div
                 className={`external-toolbar-box ${selectedRows.length > 0 ? 'is-selection-mode' : ''}`}
                 role="toolbar"
@@ -643,49 +643,51 @@ export function ExternalAccountsPage() {
                   </div>
                 </div>
 
-                {selectedRows.length > 0 ? (
-                  <div className="toolbar-selection-row">
-                    <div className="toolbar-selection-left">
-                      <span className="toolbar-selection-badge">
-                        {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setSelectedIds([])}
-                      >
-                        {labels.externalClearSelection}
-                      </Button>
-                    </div>
-                    <div className="toolbar-selection-right">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        leadingIcon={<RefreshCw size={13} />}
-                        loading={bulkSync.isPending}
-                        onClick={() => bulkSync.mutate()}
-                      >
-                        {labels.externalSyncNow}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        leadingIcon={<Download size={13} />}
-                        onClick={() => setExportOpen(true)}
-                      >
-                        {labels.externalExportCreds}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        leadingIcon={<Trash2 size={13} />}
-                        onClick={() => setPendingBulkDelete(true)}
-                      >
-                        {text.common.delete}
-                      </Button>
-                    </div>
+                <div className="toolbar-selection-row">
+                  <div className="toolbar-selection-left">
+                    <span className="toolbar-selection-badge">
+                      {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={selectedRows.length === 0}
+                      onClick={() => setSelectedIds([])}
+                    >
+                      {labels.externalClearSelection}
+                    </Button>
                   </div>
-                ) : null}
+                  <div className="toolbar-selection-right">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      leadingIcon={<RefreshCw size={13} />}
+                      disabled={selectedRows.length === 0 || bulkSync.isPending}
+                      loading={bulkSync.isPending}
+                      onClick={() => bulkSync.mutate()}
+                    >
+                      {labels.externalSyncNow}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      leadingIcon={<Download size={13} />}
+                      disabled={selectedRows.length === 0}
+                      onClick={() => setExportOpen(true)}
+                    >
+                      {labels.externalExportCreds}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      leadingIcon={<Trash2 size={13} />}
+                      disabled={selectedRows.length === 0}
+                      onClick={() => setPendingBulkDelete(true)}
+                    >
+                      {text.common.delete}
+                    </Button>
+                  </div>
+                </div>
               </div>
 
               {/* 第二块：唯一可滚动的独立圆角数据表格框（粘性表头、骨架屏与克制无重复按钮空态） */}

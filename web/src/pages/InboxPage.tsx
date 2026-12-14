@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useReducedMotion } from 'framer-motion';
-import { ArrowRight, Check, Copy, MailPlus, Share2, ShieldCheck, Sparkles } from 'lucide-react';
+import { Check, Copy, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { MailboxInfo, ShareLinkDTO } from '../api';
 import { api, postJSON } from '../api';
@@ -11,7 +11,6 @@ import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
 import { notifySuccess, runDeleteContainerEffect, runDeleteEffect } from '../lib/feedback';
 import { ConfirmModal, IconButton } from '../components/shared';
-import { Button } from '../components/ui';
 import { InboxActions } from './inbox/InboxActions';
 import { InboxComposer } from './inbox/InboxComposer';
 import { MailboxGenerationReceipt } from './inbox/MailboxGenerationReceipt';
@@ -244,122 +243,9 @@ export function InboxPage() {
     : planes.isPending || inbox.domains.isPending ? 'loading'
     : hasDomains ? 'ready' : 'empty';
 
-  const hasMailboxes =
-    inbox.mailboxTotal > 0
-    || inbox.mailboxItems.length > 0
-    || Boolean(mailboxSearch)
-    || Boolean(generation.receipt)
-    || Boolean(inbox.mailboxes.error);
-  const showEmptyStage = !email && !hasMailboxes;
-  const isZh = language === 'zh-CN';
-  const hasGenOptions =
-    generation.options.publicDomains.length > 0 || generation.options.privateDomains.length > 0;
-  const privateOnlyGen =
-    generation.addressType === 'root' && generation.options.publicDomains.length === 0;
-  const domainGenReady =
-    hasGenOptions
-    && (!privateOnlyGen || generation.options.privateDomains.some((d) => d.domain === generation.domainName));
-  const ttlGenValid =
-    Number.isInteger(generation.ttlHours)
-    && generation.ttlHours >= generation.ttlMin
-    && generation.ttlHours <= generation.ttlMax;
-  const canQuickGenerate =
-    domainState === 'ready'
-    && !generation.rulesIssue
-    && domainGenReady
-    && generation.quantity.valid
-    && ttlGenValid
-    && !generation.isGenerating;
-
-  const emptyStage = showEmptyStage ? (
-    <div className="mail-stage-canvas" data-onboarding-target="inbox-messages" role="status">
-      <div className="mail-stage-hero">
-        <span className="mail-stage-badge" aria-hidden="true">
-          <MailPlus size={22} strokeWidth={1.75} />
-        </span>
-        <h3 className="mail-stage-title">
-          {isZh ? '准备好接收第一封邮件' : 'Ready for your first message'}
-        </h3>
-        <p className="mail-stage-desc">
-          {isZh
-            ? '在左侧选择公开域或自有域生成收件地址，来信将实时推送至此工作台并自动提取验证码。'
-            : 'Generate an address from any available domain on the left—incoming mail streams live with automatic code detection.'}
-        </p>
-      </div>
-
-      <ol className="mail-stage-steps">
-        <li className="mail-stage-step is-current">
-          <div className="mail-stage-step-head">
-            <span className="mail-stage-step-num">01</span>
-            <Sparkles size={14} className="mail-stage-step-icon" aria-hidden="true" />
-          </div>
-          <p className="mail-stage-step-title">{isZh ? '左侧选域生成' : 'Generate address'}</p>
-          <p className="mail-stage-step-copy">
-            {isZh ? '选定公开或自有域名，留空前缀即可一键随机创建' : 'Pick a public or private domain—leave prefix blank for random'}
-          </p>
-        </li>
-        <li className="mail-stage-step">
-          <div className="mail-stage-step-head">
-            <span className="mail-stage-step-num">02</span>
-            <Copy size={14} className="mail-stage-step-icon" aria-hidden="true" />
-          </div>
-          <p className="mail-stage-step-title">{isZh ? '复制地址注册' : 'Copy & sign up'}</p>
-          <p className="mail-stage-step-copy">
-            {isZh ? '一键复制生成的邮箱地址，填入注册页面或测试流程' : 'Copy the new address in one click for signups or tests'}
-          </p>
-        </li>
-        <li className="mail-stage-step">
-          <div className="mail-stage-step-head">
-            <span className="mail-stage-step-num">03</span>
-            <ShieldCheck size={14} className="mail-stage-step-icon" aria-hidden="true" />
-          </div>
-          <p className="mail-stage-step-title">{isZh ? '实时收信提码' : 'Receive & extract'}</p>
-          <p className="mail-stage-step-copy">
-            {isZh ? '新信毫秒级直达列表，自动高亮提取验证码一键复制' : 'Messages stream in live with one-click verification codes'}
-          </p>
-        </li>
-      </ol>
-
-      <div className="mail-stage-actions">
-        {canQuickGenerate ? (
-          <Button
-            size="sm"
-            leadingIcon={<Sparkles size={14} aria-hidden="true" />}
-            loading={generation.isGenerating}
-            onClick={() => generation.generate()}
-          >
-            {isZh ? '一键生成邮箱' : 'Generate mailbox'}
-          </Button>
-        ) : domainState === 'empty' ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            trailingIcon={<ArrowRight size={14} aria-hidden="true" />}
-            onClick={() => useAppStore.getState().setPage('domain-management')}
-          >
-            {isZh ? '前往接入域名' : 'Connect a domain'}
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              const trigger = generation.generateButtonRef.current;
-              if (trigger && !trigger.disabled) trigger.focus();
-              else countInputRef.current?.focus();
-            }}
-          >
-            {isZh ? '前往左侧配置邮箱' : 'Configure on the left'}
-          </Button>
-        )}
-      </div>
-    </div>
-  ) : undefined;
-
   return (
     <MailPlaneLayout
       mobileStep={mobileStep}
-      emptyStage={emptyStage}
       left={(
         <>
         <div className="panel-header inbox-column-header">

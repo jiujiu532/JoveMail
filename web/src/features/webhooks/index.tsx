@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Layers, Plus, Radio, Webhook } from 'lucide-react';
 import { toast } from 'sonner';
 import type { WebhookEditorTarget, WebhookEndpointDTO, WebhookPendingAction, WebhookPendingTarget } from './types';
 import {
+  deleteWebhook,
   useDeleteWebhookMutation,
   useRotateWebhookSecretMutation,
   useTestWebhookMutation,
@@ -42,12 +43,22 @@ export function WebhooksFeature() {
   const [deliveriesTarget, setDeliveriesTarget] = useState<WebhookEndpointDTO | null>(null);
   const [rotateTarget, setRotateTarget] = useState<WebhookEndpointDTO | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WebhookEndpointDTO | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [oneTimeSecret, setOneTimeSecret] = useState<WebhookEndpointDTO | null>(null);
   const [pendingTargets, setPendingTargets] = useState<WebhookPendingTarget[]>([]);
   const pendingTargetKeys = useRef(new Set<string>());
   const webhooks = useWebhooksQuery(page, rowsPerPage);
   const endpoints = useMemo(() => webhooks.data?.items ?? [], [webhooks.data?.items]);
   const totalCount = webhooks.data?.total ?? endpoints.length;
+
+  useEffect(() => {
+    const valid = new Set(endpoints.map((item) => item.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [endpoints]);
 
   const summary = useMemo(() => {
     let enabledCount = 0;
@@ -112,6 +123,34 @@ export function WebhooksFeature() {
       toast.success(text.webhooks.deleted);
     },
     onError: (error) => toast.error(error.message)
+  });
+  const bulkDelete = useMutation({
+    mutationFn: async (ids: number[]) => {
+      const map = new Map(endpoints.map((item) => [item.id, item]));
+      let deleted = 0;
+      let failed = 0;
+      for (const id of ids) {
+        const ep = map.get(id);
+        if (!ep) continue;
+        try {
+          await deleteWebhook(ep);
+          deleted += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      return { deleted, failed };
+    },
+    onSuccess: ({ deleted, failed }) => {
+      setBulkDeleteOpen(false);
+      setSelectedIds([]);
+      queryClient.invalidateQueries({ queryKey: webhookKeys.all });
+      if (failed === 0 && deleted > 0) {
+        toast.success(isZh ? `已删除 ${deleted} 个 Webhook` : `Deleted ${deleted} webhook(s)`);
+      } else if (failed > 0 && deleted > 0) {
+        toast.warning(isZh ? `已删除 ${deleted} 个，${failed} 个失败` : `Deleted ${deleted}, ${failed} failed`);
+      }
+    }
   });
   const runWithEndpointPending = async (
     endpoint: WebhookEndpointDTO,
@@ -227,6 +266,10 @@ export function WebhooksFeature() {
               isLoading={webhooks.isLoading}
               isRefreshing={webhooks.isFetching}
               onRefresh={() => void webhooks.refetch()}
+              selectedIds={selectedIds}
+              onSelectedIdsChange={setSelectedIds}
+              bulkDeletePending={bulkDelete.isPending}
+              onRequestBulkDelete={() => setBulkDeleteOpen(true)}
               onToggleEnabled={(endpoint) => {
                 void runWithEndpointPending(endpoint, 'toggle', () => toggle.mutateAsync(endpoint));
               }}
@@ -282,6 +325,17 @@ export function WebhooksFeature() {
           return undefined;
         }}
         onCancel={() => setRotateTarget(null)}
+      />
+      <ConfirmModal
+        open={bulkDeleteOpen}
+        title={isZh ? `删除 ${selectedIds.length} 个 Webhook` : `Delete ${selectedIds.length} webhook(s)`}
+        description={text.webhooks.deleteConfirm}
+        danger
+        confirmText={text.common.delete}
+        cancelText={text.common.cancel}
+        confirmLoading={bulkDelete.isPending}
+        onConfirm={() => bulkDelete.mutate(selectedIds)}
+        onCancel={() => setBulkDeleteOpen(false)}
       />
       <ConfirmModal
         open={Boolean(deleteTarget)}

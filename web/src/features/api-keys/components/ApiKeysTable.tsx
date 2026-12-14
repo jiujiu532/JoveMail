@@ -293,34 +293,35 @@ export function ApiKeysTable({
             </div>
           </div>
         </div>
-        {selectedKeyIds.length > 0 ? (
-          <div className="toolbar-selection-row">
-            <div className="toolbar-selection-left">
-              <span className="toolbar-selection-badge">
-                {isZh ? `已选 ${selectedKeyIds.length} 项` : `${selectedKeyIds.length} selected`}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => onSelectedKeyIdsChange([])}
-              >
-                {isZh ? '取消选择' : 'Clear'}
-              </Button>
-            </div>
-            <div className="toolbar-selection-right">
-              <Button
-                size="sm"
-                variant="danger"
-                ref={deleteTriggerRef}
-                disabled={deletePending}
-                leadingIcon={<Trash2 size={14} />}
-                onClick={onRequestBulkDelete}
-              >
-                {text.apiKeys.deleteSelected} ({selectedKeyIds.length})
-              </Button>
-            </div>
+        <div className="toolbar-selection-row">
+          <div className="toolbar-selection-left">
+            <span className="toolbar-selection-badge">
+              {isZh ? `已选 ${selectedKeyIds.length} 项` : `${selectedKeyIds.length} selected`}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={selectedKeyIds.length === 0}
+              onClick={() => onSelectedKeyIdsChange([])}
+            >
+              {isZh ? '取消选择' : 'Clear'}
+            </Button>
           </div>
-        ) : null}
+          <div className="toolbar-selection-right">
+            <Button
+              size="sm"
+              variant="danger"
+              ref={deleteTriggerRef}
+              disabled={selectedKeyIds.length === 0 || deletePending}
+              leadingIcon={<Trash2 size={14} />}
+              onClick={onRequestBulkDelete}
+            >
+              {selectedKeyIds.length > 0
+                ? `${text.apiKeys.deleteSelected} (${selectedKeyIds.length})`
+                : text.apiKeys.deleteSelected}
+            </Button>
+          </div>
+        </div>
       </div>
 
       <div className="console-list-table-box">

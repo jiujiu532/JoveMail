@@ -1,4 +1,4 @@
-import { FormEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, CheckCircle2, Copy, Eye, Link2, ListChecks, Loader2, RefreshCw, Search, Share2, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -57,6 +57,8 @@ export function ShareLinksPage() {
   const [rotateTarget, setRotateTarget] = useState<ShareLinkDTO | null>(null);
   const [oneTimeLink, setOneTimeLink] = useState<ShareLinkDTO | null>(null);
   const [dissolveTarget, setDissolveTarget] = useState<HTMLElement | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const links = useQuery({
     queryKey: ['share-links', page, pageSize],
     queryFn: () => api<PaginatedResponse<ShareLinkDTO>>(`/api/share-links?page=${page}&per_page=${pageSize}`),
@@ -110,13 +112,95 @@ export function ShareLinksPage() {
     setStatusFilter('all');
   };
 
+  useEffect(() => {
+    const valid = new Set(list.map((item) => item.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [list]);
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const visibleSelectedCount = useMemo(
+    () => filteredList.filter((item) => selectedIdSet.has(item.id)).length,
+    [filteredList, selectedIdSet]
+  );
+  const allVisibleSelected = filteredList.length > 0 && visibleSelectedCount === filteredList.length;
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
+
+  const toggleSelectAll = useCallback(() => {
+    if (allVisibleSelected) {
+      const visibleIds = new Set(filteredList.map((item) => item.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)));
+      return;
+    }
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const item of filteredList) next.add(item.id);
+      return Array.from(next);
+    });
+  }, [allVisibleSelected, filteredList]);
+
+  const toggleSelectRow = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
   const statusTabs = useMemo<Array<SegmentedTabItem<ShareStatusFilter>>>(() => [
     { value: 'all', label: isZh ? '全部' : 'All', badge: list.length },
     { value: 'active', label: isZh ? '生效中' : 'Active', badge: summary.activeCount },
     { value: 'inactive', label: isZh ? '已失效' : 'Inactive', badge: summary.inactiveCount }
   ], [isZh, list.length, summary.activeCount, summary.inactiveCount]);
 
+  const bulkDeleteLinks = useMutation({
+    mutationFn: async (ids: number[]) => {
+      let deleted = 0;
+      let failed = 0;
+      for (const id of ids) {
+        try {
+          await api(`/api/share-links/${id}`, { method: 'DELETE' });
+          deleted += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      return { deleted, failed };
+    },
+    onSuccess: ({ deleted, failed }) => {
+      setBulkDeleteOpen(false);
+      setSelectedIds([]);
+      queryClient.invalidateQueries({ queryKey: ['share-links'] });
+      if (failed === 0) {
+        notifySuccess(isZh ? `已删除 ${deleted} 条分享链接` : `Deleted ${deleted} share link(s)`, { burst: false });
+      } else if (deleted > 0) {
+        toast.warning(isZh ? `已删除 ${deleted} 条，${failed} 条失败` : `Deleted ${deleted}, ${failed} failed`);
+      } else {
+        toast.error(text.shareLinks.deleteConfirmDesc);
+      }
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : text.shareLinks.deleteConfirmDesc)
+  });
+
   const shareLinkColumns = useMemo<DataTableColumn[]>(() => [
+    {
+      key: 'select',
+      width: '2.75rem',
+      align: 'center',
+      hideable: false,
+      header: (
+        <label className="table-select">
+          <input
+            type="checkbox"
+            checked={allVisibleSelected}
+            ref={(input) => {
+              if (input) input.indeterminate = someVisibleSelected;
+            }}
+            disabled={filteredList.length === 0 || bulkDeleteLinks.isPending}
+            onChange={toggleSelectAll}
+            aria-label={isZh ? '全选分享链接' : 'Select all share links'}
+          />
+        </label>
+      )
+    },
     { key: 'target', header: text.shareLinks.target, minWidth: '14rem', mobileTitle: true },
     { key: 'token', header: text.shareLinks.tokenPrefix, minWidth: '12rem', hideable: true, mobileSubtitle: true },
     { key: 'status', header: text.shareLinks.status, align: 'center', width: '7rem', hideable: true, mobileBadge: true },
@@ -125,7 +209,7 @@ export function ShareLinksPage() {
     { key: 'accesses', header: text.shareLinks.accesses, align: 'right', width: '6rem', mobilePriority: 3 },
     { key: 'last', header: text.shareLinks.lastAccessed, width: '8rem', mobilePriority: 4 },
     { key: 'actions', role: 'actions', header: text.shareLinks.actions, align: 'right', width: '7rem', hideable: false }
-  ], [text]);
+  ], [allVisibleSelected, bulkDeleteLinks.isPending, filteredList.length, isZh, someVisibleSelected, text, toggleSelectAll]);
   const deleteLink = useMutation({
     mutationFn: (link: ShareLinkDTO) => api(`/api/share-links/${link.id}`, { method: 'DELETE' })
   });
@@ -223,7 +307,11 @@ export function ShareLinksPage() {
             </div>
           </div>
 
-          <div className="console-list-toolbar" role="toolbar" aria-label={isZh ? '分享链接筛选与操作工具栏' : 'Share links toolbar'}>
+          <div
+            className={`console-list-toolbar ${selectedIds.length > 0 ? 'is-selection-mode' : ''}`}
+            role="toolbar"
+            aria-label={isZh ? '分享链接筛选与操作工具栏' : 'Share links toolbar'}
+          >
             <div className="console-list-toolbar-row">
               <div className="console-list-toolbar-left">
                 <label className="table-toolbar-search console-list-toolbar-search">
@@ -278,6 +366,35 @@ export function ShareLinksPage() {
                 </div>
               </div>
             </div>
+            <div className="toolbar-selection-row">
+              <div className="toolbar-selection-left">
+                <span className="toolbar-selection-badge">
+                  {isZh ? `已选 ${selectedIds.length} 项` : `${selectedIds.length} selected`}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => setSelectedIds([])}
+                >
+                  {isZh ? '取消选择' : 'Clear'}
+                </Button>
+              </div>
+              <div className="toolbar-selection-right">
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={selectedIds.length === 0 || bulkDeleteLinks.isPending}
+                  loading={bulkDeleteLinks.isPending}
+                  leadingIcon={<Trash2 size={14} />}
+                  onClick={() => setBulkDeleteOpen(true)}
+                >
+                  {selectedIds.length > 0
+                    ? `${text.common.delete} (${selectedIds.length})`
+                    : text.common.delete}
+                </Button>
+              </div>
+            </div>
           </div>
 
           <div className="console-list-table-box">
@@ -296,7 +413,17 @@ export function ShareLinksPage() {
                 loadingLabel={text.common.loading}
                 rows={filteredList.map((link) => ({
                   key: link.id,
+                  selected: selectedIdSet.has(link.id),
                   cells: [
+                    <label className="table-select">
+                      <input
+                        type="checkbox"
+                        checked={selectedIdSet.has(link.id)}
+                        disabled={deletingLinkId === link.id || bulkDeleteLinks.isPending}
+                        onChange={() => toggleSelectRow(link.id)}
+                        aria-label={`${isZh ? '选择分享链接' : 'Select share link'} ${link.token_prefix}`}
+                      />
+                    </label>,
                     shareTarget(link, text),
                     <code className="automation-code">{link.token_prefix}</code>,
                     shareStatus(link, text, nowMs),
@@ -380,6 +507,17 @@ export function ShareLinksPage() {
           setDeleteTarget(null);
           setDissolveTarget(null);
         }}
+      />
+      <ConfirmModal
+        open={bulkDeleteOpen}
+        title={isZh ? `删除 ${selectedIds.length} 条分享链接` : `Delete ${selectedIds.length} share link(s)`}
+        description={text.shareLinks.deleteConfirmDesc}
+        danger
+        confirmText={text.common.delete}
+        cancelText={text.common.cancel}
+        confirmLoading={bulkDeleteLinks.isPending}
+        onConfirm={() => bulkDeleteLinks.mutate(selectedIds)}
+        onCancel={() => setBulkDeleteOpen(false)}
       />
       <ConfirmModal
         open={Boolean(rotateTarget)}

@@ -2,10 +2,8 @@ import { useMemo, useState, type CSSProperties } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   Check,
-  ChevronDown,
   Copy,
   Infinity as InfinityIcon,
-  Layers,
   Sparkles,
   X
 } from 'lucide-react';
@@ -192,7 +190,6 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
   const isPublic = variant === 'public';
   const isEn = language === 'en-US';
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
-  const [matrixOpen, setMatrixOpen] = useState(false);
   const [manualDialog, setManualDialog] = useState<CheckoutResultDTO | null>(null);
   const [copiedOrderNo, setCopiedOrderNo] = useState(false);
 
@@ -460,7 +457,6 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                 className={`pricing-tier ${tier.highlight ? 'pricing-tier-highlight' : ''}`}
                 key={tier.id ?? tier.code}
               >
-                {tier.highlight ? <span className="pricing-tier-top-glow" aria-hidden="true" /> : null}
                 <div className="pricing-tier-head">
                   <span className="pricing-tier-name">{tier.name}</span>
                   {tier.highlight ? (
@@ -506,7 +502,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
 
                 <Button
                   variant={tier.highlight ? 'primary' : 'secondary'}
-                  className={`pricing-tier-cta ${tier.highlight ? 'pricing-tier-cta-featured' : ''}`}
+                  className={`pricing-tier-cta ${tier.highlight ? 'pricing-tier-cta-featured' : tier.monthlyCents <= 0 ? 'pricing-tier-cta-free' : ''}`}
                   disabled={
                     (checkout.isPending && checkout.variables?.id === tier.id)
                     || (tier.monthlyCents > 0 && tier.id == null)
@@ -519,8 +515,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                 </Button>
 
                 <div className="pricing-tier-section-label">
-                  <span>{isEn ? 'Core Quotas' : '核心高频配额'}</span>
-                  <span className="pricing-tier-section-count">{CORE_DIMENSION_KEYS.length}</span>
+                  <span>{isEn ? 'Included Highlights' : '核心权益概览'}</span>
                 </div>
 
                 <ul className="pricing-tier-features">
@@ -530,7 +525,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                     return (
                       <li key={key} className={unlimited ? 'is-unlimited' : undefined}>
                         <span className={`pricing-tier-feature-icon ${unlimited ? 'is-infinity' : ''}`} aria-hidden="true">
-                          {unlimited ? <InfinityIcon size={13} /> : <Check size={13} />}
+                          {unlimited ? <InfinityIcon size={13} strokeWidth={2.2} /> : <Check size={13} strokeWidth={2.4} />}
                         </span>
                         <span className="pricing-tier-feature-name">{dimensionLabel(key)}</span>
                         <span className={`pricing-tier-feature-value ${unlimited ? 'is-unlimited' : ''}`}>
@@ -547,49 +542,24 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
       )}
 
       {tiers.length > 0 ? (
-        <section className="pricing-matrix-card" aria-label={isEn ? 'Full quota comparison' : '完整配额对比矩阵'}>
-          <div className="pricing-matrix-header">
-            <div className="pricing-matrix-title-group">
-              <span className="pricing-matrix-icon" aria-hidden="true">
-                <Layers size={16} />
+        <section className="pricing-matrix-section" aria-label={isEn ? 'Full quota comparison' : '完整权益对比'}>
+          <div className="pricing-matrix-section-head">
+            <div className="pricing-matrix-title-row">
+              <h2 className="pricing-matrix-title">
+                {isEn ? 'Full Quota Comparison' : '完整权益对比'}
+              </h2>
+              <span className="pricing-matrix-count-pill">
+                {isEn ? `${DIMENSION_KEYS.length} metrics` : `${DIMENSION_KEYS.length} 项全维度`}
               </span>
-              <div className="pricing-matrix-copy">
-                <div className="pricing-matrix-title-row">
-                  <span className="pricing-matrix-title">
-                    {isEn ? 'Full Quota Matrix' : '完整配额对比矩阵'}
-                  </span>
-                  <span className="pricing-matrix-count-pill">
-                    {isEn ? `${DIMENSION_KEYS.length} metrics` : `${DIMENSION_KEYS.length} 项全维度`}
-                  </span>
-                </div>
-                <p className="pricing-matrix-desc">
-                  {isEn
-                    ? 'Side-by-side comparison across mailbox, API automation, and advanced/public planes.'
-                    : '按邮箱与域名、API 与自动化、高级与公共平面分组，横向核对全档位配额上限。'}
-                </p>
-              </div>
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="pricing-matrix-toggle"
-              aria-expanded={matrixOpen}
-              trailingIcon={
-                <ChevronDown
-                  size={15}
-                  className={`pricing-matrix-chevron ${matrixOpen ? 'is-open' : ''}`}
-                  aria-hidden="true"
-                />
-              }
-              onClick={() => setMatrixOpen((open) => !open)}
-            >
-              {matrixOpen
-                ? (isEn ? 'Collapse matrix' : '收起完整对比')
-                : (isEn ? 'Expand all quotas' : '展开全部配额')}
-            </Button>
+            <p className="pricing-matrix-desc">
+              {isEn
+                ? 'All mailbox, API automation, and advanced/public plane quotas across every tier.'
+                : '邮箱与域名、API 与自动化、高级与公共平面全部配额直接透明对比。'}
+            </p>
           </div>
 
-          {matrixOpen ? (
+          <div className="pricing-matrix-card">
             <div className="pricing-matrix-scroll">
               <table className="pricing-matrix-table">
                 <thead>
@@ -603,12 +573,17 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                         scope="col"
                         className={`pricing-matrix-tier-col ${tier.highlight ? 'is-featured' : ''}`}
                       >
-                        <span className="pricing-matrix-tier-head">
-                          <span>{tier.name}</span>
-                          {tier.highlight ? (
-                            <span className="pricing-matrix-featured-dot" aria-hidden="true" />
-                          ) : null}
-                        </span>
+                        <div className="pricing-matrix-tier-head">
+                          <span className="pricing-matrix-tier-name-row">
+                            <span>{tier.name}</span>
+                            {tier.highlight ? (
+                              <span className="pricing-matrix-featured-dot" aria-hidden="true" />
+                            ) : null}
+                          </span>
+                          <span className="pricing-matrix-tier-price">
+                            ¥{formatPriceNumber(perMonthCentsFor(tier))}/{text.pricing.perMonth}
+                          </span>
+                        </div>
                       </th>
                     ))}
                   </tr>
@@ -628,7 +603,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                 </tbody>
               </table>
             </div>
-          ) : null}
+          </div>
         </section>
       ) : null}
 

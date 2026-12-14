@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Copy, Layers, MailOpen, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Copy, MailOpen, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError, type MessageDetail, type MessageSummary } from '../api';
 import { EmptyState, IconButton, SelectDropdown, SenderBrandAvatar } from '../components/shared';
@@ -268,146 +268,9 @@ export function PublicMailboxesPage() {
     !!sourceIssue || !selectedSource || !quantity.valid || !ttlValid || !credentialReady || purchase.isPending;
   const isZh = language === 'zh-CN';
 
-  const emptyStage = !selectedBox ? (
-    <div className="mail-stage-canvas" role="status">
-      {boxes.length > 0 ? (
-        <>
-          <div className="mail-stage-hero">
-            <span className="mail-stage-badge" aria-hidden="true">
-              <MailOpen size={22} strokeWidth={1.75} />
-            </span>
-            <h3 className="mail-stage-title">{text.placeholders.publicPickBox}</h3>
-            <p className="mail-stage-desc">
-              {isZh
-                ? `左侧已有 ${boxes.length} 只公共箱，点选任意一只即可查看实时来信与邮件正文。`
-                : `${boxes.length} public mailbox(es) ready on the left. Select one to read incoming messages.`}
-            </p>
-          </div>
-          <div className="mail-stage-actions">
-            <Button
-              size="sm"
-              trailingIcon={<ArrowRight size={14} aria-hidden="true" />}
-              onClick={() => {
-                setSelectedMailboxId(boxes[0].id);
-                setMobileStep('messages');
-              }}
-            >
-              {isZh ? '打开首只公共箱' : 'Open first box'}
-            </Button>
-          </div>
-        </>
-      ) : selectedSource ? (
-        <>
-          <div className="mail-stage-hero">
-            <span className="mail-stage-badge" aria-hidden="true">
-              <Sparkles size={22} strokeWidth={1.75} />
-            </span>
-            <span className="mail-stage-eyebrow">{text.placeholders.publicPickBox}</span>
-            <h3 className="mail-stage-title">
-              {isZh
-                ? `已选公共源：${sourceLabel(selectedSource.source_id, text)}`
-                : `Selected source: ${sourceLabel(selectedSource.source_id, text)}`}
-            </h3>
-            <p className="mail-stage-desc">
-              {!credentialReady
-                ? (isZh
-                  ? '请先在左侧完成该公共源的密钥配置，再确认数量领取公共箱。'
-                  : 'Complete the key setup on the left, then confirm count to claim a box.')
-                : (isZh
-                  ? '在左侧确认数量后即可领取公共箱，完成后会自动进入三栏收信工作台。'
-                  : 'Confirm count on the left to claim—your 3-pane inbox opens right away.')}
-            </p>
-          </div>
-
-          <ol className="mail-stage-steps">
-            <li className="mail-stage-step is-done">
-              <div className="mail-stage-step-head">
-                <span className="mail-stage-step-num">01</span>
-                <CheckCircle2 size={14} className="mail-stage-step-icon" aria-hidden="true" />
-              </div>
-              <p className="mail-stage-step-title">{isZh ? '已选公共源' : 'Source selected'}</p>
-              <p className="mail-stage-step-copy">{sourceLabel(selectedSource.source_id, text)}</p>
-            </li>
-            <li className="mail-stage-step is-current">
-              <div className="mail-stage-step-head">
-                <span className="mail-stage-step-num">02</span>
-                <Clock size={14} className="mail-stage-step-icon" aria-hidden="true" />
-              </div>
-              <p className="mail-stage-step-title">{isZh ? '确认密钥与数量' : 'Key & count'}</p>
-              <p className="mail-stage-step-copy">
-                {isZh ? '在左侧核对密钥与数量后一键领取公共箱' : 'Review key and count on the left to claim your box'}
-              </p>
-            </li>
-            <li className="mail-stage-step">
-              <div className="mail-stage-step-head">
-                <span className="mail-stage-step-num">03</span>
-                <MailOpen size={14} className="mail-stage-step-icon" aria-hidden="true" />
-              </div>
-              <p className="mail-stage-step-title">{isZh ? '三栏即时读信' : 'Read in 3 panes'}</p>
-              <p className="mail-stage-step-copy">
-                {isZh ? '领取后自动切换至收件列表与正文预览' : 'Switches directly to message list and detail reader'}
-              </p>
-            </li>
-          </ol>
-        </>
-      ) : (
-        <>
-          <div className="mail-stage-hero">
-            <span className="mail-stage-badge" aria-hidden="true">
-              <Layers size={22} strokeWidth={1.75} />
-            </span>
-            <span className="mail-stage-eyebrow">{text.placeholders.publicPickBox}</span>
-            <h3 className="mail-stage-title">
-              {isZh ? '在左侧选一个公共源开始' : 'Pick a public source on the left'}
-            </h3>
-            <p className="mail-stage-desc">
-              {isZh
-                ? '公共邮箱即领即用、随时销毁。从左侧挑选任意可用公共源，按需领取一次性收件箱。'
-                : 'Disposable public mailboxes ready on demand. Pick an enabled source on the left to claim one.'}
-            </p>
-          </div>
-
-          <ol className="mail-stage-steps">
-            <li className="mail-stage-step is-current">
-              <div className="mail-stage-step-head">
-                <span className="mail-stage-step-num">01</span>
-                <Layers size={14} className="mail-stage-step-icon" aria-hidden="true" />
-              </div>
-              <p className="mail-stage-step-title">{isZh ? '挑选公共源' : 'Pick a source'}</p>
-              <p className="mail-stage-step-copy">
-                {isZh ? '在左侧下拉菜单中选择公共源，免密钥源可直接领取' : 'Pick a source from the dropdown—no-key sources work instantly'}
-              </p>
-            </li>
-            <li className="mail-stage-step">
-              <div className="mail-stage-step-head">
-                <span className="mail-stage-step-num">02</span>
-                <Clock size={14} className="mail-stage-step-icon" aria-hidden="true" />
-              </div>
-              <p className="mail-stage-step-title">{isZh ? '确认密钥与数量' : 'Key & count'}</p>
-              <p className="mail-stage-step-copy">
-                {isZh ? '按需填写密钥与领取数量，有效期由上游自动管理' : 'Set key and count—lifetime is managed by the upstream source'}
-              </p>
-            </li>
-            <li className="mail-stage-step">
-              <div className="mail-stage-step-head">
-                <span className="mail-stage-step-num">03</span>
-                <MailOpen size={14} className="mail-stage-step-icon" aria-hidden="true" />
-              </div>
-              <p className="mail-stage-step-title">{isZh ? '三栏即时读信' : 'Read in 3 panes'}</p>
-              <p className="mail-stage-step-copy">
-                {isZh ? '领取并选中邮箱后立即进入收件列表与正文预览' : 'Once claimed and selected, read mail in the 3-pane workspace'}
-              </p>
-            </li>
-          </ol>
-        </>
-      )}
-    </div>
-  ) : undefined;
-
   return (
     <MailPlaneLayout
       mobileStep={selectedBox ? (selectedMessageId ? 'detail' : 'messages') : mobileStep}
-      emptyStage={emptyStage}
       left={(
         <>
           <div className="panel-header inbox-column-header">

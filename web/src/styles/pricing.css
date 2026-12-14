@@ -1,35 +1,31 @@
-/* 套餐定价页样式（Warm Kraft Paper + Warm Espresso Darkroom 暖纸与暖咖体系） */
+/* 套餐定价页样式（Warm Kraft Paper + Warm Espresso Darkroom 暖纸与暖咖体系，去套框直展全权益） */
 
 .pricing-page {
-  max-width: 74rem;
+  max-width: 76rem;
   margin: 0 auto;
-  padding: 1.25rem 1.5rem 2.75rem;
+  padding: 0.75rem 1.5rem 3rem;
   min-width: 0;
 }
 
 @media (max-width: 640px) {
   .pricing-page {
-    padding: 0.9rem 0.85rem 2rem;
+    padding: 0.75rem 0.85rem 2.25rem;
   }
 }
 
 .public-chrome .pricing-page {
   max-width: none;
-  padding: 0.15rem 0 2.4rem;
+  padding: 0.15rem 0 2.5rem;
 }
 
-/* 顶部工具栏：左简洁说明 + 右暖陶土周期切换 */
+/* 顶部开放式控制条：去掉多余套框，左轻说明 + 右暖陶土周期切换 */
 .pricing-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.85rem 1.25rem;
-  padding: 0.85rem 1.05rem;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
-  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
-  box-shadow: var(--shadow-sm);
+  gap: 0.75rem 1.25rem;
+  padding: 0.25rem 0 0.15rem;
 }
 
 .pricing-header-copy {
@@ -40,7 +36,7 @@
 .pricing-header-copy h1 {
   margin: 0 0 0.25rem;
   color: var(--foreground);
-  font-size: 1.65rem;
+  font-size: 1.7rem;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.18;
@@ -51,7 +47,7 @@
   color: var(--muted);
   font-size: 0.84rem;
   font-weight: 400;
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .pricing-cycle-wrap {
@@ -59,34 +55,34 @@
   max-width: 100%;
 }
 
-/* 周期切换器暖陶土折扣徽章强化 */
 .pricing-cycle-tabs {
-  background: var(--soft);
-  border-color: var(--border);
-  padding: 0.2rem;
+  background: color-mix(in srgb, var(--soft) 88%, var(--panel));
+  border-color: color-mix(in srgb, var(--border) 90%, transparent);
+  padding: 0.22rem;
+  border-radius: 0.7rem;
 }
 
 .pricing-cycle-tabs .segmented-tab {
-  height: 2.2rem;
-  padding: 0 0.82rem;
+  height: 2.15rem;
+  padding: 0 0.88rem;
   font-size: 0.82rem;
   font-weight: 600;
 }
 
 .pricing-cycle-tabs .segmented-tab-badge {
-  border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
-  background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
+  background: color-mix(in srgb, var(--primary) 11%, var(--panel));
   color: var(--primary);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   font-weight: 600;
   padding: 0.14rem 0.42rem;
   line-height: 1;
 }
 
 .pricing-cycle-tabs .segmented-tab[aria-selected='true'] .segmented-tab-badge {
-  border-color: color-mix(in srgb, var(--primary) 54%, transparent);
-  background: color-mix(in srgb, var(--primary) 20%, var(--panel));
+  border-color: color-mix(in srgb, var(--primary) 48%, transparent);
+  background: color-mix(in srgb, var(--primary) 18%, var(--panel));
   color: var(--primary);
 }
 
@@ -95,8 +91,8 @@
   --pricing-cols: 4;
   display: grid;
   grid-template-columns: repeat(var(--pricing-cols), minmax(0, 1fr));
-  gap: 1rem;
-  margin-top: 1.2rem;
+  gap: 1.05rem;
+  margin-top: 1.25rem;
   min-width: 0;
   align-items: stretch;
 }
@@ -118,16 +114,15 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow: hidden;
-  padding: 1.35rem 1.25rem 1.3rem;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
+  padding: 1.5rem 1.35rem 1.4rem;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 1rem;
   background: var(--panel);
   box-shadow: var(--shadow-sm);
   transition:
-    border-color 200ms var(--ease-standard),
-    box-shadow 220ms var(--ease-standard),
-    transform 220ms var(--ease-standard);
+    border-color 180ms var(--ease-standard),
+    box-shadow 200ms var(--ease-standard),
+    transform 200ms var(--ease-standard);
 }
 
 .pricing-tier:hover {
@@ -136,42 +131,27 @@
   transform: translateY(-2px);
 }
 
-/* Pro 推荐档：暖陶土渐变微光顶描边 + 轻抬升 */
+/* 推荐档：克制暖陶土描边 + 轻暖纸抬升，告别廉价顶部光条 */
 .pricing-tier-highlight {
-  border-color: color-mix(in srgb, var(--primary) 56%, var(--border));
+  border-width: 1.5px;
+  border-color: color-mix(in srgb, var(--primary) 62%, var(--border));
   background:
-    radial-gradient(
-      120% 58% at 50% 0%,
-      color-mix(in srgb, var(--primary) 13%, transparent) 0%,
-      transparent 72%
-    ),
-    var(--panel);
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--primary) 6%, var(--panel)) 0%,
+      var(--panel) 9.5rem
+    );
   box-shadow:
-    var(--shadow-md),
-    0 0 0 1px color-mix(in srgb, var(--primary) 16%, transparent);
-  transform: translateY(-3px);
+    0 12px 28px -18px color-mix(in srgb, var(--primary) 42%, transparent),
+    var(--shadow-md);
 }
 
 .pricing-tier-highlight:hover {
-  border-color: color-mix(in srgb, var(--primary) 76%, var(--border));
+  border-color: color-mix(in srgb, var(--primary) 82%, var(--border));
   box-shadow:
-    var(--shadow-lg),
-    0 0 0 1px color-mix(in srgb, var(--primary) 26%, transparent);
-  transform: translateY(-5px);
-}
-
-.pricing-tier-top-glow {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--primary) 22%, transparent),
-    var(--primary) 35%,
-    color-mix(in srgb, var(--warn) 78%, var(--primary)) 65%,
-    color-mix(in srgb, var(--primary) 22%, transparent)
-  );
-  pointer-events: none;
+    0 16px 32px -18px color-mix(in srgb, var(--primary) 52%, transparent),
+    var(--shadow-lg);
+  transform: translateY(-3px);
 }
 
 .pricing-tier-head {
@@ -179,14 +159,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  min-height: 1.5rem;
+  min-height: 1.65rem;
 }
 
 .pricing-tier-name {
   color: var(--foreground);
-  font-size: 1.05rem;
+  font-size: 1.15rem;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
 .pricing-tier-flag {
@@ -194,11 +175,11 @@
   align-items: center;
   justify-content: center;
   gap: 0.25rem;
-  height: 1.4rem;
+  height: 1.45rem;
   padding: 0 0.55rem;
-  border: 1px solid color-mix(in srgb, var(--primary) 42%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
   border-radius: 999px;
-  background: var(--primary-soft);
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel));
   color: var(--primary);
   font-size: 0.7rem;
   font-weight: 600;
@@ -207,8 +188,8 @@
 }
 
 .pricing-tier-tagline {
-  margin: 0.38rem 0 0;
-  min-height: 2.5em;
+  margin: 0.35rem 0 0;
+  min-height: 2.35em;
   color: var(--muted);
   font-size: 0.8rem;
   font-weight: 400;
@@ -219,23 +200,22 @@
   visibility: hidden;
 }
 
-/* 醒目价格区：大号 Geist Mono 等宽数字 + 周期折合/省幅 */
+/* 醒目价格区：留白呼吸，不用僵硬横线硬切 */
 .pricing-tier-price-block {
-  margin-top: 0.75rem;
-  padding: 0.75rem 0 0.85rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  margin-top: 1.05rem;
+  padding-bottom: 1.05rem;
 }
 
 .pricing-tier-price {
   display: flex;
   align-items: baseline;
-  gap: 0.16rem;
+  gap: 0.14rem;
 }
 
 .pricing-tier-currency {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 600;
   line-height: 1;
 }
@@ -243,10 +223,10 @@
 .pricing-tier-amount {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 1.95rem;
+  font-size: 2.15rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.04em;
   line-height: 1;
 }
 
@@ -255,11 +235,10 @@
 }
 
 .pricing-tier-cycle {
-  margin-left: 0.2rem;
+  margin-left: 0.18rem;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 .pricing-tier-price-meta {
@@ -268,26 +247,25 @@
   align-items: center;
   gap: 0.4rem;
   min-height: 1.35rem;
-  margin-top: 0.42rem;
+  margin-top: 0.5rem;
 }
 
 .pricing-tier-billed {
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .pricing-tier-save-pill {
   display: inline-flex;
   align-items: center;
   height: 1.2rem;
-  padding: 0 0.42rem;
+  padding: 0 0.44rem;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
-  background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--primary) 32%, transparent);
+  background: color-mix(in srgb, var(--primary) 11%, var(--panel));
   color: var(--primary);
   font-family: var(--font-mono);
   font-size: 0.67rem;
@@ -298,96 +276,76 @@
 
 .pricing-tier-cta {
   width: 100%;
-  margin-top: 0.15rem;
+  height: 2.45rem;
+  border-radius: 0.625rem;
+  font-weight: 600;
 }
 
-/* 推荐档暖陶土主按钮覆盖 */
+.pricing-tier-cta-free.ui-button-secondary {
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+  border-color: color-mix(in srgb, var(--border) 90%, transparent);
+  color: var(--foreground);
+}
+
 .pricing-tier-cta-featured.ui-button-primary {
   border-color: var(--primary);
   background: var(--primary);
   color: var(--accent-foreground);
-  box-shadow:
-    var(--shadow-sm),
-    0 6px 16px -6px color-mix(in srgb, var(--primary) 46%, transparent);
+  box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--primary) 54%, transparent);
 }
 
 .pricing-tier-cta-featured.ui-button-primary:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
   background: color-mix(in srgb, var(--primary) 90%, var(--foreground));
-  box-shadow:
-    var(--shadow-md),
-    0 8px 20px -6px color-mix(in srgb, var(--primary) 54%, transparent);
+  box-shadow: 0 10px 22px -8px color-mix(in srgb, var(--primary) 62%, transparent);
 }
 
 .dark .pricing-tier-cta-featured.ui-button-primary {
   color: var(--shell);
 }
 
-/* 精选 7 项核心高频配额清单 */
+/* 精选 7 项核心权益概览 */
 .pricing-tier-section-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  margin-top: 1.05rem;
-  padding-top: 0.85rem;
-  border-top: 1px solid var(--border);
+  margin-top: 1.2rem;
+  padding-top: 1rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-
-.pricing-tier-section-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.25rem;
-  height: 1.15rem;
-  padding: 0 0.32rem;
-  border-radius: 999px;
-  background: var(--soft);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.66rem;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 
 .pricing-tier-features {
   list-style: none;
-  margin: 0.55rem 0 0;
+  margin: 0.6rem 0 0;
   padding: 0;
   display: grid;
-  gap: 0;
-  font-size: 0.79rem;
+  gap: 0.12rem;
+  font-size: 0.8rem;
 }
 
 .pricing-tier-features li {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.44rem 0;
+  padding: 0.36rem 0;
   color: var(--foreground);
 }
 
-.pricing-tier-features li + li {
-  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-}
-
 .pricing-tier-feature-icon {
-  display: inline-grid;
-  width: 1.15rem;
-  height: 1.15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
   flex: 0 0 auto;
-  place-items: center;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--good) 12%, transparent);
   color: var(--good);
 }
 
 .pricing-tier-feature-icon.is-infinity {
-  background: var(--primary-soft);
   color: var(--primary);
 }
 
@@ -396,14 +354,14 @@
   min-width: 0;
   color: var(--muted);
   font-weight: 400;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
 .pricing-tier-feature-value {
   flex: 0 0 auto;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -413,72 +371,42 @@
   color: var(--primary);
 }
 
-/* 完整配额对比矩阵卡片 */
-.pricing-matrix-card {
-  margin-top: 1.35rem;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
-  background: var(--panel);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
+/* 完整权益对比：直接展开呈现，无折叠切换按钮、无多余图标盒套框 */
+.pricing-matrix-section {
+  margin-top: 2.25rem;
 }
 
-.pricing-matrix-header {
+.pricing-matrix-section-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 0.85rem 1rem;
-  padding: 0.95rem 1.15rem;
-  background: color-mix(in srgb, var(--soft) 40%, var(--panel));
-}
-
-.pricing-matrix-title-group {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  min-width: 0;
-  flex: 1 1 18rem;
-}
-
-.pricing-matrix-icon {
-  display: inline-grid;
-  width: 2.1rem;
-  height: 2.1rem;
-  flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border));
-  border-radius: 0.6rem;
-  background: var(--primary-soft);
-  color: var(--primary);
-}
-
-.pricing-matrix-copy {
-  min-width: 0;
+  gap: 0.35rem 1rem;
+  margin-bottom: 0.85rem;
 }
 
 .pricing-matrix-title-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
 }
 
 .pricing-matrix-title {
+  margin: 0;
   color: var(--foreground);
-  font-size: 0.92rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
 .pricing-matrix-count-pill {
   display: inline-flex;
   align-items: center;
-  height: 1.25rem;
-  padding: 0 0.48rem;
-  border: 1px solid var(--border);
+  height: 1.3rem;
+  padding: 0 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 999px;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 0.68rem;
@@ -488,47 +416,42 @@
 }
 
 .pricing-matrix-desc {
-  margin: 0.18rem 0 0;
+  margin: 0;
   color: var(--muted);
-  font-size: 0.77rem;
+  font-size: 0.8rem;
   font-weight: 400;
   line-height: 1.45;
 }
 
-.pricing-matrix-toggle {
-  flex: 0 0 auto;
-}
-
-.pricing-matrix-chevron {
-  transition: transform 200ms var(--ease-standard);
-}
-
-.pricing-matrix-chevron.is-open {
-  transform: rotate(180deg);
+.pricing-matrix-card {
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 1rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
 .pricing-matrix-scroll {
   width: 100%;
   overflow-x: auto;
-  border-top: 1px solid var(--border);
 }
 
 .pricing-matrix-table {
   width: 100%;
-  min-width: 36rem;
+  min-width: 38rem;
   border-collapse: collapse;
-  font-size: 0.81rem;
+  font-size: 0.82rem;
 }
 
 .pricing-matrix-table thead th {
-  height: 2.55rem;
-  padding: 0.45rem 0.95rem;
-  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+  padding: 0.85rem 1.15rem;
+  background: color-mix(in srgb, var(--soft) 50%, var(--panel));
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   font-weight: 600;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   white-space: nowrap;
+  vertical-align: bottom;
 }
 
 .pricing-matrix-dim-col {
@@ -538,53 +461,74 @@
 
 .pricing-matrix-tier-col {
   text-align: right;
+  width: 16.5%;
 }
 
 .pricing-matrix-tier-col.is-featured {
-  background: color-mix(in srgb, var(--primary) 9%, var(--soft));
-  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--panel));
+  box-shadow: inset 0 2px 0 var(--primary);
 }
 
 .pricing-matrix-tier-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.16rem;
+}
+
+.pricing-matrix-tier-name-row {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 0.35rem;
+  color: var(--foreground);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.pricing-matrix-tier-col.is-featured .pricing-matrix-tier-name-row {
+  color: var(--primary);
+}
+
+.pricing-matrix-tier-price {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .pricing-matrix-featured-dot {
-  width: 0.42rem;
-  height: 0.42rem;
+  width: 0.4rem;
+  height: 0.4rem;
   border-radius: 999px;
   background: var(--primary);
 }
 
 .pricing-matrix-group-row th {
-  height: 2.15rem;
-  padding: 0.35rem 0.95rem;
-  background: color-mix(in srgb, var(--soft) 52%, var(--background));
+  padding: 0.6rem 1.15rem 0.45rem;
+  background: color-mix(in srgb, var(--soft) 42%, var(--panel));
   color: var(--foreground);
-  font-size: 0.73rem;
-  font-weight: 600;
+  font-size: 0.74rem;
+  font-weight: 700;
   letter-spacing: 0.02em;
   text-align: left;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
 }
 
 .pricing-matrix-data-row td {
-  height: 2.35rem;
-  padding: 0.4rem 0.95rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
-  transition: background-color 140ms ease;
+  height: 2.55rem;
+  padding: 0.45rem 1.15rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  transition: background-color 120ms ease;
 }
 
 .pricing-matrix-data-row:hover td {
-  background: color-mix(in srgb, var(--soft) 56%, transparent);
+  background: color-mix(in srgb, var(--soft) 48%, transparent);
 }
 
 .pricing-matrix-dim-cell {
-  color: var(--muted);
+  color: color-mix(in srgb, var(--foreground) 78%, var(--muted));
   font-weight: 500;
 }
 
@@ -595,37 +539,37 @@
 }
 
 .pricing-matrix-val-cell.is-featured {
-  background: color-mix(in srgb, var(--primary) 4%, transparent);
+  background: color-mix(in srgb, var(--primary) 4.5%, transparent);
 }
 
 .pricing-matrix-data-row:hover .pricing-matrix-val-cell.is-featured {
-  background: color-mix(in srgb, var(--primary) 9%, var(--soft));
+  background: color-mix(in srgb, var(--primary) 8.5%, var(--soft));
 }
 
 .pricing-matrix-num {
   color: var(--foreground);
   font-weight: 600;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
 }
 
 .pricing-matrix-unlimited {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.25rem;
+  gap: 0.24rem;
   color: var(--primary);
-  font-size: 0.75rem;
+  font-size: 0.77rem;
   font-weight: 600;
 }
 
 .pricing-footnote {
-  margin: 1rem 0 0;
+  margin: 1.1rem 0 0;
   color: var(--muted);
   font-size: 0.76rem;
   line-height: 1.55;
 }
 
-/* 目录加载中的骨架占位（M4：加载态不闪现兜底价格）。 */
+/* 目录加载中的骨架占位（加载态不闪现兜底价格） */
 .pricing-skeleton-line {
   display: block;
   border-radius: 6px;
@@ -635,20 +579,20 @@
 
 .pricing-skeleton-amount {
   width: 6.2rem;
-  height: 1.95rem;
+  height: 2.15rem;
 }
 
 .pricing-skeleton-cta {
-  height: 2.25rem;
+  height: 2.45rem;
 }
 
 .pricing-skeleton-label {
   width: 4.5rem;
-  height: 0.68rem;
+  height: 0.7rem;
 }
 
 .pricing-tier-features li .pricing-skeleton-line {
-  height: 0.72rem;
+  height: 0.74rem;
   width: 62%;
   margin: 0.14rem 0;
 }
@@ -665,13 +609,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pricing-tier,
-  .pricing-tier-highlight,
-  .pricing-matrix-chevron {
+  .pricing-tier-highlight {
     transition: none;
   }
 
   .pricing-tier:hover,
-  .pricing-tier-highlight,
   .pricing-tier-highlight:hover {
     transform: none;
   }

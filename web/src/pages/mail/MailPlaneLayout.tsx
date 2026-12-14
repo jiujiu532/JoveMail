@@ -11,7 +11,6 @@ type MailPlaneLayoutProps = {
   middle?: ReactNode;
   right?: ReactNode;
   workspace?: ReactNode;
-  emptyStage?: ReactNode;
   mobileStep?: MailPlaneMobileStep;
 };
 
@@ -20,28 +19,20 @@ export function MailPlaneLayout({
   middle,
   right,
   workspace,
-  emptyStage,
   mobileStep = 'mailboxes'
 }: MailPlaneLayoutProps) {
-  const isEmptyStage = Boolean(emptyStage);
-  const layoutClass = isEmptyStage
-    ? 'inbox-layout inbox-layout-empty-stage'
-    : workspace
-      ? 'inbox-layout inbox-layout-workspace'
-      : 'inbox-layout';
+  const layoutClass = workspace
+    ? 'inbox-layout inbox-layout-workspace'
+    : 'inbox-layout';
 
   return (
     <div className={layoutClass}>
       <section
-        className={`panel inbox-column inbox-mailbox-column ${!isEmptyStage && mobileStep !== 'mailboxes' ? 'inbox-drilldown-hidden' : ''}`}
+        className={`panel inbox-column inbox-mailbox-column ${mobileStep !== 'mailboxes' ? 'inbox-drilldown-hidden' : ''}`}
       >
         {left}
       </section>
-      {isEmptyStage ? (
-        <section className="panel inbox-empty-stage-pane" aria-live="polite">
-          {emptyStage}
-        </section>
-      ) : workspace ? (
+      {workspace ? (
         <div className={`inbox-workspace-pane ${mobileStep === 'mailboxes' ? 'inbox-drilldown-hidden' : ''}`}>
           {workspace}
         </div>

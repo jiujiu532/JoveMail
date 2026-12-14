@@ -1025,8 +1025,7 @@
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--soft) 42%, transparent), transparent 42%);
+  background: transparent;
 }
 
 .remote-account-card {
@@ -3374,22 +3373,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
-  padding: 0.5rem 0.75rem;
-  border-top: 1px solid color-mix(in srgb, var(--focus) 20%, var(--border));
+  padding: 0.48rem 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   border-radius: 0 0 calc(0.75rem - 1px) calc(0.75rem - 1px);
-  background: color-mix(in srgb, var(--focus-soft) 46%, var(--panel));
-  animation: toolbar-selection-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+  transition: background-color 160ms ease, border-color 160ms ease;
 }
 
-@keyframes toolbar-selection-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.console-list-toolbar.is-selection-mode .toolbar-selection-row,
+.external-toolbar-box.is-selection-mode .toolbar-selection-row {
+  border-top-color: color-mix(in srgb, var(--focus) 22%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 46%, var(--panel));
 }
 
 .toolbar-selection-left {
@@ -3406,11 +3400,20 @@
   height: 1.75rem;
   padding: 0 0.6rem;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--focus) 14%, var(--panel));
-  color: var(--focus);
+  background: color-mix(in srgb, var(--soft) 86%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  color: var(--muted);
   font-size: 0.78rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.console-list-toolbar.is-selection-mode .toolbar-selection-badge,
+.external-toolbar-box.is-selection-mode .toolbar-selection-badge {
+  border-color: color-mix(in srgb, var(--focus) 28%, transparent);
+  background: color-mix(in srgb, var(--focus) 14%, var(--panel));
+  color: var(--focus);
 }
 
 .toolbar-selection-right {

@@ -139,16 +139,25 @@ export function ConnectionMessagePanel({
   const [previewOn, setPreviewOn] = useState(() => previewAvailable);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    setSelectedId(null);
-    setCheckedIds(new Set());
-  }, [debouncedSearch, sourceMode, folder, connection.id]);
+  // 渲染期同步重置选中态与分享条，避免连接切换时残留旧 selectedId 闪现一帧并触发无效详情请求
+  const [prevConnId, setPrevConnId] = useState(connection.id);
+  if (prevConnId !== connection.id) {
+    setPrevConnId(connection.id);
+    if (selectedId !== null) setSelectedId(null);
+    if (checkedIds.size > 0) setCheckedIds(new Set());
+    if (shareLink !== null) setShareLink(null);
+    if (searchQ !== '') setSearchQ('');
+  }
 
-  useEffect(() => {
-    setShareLink(null);
-  }, [connection.id]);
+  const scopeKey = `${connection.id}:${sourceMode}:${folder}:${debouncedSearch}`;
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
+  if (prevScopeKey !== scopeKey) {
+    setPrevScopeKey(scopeKey);
+    if (selectedId !== null) setSelectedId(null);
+    if (checkedIds.size > 0) setCheckedIds(new Set());
+  }
 
-  // 纯滚轮无限加载，去掉底部分页器
+  // 纯滚轮无限加载，去掉底部分页器；增加 staleTime 避免切回已看过的账号时反复触发闪烁重刷
   const messages = useInfiniteQuery({
     queryKey: [
       ...remoteMailboxKeys.messages(connection.id),
@@ -156,6 +165,7 @@ export function ConnectionMessagePanel({
       folder,
       debouncedSearch
     ] as const,
+    staleTime: 15_000,
     initialPageParam: 1,
     queryFn: async ({ pageParam }) => {
       if (sourceMode === 'live') {
@@ -245,6 +255,17 @@ export function ConnectionMessagePanel({
   }, [previewActive, selectedId, list, sourceMode]);
 
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = messages;
+
+  // 延迟 160ms 再显示加载态，彻底消除快速切换账号时「加载中 ↔ 空态」瞬时跳变闪烁
+  const [showSlowLoading, setShowSlowLoading] = useState(false);
+  useEffect(() => {
+    if (!messages.isLoading) {
+      setShowSlowLoading(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setShowSlowLoading(true), 160);
+    return () => window.clearTimeout(timer);
+  }, [messages.isLoading, scopeKey]);
 
   useEffect(() => {
     if (previewActive || !hasNextPage || isFetchingNextPage) return undefined;
@@ -588,7 +609,7 @@ export function ConnectionMessagePanel({
               <div className="min-w-0 flex-1">
                 <div className="inbox-header-title-row">
                   <h2>{text.inbox.messages}</h2>
-                  {totalCount > 0 ? <span className="inbox-header-count">{totalCount}</span> : null}
+                  <span className="inbox-header-count">{totalCount}</span>
                   <span className="remote-proto-pill">{protocolLabel}</span>
                 </div>
                 <p className="truncate">{connection.address}</p>
@@ -616,8 +637,8 @@ export function ConnectionMessagePanel({
                 ) : null}
                 <IconButton
                   title={text.placeholders.syncHint || text.placeholders.syncNew}
-                  disabled={syncNow.isPending || messages.isFetching}
-                  className={syncNow.isPending || messages.isFetching ? 'is-refetching' : ''}
+                  disabled={syncNow.isPending || (sourceMode === 'live' && messages.isFetching)}
+                  className={syncNow.isPending || (sourceMode === 'live' && messages.isFetching) ? 'is-refetching' : ''}
                   onClick={() => {
                     if (sourceMode === 'live') void messages.refetch();
                     else syncNow.mutate();
@@ -773,7 +794,7 @@ export function ConnectionMessagePanel({
           {messages.isError ? (
             <PaneEmpty title={messages.error.message} />
           ) : messages.isLoading ? (
-            <PaneEmpty title={text.common.loading} />
+            showSlowLoading ? <PaneEmpty title={text.common.loading} /> : <div className="remote-pane-empty remote-pane-empty-fill" aria-busy="true" />
           ) : list.length === 0 ? (
             <PaneEmpty
               title={sourceMode === 'live' ? rm.emptyLiveTitle : rm.emptyImportedTitle}
