@@ -1,10 +1,13 @@
-import { MailOpen, Paperclip } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Copy, Download, MailOpen, Paperclip } from 'lucide-react';
 import type { AttachmentMetadata, MessageDetail } from '../api';
+import { copy } from '../lib/clipboard';
 import { extractCode } from '../lib/display';
 import { VerificationCodeCopyButton } from '../lib/VerificationCodeCopyButton';
 import { buildEmailSrcDoc } from '../lib/emailHtml';
 import { useText } from '../locales';
-import { EmptyState, SenderBrandAvatar } from '../components/shared';
+import { useAppStore } from '../store';
+import { EmptyState, IconButton, SenderBrandAvatar } from '../components/shared';
 
 export function MessageDrawer({
   message,
@@ -20,6 +23,12 @@ export function MessageDrawer({
   onRetry?: () => void;
 }) {
   const text = useText();
+  const language = useAppStore((s) => s.language);
+  const [bodyMode, setBodyMode] = useState<'html' | 'text'>('html');
+
+  useEffect(() => {
+    setBodyMode('html');
+  }, [message?.id]);
 
   if (loading) return <MessageDetailSkeleton label={text.common.loading} />;
   if (error) return <MessageDetailError label={readErrorMessage(error)} actionLabel={text.common.retry} onRetry={onRetry} />;
@@ -37,47 +46,110 @@ export function MessageDrawer({
   }
   const code = extractCode(message);
   const hasHtml = Boolean(message.html_content?.trim());
+  const hasText = Boolean(message.text_content?.trim());
+  const showHtml = hasHtml && (bodyMode === 'html' || !hasText);
+  const plainCopySource = (message.text_content || '').trim();
+  const fromLine = message.from_name && message.from_address && message.from_name !== message.from_address
+    ? `${message.from_name} <${message.from_address}>`
+    : (message.from_name || message.from_address || 'unknown');
+
   return (
     <aside className="panel mail-detail-panel">
       {onBack && (
         <button className="btn-ghost inbox-mobile-back" type="button" onClick={onBack}>
+          <ArrowLeft size={14} aria-hidden="true" />
           {text.inbox.backToMessages}
         </button>
       )}
       <div className="panel-header">
-        <div className="mail-detail-title-row">
+        <div className="mail-detail-title-row min-w-0 flex-1">
           <SenderBrandAvatar fromAddress={message.from_address} fromName={message.from_name} size="lg" className="mail-detail-avatar" />
-          <div className="min-w-0">
-            <h2 className="truncate">{message.subject || text.common.noSubject}</h2>
-            <p className="truncate">{message.from_name || message.from_address}</p>
+          <div className="min-w-0 flex-1">
+            <h2 className="mail-detail-subject truncate" title={message.subject || text.common.noSubject}>
+              {message.subject || text.common.noSubject}
+            </h2>
+            <p className="truncate" title={fromLine}>{fromLine}</p>
           </div>
         </div>
+        <div className="mail-detail-header-actions">
+          {plainCopySource ? (
+            <IconButton
+              title={language === 'zh-CN' ? '复制正文' : 'Copy text'}
+              onClick={(event) => {
+                void copy(plainCopySource, { event, toastMessage: text.common.copied });
+              }}
+            >
+              <Copy size={15} aria-hidden="true" />
+            </IconButton>
+          ) : null}
+          <span className="message-download-row inline-flex items-center">
+            <a
+              className="btn-secondary btn-sm mail-detail-eml-btn"
+              href={`/api/email/${message.id}/raw`}
+              target="_blank"
+              rel="noreferrer"
+              title={text.inbox.downloadEml}
+            >
+              <Download size={13} aria-hidden="true" />
+              {text.inbox.downloadEml}
+            </a>
+          </span>
+        </div>
       </div>
-      <div className="mb-3 grid gap-1 text-xs text-[var(--muted)]">
-        <div>{text.shared.to}: {message.recipient}</div>
-        <div>{new Date(message.created_at).toLocaleString()}</div>
+
+      <div className="mail-detail-meta-bar">
+        <div className="mail-detail-meta-row">
+          <span className="mail-detail-meta-chip truncate" title={message.recipient}>
+            <span className="truncate">{text.shared.to}: {message.recipient}</span>
+          </span>
+          <span className="mail-detail-meta-badges">
+            {hasHtml && hasText ? (
+              <span className="mail-mode-switch" role="group" aria-label={language === 'zh-CN' ? '正文视图' : 'Body view'}>
+                <button
+                  type="button"
+                  className={showHtml ? 'is-active' : ''}
+                  onClick={() => setBodyMode('html')}
+                >
+                  HTML
+                </button>
+                <button
+                  type="button"
+                  className={!showHtml ? 'is-active' : ''}
+                  onClick={() => setBodyMode('text')}
+                >
+                  {language === 'zh-CN' ? '纯文本' : 'Text'}
+                </button>
+              </span>
+            ) : null}
+            <time className="mail-detail-meta-time">{new Date(message.created_at).toLocaleString(language)}</time>
+          </span>
+        </div>
+        {code ? (
+          <div className="mail-detail-code-banner">
+            <span className="mail-detail-code-label">{language === 'zh-CN' ? '识别验证码' : 'Verification code'}</span>
+            <VerificationCodeCopyButton code={code} />
+          </div>
+        ) : null}
       </div>
-      {code && <div className="message-code-row"><VerificationCodeCopyButton code={code} /></div>}
-      <div className="message-download-row mb-3" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <a className="btn-secondary btn-sm" href={`/api/email/${message.id}/raw`} target="_blank" rel="noreferrer">
-          {text.inbox.downloadEml}
-        </a>
-      </div>
+
       {message.attachments && message.attachments.length > 0 && <MessageAttachmentList attachments={message.attachments} />}
-      {hasHtml ? (
-        <iframe
-          className="message-frame"
-          title={`${text.inbox.messages}: ${message.subject || text.common.noSubject}`}
-          aria-label={`${text.inbox.messages}: ${message.subject || text.common.noSubject}`}
-          sandbox="allow-downloads"
-          referrerPolicy="no-referrer"
-          srcDoc={buildEmailSrcDoc(message.html_content || '')}
-        />
-      ) : message.text_content ? (
-        <div className="message-rendered-text">{message.text_content}</div>
-      ) : (
-        <EmptyState label={text.inbox.empty} />
-      )}
+
+      <div className="mail-detail-body-wrap">
+        {showHtml ? (
+          <iframe
+            className="message-frame"
+            title={`${text.inbox.messages}: ${message.subject || text.common.noSubject}`}
+            aria-label={`${text.inbox.messages}: ${message.subject || text.common.noSubject}`}
+            sandbox="allow-downloads"
+            referrerPolicy="no-referrer"
+            srcDoc={buildEmailSrcDoc(message.html_content || '')}
+          />
+        ) : hasText ? (
+          <div className="message-rendered-text">{message.text_content}</div>
+        ) : (
+          <EmptyState variant="fill" label={text.inbox.empty} />
+        )}
+      </div>
     </aside>
   );
 }

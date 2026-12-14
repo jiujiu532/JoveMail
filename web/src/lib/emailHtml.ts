@@ -11,22 +11,41 @@ const EMAIL_FRAME_CSS = `
   body {
     min-height: 100%;
     margin: 0;
-    background: #f4f6f8;
-    color: #1f2937;
-    font-family: Arial, Helvetica, sans-serif;
+    background: #fdfbf7;
+    color: #1f1d1a;
+    font-family: "Public Sans", "Noto Sans SC", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     font-size: 14px;
-    line-height: 1.5;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
   }
 
   body {
-    padding: 16px;
+    padding: 18px 20px 28px;
   }
 
   .email-root {
     width: 100%;
-    max-width: 760px;
+    max-width: 720px;
     margin: 0 auto;
-    background: #ffffff;
+    background: transparent;
+    overflow-wrap: anywhere;
+  }
+
+  .email-root h1,
+  .email-root h2,
+  .email-root h3 {
+    margin-top: 0;
+    color: #1a1815;
+    line-height: 1.35;
+  }
+
+  .email-root p {
+    margin: 0 0 12px;
+  }
+
+  .email-root pre,
+  .email-root code {
+    font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
 
   table {
@@ -44,12 +63,14 @@ const EMAIL_FRAME_CSS = `
   }
 
   a {
-    color: #2563eb;
+    color: #b4532a;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
   }
 
   @media (max-width: 640px) {
     body {
-      padding: 10px;
+      padding: 12px 14px 20px;
     }
 
     .email-root {

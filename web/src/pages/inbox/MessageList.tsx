@@ -1,8 +1,8 @@
-import { forwardRef, memo } from 'react';
+import { forwardRef, memo, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronDown, MailOpen } from 'lucide-react';
 import type { MessageSummary } from '../../api';
-import { EmptyState, PaginationControls, SenderBrandAvatar } from '../../components/shared';
+import { EmptyState, SenderBrandAvatar } from '../../components/shared';
 import { extractCode, relativeTime } from '../../lib/display';
 import { VerificationCodeCopyButton } from '../../lib/VerificationCodeCopyButton';
 import { mailListVariants, mailRowVariants } from './utils';
@@ -13,18 +13,18 @@ type MessageListProps = {
   email: string;
   items: MessageSummary[];
   total: number;
-  page: number;
-  totalPages: number;
   selectedID: string;
   pulseIds: Set<string>;
   isLoading: boolean;
   isFetching: boolean;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
   emptyLabel?: string;
   error: unknown;
   onRetry: () => void;
   shouldReduceMotion: boolean;
   onSelectMessage: (id: string) => void;
-  onPageChange: (page: number) => void;
+  onLoadMore?: () => void;
 };
 
 export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function MessageList({
@@ -32,20 +32,46 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
   email,
   items,
   total: _total,
-  page,
-  totalPages,
   selectedID,
   pulseIds,
   isLoading,
   isFetching,
+  hasMore = false,
+  isLoadingMore = false,
   emptyLabel = text.inbox.empty,
   error,
   onRetry,
   shouldReduceMotion,
   onSelectMessage,
-  onPageChange
+  onLoadMore
 }, ref) {
   const showInitialSkeleton = Boolean(email && !error && isLoading && items.length === 0);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  // 纯滚轮连续加载：滚近底部哨兵自动拉取后续邮件，无页码分页条
+  useEffect(() => {
+    if (!hasMore || isLoadingMore || !onLoadMore) return undefined;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onLoadMore();
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, isLoadingMore, onLoadMore, items.length]);
+
+  const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    if (!hasMore || isLoadingMore || !onLoadMore) return;
+    const el = event.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+      onLoadMore();
+    }
+  };
 
   return (
     <div className="inbox-list-section inbox-message-list-section">
@@ -57,6 +83,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
         animate="show"
         role="list"
         aria-busy={isFetching || showInitialSkeleton || undefined}
+        onScroll={handleScroll}
       >
         {items.map((message) => (
           <MessageRow
@@ -73,14 +100,12 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
         {showInitialSkeleton && <MessageListSkeleton label={text.common.loading} />}
         {email && !error && !isLoading && items.length === 0 && <EmptyState variant="fill" label={emptyLabel} />}
         {!email && <EmptyState variant="fill" label={text.inbox.start} />}
+        {email && hasMore && (
+          <div ref={sentinelRef} className="mail-scroll-sentinel" aria-live="polite">
+            {isLoadingMore ? <span>{text.common.loading}</span> : null}
+          </div>
+        )}
       </motion.div>
-      {email && (
-        <PaginationControls
-          page={page}
-          totalPages={totalPages}
-          onPageChange={onPageChange}
-        />
-      )}
     </div>
   );
 });

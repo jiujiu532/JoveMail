@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useReducedMotion } from 'framer-motion';
 import { LockKeyhole, Mail, Paperclip, Unlock } from 'lucide-react';
 import { toast } from 'sonner';
@@ -159,15 +159,18 @@ function LockedShare({
 function SharedMailbox({ token, data, accessKey }: { token: string; data: PublicSharedMailbox; accessKey: string }) {
   const text = useText();
   const shouldReduceMotion = useReducedMotion();
-  const [page, setPage] = useState(1);
   const [selectedID, setSelectedID] = useState('');
   const [mobileStep, setMobileStep] = useState<'messages' | 'detail'>('messages');
   const emptyPulseIds = useMemo(() => new Set<string>(), []);
   const email = data.mailbox.email;
 
-  const messages = useQuery({
-    queryKey: ['shared-mailbox-messages', token, accessKey, page],
-    queryFn: () => api<PaginatedResponse<MessageSummary>>(sharedMailboxMessagesPath(token, accessKey, page)),
+  const messages = useInfiniteQuery({
+    queryKey: ['shared-mailbox-messages', token, accessKey],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      api<PaginatedResponse<MessageSummary>>(sharedMailboxMessagesPath(token, accessKey, pageParam)),
+    getNextPageParam: (lastPage) =>
+      lastPage.page < Math.max(1, lastPage.total_pages || 1) ? lastPage.page + 1 : undefined,
     retry: false
   });
   const detail = useQuery({
@@ -177,8 +180,20 @@ function SharedMailbox({ token, data, accessKey }: { token: string; data: Public
     retry: false
   });
 
-  const items = messages.data?.items || [];
-  const total = messages.data?.total ?? data.mailbox.message_count ?? items.length;
+  const items = useMemo(() => {
+    const pages = messages.data?.pages || [];
+    const seen = new Set<string>();
+    const out: MessageSummary[] = [];
+    for (const p of pages) {
+      for (const item of p.items || []) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [messages.data?.pages]);
+  const total = messages.data?.pages?.[0]?.total ?? data.mailbox.message_count ?? items.length;
 
   return (
     <div className="shared-mailbox-layout">
@@ -203,12 +218,12 @@ function SharedMailbox({ token, data, accessKey }: { token: string; data: Public
             email={email}
             items={items}
             total={total}
-            page={messages.data?.page || page}
-            totalPages={messages.data?.total_pages || 1}
             selectedID={selectedID}
             pulseIds={emptyPulseIds}
             isLoading={messages.isLoading}
             isFetching={messages.isFetching}
+            hasMore={Boolean(messages.hasNextPage)}
+            isLoadingMore={messages.isFetchingNextPage}
             error={messages.error}
             onRetry={() => messages.refetch()}
             shouldReduceMotion={Boolean(shouldReduceMotion)}
@@ -217,10 +232,10 @@ function SharedMailbox({ token, data, accessKey }: { token: string; data: Public
               setSelectedID(nextID);
               if (nextID) setMobileStep('detail');
             }}
-            onPageChange={(nextPage) => {
-              setSelectedID('');
-              setPage(nextPage);
-              setMobileStep('messages');
+            onLoadMore={() => {
+              if (messages.hasNextPage && !messages.isFetchingNextPage) {
+                void messages.fetchNextPage();
+              }
             }}
           />
         )}

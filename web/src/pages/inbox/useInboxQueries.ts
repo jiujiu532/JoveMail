@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { DomainAvailability, MailboxInfo, MailboxStats, MessageDetail, MessageSummary, PaginatedResponse, PublicDomainItem } from '../../api';
 import { api } from '../../api';
@@ -58,7 +59,6 @@ type InboxQueriesOptions = {
   email: string;
   mailboxQuery: string;
   mailboxPage: number;
-  emailPage: number;
   selectedID: string;
 };
 
@@ -68,7 +68,6 @@ export function useInboxQueries({
   email,
   mailboxQuery,
   mailboxPage,
-  emailPage,
   selectedID
 }: InboxQueriesOptions) {
   const mailboxesInterval = useVisibleRefetchInterval(30000);
@@ -98,12 +97,13 @@ export function useInboxQueries({
     refetchInterval: mailboxesInterval
   });
 
+  // 第 1 页沿用单页查询键以完整保留 SSE 并发去重契约；滚动触底时按需追加后续页实现无分页纯滚轮浏览
   const emails = useQuery({
-    queryKey: ['emails', email, emailPage, apiKey],
+    queryKey: ['emails', email, 1, apiKey],
     queryFn: () => {
       const params = new URLSearchParams({
         email,
-        page: String(emailPage),
+        page: '1',
         per_page: String(EMAIL_PAGE_SIZE)
       });
       return api<PaginatedResponse<MessageSummary>>(`/api/emails?${params.toString()}`, { apiKey });
@@ -113,6 +113,54 @@ export function useInboxQueries({
     refetchInterval: emailsInterval
   });
 
+  const [extraEmailItems, setExtraEmailItems] = useState<MessageSummary[]>([]);
+  const [loadedEmailPage, setLoadedEmailPage] = useState(1);
+  const [isLoadingMoreEmails, setIsLoadingMoreEmails] = useState(false);
+  const loadMoreSeqRef = useRef(0);
+
+  useEffect(() => {
+    loadMoreSeqRef.current += 1;
+    setExtraEmailItems([]);
+    setLoadedEmailPage(1);
+    setIsLoadingMoreEmails(false);
+  }, [email, apiKey]);
+
+  const firstPageItems = useMemo(() => emails.data?.items || [], [emails.data?.items]);
+  const totalEmailPages = emails.data?.total_pages ?? 1;
+  const emailTotal = emails.data?.total ?? firstPageItems.length;
+  const hasMoreEmails = Boolean(
+    email &&
+    emails.data &&
+    (totalEmailPages > loadedEmailPage || (firstPageItems.length + extraEmailItems.length < emailTotal))
+  );
+
+  const loadMoreEmails = useCallback(() => {
+    if (!email || !hasMoreEmails || isLoadingMoreEmails) return;
+    const nextPage = loadedEmailPage + 1;
+    const seq = loadMoreSeqRef.current;
+    setIsLoadingMoreEmails(true);
+    const params = new URLSearchParams({
+      email,
+      page: String(nextPage),
+      per_page: String(EMAIL_PAGE_SIZE)
+    });
+    void api<PaginatedResponse<MessageSummary>>(`/api/emails?${params.toString()}`, { apiKey })
+      .then((res) => {
+        if (loadMoreSeqRef.current !== seq) return;
+        const incoming = res.items || [];
+        setExtraEmailItems((prev) => [...prev, ...incoming]);
+        setLoadedEmailPage(nextPage);
+      })
+      .catch(() => {
+        // 静默结束加载态，用户再次滚底可重试
+      })
+      .finally(() => {
+        if (loadMoreSeqRef.current === seq) {
+          setIsLoadingMoreEmails(false);
+        }
+      });
+  }, [apiKey, email, hasMoreEmails, isLoadingMoreEmails, loadedEmailPage]);
+
   const detail = useQuery({
     queryKey: ['email-detail', selectedID, apiKey],
     queryFn: () => api<MessageDetail>(`/api/email/${selectedID}`, { apiKey }),
@@ -120,7 +168,17 @@ export function useInboxQueries({
   });
 
   const mailboxItems = mailboxes.data?.items || [];
-  const emailItems = emails.data?.items || [];
+  const emailItems = useMemo(() => {
+    if (extraEmailItems.length === 0) return firstPageItems;
+    const seen = new Set<string>();
+    const out: MessageSummary[] = [];
+    for (const item of [...firstPageItems, ...extraEmailItems]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    return out;
+  }, [firstPageItems, extraEmailItems]);
 
   return {
     domains,
@@ -130,7 +188,10 @@ export function useInboxQueries({
     detail,
     mailboxItems,
     emailItems,
+    hasMoreEmails,
+    isLoadingMoreEmails,
+    loadMoreEmails,
     mailboxTotal: mailboxes.data?.total ?? mailboxItems.length,
-    emailTotal: emails.data?.total ?? emailItems.length
+    emailTotal
   };
 }

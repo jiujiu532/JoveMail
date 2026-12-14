@@ -9,7 +9,6 @@ export function useMailboxSelection({ email }: MailboxSelectionOptions) {
   const [mailboxSearch, setMailboxSearch] = useState('');
   const mailboxQuery = useDeferredValue(mailboxSearch.trim());
   const [mailboxPage, setMailboxPage] = useState(1);
-  const [emailPage, setEmailPage] = useState(1);
   const [selectedID, setSelectedID] = useState('');
   const [pulseIds, setPulseIds] = useState<Set<string>>(new Set());
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
@@ -20,20 +19,13 @@ export function useMailboxSelection({ email }: MailboxSelectionOptions) {
   }, [mailboxQuery]);
 
   useEffect(() => {
-    setEmailPage(1);
     setSelectedID('');
     setPulseIds(new Set());
     prevIdsRef.current = new Set();
   }, [email]);
 
-  useEffect(() => {
-    setPulseIds(new Set());
-    prevIdsRef.current = new Set();
-  }, [emailPage]);
-
   const resetAfterGenerate = useCallback(() => {
     setSelectedID('');
-    setEmailPage(1);
     setMailboxPage(1);
     setMailboxSearch('');
   }, []);
@@ -73,13 +65,11 @@ export function useMailboxSelection({ email }: MailboxSelectionOptions) {
     mailboxSearch,
     mailboxQuery,
     mailboxPage,
-    emailPage,
     selectedID,
     pulseIds,
     confirmingId,
     setMailboxSearch,
     setMailboxPage,
-    setEmailPage,
     setSelectedID,
     setConfirmingId,
     resetAfterGenerate,

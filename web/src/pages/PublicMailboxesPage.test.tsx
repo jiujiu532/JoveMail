@@ -124,6 +124,24 @@ describe('PublicMailboxesPage', () => {
     return target!;
   }
 
+  function sourceTrigger() {
+    const trigger = container.querySelector<HTMLButtonElement>('.public-source-select button[aria-haspopup="listbox"]');
+    expect(trigger, 'public source dropdown trigger').not.toBeNull();
+    return trigger!;
+  }
+
+  function pickSource(label: string) {
+    act(() => {
+      sourceTrigger().click();
+    });
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    const option = options.find((item) => item.textContent?.includes(label));
+    expect(option, `source option ${label}`).toBeDefined();
+    act(() => {
+      option!.click();
+    });
+  }
+
   async function settle() {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   }
@@ -157,13 +175,7 @@ describe('PublicMailboxesPage', () => {
 
   it('does not render a secret input for guerrilla none-mode', async () => {
     await renderPage();
-    const guerrilla = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Guerrilla')
-    );
-    expect(guerrilla).toBeTruthy();
-    await act(async () => {
-      guerrilla?.click();
-    });
+    pickSource('Guerrilla');
     expect(container.querySelector('input[type="password"]')).toBeNull();
     expect(container.querySelector('input[type="text"][name="secret"]')).toBeNull();
     expect(container.textContent).not.toContain('保存密钥');
@@ -173,13 +185,7 @@ describe('PublicMailboxesPage', () => {
 
   it('keeps buy disabled and explains the missing key for gptmail', async () => {
     await renderPage();
-    const gptmail = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('GPTMail')
-    );
-    expect(gptmail).toBeTruthy();
-    await act(async () => {
-      gptmail?.click();
-    });
+    pickSource('GPTMail');
     await flush();
     expect(container.textContent).toContain('先保存我的密钥再买');
     const buy = Array.from(container.querySelectorAll('button')).find((button) =>
@@ -191,13 +197,7 @@ describe('PublicMailboxesPage', () => {
 
   it('keeps site-key draw disabled when the site credential is missing', async () => {
     await renderPage();
-    const yyds = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('YYDS')
-    );
-    expect(yyds).toBeTruthy();
-    await act(async () => {
-      yyds?.click();
-    });
+    pickSource('YYDS');
     await flush();
     expect(container.textContent).toContain('本站密钥未配置');
     const buy = Array.from(container.querySelectorAll('button')).find((button) =>
@@ -210,7 +210,7 @@ describe('PublicMailboxesPage', () => {
   it('uses the source minimum and public box quota, not the public domain quota', async () => {
     client.setQueryData(queryKeys.publicSources, { ...SOURCE_CATALOG, buy_min: 3 });
     await renderPage();
-    act(() => button('Guerrilla').click());
+    pickSource('Guerrilla');
     expect(container.textContent).toContain('本次可申请 3–5');
     expect(container.textContent).toContain('今日可建 不限');
     expect(button('抽取 3 只').disabled).toBe(false);
@@ -224,7 +224,7 @@ describe('PublicMailboxesPage', () => {
 
   it('retains the entered quantity and selected credential until the user corrects the order', async () => {
     await renderPage();
-    act(() => button('YYDS').click());
+    pickSource('YYDS');
     act(() => button(zhCN.placeholders.publicUseMine).click());
     const count = container.querySelector<HTMLInputElement>('input[type="number"]')!;
     const change = (value: string) => act(() => {
@@ -249,7 +249,7 @@ describe('PublicMailboxesPage', () => {
     client.setQueryData(queryKeys.publicSources, { ...SOURCE_CATALOG, buy_min: 2 });
     purchasePublicCatalog.mockRejectedValueOnce(new ApiError('source busy', 503, { kind: 'http' }));
     await renderPage();
-    act(() => button('Guerrilla').click());
+    pickSource('Guerrilla');
     await act(async () => button('抽取 2 只').click());
     await settle();
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(zhCN.placeholders.publicErrBusy);
@@ -261,7 +261,7 @@ describe('PublicMailboxesPage', () => {
     if (cause === 'connection lost') purchasePublicCatalog.mockRejectedValueOnce(new TypeError('offline'));
     else purchasePublicCatalog.mockResolvedValueOnce({ items: [{ id: 1 }, { id: 1 }] });
     await renderPage();
-    act(() => button('Guerrilla').click());
+    pickSource('Guerrilla');
     await act(async () => button('抽取 2 只').click());
     await settle();
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(zhCN.placeholders.buyUnconfirmed);
@@ -275,7 +275,7 @@ describe('PublicMailboxesPage', () => {
     client.setQueryData(queryKeys.publicMailboxes, [{ id: 1, address: 'old@example.test' }]);
     listPublicSources.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ ...SOURCE_CATALOG, items: [] });
     await renderPage();
-    act(() => button('Guerrilla').click());
+    pickSource('Guerrilla');
     await act(async () => client.invalidateQueries({ queryKey: queryKeys.publicSources }));
     await settle();
     expect(container.textContent).toContain('公共源加载失败');
@@ -294,7 +294,7 @@ describe('PublicMailboxesPage', () => {
     const row = { ...SOURCE_CATALOG.items[2], site_configured: true };
     client.setQueryData(queryKeys.publicSources, { ...SOURCE_CATALOG, items: [row] });
     await renderPage();
-    act(() => button('YYDS').click());
+    pickSource('YYDS');
     expect(button('抽取').disabled).toBe(false);
     act(() => client.setQueryData(queryKeys.publicSources, {
       ...SOURCE_CATALOG, items: [{ ...row, credential_mode: 'user_only' }]
@@ -302,20 +302,17 @@ describe('PublicMailboxesPage', () => {
     await settle();
     expect(container.textContent).toContain('请重新选择');
     expect(purchasePublicCatalog).not.toHaveBeenCalled();
-    act(() => button('YYDS').click());
+    pickSource('YYDS');
     expect(button('抽取').disabled).toBe(false);
   });
 
   it('renews public sources and quota only, stops on failure and never substitutes a different origin', async () => {
     vi.useFakeTimers();
     await renderPage();
-    act(() => button('YYDS').click());
+    pickSource('YYDS');
     act(() => button(zhCN.placeholders.publicUseMine).click());
-    const [count, ttl] = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'));
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(ttl, '6');
-      ttl.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    const count = container.querySelector<HTMLInputElement>('input[type="number"]')!;
+    expect(container.querySelectorAll('input[type="number"]')).toHaveLength(1);
     count.focus();
     const advance = async (ms: number) => {
       await act(async () => vi.advanceTimersByTimeAsync(ms));
@@ -328,7 +325,6 @@ describe('PublicMailboxesPage', () => {
       expect(button('抽取').disabled).toBe(false);
       expect(button(zhCN.placeholders.publicUseMine).getAttribute('aria-pressed')).toBe('true');
       expect(document.activeElement).toBe(count);
-      expect(ttl.value).toBe('6');
     }
     await advance(5_000);
     listPublicSources.mockRejectedValueOnce(new Error('offline'));
@@ -359,32 +355,32 @@ describe('PublicMailboxesPage', () => {
     await act(async () => button(zhCN.common.retry).click());
     await settle();
     expect(listPublicSources).toHaveBeenCalledOnce();
-    expect(button('Guerrilla')).toBeDefined();
+    expect(sourceTrigger()).toBeDefined();
     expect(purchasePublicCatalog).not.toHaveBeenCalled();
   });
 
-  it('keeps keyboard focus on a source during renewal without accepting a stale selection', async () => {
+  it('keeps keyboard focus on source dropdown during renewal without accepting a stale selection', async () => {
     await renderPage();
-    const choice = button('Guerrilla');
-    choice.focus();
+    const trigger = sourceTrigger();
+    trigger.focus();
     let finish!: (data: PublicSourcesResponse) => void;
     listPublicSources.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     act(() => client.setQueryData(queryKeys.publicSources, SOURCE_CATALOG, { updatedAt: Date.now() - 20_000 }));
     await settle();
-    expect(document.activeElement).toBe(choice);
-    act(() => choice.click());
+    expect(trigger.disabled).toBe(true);
+    act(() => trigger.click());
     expect(container.querySelector('input[type="number"]')).toBeNull();
     await act(async () => finish(SOURCE_CATALOG));
     await settle();
-    expect(document.activeElement).toBe(choice);
-    act(() => choice.click());
+    expect(trigger.disabled).toBe(false);
+    pickSource('Guerrilla');
     expect(button('抽取').disabled).toBe(false);
     expect(purchasePublicCatalog).not.toHaveBeenCalled();
   });
 
   it('keeps a focused count while the source list refreshes and requires current rules', async () => {
     await renderPage();
-    act(() => button('Guerrilla').click());
+    pickSource('Guerrilla');
     const count = container.querySelector<HTMLInputElement>('input[type="number"]')!;
     count.focus();
     let finish!: (data: PublicSourcesResponse) => void;
@@ -414,7 +410,7 @@ describe('PublicMailboxesPage', () => {
 
   it('does not allow a purchase when the plane switch is missing or failed with cached data', async () => {
     await renderPage();
-    act(() => button('Guerrilla').click());
+    pickSource('Guerrilla');
     useMailPlanes.mockReturnValue({ ...mailPlanesResult(OPEN_PLANES), isError: true });
     await renderPage();
     expect(container.textContent).toContain(zhCN.placeholders.buyRulesFailed);

@@ -16,7 +16,7 @@ import { InboxActions } from './inbox/InboxActions';
 import { InboxComposer } from './inbox/InboxComposer';
 import { MailboxGenerationReceipt } from './inbox/MailboxGenerationReceipt';
 import { MailboxList } from './inbox/MailboxList';
-import { MailboxStatsBar } from './inbox/MailboxStatsBar';
+import { MailboxStatsAlert, MailboxStatsBar } from './inbox/MailboxStatsBar';
 import { MessageList } from './inbox/MessageList';
 import { MessagePreviewPane } from './inbox/MessagePreviewPane';
 import { useActiveMailboxStream } from './inbox/useActiveMailboxStream';
@@ -59,13 +59,11 @@ export function InboxPage() {
     mailboxSearch,
     mailboxQuery,
     mailboxPage,
-    emailPage,
     selectedID,
     pulseIds,
     confirmingId,
     setMailboxSearch,
     setMailboxPage,
-    setEmailPage,
     setSelectedID,
     setConfirmingId,
     resetAfterGenerate,
@@ -77,7 +75,6 @@ export function InboxPage() {
     email,
     mailboxQuery,
     mailboxPage,
-    emailPage,
     selectedID
   });
   const domains = inbox.domains.data;
@@ -107,7 +104,6 @@ export function InboxPage() {
       queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
       queryClient.invalidateQueries({ queryKey: ['mailbox-stats'] });
       setSelectedID('');
-      setEmailPage(1);
       notifySuccess(text.toast.inboxCleared, { burst: false });
     },
     onError: (error) => toast.error(error.message)
@@ -143,7 +139,7 @@ export function InboxPage() {
 
   useActiveMailboxStream({
     email,
-    onMessage: () => setEmailPage(1)
+    onMessage: () => undefined
   });
 
   useEffect(() => {
@@ -153,14 +149,8 @@ export function InboxPage() {
   }, [inbox.mailboxes.data, mailboxPage, setMailboxPage]);
 
   useEffect(() => {
-    if (inbox.emails.data && inbox.emails.data.page !== emailPage) {
-      setEmailPage(inbox.emails.data.page);
-    }
-  }, [inbox.emails.data, emailPage, setEmailPage]);
-
-  useEffect(() => {
-    return trackMessageItems(inbox.emails.data?.items);
-  }, [inbox.emails.data, trackMessageItems]);
+    return trackMessageItems(inbox.emails.data ? inbox.emailItems : undefined);
+  }, [inbox.emails.data, inbox.emailItems, trackMessageItems]);
 
   useEffect(() => {
     setMailboxShareLink(null);
@@ -359,6 +349,7 @@ export function InboxPage() {
           <div className="min-w-0">
             <h2>{text.page.inbox}</h2>
           </div>
+          <MailboxStatsBar text={text} stats={inbox.mailboxStats.data} variant="header" />
         </div>
 
         <div className="inbox-pane-scroll">
@@ -415,7 +406,7 @@ export function InboxPage() {
           />
         )}
 
-        <MailboxStatsBar text={text} stats={inbox.mailboxStats.data} />
+        <MailboxStatsAlert text={text} stats={inbox.mailboxStats.data} />
 
         <MailboxList
           text={text}
@@ -488,22 +479,18 @@ export function InboxPage() {
           email={email}
           items={inbox.emailItems}
           total={inbox.emailTotal}
-          page={inbox.emails.data?.page || 1}
-          totalPages={inbox.emails.data?.total_pages || 1}
           selectedID={selectedID}
           pulseIds={pulseIds}
           isLoading={inbox.emails.isPending}
           isFetching={inbox.emails.isFetching}
+          hasMore={inbox.hasMoreEmails}
+          isLoadingMore={inbox.isLoadingMoreEmails}
           emptyLabel={inbox.emailTotal === 0 ? text.inbox.waitingForMail : text.inbox.empty}
           error={inbox.emails.error}
           onRetry={() => inbox.emails.refetch()}
           shouldReduceMotion={Boolean(shouldReduceMotion)}
           onSelectMessage={selectMessage}
-          onPageChange={(page) => {
-            setSelectedID('');
-            setEmailPage(page);
-            setMobileStep('messages');
-          }}
+          onLoadMore={inbox.loadMoreEmails}
         />
         </>
       )}

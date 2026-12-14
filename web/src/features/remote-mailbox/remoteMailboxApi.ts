@@ -248,6 +248,59 @@ export function markRemoteMessageRead(family: RemoteFamily, connectionId: number
   );
 }
 
+export function markRemoteLiveMessageRead(family: RemoteFamily, connectionId: number, providerMessageId: string) {
+  return postJSON<{ ok?: boolean }>(
+    `/api/remote-connections/${connectionId}/live-messages/${encodeURIComponent(providerMessageId)}/read?family=${encodeURIComponent(family)}`,
+    {}
+  );
+}
+
+export type RemoteLiveAttachment = {
+  id: string;
+  name: string;
+  contentType?: string;
+  content_type?: string;
+  size: number;
+  isInline?: boolean;
+  is_inline?: boolean;
+};
+
+export function listRemoteLiveAttachments(family: RemoteFamily, connectionId: number, providerMessageId: string) {
+  return api<{ attachments?: RemoteLiveAttachment[]; items?: RemoteLiveAttachment[] } | RemoteLiveAttachment[]>(
+    `/api/remote-connections/${connectionId}/live-messages/${encodeURIComponent(providerMessageId)}/attachments?family=${encodeURIComponent(family)}`
+  );
+}
+
+export function remoteLiveAttachmentUrl(
+  family: RemoteFamily,
+  connectionId: number,
+  providerMessageId: string,
+  attachmentId: string
+) {
+  return `/api/remote-connections/${connectionId}/live-messages/${encodeURIComponent(providerMessageId)}/attachments/${encodeURIComponent(attachmentId)}?family=${encodeURIComponent(family)}`;
+}
+
+export function remoteLiveRawUrl(family: RemoteFamily, connectionId: number, providerMessageId: string) {
+  return `/api/remote-connections/${connectionId}/live-messages/${encodeURIComponent(providerMessageId)}/raw?family=${encodeURIComponent(family)}`;
+}
+
+export function remoteMessageRawUrl(family: RemoteFamily, connectionId: number, messageId: string) {
+  return `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}/raw?family=${encodeURIComponent(family)}`;
+}
+
+export function remoteMessageAttachmentUrl(
+  family: RemoteFamily,
+  connectionId: number,
+  messageId: string,
+  attachmentId: string
+) {
+  return `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}?family=${encodeURIComponent(family)}`;
+}
+
+export function remoteMessageAttachmentsZipUrl(family: RemoteFamily, connectionId: number, messageId: string) {
+  return `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}/attachments/download-all?family=${encodeURIComponent(family)}`;
+}
+
 export function deleteRemoteMessage(family: RemoteFamily, connectionId: number, messageId: string) {
   return api<{ ok: boolean }>(
     `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}?family=${encodeURIComponent(family)}`,

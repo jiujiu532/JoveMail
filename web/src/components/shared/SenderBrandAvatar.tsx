@@ -36,9 +36,11 @@ export function SenderBrandAvatar({ fromAddress, fromName, className = '', size 
   const label = senderDisplayName(identity);
   const fallbackURL = defaultAvatarURLForIdentity(senderIdentityKey(identity));
   const [iconURL, setIconURL] = useState('');
+  const [loadedIconURL, setLoadedIconURL] = useState('');
   const [failedIconDomain, setFailedIconDomain] = useState('');
   const [failedFallbackURL, setFailedFallbackURL] = useState('');
   const showBrandIcon = Boolean(iconURL && brand.domain && failedIconDomain !== brand.domain);
+  const brandLoaded = showBrandIcon && loadedIconURL === iconURL;
   const showFallbackImage = failedFallbackURL !== fallbackURL;
   const title = brand.domain ? `${brand.displayName} · ${label}` : label;
 
@@ -49,6 +51,7 @@ export function SenderBrandAvatar({ fromAddress, fromName, className = '', size 
   useEffect(() => {
     if (!brand.domain) {
       setIconURL('');
+      setLoadedIconURL('');
       setFailedIconDomain('');
       return;
     }
@@ -61,6 +64,7 @@ export function SenderBrandAvatar({ fromAddress, fromName, className = '', size 
     }
     if (isNegativeCached(brand.domain)) {
       setIconURL('');
+      setLoadedIconURL('');
       setFailedIconDomain(brand.domain);
       return;
     }
@@ -70,34 +74,46 @@ export function SenderBrandAvatar({ fromAddress, fromName, className = '', size 
   }, [brand.domain, size]);
 
   return (
-    <span className={`sender-brand-avatar sender-brand-avatar-${size} ${showBrandIcon ? 'sender-brand-avatar-loaded' : ''} ${className}`.trim()} title={title} aria-label={title}>
+    <span
+      className={`sender-brand-avatar sender-brand-avatar-${size} ${brandLoaded ? 'sender-brand-avatar-loaded' : ''} ${className}`.trim()}
+      title={title}
+      aria-label={title}
+    >
+      {/* 底层常驻首字母/默认头像，避免 /api/brand-icon 请求挂起期间渲染成空白方框 */}
+      {!brandLoaded ? (
+        showFallbackImage ? (
+          <img
+            alt=""
+            className="sender-brand-avatar-image"
+            src={fallbackURL}
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailedFallbackURL(fallbackURL)}
+          />
+        ) : (
+          <span className="sender-brand-avatar-fallback">{senderInitial(identity)}</span>
+        )
+      ) : null}
       {showBrandIcon ? (
         <img
           alt=""
-          className="sender-brand-avatar-icon"
+          className={`sender-brand-avatar-icon ${brandLoaded ? 'is-visible' : 'is-pending'}`}
           src={iconURL}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={() => rememberIcon(brand.domain, iconURL)}
+          onLoad={() => {
+            rememberIcon(brand.domain, iconURL);
+            setLoadedIconURL(iconURL);
+          }}
           onError={() => {
             rememberNegative(brand.domain);
             setIconURL('');
+            setLoadedIconURL('');
             setFailedIconDomain(brand.domain);
           }}
         />
-      ) : showFallbackImage ? (
-        <img
-          alt=""
-          className="sender-brand-avatar-image"
-          src={fallbackURL}
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailedFallbackURL(fallbackURL)}
-        />
-      ) : (
-        <span className="sender-brand-avatar-fallback">{senderInitial(identity)}</span>
-      )}
+      ) : null}
     </span>
   );
 }

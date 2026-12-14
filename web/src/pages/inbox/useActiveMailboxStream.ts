@@ -52,17 +52,14 @@ export function useActiveMailboxStream({ email, onMessage }: ActiveMailboxStream
     async function refreshMessages(id: string) {
       const queryKey = ['emails', email, 1, useAppStore.getState().apiKey];
       const page = queryClient.getQueryCache().find<PaginatedResponse<MessageSummary>>({ queryKey });
-      // 其他分页只标记过期，切回首页时由挂载触发读取。
       void queryClient.invalidateQueries({ queryKey: ['emails', email], refetchType: 'none' });
       if (!page) return;
       let data = page.state.data;
       if (page.state.fetchStatus === 'fetching') {
-        // 等原 GET 结束再核对；突发通知中第一个缺失 ID 发起补读后，promise 已换新。
         const pending = page.promise;
         data = await pending?.catch(() => undefined);
         if (!data || controller.signal.aborted || page.promise !== pending) return;
       }
-      // 首读早已失败时没有缓存；之后独立到达的新通知仍应触发正常读取。
       if (!page.isActive() || (Array.isArray(data?.items) && data.items.some((item) => item.id === id))) return;
       void queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }, { cancelRefetch: false });
     }
