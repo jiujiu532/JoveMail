@@ -3337,28 +3337,59 @@
   box-shadow: var(--shadow-sm);
 }
 
-/* 第一块：固定不动的独立圆角工具栏框（支持常规筛选态与批量勾选态原位无跳动切换） */
+/* 第一块：固定不动的独立圆角工具栏框（支持多行：第一行常驻筛选/操作，有勾选时下方自然展开第二行批量操作） */
 .console-list-toolbar,
 .external-toolbar-box {
   flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.75rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 180ms ease;
+}
+
+.console-list-toolbar.is-selection-mode,
+.external-toolbar-box.is-selection-mode {
+  border-color: color-mix(in srgb, var(--focus) 34%, var(--border));
+}
+
+.console-list-toolbar-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.65rem;
-  min-height: 3.375rem;
+  min-height: 3.25rem;
   padding: 0.55rem 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 0.75rem;
-  background: var(--panel);
-  box-shadow: var(--shadow-sm);
-  transition: background-color 180ms ease, border-color 180ms ease;
 }
 
-.console-list-toolbar.is-selection-mode,
-.external-toolbar-box.is-selection-mode {
-  border-color: color-mix(in srgb, var(--focus) 36%, var(--border));
-  background: color-mix(in srgb, var(--focus-soft) 56%, var(--panel));
+.toolbar-selection-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--focus) 20%, var(--border));
+  border-radius: 0 0 calc(0.75rem - 1px) calc(0.75rem - 1px);
+  background: color-mix(in srgb, var(--focus-soft) 46%, var(--panel));
+  animation: toolbar-selection-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes toolbar-selection-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .toolbar-selection-left {
@@ -3544,35 +3575,6 @@
   border-radius: 0;
   background: transparent;
   padding: 0;
-}
-
-.external-table-box .external-bulk-bar {
-  flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 0.75rem;
-  margin: 0;
-  padding: 0.55rem 0.85rem;
-  border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--focus) 24%, var(--border));
-  border-radius: 0;
-  background: color-mix(in srgb, var(--focus-soft) 52%, var(--panel));
-}
-
-.external-bulk-count {
-  color: var(--foreground);
-  font-size: 0.78rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.external-bulk-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
 }
 
 .external-table-account-cell {
@@ -3779,6 +3781,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .toolbar-selection-row {
+    animation: none;
+  }
+
   .extractor-preset-pill,
   .extractor-sample-textarea,
   .extractor-match-chip,

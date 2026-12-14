@@ -228,8 +228,73 @@ export function ApiKeysTable({
         role="toolbar"
         aria-label={isZh ? 'API 密钥筛选与操作工具栏' : 'API keys toolbar'}
       >
+        <div className="console-list-toolbar-row">
+          <div className="console-list-toolbar-left">
+            <label className="table-toolbar-search console-list-toolbar-search">
+              <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(event) => {
+                  setSearchTerm(event.target.value);
+                  setPage(1);
+                }}
+                placeholder={isZh ? '搜索密钥名称或前缀...' : 'Search key name or prefix...'}
+                aria-label={isZh ? '搜索密钥名称或前缀' : 'Search key name or prefix'}
+              />
+              {searchTerm ? (
+                <button
+                  type="button"
+                  className="table-toolbar-search-clear"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setPage(1);
+                  }}
+                  aria-label={text.common.clear}
+                  title={text.common.clear}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              ) : null}
+            </label>
+            <SegmentedTabs
+              size="sm"
+              className="table-toolbar-filter-tabs"
+              value={statusFilter}
+              items={statusTabs}
+              onValueChange={(next) => {
+                setStatusFilter(next);
+                setPage(1);
+              }}
+              ariaLabel={isZh ? '按状态筛选 API 密钥' : 'Filter API keys by status'}
+            />
+          </div>
+          <div className="console-list-toolbar-right">
+            <div className="console-list-toolbar-utils">
+              <DataTableViewOptions
+                columns={columns}
+                hiddenColumnKeys={hiddenColumnKeys}
+                onHiddenColumnKeysChange={setHiddenColumnKeys}
+                label={text.common.view}
+                menuLabel={isZh ? '显示列' : 'Visible columns'}
+                resetLabel={text.common.reset}
+                emptyLabel={text.common.noToggleColumns}
+              />
+              {onRefresh ? (
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={onRefresh}
+                  disabled={isRefreshing}
+                  className={isRefreshing ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              ) : null}
+            </div>
+          </div>
+        </div>
         {selectedKeyIds.length > 0 ? (
-          <>
+          <div className="toolbar-selection-row">
             <div className="toolbar-selection-left">
               <span className="toolbar-selection-badge">
                 {isZh ? `已选 ${selectedKeyIds.length} 项` : `${selectedKeyIds.length} selected`}
@@ -254,74 +319,8 @@ export function ApiKeysTable({
                 {text.apiKeys.deleteSelected} ({selectedKeyIds.length})
               </Button>
             </div>
-          </>
-        ) : (
-          <>
-            <div className="console-list-toolbar-left">
-              <label className="table-toolbar-search console-list-toolbar-search">
-                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(event) => {
-                    setSearchTerm(event.target.value);
-                    setPage(1);
-                  }}
-                  placeholder={isZh ? '搜索密钥名称或前缀...' : 'Search key name or prefix...'}
-                  aria-label={isZh ? '搜索密钥名称或前缀' : 'Search key name or prefix'}
-                />
-                {searchTerm ? (
-                  <button
-                    type="button"
-                    className="table-toolbar-search-clear"
-                    onClick={() => {
-                      setSearchTerm('');
-                      setPage(1);
-                    }}
-                    aria-label={text.common.clear}
-                    title={text.common.clear}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </label>
-              <SegmentedTabs
-                size="sm"
-                className="table-toolbar-filter-tabs"
-                value={statusFilter}
-                items={statusTabs}
-                onValueChange={(next) => {
-                  setStatusFilter(next);
-                  setPage(1);
-                }}
-                ariaLabel={isZh ? '按状态筛选 API 密钥' : 'Filter API keys by status'}
-              />
-            </div>
-            <div className="console-list-toolbar-right">
-              <div className="console-list-toolbar-utils">
-                <DataTableViewOptions
-                  columns={columns}
-                  hiddenColumnKeys={hiddenColumnKeys}
-                  onHiddenColumnKeysChange={setHiddenColumnKeys}
-                  label={text.common.view}
-                  menuLabel={isZh ? '显示列' : 'Visible columns'}
-                  resetLabel={text.common.reset}
-                  emptyLabel={text.common.noToggleColumns}
-                />
-                {onRefresh ? (
-                  <IconButton
-                    title={text.common.refresh}
-                    onClick={onRefresh}
-                    disabled={isRefreshing}
-                    className={isRefreshing ? 'is-pending' : ''}
-                  >
-                    <RefreshCw size={15} />
-                  </IconButton>
-                ) : null}
-              </div>
-            </div>
-          </>
-        )}
+          </div>
+        ) : null}
       </div>
 
       <div className="console-list-table-box">

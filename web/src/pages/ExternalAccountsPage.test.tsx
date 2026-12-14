@@ -85,14 +85,17 @@ describe('ExternalAccountsPage', () => {
     expect(container.textContent).toContain('刷新凭证');
     expect(container.textContent).not.toContain('尚未托管');
 
-    // 勾选当前行后，顶部工具栏原位切换为批量操作态（不再在表格框内额外顶出批量条）
+    // 勾选当前行后，工具栏保留第一行常规控件并在同容器内展开第二行批量操作（不替换原有工具栏，也不在表格内额外顶出批量条）
     const rowCheckbox = container.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!;
     act(() => {
       rowCheckbox.click();
     });
     const activeToolbar = container.querySelector('.external-toolbar-box.is-selection-mode');
-    expect(activeToolbar?.textContent).toContain('已选 1 项');
-    expect(activeToolbar?.textContent).toContain('导出凭据');
+    expect(activeToolbar?.querySelector('.console-list-toolbar-row input[type="search"]')).toBeTruthy();
+    expect(activeToolbar?.querySelector('.console-list-toolbar-row')?.textContent).toContain('导入账号');
+    const selectionRow = activeToolbar?.querySelector('.toolbar-selection-row');
+    expect(selectionRow?.textContent).toContain('已选 1 项');
+    expect(selectionRow?.textContent).toContain('导出凭据');
     expect(container.querySelector('.external-table-box .external-bulk-bar')).toBeNull();
 
     // 统一分页器展示「总计：1」

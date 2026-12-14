@@ -118,58 +118,60 @@ export function WebhooksTable({
   return (
     <>
       <div className="console-list-toolbar" role="toolbar" aria-label={isZh ? 'Webhooks 筛选与操作工具栏' : 'Webhooks toolbar'}>
-        <div className="console-list-toolbar-left">
-          <label className="table-toolbar-search console-list-toolbar-search">
-            <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-            <input
-              type="search"
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              placeholder={isZh ? '搜索名称或目标 URL...' : 'Search name or endpoint URL...'}
-              aria-label={isZh ? '搜索 Webhook 名称或目标 URL' : 'Search webhook name or endpoint URL'}
+        <div className="console-list-toolbar-row">
+          <div className="console-list-toolbar-left">
+            <label className="table-toolbar-search console-list-toolbar-search">
+              <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(event) => setSearchTerm(event.target.value)}
+                placeholder={isZh ? '搜索名称或目标 URL...' : 'Search name or endpoint URL...'}
+                aria-label={isZh ? '搜索 Webhook 名称或目标 URL' : 'Search webhook name or endpoint URL'}
+              />
+              {searchTerm ? (
+                <button
+                  type="button"
+                  className="table-toolbar-search-clear"
+                  onClick={() => setSearchTerm('')}
+                  aria-label={text.common.clear}
+                  title={text.common.clear}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              ) : null}
+            </label>
+            <SegmentedTabs
+              size="sm"
+              className="table-toolbar-filter-tabs"
+              value={statusFilter}
+              items={statusTabs}
+              onValueChange={setStatusFilter}
+              ariaLabel={isZh ? '按状态筛选 Webhook 端点' : 'Filter webhook endpoints by status'}
             />
-            {searchTerm ? (
-              <button
-                type="button"
-                className="table-toolbar-search-clear"
-                onClick={() => setSearchTerm('')}
-                aria-label={text.common.clear}
-                title={text.common.clear}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-            ) : null}
-          </label>
-          <SegmentedTabs
-            size="sm"
-            className="table-toolbar-filter-tabs"
-            value={statusFilter}
-            items={statusTabs}
-            onValueChange={setStatusFilter}
-            ariaLabel={isZh ? '按状态筛选 Webhook 端点' : 'Filter webhook endpoints by status'}
-          />
-        </div>
-        <div className="console-list-toolbar-right">
-          <div className="console-list-toolbar-utils">
-            <DataTableViewOptions
-              columns={columns}
-              hiddenColumnKeys={hiddenColumnKeys}
-              onHiddenColumnKeysChange={setHiddenColumnKeys}
-              label={text.common.view}
-              menuLabel={isZh ? '显示列' : 'Visible columns'}
-              resetLabel={text.common.reset}
-              emptyLabel={text.common.noToggleColumns}
-            />
-            {onRefresh ? (
-              <IconButton
-                title={text.common.refresh}
-                onClick={onRefresh}
-                disabled={isRefreshing}
-                className={isRefreshing ? 'is-pending' : ''}
-              >
-                <RefreshCw size={15} />
-              </IconButton>
-            ) : null}
+          </div>
+          <div className="console-list-toolbar-right">
+            <div className="console-list-toolbar-utils">
+              <DataTableViewOptions
+                columns={columns}
+                hiddenColumnKeys={hiddenColumnKeys}
+                onHiddenColumnKeysChange={setHiddenColumnKeys}
+                label={text.common.view}
+                menuLabel={isZh ? '显示列' : 'Visible columns'}
+                resetLabel={text.common.reset}
+                emptyLabel={text.common.noToggleColumns}
+              />
+              {onRefresh ? (
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={onRefresh}
+                  disabled={isRefreshing}
+                  className={isRefreshing ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>

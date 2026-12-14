@@ -224,56 +224,58 @@ export function ShareLinksPage() {
           </div>
 
           <div className="console-list-toolbar" role="toolbar" aria-label={isZh ? '分享链接筛选与操作工具栏' : 'Share links toolbar'}>
-            <div className="console-list-toolbar-left">
-              <label className="table-toolbar-search console-list-toolbar-search">
-                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(event) => setSearchTerm(event.target.value)}
-                  placeholder={isZh ? '搜索目标邮箱或 Token 前缀...' : 'Search target email or token prefix...'}
-                  aria-label={isZh ? '搜索目标邮箱或 Token 前缀' : 'Search target email or token prefix'}
+            <div className="console-list-toolbar-row">
+              <div className="console-list-toolbar-left">
+                <label className="table-toolbar-search console-list-toolbar-search">
+                  <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={searchTerm}
+                    onChange={(event) => setSearchTerm(event.target.value)}
+                    placeholder={isZh ? '搜索目标邮箱或 Token 前缀...' : 'Search target email or token prefix...'}
+                    aria-label={isZh ? '搜索目标邮箱或 Token 前缀' : 'Search target email or token prefix'}
+                  />
+                  {searchTerm ? (
+                    <button
+                      type="button"
+                      className="table-toolbar-search-clear"
+                      onClick={() => setSearchTerm('')}
+                      aria-label={text.common.clear}
+                      title={text.common.clear}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </label>
+                <SegmentedTabs
+                  size="sm"
+                  className="table-toolbar-filter-tabs"
+                  value={statusFilter}
+                  items={statusTabs}
+                  onValueChange={setStatusFilter}
+                  ariaLabel={isZh ? '按状态筛选分享链接' : 'Filter share links by status'}
                 />
-                {searchTerm ? (
-                  <button
-                    type="button"
-                    className="table-toolbar-search-clear"
-                    onClick={() => setSearchTerm('')}
-                    aria-label={text.common.clear}
-                    title={text.common.clear}
+              </div>
+              <div className="console-list-toolbar-right">
+                <div className="console-list-toolbar-utils">
+                  <DataTableViewOptions
+                    columns={shareLinkColumns}
+                    hiddenColumnKeys={hiddenColumnKeys}
+                    onHiddenColumnKeysChange={setHiddenColumnKeys}
+                    label={text.common.view}
+                    menuLabel={isZh ? '显示列' : 'Visible columns'}
+                    resetLabel={text.common.reset}
+                    emptyLabel={text.common.noToggleColumns}
+                  />
+                  <IconButton
+                    title={text.common.refresh}
+                    onClick={() => void links.refetch()}
+                    disabled={links.isFetching}
+                    className={links.isFetching ? 'is-pending' : ''}
                   >
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </label>
-              <SegmentedTabs
-                size="sm"
-                className="table-toolbar-filter-tabs"
-                value={statusFilter}
-                items={statusTabs}
-                onValueChange={setStatusFilter}
-                ariaLabel={isZh ? '按状态筛选分享链接' : 'Filter share links by status'}
-              />
-            </div>
-            <div className="console-list-toolbar-right">
-              <div className="console-list-toolbar-utils">
-                <DataTableViewOptions
-                  columns={shareLinkColumns}
-                  hiddenColumnKeys={hiddenColumnKeys}
-                  onHiddenColumnKeysChange={setHiddenColumnKeys}
-                  label={text.common.view}
-                  menuLabel={isZh ? '显示列' : 'Visible columns'}
-                  resetLabel={text.common.reset}
-                  emptyLabel={text.common.noToggleColumns}
-                />
-                <IconButton
-                  title={text.common.refresh}
-                  onClick={() => void links.refetch()}
-                  disabled={links.isFetching}
-                  className={links.isFetching ? 'is-pending' : ''}
-                >
-                  <RefreshCw size={15} />
-                </IconButton>
+                    <RefreshCw size={15} />
+                  </IconButton>
+                </div>
               </div>
             </div>
           </div>
