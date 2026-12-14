@@ -165,9 +165,8 @@
     padding: 0.75rem 1rem;
   }
 
-  /* 列表台账页与收件工作区直接使用 .app-inset 作为唯一外层大圆角容器，零多余内边距套壳 */
-  .app-inset-content:has(.console-list-page),
-  .app-inset-content:has(.inbox-layout) {
+  /* 列表台账页直接使用 .app-inset 作为唯一外层大圆角容器，去除外层内边距以让底部分页细线全幅贯通左右 */
+  .app-inset-content:has(.console-list-page) {
     padding: 0;
   }
 
