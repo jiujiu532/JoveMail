@@ -3214,25 +3214,35 @@
   }
 }
 
-/* ========== 外部邮箱 DawmUI 标准三段式工作台（大圆角页容器 + 独立工具栏框 + 独立表格框 + 贯通细线分页器） ========== */
-.external-page-card {
+/* ========== 外部邮箱 DawmUI 标准三段式工作台（直接复用 .app-inset 外框，固定页眉+工具栏+底部分页，仅中间数据表格滚动） ========== */
+.external-account-page {
   display: flex;
   flex-direction: column;
-  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
-  border-radius: 1rem;
-  background: var(--panel);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
+  gap: 0;
+  min-height: 0;
+}
+
+.external-page-card {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
 }
 
 .external-card-head {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem 1.25rem;
-  padding: 1rem 1.25rem 0;
-  background: var(--panel);
+  padding: 1.05rem 1.5rem 0;
+  background: transparent;
 }
 
 .external-hub-title {
@@ -3244,7 +3254,7 @@
 
 .external-hub-title h1 {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: 1.25rem;
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: -0.015em;
@@ -3287,22 +3297,27 @@
 }
 
 .external-card-body {
-  display: grid;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
   gap: 0.75rem;
-  padding: 0.85rem 1.25rem 1rem;
+  padding: 0.9rem 1.5rem 1rem;
 }
 
-/* 第一块：独立圆角工具栏框（同心圆角 0.75rem） */
+/* 第一块：固定不动的独立圆角工具栏框（0.75rem 圆角，直接落在 .app-inset 上） */
 .external-toolbar-box {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.65rem;
   padding: 0.55rem 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 0.75rem;
-  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
 }
 
 .external-toolbar-left {
@@ -3319,7 +3334,7 @@
   max-width: 15.5rem;
   min-width: 8.5rem;
   height: 2.125rem;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--background) 55%, var(--panel));
 }
 
 .external-toolbar-search input {
@@ -3334,7 +3349,7 @@
 
 .external-status-filter .select-dropdown-trigger {
   height: 2.125rem;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--background) 55%, var(--panel));
 }
 
 .external-toolbar-right {
@@ -3384,15 +3399,23 @@
   background: var(--panel);
 }
 
-/* 第二块：独立圆角数据表格框（单层细描边、无双层套盒） */
+/* 第二块：唯一可滚动的独立圆角数据表格框（单层细描边、内嵌粘性表头与克制滚动条） */
 .external-table-box {
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
   border-radius: 0.75rem;
   background: var(--panel);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
 
 .external-table-box .data-table-shell {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -3411,6 +3434,7 @@
 }
 
 .external-table-box .external-bulk-bar {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3462,11 +3486,12 @@
   gap: 0.75rem;
 }
 
-/* 第三块：贯通大容器左右的 1px 超细线分页器（绝不再套圆角框） */
+/* 第三块：固定在 .app-inset 底部的全幅贯通 1px 超细线分页器（绝不再套圆角框） */
 .external-pager-bar {
-  border-top: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
-  background: color-mix(in srgb, var(--soft) 22%, var(--panel));
-  padding: 0.75rem 1.25rem;
+  flex: 0 0 auto;
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: transparent;
+  padding: 0.75rem 1.5rem;
 }
 
 .external-pager-bar .external-pagination {
@@ -3500,19 +3525,34 @@
   box-shadow: none;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 1023px) {
+  .external-page-card,
+  .external-card-body,
+  .external-table-box,
+  .external-table-box .data-table-shell {
+    flex: none;
+    min-height: auto;
+  }
+
+  .external-table-box .data-table-shell {
+    overflow: visible;
+  }
+
   .external-card-head {
-    padding: 0.85rem 1rem 0;
+    padding: 0.25rem 0 0;
   }
 
   .external-card-body {
-    padding: 0.75rem 1rem 0.9rem;
+    padding: 0.85rem 0 1rem;
   }
 
   .external-pager-bar {
-    padding: 0.7rem 1rem;
+    margin-inline: calc(var(--inset-pad-x, 1rem) * -1);
+    padding: 0.75rem var(--inset-pad-x, 1rem) 0.15rem;
   }
+}
 
+@media (max-width: 760px) {
   .external-hub-controls {
     width: 100%;
     justify-content: space-between;
