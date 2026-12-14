@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   Check,
   Copy,
   Globe2,
@@ -13,9 +14,10 @@ import {
   MailPlus,
   Plug,
   RefreshCw,
-  ScanSearch
+  ScanSearch,
+  TrendingUp
 } from 'lucide-react';
-import { useState, type MouseEvent } from 'react';
+import { useMemo, useState, type CSSProperties, type MouseEvent } from 'react';
 import { toast } from 'sonner';
 import type {
   AppNotification,
@@ -38,7 +40,7 @@ import {
   createPresetDateRange,
   type DateRangeValue
 } from '../components/shared';
-import { LineChart } from '../components/charts/LineChart';
+import { LineChart, type ChartDisplayType } from '../components/charts/LineChart';
 import { copy } from '../lib/clipboard';
 import { relativeTime } from '../lib/display';
 import { displayName } from '../lib/userDisplay';
@@ -61,6 +63,96 @@ const GRID_QUOTA_DIMENSIONS = [
 
 const STORAGE_QUOTA_DIMENSION = 'storage_bytes' as const;
 const RECENT_EMAILS_LIMIT = 5;
+
+type TrendMetricKey = 'messages' | 'api_calls' | 'domains';
+
+interface TrendMetricStats {
+  total: number;
+  latest: number;
+  netDelta: number;
+  avg: number;
+  peak: number;
+  peakDate: string | null;
+  activeDays: number;
+  totalDays: number;
+}
+
+function summarizeTrendSeries(values: number[], labels: string[]): TrendMetricStats {
+  const totalDays = Math.max(values.length, labels.length);
+  if (!values.length) {
+    return { total: 0, latest: 0, netDelta: 0, avg: 0, peak: 0, peakDate: null, activeDays: 0, totalDays };
+  }
+  let total = 0;
+  let peak = 0;
+  let peakIdx = -1;
+  let activeDays = 0;
+  for (let i = 0; i < values.length; i += 1) {
+    const val = Number.isFinite(values[i]) ? Math.max(0, values[i]) : 0;
+    total += val;
+    if (val > 0) activeDays += 1;
+    if (val > peak) {
+      peak = val;
+      peakIdx = i;
+    }
+  }
+  const latest = Number.isFinite(values[values.length - 1]) ? Math.max(0, values[values.length - 1]) : 0;
+  const first = Number.isFinite(values[0]) ? Math.max(0, values[0]) : 0;
+  const rawPeakLabel = peakIdx >= 0 ? (labels[peakIdx] ?? null) : null;
+  const peakDate = rawPeakLabel && rawPeakLabel.split('-').length === 3
+    ? rawPeakLabel.slice(5)
+    : rawPeakLabel;
+  return {
+    total,
+    latest,
+    netDelta: latest - first,
+    avg: values.length > 0 ? total / values.length : 0,
+    peak,
+    peakDate: peak > 0 ? peakDate : null,
+    activeDays,
+    totalDays: Math.max(1, totalDays),
+  };
+}
+
+function MiniSparkline({ data, color }: { data: number[]; color: string }) {
+  const width = 56;
+  const height = 20;
+  const hasAny = data.some((val) => val > 0);
+  if (!data.length || !hasAny) {
+    return (
+      <svg className="dashboard-mini-sparkline" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+        <line
+          x1="2"
+          y1={height - 4}
+          x2={width - 2}
+          y2={height - 4}
+          stroke="var(--border-strong)"
+          strokeWidth="1.2"
+          strokeDasharray="2 2.5"
+          strokeOpacity="0.65"
+        />
+      </svg>
+    );
+  }
+  const max = Math.max(...data, 1);
+  const step = data.length > 1 ? (width - 4) / (data.length - 1) : 0;
+  const points = data.map((val, idx) => {
+    const x = data.length > 1 ? 2 + idx * step : width / 2;
+    const y = height - 3 - (Math.max(0, val) / max) * (height - 6);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  return (
+    <svg className="dashboard-mini-sparkline" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+      <polyline
+        fill="none"
+        stroke={color}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={points.join(' ')}
+      />
+    </svg>
+  );
+}
 
 function publicDomainMetric(data: DomainAvailability | undefined, text: ReturnType<typeof useText>['dashboard']) {
   if (!validDomainList(data)) return;
@@ -93,6 +185,8 @@ export function Dashboard({ user }: { user: User }) {
   const [defaultRange] = useState<DateRangeValue>(() => createPresetDateRange(7));
   const [mountNow] = useState(() => Date.now());
   const [dateRange, setDateRange] = useState<DateRangeValue>(defaultRange);
+  const [activeTrendKey, setActiveTrendKey] = useState<TrendMetricKey>('messages');
+  const [trendChartType, setTrendChartType] = useState<ChartDisplayType>('area');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const isDefaultRange = dateRange.start === defaultRange.start && dateRange.end === defaultRange.end;
   const rangeDays = Math.max(1, countDateRangeDays(dateRange));
@@ -208,6 +302,66 @@ export function Dashboard({ user }: { user: User }) {
       ];
 
   const hasQuotaSection = quotaUsage.isSuccess && Boolean(quotaUsage.data);
+
+  const trendLabels = useMemo(() => timeseries.data?.days || [], [timeseries.data?.days]);
+  const trendConfigs = useMemo(() => {
+    const msgSeries = timeseries.data?.messages || [];
+    const apiSeries = timeseries.data?.api_calls || [];
+    const domainSeries = timeseries.data?.domains || [];
+    return [
+      {
+        key: 'messages' as const,
+        kind: 'flow' as const,
+        label: text.dashboard.chartMessages,
+        shortLabel: isZh ? '收信趋势' : 'Mail Volume',
+        color: 'var(--primary)',
+        unit: text.dashboard.chartUnitMessages,
+        data: msgSeries,
+        stats: summarizeTrendSeries(msgSeries, trendLabels),
+        emptyLabel: text.dashboard.chartEmptyMessages,
+        emptyHint: isZh ? '在所选时间段内尚未收到域名邮件，生成邮箱即可开始实时记录。' : 'No domain messages in this window yet. Create a mailbox to start tracking.',
+        actionLabel: text.dashboard.quickGenerate,
+        actionPage: 'inbox' as Page,
+      },
+      {
+        key: 'api_calls' as const,
+        kind: 'flow' as const,
+        label: text.dashboard.chartApiCalls,
+        shortLabel: isZh ? 'API 调用' : 'API Calls',
+        color: 'var(--warn)',
+        unit: text.dashboard.chartUnitCalls,
+        data: apiSeries,
+        stats: summarizeTrendSeries(apiSeries, trendLabels),
+        emptyLabel: text.dashboard.chartEmptyApiCalls,
+        emptyHint: isZh ? '创建 API 密钥并调用收信接口后，这里会按天记录调用量走势。' : 'Create an API key and call mail endpoints to track daily API usage.',
+        actionLabel: isZh ? '创建 API 密钥' : 'Create API Key',
+        actionPage: 'api-keys' as Page,
+      },
+      {
+        key: 'domains' as const,
+        kind: 'snapshot' as const,
+        label: text.dashboard.chartDomains,
+        shortLabel: isZh ? '域名资产' : 'Domains',
+        color: 'var(--good)',
+        unit: text.dashboard.chartUnitDomains,
+        data: domainSeries,
+        stats: summarizeTrendSeries(domainSeries, trendLabels),
+        emptyLabel: text.dashboard.chartEmptyDomains,
+        emptyHint: isZh ? '绑定并验证自有域名后，这里会展示区间内域名资产的保有变化。' : 'Connect and verify your own domain to track domain holdings over time.',
+        actionLabel: isZh ? '接入我的域名' : 'Add Domain',
+        actionPage: 'domain-management' as Page,
+      },
+    ];
+  }, [isZh, text.dashboard, timeseries.data?.api_calls, timeseries.data?.domains, timeseries.data?.messages, trendLabels]);
+
+  const activeTrend = trendConfigs.find((item) => item.key === activeTrendKey) ?? trendConfigs[0];
+  const activeRatioPct = Math.min(
+    100,
+    Math.round((activeTrend.stats.activeDays / Math.max(1, activeTrend.stats.totalDays)) * 100),
+  );
+  const formattedAvg = activeTrend.stats.avg >= 10
+    ? Math.round(activeTrend.stats.avg).toLocaleString()
+    : activeTrend.stats.avg.toFixed(1);
 
   return (
     <div className="dashboard-home grid gap-5" role="main">
@@ -529,64 +683,199 @@ export function Dashboard({ user }: { user: User }) {
         </div>
       )}
 
-      {/* ⑤ 工作区趋势（沉至下方，不抢首屏焦点） */}
+      {/* ⑤ 工作区趋势：宽幅交互统计主图 + 指标切换 Tab + 区间摘要栏 */}
       <section className="panel dashboard-trends-panel">
         <div className="dashboard-trends-toolbar">
           <div className="dashboard-trends-heading">
-            <h2>{text.dashboard.trendsTitle}</h2>
+            <h2>
+              {text.dashboard.trendsTitle}
+              <InfoTip text={rangeHintText} />
+            </h2>
             <span className="chart-range-pill">{rangePillLabel}</span>
           </div>
-          <DateRangePicker
-            value={dateRange}
-            onChange={setDateRange}
-            ariaLabel={text.dashboard.trendsRangeAria}
-            align="end"
-          />
+          <div className="dashboard-trends-controls">
+            <div
+              className="dashboard-trend-mode-toggle"
+              role="group"
+              aria-label={isZh ? '图表形态' : 'Chart type'}
+            >
+              <button
+                type="button"
+                className={`dashboard-trend-mode-btn${trendChartType === 'area' ? ' is-active' : ''}`}
+                aria-pressed={trendChartType === 'area'}
+                onClick={() => setTrendChartType('area')}
+              >
+                <TrendingUp size={13} strokeWidth={1.9} aria-hidden="true" />
+                <span>{isZh ? '面积' : 'Area'}</span>
+              </button>
+              <button
+                type="button"
+                className={`dashboard-trend-mode-btn${trendChartType === 'bar' ? ' is-active' : ''}`}
+                aria-pressed={trendChartType === 'bar'}
+                onClick={() => setTrendChartType('bar')}
+              >
+                <BarChart3 size={13} strokeWidth={1.9} aria-hidden="true" />
+                <span>{isZh ? '柱状' : 'Bar'}</span>
+              </button>
+            </div>
+            <DateRangePicker
+              value={dateRange}
+              onChange={setDateRange}
+              ariaLabel={text.dashboard.trendsRangeAria}
+              align="end"
+            />
+          </div>
         </div>
 
-        <div className="dashboard-charts-grid grid md:grid-cols-2 lg:grid-cols-3">
-          <div className="chart-column">
-            <div className="chart-column-header">
-              <h3>{text.dashboard.chartMessages}<InfoTip text={rangeHintText} /></h3>
-            </div>
+        {/* 3 项指标切换标签：自带实时区间小计与微型迷你折线 */}
+        <div className="dashboard-trend-tabs" role="tablist" aria-label={text.dashboard.trendsTitle}>
+          {trendConfigs.map((item) => {
+            const isSelected = item.key === activeTrend.key;
+            const headlineValue = item.kind === 'snapshot' ? item.stats.latest : item.stats.total;
+            const subCaption = item.kind === 'snapshot'
+              ? (item.stats.netDelta > 0
+                ? (isZh ? `区间 +${item.stats.netDelta}` : `+${item.stats.netDelta} in window`)
+                : (isZh ? '期末保有' : 'End of period'))
+              : (isZh ? '区间累计' : 'Period total');
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                className={`dashboard-trend-tab${isSelected ? ' is-active' : ''}`}
+                style={{ '--trend-accent': item.color } as CSSProperties}
+                onClick={() => setActiveTrendKey(item.key)}
+              >
+                <div className="dashboard-trend-tab-top">
+                  <span className="dashboard-trend-tab-label">
+                    <i className="dashboard-trend-tab-dot" aria-hidden="true" />
+                    <span>{item.shortLabel}</span>
+                  </span>
+                  <span className="dashboard-trend-tab-caption">{subCaption}</span>
+                </div>
+                <div className="dashboard-trend-tab-bottom">
+                  <strong className="dashboard-trend-tab-value">
+                    {headlineValue.toLocaleString()}
+                    <span className="dashboard-trend-tab-unit">{item.unit}</span>
+                  </strong>
+                  <MiniSparkline data={item.data} color={item.color} />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 宽幅交互主图 + 右侧区间统计摘要 */}
+        <div className="dashboard-trend-stage">
+          <div className="dashboard-trend-canvas">
             <LineChart
-              data={timeseries.data?.messages || []}
-              labels={timeseries.data?.days || []}
-              color="var(--primary)"
-              unit={text.dashboard.chartUnitMessages}
+              data={activeTrend.data}
+              labels={trendLabels}
+              color={activeTrend.color}
+              unit={activeTrend.unit}
               loading={timeseries.isLoading}
-              emptyLabel={text.dashboard.chartEmptyMessages}
-              ariaLabel={text.dashboard.chartMessages}
+              chartType={trendChartType}
+              onChartTypeChange={setTrendChartType}
+              showHeader={false}
+              minNonZeroPoints={1}
+              viewWidth={740}
+              viewHeight={216}
+              emptyLabel={activeTrend.emptyLabel}
+              emptyHint={activeTrend.emptyHint}
+              emptyAction={
+                <button
+                  type="button"
+                  className="dashboard-inline-link dashboard-trend-empty-cta"
+                  onClick={() => navigate(activeTrend.actionPage)}
+                >
+                  <span>{activeTrend.actionLabel}</span>
+                  <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+                </button>
+              }
+              ariaLabel={activeTrend.label}
             />
           </div>
-          <div className="chart-column">
-            <div className="chart-column-header">
-              <h3>{text.dashboard.chartDomains}<InfoTip text={rangeHintText} /></h3>
+
+          <aside className="dashboard-trend-summary" aria-label={isZh ? '区间统计摘要' : 'Interval summary'}>
+            <div className="dashboard-trend-summary-head">
+              <span className="dashboard-trend-summary-title">
+                <i className="dashboard-trend-tab-dot" style={{ background: activeTrend.color }} aria-hidden="true" />
+                <span>{isZh ? '区间统计' : 'Period Summary'}</span>
+              </span>
+              <span className="dashboard-trend-summary-days">
+                {isZh ? `${rangeDays} 天` : `${rangeDays}d`}
+              </span>
             </div>
-            <LineChart
-              data={timeseries.data?.domains || []}
-              labels={timeseries.data?.days || []}
-              color="var(--good)"
-              unit={text.dashboard.chartUnitDomains}
-              loading={timeseries.isLoading}
-              emptyLabel={text.dashboard.chartEmptyDomains}
-              ariaLabel={text.dashboard.chartDomains}
-            />
-          </div>
-          <div className="chart-column">
-            <div className="chart-column-header">
-              <h3>{text.dashboard.chartApiCalls}<InfoTip text={rangeHintText} /></h3>
+
+            <div className="dashboard-trend-stat-list">
+              <div className="dashboard-trend-stat-row">
+                <span className="dashboard-trend-stat-label">
+                  {activeTrend.kind === 'snapshot'
+                    ? (isZh ? '期末域名数' : 'End Holdings')
+                    : (isZh ? '区间总计' : 'Period Total')}
+                </span>
+                <strong className="dashboard-trend-stat-val">
+                  {(activeTrend.kind === 'snapshot' ? activeTrend.stats.latest : activeTrend.stats.total).toLocaleString()}
+                  <span>{activeTrend.unit}</span>
+                </strong>
+              </div>
+
+              <div className="dashboard-trend-stat-row">
+                <span className="dashboard-trend-stat-label">
+                  {activeTrend.kind === 'snapshot'
+                    ? (isZh ? '区间净增' : 'Net Change')
+                    : (isZh ? '日均均值' : 'Daily Average')}
+                </span>
+                <strong className="dashboard-trend-stat-val">
+                  {activeTrend.kind === 'snapshot'
+                    ? `${activeTrend.stats.netDelta >= 0 ? '+' : ''}${activeTrend.stats.netDelta.toLocaleString()}`
+                    : formattedAvg}
+                  <span>{activeTrend.kind === 'snapshot' ? activeTrend.unit : `${activeTrend.unit}/${isZh ? '天' : 'd'}`}</span>
+                </strong>
+              </div>
+
+              <div className="dashboard-trend-stat-row">
+                <span className="dashboard-trend-stat-label">
+                  {activeTrend.kind === 'snapshot'
+                    ? (isZh ? '区间峰值' : 'Period Peak')
+                    : (isZh ? '单日峰值' : 'Daily Peak')}
+                </span>
+                <div className="dashboard-trend-stat-peak">
+                  <strong className="dashboard-trend-stat-val">
+                    {activeTrend.stats.peak.toLocaleString()}
+                    <span>{activeTrend.unit}</span>
+                  </strong>
+                  {activeTrend.stats.peakDate && (
+                    <span className="dashboard-trend-peak-date">{activeTrend.stats.peakDate}</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="dashboard-trend-stat-row is-activity">
+                <div className="dashboard-trend-activity-top">
+                  <span className="dashboard-trend-stat-label">
+                    {activeTrend.kind === 'snapshot'
+                      ? (isZh ? '有域天数' : 'Active Days')
+                      : (isZh ? '活跃天数' : 'Active Days')}
+                  </span>
+                  <strong className="dashboard-trend-stat-val">
+                    {activeTrend.stats.activeDays}
+                    <span>/ {activeTrend.stats.totalDays} {isZh ? '天' : 'd'}</span>
+                  </strong>
+                </div>
+                <div className="dashboard-trend-activity-bar" aria-hidden="true">
+                  <span
+                    className="dashboard-trend-activity-fill"
+                    style={{
+                      width: `${activeRatioPct}%`,
+                      background: activeTrend.color,
+                    }}
+                  />
+                </div>
+              </div>
             </div>
-            <LineChart
-              data={timeseries.data?.api_calls || []}
-              labels={timeseries.data?.days || []}
-              color="var(--warn)"
-              unit={text.dashboard.chartUnitCalls}
-              loading={timeseries.isLoading}
-              emptyLabel={text.dashboard.chartEmptyApiCalls}
-              ariaLabel={text.dashboard.chartApiCalls}
-            />
-          </div>
+          </aside>
         </div>
       </section>
     </div>

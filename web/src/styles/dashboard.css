@@ -1022,15 +1022,411 @@
   background: var(--bad);
 }
 
-/* 生产级图表容器：单层大面板 + 轻发丝线分栏，消除多层套盒 */
+/* 生产级趋势分析面板：宽幅主图 + 指标切换 Tab + 区间统计摘要，零多层套盒 */
 .dashboard-trends-panel {
   min-width: 0;
   overflow: hidden;
 }
 
 .dashboard-trends-panel .dashboard-trends-toolbar {
-  padding-bottom: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding-bottom: 0.8rem;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.dashboard-trends-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.dashboard-trends-heading h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0;
+  font-size: 1.04rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+
+.dashboard-trends-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* 面积/柱状形态切换：严格 2.375rem (38px) 与右侧 DateRangePicker 完全等高 */
+.dashboard-trend-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  height: 2.375rem;
+  box-sizing: border-box;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+}
+
+.dashboard-trend-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  height: 100%;
+  padding: 0 0.68rem;
+  border: 1px solid transparent;
+  border-radius: 0.42rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.dashboard-trend-mode-btn:hover {
+  color: var(--foreground);
+}
+
+.dashboard-trend-mode-btn.is-active {
+  border-color: color-mix(in srgb, var(--border) 88%, transparent);
+  background: var(--panel);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.dashboard-trend-mode-btn:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+/* 3 项指标交互切换条：自带区间小计与微型折线 */
+.dashboard-trend-tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  margin: 0 -1rem;
+}
+
+@media (min-width: 640px) {
+  .dashboard-trend-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.dashboard-trend-tab {
+  position: relative;
+  display: grid;
+  gap: 0.42rem;
+  min-width: 0;
+  padding: 0.85rem 1rem;
+  border: 0;
+  background: color-mix(in srgb, var(--soft) 32%, var(--panel));
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.dashboard-trend-tab + .dashboard-trend-tab {
+  border-top: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+}
+
+@media (min-width: 640px) {
+  .dashboard-trend-tab + .dashboard-trend-tab {
+    border-top: 0;
+    border-left: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  }
+}
+
+.dashboard-trend-tab:hover {
+  background: color-mix(in srgb, var(--soft) 56%, var(--panel));
+}
+
+.dashboard-trend-tab.is-active {
+  background: var(--panel);
+}
+
+.dashboard-trend-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--trend-accent, var(--primary));
+}
+
+.dashboard-trend-tab:focus-visible {
+  outline: 0;
+  box-shadow: inset 0 0 0 2px var(--focus-soft);
+}
+
+.dashboard-trend-tab-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.dashboard-trend-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.dashboard-trend-tab.is-active .dashboard-trend-tab-label {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.dashboard-trend-tab-dot {
+  width: 0.48rem;
+  height: 0.48rem;
+  border-radius: 999px;
+  background: var(--trend-accent, var(--primary));
+  flex-shrink: 0;
+}
+
+.dashboard-trend-tab-caption {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.dashboard-trend-tab-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.dashboard-trend-tab-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.24rem;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 1.42rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.dashboard-trend-tab-unit {
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.dashboard-mini-sparkline {
+  width: 3.5rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.dashboard-trend-tab.is-active .dashboard-mini-sparkline {
+  opacity: 1;
+}
+
+/* 宽幅主图 + 右侧区间统计栏 */
+.dashboard-trend-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  padding-top: 1rem;
+  min-width: 0;
+  align-items: stretch;
+}
+
+@media (min-width: 1024px) {
+  .dashboard-trend-stage {
+    grid-template-columns: minmax(0, 1fr) 15.25rem;
+    gap: 0;
+  }
+}
+
+.dashboard-trend-canvas {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 13.5rem;
+}
+
+@media (min-width: 1024px) {
+  .dashboard-trend-canvas {
+    padding-right: 1.25rem;
+  }
+}
+
+.dashboard-trend-empty-cta {
+  margin-top: 0.2rem;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.dashboard-trend-summary {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+  padding-top: 0.9rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+}
+
+@media (min-width: 1024px) {
+  .dashboard-trend-summary {
+    padding-top: 0.15rem;
+    padding-left: 1.25rem;
+    border-top: 0;
+    border-left: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  }
+}
+
+.dashboard-trend-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dashboard-trend-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--foreground);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.dashboard-trend-summary-days {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-trend-stat-list {
+  display: grid;
+  gap: 0.65rem;
+  flex: 1;
+  align-content: center;
+}
+
+.dashboard-trend-stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-bottom: 0.62rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 48%, transparent);
+}
+
+.dashboard-trend-stat-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.dashboard-trend-stat-row.is-activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  gap: 0.48rem;
+  align-items: stretch;
+}
+
+.dashboard-trend-activity-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dashboard-trend-stat-label {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dashboard-trend-stat-val {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.22rem;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.94rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.dashboard-trend-stat-val span {
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+
+.dashboard-trend-stat-peak {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.dashboard-trend-peak-date {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.38rem;
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--soft) 80%, var(--panel));
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.dashboard-trend-activity-bar {
+  overflow: hidden;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-strong) 34%, var(--soft));
+}
+
+.dashboard-trend-activity-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 240ms var(--ease-standard);
 }
 
 .dashboard-charts-grid {
@@ -1442,11 +1838,24 @@
 }
 
 .chart-empty-label {
-  color: var(--muted);
-  font-size: 0.84rem;
-  font-weight: 400;
+  color: var(--foreground);
+  font-size: 0.88rem;
+  font-weight: 600;
   line-height: 1.35;
   letter-spacing: 0.005em;
+}
+
+.chart-empty-hint {
+  max-width: 24rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.48;
+  text-align: center;
+}
+
+.chart-empty-action {
+  margin-top: 0.15rem;
 }
 
 .chart-skeleton {

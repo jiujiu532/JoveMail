@@ -183,4 +183,41 @@ describe('Dashboard workspace resources', () => {
     expect(useAppStore.getState().email).toBe('demo@shared.test');
     expect(useAppStore.getState().page).toBe('inbox');
   });
+
+  it('switches workspace trend tabs, renders single-day data and computes accurate interval summary', async () => {
+    client.setQueryData(['stats-timeseries'], {
+      days: ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'],
+      messages: [0, 0, 7, 0],
+      api_calls: [4, 12, 8, 16],
+      domains: [1, 1, 2, 2],
+    });
+    await render();
+
+    // 默认选中收信趋势：仅 1 天有数据也应渲染图表而非空态
+    expect(container.querySelector('.dashboard-trend-canvas .chart-svg')).not.toBeNull();
+    expect(container.querySelector('.dashboard-trend-summary')?.textContent).toContain('12-10');
+    expect(container.querySelector('.dashboard-trend-summary')?.textContent).toContain('1/ 4 天');
+
+    // 切换至 API 调用并验证合计与峰值
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs).toHaveLength(3);
+    act(() => tabs[1].click());
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('.dashboard-trend-summary')?.textContent).toContain('40');
+    expect(container.querySelector('.dashboard-trend-summary')?.textContent).toContain('12-11');
+
+    // 切换至域名资产：显示期末保有(2)与区间净增(+1)，而非把每日累计相加成 6
+    act(() => tabs[2].click());
+    expect(tabs[2].getAttribute('aria-selected')).toBe('true');
+    const summaryText = container.querySelector('.dashboard-trend-summary')?.textContent || '';
+    expect(summaryText).toContain('期末域名数');
+    expect(summaryText).toContain('+1');
+
+    // 切换柱状图模式
+    const barBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.dashboard-trend-mode-btn')).find(
+      (btn) => btn.textContent?.includes('柱状'),
+    );
+    act(() => barBtn?.click());
+    expect(container.querySelector('.chart-wrap')?.getAttribute('data-chart-type')).toBe('bar');
+  });
 });

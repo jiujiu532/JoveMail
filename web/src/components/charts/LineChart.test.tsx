@@ -79,6 +79,29 @@ describe('LineChart', () => {
     expect(container.querySelector('.chart-svg')).toBeNull();
   });
 
+  it('renders single non-zero day when minNonZeroPoints is 1 and supports hidden header', () => {
+    act(() => {
+      root.render(
+        <LineChart
+          data={[0, 0, 5, 0]}
+          labels={SAMPLE_LABELS.slice(0, 4)}
+          color="var(--primary)"
+          unit="封"
+          minNonZeroPoints={1}
+          showHeader={false}
+          viewWidth={740}
+          viewHeight={216}
+          ariaLabel="单日邮件趋势"
+        />,
+      );
+    });
+
+    expect(container.querySelector('.chart-empty')).toBeNull();
+    expect(container.querySelector('.chart-header-bar')).toBeNull();
+    const svg = container.querySelector('.chart-svg');
+    expect(svg?.getAttribute('viewBox')).toBe('0 0 740 216');
+  });
+
   it('renders 4 integer Y-axis ticks, dashed gridlines, unique gradient IDs and summary stats', () => {
     act(() => {
       root.render(

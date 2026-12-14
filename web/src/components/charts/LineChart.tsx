@@ -10,18 +10,26 @@ export interface LineChartProps {
   color: string;
   unit: string;
   emptyLabel?: string;
+  emptyHint?: string;
+  emptyAction?: React.ReactNode;
   loading?: boolean;
   loadingLabel?: string;
   ariaLabel?: string;
   defaultChartType?: ChartDisplayType;
+  chartType?: ChartDisplayType;
+  onChartTypeChange?: (next: ChartDisplayType) => void;
   showTypeToggle?: boolean;
+  showHeader?: boolean;
+  minNonZeroPoints?: number;
+  viewWidth?: number;
+  viewHeight?: number;
 }
 
 type ChartPoint = { x: number; y: number };
 
-const SVG_WIDTH = 440;
-const SVG_HEIGHT = 188;
-const PADDING = { top: 14, right: 12, bottom: 10, left: 44 };
+const DEFAULT_SVG_WIDTH = 440;
+const DEFAULT_SVG_HEIGHT = 188;
+const PADDING = { top: 14, right: 14, bottom: 10, left: 44 };
 
 function formatChartLabel(label: string): string {
   // 期望 YYYY-MM-DD 格式，截取 MM-DD 保持刻度紧凑
@@ -180,20 +188,44 @@ export function LineChart({
   color,
   unit,
   emptyLabel = 'No data',
+  emptyHint,
+  emptyAction,
   loading = false,
   loadingLabel,
   ariaLabel,
   defaultChartType = 'area',
+  chartType: controlledChartType,
+  onChartTypeChange,
   showTypeToggle = true,
+  showHeader = true,
+  minNonZeroPoints = 2,
+  viewWidth = DEFAULT_SVG_WIDTH,
+  viewHeight = DEFAULT_SVG_HEIGHT,
 }: LineChartProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const rawId = useId();
   const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
   const gradientId = `chart-grad-${safeId}`;
-  const [chartType, setChartType] = useState<ChartDisplayType>(defaultChartType);
+  const [internalChartType, setInternalChartType] = useState<ChartDisplayType>(defaultChartType);
+  const chartType = controlledChartType ?? internalChartType;
+  const setChartType = (next: ChartDisplayType) => {
+    if (controlledChartType === undefined) {
+      setInternalChartType(next);
+    }
+    onChartTypeChange?.(next);
+  };
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
+  const svgWidth = Math.max(240, viewWidth);
+  const svgHeight = Math.max(120, viewHeight);
+  const xLabelStyle = {
+    paddingLeft: `${((PADDING.left / svgWidth) * 100).toFixed(2)}%`,
+    paddingRight: `${((PADDING.right / svgWidth) * 100).toFixed(2)}%`,
+  } as React.CSSProperties;
+
   if (loading) {
+    const skelBaseline = svgHeight - 20;
+    const skelRows = [0.13, 0.38, 0.64, 0.89].map((ratio) => Math.round(svgHeight * ratio));
     return (
       <div
         className="chart-wrap chart-loading"
@@ -201,18 +233,20 @@ export function LineChart({
         aria-live="polite"
         aria-label={loadingLabel || ariaLabel || emptyLabel}
       >
-        <div className="chart-header-bar chart-header-skeleton" aria-hidden="true">
-          <span className="chart-skeleton-pill" />
-          <span className="chart-skeleton-pill chart-skeleton-pill-sm" />
-        </div>
-        <svg viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`} className="chart-svg chart-skeleton-svg" aria-hidden="true">
-          {[24, 72, 120, 168].map((y) => (
+        {showHeader && (
+          <div className="chart-header-bar chart-header-skeleton" aria-hidden="true">
+            <span className="chart-skeleton-pill" />
+            <span className="chart-skeleton-pill chart-skeleton-pill-sm" />
+          </div>
+        )}
+        <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="chart-svg chart-skeleton-svg" aria-hidden="true">
+          {skelRows.map((y) => (
             <g key={y}>
               <rect x="10" y={y - 4} width="24" height="7" rx="3" className="chart-skeleton-tick" />
               <line
                 x1={PADDING.left}
                 y1={y}
-                x2={SVG_WIDTH - PADDING.right}
+                x2={svgWidth - PADDING.right}
                 y2={y}
                 stroke="var(--border)"
                 strokeWidth="0.75"
@@ -222,50 +256,52 @@ export function LineChart({
           ))}
           <path
             className="chart-skeleton-area"
-            d="M44,142 C96,126 118,90 166,102 C214,114 238,54 286,68 C332,82 356,118 394,92 C408,82 418,74 428,68 L428,168 L44,168 Z"
+            d={`M${PADDING.left},${Math.round(svgHeight * 0.76)} C${Math.round(svgWidth * 0.22)},${Math.round(svgHeight * 0.67)} ${Math.round(svgWidth * 0.27)},${Math.round(svgHeight * 0.48)} ${Math.round(svgWidth * 0.38)},${Math.round(svgHeight * 0.54)} C${Math.round(svgWidth * 0.49)},${Math.round(svgHeight * 0.61)} ${Math.round(svgWidth * 0.54)},${Math.round(svgHeight * 0.29)} ${Math.round(svgWidth * 0.65)},${Math.round(svgHeight * 0.36)} C${Math.round(svgWidth * 0.76)},${Math.round(svgHeight * 0.44)} ${Math.round(svgWidth * 0.81)},${Math.round(svgHeight * 0.63)} ${Math.round(svgWidth * 0.9)},${Math.round(svgHeight * 0.49)} L${svgWidth - PADDING.right},${Math.round(svgHeight * 0.36)} L${svgWidth - PADDING.right},${skelBaseline} L${PADDING.left},${skelBaseline} Z`}
           />
           <path
             className="chart-skeleton-line"
-            d="M44,142 C96,126 118,90 166,102 C214,114 238,54 286,68 C332,82 356,118 394,92 C408,82 418,74 428,68"
+            d={`M${PADDING.left},${Math.round(svgHeight * 0.76)} C${Math.round(svgWidth * 0.22)},${Math.round(svgHeight * 0.67)} ${Math.round(svgWidth * 0.27)},${Math.round(svgHeight * 0.48)} ${Math.round(svgWidth * 0.38)},${Math.round(svgHeight * 0.54)} C${Math.round(svgWidth * 0.49)},${Math.round(svgHeight * 0.61)} ${Math.round(svgWidth * 0.54)},${Math.round(svgHeight * 0.29)} ${Math.round(svgWidth * 0.65)},${Math.round(svgHeight * 0.36)} C${Math.round(svgWidth * 0.76)},${Math.round(svgHeight * 0.44)} ${Math.round(svgWidth * 0.81)},${Math.round(svgHeight * 0.63)} ${Math.round(svgWidth * 0.9)},${Math.round(svgHeight * 0.49)} L${svgWidth - PADDING.right},${Math.round(svgHeight * 0.36)}`}
           />
         </svg>
-        <div className="chart-x-labels chart-skeleton-labels" aria-hidden="true">
+        <div className="chart-x-labels chart-skeleton-labels" style={xLabelStyle} aria-hidden="true">
           {Array.from({ length: 5 }, (_, index) => <span key={index} />)}
         </div>
       </div>
     );
   }
 
-  // 全零或仅 1 个非零点的序列（如新用户 30 天无活动）画出来是一条贴底圆点线，
-  // 看起来像图表故障（UX-3）；少于 2 个可连的点就显示空态提示。
+  // 全零或低于最小非零点数阈值的序列显示空态提示；调用方可通过 minNonZeroPoints=1 允许单日高亮渲染。
   const nonZeroCount = data.reduce((count, value) => (value > 0 ? count + 1 : count), 0);
-  if (!data.length || !labels.length || nonZeroCount < 2) {
+  if (!data.length || !labels.length || nonZeroCount < minNonZeroPoints) {
     const emptyAccentStyle = { '--chart-empty-accent': color } as React.CSSProperties;
     return (
       <div className="chart-empty" style={emptyAccentStyle}>
         <svg
-          viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           preserveAspectRatio="none"
           className="chart-empty-grid"
           aria-hidden="true"
         >
-          {[42, 88, 134].map((y) => (
-            <line
-              key={y}
-              x1="16"
-              y1={y}
-              x2={SVG_WIDTH - 16}
-              y2={y}
-              stroke="var(--border)"
-              strokeWidth="0.85"
-              strokeDasharray="3 4"
-            />
-          ))}
+          {[0.22, 0.47, 0.71].map((ratio) => {
+            const y = Math.round(svgHeight * ratio);
+            return (
+              <line
+                key={y}
+                x1="16"
+                y1={y}
+                x2={svgWidth - 16}
+                y2={y}
+                stroke="var(--border)"
+                strokeWidth="0.85"
+                strokeDasharray="3 4"
+              />
+            );
+          })}
           <line
             x1="16"
-            y1="172"
-            x2={SVG_WIDTH - 16}
-            y2="172"
+            y1={svgHeight - 16}
+            x2={svgWidth - 16}
+            y2={svgHeight - 16}
             stroke="var(--border-strong)"
             strokeWidth="0.95"
             strokeOpacity="0.65"
@@ -276,6 +312,8 @@ export function LineChart({
             <Activity size={16} strokeWidth={1.85} />
           </span>
           <span className="chart-empty-label">{emptyLabel}</span>
+          {emptyHint && <span className="chart-empty-hint">{emptyHint}</span>}
+          {emptyAction && <div className="chart-empty-action">{emptyAction}</div>}
         </div>
       </div>
     );
@@ -286,12 +324,12 @@ export function LineChart({
   const peakValue = Math.max(...data, 0);
   const { yMax, ticks: yTicks } = computeYTicks(peakValue);
 
-  const chartW = SVG_WIDTH - PADDING.left - PADDING.right;
-  const chartH = SVG_HEIGHT - PADDING.top - PADDING.bottom;
+  const chartW = svgWidth - PADDING.left - PADDING.right;
+  const chartH = svgHeight - PADDING.top - PADDING.bottom;
   const baselineY = PADDING.top + chartH;
   const steps = data.length - 1;
   const slotW = chartW / data.length;
-  const barW = Math.max(4, Math.min(26, slotW * 0.56));
+  const barW = Math.max(6, Math.min(34, slotW * 0.54));
 
   const areaPoints: ChartPoint[] = data.map((val, i) => ({
     x: PADDING.left + (steps > 0 ? (i / steps) * chartW : chartW / 2),
@@ -322,7 +360,7 @@ export function LineChart({
     }
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0) return null;
-    return ((event.clientX - rect.left) / rect.width) * SVG_WIDTH;
+    return ((event.clientX - rect.left) / rect.width) * svgWidth;
   };
 
   const handlePointer = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -335,6 +373,8 @@ export function LineChart({
     let idx: number;
     if (chartType === 'bar') {
       idx = Math.floor((svgX - PADDING.left) / slotW);
+    } else if (steps <= 0) {
+      idx = 0;
     } else {
       const relX = (svgX - PADDING.left) / chartW;
       idx = Math.round(relX * steps);
@@ -346,7 +386,7 @@ export function LineChart({
   const activePoint = activeIndex !== null
     ? (chartType === 'bar' ? barCenters[activeIndex] : areaPoints[activeIndex])
     : null;
-  const activeLeftPct = activePoint ? (activePoint.x / SVG_WIDTH) * 100 : 0;
+  const activeLeftPct = activePoint ? (activePoint.x / svgWidth) * 100 : 0;
   const tooltipAlign: 'start' | 'center' | 'end' = activeLeftPct < 24
     ? 'start'
     : activeLeftPct > 76
@@ -361,73 +401,75 @@ export function LineChart({
 
   return (
     <div className="chart-wrap" data-chart-type={chartType}>
-      <div className="chart-header-bar">
-        <div className="chart-summary">
-          <span className="chart-legend-dot" style={{ background: color }} aria-hidden="true" />
-          <span className="chart-summary-item">
-            <span className="chart-summary-label">{copy.total}</span>
-            <strong className="chart-summary-value">
-              {totalValue.toLocaleString()}
-              {unit ? <span className="chart-summary-unit">{unit}</span> : null}
-            </strong>
-          </span>
-          <span className="chart-summary-divider" aria-hidden="true" />
-          <span className="chart-summary-item">
-            <span className="chart-summary-label">{copy.peak}</span>
-            <strong className="chart-summary-value">
-              {peakValue.toLocaleString()}
-              {unit ? <span className="chart-summary-unit">{unit}</span> : null}
-            </strong>
-          </span>
-        </div>
-
-        {showTypeToggle && (
-          <div className="chart-type-toggle" role="group" aria-label={copy.toggleGroup}>
-            <button
-              type="button"
-              className={`chart-type-btn ${chartType === 'area' ? 'is-active' : ''}`}
-              aria-pressed={chartType === 'area'}
-              aria-label={copy.areaLabel}
-              title={copy.areaTitle}
-              onClick={() => setChartType('area')}
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M2 12.5L5.5 8.5L9 10.5L14 4.5"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M2 12.5L5.5 8.5L9 10.5L14 4.5V13.5H2V12.5Z"
-                  fill="currentColor"
-                  fillOpacity="0.16"
-                />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className={`chart-type-btn ${chartType === 'bar' ? 'is-active' : ''}`}
-              aria-pressed={chartType === 'bar'}
-              aria-label={copy.barLabel}
-              title={copy.barTitle}
-              onClick={() => setChartType('bar')}
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect x="2.25" y="8.5" width="2.6" height="5" rx="0.9" fill="currentColor" fillOpacity="0.6" />
-                <rect x="6.7" y="4.5" width="2.6" height="9" rx="0.9" fill="currentColor" fillOpacity="0.85" />
-                <rect x="11.15" y="6.5" width="2.6" height="7" rx="0.9" fill="currentColor" />
-              </svg>
-            </button>
+      {showHeader && (
+        <div className="chart-header-bar">
+          <div className="chart-summary">
+            <span className="chart-legend-dot" style={{ background: color }} aria-hidden="true" />
+            <span className="chart-summary-item">
+              <span className="chart-summary-label">{copy.total}</span>
+              <strong className="chart-summary-value">
+                {totalValue.toLocaleString()}
+                {unit ? <span className="chart-summary-unit">{unit}</span> : null}
+              </strong>
+            </span>
+            <span className="chart-summary-divider" aria-hidden="true" />
+            <span className="chart-summary-item">
+              <span className="chart-summary-label">{copy.peak}</span>
+              <strong className="chart-summary-value">
+                {peakValue.toLocaleString()}
+                {unit ? <span className="chart-summary-unit">{unit}</span> : null}
+              </strong>
+            </span>
           </div>
-        )}
-      </div>
+
+          {showTypeToggle && (
+            <div className="chart-type-toggle" role="group" aria-label={copy.toggleGroup}>
+              <button
+                type="button"
+                className={`chart-type-btn ${chartType === 'area' ? 'is-active' : ''}`}
+                aria-pressed={chartType === 'area'}
+                aria-label={copy.areaLabel}
+                title={copy.areaTitle}
+                onClick={() => setChartType('area')}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M2 12.5L5.5 8.5L9 10.5L14 4.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M2 12.5L5.5 8.5L9 10.5L14 4.5V13.5H2V12.5Z"
+                    fill="currentColor"
+                    fillOpacity="0.16"
+                  />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`chart-type-btn ${chartType === 'bar' ? 'is-active' : ''}`}
+                aria-pressed={chartType === 'bar'}
+                aria-label={copy.barLabel}
+                title={copy.barTitle}
+                onClick={() => setChartType('bar')}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2.25" y="8.5" width="2.6" height="5" rx="0.9" fill="currentColor" fillOpacity="0.6" />
+                  <rect x="6.7" y="4.5" width="2.6" height="9" rx="0.9" fill="currentColor" fillOpacity="0.85" />
+                  <rect x="11.15" y="6.5" width="2.6" height="7" rx="0.9" fill="currentColor" />
+                </svg>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="chart-canvas-stage">
         <svg
           ref={svgRef}
-          viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           className="chart-svg"
           role="img"
           aria-label={ariaLabel}
@@ -486,16 +528,20 @@ export function LineChart({
                 className="chart-line-stroke"
               />
               {showStaticDots && areaPoints.map((pt, i) => (
-                <circle
-                  key={i}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={activeIndex === i ? 4 : 2.3}
-                  fill={color}
-                  stroke="var(--panel)"
-                  strokeWidth="1.4"
-                  className="chart-data-dot"
-                />
+                <g key={i}>
+                  {nonZeroCount === 1 && data[i] > 0 && (
+                    <circle cx={pt.x} cy={pt.y} r={8.5} fill={color} fillOpacity="0.14" />
+                  )}
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={activeIndex === i ? 4.2 : nonZeroCount === 1 && data[i] > 0 ? 3.8 : 2.3}
+                    fill={color}
+                    stroke="var(--panel)"
+                    strokeWidth="1.4"
+                    className="chart-data-dot"
+                  />
+                </g>
               ))}
             </g>
           ) : (
@@ -567,7 +613,7 @@ export function LineChart({
         )}
       </div>
 
-      <div className="chart-x-labels">
+      <div className="chart-x-labels" style={xLabelStyle}>
         {labels.map((label, i) => (
           <span key={i}>{shouldShowXAxisLabel(i, labels.length) ? formatChartLabel(label) : ''}</span>
         ))}
