@@ -35,6 +35,7 @@ describe('Dashboard workspace resources', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     useAppStore.setState({ language: 'zh-CN', apiKey: 'ignored' });
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(['dashboard-recent-emails', 5], { items: [], page: 1, per_page: 5, total: 0, total_pages: 1 });
     client.setQueryData(['stats-timeseries'], {});
     client.setQueryData(['notifications-dashboard'], []);
     client.setQueryData(queryKeys.plans, { plans: [] });
@@ -140,6 +141,7 @@ describe('Dashboard workspace resources', () => {
     expect(client.getQueryState(['stats'])).toBeUndefined();
     expect(client.getQueryState(sessionDomains)).toBeUndefined();
 
+    client.setQueryData(['dashboard-recent-emails', 5], { items: [], page: 1, per_page: 5, total: 0, total_pages: 1 });
     client.setQueryData(['stats-timeseries'], {});
     client.setQueryData(['notifications-dashboard'], []);
     client.setQueryData(queryKeys.plans, { plans: [] });
@@ -149,5 +151,36 @@ describe('Dashboard workspace resources', () => {
     await render({ ...user, id: 13 });
     expect(value(held)).toBe('1');
     expect(value(pool)).toBe('0');
+  });
+
+  it('renders recent received messages with verification code and navigates to mailbox on click', async () => {
+    client.setQueryData(['dashboard-recent-emails', 5], {
+      items: [
+        {
+          id: 'm-1',
+          recipient: 'demo@shared.test',
+          from_address: 'security@linear.app',
+          from_name: 'Linear',
+          subject: 'Your sign-in code',
+          verification_code: '654321',
+          seen: false,
+          preview: 'Code 654321',
+          created_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 3600_000).toISOString()
+        }
+      ],
+      page: 1,
+      per_page: 5,
+      total: 1,
+      total_pages: 1
+    });
+    await render();
+    expect(container.textContent).toContain('Linear');
+    expect(container.textContent).toContain('Your sign-in code');
+    expect(container.textContent).toContain('654321');
+    const row = container.querySelector<HTMLElement>('.dashboard-recent-item')!;
+    act(() => row.click());
+    expect(useAppStore.getState().email).toBe('demo@shared.test');
+    expect(useAppStore.getState().page).toBe('inbox');
   });
 });

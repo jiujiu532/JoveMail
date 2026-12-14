@@ -1,7 +1,31 @@
-import { useQuery } from '@tanstack/react-query';
-import { Activity, AlertTriangle, ArrowRight, Globe2, HardDrive, Inbox, MailPlus } from 'lucide-react';
-import { useState } from 'react';
-import type { AppNotification, DomainAvailability, PlanDTO, QuotaUsageItem, User } from '../api';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Copy,
+  Globe2,
+  HardDrive,
+  Inbox,
+  KeyRound,
+  Mail,
+  MailPlus,
+  Plug,
+  RefreshCw,
+  ScanSearch
+} from 'lucide-react';
+import { useState, type MouseEvent } from 'react';
+import { toast } from 'sonner';
+import type {
+  AppNotification,
+  DomainAvailability,
+  MessageSummary,
+  PaginatedResponse,
+  PlanDTO,
+  QuotaUsageItem,
+  User
+} from '../api';
 import { api, quotaDimensionLabelKey } from '../api';
 import type { TimeseriesStats } from '../types';
 import { useText } from '../locales';
@@ -10,12 +34,13 @@ import {
   InfoTip,
   Metric,
   QuotaBadge,
-  UserAvatar,
   countDateRangeDays,
   createPresetDateRange,
   type DateRangeValue
 } from '../components/shared';
 import { LineChart } from '../components/charts/LineChart';
+import { copy } from '../lib/clipboard';
+import { relativeTime } from '../lib/display';
 import { displayName } from '../lib/userDisplay';
 import { getStats } from '../lib/openapiClient';
 import { queryKeys } from '../lib/queryKeys';
@@ -24,7 +49,7 @@ import { useAvailableDomains, validDomainList } from './inbox/useInboxQueries';
 import { domainAvailabilityGroups, domainSupportsAddressType } from './inbox/utils';
 import '../styles/dashboard.css';
 
-// 6 项常规限额维度在 3×2 网格中均衡排布，总存储单独收纳进标题栏状态条以消除落单卡片。
+// 6 项常规限额维度在右侧配额面板内以 2×3 紧凑网格呈现，总存储收纳至顶部状态条。
 const GRID_QUOTA_DIMENSIONS = [
   'api_call_daily',
   'mailboxes_total',
@@ -35,6 +60,7 @@ const GRID_QUOTA_DIMENSIONS = [
 ] as const;
 
 const STORAGE_QUOTA_DIMENSION = 'storage_bytes' as const;
+const RECENT_EMAILS_LIMIT = 5;
 
 function publicDomainMetric(data: DomainAvailability | undefined, text: ReturnType<typeof useText>['dashboard']) {
   if (!validDomainList(data)) return;
@@ -49,6 +75,8 @@ function publicDomainMetric(data: DomainAvailability | undefined, text: ReturnTy
 
 export function Dashboard({ user }: { user: User }) {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const queryClient = useQueryClient();
   const count = (value?: number) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
     ? value : text.dashboard.metricUnavailable;
 
@@ -65,6 +93,7 @@ export function Dashboard({ user }: { user: User }) {
   const [defaultRange] = useState<DateRangeValue>(() => createPresetDateRange(7));
   const [mountNow] = useState(() => Date.now());
   const [dateRange, setDateRange] = useState<DateRangeValue>(defaultRange);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const isDefaultRange = dateRange.start === defaultRange.start && dateRange.end === defaultRange.end;
   const rangeDays = Math.max(1, countDateRangeDays(dateRange));
   const rangePillLabel = isDefaultRange
@@ -74,6 +103,13 @@ export function Dashboard({ user }: { user: User }) {
     .replace('{start}', dateRange.start)
     .replace('{end}', dateRange.end)
     .replace('{days}', String(rangeDays));
+
+  const recentEmails = useQuery({
+    queryKey: ['dashboard-recent-emails', RECENT_EMAILS_LIMIT],
+    queryFn: () => api<PaginatedResponse<MessageSummary>>(`/api/emails/recent?limit=${RECENT_EMAILS_LIMIT}`),
+    staleTime: 15_000,
+    retry: false,
+  });
 
   const timeseries = useQuery({
     queryKey: isDefaultRange ? ['stats-timeseries'] : ['stats-timeseries', dateRange.start, dateRange.end],
@@ -122,45 +158,112 @@ export function Dashboard({ user }: { user: User }) {
   const storageLabel = (storageLabelKey && text.pricing.dimension[storageLabelKey]) || STORAGE_QUOTA_DIMENSION;
   const storageAccountingPending = storageItem?.accounting_ready === false;
 
+  const recentItems = recentEmails.data?.items || [];
+  const recentTotal = recentEmails.data?.total ?? recentItems.length;
+  const isRefreshing = stats.isFetching || recentEmails.isFetching || quotaUsage.isFetching || timeseries.isFetching;
+
+  const handleRefreshAll = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.stats });
+    void queryClient.invalidateQueries({ queryKey: ['dashboard-recent-emails'] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
+    void queryClient.invalidateQueries({ queryKey: ['stats-timeseries'] });
+    void domains.refetch();
+  };
+
+  const handleOpenRecentMessage = (message: MessageSummary) => {
+    useAppStore.getState().setEmail(message.recipient);
+    navigate('inbox');
+  };
+
+  const handleCopyCode = (event: MouseEvent<HTMLButtonElement>, message: MessageSummary) => {
+    event.stopPropagation();
+    if (!message.verification_code) return;
+    copy(message.verification_code);
+    setCopiedMsgId(message.id);
+    toast.success(isZh ? `已复制验证码 ${message.verification_code}` : `Copied code ${message.verification_code}`);
+    window.setTimeout(() => {
+      setCopiedMsgId((current) => (current === message.id ? null : current));
+    }, 1800);
+  };
+
+  const quickActions: Array<{
+    page: Page;
+    icon: typeof MailPlus;
+    title: string;
+    desc: string;
+  }> = isZh
+    ? [
+        { page: 'inbox', icon: MailPlus, title: '生成域名邮箱', desc: '创建临时或自定义地址' },
+        { page: 'domain-management', icon: Globe2, title: '接入我的域名', desc: '绑定自有域并配置 MX' },
+        { page: 'api-keys', icon: KeyRound, title: '创建 API 密钥', desc: '自动化脚本与接口鉴权' },
+        { page: 'extractor-rules', icon: ScanSearch, title: '配置提取规则', desc: '正则自动识别验证码' },
+        { page: 'external-accounts', icon: Plug, title: '绑定外部邮箱', desc: '导入 Gmail / Outlook' }
+      ]
+    : [
+        { page: 'inbox', icon: MailPlus, title: 'Create Mailbox', desc: 'Generate temp or custom address' },
+        { page: 'domain-management', icon: Globe2, title: 'Add Domain', desc: 'Connect domain & verify MX' },
+        { page: 'api-keys', icon: KeyRound, title: 'API Keys', desc: 'Authenticate automation scripts' },
+        { page: 'extractor-rules', icon: ScanSearch, title: 'Extractor Rules', desc: 'Auto-extract OTP codes' },
+        { page: 'external-accounts', icon: Plug, title: 'External Accounts', desc: 'Import Gmail / Outlook' }
+      ];
+
+  const hasQuotaSection = quotaUsage.isSuccess && Boolean(quotaUsage.data);
+
   return (
     <div className="dashboard-home grid gap-4" role="main">
-      <section className="panel dashboard-welcome">
-        <div className="dashboard-welcome-inner">
-          <div className="dashboard-welcome-identity">
-            <UserAvatar user={user} className="dashboard-welcome-avatar" />
-            <div className="dashboard-welcome-copy">
-              <h1>{text.dashboard.welcome} {userName}</h1>
-              <div className="dashboard-welcome-meta">
-                <span className="dashboard-role-badge">
-                  {user.role === 'admin' ? text.role.admin : text.role.regularUser}
-                </span>
-                <span className="dashboard-welcome-plan">
-                  {text.dashboard.quotaPlanLabel}: <strong>{planLabel}</strong>
-                </span>
-                {planExpiry && (
-                  <span
-                    className={`dashboard-welcome-expiry${planExpiry.urgent ? ' is-urgent' : ''}`}
-                    title={planExpiry.title}
-                  >
-                    {planExpiry.label}
-                  </span>
+      {/* ① 极简紧凑页头栏（无巨幅欢迎卡，把黄金首屏留给活数据与操作） */}
+      <header className="dashboard-topbar-strip">
+        <div className="dashboard-topbar-left">
+          <h1>{text.dashboard.welcome} {userName}</h1>
+          <div className="dashboard-welcome-meta">
+            <span className="dashboard-role-badge">
+              {user.role === 'admin' ? text.role.admin : text.role.regularUser}
+            </span>
+            <span className="dashboard-welcome-plan">
+              {text.dashboard.quotaPlanLabel}: <strong>{planLabel}</strong>
+            </span>
+            {planExpiry && (
+              <span
+                className={`dashboard-welcome-expiry${planExpiry.urgent ? ' is-urgent' : ''}`}
+                title={planExpiry.title}
+              >
+                {planExpiry.label}
+              </span>
+            )}
+            {storageItem && (
+              <span className="dashboard-storage-pill">
+                <HardDrive size={12} strokeWidth={1.9} aria-hidden="true" />
+                <span className="dashboard-storage-label">{storageLabel}</span>
+                {storageAccountingPending ? (
+                  <span className="dashboard-quota-pending">{text.dashboard.storageAccounting}</span>
+                ) : (
+                  <QuotaBadge used={storageItem.used} limit={storageItem.limit} />
                 )}
-              </div>
-            </div>
-          </div>
-
-          <div className="dashboard-welcome-actions">
-            <button
-              type="button"
-              className="btn-primary dashboard-quick-btn"
-              onClick={() => navigate('inbox')}
-            >
-              <MailPlus size={15} strokeWidth={1.85} aria-hidden="true" />
-              <span>{text.dashboard.quickGenerate}</span>
-            </button>
+              </span>
+            )}
           </div>
         </div>
-      </section>
+
+        <div className="dashboard-topbar-actions">
+          <button
+            type="button"
+            className="btn-secondary dashboard-strip-btn"
+            onClick={handleRefreshAll}
+            disabled={isRefreshing}
+          >
+            <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>{text.common.refresh}</span>
+          </button>
+          <button
+            type="button"
+            className="dashboard-plan-link"
+            onClick={() => navigate('pricing')}
+          >
+            <span>{text.page.pricing}</span>
+            <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
 
       {urgentNotifications.length > 0 && (
         <section className="dashboard-alerts">
@@ -196,6 +299,7 @@ export function Dashboard({ user }: { user: User }) {
         </div>
       )}
 
+      {/* ② 4 格紧凑核心指标条 */}
       <div className="dashboard-metrics grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Metric
           icon={Inbox}
@@ -232,80 +336,195 @@ export function Dashboard({ user }: { user: User }) {
         />
       </div>
 
-      {quotaUsage.isSuccess && quotaUsage.data && (
-        <section className="panel dashboard-quota-panel">
-          <div className="panel-header dashboard-quota-header">
-            <div>
-              <h2>
-                {text.dashboard.quotaCardTitle}
-                <InfoTip text={text.dashboard.quotaCardDesc} />
-              </h2>
-            </div>
-            <div className="dashboard-plan-badges">
-              <span className="badge dashboard-plan-pill">
-                {text.dashboard.quotaPlanLabel}: {planLabel}
+      {/* ③ 黄金首屏左右 2 栏工作台：左「最近邮件」+ 右「配额使用」 */}
+      <div className={`dashboard-main-grid${hasQuotaSection ? '' : ' is-single'}`}>
+        <section className="panel dashboard-recent-panel">
+          <div className="dashboard-panel-head">
+            <div className="dashboard-panel-title-group">
+              <span className="dashboard-panel-icon" aria-hidden="true">
+                <Mail size={15} strokeWidth={1.85} />
               </span>
-              {planExpiry && (
-                <span className={`badge dashboard-plan-expiry${planExpiry.urgent ? ' urgent' : ''}`} title={planExpiry.title}>
-                  {planExpiry.label}
-                </span>
-              )}
-              {storageItem && (
-                <span className="dashboard-storage-pill">
-                  <HardDrive size={12} strokeWidth={1.9} aria-hidden="true" />
-                  <span className="dashboard-storage-label">{storageLabel}</span>
-                  {storageAccountingPending ? (
-                    <span className="dashboard-quota-pending">{text.dashboard.storageAccounting}</span>
-                  ) : (
-                    <QuotaBadge used={storageItem.used} limit={storageItem.limit} />
-                  )}
-                </span>
-              )}
+              <h2>{isZh ? '最近邮件' : 'Recent Mail'}</h2>
+              <span className="dashboard-count-pill">{recentTotal}</span>
+            </div>
+            <button
+              type="button"
+              className="dashboard-inline-link"
+              onClick={() => navigate('inbox')}
+            >
+              <span>{isZh ? '前往收件箱' : 'Open inbox'}</span>
+              <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          </div>
+
+          {recentEmails.isLoading ? (
+            <div className="dashboard-recent-skeletons" aria-busy="true">
+              {[0, 1, 2].map((idx) => (
+                <div className="dashboard-recent-skeleton-row" key={idx} />
+              ))}
+            </div>
+          ) : recentEmails.isError ? (
+            <div className="dashboard-recent-empty">
+              <p className="dashboard-recent-empty-desc">
+                {isZh ? '近期邮件暂时无法加载，请稍后重试。' : 'Unable to load recent emails right now.'}
+              </p>
+              <button type="button" className="btn-secondary dashboard-strip-btn" onClick={() => void recentEmails.refetch()}>
+                {text.dashboard.retry}
+              </button>
+            </div>
+          ) : recentItems.length === 0 ? (
+            <div className="dashboard-recent-empty">
+              <span className="dashboard-recent-medallion" aria-hidden="true">
+                <Inbox size={20} strokeWidth={1.7} />
+              </span>
+              <h3>{isZh ? '还没有收到邮件' : 'No emails yet'}</h3>
+              <p className="dashboard-recent-empty-desc">
+                {isZh
+                  ? '生成域名邮箱或绑定自有域后，最新来信与自动提取的验证码会实时显示在这里。'
+                  : 'Generate a mailbox or connect a domain—incoming mail and extracted codes appear here live.'}
+              </p>
               <button
                 type="button"
-                className="dashboard-plan-link"
+                className="btn-primary dashboard-quick-btn"
+                onClick={() => navigate('inbox')}
+              >
+                <MailPlus size={15} strokeWidth={1.85} aria-hidden="true" />
+                <span>{text.dashboard.quickGenerate}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="dashboard-recent-list" role="list">
+              {recentItems.map((message) => {
+                const senderLabel = message.from_name?.trim() || message.from_address;
+                const isCopied = copiedMsgId === message.id;
+                return (
+                  <div
+                    key={message.id}
+                    role="listitem"
+                    className={`dashboard-recent-item${message.seen ? '' : ' is-unread'}`}
+                    onClick={() => handleOpenRecentMessage(message)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        handleOpenRecentMessage(message);
+                      }
+                    }}
+                    tabIndex={0}
+                  >
+                    <div className="dashboard-recent-item-top">
+                      <div className="dashboard-recent-sender-row">
+                        {!message.seen && <span className="dashboard-unread-dot" aria-hidden="true" />}
+                        <span className="dashboard-recent-sender">{senderLabel}</span>
+                        <span className="dashboard-recent-recipient">{message.recipient}</span>
+                      </div>
+                      <span className="dashboard-recent-time">{relativeTime(message.created_at)}</span>
+                    </div>
+                    <div className="dashboard-recent-item-bottom">
+                      <span className="dashboard-recent-subject">
+                        {message.subject?.trim() || (isZh ? '(无主题)' : '(No subject)')}
+                      </span>
+                      {message.verification_code && (
+                        <button
+                          type="button"
+                          className={`dashboard-code-chip${isCopied ? ' is-copied' : ''}`}
+                          onClick={(event) => handleCopyCode(event, message)}
+                          title={isZh ? '点击复制验证码' : 'Copy verification code'}
+                        >
+                          <span>{message.verification_code}</span>
+                          {isCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {hasQuotaSection && (
+          <section className="panel dashboard-quota-panel">
+            <div className="dashboard-panel-head">
+              <div className="dashboard-panel-title-group">
+                <h2>
+                  {text.dashboard.quotaCardTitle}
+                  <InfoTip text={text.dashboard.quotaCardDesc} />
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="dashboard-inline-link"
                 onClick={() => navigate('pricing')}
               >
                 <span>{text.page.pricing}</span>
                 <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
               </button>
             </div>
-          </div>
-          <div className="dashboard-quota-grid grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {GRID_QUOTA_DIMENSIONS.map((dimension) => {
-              const item = quotaItems.get(dimension);
-              if (!item) return null;
-              const labelKey = quotaDimensionLabelKey(dimension);
-              const hasFiniteLimit = item.limit > 0;
-              const usageRatio = hasFiniteLimit ? Math.min(100, Math.max(0, Math.round((item.used / item.limit) * 100))) : 0;
-              const meterTone = usageRatio >= 100 ? 'is-danger' : usageRatio >= 80 ? 'is-warn' : 'is-normal';
-              return (
-                <div className="dashboard-quota-item" key={dimension}>
-                  <div className="dashboard-quota-row">
-                    <span className="dashboard-quota-label">
-                      {dimension === 'mailboxes_total' ? text.dashboard.mailboxQuotaUsed : (labelKey && text.pricing.dimension[labelKey]) || dimension}
-                    </span>
-                    <div className="dashboard-quota-meta">
-                      <QuotaBadge used={item.used} limit={item.limit} />
-                      {hasFiniteLimit && (
-                        <span className={`dashboard-quota-pct ${meterTone}`}>{usageRatio}%</span>
-                      )}
+            <div className="dashboard-quota-grid grid gap-2 sm:grid-cols-2">
+              {GRID_QUOTA_DIMENSIONS.map((dimension) => {
+                const item = quotaItems.get(dimension);
+                if (!item) return null;
+                const labelKey = quotaDimensionLabelKey(dimension);
+                const hasFiniteLimit = item.limit > 0;
+                const usageRatio = hasFiniteLimit ? Math.min(100, Math.max(0, Math.round((item.used / item.limit) * 100))) : 0;
+                const meterTone = usageRatio >= 100 ? 'is-danger' : usageRatio >= 80 ? 'is-warn' : 'is-normal';
+                return (
+                  <div className="dashboard-quota-item" key={dimension}>
+                    <div className="dashboard-quota-row">
+                      <span className="dashboard-quota-label">
+                        {dimension === 'mailboxes_total' ? text.dashboard.mailboxQuotaUsed : (labelKey && text.pricing.dimension[labelKey]) || dimension}
+                      </span>
+                      <div className="dashboard-quota-meta">
+                        <QuotaBadge used={item.used} limit={item.limit} />
+                        {hasFiniteLimit && (
+                          <span className={`dashboard-quota-pct ${meterTone}`}>{usageRatio}%</span>
+                        )}
+                      </div>
                     </div>
+                    {hasFiniteLimit && (
+                      <div className="dashboard-quota-meter" aria-hidden="true">
+                        <span
+                          className={`dashboard-quota-meter-fill ${meterTone}${usageRatio > 0 ? ' has-value' : ''}`}
+                          style={{ width: `${usageRatio}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
-                  {hasFiniteLimit && (
-                    <div className="dashboard-quota-meter" aria-hidden="true">
-                      <span
-                        className={`dashboard-quota-meter-fill ${meterTone}${usageRatio > 0 ? ' has-value' : ''}`}
-                        style={{ width: `${usageRatio}%` }}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* ④ 快捷操作条（5 格轻量暖纸动作卡，零糖果色，1 步直达高频流程） */}
+      <section className="dashboard-actions-section" aria-label={isZh ? '快捷操作' : 'Quick actions'}>
+        <div className="dashboard-section-kicker">
+          <h2>{isZh ? '快捷操作' : 'Quick Actions'}</h2>
+        </div>
+        <div className="dashboard-actions-grid">
+          {quickActions.map((action) => {
+            const Icon = action.icon;
+            return (
+              <button
+                key={action.page}
+                type="button"
+                className="dashboard-action-tile"
+                onClick={() => navigate(action.page)}
+              >
+                <span className="dashboard-action-icon" aria-hidden="true">
+                  <Icon size={16} strokeWidth={1.8} />
+                </span>
+                <span className="dashboard-action-copy">
+                  <strong>{action.title}</strong>
+                  <span>{action.desc}</span>
+                </span>
+                <ArrowRight size={14} className="dashboard-action-arrow" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {timeseries.isError && (
         <div className="dashboard-alert dashboard-alert-critical">
@@ -317,6 +536,7 @@ export function Dashboard({ user }: { user: User }) {
         </div>
       )}
 
+      {/* ⑤ 工作区趋势（沉至下方，不抢首屏焦点） */}
       <section className="panel dashboard-trends-panel">
         <div className="dashboard-trends-toolbar">
           <div className="dashboard-trends-heading">

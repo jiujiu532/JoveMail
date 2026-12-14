@@ -345,6 +345,40 @@ func (h *Handler) generateEmailShareDTO(c *gin.Context, link models.ShareLink, t
 	}
 }
 
+func (h *Handler) listRecentEmails(c *gin.Context) {
+	actor, allowed := h.requireActor(c)
+	if !allowed {
+		return
+	}
+	limit := parseLimit(c.Query("limit"), 5, 20)
+	baseQuery := h.scopeMessages(actor)
+	var total int64
+	if err := baseQuery.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var messages []models.Message
+	if err := baseQuery.Session(&gorm.Session{}).
+		Order("created_at desc").
+		Limit(limit).
+		Find(&messages).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	summaries, err := h.messageSummariesWithAttachmentCounts(messages)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, paginatedResponse[messageSummary]{
+		Items:      summaries,
+		Page:       1,
+		PerPage:    limit,
+		Total:      total,
+		TotalPages: pageCount(total, limit),
+	})
+}
+
 func (h *Handler) listEmails(c *gin.Context) {
 	parts, d, allowed := h.authorizeInbox(c, c.Query("email"))
 	if !allowed {

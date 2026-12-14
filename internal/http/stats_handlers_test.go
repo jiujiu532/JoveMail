@@ -781,3 +781,84 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 			len(legacyParsed.Data.Days), len(legacyParsed.Data.NewRemoteMessages), len(legacyParsed.Data.NewPublicMessages))
 	}
 }
+
+func TestListRecentEmailsFirstPartyScope(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "recent-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	owner := models.User{Email: "recent-owner@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
+	other := models.User{Email: "recent-other@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerID := owner.ID
+	otherID := other.ID
+	remoteConnID := uint(99)
+	publicBoxID := uint(88)
+	now := time.Now().UTC()
+
+	fixtures := []models.Message{
+		{ID: "rec-1", OwnerID: &ownerID, Recipient: "a@own.test", FromAddress: "noreply@github.com", Subject: "Older first-party", TextContent: "Your code is 111222", CreatedAt: now.Add(-10 * time.Minute)},
+		{ID: "rec-2", OwnerID: &ownerID, Recipient: "b@own.test", FromAddress: "security@linear.app", Subject: "Newest first-party", TextContent: "Verification code: 654321", CreatedAt: now.Add(-1 * time.Minute)},
+		{ID: "rec-remote", OwnerID: &ownerID, RemoteConnectionID: &remoteConnID, Recipient: "me@outlook.com", FromAddress: "x@outlook.com", Subject: "Remote must be excluded", CreatedAt: now},
+		{ID: "rec-public", OwnerID: &ownerID, PublicMailboxID: &publicBoxID, Recipient: "tmp@guerrilla.test", FromAddress: "x@guerrilla.test", Subject: "Public must be excluded", CreatedAt: now},
+		{ID: "rec-other", OwnerID: &otherID, Recipient: "x@other.test", FromAddress: "x@other.test", Subject: "Other user excluded", CreatedAt: now},
+	}
+	for _, msg := range fixtures {
+		if err := db.Create(&msg).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	router := testRouter(t, db)
+	unauth := perform(router, http.MethodGet, "/api/emails/recent", nil, nil)
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth status = %d, want 401", unauth.Code)
+	}
+
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    owner.Email,
+		"password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+
+	resp := perform(router, http.MethodGet, "/api/emails/recent?limit=5", nil, headers)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("recent status = %d: %s", resp.Code, resp.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			Items []struct {
+				ID               string `json:"id"`
+				Recipient        string `json:"recipient"`
+				Subject          string `json:"subject"`
+				VerificationCode string `json:"verification_code"`
+			} `json:"items"`
+			Total int64 `json:"total"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Data.Total != 2 || len(payload.Data.Items) != 2 {
+		t.Fatalf("got total=%d items=%+v, want 2 first-party items", payload.Data.Total, payload.Data.Items)
+	}
+	if payload.Data.Items[0].ID != "rec-2" || payload.Data.Items[0].VerificationCode != "654321" {
+		t.Fatalf("first item = %+v, want rec-2 newest first with code 654321", payload.Data.Items[0])
+	}
+	if payload.Data.Items[1].ID != "rec-1" {
+		t.Fatalf("second item = %+v, want rec-1", payload.Data.Items[1])
+	}
+}

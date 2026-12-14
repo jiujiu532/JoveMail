@@ -154,6 +154,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	authAPI.DELETE("/user/passkeys/:id", h.deleteUserPasskey)
 	authAPI.GET("/stats", h.stats)
 	authAPI.GET("/stats/timeseries", h.statsTimeseries)
+	authAPI.GET("/emails/recent", h.listRecentEmails)
 	authAPI.GET("/quota/usage", h.quotaUsage)
 	authAPI.GET("/mail-planes", h.getMailPlanes)
 	authAPI.GET("/advanced-catalog", h.getAdvancedCatalog)

@@ -462,6 +462,19 @@ var registry = []Operation{
 		},
 	},
 	{
+		ID:          "recentEmails",
+		Method:      http.MethodGet,
+		Path:        "/api/emails/recent",
+		Tags:        []string{TagWebSession},
+		Summary:     "近期邮件",
+		Description: "网页登录会话端点。返回当前登录用户第一方本地域名邮箱近期收到的邮件摘要列表，用于仪表盘快速预览。",
+		Auth:        AuthSession,
+		Parameters: []Parameter{
+			queryParam("limit", "返回条数，默认 5，最大 20。", integerSchema("int32"), false, 5),
+		},
+		Responses: okResponses("EnvelopeMessagePage"),
+	},
+	{
 		ID:          "quotaUsage",
 		Method:      http.MethodGet,
 		Path:        "/api/quota/usage",
