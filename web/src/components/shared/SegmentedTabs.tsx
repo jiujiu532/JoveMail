@@ -24,15 +24,21 @@ export type SegmentedTabItem<T extends string> = {
   icon?: ReactNode;
   badge?: ReactNode;
   disabled?: boolean;
+  title?: string;
 };
 
 export type SegmentedTabsProps<T extends string> = {
   value: T;
   items: Array<SegmentedTabItem<T>>;
-  onValueChange: (value: T) => void;
+  onValueChange: (value: T, origin?: HTMLButtonElement) => void;
   ariaLabel: string;
   className?: string;
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
+  /** surface: 工具栏/视图切换（暖白滑块）；solid: 内容/表单内功能属性选择（深暖炭滑块） */
+  variant?: 'surface' | 'solid';
+  fullWidth?: boolean;
+  disabled?: boolean;
+  busy?: boolean;
 };
 
 /** 物理弹簧滑轨分段切换，测量激活项位置并驱动底层滑块平滑弹跳滑行 */
@@ -42,14 +48,18 @@ export function SegmentedTabs<T extends string>({
   onValueChange,
   ariaLabel,
   className,
-  size = 'md'
+  size = 'md',
+  variant = 'surface',
+  fullWidth = false,
+  disabled = false,
+  busy = false
 }: SegmentedTabsProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const hasMeasuredRef = useRef(false);
   const [slider, setSlider] = useState<SliderMetrics | null>(null);
   const [sliderAnimated, setSliderAnimated] = useState(false);
 
-  const enabledItems = items.filter((item) => !item.disabled);
+  const enabledItems = disabled ? [] : items.filter((item) => !item.disabled);
 
   const measureSlider = useCallback(() => {
     const container = containerRef.current;
@@ -91,7 +101,7 @@ export function SegmentedTabs<T extends string>({
 
   useIsomorphicLayoutEffect(() => {
     measureSlider();
-  }, [value, items, size, measureSlider]);
+  }, [value, items, size, variant, fullWidth, measureSlider]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -110,7 +120,7 @@ export function SegmentedTabs<T extends string>({
     return () => {
       observer.disconnect();
     };
-  }, [value, items, size, measureSlider]);
+  }, [value, items, size, variant, fullWidth, measureSlider]);
 
   const focusTab = useCallback((nextValue: T) => {
     window.requestAnimationFrame(() => {
@@ -123,7 +133,7 @@ export function SegmentedTabs<T extends string>({
   }, []);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (enabledItems.length === 0) return;
+    if (disabled || enabledItems.length === 0) return;
     const currentIndex = Math.max(0, enabledItems.findIndex((item) => item.value === value));
     let nextItem: SegmentedTabItem<T> | undefined;
 
@@ -139,19 +149,57 @@ export function SegmentedTabs<T extends string>({
 
     if (!nextItem) return;
     event.preventDefault();
-    onValueChange(nextItem.value);
+    const targetBtn = containerRef.current?.querySelector<HTMLButtonElement>(
+      `[data-segmented-tab-value="${cssEscape(nextItem.value)}"]`
+    ) ?? undefined;
+    onValueChange(nextItem.value, targetBtn);
     focusTab(nextItem.value);
   };
 
   return (
     <div
       ref={containerRef}
-      className={cn('segmented-tabs', `segmented-tabs-${size}`, className)}
+      className={cn(
+        'segmented-tabs',
+        `segmented-tabs-${size}`,
+        `segmented-tabs-${variant}`,
+        fullWidth && 'segmented-tabs-full',
+        disabled && 'is-disabled',
+        className
+      )}
       role="tablist"
       aria-label={ariaLabel}
+      aria-busy={busy ? 'true' : undefined}
       data-slider-ready={slider ? 'true' : undefined}
+      data-variant={variant}
       onKeyDown={handleKeyDown}
     >
+      {items.map((item) => {
+        const active = item.value === value;
+        const itemDisabled = disabled || Boolean(item.disabled);
+        return (
+          <button
+            key={item.value}
+            className="segmented-tab"
+            type="button"
+            role="tab"
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            disabled={itemDisabled}
+            title={item.title}
+            data-segmented-tab-value={item.value}
+            onClick={(event) => {
+              if (itemDisabled) return;
+              onValueChange(item.value, event.currentTarget);
+            }}
+          >
+            {item.icon ? <span className="segmented-tab-icon">{item.icon}</span> : null}
+            <span className="segmented-tab-label">{item.label}</span>
+            {item.badge ? <span className="segmented-tab-badge">{item.badge}</span> : null}
+          </button>
+        );
+      })}
+      {/* 滑轨置后确保按钮始终保持连续 nth-child 索引，同时以 z-index: 0 处于文字下方 */}
       {slider ? (
         <span
           className="segmented-tabs-slider"
@@ -165,26 +213,6 @@ export function SegmentedTabs<T extends string>({
           }}
         />
       ) : null}
-      {items.map((item) => {
-        const active = item.value === value;
-        return (
-          <button
-            key={item.value}
-            className="segmented-tab"
-            type="button"
-            role="tab"
-            aria-selected={active}
-            tabIndex={active ? 0 : -1}
-            disabled={item.disabled}
-            data-segmented-tab-value={item.value}
-            onClick={() => onValueChange(item.value)}
-          >
-            {item.icon ? <span className="segmented-tab-icon">{item.icon}</span> : null}
-            <span className="segmented-tab-label">{item.label}</span>
-            {item.badge ? <span className="segmented-tab-badge">{item.badge}</span> : null}
-          </button>
-        );
-      })}
     </div>
   );
 }

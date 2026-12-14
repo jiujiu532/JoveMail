@@ -8,7 +8,7 @@ import { notifySuccess } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, PaginationControls, SegmentedTabs, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import type { AdminDomainHealth } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
@@ -364,23 +364,22 @@ function DomainModeControl({
 }) {
   const text = useText();
   return (
-    <div className="segmented-control admin-domain-mode-control" aria-busy={pending ? 'true' : undefined}>
-      <button
-        type="button"
-        className={`segment-choice ${domain.mode === 'private' ? 'segment-choice-active' : ''}`}
-        disabled={disabled || domain.mode === 'private'}
-        onClick={(event) => onChange('private', event.currentTarget)}
-      >
-        {text.domains.modePrivate}
-      </button>
-      <button
-        type="button"
-        className={`segment-choice ${domain.mode === 'public' ? 'segment-choice-active' : ''}`}
-        disabled={disabled || domain.mode === 'public'}
-        onClick={(event) => onChange('public', event.currentTarget)}
-      >
-        {text.domains.modePublic}
-      </button>
-    </div>
+    <SegmentedTabs
+      variant="solid"
+      size="xs"
+      className="admin-domain-mode-control"
+      value={domain.mode === 'public' ? 'public' : 'private'}
+      ariaLabel={text.domains.mode}
+      disabled={disabled}
+      busy={pending}
+      items={[
+        { value: 'private', label: text.domains.modePrivate },
+        { value: 'public', label: text.domains.modePublic }
+      ]}
+      onValueChange={(nextMode, origin) => {
+        if (nextMode === domain.mode || !origin) return;
+        onChange(nextMode, origin);
+      }}
+    />
   );
 }

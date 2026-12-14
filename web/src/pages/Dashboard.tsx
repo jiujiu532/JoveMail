@@ -36,6 +36,7 @@ import {
   InfoTip,
   Metric,
   QuotaBadge,
+  SegmentedTabs,
   countDateRangeDays,
   createPresetDateRange,
   type DateRangeValue
@@ -507,30 +508,18 @@ export function Dashboard({ user }: { user: User }) {
             </h2>
           </div>
           <div className="dashboard-trends-controls">
-            <div
-              className="dashboard-trend-mode-toggle"
-              role="group"
-              aria-label={isZh ? '图表形态' : 'Chart type'}
-            >
-              <button
-                type="button"
-                className={`dashboard-trend-mode-btn${trendChartType === 'area' ? ' is-active' : ''}`}
-                aria-pressed={trendChartType === 'area'}
-                onClick={() => setTrendChartType('area')}
-              >
-                <TrendingUp size={13} strokeWidth={1.9} aria-hidden="true" />
-                <span>{isZh ? '面积' : 'Area'}</span>
-              </button>
-              <button
-                type="button"
-                className={`dashboard-trend-mode-btn${trendChartType === 'bar' ? ' is-active' : ''}`}
-                aria-pressed={trendChartType === 'bar'}
-                onClick={() => setTrendChartType('bar')}
-              >
-                <BarChart3 size={13} strokeWidth={1.9} aria-hidden="true" />
-                <span>{isZh ? '柱状' : 'Bar'}</span>
-              </button>
-            </div>
+            <SegmentedTabs
+              variant="surface"
+              size="sm"
+              className="dashboard-trend-mode-tabs"
+              value={trendChartType}
+              ariaLabel={isZh ? '图表形态' : 'Chart type'}
+              items={[
+                { value: 'area', label: isZh ? '面积' : 'Area', icon: <TrendingUp size={13} strokeWidth={1.9} aria-hidden="true" /> },
+                { value: 'bar', label: isZh ? '柱状' : 'Bar', icon: <BarChart3 size={13} strokeWidth={1.9} aria-hidden="true" /> }
+              ]}
+              onValueChange={setTrendChartType}
+            />
             <DateRangePicker
               value={dateRange}
               onChange={setDateRange}

@@ -156,7 +156,6 @@ export function WebhooksFeature() {
               />
             </span>
           }
-          description={`${webhooks.data?.total ?? 0} ${text.webhooks.count}`}
           actions={
             !isTrulyEmpty ? (
               <Button variant="primary" onClick={() => setEditorTarget('new')} leadingIcon={<Plus size={16} />}>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AtSign, Check, ChevronDown, Globe2, Loader2, MailPlus, Network, Sparkles, ShieldCheck } from 'lucide-react';
 import type { PublicDomainItem } from '../../api';
+import { SegmentedTabs } from '../../components/shared';
 import { Input } from '../../components/ui';
 import type { Language } from '../../store';
 import { domainModeLabel } from '../../lib/display';
@@ -78,20 +79,19 @@ export function InboxComposer({
 
   return (
     <div className="inbox-composer grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--soft)] p-3">
-      <div className="inbox-address-type" role="group" aria-label={text.inbox.addressType}>
-        <AddressTypeButton
-          icon="root"
-          label={text.inbox.rootAddress}
-          active={addressType === 'root'}
-          onClick={() => onAddressTypeChange('root')}
-        />
-        <AddressTypeButton
-          icon="subdomain"
-          label={text.inbox.subdomainAddress}
-          active={addressType === 'subdomain'}
-          onClick={() => onAddressTypeChange('subdomain')}
-        />
-      </div>
+      <SegmentedTabs
+        variant="solid"
+        size="sm"
+        fullWidth
+        className="inbox-address-type"
+        value={addressType}
+        ariaLabel={text.inbox.addressType}
+        items={[
+          { value: 'root', label: text.inbox.rootAddress, icon: <AtSign size={14} aria-hidden="true" /> },
+          { value: 'subdomain', label: text.inbox.subdomainAddress, icon: <Network size={14} aria-hidden="true" /> }
+        ]}
+        onValueChange={onAddressTypeChange}
+      />
       <input
         className="input"
         placeholder={text.inbox.customPrefix}
@@ -169,31 +169,6 @@ export function InboxComposer({
         {text.inbox.generate}
       </button>
     </div>
-  );
-}
-
-function AddressTypeButton({
-  icon,
-  label,
-  active,
-  onClick
-}: {
-  icon: MailboxAddressType;
-  label: string;
-  active: boolean;
-  onClick: () => void;
-}) {
-  const Icon = icon === 'subdomain' ? Network : AtSign;
-  return (
-    <button
-      type="button"
-      className={`inbox-address-type-choice ${active ? 'inbox-address-type-choice-active' : ''}`}
-      aria-pressed={active}
-      onClick={onClick}
-    >
-      <Icon size={15} aria-hidden="true" />
-      <span>{label}</span>
-    </button>
   );
 }
 

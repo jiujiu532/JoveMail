@@ -147,14 +147,6 @@ export function ApiKeysFeature({ user }: { user: User }) {
               />
             </span>
           }
-          description={
-            <span className="page-header-meta">
-              <span>{`${keys.data?.length ?? 0} ${text.apiKeys.count}`}</span>
-              {todayPublicQuotaText ? (
-                <span className="page-header-quota-pill">{todayPublicQuotaText}</span>
-              ) : null}
-            </span>
-          }
           actions={
             !isTrulyEmpty ? (
               <>

@@ -11,7 +11,7 @@ import { useAppStore } from '../store';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { boolBadge, domainModeLabel, formatDomainExpiry } from '../lib/display';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip, SegmentedTabs } from '../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../components/shared';
 import { donateDomain, drawDonateReward, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
 import { DonateSlotMachine } from '../features/donate/DonateSlotMachine';
@@ -323,47 +323,48 @@ export function DomainManagementPage({ user }: { user: User }) {
                 cells: [
                   <span className="domain-name-cell font-medium" style={{ display: 'inline-block', maxWidth: '100%' }}>{domain.domain}</span>,
                   domainHealthBadge(domain, text),
-                  <div className="segmented-control">
-                    <button type="button" className={`segment-choice ${domain.mode === 'private' ? 'segment-choice-active' : ''}`} style={{ fontSize: '0.75rem' }} disabled={!canEdit || modeBusy || inPool} onClick={(event) => {
-                      if (domain.mode === 'private' || modeBusy) return;
-                      void updateDomainMode(domain, 'private', event.currentTarget);
-                    }}>
-                      {text.domains.modePrivate}
-                    </button>
-                    <button type="button" className={`segment-choice ${domain.mode === 'public' ? 'segment-choice-active' : ''}`} style={{ fontSize: '0.75rem' }} disabled={!canEdit || modeBusy} onClick={(event) => {
-                      if (domain.mode === 'public' || modeBusy) return;
-                      void updateDomainMode(domain, 'public', event.currentTarget);
-                    }}>
-                      {text.domains.modePublic}
-                    </button>
-                  </div>,
-                  <div className="segmented-control">
-                    <button
-                      type="button"
-                      className={`segment-choice ${!inPool ? 'segment-choice-active' : ''}`}
-                      style={{ fontSize: '0.75rem' }}
-                      disabled={!canEdit || poolBusy || !inPool}
-                      onClick={() => {
+                  <SegmentedTabs
+                    variant="solid"
+                    size="xs"
+                    value={domain.mode === 'public' ? 'public' : 'private'}
+                    ariaLabel={text.domains.mode}
+                    disabled={!canEdit || modeBusy}
+                    busy={modeBusy}
+                    items={[
+                      { value: 'private', label: text.domains.modePrivate, disabled: inPool },
+                      { value: 'public', label: text.domains.modePublic }
+                    ]}
+                    onValueChange={(nextMode, origin) => {
+                      if (domain.mode === nextMode || modeBusy) return;
+                      void updateDomainMode(domain, nextMode, origin ?? null);
+                    }}
+                  />,
+                  <SegmentedTabs
+                    variant="solid"
+                    size="xs"
+                    value={inPool ? 'in' : 'out'}
+                    ariaLabel={text.donate.pool}
+                    disabled={!canEdit || poolBusy}
+                    busy={poolBusy}
+                    items={[
+                      { value: 'out', label: text.donate.keepPrivate },
+                      {
+                        value: 'in',
+                        label: inPool ? text.donate.inPool : text.donate.donateIn,
+                        disabled: !inPool && donateBlocked,
+                        title: donateBlocked ? text.donate.blockedHint : undefined
+                      }
+                    ]}
+                    onValueChange={(nextPool) => {
+                      if (nextPool === 'out') {
                         if (!inPool) return;
                         setLeaveTarget(domain);
-                      }}
-                    >
-                      {text.donate.keepPrivate}
-                    </button>
-                    <button
-                      type="button"
-                      className={`segment-choice ${inPool ? 'segment-choice-active' : ''}`}
-                      style={{ fontSize: '0.75rem' }}
-                      disabled={!canEdit || poolBusy || inPool || donateBlocked}
-                      title={donateBlocked ? text.donate.blockedHint : undefined}
-                      onClick={() => {
+                      } else {
                         if (inPool || donateBlocked) return;
                         setDonateTarget(domain);
-                      }}
-                    >
-                      {inPool ? text.donate.inPool : text.donate.donateIn}
-                    </button>
-                  </div>,
+                      }
+                    }}
+                  />,
                   formatDomainExpiry(domain.domain_expires_at, language),
                   domain.message_count ?? 0,
                 ],

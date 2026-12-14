@@ -7,7 +7,7 @@ import type { InstallDNSCheckResult, InstallResult, InstallStatus, User } from '
 import { postJSON } from '../api';
 import { useText } from '../locales';
 import { notifySuccess } from '../lib/feedback';
-import { AppLogo, CodeBlock, Field, LoadingIndicator, SelectDropdown, StatusPill } from '../components/shared';
+import { AppLogo, CodeBlock, Field, LoadingIndicator, SegmentedTabs, SelectDropdown, StatusPill } from '../components/shared';
 import { StepIndicator } from './InstallStepIndicator';
 import { DNSCheckDetails } from './InstallDNSVerify';
 import { installDNSMessage } from './installDNSMessage';
@@ -400,14 +400,20 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
             </label>
           </div>
 
-          <div className="segmented-control mt-3">
-            <button type="button" className={`segment-choice ${!form.dev_mode ? 'segment-choice-active' : ''}`} disabled={runtimeConfigLocked} onClick={() => set({ dev_mode: false }, true)}>
-              Production
-            </button>
-            <button type="button" className={`segment-choice ${form.dev_mode ? 'segment-choice-active' : ''}`} disabled={runtimeConfigLocked} onClick={() => set({ dev_mode: true }, true)}>
-              Development
-            </button>
-          </div>
+          <SegmentedTabs
+            variant="solid"
+            size="sm"
+            fullWidth
+            className="mt-3"
+            value={form.dev_mode ? 'dev' : 'prod'}
+            ariaLabel="Runtime mode"
+            disabled={runtimeConfigLocked}
+            items={[
+              { value: 'prod', label: 'Production' },
+              { value: 'dev', label: 'Development' }
+            ]}
+            onValueChange={(next) => set({ dev_mode: next === 'dev' }, true)}
+          />
           {form.dev_mode && (
             <p className="install-dev-warning">
               <Shield size={14} />
@@ -437,14 +443,18 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
           <div className="grid gap-3 text-sm">
             <Field id="setup-domain" label={text.install.setupDomainLabel} value={form.setup_domain} onChange={(value) => set({ setup_domain: cleanHost(value) }, true)} hint={text.install.setupDomainHint} />
             <Field id="server-ip" label={text.install.serverIPLabel} value={form.server_ip} onChange={(value) => set({ server_ip: value.trim() }, true)} hint={text.install.serverIPHint} />
-            <div className="segmented-control">
-              <button type="button" className={`segment-choice ${!form.check_wildcard ? 'segment-choice-active' : ''}`} onClick={() => set({ check_wildcard: false }, true)}>
-                Skip Wildcard
-              </button>
-              <button type="button" className={`segment-choice ${form.check_wildcard ? 'segment-choice-active' : ''}`} onClick={() => set({ check_wildcard: true }, true)}>
-                Check Wildcard
-              </button>
-            </div>
+            <SegmentedTabs
+              variant="solid"
+              size="sm"
+              fullWidth
+              value={form.check_wildcard ? 'check' : 'skip'}
+              ariaLabel="Wildcard DNS check"
+              items={[
+                { value: 'skip', label: 'Skip Wildcard' },
+                { value: 'check', label: 'Check Wildcard' }
+              ]}
+              onValueChange={(next) => set({ check_wildcard: next === 'check' }, true)}
+            />
 
             <CodeBlock>{`${form.mail_hostname || 'mail.xx.com'}. A ${form.server_ip || text.install.dnsA}`}</CodeBlock>
             <CodeBlock>{`${form.setup_domain || 'xx.com'}. MX 10 ${form.expected_mx || form.mail_hostname || 'mail.xx.com'}.`}</CodeBlock>

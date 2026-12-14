@@ -237,7 +237,7 @@ describe('ConsoleHubHeader', () => {
       if (page === 'redeem')
         expect(panel().querySelector('h2')?.textContent).toBe(text.redeem.history);
       if (page === 'admin-oauth')
-        expect(panel().querySelectorAll('.segmented-tabs [role="tab"]')).toHaveLength(3);
+        expect(panel().querySelectorAll('.segmented-tabs-surface [role="tab"]')).toHaveLength(3);
       if (page === 'dns-providers')
         expect(panel().querySelector('.title-with-help .info-tip')).not.toBeNull();
     }

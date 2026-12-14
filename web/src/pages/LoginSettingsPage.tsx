@@ -627,22 +627,17 @@ export function LoginSettingsPage() {
             <div className="login-config-fields">
               <div className="user-form-field">
                 <span>{text.loginSettings.emailVerificationMode}</span>
-                <div className="segmented-control segmented-control-compact" role="group" aria-label={text.loginSettings.emailVerificationMode}>
-                  <button
-                    type="button"
-                    className={`segment-choice ${registrationForm.email_verification_mode === 'internal' ? 'segment-choice-active' : ''}`}
-                    onClick={() => setRegistrationForm((form) => ({ ...form, email_verification_mode: 'internal' }))}
-                  >
-                    <Mail size={14} />{text.loginSettings.internalSender}
-                  </button>
-                  <button
-                    type="button"
-                    className={`segment-choice ${registrationForm.email_verification_mode === 'smtp' ? 'segment-choice-active' : ''}`}
-                    onClick={() => setRegistrationForm((form) => ({ ...form, email_verification_mode: 'smtp' }))}
-                  >
-                    <Send size={14} />{text.loginSettings.smtpSender}
-                  </button>
-                </div>
+                <SegmentedTabs
+                  variant="solid"
+                  size="sm"
+                  value={registrationForm.email_verification_mode === 'smtp' ? 'smtp' : 'internal'}
+                  ariaLabel={text.loginSettings.emailVerificationMode}
+                  items={[
+                    { value: 'internal', label: text.loginSettings.internalSender, icon: <Mail size={14} aria-hidden="true" /> },
+                    { value: 'smtp', label: text.loginSettings.smtpSender, icon: <Send size={14} aria-hidden="true" /> }
+                  ]}
+                  onValueChange={(nextMode) => setRegistrationForm((form) => ({ ...form, email_verification_mode: nextMode }))}
+                />
                 {turnstileReplacesTextCaptcha && (
                   <p className="admin-registration-hint">{text.loginSettings.turnstileReplacesTextCaptcha}</p>
                 )}

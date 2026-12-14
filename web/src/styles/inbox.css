@@ -454,45 +454,7 @@
 }
 
 .inbox-address-type {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
   width: 100%;
-}
-
-.inbox-address-type-choice {
-  display: inline-flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 2.25rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  border: 1px solid var(--border);
-  border-radius: 0.55rem;
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 600;
-  outline: none;
-  padding: 0 0.55rem;
-  transition: border-color 160ms ease, background 160ms ease, color 160ms ease, box-shadow 160ms ease;
-}
-
-.inbox-address-type-choice:hover,
-.inbox-address-type-choice:focus-visible {
-  border-color: color-mix(in srgb, var(--focus) 42%, var(--border));
-  color: var(--foreground);
-}
-
-.inbox-address-type-choice:focus-visible {
-  box-shadow: 0 0 0 3px var(--focus-soft);
-}
-
-.inbox-address-type-choice-active {
-  border-color: color-mix(in srgb, var(--focus) 58%, var(--border));
-  background: color-mix(in srgb, var(--focus-soft) 58%, var(--panel));
-  color: var(--foreground);
 }
 
 .inbox-domain-select {

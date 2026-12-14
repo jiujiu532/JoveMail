@@ -199,7 +199,7 @@ describe('Dashboard workspace resources', () => {
     expect(container.querySelector('.dashboard-trend-summary')?.textContent).toContain('1/ 4 天');
 
     // 切换至 API 调用并验证合计与峰值
-    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.dashboard-trend-tabs [role="tab"]'));
     expect(tabs).toHaveLength(3);
     act(() => tabs[1].click());
     expect(tabs[1].getAttribute('aria-selected')).toBe('true');
@@ -214,7 +214,7 @@ describe('Dashboard workspace resources', () => {
     expect(summaryText).toContain('+1');
 
     // 切换柱状图模式
-    const barBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.dashboard-trend-mode-btn')).find(
+    const barBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.dashboard-trend-mode-tabs [role="tab"]')).find(
       (btn) => btn.textContent?.includes('柱状'),
     );
     act(() => barBtn?.click());

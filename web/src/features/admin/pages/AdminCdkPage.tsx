@@ -21,7 +21,6 @@ import { Button, Input } from '../../../components/ui';
 import { copy } from '../../../lib/clipboard';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
-import { cn } from '../../../lib/utils';
 import { useText } from '../../../locales';
 import { createAdminCDKs, listAdminCDKs, voidAdminCDK } from '../../cdk/api';
 import type { AdminCDKCreatedDTO, CDKCodeType, CreateCDKPayload } from '../../cdk/types';
@@ -591,25 +590,22 @@ function IssueCDKDialog({
                 required={!expiresNever}
               />
             </label>
-            <div className="segmented-control">
-              <button
-                type="button"
-                className={cn('segment-choice', !expiresNever && 'segment-choice-active')}
-                onClick={() => setExpiresNever(false)}
-              >
-                {text.adminCdk.expires}
-              </button>
-              <button
-                type="button"
-                className={cn('segment-choice', expiresNever && 'segment-choice-active')}
-                onClick={() => {
-                  setExpiresNever(true);
-                  setExpiresAt('');
-                }}
-              >
-                {text.adminCdk.never}
-              </button>
-            </div>
+            <SegmentedTabs
+              variant="solid"
+              size="sm"
+              fullWidth
+              value={expiresNever ? 'never' : 'expires'}
+              ariaLabel={text.adminCdk.expiresAt}
+              items={[
+                { value: 'expires', label: text.adminCdk.expires },
+                { value: 'never', label: text.adminCdk.never }
+              ]}
+              onValueChange={(next) => {
+                const never = next === 'never';
+                setExpiresNever(never);
+                if (never) setExpiresAt('');
+              }}
+            />
           </div>
           <div className="confirm-modal-actions">
             <Button variant="secondary" type="button" onClick={handleClose} disabled={issue.isPending}>

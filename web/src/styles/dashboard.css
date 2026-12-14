@@ -1095,57 +1095,13 @@
   gap: 0.5rem;
 }
 
-/* 面积/柱状形态切换：严格 2.375rem (38px) 与右侧 DateRangePicker 完全等高 */
-.dashboard-trend-mode-toggle {
-  display: inline-flex;
-  align-items: center;
+/* 面积/柱状形态切换：基于全站统一 SegmentedTabs，严格锁定 2.375rem (38px) 与右侧 DateRangePicker 等高 */
+.dashboard-trend-mode-tabs {
   height: 2.375rem;
-  box-sizing: border-box;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 0.55rem;
-  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
 }
 
-.dashboard-trend-mode-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.32rem;
+.dashboard-trend-mode-tabs .segmented-tab {
   height: 100%;
-  padding: 0 0.68rem;
-  border: 1px solid transparent;
-  border-radius: 0.42rem;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    color 150ms ease,
-    background-color 150ms ease,
-    border-color 150ms ease,
-    box-shadow 150ms ease;
-}
-
-.dashboard-trend-mode-btn:hover {
-  color: var(--foreground);
-}
-
-.dashboard-trend-mode-btn.is-active {
-  border-color: color-mix(in srgb, var(--border) 88%, transparent);
-  background: var(--panel);
-  color: var(--foreground);
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
-}
-
-.dashboard-trend-mode-btn:focus-visible {
-  outline: 0;
-  box-shadow: 0 0 0 2px var(--focus-soft);
 }
 
 /* 3 项指标交互切换条：自带区间小计与微型折线 */
@@ -1641,6 +1597,7 @@
 }
 
 .chart-type-toggle {
+  position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
@@ -1651,7 +1608,29 @@
   padding: 2px;
 }
 
+.chart-type-toggle::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 1.55rem;
+  height: 1.45rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
+  border-radius: 0.36rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  transform: translate3d(0, 0, 0);
+  transition: transform 320ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+.chart-wrap[data-chart-type='bar'] .chart-type-toggle::before {
+  transform: translate3d(calc(1.55rem + 2px), 0, 0);
+}
+
 .chart-type-btn {
+  position: relative;
+  z-index: 1;
   display: grid;
   width: 1.55rem;
   height: 1.45rem;
@@ -1661,7 +1640,8 @@
   background: transparent;
   color: var(--muted);
   padding: 0;
-  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+  cursor: pointer;
+  transition: color 160ms ease;
 }
 
 .chart-type-btn:hover {
@@ -1669,10 +1649,7 @@
 }
 
 .chart-type-btn.is-active {
-  border-color: color-mix(in srgb, var(--border) 86%, transparent);
-  background: var(--panel);
   color: var(--foreground);
-  box-shadow: var(--shadow-sm);
 }
 
 .chart-type-btn:focus-visible {

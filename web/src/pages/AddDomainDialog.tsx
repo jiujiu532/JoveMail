@@ -11,7 +11,7 @@ import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
 import { domainInputWantsWildcard, normalizeDomainInput } from '../lib/domain';
 import { notifySuccess } from '../lib/feedback';
-import { DialogShell, IconButton, InfoTip, LoadingIndicator } from '../components/shared';
+import { DialogShell, IconButton, InfoTip, LoadingIndicator, SegmentedTabs } from '../components/shared';
 import { formatRelativeTime, invalidateDomainQueries } from './domainPageUtils';
 
 const MAX_BATCH_SIZE = 50;
@@ -189,16 +189,18 @@ export function AddDomainDialog({
             <div className="modal-body add-domain-form">
               {/* Mode selector — compact pills */}
               <div className="add-domain-mode-group">
-                <div className="segmented-control segmented-control-compact" role="group" aria-label={text.domains.domainTypeAria}>
-                  <button type="button" className={`segment-choice ${mode === 'private' ? 'segment-choice-active' : ''}`} disabled={batchCreate.isPending} onClick={() => setMode('private')}>
-                    <ShieldCheck size={14} />
-                    {text.domains.modePrivateShort}
-                  </button>
-                  <button type="button" className={`segment-choice ${mode === 'public' ? 'segment-choice-active' : ''}`} disabled={batchCreate.isPending} onClick={() => setMode('public')}>
-                    <Globe2 size={14} />
-                    {text.domains.modePublicShort}
-                  </button>
-                </div>
+                <SegmentedTabs
+                  variant="solid"
+                  size="sm"
+                  value={mode}
+                  ariaLabel={text.domains.domainTypeAria}
+                  disabled={batchCreate.isPending}
+                  items={[
+                    { value: 'private', label: text.domains.modePrivateShort, icon: <ShieldCheck size={14} aria-hidden="true" /> },
+                    { value: 'public', label: text.domains.modePublicShort, icon: <Globe2 size={14} aria-hidden="true" /> }
+                  ]}
+                  onValueChange={setMode}
+                />
                 <p className="dns-note">{text.domains.smtpNotDonateHint}</p>
               </div>
 

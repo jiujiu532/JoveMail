@@ -5,9 +5,8 @@ import { toast } from 'sonner';
 import type { WebhookEndpointDTO, WebhookFormErrors, WebhookFormState, WebhookScope } from '../types';
 import { formFromEndpoint, useSaveWebhookMutation, validateWebhookForm, webhookErrorMessage } from '../queries';
 import { useText } from '../../../locales';
-import { DialogShell, IconButton } from '../../../components/shared';
+import { DialogShell, IconButton, SegmentedTabs } from '../../../components/shared';
 import { Button, Input, Switch } from '../../../components/ui';
-import { cn } from '../../../lib/utils';
 
 type WebhookEditorDialogProps = {
   endpoint?: WebhookEndpointDTO;
@@ -160,23 +159,22 @@ export function WebhookEditorDialog({ endpoint, onClose, onSaved }: WebhookEdito
         </div>
         <div className="api-key-field">
           <span>{text.webhooks.scope}</span>
-          <div className="segmented-control" role="group" aria-label={text.webhooks.scope}>
-            {scopeOptions.map((scope) => (
-              <button
-                type="button"
-                key={scope}
-                className={cn('segment-choice', form.scope === scope && 'segment-choice-active')}
-                aria-pressed={form.scope === scope}
-                onClick={() => {
-                  setForm({ ...form, scope });
-                  if (scope === 'domain') touchField('domainId');
-                  if (scope === 'mailbox') touchField('mailboxId');
-                }}
-              >
-                {scope === 'all' ? text.webhooks.scopeAll : scope === 'domain' ? text.webhooks.scopeDomain : text.webhooks.scopeMailbox}
-              </button>
-            ))}
-          </div>
+          <SegmentedTabs
+            variant="solid"
+            size="sm"
+            fullWidth
+            value={form.scope}
+            ariaLabel={text.webhooks.scope}
+            items={scopeOptions.map((scope) => ({
+              value: scope,
+              label: scope === 'all' ? text.webhooks.scopeAll : scope === 'domain' ? text.webhooks.scopeDomain : text.webhooks.scopeMailbox
+            }))}
+            onValueChange={(scope) => {
+              setForm({ ...form, scope });
+              if (scope === 'domain') touchField('domainId');
+              if (scope === 'mailbox') touchField('mailboxId');
+            }}
+          />
         </div>
         {form.scope === 'domain' && (
           <label className="api-key-field">

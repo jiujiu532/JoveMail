@@ -5,7 +5,7 @@ import { Copy, Gauge, KeyRound, ShieldAlert, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { QuotaUsageItem } from '../../../api';
 import { api } from '../../../api';
-import { DateTimePicker, DialogShell, IconButton, InfoTip, LoadingIndicator, QuotaBlockNotice } from '../../../components/shared';
+import { DateTimePicker, DialogShell, IconButton, InfoTip, LoadingIndicator, QuotaBlockNotice, SegmentedTabs } from '../../../components/shared';
 import { Button, Input } from '../../../components/ui';
 import { copy } from '../../../lib/clipboard';
 import { cn } from '../../../lib/utils';
@@ -197,22 +197,18 @@ export function CreateApiKeyDialog({
               required={!dailyUnlimited}
             />
           </label>
-          <div className="segmented-control">
-            <button
-              type="button"
-              className={cn('segment-choice', !dailyUnlimited && 'segment-choice-active')}
-              onClick={() => setDailyUnlimited(false)}
-            >
-              {text.apiKeys.limited}
-            </button>
-            <button
-              type="button"
-              className={cn('segment-choice', dailyUnlimited && 'segment-choice-active')}
-              onClick={() => setDailyUnlimited(true)}
-            >
-              {text.apiKeys.unlimited}
-            </button>
-          </div>
+          <SegmentedTabs
+            variant="solid"
+            size="sm"
+            fullWidth
+            value={dailyUnlimited ? 'unlimited' : 'limited'}
+            ariaLabel={text.apiKeys.dailyLimit}
+            items={[
+              { value: 'limited', label: text.apiKeys.limited },
+              { value: 'unlimited', label: text.apiKeys.unlimited }
+            ]}
+            onValueChange={(next) => setDailyUnlimited(next === 'unlimited')}
+          />
         </div>
         <div className="api-key-limit-grid">
           <label className="api-key-field">
@@ -227,22 +223,18 @@ export function CreateApiKeyDialog({
               required={!totalUnlimited}
             />
           </label>
-          <div className="segmented-control">
-            <button
-              type="button"
-              className={cn('segment-choice', !totalUnlimited && 'segment-choice-active')}
-              onClick={() => setTotalUnlimited(false)}
-            >
-              {text.apiKeys.limited}
-            </button>
-            <button
-              type="button"
-              className={cn('segment-choice', totalUnlimited && 'segment-choice-active')}
-              onClick={() => setTotalUnlimited(true)}
-            >
-              {text.apiKeys.unlimited}
-            </button>
-          </div>
+          <SegmentedTabs
+            variant="solid"
+            size="sm"
+            fullWidth
+            value={totalUnlimited ? 'unlimited' : 'limited'}
+            ariaLabel={text.apiKeys.totalLimit}
+            items={[
+              { value: 'limited', label: text.apiKeys.limited },
+              { value: 'unlimited', label: text.apiKeys.unlimited }
+            ]}
+            onValueChange={(next) => setTotalUnlimited(next === 'unlimited')}
+          />
         </div>
         <div className="api-key-limit-grid">
           <label className="api-key-field">
@@ -255,27 +247,22 @@ export function CreateApiKeyDialog({
               required={!expiresNever}
             />
           </label>
-          <div className="segmented-control">
-            <button
-              type="button"
-              className={cn('segment-choice', !expiresNever && 'segment-choice-active')}
-              onClick={() => {
-                setExpiresNever(false);
-              }}
-            >
-              {text.apiKeys.expires}
-            </button>
-            <button
-              type="button"
-              className={cn('segment-choice', expiresNever && 'segment-choice-active')}
-              onClick={() => {
-                setExpiresNever(true);
-                setExpiresAt('');
-              }}
-            >
-              {text.apiKeys.never}
-            </button>
-          </div>
+          <SegmentedTabs
+            variant="solid"
+            size="sm"
+            fullWidth
+            value={expiresNever ? 'never' : 'expires'}
+            ariaLabel={text.apiKeys.expiresAt}
+            items={[
+              { value: 'expires', label: text.apiKeys.expires },
+              { value: 'never', label: text.apiKeys.never }
+            ]}
+            onValueChange={(next) => {
+              const never = next === 'never';
+              setExpiresNever(never);
+              if (never) setExpiresAt('');
+            }}
+          />
         </div>
         <div className="flex items-center gap-1 mb-1">
           <InfoTip text={text.apiKeys.quotaHint} />
