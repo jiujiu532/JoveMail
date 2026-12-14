@@ -302,6 +302,7 @@ export function AdminDnsPage() {
             <PaginationControls
               page={runsPage?.page || dnsRunsUrlState.page}
               totalPages={runsPage?.total_pages || 1}
+              totalItems={runsPage?.total}
               onPageChange={dnsRunsUrlState.setPage}
               rowsPerPage={dnsRunsUrlState.pageSize}
               rowsPerPageOptions={[10, 20, 50]}

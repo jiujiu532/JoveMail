@@ -85,6 +85,7 @@ export function AdminQuotaAlertsPage() {
         <PaginationControls
           page={quotaPage?.page || quotaAlertsUrlState.page}
           totalPages={quotaPage?.total_pages || 1}
+          totalItems={quotaPage?.total}
           onPageChange={quotaAlertsUrlState.setPage}
           rowsPerPage={quotaAlertsUrlState.pageSize}
           rowsPerPageOptions={[...QUOTA_ALERT_PAGE_SIZE_OPTIONS]}

@@ -347,6 +347,7 @@ export function AdminRemotePoolsPage() {
         <PaginationControls
           page={inventory.data?.page || inventoryPage}
           totalPages={inventory.data?.total_pages || 1}
+          totalItems={inventory.data?.total}
           onPageChange={setInventoryPage}
         />
       </section>
@@ -415,6 +416,7 @@ export function AdminRemotePoolsPage() {
           <PaginationControls
             page={messagePageData.page || messagePage}
             totalPages={messagePageData.total_pages || 1}
+            totalItems={messagePageData.total}
             onPageChange={setMessagePage}
           />
         </section>

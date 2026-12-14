@@ -235,6 +235,7 @@ export function AdminWebhooksPanel() {
       <PaginationControls
         page={webhooks.data?.page || page}
         totalPages={webhooks.data?.total_pages || 1}
+        totalItems={webhooks.data?.total}
         onPageChange={webhookUrlState.setPage}
         rowsPerPage={pageSize}
         rowsPerPageOptions={[...ADMIN_WEBHOOK_PAGE_SIZE_OPTIONS]}
@@ -327,7 +328,7 @@ function AdminWebhookDeliveriesModal({ endpoint, onClose }: { endpoint: AdminWeb
             ]
           }))}
         />
-        <PaginationControls page={deliveries.data?.page || page} totalPages={deliveries.data?.total_pages || 1} onPageChange={setPage} />
+        <PaginationControls page={deliveries.data?.page || page} totalPages={deliveries.data?.total_pages || 1} totalItems={deliveries.data?.total} onPageChange={setPage} />
       </div>
     </DialogShell>
   );

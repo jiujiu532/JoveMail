@@ -156,7 +156,7 @@ export function WebhooksPage() {
             }))}
           />
         )}
-        <PaginationControls page={webhooks.data?.page || page} totalPages={webhooks.data?.total_pages || 1} onPageChange={setPage} />
+        <PaginationControls page={webhooks.data?.page || page} totalPages={webhooks.data?.total_pages || 1} totalItems={webhooks.data?.total} onPageChange={setPage} />
       </section>
 
       {editorTarget && (
@@ -378,7 +378,7 @@ function WebhookDeliveriesModal({ endpoint, onClose }: { endpoint: WebhookEndpoi
               ]
             }))}
           />
-          <PaginationControls page={deliveries.data?.page || page} totalPages={deliveries.data?.total_pages || 1} onPageChange={setPage} />
+          <PaginationControls page={deliveries.data?.page || page} totalPages={deliveries.data?.total_pages || 1} totalItems={deliveries.data?.total} onPageChange={setPage} />
         </div>
     </DialogShell>
   );

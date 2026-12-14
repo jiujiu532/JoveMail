@@ -342,6 +342,7 @@ export function ShareLinksPage() {
             <PaginationControls
               page={links.data?.page || page}
               totalPages={links.data?.total_pages || 1}
+              totalItems={links.data?.total}
               onPageChange={setPage}
               rowsPerPage={pageSize}
               rowsPerPageOptions={SHARE_PAGE_SIZE_OPTIONS}
@@ -618,7 +619,7 @@ function ShareAccessLogsModal({ link, onClose }: { link: ShareLinkDTO; onClose: 
               ]
             }))}
           />
-          <PaginationControls page={logs.data?.page || page} totalPages={logs.data?.total_pages || 1} onPageChange={setPage} />
+          <PaginationControls page={logs.data?.page || page} totalPages={logs.data?.total_pages || 1} totalItems={logs.data?.total} onPageChange={setPage} />
         </div>
     </DialogShell>
   );

@@ -209,6 +209,7 @@ export function AdminCdkPage() {
         <PaginationControls
           page={list.data?.page || page}
           totalPages={list.data?.total_pages || 1}
+          totalItems={list.data?.total}
           onPageChange={setPage}
         />
       </section>

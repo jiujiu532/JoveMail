@@ -710,6 +710,7 @@ export function AdminDomainRewardsPage() {
         <PaginationControls
           page={ledgers.data?.page || page}
           totalPages={ledgers.data?.total_pages || 1}
+          totalItems={ledgers.data?.total}
           onPageChange={setPage}
         />
       </section>

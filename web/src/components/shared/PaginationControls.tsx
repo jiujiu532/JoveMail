@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useText } from '../../locales';
+import { useAppStore } from '../../store';
 import { SelectDropdown } from './SelectDropdown';
 
 export interface PaginationControlsProps {
@@ -8,6 +9,9 @@ export interface PaginationControlsProps {
   totalPages: number;
   onPageChange: (page: number) => void;
   className?: string;
+  /** 总条目数，传入后展示统一的「总计：N」标签 */
+  totalItems?: number;
+  totalLabel?: ReactNode;
   rowsPerPage?: number;
   rowsPerPageOptions?: number[];
   onRowsPerPageChange?: (rowsPerPage: number) => void;
@@ -21,15 +25,20 @@ export function PaginationControls({
   totalPages,
   onPageChange,
   className,
+  totalItems,
+  totalLabel,
   rowsPerPage,
   rowsPerPageOptions,
   onRowsPerPageChange,
   rowsPerPageLabel
 }: PaginationControlsProps) {
   const text = useText();
+  const language = useAppStore((state) => state.language);
   const resolvedRowsPerPageLabel = rowsPerPageLabel ?? text.common.rowsPerPage;
+  const resolvedTotalLabel = totalLabel ?? (language === 'en-US' ? 'Total:' : '总计：');
   const safeTotal = Math.max(1, Math.floor(totalPages || 1));
   const safePage = Math.min(Math.max(1, Math.floor(page || 1)), safeTotal);
+  const safeTotalItems = normalizeNonNegativeInteger(totalItems);
   const pageSizeOptions = normalizedRowsPerPageOptions(rowsPerPageOptions, rowsPerPage);
   const safeRowsPerPage = normalizePositiveInteger(rowsPerPage);
   const showRowsPerPage = Boolean(safeRowsPerPage && onRowsPerPageChange && pageSizeOptions.length > 0);
@@ -39,7 +48,7 @@ export function PaginationControls({
     .replace('{current}', String(targetPage))
     .replace('{total}', String(safeTotal));
 
-  if (safeTotal <= 1 && !showRowsPerPage) return null;
+  if (safeTotal <= 1 && !showRowsPerPage && safeTotalItems === undefined) return null;
 
   const goToPage = (nextPage: number) => {
     const target = Math.min(Math.max(1, nextPage), safeTotal);
@@ -69,35 +78,38 @@ export function PaginationControls({
 
   return (
     <nav className={['pagination', className || ''].filter(Boolean).join(' ')} aria-label={text.common.pagination}>
-      {showRowsPerPage ? (
-        <div className="pagination-meta">
+      <div className="pagination-meta">
+        {safeTotalItems !== undefined ? (
+          <span className="pagination-total">
+            <span className="pagination-total-label">{resolvedTotalLabel}</span>
+            <strong className="pagination-total-value">{safeTotalItems}</strong>
+          </span>
+        ) : (
+          <span className="pagination-info">{pageLabel(safePage)}</span>
+        )}
+        {showRowsPerPage ? (
           <label className="pagination-page-size">
             <span>{resolvedRowsPerPageLabel}</span>
             <SelectDropdown
               className="pagination-page-size-select"
               size="sm"
+              indicator="updown"
+              align="end"
               value={String(safeRowsPerPage)}
               ariaLabel={typeof resolvedRowsPerPageLabel === 'string' ? resolvedRowsPerPageLabel : text.common.rowsPerPage}
               onChange={(value) => changeRowsPerPage(Number(value))}
               options={pageSizeOptions.map((option) => ({ value: String(option), label: String(option) }))}
             />
           </label>
-          <span className="pagination-info">
-            {pageLabel(safePage)}
-          </span>
-        </div>
-      ) : (
-        <span className="pagination-info">
-          {pageLabel(safePage)}
-        </span>
-      )}
+        ) : null}
+      </div>
       <div className="pagination-controls">
         <button className="pagination-btn" type="button" disabled={safePage <= 1} onClick={() => goToPage(1)} title={pageLabel(1)} aria-label={pageLabel(1)}>
-          <ChevronsLeft size={15} aria-hidden="true" />
+          <ChevronsLeft size={14} aria-hidden="true" />
           <span className="sr-only">{pageLabel(1)}</span>
         </button>
         <button className="pagination-btn" type="button" disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)} title={text.dashboard.prev} aria-label={text.dashboard.prev}>
-          <ChevronLeft size={15} aria-hidden="true" />
+          <ChevronLeft size={14} aria-hidden="true" />
           <span className="sr-only">{text.dashboard.prev}</span>
         </button>
         <div className="pagination-pages pagination-pages-full">
@@ -107,11 +119,11 @@ export function PaginationControls({
           {renderPageItems(compactPageItems, 'compact')}
         </div>
         <button className="pagination-btn" type="button" disabled={safePage >= safeTotal} onClick={() => goToPage(safePage + 1)} title={text.dashboard.next} aria-label={text.dashboard.next}>
-          <ChevronRight size={15} aria-hidden="true" />
+          <ChevronRight size={14} aria-hidden="true" />
           <span className="sr-only">{text.dashboard.next}</span>
         </button>
         <button className="pagination-btn" type="button" disabled={safePage >= safeTotal} onClick={() => goToPage(safeTotal)} title={pageLabel(safeTotal)} aria-label={pageLabel(safeTotal)}>
-          <ChevronsRight size={15} aria-hidden="true" />
+          <ChevronsRight size={14} aria-hidden="true" />
           <span className="sr-only">{pageLabel(safeTotal)}</span>
         </button>
       </div>
@@ -186,4 +198,10 @@ function normalizePositiveInteger(value: number | undefined) {
   if (!Number.isFinite(value)) return undefined;
   const normalized = Math.floor(Number(value));
   return normalized > 0 ? normalized : undefined;
+}
+
+function normalizeNonNegativeInteger(value: number | undefined) {
+  if (!Number.isFinite(value)) return undefined;
+  const normalized = Math.floor(Number(value));
+  return normalized >= 0 ? normalized : undefined;
 }

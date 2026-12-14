@@ -150,6 +150,7 @@ export function AdminOrdersPage() {
         <PaginationControls
           page={orders.data?.page || page}
           totalPages={orders.data?.total_pages || 1}
+          totalItems={orders.data?.total}
           onPageChange={setPage}
         />
       </section>

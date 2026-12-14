@@ -1,4 +1,4 @@
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, ChevronsUpDown } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { cn } from '../../lib/utils';
 import { FloatingDropdown } from './FloatingDropdown';
@@ -21,6 +21,8 @@ export type SelectDropdownProps = {
   align?: 'start' | 'end';
   /** Compact trigger for toolbars / filters */
   size?: 'md' | 'sm';
+  /** Trigger chevron style; 'updown' matches compact numeric pickers like rows-per-page */
+  indicator?: 'chevron' | 'updown';
 };
 
 export function SelectDropdown({
@@ -33,7 +35,8 @@ export function SelectDropdown({
   menuClassName,
   disabled = false,
   align = 'start',
-  size = 'md'
+  size = 'md',
+  indicator = 'chevron'
 }: SelectDropdownProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -177,7 +180,11 @@ export function SelectDropdown({
         onKeyDown={handleTriggerKeyDown}
       >
         <span>{selectedOption?.label ?? placeholder ?? ''}</span>
-        <ChevronDown size={14} aria-hidden="true" data-open={open ? 'true' : undefined} />
+        {indicator === 'updown' ? (
+          <ChevronsUpDown size={13} aria-hidden="true" className="select-dropdown-updown" />
+        ) : (
+          <ChevronDown size={14} aria-hidden="true" data-open={open ? 'true' : undefined} />
+        )}
       </button>
       <FloatingDropdown
         open={open}

@@ -459,6 +459,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
           <PaginationControls
             page={userPage?.page || page}
             totalPages={userPage?.total_pages || 1}
+            totalItems={userPage?.total}
             onPageChange={setPage}
             rowsPerPage={pageSize}
             rowsPerPageOptions={USER_PAGE_SIZE_OPTIONS}
@@ -690,6 +691,7 @@ function UserApiKeysPanel({ user }: { user: User }) {
         className="users-api-keys-pagination"
         page={keyPage?.page || page}
         totalPages={keyPage?.total_pages || 1}
+        totalItems={keyPage?.total}
         onPageChange={setPage}
         rowsPerPage={pageSize}
         rowsPerPageOptions={USER_API_KEY_PAGE_SIZE_OPTIONS}

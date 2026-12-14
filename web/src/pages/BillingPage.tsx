@@ -303,6 +303,7 @@ export function BillingPage() {
               <PaginationControls
                 page={orders.data?.page || orderPage}
                 totalPages={orders.data?.total_pages || 1}
+                totalItems={orders.data?.total}
                 onPageChange={setOrderPage}
               />
             )}
@@ -344,6 +345,7 @@ export function BillingPage() {
               <PaginationControls
                 page={balance.data?.entries.page || ledgerPage}
                 totalPages={balance.data?.entries.total_pages || 1}
+                totalItems={balance.data?.entries.total}
                 onPageChange={setLedgerPage}
               />
             )}

@@ -1,4 +1,4 @@
-/* 捐域成长面板与极简机械滚轮抽奖器（零套娃框 · 暖纸工业质感） */
+/* 捐域成长面板与小巧无套娃框机械滚轮抽奖卡（暖纸工业质感） */
 
 .donate-growth-panel {
   margin-top: 0.9rem;
@@ -68,191 +68,190 @@
   font-weight: 600;
 }
 
-/* 卡片容器：单条时铺展为宽幅横向仪表面板，多条时清爽双列网格 */
+/* 始终保持精致小巧的卡片网格，不拉成扁长横条 */
 .donate-growth {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 21.25rem));
+  align-items: start;
   gap: 0.9rem;
-  padding: 0.95rem 0 0.35rem;
+  padding: 0.95rem 0 0.25rem;
 }
 
-.donate-growth.is-single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.donate-growth.is-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-/* 单卡本体：去重套框，保留克制的单层暖纸面与顶部金属细线 */
+/* 单卡本体：单层温润纸面 + 顶部 2px 金属渐隐线，彻底消除套娃框 */
 .donate-slot {
   --slot-accent: #b26434;
-  --slot-accent-soft: color-mix(in srgb, #b26434 11%, transparent);
-  --slot-sheen: color-mix(in srgb, #e39a62 22%, transparent);
+  --slot-accent-soft: color-mix(in srgb, #b26434 12%, transparent);
+  --slot-sheen: color-mix(in srgb, #e39a62 24%, transparent);
   position: relative;
   display: grid;
-  gap: 0.8rem;
-  padding: 1rem 1.1rem 0.9rem;
+  gap: 0.72rem;
+  padding: 0.9rem 0.95rem 0.8rem;
   border-radius: 0.85rem;
-  background: color-mix(in srgb, var(--soft) 42%, var(--panel));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--panel) 80%, transparent);
-  transition: background-color 220ms ease, box-shadow 220ms ease;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--panel) 82%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--border) 58%, transparent);
+  transition: background-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
 }
 
 .donate-slot::before {
   content: '';
   position: absolute;
-  inset: 0 1.1rem auto;
+  inset: 0 0.95rem auto;
   height: 2px;
   border-radius: 999px;
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--slot-accent) 76%, transparent) 0%,
-    color-mix(in srgb, var(--slot-accent) 18%, transparent) 64%,
+    color-mix(in srgb, var(--slot-accent) 82%, transparent) 0%,
+    color-mix(in srgb, var(--slot-accent) 22%, transparent) 66%,
     transparent 100%
   );
-  opacity: 0.85;
   pointer-events: none;
 }
 
 .donate-slot.has-draws {
   background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--slot-accent) 6%, var(--panel)) 0%,
+    160deg,
+    color-mix(in srgb, var(--slot-accent) 7%, var(--panel)) 0%,
     color-mix(in srgb, var(--soft) 36%, var(--panel)) 100%
   );
 }
 
 .donate-slot-silver {
   --slot-accent: #68778a;
-  --slot-accent-soft: color-mix(in srgb, #68778a 12%, transparent);
+  --slot-accent-soft: color-mix(in srgb, #68778a 13%, transparent);
   --slot-sheen: color-mix(in srgb, #9aa8ba 22%, transparent);
 }
 
 .donate-slot-gold {
   --slot-accent: #b8821d;
-  --slot-accent-soft: color-mix(in srgb, #c89124 13%, transparent);
+  --slot-accent-soft: color-mix(in srgb, #c89124 14%, transparent);
   --slot-sheen: color-mix(in srgb, #e6b95c 28%, transparent);
 }
 
 .dark .donate-slot-bronze {
   --slot-accent: #dc9261;
-  --slot-accent-soft: color-mix(in srgb, #dc9261 14%, transparent);
+  --slot-accent-soft: color-mix(in srgb, #dc9261 15%, transparent);
   --slot-sheen: color-mix(in srgb, #f0b084 22%, transparent);
 }
 
 .dark .donate-slot-silver {
   --slot-accent: #b8c4d4;
-  --slot-accent-soft: color-mix(in srgb, #b8c4d4 14%, transparent);
+  --slot-accent-soft: color-mix(in srgb, #b8c4d4 15%, transparent);
   --slot-sheen: color-mix(in srgb, #d4deea 20%, transparent);
 }
 
 .dark .donate-slot-gold {
   --slot-accent: #e5b755;
-  --slot-accent-soft: color-mix(in srgb, #e5b755 15%, transparent);
+  --slot-accent-soft: color-mix(in srgb, #e5b755 16%, transparent);
   --slot-sheen: color-mix(in srgb, #f5cf7a 26%, transparent);
 }
 
-/* 宽幅单条模式：无外框冗余，三段式水平仪表面板 */
-.donate-growth.is-single .donate-slot {
-  padding: 1.1rem 1.25rem 0.95rem;
-}
-
-.donate-growth.is-single .donate-slot-body {
+.donate-slot-top {
   display: grid;
-  grid-template-columns: minmax(14.5rem, 1.05fr) minmax(17.5rem, 1.35fr) minmax(10.5rem, auto);
-  align-items: center;
-  gap: 1.25rem;
-}
-
-/* 多条网格模式：清爽纵向三层，相邻卡片严格齐平 */
-.donate-growth.is-grid .donate-slot {
-  grid-template-rows: 1fr auto;
-}
-
-.donate-growth.is-grid .donate-slot-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: 0.85rem;
-}
-
-.donate-slot-identity {
-  display: grid;
-  gap: 0.65rem;
+  gap: 0.45rem;
   min-width: 0;
 }
 
 .donate-slot-head {
-  display: grid;
-  gap: 0.22rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   min-width: 0;
 }
 
 .donate-slot-title-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.48rem;
   min-width: 0;
 }
 
 .donate-slot-domain {
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 0.92rem;
+  font-size: 0.85rem;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--foreground);
 }
 
-/* 极简无框档位徽记：一颗金属微光点 + 纯净标签，告别椭圆套框 */
+/* 极简无框档位与次数：微光点 + 纯净文字，零胶囊边框 */
 .donate-slot-tier {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 0.34rem;
+  gap: 0.3rem;
   color: var(--slot-accent);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
 }
 
 .donate-slot-tier-dot {
-  width: 0.42rem;
-  height: 0.42rem;
+  width: 0.38rem;
+  height: 0.38rem;
   border-radius: 999px;
   background: var(--slot-accent);
-  box-shadow: 0 0 0 3px var(--slot-accent-soft);
+  box-shadow: 0 0 0 2.5px var(--slot-accent-soft);
 }
 
-.donate-slot-eligible {
-  margin-left: auto;
+.donate-slot-draws {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.3rem;
   color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.donate-growth.is-single .donate-slot-eligible {
-  margin-left: 0;
+.donate-slot-draws-dot {
+  width: 0.34rem;
+  height: 0.34rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+
+.donate-slot-draws.is-ready {
+  color: var(--slot-accent);
+}
+
+.donate-slot-draws.is-ready .donate-slot-draws-dot {
+  background: var(--slot-accent);
+  box-shadow: 0 0 0 2.5px var(--slot-accent-soft);
+}
+
+.donate-slot-eligible {
+  margin-top: -0.15rem;
+  color: var(--muted);
+  font-size: 0.71rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
 }
 
 /* 精密成长进度轨 */
 .donate-slot-progress {
   display: grid;
-  gap: 0.38rem;
+  gap: 0.32rem;
 }
 
 .donate-slot-progress-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.45rem;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -267,7 +266,7 @@
   height: 3px;
   overflow: hidden;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--border-strong) 55%, transparent);
+  background: color-mix(in srgb, var(--border-strong) 52%, transparent);
 }
 
 .donate-slot-progress-fill {
@@ -277,34 +276,33 @@
   transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 核心视觉：一体化光学机械滚轮视窗（零嵌套小方块！） */
+/* 核心惊艳点：小巧一体化光学机械滚轮视窗（0 个嵌套灰方块！） */
 .donate-slot-drum {
   position: relative;
   overflow: hidden;
-  border-radius: 0.75rem;
-  background: color-mix(in srgb, var(--background) 62%, var(--panel));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--background) 60%, var(--panel));
   box-shadow:
-    inset 0 2px 6px color-mix(in srgb, var(--foreground) 6%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--panel) 90%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--border) 82%, transparent);
+    inset 0 2px 5px color-mix(in srgb, var(--foreground) 6%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--panel) 88%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--border) 78%, transparent);
   transition: box-shadow 260ms ease, background-color 260ms ease;
 }
 
 .dark .donate-slot-drum {
-  background: color-mix(in srgb, var(--background) 78%, var(--panel));
+  background: color-mix(in srgb, var(--background) 80%, var(--panel));
   box-shadow:
-    inset 0 2px 8px color-mix(in srgb, var(--background) 70%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--border) 90%, transparent);
+    inset 0 2px 7px color-mix(in srgb, var(--background) 70%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--border) 88%, transparent);
 }
 
-/* 圆柱弧面上下微暗角 + 玻璃漫反射高光 */
 .donate-slot-drum::before,
 .donate-slot-drum::after {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
-  height: 0.9rem;
+  height: 0.72rem;
   pointer-events: none;
   z-index: 2;
 }
@@ -313,7 +311,7 @@
   top: 0;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--background) 64%, transparent) 0%,
+    color-mix(in srgb, var(--background) 62%, transparent) 0%,
     transparent 100%
   );
 }
@@ -322,31 +320,30 @@
   bottom: 0;
   background: linear-gradient(
     0deg,
-    color-mix(in srgb, var(--background) 56%, transparent) 0%,
+    color-mix(in srgb, var(--background) 54%, transparent) 0%,
     transparent 100%
   );
 }
 
-/* 滚轮落锁与中奖光泽 */
 .donate-slot-drum.is-won {
   box-shadow:
-    inset 0 2px 6px color-mix(in srgb, var(--good) 8%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--good) 44%, var(--border)),
-    0 6px 20px -10px color-mix(in srgb, var(--good) 32%, transparent);
+    inset 0 2px 5px color-mix(in srgb, var(--good) 8%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--good) 46%, var(--border)),
+    0 5px 16px -8px color-mix(in srgb, var(--good) 34%, transparent);
 }
 
 .donate-slot-drum.is-settled {
   animation: donate-drum-settle 420ms cubic-bezier(0.22, 1.18, 0.36, 1);
 }
 
-/* 左右中轴读数游标（极简工业刻度点） */
+/* 左右迷你中轴刻度游标 */
 .donate-slot-reticle {
   position: absolute;
   top: 50%;
-  width: 0.25rem;
-  height: 0.72rem;
+  width: 0.2rem;
+  height: 0.62rem;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--slot-accent) 62%, transparent);
+  background: color-mix(in srgb, var(--slot-accent) 64%, transparent);
   transform: translateY(-50%);
   z-index: 3;
   pointer-events: none;
@@ -354,16 +351,16 @@
 }
 
 .donate-slot-reticle-left {
-  left: 0.28rem;
+  left: 0.24rem;
 }
 
 .donate-slot-reticle-right {
-  right: 0.28rem;
+  right: 0.24rem;
 }
 
 .donate-slot-drum.is-spinning .donate-slot-reticle,
 .donate-slot-drum.is-won .donate-slot-reticle {
-  height: 1.05rem;
+  height: 0.9rem;
   background: var(--slot-accent);
 }
 
@@ -375,19 +372,18 @@
   position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 0 0.55rem;
+  padding: 0 0.45rem;
 }
 
-/* 3 列之间仅用淡雅垂直渐变发丝线隔开，彻底消灭 3 个灰方块 */
 .donate-slot-reel {
   position: relative;
   display: grid;
-  min-height: 3.35rem;
+  min-height: 2.75rem;
   place-items: center;
   overflow: hidden;
-  padding: 0.45rem 0.5rem;
+  padding: 0.35rem 0.3rem;
   color: var(--foreground);
-  font-size: 0.8rem;
+  font-size: 0.74rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   text-align: center;
@@ -431,7 +427,7 @@
 
 @keyframes donate-reel-roll {
   0% {
-    transform: translateY(-0.55rem);
+    transform: translateY(-0.48rem);
     opacity: 0.42;
     filter: blur(0.6px);
   }
@@ -441,7 +437,7 @@
     filter: blur(0.2px);
   }
   100% {
-    transform: translateY(0.55rem);
+    transform: translateY(0.48rem);
     opacity: 0.42;
     filter: blur(0.6px);
   }
@@ -449,70 +445,23 @@
 
 @keyframes donate-drum-settle {
   0% {
-    transform: scale(0.992);
+    transform: scale(0.99);
   }
   55% {
-    transform: scale(1.012);
+    transform: scale(1.014);
   }
   100% {
     transform: scale(1);
   }
 }
 
-/* 右侧 / 底部拉杆控制区 */
-.donate-slot-action {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.45rem;
-}
-
-.donate-growth.is-grid .donate-slot-action {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.donate-slot-draws {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.36rem;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.donate-growth.is-grid .donate-slot-draws {
-  justify-content: flex-start;
-}
-
-.donate-slot-draws-dot {
-  width: 0.36rem;
-  height: 0.36rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--muted) 45%, transparent);
-}
-
-.donate-slot-draws.is-ready {
-  color: var(--slot-accent);
-}
-
-.donate-slot-draws.is-ready .donate-slot-draws-dot {
-  background: var(--slot-accent);
-  box-shadow: 0 0 0 3px var(--slot-accent-soft);
-}
-
+/* 精致拉杆按钮 */
 .donate-slot-lever {
   position: relative;
   overflow: hidden;
-  min-width: 9.25rem;
-  height: 2.25rem;
+  width: 100%;
+  height: 2.15rem;
+  font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -521,7 +470,7 @@
   background: var(--focus);
   border-color: transparent;
   color: var(--panel);
-  box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--focus) 58%, transparent);
+  box-shadow: 0 6px 15px -8px color-mix(in srgb, var(--focus) 58%, transparent);
   transition: transform 200ms cubic-bezier(0.22, 1.18, 0.36, 1), box-shadow 200ms ease, filter 180ms ease;
 }
 
@@ -538,7 +487,7 @@
 .donate-slot-lever.is-ready:hover:not(:disabled) {
   transform: translateY(-1px);
   filter: brightness(1.04);
-  box-shadow: 0 10px 22px -10px color-mix(in srgb, var(--focus) 68%, transparent);
+  box-shadow: 0 9px 20px -9px color-mix(in srgb, var(--focus) 68%, transparent);
 }
 
 .donate-slot-lever.is-ready:hover:not(:disabled)::after {
@@ -550,36 +499,50 @@
 }
 
 .donate-slot-lever.is-empty {
-  border-color: color-mix(in srgb, var(--border-strong) 72%, transparent);
-  background: color-mix(in srgb, var(--panel) 65%, transparent);
+  border-color: color-mix(in srgb, var(--border-strong) 68%, transparent);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
   color: var(--muted);
   opacity: 0.78;
 }
 
-/* 底部极简发丝栏：奖池展开 + 最近开奖状态（零边框嵌套） */
+/* 底部极简发丝栏：开奖状态 + 纵向占比奖池展开 */
 .donate-slot-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.5rem 1rem;
-  padding-top: 0.65rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  display: grid;
+  gap: 0.45rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 56%, transparent);
 }
 
-.donate-slot-prizes {
-  flex: 1 1 16rem;
-  min-width: 0;
+.donate-slot-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.donate-slot-result-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.donate-slot-result.is-granted .donate-slot-result-value {
+  color: var(--good);
 }
 
 .donate-slot-prizes summary {
   display: inline-flex;
   align-items: center;
-  gap: 0.32rem;
+  gap: 0.28rem;
   list-style: none;
   color: var(--muted);
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: 0.73rem;
   font-weight: 600;
   user-select: none;
   transition: color 160ms ease;
@@ -602,17 +565,16 @@
 }
 
 .donate-slot-prizes-count {
-  color: color-mix(in srgb, var(--muted) 78%, transparent);
+  color: color-mix(in srgb, var(--muted) 76%, transparent);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
 }
 
 .donate-slot-prize-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
-  gap: 0.4rem 0.9rem;
-  margin-top: 0.6rem;
+  gap: 0.3rem;
+  margin-top: 0.48rem;
 }
 
 .donate-slot-prize-item {
@@ -621,8 +583,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.28rem 0 0.36rem;
-  font-size: 0.75rem;
+  padding: 0.16rem 0 0.28rem;
+  font-size: 0.72rem;
   color: var(--foreground);
 }
 
@@ -636,10 +598,10 @@
   border-radius: 999px;
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--slot-accent) 42%, transparent) 0%,
-    color-mix(in srgb, var(--slot-accent) 42%, transparent) var(--prize-pct, 20%),
-    color-mix(in srgb, var(--border) 55%, transparent) var(--prize-pct, 20%),
-    color-mix(in srgb, var(--border) 55%, transparent) 100%
+    color-mix(in srgb, var(--slot-accent) 44%, transparent) 0%,
+    color-mix(in srgb, var(--slot-accent) 44%, transparent) var(--prize-pct, 20%),
+    color-mix(in srgb, var(--border) 50%, transparent) var(--prize-pct, 20%),
+    color-mix(in srgb, var(--border) 50%, transparent) 100%
   );
 }
 
@@ -654,61 +616,17 @@
 .donate-slot-prize-pct {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
-.donate-slot-result {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  margin: 0;
-  font-size: 0.76rem;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.donate-slot-result-label {
-  color: var(--muted);
-}
-
-.donate-slot-result-value {
-  max-width: 15rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.donate-slot-result.is-granted .donate-slot-result-value {
-  color: var(--good);
-}
-
-/* 捐域面板分页器与内容区的干净衔接 */
 .donate-growth-pagination {
-  margin-top: 0.65rem;
+  margin-top: 0.7rem;
 }
 
-@media (max-width: 1080px) {
-  .donate-growth.is-single .donate-slot-body {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.85rem;
-  }
-
-  .donate-growth.is-single .donate-slot-action {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .donate-growth.is-single .donate-slot-draws {
-    justify-content: flex-start;
-  }
-}
-
-@media (max-width: 860px) {
-  .donate-growth.is-grid {
+@media (max-width: 640px) {
+  .donate-growth {
     grid-template-columns: minmax(0, 1fr);
   }
 }

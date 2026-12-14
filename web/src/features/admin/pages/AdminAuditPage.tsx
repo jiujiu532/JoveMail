@@ -361,6 +361,7 @@ export function AdminAuditLog() {
         <PaginationControls
           page={auditLogs.data?.page || auditPage}
           totalPages={auditLogs.data?.total_pages || 1}
+          totalItems={auditLogs.data?.total}
           onPageChange={setAuditPage}
           rowsPerPage={auditPerPage}
           rowsPerPageOptions={[...AUDIT_PAGE_SIZE_OPTIONS]}

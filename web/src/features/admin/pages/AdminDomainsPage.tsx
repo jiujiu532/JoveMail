@@ -309,6 +309,7 @@ export function AdminDomainsPage() {
         <PaginationControls
           page={healthPage?.page || domainHealthUrlState.page}
           totalPages={healthPage?.total_pages || 1}
+          totalItems={healthPage?.total}
           onPageChange={domainHealthUrlState.setPage}
           rowsPerPage={domainHealthUrlState.pageSize}
           rowsPerPageOptions={[...DOMAIN_HEALTH_PAGE_SIZE_OPTIONS]}

@@ -243,6 +243,7 @@ export function WebhooksFeature() {
           <PaginationControls
             page={webhooks.data?.page || page}
             totalPages={webhooks.data?.total_pages || 1}
+            totalItems={webhooks.data?.total}
             onPageChange={setPage}
             rowsPerPage={rowsPerPage}
             rowsPerPageOptions={WEBHOOK_ROWS_PER_PAGE_OPTIONS}

@@ -421,6 +421,7 @@ export function DomainManagementPage({ user }: { user: User }) {
           <PaginationControls
             page={safeManagedPage}
             totalPages={managedTotalPages}
+            totalItems={sortedManagedDomains.length}
             onPageChange={setManagedPage}
             rowsPerPage={managedPageSize}
             rowsPerPageOptions={DOMAIN_PAGE_SIZE_OPTIONS}
@@ -528,6 +529,7 @@ export function DomainManagementPage({ user }: { user: User }) {
           <PaginationControls
             page={safeWaitingPage}
             totalPages={waitingTotalPages}
+            totalItems={sortedWaitingDomains.length}
             onPageChange={setWaitingPage}
             rowsPerPage={waitingPageSize}
             rowsPerPageOptions={DOMAIN_PAGE_SIZE_OPTIONS}
@@ -598,6 +600,7 @@ export function DomainManagementPage({ user }: { user: User }) {
           <PaginationControls
             page={safeInactivePage}
             totalPages={inactiveTotalPages}
+            totalItems={sortedInactiveDomains.length}
             onPageChange={setInactivePage}
             rowsPerPage={inactivePageSize}
             rowsPerPageOptions={DOMAIN_PAGE_SIZE_OPTIONS}
@@ -639,7 +642,7 @@ export function DomainManagementPage({ user }: { user: User }) {
           <EmptyState label={text.donate.growthEmpty} />
         ) : (
           <>
-            <div className={`donate-growth ${pagedDonateLedgers.length === 1 ? 'is-single' : 'is-grid'}`}>
+            <div className="donate-growth">
               {pagedDonateLedgers.map((ledger) => {
                 const stage = machine[ledger.stage];
                 return (
@@ -666,6 +669,7 @@ export function DomainManagementPage({ user }: { user: User }) {
               className="donate-growth-pagination"
               page={safeDonatePage}
               totalPages={donateTotalPages}
+              totalItems={donateLedgers.length}
               onPageChange={setDonatePage}
               rowsPerPage={donatePageSize}
               rowsPerPageOptions={DONATE_PAGE_SIZE_OPTIONS}

@@ -196,6 +196,7 @@ function AdminFeedbackPanel() {
       <PaginationControls
         page={tickets.data?.page || page}
         totalPages={tickets.data?.total_pages || 1}
+        totalItems={tickets.data?.total}
         onPageChange={urlState.setPage}
         rowsPerPage={pageSize}
         rowsPerPageOptions={[...ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS]}

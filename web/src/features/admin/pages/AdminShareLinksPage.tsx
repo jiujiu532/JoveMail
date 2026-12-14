@@ -209,6 +209,7 @@ export function AdminShareLinksPanel() {
       <PaginationControls
         page={links.data?.page || page}
         totalPages={links.data?.total_pages || 1}
+        totalItems={links.data?.total}
         onPageChange={shareUrlState.setPage}
         rowsPerPage={pageSize}
         rowsPerPageOptions={[...ADMIN_SHARE_PAGE_SIZE_OPTIONS]}
@@ -300,7 +301,7 @@ function AdminShareAccessLogsModal({ link, onClose }: { link: AdminShareLinkDTO;
             ]
           }))}
         />
-        <PaginationControls page={logs.data?.page || page} totalPages={logs.data?.total_pages || 1} onPageChange={setPage} />
+        <PaginationControls page={logs.data?.page || page} totalPages={logs.data?.total_pages || 1} totalItems={logs.data?.total} onPageChange={setPage} />
       </div>
     </DialogShell>
   );

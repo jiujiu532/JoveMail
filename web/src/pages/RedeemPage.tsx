@@ -270,6 +270,7 @@ export function RedeemPage() {
           <PaginationControls
             page={history.data?.page || page}
             totalPages={history.data?.total_pages || 1}
+            totalItems={history.data?.total}
             onPageChange={setPage}
           />
         )}

@@ -156,97 +156,105 @@ export function DonateSlotMachine({
 
   return (
     <article className={`donate-slot ${skin} ${hasDraws ? 'has-draws' : 'is-idle'} ${won ? 'is-won' : ''}`}>
-      <div className="donate-slot-body">
-        <div className="donate-slot-identity">
-          <div className="donate-slot-head">
-            <div className="donate-slot-title-row">
-              <strong className="donate-slot-domain" title={domain || label || stageName}>
-                {domain || label || stageName}
-              </strong>
-              <span className="donate-slot-tier">
-                <span className="donate-slot-tier-dot" aria-hidden="true" />
-                {label && domain ? label : `${stageName} · ${tierName}`}
-              </span>
-              {eligibleFuture ? (
-                <span className="donate-slot-eligible">
-                  {text.donate.eligibleAfter.replace('{date}', eligibleFuture)}
-                </span>
-              ) : null}
-            </div>
+      <div className="donate-slot-top">
+        <div className="donate-slot-head">
+          <div className="donate-slot-title-row">
+            <strong className="donate-slot-domain" title={domain || label || stageName}>
+              {domain || label || stageName}
+            </strong>
+            <span className="donate-slot-tier">
+              <span className="donate-slot-tier-dot" aria-hidden="true" />
+              {label && domain ? label : `${stageName} · ${tierName}`}
+            </span>
           </div>
-
-          {days != null ? (
-            <div className="donate-slot-progress">
-              <div className="donate-slot-progress-meta">
-                <span>
-                  {text.donate.growthDays.replace('{days}', String(days))}
-                  {drawEveryDays ? ` · ${text.donate.drawCadence.replace('{days}', String(drawEveryDays))}` : ''}
-                </span>
-                <span className="donate-slot-promote-hint">
-                  {stage === 'senior'
-                    ? text.donate.maxTier
-                    : remainingPromote != null
-                      ? text.donate.nextPromote.replace('{days}', String(remainingPromote))
-                      : null}
-                </span>
-              </div>
-              <div
-                className="donate-slot-progress-track"
-                role="progressbar"
-                aria-valuenow={progressPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div className="donate-slot-progress-fill" style={{ width: `${progressPct}%` }} />
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        <div
-          className={`donate-slot-drum ${spinning ? 'is-spinning' : ''} ${settled ? 'is-settled' : ''} ${won ? 'is-won' : ''}`}
-          aria-live="polite"
-        >
-          <span className="donate-slot-reticle donate-slot-reticle-left" aria-hidden="true" />
-          <div className="donate-slot-reels">
-            {reelLabels.map((cell, index) => (
-              <div
-                key={index}
-                className={`donate-slot-reel ${spinning ? 'is-spinning' : ''} ${won ? 'is-won' : ''}`}
-                style={{ '--reel-index': index } as React.CSSProperties}
-              >
-                <span className="donate-slot-reel-value">{cell}</span>
-              </div>
-            ))}
-          </div>
-          <span className="donate-slot-reticle donate-slot-reticle-right" aria-hidden="true" />
-        </div>
-
-        <div className="donate-slot-action">
           <span className={`donate-slot-draws ${hasDraws ? 'is-ready' : ''}`}>
             <span className="donate-slot-draws-dot" aria-hidden="true" />
             {text.donate.drawsLeft.replace('{count}', String(draws))}
           </span>
-          <Button
-            variant={hasDraws ? 'primary' : 'outline'}
-            size="sm"
-            className={`donate-slot-lever ${hasDraws ? 'is-ready' : 'is-empty'}`}
-            leadingIcon={<Sparkles size={14} />}
-            disabled={drawDisabled}
-            loading={Boolean(pending) || spinning}
-            onClick={handleDraw}
-          >
-            {spinning || pending
-              ? text.donate.drawing
-              : !hasDraws
-                ? text.donate.noDraws
-                : text.donate.pullLever}
-          </Button>
         </div>
+
+        {eligibleFuture ? (
+          <span className="donate-slot-eligible">
+            {text.donate.eligibleAfter.replace('{date}', eligibleFuture)}
+          </span>
+        ) : null}
+
+        {days != null ? (
+          <div className="donate-slot-progress">
+            <div className="donate-slot-progress-meta">
+              <span>
+                {text.donate.growthDays.replace('{days}', String(days))}
+                {drawEveryDays ? ` · ${text.donate.drawCadence.replace('{days}', String(drawEveryDays))}` : ''}
+              </span>
+              <span className="donate-slot-promote-hint">
+                {stage === 'senior'
+                  ? text.donate.maxTier
+                  : remainingPromote != null
+                    ? text.donate.nextPromote.replace('{days}', String(remainingPromote))
+                    : null}
+              </span>
+            </div>
+            <div
+              className="donate-slot-progress-track"
+              role="progressbar"
+              aria-valuenow={progressPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div className="donate-slot-progress-fill" style={{ width: `${progressPct}%` }} />
+            </div>
+          </div>
+        ) : null}
       </div>
+
+      <div
+        className={`donate-slot-drum ${spinning ? 'is-spinning' : ''} ${settled ? 'is-settled' : ''} ${won ? 'is-won' : ''}`}
+        aria-live="polite"
+      >
+        <span className="donate-slot-reticle donate-slot-reticle-left" aria-hidden="true" />
+        <div className="donate-slot-reels">
+          {reelLabels.map((cell, index) => (
+            <div
+              key={index}
+              className={`donate-slot-reel ${spinning ? 'is-spinning' : ''} ${won ? 'is-won' : ''}`}
+              style={{ '--reel-index': index } as React.CSSProperties}
+            >
+              <span className="donate-slot-reel-value">{cell}</span>
+            </div>
+          ))}
+        </div>
+        <span className="donate-slot-reticle donate-slot-reticle-right" aria-hidden="true" />
+      </div>
+
+      <Button
+        variant={hasDraws ? 'primary' : 'outline'}
+        size="sm"
+        className={`donate-slot-lever ${hasDraws ? 'is-ready' : 'is-empty'}`}
+        leadingIcon={<Sparkles size={14} />}
+        disabled={drawDisabled}
+        loading={Boolean(pending) || spinning}
+        onClick={handleDraw}
+      >
+        {spinning || pending
+          ? text.donate.drawing
+          : !hasDraws
+            ? text.donate.noDraws
+            : text.donate.pullLever}
+      </Button>
 
       {prizeItems.length > 0 || last ? (
         <div className="donate-slot-foot">
+          {last ? (
+            <p className={`donate-slot-result ${last.granted ? 'is-granted' : ''}`} role="status">
+              <span className="donate-slot-result-label">{text.donate.lastWin}</span>
+              <strong className="donate-slot-result-value">
+                {last.granted
+                  ? text.donate.drawOk.replace('{label}', last.label || last.prize_kind)
+                  : last.label || text.donate.drawMiss}
+              </strong>
+            </p>
+          ) : null}
+
           {prizeItems.length > 0 ? (
             <details className="donate-slot-prizes">
               <summary>
@@ -267,17 +275,6 @@ export function DonateSlotMachine({
                 ))}
               </div>
             </details>
-          ) : <span />}
-
-          {last ? (
-            <p className={`donate-slot-result ${last.granted ? 'is-granted' : ''}`} role="status">
-              <span className="donate-slot-result-label">{text.donate.lastWin}</span>
-              <strong className="donate-slot-result-value">
-                {last.granted
-                  ? text.donate.drawOk.replace('{label}', last.label || last.prize_kind)
-                  : last.label || text.donate.drawMiss}
-              </strong>
-            </p>
           ) : null}
         </div>
       ) : null}
