@@ -111,91 +111,267 @@ button.public-page-chip:disabled {
   line-height: 1.65;
 }
 
-/* ── 公开数据统计页（与控制台暖纸仪表盘同源） ── */
+/* ── 公开数据统计页（暖棉纸 / 黑曜石石墨双色体系 · 极简清晰节奏） ── */
 
 .public-stats {
+  --kpi-sky: #3b82b6;
+  --kpi-lavender: #7a64b8;
+  --kpi-sage: var(--good);
+  --kpi-terracotta: var(--focus);
+  --kpi-bronze: var(--warn);
+  --kpi-teal: #2b8387;
+  --medal-gold: #c88d20;
+  --medal-silver: #7c8594;
+  --medal-bronze: #b86a3a;
   display: grid;
-  gap: 1.5rem;
+  gap: 1.85rem;
   padding: 0.25rem 0 3.2rem;
 }
 
+.dark .public-stats {
+  --kpi-sky: #60a5dc;
+  --kpi-lavender: #a38ee6;
+  --kpi-teal: #49b8bd;
+  --medal-gold: #e6b44c;
+  --medal-silver: #a7b0be;
+  --medal-bronze: #d98856;
+}
+
+/* 顶部标题区 */
+
 .public-stats-hero {
+  display: grid;
+  gap: 1rem;
+}
+
+.public-stats-hero-top {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  padding-bottom: 1.25rem;
-  border-bottom: 1px solid var(--border);
+  gap: 0.9rem 1.25rem;
+}
+
+.public-stats-hero-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.public-stats-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.85rem;
+  height: 2.85rem;
+  border-radius: 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 24%, var(--border));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--focus) 14%, var(--panel)) 0%,
+    color-mix(in srgb, var(--focus) 5%, var(--panel)) 100%
+  );
+  color: var(--focus);
+  box-shadow: var(--shadow-sm);
+  flex: none;
 }
 
 .public-stats-hero-copy {
   display: grid;
-  gap: 0.45rem;
+  gap: 0.22rem;
+  min-width: 0;
 }
 
 .public-stats-hero-copy h1 {
   margin: 0;
   color: var(--foreground);
-  font-size: clamp(1.75rem, 3vw, 2.3rem);
+  font-size: clamp(1.65rem, 2.8vw, 2.2rem);
   font-weight: 700;
   letter-spacing: -0.03em;
-  line-height: 1.16;
+  line-height: 1.15;
 }
 
 .public-stats-hero-copy p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.92rem;
-  line-height: 1.62;
+  font-size: 0.9rem;
+  line-height: 1.5;
 }
 
-.public-stats-empty {
+.public-stats-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2.25rem;
+  padding: 0 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: 0.68rem;
+  background: var(--panel);
   color: var(--foreground);
+  font-size: 0.82rem;
   font-weight: 600;
+  box-shadow: var(--shadow-sm);
+  flex: none;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 150ms var(--ease-standard);
 }
+
+.public-stats-refresh-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--focus) 6%, var(--panel));
+  color: var(--focus);
+}
+
+.public-stats-refresh-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.public-stats-refresh-btn:disabled {
+  cursor: progress;
+  opacity: 0.72;
+}
+
+.public-stats-refresh-icon {
+  flex: none;
+}
+
+.public-stats-refresh-icon.is-spinning {
+  animation: spin 0.8s linear infinite;
+}
+
+.public-stats-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.68rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: 0.78rem;
+  background: color-mix(in srgb, var(--panel) 84%, var(--background));
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.public-stats-notice.is-starting {
+  border-color: color-mix(in srgb, var(--focus) 26%, var(--border));
+  background: color-mix(in srgb, var(--focus) 6%, var(--panel));
+  color: var(--foreground);
+}
+
+.public-stats-notice-icon {
+  color: var(--focus);
+  flex: none;
+}
+
+/* 编号章节标题（1–5） */
 
 .public-stats-section {
   display: grid;
-  gap: 0.85rem;
+  gap: 0.9rem;
+  min-width: 0;
 }
 
 .public-stats-section-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.62rem;
+}
+
+.public-stats-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--focus) 26%, var(--border));
+  background: color-mix(in srgb, var(--focus) 10%, var(--panel));
+  color: var(--focus);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  flex: none;
 }
 
 .public-stats-section-head h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: 0.96rem;
+  font-size: 1.02rem;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
 }
 
-/* 6 张独立暖纸 KPI 卡片 */
+/* 1. 6 张柔和淡彩洗底 KPI 卡片 */
 
 .public-stats-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.9rem;
+  gap: 0.95rem;
 }
 
 .public-stat {
+  --kpi-accent: var(--focus);
   display: grid;
-  gap: 0.85rem;
-  padding: 1.1rem 1.2rem 1.15rem;
-  border: 1px solid var(--border);
-  border-radius: 0.92rem;
-  background: var(--panel);
+  gap: 0.95rem;
+  padding: 1.15rem 1.25rem 1.22rem;
+  border: 1px solid color-mix(in srgb, var(--kpi-accent) 18%, var(--border));
+  border-radius: 0.95rem;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--kpi-accent) 8.5%, var(--panel)) 0%,
+    color-mix(in srgb, var(--kpi-accent) 3.5%, var(--panel)) 58%,
+    var(--panel) 100%
+  );
   box-shadow: var(--shadow-sm);
-  transition: border-color 160ms ease, transform 160ms var(--ease-standard), box-shadow 160ms ease;
+  transition:
+    border-color 160ms ease,
+    transform 160ms var(--ease-standard),
+    box-shadow 160ms ease;
+}
+
+.dark .public-stat {
+  border-color: color-mix(in srgb, var(--kpi-accent) 20%, var(--border));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--kpi-accent) 9%, var(--panel)) 0%,
+    color-mix(in srgb, var(--kpi-accent) 4%, var(--panel)) 58%,
+    var(--panel) 100%
+  );
+}
+
+.public-stat.is-sky {
+  --kpi-accent: var(--kpi-sky);
+}
+
+.public-stat.is-lavender {
+  --kpi-accent: var(--kpi-lavender);
+}
+
+.public-stat.is-sage {
+  --kpi-accent: var(--kpi-sage);
+}
+
+.public-stat.is-terracotta {
+  --kpi-accent: var(--kpi-terracotta);
+}
+
+.public-stat.is-bronze {
+  --kpi-accent: var(--kpi-bronze);
+}
+
+.public-stat.is-teal {
+  --kpi-accent: var(--kpi-teal);
 }
 
 .public-stat:hover {
-  border-color: var(--border-strong);
+  border-color: color-mix(in srgb, var(--kpi-accent) 36%, var(--border-strong));
   transform: translateY(-1px);
   box-shadow: var(--shadow-md);
 }
@@ -204,78 +380,54 @@ button.public-page-chip:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.65rem;
+  gap: 0.7rem;
 }
 
 .public-stat-label {
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 600;
+  line-height: 1.3;
 }
 
-.public-stat-icon,
-.public-stats-card-icon {
+.public-stat-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 0.56rem;
-  border: 1px solid var(--border);
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--kpi-accent) 22%, transparent);
+  background: color-mix(in srgb, var(--kpi-accent) 13%, var(--panel));
+  color: var(--kpi-accent);
   flex: none;
-}
-
-.public-stat-icon.is-terracotta,
-.public-stats-card-icon.is-terracotta {
-  background: color-mix(in srgb, var(--focus) 11%, var(--panel));
-  border-color: color-mix(in srgb, var(--focus) 22%, var(--border));
-  color: var(--focus);
-}
-
-.public-stat-icon.is-sage,
-.public-stats-card-icon.is-sage {
-  background: color-mix(in srgb, var(--good) 11%, var(--panel));
-  border-color: color-mix(in srgb, var(--good) 24%, var(--border));
-  color: var(--good);
-}
-
-.public-stat-icon.is-bronze,
-.public-stats-card-icon.is-bronze {
-  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
-  border-color: color-mix(in srgb, var(--warn) 26%, var(--border));
-  color: var(--warn);
-}
-
-.public-stat-icon.is-slate,
-.public-stats-card-icon.is-slate {
-  background: color-mix(in srgb, var(--foreground) 7%, var(--panel));
-  border-color: var(--border-strong);
-  color: var(--foreground);
 }
 
 .public-stat-number {
   margin: 0;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: clamp(1.55rem, 2.5vw, 2rem);
+  font-size: clamp(1.7rem, 2.5vw, 2.15rem);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.035em;
-  line-height: 1;
+  line-height: 1.04;
 }
 
-.public-stat-loading .public-stat-number {
+.public-stat-loading .public-stat-number,
+.public-stat-loading b {
   opacity: 0.35;
 }
 
-/* 通用暖纸统计卡片 */
+/* 通用统计卡片 */
 
 .public-stats-card {
   display: grid;
-  gap: 1.05rem;
-  padding: 1.25rem 1.35rem 1.3rem;
+  gap: 1.1rem;
+  min-width: 0;
+  padding: 1.3rem 1.4rem 1.35rem;
   border: 1px solid var(--border);
-  border-radius: 0.98rem;
+  border-radius: 1rem;
   background: var(--panel);
   box-shadow: var(--shadow-sm);
 }
@@ -291,32 +443,56 @@ button.public-page-chip:disabled {
 .public-stats-card-title {
   display: flex;
   align-items: center;
-  gap: 0.72rem;
+  gap: 0.68rem;
+  min-width: 0;
 }
 
-.public-stats-card-title h2 {
+.public-stats-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border);
+  flex: none;
+}
+
+.public-stats-card-icon.is-terracotta {
+  background: color-mix(in srgb, var(--focus) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--focus) 22%, var(--border));
+  color: var(--focus);
+}
+
+.public-stats-card-icon.is-sage {
+  background: color-mix(in srgb, var(--good) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--good) 24%, var(--border));
+  color: var(--good);
+}
+
+.public-stats-card-icon.is-bronze {
+  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--warn) 26%, var(--border));
+  color: var(--warn);
+}
+
+.public-stats-card-title h3 {
   margin: 0;
   color: var(--foreground);
-  font-size: 0.98rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  line-height: 1.25;
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
 }
 
-.public-stats-card-title p {
-  margin: 0.14rem 0 0;
-  color: var(--muted);
-  font-size: 0.78rem;
-  line-height: 1.4;
-}
-
-/* 7 日趋势多维度切换胶囊 */
+/* 2. 7 日趋势多维度切换胶囊 */
 
 .public-stats-metric-tabs {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem;
+  max-width: 100%;
   padding: 0.24rem;
   border: 1px solid var(--border);
   border-radius: 0.68rem;
@@ -396,8 +572,8 @@ button.public-page-chip:disabled {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.5rem 0.65rem;
-  border-radius: 0.58rem;
+  padding: 0.52rem 0.68rem;
+  border-radius: 0.6rem;
   background: var(--background);
   border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
@@ -418,11 +594,10 @@ button.public-page-chip:disabled {
   font-variant-numeric: tabular-nums;
 }
 
-.public-stats-total-chip,
-.public-stats-ratio-badge {
+.public-stats-total-chip {
   display: inline-flex;
   align-items: center;
-  padding: 0.24rem 0.64rem;
+  padding: 0.24rem 0.68rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--background);
@@ -433,13 +608,7 @@ button.public-page-chip:disabled {
   font-variant-numeric: tabular-nums;
 }
 
-.public-stats-ratio-badge {
-  border-color: color-mix(in srgb, var(--good) 28%, var(--border));
-  background: color-mix(in srgb, var(--good) 10%, var(--panel));
-  color: var(--good);
-}
-
-/* LineChart 内部样式补齐（不依赖 dashboard.css，彻底消灭 500px 巨型空框） */
+/* LineChart 内部样式补齐（不依赖 dashboard.css，紧凑展示） */
 
 .public-stats-chart-frame {
   min-width: 0;
@@ -654,73 +823,85 @@ button.public-page-chip:disabled {
   animation: metric-shimmer 1.6s ease-in-out infinite;
 }
 
-/* 底部双栏：域名健康概览 + 活跃域名排行 */
+/* 4. 域名概览（全宽单卡：3 列居中大数字 + 列间细竖线 + 底部验证通过率进度条） */
 
-.public-stats-bottom-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-  gap: 1.1rem;
-  align-items: stretch;
-}
-
-.public-stats-bottom-grid > .public-stats-card {
-  align-content: start;
+.public-stats-domain-card {
+  gap: 1.25rem;
+  padding: 1.5rem 1.55rem 1.45rem;
 }
 
 .public-stats-overview {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.65rem;
 }
 
 .public-stats-overview-cell {
   display: grid;
-  gap: 0.42rem;
-  padding: 0.8rem 0.9rem;
-  border: 1px solid var(--border);
-  border-radius: 0.72rem;
-  background: var(--background);
+  justify-items: center;
+  text-align: center;
+  gap: 0.45rem;
+  padding: 0.45rem 1rem;
 }
 
-.public-stats-overview-cell span {
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 600;
+.public-stats-overview-cell + .public-stats-overview-cell {
+  border-left: 1px solid var(--border);
 }
 
 .public-stats-overview-cell b {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 1.32rem;
+  font-size: clamp(1.75rem, 2.8vw, 2.35rem);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
 }
 
-.public-stats-meter-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.8rem;
-  padding-top: 0.15rem;
+.public-stats-overview-cell.is-good b {
+  color: var(--good);
 }
 
-.public-stats-meter-row span,
-.public-stats-meter-row b {
+.public-stats-overview-cell.is-focus b {
+  color: var(--focus);
+}
+
+.public-stats-overview-cell span {
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
-.public-stats-meter-row b {
-  color: var(--foreground);
+.public-stats-overview-meter {
+  display: grid;
+  gap: 0.55rem;
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--border);
+}
+
+.public-stats-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.public-stats-meter-head span {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.public-stats-meter-head b {
+  color: var(--good);
   font-family: var(--font-mono);
+  font-size: 0.94rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .public-stats-meter {
-  height: 0.42rem;
+  width: 100%;
+  height: 0.5rem;
   overflow: hidden;
   border-radius: 999px;
   background: var(--soft);
@@ -734,78 +915,128 @@ button.public-page-chip:disabled {
   transition: width 360ms var(--ease-standard);
 }
 
+/* 5. 活跃域名排行（全宽单卡：金/银/铜排名胶囊 + 横向占比条 + 右对齐列） */
+
+.public-stats-ranking-card {
+  padding: 0.55rem 0.65rem;
+}
+
 .public-stats-rank-wrap {
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 0.76rem;
-  background: var(--background);
+  width: 100%;
+  overflow-x: auto;
 }
 
 .public-stats-rank {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
 }
 
 .public-stats-rank th,
 .public-stats-rank td {
-  padding: 0.7rem 0.9rem;
+  height: auto;
+  padding: 0.82rem 0.95rem;
+  border-top: 0;
   border-bottom: 1px solid var(--border);
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
 
 .public-stats-rank th {
+  padding-top: 0.68rem;
+  padding-bottom: 0.68rem;
   color: var(--muted);
-  font-size: 0.73rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  background: color-mix(in srgb, var(--soft) 45%, var(--background));
+  background: transparent;
 }
 
 .public-stats-rank td {
   color: var(--foreground);
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   font-weight: 600;
 }
 
-.public-stats-rank td.is-positive {
-  color: var(--good);
-  font-family: var(--font-mono);
-}
-
-.public-stats-rank th:not(:first-child),
-.public-stats-rank td:not(:first-child) {
-  text-align: right;
-  font-family: var(--font-mono);
+.public-stats-rank tbody tr:hover td {
+  background: color-mix(in srgb, var(--soft) 45%, transparent);
 }
 
 .public-stats-rank tbody tr:last-child td {
   border-bottom: 0;
 }
 
+.public-stats-rank-col-domain {
+  width: auto;
+}
+
+.public-stats-rank-col-num {
+  width: 7.5rem;
+  text-align: right;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.public-stats-rank-col-today {
+  width: 6.2rem;
+  text-align: right;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.public-stats-rank th.public-stats-rank-col-num,
+.public-stats-rank th.public-stats-rank-col-today {
+  text-align: right;
+}
+
+.public-stats-rank td.is-positive {
+  color: var(--good);
+}
+
 .public-stats-rank-domain {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.78rem;
+  min-width: 0;
 }
 
 .public-stats-rank-index {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.4rem;
-  height: 1.4rem;
-  border-radius: 0.4rem;
+  min-width: 1.65rem;
+  height: 1.65rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
   background: var(--soft);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   font-weight: 700;
   flex: none;
 }
 
+.public-stats-rank-index.is-gold {
+  border-color: color-mix(in srgb, var(--medal-gold) 36%, var(--border));
+  background: color-mix(in srgb, var(--medal-gold) 16%, var(--panel));
+  color: var(--medal-gold);
+}
+
+.public-stats-rank-index.is-silver {
+  border-color: color-mix(in srgb, var(--medal-silver) 36%, var(--border));
+  background: color-mix(in srgb, var(--medal-silver) 16%, var(--panel));
+  color: var(--medal-silver);
+}
+
+.public-stats-rank-index.is-bronze {
+  border-color: color-mix(in srgb, var(--medal-bronze) 36%, var(--border));
+  background: color-mix(in srgb, var(--medal-bronze) 16%, var(--panel));
+  color: var(--medal-bronze);
+}
+
 .public-stats-rank-bar-wrap {
   display: grid;
-  gap: 0.28rem;
+  gap: 0.34rem;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -818,7 +1049,8 @@ button.public-page-chip:disabled {
 
 .public-stats-rank-bar {
   display: block;
-  height: 0.24rem;
+  width: 100%;
+  height: 0.28rem;
   border-radius: 999px;
   background: var(--soft);
   overflow: hidden;
@@ -828,7 +1060,8 @@ button.public-page-chip:disabled {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--focus);
+  background: linear-gradient(90deg, var(--focus), color-mix(in srgb, var(--good) 70%, var(--focus)));
+  transition: width 320ms var(--ease-standard);
 }
 
 .public-stats-inline-empty {
@@ -836,21 +1069,22 @@ button.public-page-chip:disabled {
   align-items: center;
   justify-content: center;
   gap: 0.6rem;
-  padding: 2rem 1rem;
+  margin: 0.65rem;
+  padding: 2.1rem 1rem;
   border: 1px dashed var(--border-strong);
-  border-radius: 0.76rem;
+  border-radius: 0.78rem;
   background: var(--background);
   color: var(--muted);
-  font-size: 0.83rem;
+  font-size: 0.84rem;
 }
 
 .public-stats-inline-empty-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.9rem;
-  height: 1.9rem;
-  border-radius: 0.5rem;
+  width: 1.95rem;
+  height: 1.95rem;
+  border-radius: 0.52rem;
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
@@ -858,20 +1092,68 @@ button.public-page-chip:disabled {
 
 .public-stats-rank-loading {
   display: grid;
-  gap: 0.55rem;
-  padding: 0.9rem 1rem;
+  gap: 0.65rem;
+  padding: 1.1rem 1rem;
 }
 
 .public-stats-rank-skeleton {
-  height: 0.85rem;
+  height: 0.9rem;
   border-radius: 999px;
   background: var(--soft);
   animation: metric-shimmer 1.6s ease-in-out infinite;
 }
 
+/* 页面底部辅助导航收尾 */
+
+.public-stats-footer-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding-top: 0.65rem;
+}
+
+.public-stats-footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2.35rem;
+  padding: 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--foreground);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 150ms var(--ease-standard);
+}
+
+.public-stats-footer-link:hover {
+  border-color: color-mix(in srgb, var(--focus) 36%, var(--border-strong));
+  background: color-mix(in srgb, var(--focus) 6%, var(--panel));
+  color: var(--focus);
+  transform: translateY(-1px);
+}
+
+.public-stats-footer-arrow {
+  color: var(--muted);
+  transition: transform 150ms var(--ease-standard), color 150ms ease;
+}
+
+.public-stats-footer-link:hover .public-stats-footer-arrow {
+  color: var(--focus);
+  transform: translate(1px, -1px);
+}
+
 @media (max-width: 900px) {
-  .public-stats-trend-body,
-  .public-stats-bottom-grid {
+  .public-stats-trend-body {
     grid-template-columns: 1fr;
   }
 
@@ -896,8 +1178,64 @@ button.public-page-chip:disabled {
     padding-top: 1.5rem;
   }
 
-  .public-stats-grid,
+  .public-stats {
+    gap: 1.45rem;
+  }
+
+  .public-stats-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .public-stats-card {
+    padding: 1.05rem 1rem 1.1rem;
+  }
+
+  .public-stats-domain-card {
+    padding: 1.15rem 1rem 1.15rem;
+  }
+
+  .public-stats-ranking-card {
+    padding: 0.35rem 0.25rem;
+  }
+
   .public-stats-overview {
     grid-template-columns: 1fr;
+  }
+
+  .public-stats-overview-cell {
+    padding: 0.8rem 0.5rem;
+  }
+
+  .public-stats-overview-cell + .public-stats-overview-cell {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .public-stats-metric-tabs {
+    width: 100%;
+  }
+
+  .public-stats-metric-tab {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 0 0.5rem;
+  }
+
+  .public-stats-rank th,
+  .public-stats-rank td {
+    padding: 0.68rem 0.55rem;
+    font-size: 0.82rem;
+  }
+
+  .public-stats-rank-col-num {
+    width: 4.9rem;
+  }
+
+  .public-stats-rank-col-today {
+    width: 3.9rem;
+  }
+
+  .public-stats-rank-domain {
+    gap: 0.5rem;
   }
 }

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Eye, EyeOff, Fingerprint, Github, Home, KeyRound, Lock, Mail, MailCheck, MailPlus, Network, RefreshCcw, Share2, ShieldCheck, Terminal, User as UserIcon } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Eye, EyeOff, FileCode2, Fingerprint, Github, Home, Inbox, KeyRound, Lock, Mail, MailCheck, MailPlus, Network, Radio, RefreshCcw, ShieldCheck, Terminal, User as UserIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InstallStatus, User } from '../api';
 import { api, postJSON } from '../api';
@@ -62,7 +62,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const unsealTimerRef = useRef<number | null>(null);
   const [isUnsealing, setIsUnsealing] = useState(false);
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
-  const [workbenchTab, setWorkbenchTab] = useState<'mx' | 'api'>('mx');
+  const [workbenchTab, setWorkbenchTab] = useState<'api' | 'mx'>('api');
   const [mxCopied, markMxCopied] = useCopyState();
   const [apiSnippetCopied, markApiSnippetCopied] = useCopyState();
   const [nickname, setNickname] = useState('');
@@ -567,20 +567,24 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
         {!isAuthPage && (
         <section className="landing-how" id="how" aria-label={text.login.flowAria}>
+          <div className="landing-section-head">
+            <span className="landing-section-eyebrow">DEVELOPER EXPERIENCE</span>
+            <h2>{text.login.howTitle}</h2>
+            <p>{text.login.howDesc}</p>
+          </div>
+
           <div className="landing-how-split">
             <div className="landing-how-aside">
-              <div className="landing-section-head">
-                <h2>{text.login.howTitle}</h2>
-                <p>{text.login.howDesc}</p>
-              </div>
-              <ol className="landing-how-list">
+              <ul className="landing-how-list">
                 <li>
                   <button
                     type="button"
                     className={`landing-step-row${workbenchTab === 'mx' ? ' is-active' : ''}`}
                     onClick={() => setWorkbenchTab('mx')}
                   >
-                    <span className="landing-how-step">01</span>
+                    <span className="landing-step-icon" aria-hidden="true">
+                      <Network size={16} />
+                    </span>
                     <div className="landing-how-step-copy">
                       <b>{text.login.flowDns}</b>
                       <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
@@ -593,7 +597,9 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                     className={`landing-step-row${workbenchTab === 'mx' ? ' is-active' : ''}`}
                     onClick={() => setWorkbenchTab('mx')}
                   >
-                    <span className="landing-how-step">02</span>
+                    <span className="landing-step-icon" aria-hidden="true">
+                      <Inbox size={16} />
+                    </span>
                     <div className="landing-how-step-copy">
                       <b>{text.login.flowMailbox}</b>
                       <span>{text.login.flowMailboxDesc}</span>
@@ -606,7 +612,9 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                     className={`landing-step-row${workbenchTab === 'api' ? ' is-active' : ''}`}
                     onClick={() => setWorkbenchTab('api')}
                   >
-                    <span className="landing-how-step">03</span>
+                    <span className="landing-step-icon" aria-hidden="true">
+                      <Code2 size={16} />
+                    </span>
                     <div className="landing-how-step-copy">
                       <b>{text.login.flowApi}</b>
                       <span>{text.login.flowApiDesc}</span>
@@ -619,43 +627,73 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                     className={`landing-step-row${workbenchTab === 'api' ? ' is-active' : ''}`}
                     onClick={() => setWorkbenchTab('api')}
                   >
-                    <span className="landing-how-step">04</span>
+                    <span className="landing-step-icon" aria-hidden="true">
+                      <Radio size={16} />
+                    </span>
                     <div className="landing-how-step-copy">
                       <b>{text.login.flowWebhook}</b>
                       <span>{text.login.flowWebhookDesc}</span>
                     </div>
                   </button>
                 </li>
-              </ol>
+              </ul>
+
+              <div className="landing-how-actions">
+                {signedIn ? (
+                  <a className="landing-btn-primary" href="/#/api-keys">
+                    <KeyRound size={15} aria-hidden="true" />
+                    <span>{text.publicNav.openConsole}</span>
+                  </a>
+                ) : registrationAvailable ? (
+                  <a className="landing-btn-primary" href="/register">
+                    <KeyRound size={15} aria-hidden="true" />
+                    <span>{text.login.primaryAction}</span>
+                  </a>
+                ) : (
+                  <a className="landing-btn-primary" href="/login">
+                    <KeyRound size={15} aria-hidden="true" />
+                    <span>{text.publicNav.signIn}</span>
+                  </a>
+                )}
+                <a className="landing-btn-link" href="/docs">
+                  <FileCode2 size={15} aria-hidden="true" />
+                  <span>{text.publicNav.docs}</span>
+                </a>
+              </div>
             </div>
 
-            <aside className="landing-workbench" aria-label={workbenchTab === 'mx' ? text.login.mxConfigTitle : text.login.apiSnippetAria}>
-              <div className="landing-workbench-bar">
-                <div className="landing-workbench-tabs" role="tablist" aria-label={text.login.howTitle}>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={workbenchTab === 'mx'}
-                    className={`landing-workbench-tab${workbenchTab === 'mx' ? ' is-active' : ''}`}
-                    onClick={() => setWorkbenchTab('mx')}
-                  >
-                    <Network size={14} aria-hidden="true" />
-                    <span>{text.login.mxConfigTitle}</span>
-                  </button>
+            <aside className="landing-terminal" aria-label={workbenchTab === 'api' ? text.login.apiSnippetAria : text.login.mxConfigTitle}>
+              <div className="landing-terminal-bar">
+                <div className="landing-terminal-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <div className="landing-terminal-tabs" role="tablist" aria-label={text.login.howTitle}>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={workbenchTab === 'api'}
-                    className={`landing-workbench-tab${workbenchTab === 'api' ? ' is-active' : ''}`}
+                    className={`landing-terminal-tab${workbenchTab === 'api' ? ' is-active' : ''}`}
                     onClick={() => setWorkbenchTab('api')}
                   >
-                    <Terminal size={14} aria-hidden="true" />
-                    <span>{text.login.apiSnippetTitle}</span>
+                    <Terminal size={12} aria-hidden="true" />
+                    <span>terminal</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workbenchTab === 'mx'}
+                    className={`landing-terminal-tab${workbenchTab === 'mx' ? ' is-active' : ''}`}
+                    onClick={() => setWorkbenchTab('mx')}
+                  >
+                    <Network size={12} aria-hidden="true" />
+                    <span>MX</span>
                   </button>
                 </div>
                 <button
                   type="button"
-                  className={`landing-workbench-copy${(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? ' is-copied' : ''}`}
+                  className={`landing-terminal-copy${(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? ' is-copied' : ''}`}
                   aria-label={(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? text.common.copied : text.common.copy}
                   title={(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? text.common.copied : text.common.copy}
                   onClick={() => {
@@ -671,17 +709,58 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                   }}
                 >
                   {(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? <Check size={14} /> : <CopyIcon size={14} />}
-                  <span>{(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? text.common.copied : text.common.copy}</span>
                 </button>
               </div>
 
-              {workbenchTab === 'mx' ? (
-                <div className="landing-workbench-panel">
-                  <div className="landing-workbench-mx-value">
-                    <span className="landing-workbench-label">{text.login.mxConfigValue}</span>
+              {workbenchTab === 'api' ? (
+                <div className="landing-terminal-body">
+                  <pre className="landing-terminal-code">
+                    <code>
+                      <span className="term-prompt">$</span>{' '}
+                      <span className="term-cmd">curl</span>{' '}
+                      <span className="term-url">&quot;$JOVEMAIL_ORIGIN/api/emails?limit=20&quot;</span>{' '}
+                      <span className="term-punct">\</span>
+                      {'\n  '}
+                      <span className="term-flag">-H</span>{' '}
+                      <span className="term-str">&quot;X-API-Key: $JOVEMAIL_API_KEY&quot;</span>
+                    </code>
+                  </pre>
+                  <div className="landing-terminal-divider" aria-hidden="true" />
+                  <pre className="landing-terminal-code landing-terminal-response">
+                    <code>
+                      <span className="term-punct">{'{'}</span>
+                      {'\n  '}
+                      <span className="term-key">&quot;success&quot;</span>
+                      <span className="term-punct">: </span>
+                      <span className="term-bool">true</span>
+                      <span className="term-punct">,</span>
+                      {'\n  '}
+                      <span className="term-key">&quot;data&quot;</span>
+                      <span className="term-punct">: {'{'}</span>
+                      {'\n    '}
+                      <span className="term-key">&quot;mailbox&quot;</span>
+                      <span className="term-punct">: </span>
+                      <span className="term-val">&quot;verify@{mxTarget}&quot;</span>
+                      <span className="term-punct">,</span>
+                      {'\n    '}
+                      <span className="term-key">&quot;code&quot;</span>
+                      <span className="term-punct">: </span>
+                      <span className="term-str">&quot;482916&quot;</span>
+                      {'\n  '}
+                      <span className="term-punct">{'}'}</span>
+                      {'\n'}
+                      <span className="term-punct">{'}'}</span>
+                    </code>
+                  </pre>
+                </div>
+              ) : (
+                <div className="landing-terminal-body">
+                  <div className="landing-terminal-mx">
+                    <span className="landing-terminal-mx-label">{text.login.mxConfigValue}</span>
                     <code>{mxTarget}</code>
                   </div>
-                  <dl className="landing-workbench-specs">
+                  <div className="landing-terminal-divider" aria-hidden="true" />
+                  <dl className="landing-terminal-specs">
                     <div>
                       <dt>{text.login.mxConfigType}</dt>
                       <dd>MX</dd>
@@ -698,103 +777,10 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                       <dd>10</dd>
                     </div>
                   </dl>
-                  <div className="landing-workbench-foot">
-                    <p>{text.login.domainCardDesc}</p>
-                    <button
-                      type="button"
-                      className="landing-workbench-foot-link"
-                      onClick={() => setWorkbenchTab('api')}
-                    >
-                      <span>{text.login.apiSnippetTitle}</span>
-                      <ArrowRight size={14} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="landing-workbench-panel">
-                  <pre className="landing-workbench-code">
-                    <code>
-                      <span className="tok-cmd">curl</span>{' '}
-                      <span className="tok-flag">-sS</span>{' '}
-                      <span className="tok-str">&quot;$JOVEMAIL_ORIGIN/api/emails?limit=20&quot;</span>{' '}
-                      <span className="tok-punct">\</span>
-                      {'\n  '}
-                      <span className="tok-flag">-H</span>{' '}
-                      <span className="tok-str">&quot;X-API-Key: $JOVEMAIL_API_KEY&quot;</span>
-                    </code>
-                  </pre>
-                  <div className="landing-workbench-foot">
-                    <p>{text.login.apiSnippetHint}</p>
-                    <a className="landing-workbench-foot-link" href="/docs">
-                      <span>{text.publicNav.docs}</span>
-                      <ArrowUpRight size={14} aria-hidden="true" />
-                    </a>
-                  </div>
+                  <p className="landing-terminal-note">{text.login.domainCardDesc}</p>
                 </div>
               )}
             </aside>
-          </div>
-        </section>
-        )}
-
-        {!isAuthPage && (
-        <section className="landing-capabilities" aria-label={text.login.featuresSectionTitle}>
-          <div className="landing-section-head">
-            <h2>{text.login.featuresSectionTitle}</h2>
-            <p>{text.login.featuresSectionDesc}</p>
-          </div>
-          <div className="landing-capabilities-grid">
-            <article className="landing-capability">
-              <Network className="landing-capability-mark" size={18} aria-hidden="true" />
-              <h3>{text.login.featureOneTitle}</h3>
-              <p>{text.login.featureOneDesc}</p>
-            </article>
-            <article className="landing-capability">
-              <Code2 className="landing-capability-mark" size={18} aria-hidden="true" />
-              <h3>{text.login.featureTwoTitle}</h3>
-              <p>{text.login.featureTwoDesc}</p>
-            </article>
-            <article className="landing-capability">
-              <ShieldCheck className="landing-capability-mark" size={18} aria-hidden="true" />
-              <h3>{text.login.featureThreeTitle}</h3>
-              <p>{text.login.featureThreeDesc}</p>
-            </article>
-            <article className="landing-capability">
-              <Share2 className="landing-capability-mark" size={18} aria-hidden="true" />
-              <h3>{text.login.featureFourTitle}</h3>
-              <p>{text.login.featureFourDesc}</p>
-            </article>
-          </div>
-        </section>
-        )}
-
-        {!isAuthPage && (
-        <section className="landing-closing" aria-label={text.login.deployTitle}>
-          <div className="landing-closing-inner">
-            <h2>{text.login.deployTitle}</h2>
-            <p>{text.login.deployDesc}</p>
-            <div className="landing-actions">
-              {signedIn ? (
-                <a className="landing-btn-primary" href="/#/dashboard">
-                  <span>{text.publicNav.openConsole}</span>
-                  <ArrowRight size={16} aria-hidden="true" />
-                </a>
-              ) : registrationAvailable ? (
-                <a className="landing-btn-primary" href="/register">
-                  <MailPlus size={16} aria-hidden="true" />
-                  <span>{text.login.primaryAction}</span>
-                </a>
-              ) : (
-                <a className="landing-btn-primary" href="/login">
-                  <span>{text.publicNav.signIn}</span>
-                  <ArrowRight size={16} aria-hidden="true" />
-                </a>
-              )}
-              <a className="landing-btn-secondary" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
-                <Github size={16} aria-hidden="true" />
-                <span>{text.login.deployGithub}</span>
-              </a>
-            </div>
           </div>
         </section>
         )}

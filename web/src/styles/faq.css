@@ -1,14 +1,226 @@
+/* 帮助中心 / 常见问题页（作用域严格限定在 .faq-page，不污染 /docs 与控制台文档） */
+
 .faq-page {
-  gap: 0;
+  gap: 1.5rem;
 }
 
-.faq-section {
-  scroll-margin-top: 6.35rem;
+/* ---------- 1. 顶部阅读头区 ---------- */
+
+.faq-page .api-docs-hero {
+  gap: 0.9rem;
+  padding: 0.35rem 0 1.45rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
 }
 
-.faq-section > .docs-chapter-body {
-  overflow: hidden;
+.faq-page .api-docs-hero-copy {
+  gap: 0.85rem;
+}
+
+.faq-page .api-docs-hero-copy h1 {
+  margin: 0;
+  color: var(--foreground);
+  font-size: clamp(1.9rem, 3.2vw, 2.45rem);
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.15;
+}
+
+.faq-page .faq-meta-chips {
+  gap: 0.5rem;
+}
+
+.faq-page .faq-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  height: 1.85rem;
+  padding: 0 0.72rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 62%, var(--panel));
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.faq-page .faq-meta-chip svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.faq-page .faq-lead-banner {
+  max-width: none;
+  margin: 0.15rem 0 0;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--soft) 52%, var(--panel));
+  padding: 0.95rem 1.25rem;
+  color: color-mix(in srgb, var(--foreground) 80%, var(--muted));
+  font-size: 0.94rem;
+  font-weight: 400;
+  line-height: 1.7;
+}
+
+/* ---------- 2. 左侧粘性目录精修（仅限定 .faq-page） ---------- */
+
+.faq-page .api-docs-doc-layout {
+  margin-top: 0;
+}
+
+.faq-page .api-docs-toc-title {
+  margin: 0 0 0.55rem;
+  padding-left: 0.78rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.faq-page .api-docs-toc-list {
+  display: grid;
+  gap: 0.18rem;
+  border-left: 0;
+}
+
+.faq-page .api-docs-toc-list > li > .api-docs-toc-link::before {
+  display: none;
+}
+
+.faq-page .api-docs-toc-link {
+  justify-content: space-between;
+  gap: 0.55rem;
+  min-height: 2.1rem;
+  margin-left: 0;
+  padding: 0.42rem 0.78rem;
+  border: 0;
+  border-radius: 0.58rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 500;
+  line-height: 1.4;
+  transition:
+    background-color 160ms var(--ease-standard),
+    color 160ms ease;
+}
+
+.faq-page .api-docs-toc-link::after {
+  content: '';
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: 999px;
+  flex: none;
+  background: var(--focus);
+  opacity: 0;
+  transform: scale(0.45);
+  transition:
+    opacity 160ms var(--ease-standard),
+    transform 180ms var(--ease-standard);
+}
+
+.faq-page .api-docs-toc-link:hover {
+  background: color-mix(in srgb, var(--soft) 58%, transparent);
+  color: var(--foreground);
+}
+
+.faq-page .api-docs-toc-link.active,
+.faq-page .api-docs-toc-link.active-parent {
+  background: var(--soft);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.faq-page .api-docs-toc-link.active::after,
+.faq-page .api-docs-toc-link.active-parent::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* ---------- 3. 章节编号徽章 + 轻盈卡片折叠列表 ---------- */
+
+.faq-page .api-docs-article {
+  counter-reset: faq-section;
+  gap: 1.45rem;
+}
+
+.faq-page .faq-section {
+  counter-increment: faq-section;
+  margin-top: 0;
   padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.95rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  scroll-margin-top: 6rem;
+}
+
+.faq-page .faq-section > .docs-chapter-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.7rem;
+  margin: 0;
+  padding: 0.95rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+}
+
+/* 恢复并美化章节编号徽章为 1, 2, 3... 等宽圆角徽章 */
+.faq-page .docs-chapter-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.65rem;
+  height: 1.65rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 72%, transparent);
+  border-radius: 0.48rem;
+  background: color-mix(in srgb, var(--soft) 80%, var(--panel));
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.faq-page .docs-chapter-index::before {
+  content: counter(faq-section);
+  font-size: 0.78rem;
+  line-height: 1;
+}
+
+.faq-page .faq-section > .docs-chapter-head h2 {
+  min-width: 0;
+  margin: 0;
+  color: var(--foreground);
+  font-size: clamp(1.04rem, 1.45vw, 1.15rem);
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  line-height: 1.3;
+}
+
+.faq-page .faq-section > .docs-chapter-head .docs-chapter-meta {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.faq-page .faq-section > .docs-chapter-body {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
 }
 
 .faq-items {
@@ -16,72 +228,111 @@
 }
 
 .faq-item {
-  scroll-margin-top: 6.35rem;
+  scroll-margin-top: 6rem;
+  transition: background-color 180ms ease;
+}
+
+.faq-item[open] {
+  background: color-mix(in srgb, var(--soft) 18%, var(--panel));
 }
 
 .faq-item + .faq-item {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
 }
 
-.faq-item summary {
-  cursor: pointer;
-  padding: 0.95rem 2.25rem 0.95rem 1.05rem;
-  color: var(--foreground);
-  font-size: 1.05rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.35;
-  list-style: none;
+.faq-item > summary {
   position: relative;
-  transition: background-color 160ms ease, color 160ms ease;
+  cursor: pointer;
+  list-style: none;
+  padding: 1.05rem 2.5rem 1.05rem 1.25rem;
+  color: var(--foreground);
+  font-size: 0.98rem;
+  font-weight: 600;
+  letter-spacing: -0.014em;
+  line-height: 1.48;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
 }
 
-.faq-item summary::-webkit-details-marker {
+.faq-item > summary::-webkit-details-marker {
   display: none;
 }
 
-.faq-item summary::after {
+.faq-item > summary::after {
   content: '';
   position: absolute;
-  top: 1.28rem;
-  right: 1rem;
-  width: 0.42rem;
-  height: 0.42rem;
-  border-right: 1.5px solid var(--muted);
-  border-bottom: 1.5px solid var(--muted);
-  transform: rotate(45deg);
-  transition: transform 180ms var(--ease-standard), top 180ms var(--ease-standard);
+  top: 50%;
+  right: 1.25rem;
+  width: 0.44rem;
+  height: 0.44rem;
+  border-right: 1.6px solid var(--muted);
+  border-bottom: 1.6px solid var(--muted);
+  transform: translateY(-62%) rotate(45deg);
+  transition:
+    transform 220ms var(--ease-standard),
+    border-color 160ms ease;
 }
 
-.faq-item[open] summary::after {
-  top: 1.44rem;
-  transform: rotate(225deg);
-}
-
-.faq-item summary:hover {
-  background: color-mix(in srgb, var(--soft) 52%, transparent);
+.faq-item > summary:hover {
+  background: color-mix(in srgb, var(--soft) 48%, transparent);
   color: var(--foreground);
 }
 
+.faq-item > summary:hover::after {
+  border-color: var(--foreground);
+}
+
+.faq-item > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.faq-item[open] > summary::after {
+  border-color: var(--focus);
+  transform: translateY(-28%) rotate(225deg);
+}
+
+.faq-item[open] > summary:hover::after {
+  border-color: var(--focus);
+}
+
+/* ---------- 4. 展开答案阅读排版 ---------- */
+
 .faq-answer {
-  padding: 0.1rem 1.05rem 1.2rem;
-  color: color-mix(in srgb, var(--foreground) 80%, var(--muted));
-  font-size: 1rem;
+  padding: 0.15rem 1.25rem 1.35rem;
+  color: color-mix(in srgb, var(--foreground) 82%, var(--muted));
+  font-size: 0.94rem;
   font-weight: 400;
   letter-spacing: 0;
-  line-height: 1.82;
+  line-height: 1.8;
+}
+
+.faq-answer > :first-child {
+  margin-top: 0;
+}
+
+.faq-answer > :last-child {
+  margin-bottom: 0;
 }
 
 .faq-answer strong {
   color: var(--foreground);
-  font-weight: 700;
+  font-weight: 600;
+}
+
+.faq-answer a {
+  color: var(--focus);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 
 .faq-answer p,
 .faq-answer ul,
 .faq-answer ol,
-.faq-answer table {
-  margin: 0.6rem 0;
+.faq-answer table,
+.faq-answer pre {
+  margin: 0.65rem 0;
 }
 
 .faq-answer p,
@@ -93,35 +344,55 @@
 
 .faq-answer ul,
 .faq-answer ol {
-  padding-left: 1.2rem;
+  padding-left: 1.25rem;
 }
 
-.faq-answer code {
-  border: 0;
-  border-radius: 0.28rem;
-  background: color-mix(in srgb, var(--focus-soft) 70%, var(--soft));
-  padding: 0.05rem 0.34rem;
+.faq-answer li + li {
+  margin-top: 0.3rem;
+}
+
+.faq-answer li::marker {
+  color: var(--muted);
+}
+
+.faq-answer code:not(pre code) {
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--soft) 82%, var(--panel));
+  padding: 0.08rem 0.38rem;
+  color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.86em;
+  font-size: 0.85em;
+  font-weight: 500;
 }
 
 .faq-answer pre {
-  overflow: auto;
+  overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--soft);
-  padding: 0.75rem 0.85rem;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--background) 78%, var(--panel));
+  padding: 0.85rem 1rem;
+  color: var(--foreground);
 }
 
 .faq-answer pre code {
   border: 0;
   background: transparent;
   padding: 0;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.68;
 }
 
 .faq-answer table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--background) 56%, var(--panel));
 }
 
 .faq-answer th,
@@ -129,25 +400,175 @@
   height: auto;
   border: 0;
   border-top: 1px solid var(--border);
-  padding: 0.55rem 0.4rem;
+  padding: 0.6rem 0.8rem;
   text-align: left;
   vertical-align: top;
   font-size: 0.86rem;
-  line-height: 1.5;
+  line-height: 1.58;
 }
 
 .faq-answer thead th {
-  color: var(--muted);
-  font-size: 0.74rem;
-  font-weight: 700;
+  border-top: 0;
+  background: color-mix(in srgb, var(--soft) 56%, var(--panel));
+  color: color-mix(in srgb, var(--foreground) 78%, var(--muted));
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.faq-answer td {
+  color: color-mix(in srgb, var(--foreground) 88%, var(--muted));
 }
 
 .faq-answer tbody tr:hover td {
-  background: transparent;
+  background: color-mix(in srgb, var(--soft) 32%, transparent);
+}
+
+/* ---------- 5. 底部轻盈收尾引导条 ---------- */
+
+.faq-footer-cta {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 0.6rem;
+  margin-top: 0.35rem;
+  padding: 1.65rem 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.95rem;
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
+}
+
+.faq-footer-cta-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  line-height: 1.3;
+}
+
+.faq-footer-cta-desc {
+  max-width: 44ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+
+.faq-footer-cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-top: 0.35rem;
+}
+
+.faq-footer-cta-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  height: 2.25rem;
+  padding: 0 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: 0.62rem;
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 150ms var(--ease-standard);
+}
+
+.faq-footer-cta-link svg {
+  color: var(--muted);
+  flex: none;
+  transition:
+    color 160ms ease,
+    transform 160ms var(--ease-standard);
+}
+
+.faq-footer-cta-link:hover {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+  color: var(--foreground);
+}
+
+.faq-footer-cta-link:hover svg {
+  color: var(--foreground);
+}
+
+.faq-footer-cta-link:hover .faq-footer-cta-arrow {
+  transform: translate(1.5px, -1.5px);
+}
+
+.faq-footer-cta-primary {
+  border-color: color-mix(in srgb, var(--focus) 36%, var(--border));
+  background: color-mix(in srgb, var(--focus) 9%, var(--panel));
+  color: var(--foreground);
+}
+
+.faq-footer-cta-primary svg {
+  color: var(--focus);
+}
+
+.faq-footer-cta-primary:hover {
+  border-color: color-mix(in srgb, var(--focus) 58%, var(--border));
+  background: color-mix(in srgb, var(--focus) 14%, var(--panel));
+  color: var(--foreground);
+}
+
+.faq-footer-cta-primary:hover svg {
+  color: var(--focus);
+}
+
+.faq-footer-cta-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ---------- 6. 响应式与无障碍降级 ---------- */
+
+@media (max-width: 759px) {
+  .faq-page .faq-lead-banner {
+    padding: 0.85rem 1rem;
+  }
+
+  .faq-page .faq-section > .docs-chapter-head {
+    padding: 0.85rem 1rem;
+  }
+
+  .faq-item > summary {
+    padding: 0.95rem 2.3rem 0.95rem 1rem;
+  }
+
+  .faq-item > summary::after {
+    right: 1rem;
+  }
+
+  .faq-answer {
+    padding: 0.15rem 1rem 1.15rem;
+  }
+
+  .faq-footer-cta {
+    padding: 1.35rem 1.05rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .faq-item summary {
+  .faq-page .api-docs-toc-link,
+  .faq-page .api-docs-toc-link::after,
+  .faq-item,
+  .faq-item > summary,
+  .faq-item > summary::after,
+  .faq-footer-cta-link,
+  .faq-footer-cta-link svg {
     transition: none;
   }
 }

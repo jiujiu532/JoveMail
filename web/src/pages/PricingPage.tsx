@@ -5,12 +5,10 @@ import {
   ArrowUpRight,
   Check,
   Copy,
-  Crown,
   Infinity as InfinityIcon,
   Layers,
   Mail,
   SlidersHorizontal,
-  Sparkles,
   Webhook,
   X
 } from 'lucide-react';
@@ -40,18 +38,17 @@ const DIMENSION_KEYS = QUOTA_DIMENSION_KEYS;
 
 type DimensionKey = (typeof DIMENSION_KEYS)[number];
 
-// 卡片内 2×2 关键容量磁贴（3 秒扫完 4 档核心量级差异）。
-const CARD_CAP_KEYS: readonly DimensionKey[] = [
-  'mailboxes_total',
-  'api_call_daily',
+// 卡片内竖向勾选配额清单（核心 10 项配额，清晰直观对比各档差异）。
+const CARD_QUOTA_KEYS: readonly DimensionKey[] = [
   'domains',
-  'mailbox_retention_days'
-];
-
-// 卡片底部 3 项精炼规格行（与 2×2 磁贴互补，避免 28 行重复清单）。
-const CARD_PERK_KEYS: readonly DimensionKey[] = [
-  'remote_connections',
+  'mailboxes_total',
   'api_keys',
+  'api_call_daily',
+  'api_call_monthly',
+  'webhooks',
+  'remote_connections',
+  'share_links',
+  'mailbox_retention_days',
   'message_size_mb'
 ];
 
@@ -139,8 +136,6 @@ const FALLBACK_QUOTA_MATRIX: Array<{ key: DimensionKey; values: Record<FallbackT
   { key: 'storage_bytes', values: { free: 0, plus: 0, pro: 0, max: 0 } }
 ];
 
-type TierVisualRole = 'free' | 'standard' | 'featured' | 'flagship';
-
 type PricingTier = {
   id: number | null;
   code: string;
@@ -193,7 +188,7 @@ function formatPriceNumber(cents: number): string {
   return Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
 }
 
-// 拆分整数与小数部分，支持刊物级阶梯排印（¥29 + .90）。
+// 拆分整数与小数部分，保持价格数字清晰对齐（¥29 + .90）。
 function splitPriceParts(cents: number): { whole: string; frac: string } {
   const formatted = formatPriceNumber(cents);
   const dotIdx = formatted.indexOf('.');
@@ -296,28 +291,6 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
     }
     return [];
   }, [plansQuery.data, plansQuery.isError, text]);
-
-  // 为每档分配建筑材质角色：Free 雾面纸 / Plus 暖纸白 / Pro 焦陶焦点 / 最高价非推荐档 深焙黑咖旗舰。
-  const tierRoles = useMemo(() => {
-    const map = new Map<string, TierVisualRole>();
-    const paidTiers = tiers.filter((t) => t.monthlyCents > 0);
-    const highestPaid = paidTiers.reduce<PricingTier | null>(
-      (best, current) => (!best || current.monthlyCents > best.monthlyCents ? current : best),
-      null
-    );
-    tiers.forEach((tier) => {
-      if (tier.highlight) {
-        map.set(tier.code, 'featured');
-      } else if (tier.monthlyCents <= 0) {
-        map.set(tier.code, 'free');
-      } else if (highestPaid && tier.code === highestPaid.code && paidTiers.length >= 3) {
-        map.set(tier.code, 'flagship');
-      } else {
-        map.set(tier.code, 'standard');
-      }
-    });
-    return map;
-  }, [tiers]);
 
   const cycleTabs = useMemo(() => {
     const plans = plansQuery.data?.plans;
@@ -484,12 +457,6 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
   // 后端语义 0 = 不限（与 QuotaJSON 同源），负值视同不限做容错。
   const formatQuota = (value: number | undefined) => formatQuotaValue(value, language);
 
-  const capUnitSuffix = (key: DimensionKey) => {
-    if (key === 'mailbox_retention_days') return isEn ? 'd' : '天';
-    if (key === 'message_size_mb') return 'MB';
-    return '';
-  };
-
   const copyOrderNo = async () => {
     if (!manualDialog) return;
     try {
@@ -568,55 +535,49 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
 
       {plansQuery.isPending ? (
         <div
-          className="pricing-deck"
+          className={`pricing-deck ${isPublic ? 'is-public' : ''}`}
           style={{ '--pricing-cols': FALLBACK_TIERS.length } as CSSProperties}
           aria-busy="true"
           aria-label={text.common.loading}
         >
           {FALLBACK_TIERS.map((tier) => (
             <section
-              className={`pricing-card ${
-                tier.highlight
-                  ? 'is-featured'
-                  : tier.code === 'max'
-                    ? 'is-flagship'
-                    : tier.code === 'free'
-                      ? 'is-free'
-                      : 'is-standard'
-              }`}
+              className={`pricing-card ${tier.highlight ? 'is-featured' : ''}`}
               key={`skeleton-${tier.code}`}
             >
-              <div className="pricing-card-top">
-                <span className="pricing-card-name">{text.pricing.plan[tier.code].name}</span>
-              </div>
-              <p className="pricing-card-tagline">{text.pricing.plan[tier.code].tagline}</p>
+              {tier.highlight ? (
+                <span className="pricing-popular-badge">{text.pricing.popular}</span>
+              ) : null}
+              <h2 className="pricing-card-name">{text.pricing.plan[tier.code].name}</h2>
               <div className="pricing-price-stage">
                 <div className="pricing-skeleton-line pricing-skeleton-amount" />
                 <div className="pricing-price-meta" aria-hidden="true" />
               </div>
-              <div className="pricing-card-cta pricing-skeleton-line pricing-skeleton-cta" aria-hidden="true" />
-              <div className="pricing-cap-grid" aria-hidden="true">
-                {CARD_CAP_KEYS.map((key) => (
-                  <div className="pricing-cap-tile" key={key}>
-                    <span className="pricing-skeleton-line pricing-skeleton-cap-val" />
-                    <span className="pricing-skeleton-line pricing-skeleton-cap-lbl" />
-                  </div>
+              <p className="pricing-card-tagline">{text.pricing.plan[tier.code].tagline}</p>
+              <ul className="pricing-quota-list" aria-hidden="true">
+                {CARD_QUOTA_KEYS.map((key) => (
+                  <li className="pricing-quota-item" key={key}>
+                    <span className="pricing-skeleton-line pricing-skeleton-row-lbl" />
+                    <span className="pricing-skeleton-line pricing-skeleton-row-val" />
+                  </li>
                 ))}
-              </div>
+              </ul>
+              <div className="pricing-card-cta pricing-skeleton-line pricing-skeleton-cta" aria-hidden="true" />
             </section>
           ))}
         </div>
       ) : (
         <div
-          className="pricing-deck"
+          className={`pricing-deck ${isPublic ? 'is-public' : ''}`}
           style={{ '--pricing-cols': Math.max(tiers.length, 1) } as CSSProperties}
         >
           {tiers.map((tier) => {
-            const role = tierRoles.get(tier.code) ?? 'standard';
+            const isFeatured = tier.highlight;
+            const isFree = tier.monthlyCents <= 0;
             const perMonthCents = perMonthCentsFor(tier);
             const totalCents = cycleTotalCentsFor(tier, cycle);
             const savingsPct = savingsPercentFor(tier);
-            const isPaidDiscounted = cycle !== 'monthly' && tier.monthlyCents > 0;
+            const isPaidDiscounted = cycle !== 'monthly' && !isFree;
             const parts = splitPriceParts(perMonthCents);
             const cycleUnitLabel = cycle === 'quarterly'
               ? (isEn ? 'quarter' : '季')
@@ -625,49 +586,43 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
 
             return (
               <section
-                className={`pricing-card is-${role}`}
+                className={`pricing-card ${isFeatured ? 'is-featured' : ''}`}
                 key={tier.id ?? tier.code}
                 onMouseEnter={() => setHoveredTierCode(tier.code)}
                 onMouseLeave={() => setHoveredTierCode(null)}
               >
-                <div className="pricing-card-top">
-                  <div className="pricing-card-identity">
-                    <h2 className="pricing-card-name">{tier.name}</h2>
-                    {role === 'featured' ? (
-                      <span className="pricing-role-pill is-featured">
-                        <Sparkles size={11} aria-hidden="true" />
-                        <span>{text.pricing.popular}</span>
-                      </span>
-                    ) : role === 'flagship' ? (
-                      <span className="pricing-role-pill is-flagship">
-                        <Crown size={11} aria-hidden="true" />
-                        <span>{isEn ? 'Flagship' : '旗舰满配'}</span>
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="pricing-card-tagline">{tier.tagline}</p>
-                </div>
+                {isFeatured ? (
+                  <span className="pricing-popular-badge">{text.pricing.popular}</span>
+                ) : null}
+
+                <h2 className="pricing-card-name">{tier.name}</h2>
 
                 <div className="pricing-price-stage">
-                  <div className="pricing-price-figure">
-                    <span className="pricing-price-currency" aria-hidden="true">¥</span>
-                    <div className="pricing-price-roller">
-                      <AnimatePresence mode="popLayout" initial={false}>
-                        <motion.span
-                          key={`${tier.code}-${cycle}-${perMonthCents}`}
-                          className="pricing-price-digits"
-                          initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={reduceMotion ? undefined : { opacity: 0, y: -8 }}
-                          transition={{ duration: reduceMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
-                        >
-                          <span className="pricing-price-whole">{parts.whole}</span>
-                          {parts.frac ? <span className="pricing-price-frac">{parts.frac}</span> : null}
-                        </motion.span>
-                      </AnimatePresence>
+                  {isFree ? (
+                    <div className="pricing-price-figure">
+                      <span className="pricing-price-free">{text.pricing.free}</span>
                     </div>
-                    <span className="pricing-price-unit">/ {text.pricing.perMonth}</span>
-                  </div>
+                  ) : (
+                    <div className="pricing-price-figure">
+                      <span className="pricing-price-currency" aria-hidden="true">¥</span>
+                      <div className="pricing-price-roller">
+                        <AnimatePresence mode="popLayout" initial={false}>
+                          <motion.span
+                            key={`${tier.code}-${cycle}-${perMonthCents}`}
+                            className="pricing-price-digits"
+                            initial={reduceMotion ? false : { opacity: 0, y: 7 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={reduceMotion ? undefined : { opacity: 0, y: -7 }}
+                            transition={{ duration: reduceMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+                          >
+                            <span className="pricing-price-whole">{parts.whole}</span>
+                            {parts.frac ? <span className="pricing-price-frac">{parts.frac}</span> : null}
+                          </motion.span>
+                        </AnimatePresence>
+                      </div>
+                      <span className="pricing-price-unit">/{text.pricing.perMonth}</span>
+                    </div>
+                  )}
 
                   <div className="pricing-price-meta">
                     {isPaidDiscounted ? (
@@ -683,77 +638,53 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                           </span>
                         ) : null}
                       </>
-                    ) : tier.monthlyCents <= 0 ? (
+                    ) : isFree ? (
                       <span className="pricing-price-billed">
                         {isEn ? 'Forever free · No card needed' : '永久免费 · 开箱即用'}
                       </span>
                     ) : (
                       <span className="pricing-price-billed">
-                        {isEn ? 'Monthly flexible · Upgrade anytime' : '按月灵活计费 · 随时升降档'}
+                        {isEn ? 'Billed monthly · Cancel anytime' : '按月灵活计费 · 随时升降档'}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <Button
-                  variant={role === 'featured' ? 'primary' : 'secondary'}
-                  className={`pricing-card-cta is-${role}`}
-                  disabled={isCheckoutBusy || (tier.monthlyCents > 0 && tier.id == null)}
-                  onClick={() => handleSubscribe(tier)}
-                >
-                  <span>
-                    {tier.monthlyCents <= 0
-                      ? text.pricing.startFree
-                      : (tier.id == null ? text.pricing.checkoutUnavailable : text.pricing.subscribe)}
-                  </span>
-                  {tier.monthlyCents > 0 && tier.id != null ? (
-                    <ArrowUpRight size={14} className="pricing-cta-arrow" aria-hidden="true" />
-                  ) : null}
-                </Button>
+                <p className="pricing-card-tagline">{tier.tagline}</p>
 
-                <div className="pricing-cap-grid" aria-label={isEn ? 'Key capacities' : '核心容量'}>
-                  {CARD_CAP_KEYS.map((key) => {
-                    const formatted = formatQuota(tier.quota[key]);
-                    const unlimited = formatted === null;
-                    const suffix = unlimited ? '' : capUnitSuffix(key);
-                    return (
-                      <div className={`pricing-cap-tile ${unlimited ? 'is-unlimited' : ''}`} key={key}>
-                        <span className="pricing-cap-label">{dimensionLabel(key)}</span>
-                        <span className={`pricing-cap-value ${unlimited ? 'is-unlimited' : ''}`}>
-                          {unlimited ? (
-                            <>
-                              <InfinityIcon size={14} strokeWidth={2.2} aria-hidden="true" />
-                              <span>{text.pricing.unlimited}</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>{formatted}</span>
-                              {suffix ? <small className="pricing-cap-suffix">{suffix}</small> : null}
-                            </>
-                          )}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <ul className="pricing-perk-list">
-                  {CARD_PERK_KEYS.map((key) => {
+                <ul className="pricing-quota-list" aria-label={isEn ? 'Included quotas' : '核心配额'}>
+                  {CARD_QUOTA_KEYS.map((key) => {
                     const formatted = formatQuota(tier.quota[key]);
                     const unlimited = formatted === null;
                     return (
-                      <li key={key}>
-                        <span className={`pricing-perk-mark ${unlimited ? 'is-unlimited' : ''}`} aria-hidden="true">
-                          {unlimited ? <InfinityIcon size={12} strokeWidth={2.2} /> : <Check size={12} strokeWidth={2.5} />}
+                      <li className="pricing-quota-item" key={key}>
+                        <span className={`pricing-quota-check ${unlimited ? 'is-unlimited' : ''}`} aria-hidden="true">
+                          <Check size={14} strokeWidth={2.3} />
                         </span>
-                        <span className="pricing-perk-name">{dimensionLabel(key)}</span>
-                        <span className={`pricing-perk-val ${unlimited ? 'is-unlimited' : ''}`}>
+                        <span className="pricing-quota-label">{dimensionLabel(key)}</span>
+                        <span className={`pricing-quota-val ${unlimited ? 'is-unlimited' : ''}`}>
                           {unlimited ? text.pricing.unlimited : formatted}
                         </span>
                       </li>
                     );
                   })}
                 </ul>
+
+                <Button
+                  variant={isFeatured ? 'primary' : 'secondary'}
+                  className={`pricing-card-cta ${isFeatured ? 'is-featured' : 'is-standard'}`}
+                  disabled={isCheckoutBusy || (!isFree && tier.id == null)}
+                  onClick={() => handleSubscribe(tier)}
+                >
+                  <span>
+                    {isFree
+                      ? text.pricing.startFree
+                      : (tier.id == null ? text.pricing.checkoutUnavailable : text.pricing.subscribe)}
+                  </span>
+                  {!isFree && tier.id != null ? (
+                    <ArrowUpRight size={14} className="pricing-cta-arrow" aria-hidden="true" />
+                  ) : null}
+                </Button>
               </section>
             );
           })}
@@ -825,40 +756,42 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                     </span>
                   </div>
                   {tiers.map((tier) => {
-                    const role = tierRoles.get(tier.code) ?? 'standard';
+                    const isFeatured = tier.highlight;
+                    const isFree = tier.monthlyCents <= 0;
                     const isHovered = hoveredTierCode === tier.code;
                     const isBusy = checkout.isPending && checkout.variables?.id === tier.id;
                     return (
                       <div
                         key={tier.id ?? tier.code}
                         role="columnheader"
-                        className={`pricing-spec-th-tier is-${role} ${isHovered ? 'is-col-hover' : ''}`}
+                        className={`pricing-spec-th-tier ${isFeatured ? 'is-featured' : ''} ${isHovered ? 'is-col-hover' : ''}`}
                         onMouseEnter={() => setHoveredTierCode(tier.code)}
                         onMouseLeave={() => setHoveredTierCode(null)}
                       >
                         <div className="pricing-spec-tier-top">
                           <span className="pricing-spec-tier-name">{tier.name}</span>
-                          {role === 'featured' ? (
+                          {isFeatured ? (
                             <span className="pricing-spec-tier-tag is-featured">{text.pricing.popular}</span>
-                          ) : role === 'flagship' ? (
-                            <span className="pricing-spec-tier-tag is-flagship">
-                              <Crown size={10} aria-hidden="true" />
-                              <span>{isEn ? 'Top' : '旗舰'}</span>
-                            </span>
                           ) : null}
                         </div>
                         <div className="pricing-spec-tier-foot">
                           <div className="pricing-spec-tier-price">
-                            ¥{formatPriceNumber(perMonthCentsFor(tier))}
-                            <span>/{text.pricing.perMonth}</span>
+                            {isFree ? (
+                              text.pricing.free
+                            ) : (
+                              <>
+                                ¥{formatPriceNumber(perMonthCentsFor(tier))}
+                                <span>/{text.pricing.perMonth}</span>
+                              </>
+                            )}
                           </div>
                           <button
                             type="button"
-                            className={`pricing-spec-mini-cta is-${role}`}
-                            disabled={isBusy || (tier.monthlyCents > 0 && tier.id == null)}
+                            className={`pricing-spec-mini-cta ${isFeatured ? 'is-featured' : ''}`}
+                            disabled={isBusy || (!isFree && tier.id == null)}
                             onClick={() => handleSubscribe(tier)}
                           >
-                            {tier.monthlyCents <= 0
+                            {isFree
                               ? (isEn ? 'Free' : '免费')
                               : (isEn ? 'Select' : '开通')}
                           </button>
@@ -898,7 +831,8 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                           </div>
 
                           {tiers.map((tier, idx) => {
-                            const role = tierRoles.get(tier.code) ?? 'standard';
+                            const isFeatured = tier.highlight;
+                            const isFree = tier.monthlyCents <= 0;
                             const raw = analysis.rawValues[idx] ?? 0;
                             const formatted = formatQuota(tier.quota[key]);
                             const unlimited = formatted === null;
@@ -909,7 +843,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                               <div
                                 key={tier.id ?? tier.code}
                                 role="cell"
-                                className={`pricing-spec-cell is-${role} ${isHovered ? 'is-col-hover' : ''}`}
+                                className={`pricing-spec-cell ${isFeatured ? 'is-featured' : ''} ${isHovered ? 'is-col-hover' : ''}`}
                                 onMouseEnter={() => setHoveredTierCode(tier.code)}
                                 onMouseLeave={() => setHoveredTierCode(null)}
                               >
@@ -920,13 +854,15 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                                         {text.pricing.unlimited}
                                       </span>
                                     ) : (
-                                      <span className={`pricing-spec-val-inf is-${role}`}>
+                                      <span className={`pricing-spec-val-inf ${isFeatured ? 'is-featured' : ''}`}>
                                         <InfinityIcon size={12} strokeWidth={2.3} aria-hidden="true" />
                                         <span>{text.pricing.unlimited}</span>
                                       </span>
                                     )
                                   ) : (
-                                    <span className={`pricing-spec-val-num is-${role}`}>
+                                    <span
+                                      className={`pricing-spec-val-num ${isFeatured ? 'is-featured' : isFree ? 'is-free' : ''}`}
+                                    >
                                       {formatted}
                                     </span>
                                   )}
@@ -935,7 +871,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                                 {analysis.hasVariation ? (
                                   <div className="pricing-spec-meter" aria-hidden="true">
                                     <span
-                                      className={`pricing-spec-meter-fill is-${role} ${unlimited ? 'is-unlimited' : ''}`}
+                                      className={`pricing-spec-meter-fill ${isFeatured ? 'is-featured' : ''} ${unlimited ? 'is-unlimited' : ''}`}
                                       style={{ width: `${barPct}%` }}
                                     />
                                   </div>
