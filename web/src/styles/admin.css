@@ -2476,15 +2476,15 @@ button.admin-summary-metric {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.55rem 0.9rem;
+  gap: 0.55rem 1.05rem;
   flex-shrink: 0;
 }
 
 .supply-family-metric,
-.supply-family-bind {
+.supply-family-switch {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.38rem;
   white-space: nowrap;
 }
 
@@ -2580,19 +2580,22 @@ button.admin-summary-metric {
 
 .supply-preset-matrix > .supply-family-item.is-preset .supply-family-identity {
   flex: 1 1 auto;
-  gap: 0.5rem;
+}
+
+.supply-preset-matrix > .supply-family-item.is-preset .supply-family-controls {
+  gap: 0.55rem;
 }
 
 .supply-preset-matrix > .supply-family-item.is-preset .supply-family-desc {
   font-size: 0.7rem;
 }
 
-.supply-preset-matrix > .supply-family-item.is-preset .supply-family-metric-label {
+.supply-preset-matrix > .supply-family-item.is-preset .supply-family-metric .supply-family-metric-label {
   display: none;
 }
 
 .supply-preset-matrix > .supply-family-item.is-preset .supply-family-number {
-  width: 3.2rem;
+  width: 3rem;
   height: 1.65rem;
   min-height: 1.65rem;
 }

@@ -206,13 +206,6 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
         className={`ops-family-row supply-family-item is-${variant} ${row.sell_enabled ? 'is-enabled' : ''} ${isChanged ? 'is-dirty' : ''}`}
       >
         <div className="supply-family-identity">
-          <Switch
-            size="sm"
-            aria-label={`${name} ${labels.sellEnabled}`}
-            checked={row.sell_enabled}
-            disabled={save.isPending}
-            onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
-          />
           <div className="supply-family-copy">
             <div className="supply-family-title-row">
               <strong>{name}</strong>
@@ -227,6 +220,18 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
           </div>
         </div>
         <div className="supply-family-controls">
+          <label className="supply-family-switch">
+            <span className="supply-family-metric-label">
+              {variant === 'core' ? (isZh ? '号池开售' : 'Site pool') : (isZh ? '开售' : 'Sell')}
+            </span>
+            <Switch
+              size="sm"
+              aria-label={`${name} ${labels.sellEnabled}`}
+              checked={row.sell_enabled}
+              disabled={save.isPending}
+              onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
+            />
+          </label>
           <label className="supply-family-metric">
             <span className="supply-family-metric-label">{isZh ? '回收' : labels.reclaimHours}</span>
             <Input
@@ -245,7 +250,7 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
             <span className="supply-family-metric-unit">{isZh ? '小时' : 'h'}</span>
           </label>
           {isHostedRemoteFamily(row.family) ? (
-            <label className="supply-family-bind">
+            <label className="supply-family-switch">
               <span className="supply-family-metric-label">{isZh ? '外部自绑' : 'Self-bind'}</span>
               <Switch
                 size="sm"
