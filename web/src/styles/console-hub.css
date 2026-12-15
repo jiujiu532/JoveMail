@@ -11,17 +11,20 @@
   height: auto;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 66%, transparent);
+  border-top: 0;
+  box-shadow: 0 18px 45px rgba(44, 34, 24, 0.04);
 }
 
 .console-hub-header {
   flex: none;
   min-width: 0;
   margin-right: var(--app-inset-gap);
-  padding: 1rem 1.5rem 0.9rem;
+  padding: 1rem 1.5rem 0.75rem;
   border-radius: var(--app-inset-radius) var(--app-inset-radius) 0 0;
   background: var(--background);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 66%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 66%, transparent);
+  border-bottom: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

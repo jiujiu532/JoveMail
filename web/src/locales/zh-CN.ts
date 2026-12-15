@@ -2660,7 +2660,7 @@ const zhCN = {
   },
   pricing: {
     title: '选择适合你的套餐',
-    subtitle: '名称、短句、价格和配额都由管理员配置。关闭「公开上架」的测试档不会出现在这里。',
+    subtitle: '按需灵活选择方案，随时升级或切换计费周期',
     cycleMonthly: '月付',
     cycleQuarterly: '季付',
     cycleYearly: '年付',

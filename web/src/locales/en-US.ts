@@ -2660,7 +2660,7 @@ const enUS: typeof zhCN = {
   },
   pricing: {
     title: 'Choose a plan',
-    subtitle: 'Names, taglines, prices and quotas are admin-configured. Unlisted test plans stay off this page.',
+    subtitle: 'Pick a plan that fits your workflow—upgrade or switch cycles anytime.',
     cycleMonthly: 'Monthly',
     cycleQuarterly: 'Quarterly',
     cycleYearly: 'Yearly',

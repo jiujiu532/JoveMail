@@ -221,7 +221,7 @@ describe('ConsoleHubHeader', () => {
   };
 
   it.each([
-    ['pricing', <PricingPage />, text.pricing.subtitle],
+    ['pricing', <PricingPage />, text.pricing.cycleMonthly],
     ['billing', <BillingPage />, text.billing.ordersTitle],
     ['redeem', <RedeemPage />, text.redeem.history],
     ['users', <UsersPage currentUser={admin} />, text.users.createTitle],

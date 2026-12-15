@@ -391,11 +391,13 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
 
   return (
     <div className="pricing-page">
-      <header className="pricing-header">
-        <div className="pricing-header-copy">
-          {isPublic && <h1>{text.pricing.title}</h1>}
-          <p className="pricing-subtitle">{text.pricing.subtitle}</p>
-        </div>
+      <header className={`pricing-header ${isPublic ? '' : 'is-console-only'}`}>
+        {isPublic ? (
+          <div className="pricing-header-copy">
+            <h1>{text.pricing.title}</h1>
+            <p className="pricing-subtitle">{text.pricing.subtitle}</p>
+          </div>
+        ) : null}
         <div className="pricing-cycle-wrap">
           <SegmentedTabs
             className="pricing-cycle-tabs"
