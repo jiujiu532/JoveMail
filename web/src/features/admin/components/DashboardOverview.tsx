@@ -235,49 +235,41 @@ export function DashboardOverview({
           </div>
         </section>
 
-        <section className="panel admin-dashboard-side-panel">
-          <div className="panel-header admin-dashboard-panel-header">
-            <div>
-              <h2 className="page-title-with-tip">
-                <span>{text.admin.dashboard.riskTitle}</span>
-                <InfoTip wide text={text.admin.dashboard.riskDesc} />
-              </h2>
+        <div className="admin-dashboard-side-stack">
+          <section className="panel admin-dashboard-side-panel">
+            <div className="panel-header admin-dashboard-panel-header">
+              <div>
+                <h2 className="page-title-with-tip">
+                  <span>{text.admin.dashboard.riskTitle}</span>
+                  <InfoTip wide text={text.admin.dashboard.riskDesc} />
+                </h2>
+              </div>
             </div>
-          </div>
-          <div className="admin-dashboard-action-list">
-            {systemRiskItems.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                className={`admin-dashboard-action admin-dashboard-action-${item.level}`}
-                onClick={item.onClick}
-              >
-                <item.icon size={16} aria-hidden="true" />
-                <span>
-                  <b>{item.title}</b>
-                  <small>{item.desc}</small>
-                </span>
-                <strong>{item.count}</strong>
-              </button>
-            ))}
-          </div>
-          <div className="admin-dashboard-side-foot">
-            <span
-              className={`admin-dashboard-side-dot ${
-                systemRiskItems.some((item) => item.level !== 'ok') ? 'is-warn' : 'is-ok'
-              }`}
-              aria-hidden="true"
-            />
-            <span>
-              {systemRiskItems.some((item) => item.level !== 'ok')
-                ? text.admin.dashboard.riskSummaryAttention.replace(
-                    '{count}',
-                    String(systemRiskItems.filter((item) => item.level !== 'ok').length)
-                  )
-                : text.admin.dashboard.riskSummaryHealthy}
-            </span>
-          </div>
-        </section>
+            <div className="admin-dashboard-action-list">
+              {systemRiskItems.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`admin-dashboard-action admin-dashboard-action-${item.level}`}
+                  onClick={item.onClick}
+                >
+                  <item.icon size={16} aria-hidden="true" />
+                  <span>
+                    <b>{item.title}</b>
+                    <small>{item.desc}</small>
+                  </span>
+                  <strong>{item.count}</strong>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <BreakdownPanel
+            title={text.admin.dashboard.remoteBreakdownTitle}
+            total={remoteConnections}
+            items={remoteBreakdown}
+          />
+        </div>
       </div>
 
       <div className="admin-dashboard-breakdowns">
@@ -285,7 +277,6 @@ export function DashboardOverview({
         <BreakdownPanel title={text.admin.dashboard.userBreakdownTitle} total={usersTotal} items={userBreakdown} />
         <BreakdownPanel title={text.admin.dashboard.mailboxBreakdownTitle} total={stats?.mailboxes ?? 0} items={mailboxBreakdown} />
         <BreakdownPanel title={text.admin.dashboard.messageBreakdownTitle} total={firstPartyMessages + remoteMessages + publicMessages} items={messageBreakdown} />
-        <BreakdownPanel title={text.admin.dashboard.remoteBreakdownTitle} total={remoteConnections} items={remoteBreakdown} />
       </div>
     </section>
   );
