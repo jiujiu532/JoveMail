@@ -734,7 +734,7 @@ const zhCN = {
     rewardsEmpty: '还没有奖励账本。',
     poolsDesc: '本站仅支持抽取 Outlook。库存只统计已启用号池中的可用邮箱，不代表个人可申请数量。开售和回收设置保存后生效。',
     inventory: '库存',
-    inventoryEmpty: '当前页没有库存记录。Gmail 可自绑，暂不支持本站提供。',
+    inventoryEmpty: '当前页暂无号池库存',
     inventoryHint: '选中一行后再筛删。连原件只对 Microsoft Graph 开放。',
     colAddress: '地址',
     colProvider: '接入',

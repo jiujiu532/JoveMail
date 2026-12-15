@@ -736,7 +736,7 @@ const enUS: typeof zhCN = {
     rewardsEmpty: 'No reward ledgers yet.',
     poolsDesc: 'Only Outlook supports site rentals. Stock counts available mailboxes in enabled pools, not individual allowances. Sale and reclaim settings take effect when saved.',
     inventory: 'Inventory',
-    inventoryEmpty: 'No inventory records on this page. Gmail supports self-binding, not site rentals.',
+    inventoryEmpty: 'No pool inventory on this page',
     inventoryHint: 'Select a row, then screen-delete. Provider delete is Graph-only.',
     colAddress: 'Address',
     colProvider: 'Provider',

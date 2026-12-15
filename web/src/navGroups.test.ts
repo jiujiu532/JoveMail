@@ -266,7 +266,7 @@ describe('console navigation', () => {
     expect(zhCN.admin.plans.fieldQuotaJson).toBe('配额明细');
     expect(zhCN.admin.plans.fieldQuotaJson).not.toMatch(/JSON/);
     expect(zhCN.admin.orders.desc).not.toMatch(/manual_review/);
-    expect(zhCN.adminPlaceholders.inventoryEmpty).toMatch(/Gmail/);
+    expect(zhCN.adminPlaceholders.inventoryEmpty).toBe('当前页暂无号池库存');
   });
 });
 

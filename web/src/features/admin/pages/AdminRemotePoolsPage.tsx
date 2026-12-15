@@ -375,11 +375,6 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
           density="compact"
           emptyLabel={text.adminPlaceholders.inventoryEmpty}
           emptyIcon={<Layers size={18} strokeWidth={1.65} />}
-          emptyDescription={
-            isZh
-              ? '当前页暂无可展示的号池库存，可切换分页或导入库存后查看。'
-              : 'No pool inventory records on this page yet. Switch pages or import inventory.'
-          }
           loading={inventory.isLoading}
           loadingLabel={text.common.loading}
           error={inventory.isError}
