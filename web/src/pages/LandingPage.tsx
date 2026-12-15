@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import type { FormEvent, KeyboardEvent } from 'react';
+import type { FormEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Eye, EyeOff, FileCode2, Fingerprint, Github, Home, Inbox, KeyRound, Lock, Mail, MailCheck, MailPlus, Network, Radio, RefreshCcw, ShieldCheck, Terminal, User as UserIcon } from 'lucide-react';
 import { toast } from 'sonner';
@@ -7,6 +7,7 @@ import type { InstallStatus, User } from '../api';
 import { api, postJSON } from '../api';
 import type { EmailDelivery, PublicLoginSettings, RegisterCaptcha, RegisterResponse } from '../types';
 import { useText } from '../locales';
+import { useAppStore } from '../store';
 import { useCopyState } from '../hooks/useCopyState';
 import { PublicSiteHeader } from '../components/layout/PublicSiteHeader';
 import { AppLogo } from '../components/shared/AppLogo';
@@ -50,18 +51,19 @@ type LandingPageProps = {
 
 export function LandingPage({ status, onDone, authMode = 'home', initialMode = 'login', signedIn = false }: LandingPageProps) {
   const text = useText();
+  const language = useAppStore((state) => state.language);
+  const isEn = language === 'en-US';
   const isAuthPage = authMode === 'auth';
   const mxTarget = (status?.config?.expected_mx || status?.config?.mail_hostname || 'mail.example.com').replace(/\.$/, '');
   const authPanelRef = useRef<HTMLElement>(null);
   const authSubmitRef = useRef<HTMLButtonElement>(null);
   const verificationRequestRef = useRef<HTMLButtonElement>(null);
   const passkeySubmitRef = useRef<HTMLButtonElement>(null);
-  const loginTabRef = useRef<HTMLButtonElement>(null);
-  const registerTabRef = useRef<HTMLButtonElement>(null);
   const completedVerificationDeliveryRef = useRef('');
   const unsealTimerRef = useRef<number | null>(null);
   const [isUnsealing, setIsUnsealing] = useState(false);
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [workbenchTab, setWorkbenchTab] = useState<'api' | 'mx'>('api');
   const [mxCopied, markMxCopied] = useCopyState();
   const [apiSnippetCopied, markApiSnippetCopied] = useCopyState();
@@ -97,7 +99,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const emailDeliveryPending = loginSettings.isSuccess && registrationOpen && !emailRegistrationAvailable && loginSettings.data.email_delivery_ready === false && oauthProviderRows.length === 0;
   const oauthRegistrationAvailable = loginSettings.isSuccess && registrationOpen && oauthProviderRows.length > 0;
   const registrationAvailable = emailRegistrationAvailable || oauthRegistrationAvailable;
-  const registerModeSelectable = !authSettingsResolved || registrationAvailable;
   const oauthRegistrationOpen = loginSettings.isSuccess && registrationOpen;
   const oauthError = isAuthPage ? oauthErrorFromLocation() : null;
   const isRegister = mode === 'register';
@@ -165,40 +166,22 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   };
 
   const selectAuthMode = (nextMode: 'login' | 'register') => {
-    if (nextMode === 'register' && !registerModeSelectable) return;
     setMode(nextMode);
+    setShowForgotHelp(false);
     setVerification(null);
     setVerificationCode('');
     setAuthFieldErrors({});
     resetTurnstile();
+    if (isAuthPage && typeof window !== 'undefined') {
+      const targetPath = nextMode === 'register' ? '/register' : '/login';
+      if (window.location.pathname !== targetPath) {
+        window.history.replaceState(null, '', targetPath);
+      }
+    }
   };
 
   const clearOAuthError = () => {
     navigatePublic('/login');
-  };
-
-  const focusAuthTab = (nextMode: 'login' | 'register') => {
-    const ref = nextMode === 'login' ? loginTabRef : registerTabRef;
-    window.requestAnimationFrame(() => ref.current?.focus());
-  };
-
-  const handleAuthTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    let nextMode: 'login' | 'register' | null = null;
-
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-      nextMode = mode === 'login' && registerModeSelectable ? 'register' : 'login';
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-      nextMode = mode === 'register' || !registerModeSelectable ? 'login' : 'register';
-    } else if (event.key === 'Home') {
-      nextMode = 'login';
-    } else if (event.key === 'End' && registerModeSelectable) {
-      nextMode = 'register';
-    }
-
-    if (!nextMode) return;
-    event.preventDefault();
-    selectAuthMode(nextMode);
-    focusAuthTab(nextMode);
   };
 
   useEffect(() => {
@@ -807,45 +790,9 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
               </div>
               <div className="auth-envelope-sheet">
                 <div className="auth-heading">
-                <h1 id="auth-heading-title">{isRegister ? text.login.registerTitle : text.login.title}</h1>
-                <p>{registrationUnavailableResolved ? (emailDeliveryPending ? text.login.registrationDeliveryPendingDesc : text.login.registrationUnavailableAdmin) : isRegister && oauthOnlyRegistration ? text.login.oauthOnlyRegisterDesc : isRegister ? text.login.registerDesc : text.login.desc}</p>
-                {(registerModeSelectable || isRegister) && (
-                  <div
-                    className="auth-mode-switch"
-                    role="tablist"
-                    aria-orientation="horizontal"
-                    aria-label={`${text.login.loginTab} / ${text.login.registerTab}`}
-                    onKeyDown={handleAuthTabKeyDown}
-                  >
-                    <button
-                      id="auth-mode-login"
-                      ref={loginTabRef}
-                      className={!isRegister ? 'auth-mode-active' : ''}
-                      type="button"
-                      role="tab"
-                      aria-controls="auth-panel"
-                      aria-selected={!isRegister}
-                      tabIndex={!isRegister ? 0 : -1}
-                      onClick={() => selectAuthMode('login')}
-                    >
-                      {text.login.loginTab}
-                    </button>
-                    <button
-                      id="auth-mode-register"
-                      ref={registerTabRef}
-                      className={isRegister ? 'auth-mode-active' : ''}
-                      type="button"
-                      role="tab"
-                      aria-controls="auth-panel"
-                      aria-selected={isRegister}
-                      tabIndex={isRegister ? 0 : -1}
-                      onClick={() => selectAuthMode('register')}
-                    >
-                      {text.login.registerTab}
-                    </button>
-                  </div>
-                )}
-              </div>
+                  <h1 id="auth-heading-title">{isRegister ? text.login.registerTitle : text.login.title}</h1>
+                  <p>{registrationUnavailableResolved ? (emailDeliveryPending ? text.login.registrationDeliveryPendingDesc : text.login.registrationUnavailableAdmin) : isRegister && oauthOnlyRegistration ? text.login.oauthOnlyRegisterDesc : isRegister ? text.login.registerDesc : text.login.desc}</p>
+                </div>
                 {oauthError?.code === 'registration_closed' && (
                   <div className="oauth-error-alert" role="alert">
                     <span className="oauth-error-alert-icon">
@@ -1145,6 +1092,56 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                 )}
                 {loginSettings.isError && (
                   <p className="oauth-error-fallback">{text.oauth.load_error}</p>
+                )}
+                {!registrationUnavailableResolved && (
+                  <div className="auth-footer-links">
+                    {isRegister ? (
+                      <>
+                        <button
+                          type="button"
+                          className="auth-footer-link"
+                          onClick={() => selectAuthMode('login')}
+                        >
+                          {isEn ? 'Back to sign in' : '已有账号？去登录'}
+                        </button>
+                        <a className="auth-footer-link is-muted" href="/faq#account">
+                          {isEn ? 'Need help?' : '账号帮助'}
+                        </a>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="auth-footer-link"
+                          onClick={() => selectAuthMode('register')}
+                        >
+                          {text.login.registerTab}
+                        </button>
+                        <button
+                          type="button"
+                          className="auth-footer-link is-muted"
+                          aria-expanded={showForgotHelp}
+                          onClick={() => setShowForgotHelp((prev) => !prev)}
+                        >
+                          {isEn ? 'Forgot password?' : '找回密码'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {!isRegister && showForgotHelp && (
+                  <div className="auth-forgot-hint" role="note">
+                    <p>
+                      {isEn
+                        ? 'Self-service password reset is managed by the site administrator. Contact your admin to reset your password, or check '
+                        : '当前由站点管理员统一处理密码重置。请联系管理员在后台协助重置密码，或查看 '}
+                      <a href="/faq#account">
+                        {isEn ? 'Account FAQ' : '账号常见问题'}
+                        <ArrowUpRight size={13} aria-hidden="true" />
+                      </a>
+                      {isEn ? '.' : '。'}
+                    </p>
+                  </div>
                 )}
               </div>
             </section>

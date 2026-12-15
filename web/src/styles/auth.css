@@ -298,62 +298,84 @@
   line-height: 1.6;
 }
 
-/* 登录 / 注册分段切换器（与控制台 SegmentedTabs 保持同源） */
+/* 卡片底部快捷入口（左：注册 / 返回登录，右：找回密码 / 账号帮助） */
 
-.auth-mode-switch {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.24rem;
-  margin-top: 0.9rem;
-  padding: 0.24rem;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 0.68rem;
-  background: color-mix(in srgb, var(--soft) 84%, var(--background));
-  box-shadow: inset 0 1px 2px rgba(44, 34, 24, 0.05);
+.auth-footer-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1.05rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
 }
 
-.dark .auth-mode-switch {
-  box-shadow: inset 0 1px 2px rgba(10, 8, 6, 0.35);
-}
-
-.auth-mode-switch button {
-  height: 2.15rem;
-  border: 1px solid transparent;
-  border-radius: var(--control-radius, 0.5rem);
+.auth-footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.15rem 0;
+  border: 0;
   background: transparent;
-  color: var(--muted);
-  padding: 0 0.75rem;
+  color: var(--focus);
   font-size: 0.84rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
-}
-
-.auth-mode-switch button:hover:not(.auth-mode-active) {
-  color: var(--foreground);
-}
-
-.auth-mode-switch button:focus {
-  outline: none;
-}
-
-.auth-mode-switch button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-.auth-mode-switch .auth-mode-active {
-  border-color: color-mix(in srgb, var(--border-strong) 78%, transparent);
-  background: var(--panel);
-  color: var(--foreground);
   font-weight: 600;
-  box-shadow:
-    0 2px 6px -1px rgba(44, 34, 24, 0.1),
-    0 1px 2px rgba(44, 34, 24, 0.06);
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 150ms ease, opacity 150ms ease;
 }
 
-.dark .auth-mode-switch .auth-mode-active {
-  box-shadow: 0 2px 8px -1px rgba(10, 8, 6, 0.48);
+.auth-footer-link:hover {
+  opacity: 0.82;
+  text-decoration: underline;
+  text-underline-offset: 0.22rem;
+}
+
+.auth-footer-link.is-muted {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.auth-footer-link.is-muted:hover {
+  color: var(--foreground);
+  opacity: 1;
+}
+
+.auth-footer-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 0.25rem;
+}
+
+.auth-forgot-hint {
+  margin-top: 0.72rem;
+  padding: 0.78rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 52%, var(--panel));
+  animation: landing-settle 220ms var(--ease-standard) both;
+}
+
+.auth-forgot-hint p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.79rem;
+  line-height: 1.62;
+}
+
+.auth-forgot-hint a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  color: var(--focus);
+  font-weight: 600;
+  text-decoration: none;
+  vertical-align: baseline;
+}
+
+.auth-forgot-hint a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2rem;
 }
 
 .auth-form {
@@ -624,9 +646,9 @@
   min-height: 2.65rem;
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border-strong);
-  border-radius: 0.68rem;
-  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius, 0.5rem);
+  background: var(--background);
   color: var(--foreground);
   padding: 0.45rem 0.78rem;
   font-family: var(--font-mono);
