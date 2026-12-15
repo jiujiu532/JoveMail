@@ -1,8 +1,8 @@
-/* ── 分屏编辑式登录 / 注册画布（左暖黑品牌实景 + 右暖纸敞亮工作区） ── */
+/* ── 全暖纸柔和分屏登录 / 注册画布（左暖沙品牌实景 + 右暖白棉纸工作区） ── */
 
 .login-page {
   min-height: 100vh;
-  background: var(--background);
+  background: var(--panel);
 }
 
 .login-main {
@@ -21,7 +21,7 @@
   min-height: 100vh;
 }
 
-/* 左栏：深暖咖啡品牌实景展示 */
+/* 左栏：温润暖沙色纸感品牌展陈（亮暗模式自适应，彻底去掉沉重黑底） */
 
 .auth-showcase {
   display: flex;
@@ -30,18 +30,11 @@
   gap: 2rem;
   padding: 2rem clamp(2rem, 4vw, 3.6rem);
   background:
-    radial-gradient(ellipse 75% 58% at 15% 100%, rgba(217, 130, 82, 0.2), transparent 68%),
-    radial-gradient(ellipse 65% 48% at 90% 0%, rgba(217, 130, 82, 0.1), transparent 72%),
-    #1a1612;
-  color: #f4ede3;
-  border-right: 1px solid #2e261f;
-}
-
-.dark .auth-showcase {
-  background:
-    radial-gradient(ellipse 75% 58% at 15% 100%, rgba(217, 130, 82, 0.16), transparent 68%),
-    #120f0c;
-  border-right-color: var(--border);
+    radial-gradient(ellipse 75% 58% at 15% 100%, color-mix(in srgb, var(--focus) 12%, transparent), transparent 68%),
+    radial-gradient(ellipse 65% 48% at 92% 0%, color-mix(in srgb, var(--panel) 85%, transparent), transparent 72%),
+    var(--shell);
+  color: var(--foreground);
+  border-right: 1px solid var(--border);
 }
 
 .auth-showcase-top {
@@ -55,7 +48,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.6rem;
-  color: #f6efe6;
+  color: var(--foreground);
   font-size: 1.06rem;
   font-weight: 700;
   letter-spacing: -0.025em;
@@ -66,12 +59,12 @@
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  height: 2rem;
-  padding: 0 0.78rem;
-  border: 1px solid #352d25;
+  height: 2.05rem;
+  padding: 0 0.85rem;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
-  background: rgba(244, 237, 227, 0.04);
-  color: #cbbeb0;
+  background: var(--panel);
+  color: var(--muted);
   font-size: 0.78rem;
   font-weight: 600;
   text-decoration: none;
@@ -79,9 +72,9 @@
 }
 
 .auth-showcase-back:hover {
-  border-color: #54473b;
-  background: rgba(244, 237, 227, 0.09);
-  color: #f6efe6;
+  border-color: color-mix(in srgb, var(--foreground) 28%, var(--border-strong));
+  background: var(--background);
+  color: var(--foreground);
 }
 
 .auth-showcase-body {
@@ -92,9 +85,9 @@
 
 .auth-showcase-body h2 {
   margin: 0;
-  color: #f7f0e6;
+  color: var(--foreground);
   font-size: clamp(1.75rem, 2.7vw, 2.35rem);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.18;
   text-wrap: balance;
@@ -102,33 +95,38 @@
 
 .auth-showcase-lead {
   margin: 0;
-  color: #b4a798;
+  color: var(--muted);
   font-size: 0.94rem;
-  line-height: 1.68;
+  line-height: 1.7;
 }
 
 .auth-showcase-card {
   display: grid;
   gap: 0.8rem;
-  padding: 1rem 1.1rem;
-  border: 1px solid #332b24;
-  border-radius: 0.88rem;
-  background: rgba(255, 248, 238, 0.035);
+  padding: 1.05rem 1.15rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.92rem;
+  background: var(--panel);
+  box-shadow: 0 14px 32px -20px rgba(44, 34, 24, 0.14);
+}
+
+.dark .auth-showcase-card {
+  box-shadow: 0 16px 36px -20px rgba(8, 6, 4, 0.55);
 }
 
 .auth-showcase-card-head {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.78rem;
-  color: #e4dacd;
+  font-size: 0.79rem;
+  color: var(--foreground);
 }
 
 .auth-showcase-card-dot {
   width: 0.45rem;
   height: 0.45rem;
   border-radius: 999px;
-  background: #77c797;
+  background: var(--good);
   flex: none;
 }
 
@@ -138,14 +136,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.78rem;
+  font-weight: 600;
 }
 
 .auth-showcase-card-badge {
   margin-left: auto;
-  padding: 0.14rem 0.48rem;
+  padding: 0.14rem 0.5rem;
   border-radius: 999px;
-  background: rgba(119, 199, 151, 0.14);
-  color: #84d1a2;
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
   font-family: var(--font-mono);
   font-size: 0.68rem;
   font-weight: 600;
@@ -156,28 +155,31 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 0.75rem;
-  padding-top: 0.65rem;
-  border-top: 1px dashed #352d25;
+  padding: 0.68rem 0.82rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 24%, var(--border));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--focus) 6%, var(--background));
 }
 
 .auth-showcase-card-code span {
-  color: #d9a480;
+  color: var(--focus);
   font-family: var(--font-mono);
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .auth-showcase-card-code strong {
-  color: #f8f1e8;
+  color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 1.25rem;
+  font-size: 1.24rem;
   font-weight: 700;
   letter-spacing: 0.1em;
 }
 
 .auth-showcase-card-code code {
-  color: #84d1a2;
+  color: var(--good);
   font-size: 0.73rem;
+  font-weight: 600;
 }
 
 .auth-showcase-points {
@@ -192,13 +194,13 @@
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
-  color: #d2c6b8;
-  font-size: 0.85rem;
+  color: var(--foreground);
+  font-size: 0.86rem;
   font-weight: 500;
 }
 
 .auth-showcase-points svg {
-  color: #e08d5a;
+  color: var(--focus);
   flex: none;
 }
 
@@ -208,8 +210,8 @@
   justify-content: space-between;
   gap: 1rem;
   padding-top: 1.2rem;
-  border-top: 1px solid #2b241d;
-  color: #8f8274;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
   font-size: 0.78rem;
 }
 
@@ -225,15 +227,19 @@
   display: inline-flex;
   align-items: center;
   gap: 0.32rem;
-  color: #b4a798;
+  color: var(--muted);
 }
 
-/* 右栏：敞亮暖纸表单工作区 */
+/* 右栏：敞亮暖白棉纸表单工作区 */
 
 .auth-workspace {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  background: var(--panel);
+}
+
+.dark .auth-workspace {
   background: var(--background);
 }
 
@@ -400,10 +406,14 @@
   padding: 0 0.88rem 0 2.55rem;
   border: 1px solid var(--border-strong);
   border-radius: 0.68rem;
-  background: var(--panel);
+  background: var(--background);
   color: var(--foreground);
   font-size: 0.9rem;
   transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.dark .auth-form .auth-input {
+  background: var(--panel);
 }
 
 .auth-input-wrap-password .auth-input {
@@ -417,6 +427,7 @@
 .auth-form .auth-input:focus {
   outline: none;
   border-color: var(--focus);
+  background: var(--panel);
   box-shadow: 0 0 0 3px var(--focus-soft);
 }
 

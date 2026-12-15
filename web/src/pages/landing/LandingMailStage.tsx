@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowUpRight, Check, Copy, Inbox, Mail, ShieldCheck, Terminal } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Mail, ShieldCheck, Terminal } from 'lucide-react';
 import { useCopyState } from '../../hooks/useCopyState';
 import { copy } from '../../lib/clipboard';
 import { useText } from '../../locales';
@@ -27,7 +27,7 @@ const DEMO_MESSAGES: DemoMessage[] = [
   {
     id: 'verify',
     mailboxPrefix: 'verify',
-    mailboxLabelZh: '注册验证箱',
+    mailboxLabelZh: '注册验证',
     mailboxLabelEn: 'Auth verify',
     fromName: 'GitHub',
     fromAddress: 'noreply@github.com',
@@ -82,8 +82,9 @@ type LandingMailStageProps = {
 };
 
 /**
- * 官网首屏交互式收信与 API 实景舞台：
- * 直观呈现「自有域名 MX 接入 → 实时收信提取验证码 → 同源 X-API-Key 响应」的完整产品机制。
+ * 官网首屏暖纸叠层交互式收信与 API 实景卡：
+ * 以通透暖白棉纸质感与细腻叠层阴影呈现「MX 接入 → 自动提取验证码 → 同源 JSON 响应」，
+ * 亮色模式完全摒弃沉重黑底块，自然融入暖牛皮纸色系。
  */
 export function LandingMailStage({ mxTarget }: LandingMailStageProps) {
   const text = useText();
@@ -101,86 +102,62 @@ export function LandingMailStage({ mxTarget }: LandingMailStageProps) {
   const activeTag = isZh ? active.tagZh : active.tagEn;
 
   return (
-    <div className="landing-stage" aria-label={text.login.previewTitle}>
-      <div className="landing-stage-chrome">
-        <div className="landing-stage-chrome-left">
-          <span className="landing-stage-dots" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          <span className="landing-stage-domain">
-            <ShieldCheck size={13} aria-hidden="true" />
+    <div className="landing-paper-stage" aria-label={text.login.previewTitle}>
+      <div className="landing-paper-backplate" aria-hidden="true" />
+      <div className="landing-paper-sheet">
+        {/* 顶栏：MX 域名状态 + 轻盈场景切换 */}
+        <div className="landing-paper-head">
+          <span className="landing-paper-domain">
+            <ShieldCheck size={14} aria-hidden="true" />
             <code>{mxTarget}</code>
           </span>
-        </div>
-        <div className="landing-stage-chrome-right">
-          <span className="landing-stage-live-badge">
-            <i aria-hidden="true" />
-            {isZh ? '交互示例 · MX 收信即 API' : 'Interactive demo · MX to API'}
-          </span>
-        </div>
-      </div>
-
-      <div className="landing-stage-body">
-        {/* 左栏：可点击切换的收信邮箱列表 */}
-        <div className="landing-stage-rail" role="tablist" aria-label={text.login.flowMailbox}>
-          <div className="landing-stage-pane-title">
-            <Inbox size={13} aria-hidden="true" />
-            <span>{isZh ? '域名邮箱' : 'Mailboxes'}</span>
-            <b>3</b>
-          </div>
-          <div className="landing-stage-list">
+          <div className="landing-paper-tabs" role="tablist" aria-label={text.login.flowMailbox}>
             {DEMO_MESSAGES.map((item) => {
               const selected = item.id === active.id;
-              const address = `${item.mailboxPrefix}@${domainSuffix}`;
               return (
                 <button
                   key={item.id}
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  className={`landing-stage-mailbox${selected ? ' is-active' : ''}`}
+                  className={`landing-paper-tab${selected ? ' is-active' : ''}`}
                   onClick={() => setActiveId(item.id)}
                 >
-                  <div className="landing-stage-mailbox-top">
-                    <span className="landing-stage-mailbox-name">{isZh ? item.mailboxLabelZh : item.mailboxLabelEn}</span>
-                    <span className="landing-stage-mailbox-time">{isZh ? item.timeZh : item.timeEn}</span>
-                  </div>
-                  <code className="landing-stage-mailbox-addr">{address}</code>
+                  {isZh ? item.mailboxLabelZh : item.mailboxLabelEn}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* 中栏：实时邮件阅读与验证码自动提取 */}
-        <div className="landing-stage-reader" role="tabpanel">
-          <div className="landing-stage-pane-title">
-            <Mail size={13} aria-hidden="true" />
-            <span>{active.fromName}</span>
-            <span className="landing-stage-tag">{activeTag}</span>
+        {/* 主读信纸面 */}
+        <div className="landing-paper-mail" role="tabpanel">
+          <div className="landing-paper-mail-top">
+            <span className="landing-paper-sender">
+              <Mail size={13} aria-hidden="true" />
+              <b>{active.fromName}</b>
+              <span className="landing-paper-sender-addr">{active.fromAddress}</span>
+            </span>
+            <span className="landing-paper-tag">{activeTag}</span>
           </div>
 
-          <div className="landing-stage-msg-head">
-            <h3>{activeSubject}</h3>
-            <div className="landing-stage-msg-meta">
-              <span>{active.fromAddress}</span>
-              <span aria-hidden="true">→</span>
-              <code>{fullRecipient}</code>
-              <span className="landing-stage-msg-time">{activeTime}</span>
-            </div>
+          <h3 className="landing-paper-subject">{activeSubject}</h3>
+
+          <div className="landing-paper-recipient">
+            <span>{isZh ? '收件邮箱' : 'To'}</span>
+            <code>{fullRecipient}</code>
+            <span className="landing-paper-time">{activeTime}</span>
           </div>
 
           {active.code && (
-            <div className="landing-stage-otp">
-              <div className="landing-stage-otp-left">
-                <span>{isZh ? '提取验证码' : 'Verification code'}</span>
+            <div className="landing-paper-otp">
+              <div className="landing-paper-otp-meta">
+                <span>{isZh ? '自动提取验证码' : 'Verification code'}</span>
                 <strong>{active.code.slice(0, 3)} {active.code.slice(3)}</strong>
               </div>
               <button
                 type="button"
-                className={`landing-stage-otp-copy${codeCopied ? ' is-copied' : ''}`}
+                className={`landing-paper-otp-copy${codeCopied ? ' is-copied' : ''}`}
                 onClick={() => {
                   if (!active.code) return;
                   void copy(active.code, { toastMessage: text.common.copied }).then((ok) => {
@@ -194,68 +171,55 @@ export function LandingMailStage({ mxTarget }: LandingMailStageProps) {
             </div>
           )}
 
-          <p className="landing-stage-msg-body">{activeBody}</p>
+          <p className="landing-paper-body">{activeBody}</p>
         </div>
 
-        {/* 右栏：同源 API JSON 实时映射 */}
-        <div className="landing-stage-api">
-          <div className="landing-stage-pane-title">
-            <Terminal size={13} aria-hidden="true" />
-            <code>GET /api/emails</code>
-            <span className="landing-stage-status">200 OK</span>
-          </div>
-          <pre className="landing-stage-json">
-            <code>
-              <span className="tok-punct">{'{'}</span>
-              {'\n  '}
-              <span className="tok-key">&quot;ok&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-bool">true</span>
-              <span className="tok-punct">,</span>
-              {'\n  '}
-              <span className="tok-key">&quot;data&quot;</span>
-              <span className="tok-punct">: {'{'}</span>
-              {'\n    '}
-              <span className="tok-key">&quot;items&quot;</span>
-              <span className="tok-punct">: [{'{'}</span>
-              {'\n      '}
-              <span className="tok-key">&quot;recipient&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-str">&quot;{fullRecipient}&quot;</span>
-              <span className="tok-punct">,</span>
-              {'\n      '}
-              <span className="tok-key">&quot;from_address&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-str">&quot;{active.fromAddress}&quot;</span>
-              <span className="tok-punct">,</span>
-              {'\n      '}
-              <span className="tok-key">&quot;subject&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-str">&quot;{activeSubject}&quot;</span>
-              <span className="tok-punct">,</span>
-              {'\n      '}
-              <span className="tok-key">&quot;seen&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-bool">false</span>
-              {'\n    '}
-              <span className="tok-punct">{'}'}],</span>
-              {'\n    '}
-              <span className="tok-key">&quot;total&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-num">1</span>
-              {'\n  '}
-              <span className="tok-punct">{'}'}</span>
-              {'\n'}
-              <span className="tok-punct">{'}'}</span>
-            </code>
-          </pre>
-          <div className="landing-stage-api-foot">
-            <code>X-API-Key: key-jovemail-***</code>
-            <a href="/docs">
+        {/* 暖羊皮纸同源 API 响应区（亮色模式暖纸深咖语法高亮，彻底去黑块） */}
+        <div className="landing-paper-api">
+          <div className="landing-paper-api-head">
+            <span className="landing-paper-api-route">
+              <Terminal size={13} aria-hidden="true" />
+              <code>GET /api/emails</code>
+            </span>
+            <span className="landing-paper-api-status">200 OK</span>
+            <a className="landing-paper-api-link" href="/docs">
               <span>{text.publicNav.docs}</span>
               <ArrowUpRight size={13} aria-hidden="true" />
             </a>
           </div>
+          <pre className="landing-paper-json">
+            <code>
+              <span className="tok-punct">{'{'}</span>{' '}
+              <span className="tok-key">&quot;ok&quot;</span>
+              <span className="tok-punct">: </span>
+              <span className="tok-bool">true</span>
+              <span className="tok-punct">, </span>
+              <span className="tok-key">&quot;data&quot;</span>
+              <span className="tok-punct">: {'{'} </span>
+              <span className="tok-key">&quot;total&quot;</span>
+              <span className="tok-punct">: </span>
+              <span className="tok-num">1</span>
+              <span className="tok-punct">, </span>
+              <span className="tok-key">&quot;items&quot;</span>
+              <span className="tok-punct">: [{'{'}</span>
+              {'\n  '}
+              <span className="tok-key">&quot;recipient&quot;</span>
+              <span className="tok-punct">: </span>
+              <span className="tok-str">&quot;{fullRecipient}&quot;</span>
+              <span className="tok-punct">,</span>
+              {'\n  '}
+              <span className="tok-key">&quot;subject&quot;</span>
+              <span className="tok-punct">: </span>
+              <span className="tok-str">&quot;{activeSubject}&quot;</span>
+              <span className="tok-punct">,</span>
+              {'\n  '}
+              <span className="tok-key">&quot;seen&quot;</span>
+              <span className="tok-punct">: </span>
+              <span className="tok-bool">false</span>
+              {'\n'}
+              <span className="tok-punct">{'}]}] }'}</span>
+            </code>
+          </pre>
         </div>
       </div>
     </div>

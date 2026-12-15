@@ -508,46 +508,46 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       <main id={isAuthPage ? undefined : 'home-main'} className={isAuthPage ? 'login-main' : 'landing-main landing-main-public'}>
         {!isAuthPage && (
         <section className="landing-hero">
-          <div className="landing-hero-center">
-            <h1>{text.login.homeTitle}</h1>
-            <p className="landing-hero-lead">{text.login.homeSlogan}</p>
-            <div className="landing-actions">
-              {signedIn ? (
-                <a className="landing-btn-primary" href="/#/dashboard">
-                  <span>{text.publicNav.openConsole}</span>
-                  <ArrowRight size={16} aria-hidden="true" />
+          <div className="landing-hero-spread">
+            <div className="landing-hero-editorial">
+              <h1>{text.login.homeTitle}</h1>
+              <p className="landing-hero-lead">{text.login.homeDesc}</p>
+              <div className="landing-actions">
+                {signedIn ? (
+                  <a className="landing-btn-primary" href="/#/dashboard">
+                    <span>{text.publicNav.openConsole}</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </a>
+                ) : registrationAvailable ? (
+                  <a className="landing-btn-primary" href="/register">
+                    <MailPlus size={16} aria-hidden="true" />
+                    <span>{text.login.primaryAction}</span>
+                  </a>
+                ) : (
+                  <a className="landing-btn-primary" href="/login">
+                    <span>{text.publicNav.signIn}</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </a>
+                )}
+                <a className="landing-btn-secondary" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
+                  <Github size={16} aria-hidden="true" />
+                  <span>{text.login.secondaryAction}</span>
                 </a>
-              ) : registrationAvailable ? (
-                <a className="landing-btn-primary" href="/register">
-                  <MailPlus size={16} aria-hidden="true" />
-                  <span>{text.login.primaryAction}</span>
+                <a className="landing-btn-link" href="/docs">
+                  <span>{text.publicNav.docs}</span>
+                  <ArrowUpRight size={15} aria-hidden="true" />
                 </a>
-              ) : (
-                <a className="landing-btn-primary" href="/login">
-                  <span>{text.publicNav.signIn}</span>
-                  <ArrowRight size={16} aria-hidden="true" />
-                </a>
-              )}
-              <a className="landing-btn-secondary" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
-                <Github size={16} aria-hidden="true" />
-                <span>{text.login.secondaryAction}</span>
-              </a>
-              <a className="landing-btn-link" href="/docs">
-                <span>{text.publicNav.docs}</span>
-                <ArrowUpRight size={15} aria-hidden="true" />
-              </a>
-            </div>
-            <div className="landing-telemetry-ribbon" aria-label={proofLine}>
-              <span className="landing-telemetry-dot" aria-hidden="true" />
-              <LandingStatInline value={registeredUsers} label={text.login.statUsers} loading={publicStatsLoading} />
-              <span className="landing-telemetry-sep" aria-hidden="true">·</span>
-              <LandingStatInline value={hostedDomains} label={text.login.statHostedDomains} loading={publicStatsLoading} />
-              <span className="landing-telemetry-sep" aria-hidden="true">·</span>
-              <LandingStatInline value={siteApiCallsToday} label={text.login.statApiToday} loading={publicStatsLoading} />
-            </div>
-          </div>
+              </div>
 
-          <LandingMailStage mxTarget={mxTarget} />
+              <div className="landing-hero-ledger" aria-label={proofLine}>
+                <LandingStatInline value={registeredUsers} label={text.login.statUsers} loading={publicStatsLoading} />
+                <LandingStatInline value={hostedDomains} label={text.login.statHostedDomains} loading={publicStatsLoading} />
+                <LandingStatInline value={siteApiCallsToday} label={text.login.statApiToday} loading={publicStatsLoading} />
+              </div>
+            </div>
+
+            <LandingMailStage mxTarget={mxTarget} />
+          </div>
         </section>
         )}
 
@@ -690,39 +690,41 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
         {!isAuthPage && (
         <section className="landing-capabilities" aria-label={text.login.featuresSectionTitle}>
-          <div className="landing-section-head">
-            <h2>{text.login.featuresSectionTitle}</h2>
-            <p>{text.login.featuresSectionDesc}</p>
-          </div>
-          <div className="landing-capabilities-grid">
-            <article className="landing-capability">
-              <span className="landing-capability-icon" aria-hidden="true">
-                <Network size={18} />
-              </span>
-              <h3>{text.login.featureOneTitle}</h3>
-              <p>{text.login.featureOneDesc}</p>
-            </article>
-            <article className="landing-capability">
-              <span className="landing-capability-icon" aria-hidden="true">
-                <Code2 size={18} />
-              </span>
-              <h3>{text.login.featureTwoTitle}</h3>
-              <p>{text.login.featureTwoDesc}</p>
-            </article>
-            <article className="landing-capability">
-              <span className="landing-capability-icon" aria-hidden="true">
-                <ShieldCheck size={18} />
-              </span>
-              <h3>{text.login.featureThreeTitle}</h3>
-              <p>{text.login.featureThreeDesc}</p>
-            </article>
-            <article className="landing-capability">
-              <span className="landing-capability-icon" aria-hidden="true">
-                <Share2 size={18} />
-              </span>
-              <h3>{text.login.featureFourTitle}</h3>
-              <p>{text.login.featureFourDesc}</p>
-            </article>
+          <div className="landing-capabilities-layout">
+            <div className="landing-section-head">
+              <h2>{text.login.featuresSectionTitle}</h2>
+              <p>{text.login.featuresSectionDesc}</p>
+            </div>
+            <div className="landing-capabilities-grid">
+              <article className="landing-capability">
+                <span className="landing-capability-icon" aria-hidden="true">
+                  <Network size={18} />
+                </span>
+                <h3>{text.login.featureOneTitle}</h3>
+                <p>{text.login.featureOneDesc}</p>
+              </article>
+              <article className="landing-capability">
+                <span className="landing-capability-icon" aria-hidden="true">
+                  <Code2 size={18} />
+                </span>
+                <h3>{text.login.featureTwoTitle}</h3>
+                <p>{text.login.featureTwoDesc}</p>
+              </article>
+              <article className="landing-capability">
+                <span className="landing-capability-icon" aria-hidden="true">
+                  <ShieldCheck size={18} />
+                </span>
+                <h3>{text.login.featureThreeTitle}</h3>
+                <p>{text.login.featureThreeDesc}</p>
+              </article>
+              <article className="landing-capability">
+                <span className="landing-capability-icon" aria-hidden="true">
+                  <Share2 size={18} />
+                </span>
+                <h3>{text.login.featureFourTitle}</h3>
+                <p>{text.login.featureFourDesc}</p>
+              </article>
+            </div>
           </div>
         </section>
         )}
@@ -1274,10 +1276,10 @@ function LandingStatInline({ value, label, loading }: LandingStatInlineProps) {
   const displayValue = loading ? 0 : animatedValue;
 
   return (
-    <span className={`landing-telemetry-item${loading ? ' is-loading' : ''}`} aria-busy={loading}>
+    <div className={`landing-ledger-item${loading ? ' is-loading' : ''}`} aria-busy={loading}>
       <b>{displayValue.toLocaleString()}</b>
       <span>{label}</span>
-    </span>
+    </div>
   );
 }
 
