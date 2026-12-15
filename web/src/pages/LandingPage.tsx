@@ -13,7 +13,7 @@ import { PublicHeaderTools } from '../components/layout/PublicHeaderTools';
 import { PublicSiteHeader } from '../components/layout/PublicSiteHeader';
 import { AppLogo } from '../components/shared/AppLogo';
 import { InfoTip, LoadingIndicator } from '../components/shared';
-import { LandingMailStage } from './landing/LandingMailStage';
+import { LandingEnvelopeEmblem, LandingMailStage } from './landing/LandingMailStage';
 import { copy } from '../lib/clipboard';
 import { formatDeliveryError, isEmailDeliveryDone, isEmailDeliveryFailed, isEmailDeliveryInProgress, isEmailDeliverySucceeded } from '../lib/emailDelivery';
 import { notifySuccess } from '../lib/feedback';
@@ -494,8 +494,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
     login.mutate();
   };
 
-  const mxDomainDisplay = mxTarget.replace(/^mail\./i, '') || 'example.com';
-
   return (
     <div className={`landing-page${isAuthPage ? ' login-page' : ''}`}>
       <a href={isAuthPage ? '#auth-panel' : '#home-main'} className="skip-to-content">
@@ -508,45 +506,46 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       <main id={isAuthPage ? undefined : 'home-main'} className={isAuthPage ? 'login-main' : 'landing-main landing-main-public'}>
         {!isAuthPage && (
         <section className="landing-hero">
-          <div className="landing-hero-spread">
-            <div className="landing-hero-editorial">
+          <div className="landing-hero-theater">
+            <LandingMailStage />
+
+            <div className="landing-hero-copy">
               <h1>{text.login.homeTitle}</h1>
-              <p className="landing-hero-lead">{text.login.homeDesc}</p>
+              <p className="landing-hero-lead">{text.login.homeSlogan}</p>
+
               <div className="landing-actions">
                 {signedIn ? (
                   <a className="landing-btn-primary" href="/#/dashboard">
                     <span>{text.publicNav.openConsole}</span>
-                    <ArrowRight size={16} aria-hidden="true" />
+                    <ArrowRight size={15} aria-hidden="true" />
                   </a>
                 ) : registrationAvailable ? (
                   <a className="landing-btn-primary" href="/register">
-                    <MailPlus size={16} aria-hidden="true" />
+                    <MailPlus size={15} aria-hidden="true" />
                     <span>{text.login.primaryAction}</span>
                   </a>
                 ) : (
                   <a className="landing-btn-primary" href="/login">
                     <span>{text.publicNav.signIn}</span>
-                    <ArrowRight size={16} aria-hidden="true" />
+                    <ArrowRight size={15} aria-hidden="true" />
                   </a>
                 )}
                 <a className="landing-btn-secondary" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
-                  <Github size={16} aria-hidden="true" />
+                  <Github size={15} aria-hidden="true" />
                   <span>{text.login.secondaryAction}</span>
                 </a>
                 <a className="landing-btn-link" href="/docs">
                   <span>{text.publicNav.docs}</span>
-                  <ArrowUpRight size={15} aria-hidden="true" />
+                  <ArrowUpRight size={14} aria-hidden="true" />
                 </a>
-              </div>
-
-              <div className="landing-hero-ledger" aria-label={proofLine}>
-                <LandingStatInline value={registeredUsers} label={text.login.statUsers} loading={publicStatsLoading} />
-                <LandingStatInline value={hostedDomains} label={text.login.statHostedDomains} loading={publicStatsLoading} />
-                <LandingStatInline value={siteApiCallsToday} label={text.login.statApiToday} loading={publicStatsLoading} />
               </div>
             </div>
 
-            <LandingMailStage mxTarget={mxTarget} />
+            <div className="landing-hero-ledger" aria-label={proofLine}>
+              <LandingStatInline value={registeredUsers} label={text.login.statUsers} loading={publicStatsLoading} />
+              <LandingStatInline value={hostedDomains} label={text.login.statHostedDomains} loading={publicStatsLoading} />
+              <LandingStatInline value={siteApiCallsToday} label={text.login.statApiToday} loading={publicStatsLoading} />
+            </div>
           </div>
         </section>
         )}
@@ -779,21 +778,9 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
             </div>
 
             <div className="auth-showcase-body">
+              <LandingEnvelopeEmblem />
               <h2>{text.login.homeTitle}</h2>
               <p className="auth-showcase-lead">{text.login.homeSlogan}</p>
-
-              <div className="auth-showcase-card" aria-hidden="true">
-                <div className="auth-showcase-card-head">
-                  <span className="auth-showcase-card-dot" />
-                  <code>verify@{mxDomainDisplay}</code>
-                  <span className="auth-showcase-card-badge">MX · OK</span>
-                </div>
-                <div className="auth-showcase-card-code">
-                  <span>OTP</span>
-                  <strong>482 910</strong>
-                  <code>200 OK</code>
-                </div>
-              </div>
 
               <ul className="auth-showcase-points">
                 <li>

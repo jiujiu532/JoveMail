@@ -62,13 +62,14 @@
   height: 2.05rem;
   padding: 0 0.85rem;
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   background: var(--panel);
   color: var(--muted);
   font-size: 0.78rem;
   font-weight: 600;
   text-decoration: none;
-  transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease;
+  box-shadow: var(--shadow-sm);
+  transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
 }
 
 .auth-showcase-back:hover {
@@ -77,9 +78,20 @@
   color: var(--foreground);
 }
 
+.auth-envelope-emblem {
+  width: min(100%, 20.5rem);
+  margin: -0.4rem 0 -0.2rem -0.5rem;
+}
+
+.auth-envelope-emblem svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 .auth-showcase-body {
   display: grid;
-  gap: 1.45rem;
+  gap: 1.15rem;
   max-width: 28rem;
 }
 
@@ -462,21 +474,22 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  height: 2.85rem;
+  height: 2.75rem;
   margin-top: 0.25rem;
   padding: 0 1.25rem;
-  border: 1px solid transparent;
-  border-radius: 0.72rem;
+  border: 1px solid var(--focus);
+  border-radius: 0.58rem;
   background: var(--focus);
   color: #faf6ee;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--focus) 55%, transparent);
+  box-shadow: var(--shadow-sm);
   transition:
-    background-color 180ms ease,
-    transform 180ms var(--ease-standard),
-    box-shadow 180ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 160ms var(--ease-standard),
+    box-shadow 160ms ease,
     opacity 160ms ease;
 }
 
@@ -486,8 +499,9 @@
 
 .auth-submit-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--focus) 88%, var(--foreground));
+  border-color: color-mix(in srgb, var(--focus) 88%, var(--foreground));
   transform: translateY(-1px);
-  box-shadow: 0 14px 28px -10px color-mix(in srgb, var(--focus) 62%, transparent);
+  box-shadow: var(--shadow-md);
 }
 
 .auth-submit-primary:disabled {

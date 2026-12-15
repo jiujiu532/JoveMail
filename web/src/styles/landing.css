@@ -1,4 +1,4 @@
-/* ── 官网首页与公开门面视觉体系（Anthropic / 杂志编辑式全暖纸通透设计） ── */
+/* ── 官网首页与公开门面视觉体系（居中编辑插画剧场 + 控制台同源温润控件） ── */
 
 .landing-page {
   min-height: 100vh;
@@ -6,8 +6,7 @@
   flex-direction: column;
   padding-top: 0;
   background:
-    radial-gradient(ellipse 68% 42% at 78% 6%, color-mix(in srgb, var(--focus) 7%, transparent), transparent 70%),
-    radial-gradient(ellipse 52% 36% at 14% 18%, color-mix(in srgb, var(--panel) 80%, transparent), transparent 72%),
+    radial-gradient(ellipse 68% 38% at 50% 6%, color-mix(in srgb, var(--panel) 88%, transparent), transparent 72%),
     var(--background);
 }
 
@@ -42,14 +41,14 @@
   transform: translateY(0);
 }
 
-/* ── 开放式编辑顶栏（轻盈无框 + 陶土底部雕琢指示条） ── */
+/* ── 开放式轻盈顶栏（无框编辑导航 + 控制台同源圆角按钮） ── */
 
 .landing-header {
   position: sticky;
   top: 0;
   z-index: 80;
   width: 100%;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   background: color-mix(in srgb, var(--background) 84%, transparent);
   backdrop-filter: blur(18px);
   transition:
@@ -61,7 +60,7 @@
 .landing-header.landing-header-scrolled {
   background: color-mix(in srgb, var(--panel) 94%, transparent);
   border-bottom-color: var(--border);
-  box-shadow: 0 8px 24px -18px rgba(44, 34, 24, 0.18);
+  box-shadow: 0 8px 24px -18px rgba(44, 34, 24, 0.16);
 }
 
 .dark .landing-header.landing-header-scrolled {
@@ -74,7 +73,7 @@
   align-items: center;
   gap: 1.25rem;
   width: min(calc(100% - 2.5rem), 1200px);
-  min-height: 4.35rem;
+  min-height: 4.3rem;
   margin: 0 auto;
   padding: 0.5rem 0;
 }
@@ -86,7 +85,7 @@
   align-items: center;
   gap: 0.6rem;
   color: var(--foreground);
-  font-size: 1.06rem;
+  font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: -0.025em;
   text-decoration: none;
@@ -127,9 +126,9 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  height: 2.35rem;
-  padding: 0 0.92rem;
-  border-radius: 999px;
+  height: 2.3rem;
+  padding: 0 0.9rem;
+  border-radius: var(--control-radius, 0.5rem);
   color: var(--muted);
   font-size: 0.88rem;
   font-weight: 500;
@@ -201,7 +200,7 @@
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--control-radius, 0.5rem);
   background: transparent;
   color: var(--muted);
   text-decoration: none;
@@ -227,47 +226,49 @@
   box-shadow: 0 0 0 2px var(--focus);
 }
 
+/* 与控制台 .ui-button 严格同源的圆角按钮 */
+
 .landing-header-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.32rem;
-  height: 2.25rem;
-  padding: 0 1.05rem;
-  border: 1px solid color-mix(in srgb, var(--focus) 26%, transparent);
-  border-radius: 999px;
-  background: var(--focus);
-  color: #faf6ee;
+  gap: 0.35rem;
+  height: 2.2rem;
+  padding: 0 0.92rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--control-radius, 0.5rem);
+  background: var(--accent);
+  color: var(--accent-foreground);
   font-size: 0.83rem;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
+  box-shadow: var(--shadow-sm);
   transition:
-    background-color 180ms ease,
-    transform 180ms var(--ease-standard),
-    box-shadow 180ms ease;
-}
-
-.dark .landing-header-cta {
-  color: #191410;
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms var(--ease-standard);
 }
 
 .landing-header-cta:hover {
-  background: color-mix(in srgb, var(--focus) 88%, var(--foreground));
+  background: color-mix(in srgb, var(--accent) 88%, var(--background));
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--background));
+  box-shadow: var(--shadow-md);
   transform: translateY(-1px);
-  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--focus) 48%, transparent);
 }
 
 .landing-header-cta-ghost {
   background: var(--panel);
-  border-color: var(--border-strong);
+  border-color: var(--border);
   color: var(--foreground);
 }
 
 .landing-header-cta-ghost:hover {
   background: var(--soft);
+  border-color: var(--border-strong);
   color: var(--foreground);
-  box-shadow: none;
+  box-shadow: var(--shadow-sm);
 }
 
 .landing-header-cta:focus-visible {
@@ -289,34 +290,136 @@
   display: block;
 }
 
-/* ── 首屏：杂志画刊非对称编辑跨页（左大字宣言 + 右暖白棉纸叠层交互预览） ── */
+/* ── 首屏：居中大画幅插画剧场 + 控制台同源精致控件 ── */
 
 .landing-hero {
   width: min(calc(100% - 2.5rem), 1200px);
   margin: 0 auto;
-  padding: clamp(2.8rem, 6.5vh, 5rem) 0 clamp(3.2rem, 7vh, 4.8rem);
+  padding: clamp(1.8rem, 4.2vh, 3.2rem) 0 clamp(2.8rem, 5.5vh, 4rem);
 }
 
-.landing-hero-spread {
-  display: grid;
-  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+.landing-hero-theater {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: clamp(2.4rem, 5vw, 4.5rem);
+  gap: clamp(1.4rem, 3vh, 2rem);
 }
 
-.landing-hero-editorial {
-  display: grid;
-  justify-items: start;
-  gap: 1.45rem;
-  min-width: 0;
-  animation: landing-settle 460ms var(--ease-standard) both;
+/* 宽幅编辑插画舞台 + 亮暗主题自适应配色 */
+
+.landing-illustration-stage {
+  width: min(100%, 51rem);
+  animation: landing-settle 500ms var(--ease-standard) both;
 }
 
-.landing-hero-editorial h1 {
+.landing-illustration-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.ill-disc-oat {
+  fill: color-mix(in srgb, var(--soft) 92%, var(--shell));
+}
+
+.ill-disc-sage {
+  fill: color-mix(in srgb, var(--good) 14%, var(--panel));
+}
+
+.ill-disc-peach {
+  fill: color-mix(in srgb, var(--focus) 14%, var(--panel));
+}
+
+.ill-shadow-oat {
+  fill: color-mix(in srgb, var(--border-strong) 78%, var(--soft));
+}
+
+.ill-shadow-sage {
+  fill: color-mix(in srgb, var(--good) 24%, var(--soft));
+}
+
+.ill-shadow-peach {
+  fill: color-mix(in srgb, var(--focus) 24%, var(--soft));
+}
+
+.ill-paper {
+  fill: var(--panel);
+  stroke: var(--foreground);
+}
+
+.ill-orbit {
+  stroke: var(--foreground);
+  opacity: 0.42;
+}
+
+.ill-ink-stroke {
+  stroke: var(--foreground);
+}
+
+.ill-ink-stroke-soft {
+  stroke: var(--foreground);
+  opacity: 0.36;
+}
+
+.ill-muted-stroke {
+  stroke: var(--muted);
+  opacity: 0.65;
+}
+
+.ill-fill-focus {
+  fill: var(--focus);
+}
+
+.ill-focus-stroke {
+  stroke: var(--focus);
+}
+
+.ill-fill-good {
+  fill: var(--good);
+}
+
+.ill-good-stroke {
+  stroke: var(--good);
+}
+
+.ill-stamp-ring {
+  stroke: var(--panel);
+  opacity: 0.72;
+}
+
+.ill-seal-inner,
+.ill-seal-check {
+  stroke: #faf7f0;
+}
+
+.dark .ill-seal-inner,
+.dark .ill-seal-check {
+  stroke: #191410;
+}
+
+.ill-chip-dark {
+  fill: var(--foreground);
+}
+
+.ill-chip-line {
+  stroke: var(--panel);
+  opacity: 0.72;
+}
+
+.landing-hero-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1rem;
+  max-width: 44rem;
+  animation: landing-settle 540ms var(--ease-standard) 60ms both;
+}
+
+.landing-hero-copy h1 {
   margin: 0;
-  max-width: 14.5ch;
   color: var(--foreground);
-  font-size: clamp(2.35rem, 4.3vw, 3.55rem);
+  font-size: clamp(2.15rem, 4.2vw, 3.25rem);
   font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.15;
@@ -325,19 +428,22 @@
 
 .landing-hero-lead {
   margin: 0;
-  max-width: 34rem;
+  max-width: 36rem;
   color: var(--muted);
-  font-size: clamp(0.96rem, 1.2vw, 1.05rem);
+  font-size: clamp(0.96rem, 1.25vw, 1.06rem);
   font-weight: 400;
-  line-height: 1.78;
+  line-height: 1.7;
 }
+
+/* 与项目控制台 .ui-button 保持高度一致的温润按钮体系（无粗黑框、无硬阴影） */
 
 .landing-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
-  padding-top: 0.25rem;
+  justify-content: center;
+  gap: 0.7rem;
+  padding-top: 0.45rem;
 }
 
 .landing-btn-primary,
@@ -346,26 +452,26 @@
   align-items: center;
   justify-content: center;
   gap: 0.48rem;
-  min-height: 2.85rem;
-  padding: 0 1.45rem;
-  border-radius: 999px;
-  font-size: 0.9rem;
+  height: 2.65rem;
+  padding: 0 1.2rem;
+  border-radius: 0.58rem;
+  font-size: 0.89rem;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
+  box-shadow: var(--shadow-sm);
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    color 180ms ease,
-    transform 180ms var(--ease-standard),
-    box-shadow 180ms ease;
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    transform 160ms var(--ease-standard),
+    box-shadow 160ms ease;
 }
 
 .landing-btn-primary {
-  border: 1px solid transparent;
+  border: 1px solid var(--focus);
   background: var(--focus);
   color: #faf6ee;
-  box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--focus) 58%, transparent);
 }
 
 .dark .landing-btn-primary {
@@ -374,37 +480,41 @@
 
 .landing-btn-primary:hover {
   background: color-mix(in srgb, var(--focus) 88%, var(--foreground));
+  border-color: color-mix(in srgb, var(--focus) 88%, var(--foreground));
   transform: translateY(-1px);
-  box-shadow: 0 14px 28px -12px color-mix(in srgb, var(--focus) 64%, transparent);
+  box-shadow: var(--shadow-md);
 }
 
 .landing-btn-secondary {
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   background: var(--panel);
   color: var(--foreground);
 }
 
 .landing-btn-secondary:hover {
-  border-color: color-mix(in srgb, var(--foreground) 32%, var(--border-strong));
+  border-color: var(--border-strong);
   background: var(--soft);
   transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
 }
 
 .landing-btn-link {
   display: inline-flex;
   align-items: center;
   gap: 0.24rem;
-  min-height: 2.85rem;
-  padding: 0 0.55rem;
+  height: 2.65rem;
+  padding: 0 0.65rem;
+  border-radius: 0.58rem;
   color: var(--muted);
   font-size: 0.88rem;
   font-weight: 600;
   text-decoration: none;
-  transition: color 160ms ease;
+  transition: color 160ms ease, background-color 160ms ease;
 }
 
 .landing-btn-link:hover {
-  color: var(--focus);
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
 }
 
 .landing-btn-primary:focus-visible,
@@ -414,354 +524,49 @@
   outline-offset: 2px;
 }
 
-/* 左栏底部克制细线遥测台账（无盒化） */
+/* 极简细线台账底栏（彻底摒弃丑陋的 1/2/3 灰胶囊） */
 
 .landing-hero-ledger {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, auto));
-  gap: 1.5rem 2.2rem;
-  width: 100%;
-  margin-top: 0.65rem;
-  padding-top: 1.4rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 40rem);
+  margin-top: 0.9rem;
+  padding-top: 1.35rem;
   border-top: 1px solid var(--border);
 }
 
 .landing-ledger-item {
-  display: grid;
-  gap: 0.22rem;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0 0.9rem;
+  border-right: 1px solid var(--border);
+}
+
+.landing-ledger-item:last-child {
+  border-right: 0;
 }
 
 .landing-ledger-item b {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 1.45rem;
+  font-size: 1.28rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
-  line-height: 1.05;
+  letter-spacing: -0.025em;
+  line-height: 1;
 }
 
 .landing-ledger-item span {
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .landing-ledger-item.is-loading b {
   opacity: 0.4;
-}
-
-/* ── 右栏：暖白棉纸叠层交互式收信与 API 预览卡（亮色零黑块） ── */
-
-.landing-paper-stage {
-  position: relative;
-  min-width: 0;
-  padding: 0 0 0.65rem 0.65rem;
-  animation: landing-settle 540ms var(--ease-standard) 70ms both;
-}
-
-.landing-paper-backplate {
-  position: absolute;
-  inset: 0.65rem 0.65rem 0 0;
-  border: 1px solid var(--border);
-  border-radius: 1.1rem;
-  background: color-mix(in srgb, var(--soft) 84%, var(--shell));
-  pointer-events: none;
-}
-
-.landing-paper-sheet {
-  position: relative;
-  display: grid;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 1.1rem;
-  background: var(--panel);
-  box-shadow: 0 22px 46px -26px rgba(44, 34, 24, 0.16);
-}
-
-.dark .landing-paper-sheet {
-  box-shadow: 0 24px 52px -24px rgba(8, 6, 4, 0.68);
-}
-
-.landing-paper-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  padding: 0.78rem 1.05rem;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
-}
-
-.landing-paper-domain {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.42rem;
-  color: var(--foreground);
-  font-size: 0.78rem;
-}
-
-.landing-paper-domain svg {
-  color: var(--good);
-  flex: none;
-}
-
-.landing-paper-domain code {
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  font-weight: 600;
-}
-
-.landing-paper-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.18rem;
-  padding: 0.18rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--background);
-}
-
-.landing-paper-tab {
-  height: 1.72rem;
-  padding: 0 0.68rem;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.74rem;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 160ms ease, color 160ms ease;
-}
-
-.landing-paper-tab:hover:not(.is-active) {
-  color: var(--foreground);
-}
-
-.landing-paper-tab.is-active {
-  background: var(--panel);
-  color: var(--foreground);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(44, 34, 24, 0.1);
-}
-
-.landing-paper-tab:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-/* 纸面邮件主体 */
-
-.landing-paper-mail {
-  display: grid;
-  gap: 0.75rem;
-  padding: 1.2rem 1.25rem 1.15rem;
-}
-
-.landing-paper-mail-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.landing-paper-sender {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.42rem;
-  color: var(--foreground);
-  font-size: 0.82rem;
-}
-
-.landing-paper-sender svg {
-  color: var(--focus);
-  flex: none;
-}
-
-.landing-paper-sender-addr {
-  color: var(--muted);
-  font-size: 0.77rem;
-}
-
-.landing-paper-tag {
-  padding: 0.16rem 0.56rem;
-  border-radius: 999px;
-  background: var(--primary-soft);
-  color: var(--focus);
-  font-size: 0.71rem;
-  font-weight: 600;
-}
-
-.landing-paper-subject {
-  margin: 0;
-  color: var(--foreground);
-  font-size: 1.08rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  line-height: 1.38;
-}
-
-.landing-paper-recipient {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
-  color: var(--muted);
-  font-size: 0.77rem;
-}
-
-.landing-paper-recipient code {
-  padding: 0.1rem 0.42rem;
-  border-radius: 0.35rem;
-  background: var(--background);
-  color: var(--foreground);
-  font-size: 0.75rem;
-}
-
-.landing-paper-time {
-  margin-left: auto;
-}
-
-.landing-paper-otp {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.78rem 0.95rem;
-  border: 1px solid color-mix(in srgb, var(--focus) 28%, var(--border));
-  border-radius: 0.78rem;
-  background: color-mix(in srgb, var(--focus) 7%, var(--background));
-}
-
-.landing-paper-otp-meta {
-  display: grid;
-  gap: 0.14rem;
-}
-
-.landing-paper-otp-meta span {
-  color: var(--focus);
-  font-size: 0.71rem;
-  font-weight: 600;
-}
-
-.landing-paper-otp-meta strong {
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: 1.28rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  font-variant-numeric: tabular-nums;
-}
-
-.landing-paper-otp-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.34rem;
-  height: 2rem;
-  padding: 0 0.78rem;
-  border: 1px solid color-mix(in srgb, var(--focus) 34%, var(--border));
-  border-radius: 0.54rem;
-  background: var(--panel);
-  color: var(--foreground);
-  font-size: 0.77rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
-}
-
-.landing-paper-otp-copy:hover {
-  background: var(--focus);
-  border-color: var(--focus);
-  color: #faf6ee;
-}
-
-.dark .landing-paper-otp-copy:hover {
-  color: #191410;
-}
-
-.landing-paper-otp-copy.is-copied {
-  border-color: color-mix(in srgb, var(--good) 48%, var(--border));
-  color: var(--good);
-}
-
-.landing-paper-body {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.85rem;
-  line-height: 1.72;
-}
-
-/* 暖羊皮纸同源 API 响应区（无黑块、柔和清晰） */
-
-.landing-paper-api {
-  display: grid;
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--background) 88%, var(--soft));
-}
-
-.landing-paper-api-head {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  padding: 0.62rem 1.25rem;
-  border-bottom: 1px dashed var(--border);
-  font-size: 0.75rem;
-}
-
-.landing-paper-api-route {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.38rem;
-  color: var(--foreground);
-  font-weight: 600;
-}
-
-.landing-paper-api-route svg {
-  color: var(--focus);
-}
-
-.landing-paper-api-status {
-  padding: 0.1rem 0.45rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--good) 14%, transparent);
-  color: var(--good);
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  font-weight: 600;
-}
-
-.landing-paper-api-link {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  color: var(--focus);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.landing-paper-api-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2rem;
-}
-
-.landing-paper-json {
-  margin: 0;
-  padding: 0.88rem 1.25rem 1rem;
-  overflow-x: auto;
-  background: transparent;
-}
-
-.landing-paper-json code {
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: 0.77rem;
-  line-height: 1.65;
-  white-space: pre;
 }
 
 /* 暖纸系自然语法着色（亮暗模式自适应） */
@@ -802,7 +607,7 @@
   z-index: 1;
   width: min(calc(100% - 2.5rem), 1200px);
   margin: 0 auto;
-  padding: 3.8rem 0;
+  padding: 3.6rem 0;
   border-top: 1px solid var(--border);
   scroll-margin-top: 5rem;
 }
@@ -816,19 +621,19 @@
 
 .landing-how-copy {
   display: grid;
-  gap: 1.6rem;
+  gap: 1.5rem;
   min-width: 0;
 }
 
 .landing-how-heading {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.48rem;
 }
 
 .landing-how-heading h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: clamp(1.55rem, 2.6vw, 2.15rem);
+  font-size: clamp(1.5rem, 2.5vw, 2.05rem);
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -837,7 +642,7 @@
 .landing-how-heading p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
   line-height: 1.68;
 }
 
@@ -855,7 +660,7 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: 0.95rem;
-  padding: 1.1rem 0;
+  padding: 1.05rem 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -863,10 +668,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.15rem;
-  height: 2.15rem;
+  width: 2.1rem;
+  height: 2.1rem;
   border: 1px solid var(--border);
-  border-radius: 0.62rem;
+  border-radius: var(--control-radius, 0.5rem);
   background: var(--panel);
   color: var(--focus);
   flex: none;
@@ -874,25 +679,25 @@
 
 .landing-how-list div {
   display: grid;
-  gap: 0.22rem;
+  gap: 0.2rem;
   min-width: 0;
 }
 
 .landing-how-list b {
   color: var(--foreground);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
   font-weight: 700;
 }
 
 .landing-how-list span {
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   line-height: 1.6;
 }
 
 .landing-how-workbench {
   display: grid;
-  gap: 1.1rem;
+  gap: 1rem;
   min-width: 0;
 }
 
@@ -902,9 +707,10 @@
   display: grid;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius, 0.85rem);
   background: var(--panel);
+  box-shadow: var(--shadow-sm);
 }
 
 .landing-dns-card-bar {
@@ -912,7 +718,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.82rem 1.15rem;
+  padding: 0.8rem 1.1rem;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--soft) 50%, var(--panel));
 }
@@ -934,7 +740,7 @@
 .landing-dns-card-tag {
   display: inline-flex;
   align-items: center;
-  padding: 0.16rem 0.52rem;
+  padding: 0.16rem 0.5rem;
   border-radius: 999px;
   background: var(--primary-soft);
   color: var(--focus);
@@ -945,8 +751,8 @@
 
 .landing-dns-card-body {
   display: grid;
-  gap: 0.9rem;
-  padding: 1.15rem;
+  gap: 0.85rem;
+  padding: 1.1rem;
 }
 
 .landing-mx-address {
@@ -955,15 +761,15 @@
   align-items: center;
   gap: 0.7rem;
   border: 1px solid var(--border);
-  border-radius: 0.72rem;
+  border-radius: 0.62rem;
   background: var(--background);
-  padding: 0.72rem 0.72rem 0.72rem 0.92rem;
+  padding: 0.7rem 0.7rem 0.7rem 0.9rem;
 }
 
 .landing-mx-address div {
   display: grid;
   min-width: 0;
-  gap: 0.18rem;
+  gap: 0.16rem;
 }
 
 .landing-mx-address span {
@@ -977,7 +783,7 @@
   overflow: hidden;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
@@ -986,12 +792,12 @@
 
 .landing-mx-copy-button {
   display: inline-flex;
-  width: 2.15rem;
-  height: 2.15rem;
+  width: 2.1rem;
+  height: 2.1rem;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border);
-  border-radius: 0.52rem;
+  border-radius: var(--control-radius, 0.5rem);
   background: var(--panel);
   color: var(--foreground);
   cursor: pointer;
@@ -1018,15 +824,15 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 0.72rem;
+  border-radius: 0.62rem;
   background: var(--background);
 }
 
 .landing-dns-config-row {
   display: grid;
   min-width: 0;
-  gap: 0.24rem;
-  padding: 0.68rem 0.82rem;
+  gap: 0.22rem;
+  padding: 0.66rem 0.8rem;
   border-right: 1px solid var(--border);
 }
 
@@ -1077,16 +883,17 @@
   line-height: 1.65;
 }
 
-/* 暖纸系 cURL 快速复制卡（零黑块） */
+/* 暖纸系 cURL 快速复制卡 */
 
 .landing-how-snippet {
   display: grid;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius, 0.85rem);
   background: var(--panel);
   color: var(--foreground);
+  box-shadow: var(--shadow-sm);
 }
 
 .landing-how-snippet-head {
@@ -1094,7 +901,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.74rem 1.15rem;
+  padding: 0.72rem 1.1rem;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--soft) 50%, var(--panel));
 }
@@ -1119,7 +926,7 @@
 }
 
 .landing-how-snippet-lang {
-  padding: 0.14rem 0.48rem;
+  padding: 0.14rem 0.46rem;
   border-radius: 999px;
   background: var(--background);
   border: 1px solid var(--border);
@@ -1136,7 +943,7 @@
   width: 2rem;
   height: 2rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--control-radius, 0.5rem);
   background: var(--panel);
   color: var(--foreground);
   cursor: pointer;
@@ -1156,7 +963,7 @@
 .landing-snippet-req {
   margin: 0;
   overflow-x: auto;
-  padding: 1.05rem 1.15rem;
+  padding: 1rem 1.1rem;
   background: var(--background);
 }
 
@@ -1175,7 +982,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.7rem;
-  padding: 0.78rem 1.15rem;
+  padding: 0.76rem 1.1rem;
   border-top: 1px solid var(--border);
   background: var(--panel);
 }
@@ -1203,12 +1010,12 @@
   text-underline-offset: 0.2rem;
 }
 
-/* ── 第三屏：非对称杂志细线能力目录（左锚定标题 + 右 2×2 细线栏） ── */
+/* ── 第三屏：非对称杂志细线能力目录 ── */
 
 .landing-capabilities {
   width: min(calc(100% - 2.5rem), 1200px);
   margin: 0 auto;
-  padding: 3.8rem 0;
+  padding: 3.6rem 0;
   border-top: 1px solid var(--border);
 }
 
@@ -1221,13 +1028,13 @@
 
 .landing-section-head {
   display: grid;
-  gap: 0.55rem;
+  gap: 0.52rem;
 }
 
 .landing-section-head h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: clamp(1.55rem, 2.6vw, 2.15rem);
+  font-size: clamp(1.5rem, 2.5vw, 2.05rem);
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -1249,13 +1056,13 @@
 .landing-capability {
   display: grid;
   align-content: start;
-  gap: 0.65rem;
-  padding: 1.65rem 1.75rem 1.8rem 0;
+  gap: 0.62rem;
+  padding: 1.6rem 1.7rem 1.75rem 0;
   border-bottom: 1px solid var(--border);
 }
 
 .landing-capability:nth-child(even) {
-  padding-left: 1.75rem;
+  padding-left: 1.7rem;
   padding-right: 0;
   border-left: 1px solid var(--border);
 }
@@ -1264,17 +1071,17 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 0.62rem;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: var(--control-radius, 0.5rem);
   background: var(--primary-soft);
   color: var(--focus);
 }
 
 .landing-capability h3 {
-  margin: 0.15rem 0 0;
+  margin: 0.12rem 0 0;
   color: var(--foreground);
-  font-size: 1.02rem;
+  font-size: 1rem;
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.35;
@@ -1287,12 +1094,12 @@
   line-height: 1.7;
 }
 
-/* ── 第四屏：温润暖沙行动收束横幅（彻底去黑块） ── */
+/* ── 第四屏：温润暖沙行动收束横幅 ── */
 
 .landing-closing {
   width: min(calc(100% - 2.5rem), 1200px);
   margin: 0 auto;
-  padding: 0 0 4.2rem;
+  padding: 0 0 4rem;
 }
 
 .landing-closing-card {
@@ -1300,25 +1107,25 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1.6rem 2.2rem;
-  padding: clamp(2rem, 4vw, 3rem) clamp(1.8rem, 4vw, 3.2rem);
-  border: 1px solid var(--border-strong);
-  border-radius: 1.2rem;
+  gap: 1.5rem 2.2rem;
+  padding: clamp(1.9rem, 3.8vw, 2.8rem) clamp(1.6rem, 3.8vw, 3rem);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius, 0.85rem);
   background:
-    radial-gradient(ellipse 52% 90% at 92% 10%, color-mix(in srgb, var(--focus) 12%, transparent), transparent 68%),
+    radial-gradient(ellipse 52% 90% at 92% 10%, color-mix(in srgb, var(--focus) 11%, transparent), transparent 68%),
     color-mix(in srgb, var(--soft) 62%, var(--panel));
 }
 
 .landing-closing-copy {
   display: grid;
-  gap: 0.45rem;
+  gap: 0.42rem;
   max-width: 34rem;
 }
 
 .landing-closing-copy h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: clamp(1.45rem, 2.5vw, 2rem);
+  font-size: clamp(1.4rem, 2.4vw, 1.95rem);
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -1327,7 +1134,7 @@
 .landing-closing-copy p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.94rem;
+  font-size: 0.93rem;
   line-height: 1.65;
 }
 
@@ -1335,7 +1142,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.7rem;
 }
 
 .landing-closing-ghost {
@@ -1343,23 +1150,25 @@
   align-items: center;
   justify-content: center;
   gap: 0.48rem;
-  min-height: 2.85rem;
-  padding: 0 1.35rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  height: 2.65rem;
+  padding: 0 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.58rem;
   background: var(--panel);
   color: var(--foreground);
-  font-size: 0.9rem;
+  font-size: 0.89rem;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms var(--ease-standard);
+  box-shadow: var(--shadow-sm);
+  transition: background-color 160ms ease, border-color 160ms ease, transform 160ms var(--ease-standard), box-shadow 160ms ease;
 }
 
 .landing-closing-ghost:hover {
-  border-color: color-mix(in srgb, var(--foreground) 32%, var(--border-strong));
+  border-color: var(--border-strong);
   background: var(--background);
   transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
 }
 
 /* ── 页脚 ── */
@@ -1441,7 +1250,7 @@
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--control-radius, 0.5rem);
   background: var(--panel);
   color: var(--foreground);
   text-decoration: none;
@@ -1474,7 +1283,7 @@
 @keyframes landing-settle {
   from {
     opacity: 0.92;
-    transform: translateY(0.45rem);
+    transform: translateY(0.42rem);
   }
   to {
     opacity: 1;
@@ -1483,8 +1292,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .landing-hero-editorial,
-  .landing-paper-stage {
+  .landing-illustration-stage,
+  .landing-hero-copy {
     animation: none;
   }
 }
@@ -1492,15 +1301,6 @@
 /* ── 响应式断点 ── */
 
 @media (max-width: 1024px) {
-  .landing-hero-spread {
-    grid-template-columns: 1fr;
-    gap: 2.4rem;
-  }
-
-  .landing-hero-editorial h1 {
-    max-width: 18ch;
-  }
-
   .landing-capabilities-layout {
     grid-template-columns: 1fr;
     gap: 1.8rem;
@@ -1584,28 +1384,28 @@
   }
 
   .landing-hero {
-    padding: 2rem 0 2.5rem;
+    padding: 1.6rem 0 2.4rem;
   }
 
-  .landing-hero-editorial h1 {
-    font-size: 2.05rem;
-    line-height: 1.18;
+  .landing-hero-copy h1 {
+    font-size: 1.95rem;
+    line-height: 1.2;
   }
 
   .landing-hero-lead {
-    font-size: 0.94rem;
+    font-size: 0.92rem;
   }
 
   .landing-hero-ledger {
-    gap: 1rem 1.2rem;
+    grid-template-columns: 1fr;
+    gap: 0.7rem;
+    padding-top: 1.1rem;
   }
 
-  .landing-paper-stage {
-    padding: 0 0 0.45rem 0.45rem;
-  }
-
-  .landing-paper-backplate {
-    inset: 0.45rem 0.45rem 0 0;
+  .landing-ledger-item {
+    justify-content: space-between;
+    padding: 0 0.2rem;
+    border-right: 0;
   }
 
   .landing-dns-config-list {
@@ -1626,8 +1426,8 @@
   }
 
   .landing-header-cta {
-    height: 2.05rem;
-    padding: 0 0.8rem;
+    height: 2rem;
+    padding: 0 0.72rem;
     font-size: 0.78rem;
   }
 

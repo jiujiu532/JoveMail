@@ -1,227 +1,128 @@
-import { useState } from 'react';
-import { ArrowUpRight, Check, Copy, Mail, ShieldCheck, Terminal } from 'lucide-react';
-import { useCopyState } from '../../hooks/useCopyState';
-import { copy } from '../../lib/clipboard';
 import { useText } from '../../locales';
-import { useAppStore } from '../../store';
-
-type DemoMessage = {
-  id: string;
-  mailboxPrefix: string;
-  mailboxLabelZh: string;
-  mailboxLabelEn: string;
-  fromName: string;
-  fromAddress: string;
-  subjectZh: string;
-  subjectEn: string;
-  bodyZh: string;
-  bodyEn: string;
-  code: string | null;
-  timeZh: string;
-  timeEn: string;
-  tagZh: string;
-  tagEn: string;
-};
-
-const DEMO_MESSAGES: DemoMessage[] = [
-  {
-    id: 'verify',
-    mailboxPrefix: 'verify',
-    mailboxLabelZh: '注册验证',
-    mailboxLabelEn: 'Auth verify',
-    fromName: 'GitHub',
-    fromAddress: 'noreply@github.com',
-    subjectZh: '你的登录验证码是 482910',
-    subjectEn: 'Your verification code is 482910',
-    bodyZh: '请使用下方 6 位动态验证码完成工作区设备确认，10 分钟内有效。如非本人操作可忽略此邮件。',
-    bodyEn: 'Enter the 6-digit code below to confirm your workspace login. The code expires in 10 minutes.',
-    code: '482910',
-    timeZh: '刚刚',
-    timeEn: 'Just now',
-    tagZh: '自动提取',
-    tagEn: 'Auto-extracted'
-  },
-  {
-    id: 'ci-bot',
-    mailboxPrefix: 'ci-bot',
-    mailboxLabelZh: 'CI 自动化',
-    mailboxLabelEn: 'CI runner',
-    fromName: 'Deploy Bot',
-    fromAddress: 'alerts@pipeline.dev',
-    subjectZh: '[E2E #418] 邮件收信契约校验通过',
-    subjectEn: '[E2E #418] Mail intake contract passed',
-    bodyZh: '已通过 X-API-Key 在 180ms 内拉取最新未读邮件并校验正文与附件摘要，流水线已继续执行。',
-    bodyEn: 'Fetched latest unread message via X-API-Key in 180ms and verified body & attachments.',
-    code: '739204',
-    timeZh: '2 分钟前',
-    timeEn: '2m ago',
-    tagZh: 'Webhook 推送',
-    tagEn: 'Webhook'
-  },
-  {
-    id: 'team',
-    mailboxPrefix: 'billing',
-    mailboxLabelZh: '团队共享',
-    mailboxLabelEn: 'Shared team',
-    fromName: 'Cloud Billing',
-    fromAddress: 'receipts@cloud-infra.io',
-    subjectZh: '4 月云主机结算单已生成（只读共享）',
-    subjectEn: 'April infrastructure invoice ready',
-    bodyZh: '本收件箱已通过只读分享链接同步给财务协作者，可随时撤销访问且不暴露主控台权限。',
-    bodyEn: 'Shared via a revocable read-only link with finance collaborators without exposing console access.',
-    code: null,
-    timeZh: '14 分钟前',
-    timeEn: '14m ago',
-    tagZh: '只读分享',
-    tagEn: 'Read-only'
-  }
-];
-
-type LandingMailStageProps = {
-  mxTarget: string;
-};
 
 /**
- * 官网首屏暖纸叠层交互式收信与 API 实景卡：
- * 以通透暖白棉纸质感与细腻叠层阴影呈现「MX 接入 → 自动提取验证码 → 同源 JSON 响应」，
- * 亮色模式完全摒弃沉重黑底块，自然融入暖牛皮纸色系。
+ * 官网首屏宽幅三段式编辑插画剧场：
+ * 左 DNS 域名邮票卡 ──→ 中招牌火漆信封雕塑 ──→ 右 API / 验证码纸签，
+ * 全部色彩走主题 Token，亮/暗模式均呈现温润细腻的现代版画质感。
  */
-export function LandingMailStage({ mxTarget }: LandingMailStageProps) {
+export function LandingMailStage() {
   const text = useText();
-  const language = useAppStore((s) => s.language);
-  const isZh = language === 'zh-CN';
-  const [activeId, setActiveId] = useState<string>(DEMO_MESSAGES[0].id);
-  const [codeCopied, markCodeCopied] = useCopyState();
-
-  const active = DEMO_MESSAGES.find((item) => item.id === activeId) ?? DEMO_MESSAGES[0];
-  const domainSuffix = mxTarget.replace(/^mail\./i, '') || 'example.com';
-  const fullRecipient = `${active.mailboxPrefix}@${domainSuffix}`;
-  const activeSubject = isZh ? active.subjectZh : active.subjectEn;
-  const activeBody = isZh ? active.bodyZh : active.bodyEn;
-  const activeTime = isZh ? active.timeZh : active.timeEn;
-  const activeTag = isZh ? active.tagZh : active.tagEn;
 
   return (
-    <div className="landing-paper-stage" aria-label={text.login.previewTitle}>
-      <div className="landing-paper-backplate" aria-hidden="true" />
-      <div className="landing-paper-sheet">
-        {/* 顶栏：MX 域名状态 + 轻盈场景切换 */}
-        <div className="landing-paper-head">
-          <span className="landing-paper-domain">
-            <ShieldCheck size={14} aria-hidden="true" />
-            <code>{mxTarget}</code>
-          </span>
-          <div className="landing-paper-tabs" role="tablist" aria-label={text.login.flowMailbox}>
-            {DEMO_MESSAGES.map((item) => {
-              const selected = item.id === active.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  className={`landing-paper-tab${selected ? ' is-active' : ''}`}
-                  onClick={() => setActiveId(item.id)}
-                >
-                  {isZh ? item.mailboxLabelZh : item.mailboxLabelEn}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+    <div className="landing-illustration-stage" role="img" aria-label={text.login.previewTitle}>
+      <svg
+        className="landing-illustration-svg"
+        viewBox="0 0 860 300"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        {/* 底层温润几何色盘 */}
+        <circle cx="430" cy="152" r="130" className="ill-disc-oat" />
+        <circle cx="150" cy="158" r="66" className="ill-disc-sage" />
+        <circle cx="712" cy="148" r="72" className="ill-disc-peach" />
 
-        {/* 主读信纸面 */}
-        <div className="landing-paper-mail" role="tabpanel">
-          <div className="landing-paper-mail-top">
-            <span className="landing-paper-sender">
-              <Mail size={13} aria-hidden="true" />
-              <b>{active.fromName}</b>
-              <span className="landing-paper-sender-addr">{active.fromAddress}</span>
-            </span>
-            <span className="landing-paper-tag">{activeTag}</span>
-          </div>
+        {/* 贯穿三端的虚线邮路航迹 */}
+        <path
+          d="M178 160 C 258 92, 314 218, 430 152 C 546 86, 602 214, 684 148"
+          className="ill-orbit"
+          strokeWidth="1.5"
+          strokeDasharray="5 6"
+        />
+        <circle cx="256" cy="140" r="4.5" className="ill-fill-focus" />
+        <circle cx="606" cy="160" r="4.5" className="ill-fill-good" />
 
-          <h3 className="landing-paper-subject">{activeSubject}</h3>
+        {/* 左端：DNS 域名邮票卡 */}
+        <g transform="translate(86 108) rotate(-5.5)">
+          <rect x="6" y="7" width="128" height="86" rx="13" className="ill-shadow-sage" />
+          <rect x="0" y="0" width="128" height="86" rx="13" className="ill-paper" strokeWidth="1.75" />
+          <circle cx="24" cy="24" r="6.5" className="ill-fill-good" />
+          <line x1="40" y1="24" x2="104" y2="24" className="ill-ink-stroke" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="18" y1="48" x2="90" y2="48" className="ill-muted-stroke" strokeWidth="2" strokeLinecap="round" />
+          <rect x="18" y="60" width="44" height="14" rx="7" className="ill-disc-sage" />
+          <line x1="27" y1="67" x2="53" y2="67" className="ill-good-stroke" strokeWidth="2" strokeLinecap="round" />
+        </g>
 
-          <div className="landing-paper-recipient">
-            <span>{isZh ? '收件邮箱' : 'To'}</span>
-            <code>{fullRecipient}</code>
-            <span className="landing-paper-time">{activeTime}</span>
-          </div>
+        {/* 中央：招牌火漆信封雕塑 */}
+        <path d="M472 30 A84 84 0 0 1 556 114 L472 114 Z" className="ill-disc-sage" />
+        <circle cx="332" cy="230" r="35" className="ill-fill-focus" />
+        <circle
+          cx="332"
+          cy="230"
+          r="27"
+          className="ill-stamp-ring"
+          strokeWidth="1.2"
+          strokeDasharray="3 4"
+        />
+        <g transform="translate(324 78) rotate(-4)">
+          <rect x="10" y="12" width="212" height="144" rx="15" className="ill-shadow-oat" />
+          <rect x="0" y="0" width="212" height="144" rx="15" className="ill-paper" strokeWidth="2" />
+          <path d="M8 12 L106 84 L204 12" className="ill-ink-stroke" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M10 134 L76 80" className="ill-ink-stroke-soft" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M202 134 L136 80" className="ill-ink-stroke-soft" strokeWidth="1.4" strokeLinecap="round" />
+          <circle cx="106" cy="84" r="18" className="ill-fill-focus" />
+          <circle cx="106" cy="84" r="11.5" className="ill-seal-inner" strokeWidth="1.4" />
+          <path d="M101 84 L104.5 87.5 L112 80" className="ill-seal-check" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+        <g transform="translate(492 50) rotate(7)">
+          <rect x="0" y="0" width="84" height="44" rx="10" className="ill-chip-dark" />
+          <line x1="14" y1="17" x2="52" y2="17" className="ill-focus-stroke" strokeWidth="2.6" strokeLinecap="round" />
+          <line x1="14" y1="28" x2="68" y2="28" className="ill-chip-line" strokeWidth="2" strokeLinecap="round" />
+        </g>
 
-          {active.code && (
-            <div className="landing-paper-otp">
-              <div className="landing-paper-otp-meta">
-                <span>{isZh ? '自动提取验证码' : 'Verification code'}</span>
-                <strong>{active.code.slice(0, 3)} {active.code.slice(3)}</strong>
-              </div>
-              <button
-                type="button"
-                className={`landing-paper-otp-copy${codeCopied ? ' is-copied' : ''}`}
-                onClick={() => {
-                  if (!active.code) return;
-                  void copy(active.code, { toastMessage: text.common.copied }).then((ok) => {
-                    if (ok) markCodeCopied();
-                  });
-                }}
-              >
-                {codeCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                <span>{codeCopied ? text.common.copied : text.common.copy}</span>
-              </button>
-            </div>
-          )}
+        {/* 右端：API 与验证码输出卡 */}
+        <g transform="translate(646 98) rotate(5)">
+          <rect x="6" y="7" width="136" height="92" rx="13" className="ill-shadow-peach" />
+          <rect x="0" y="0" width="136" height="92" rx="13" className="ill-paper" strokeWidth="1.75" />
+          <rect x="16" y="16" width="104" height="28" rx="8" className="ill-disc-peach" />
+          <line x1="28" y1="30" x2="88" y2="30" className="ill-focus-stroke" strokeWidth="3.2" strokeLinecap="round" />
+          <line x1="18" y1="60" x2="108" y2="60" className="ill-ink-stroke-soft" strokeWidth="2" strokeLinecap="round" />
+          <line x1="18" y1="74" x2="76" y2="74" className="ill-muted-stroke" strokeWidth="2" strokeLinecap="round" />
+        </g>
+      </svg>
+    </div>
+  );
+}
 
-          <p className="landing-paper-body">{activeBody}</p>
-        </div>
+/**
+ * 登录 / 注册左栏专用的精致单枚火漆信封雕塑，与首页插画 100% 同源。
+ */
+export function LandingEnvelopeEmblem() {
+  return (
+    <div className="auth-envelope-emblem" aria-hidden="true">
+      <svg viewBox="0 0 360 260" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="182" cy="134" r="108" className="ill-disc-oat" />
+        <path d="M214 38 A68 68 0 0 1 282 106 L214 106 Z" className="ill-disc-sage" />
+        <ellipse
+          cx="180"
+          cy="138"
+          rx="144"
+          ry="54"
+          transform="rotate(-16 180 138)"
+          className="ill-orbit"
+          strokeWidth="1.25"
+          strokeDasharray="4 5"
+        />
+        <circle cx="302" cy="96" r="4.5" className="ill-fill-focus" />
+        <circle cx="102" cy="192" r="28" className="ill-fill-focus" />
+        <circle cx="102" cy="192" r="21.5" className="ill-stamp-ring" strokeWidth="1.1" strokeDasharray="3 3" />
 
-        {/* 暖羊皮纸同源 API 响应区（亮色模式暖纸深咖语法高亮，彻底去黑块） */}
-        <div className="landing-paper-api">
-          <div className="landing-paper-api-head">
-            <span className="landing-paper-api-route">
-              <Terminal size={13} aria-hidden="true" />
-              <code>GET /api/emails</code>
-            </span>
-            <span className="landing-paper-api-status">200 OK</span>
-            <a className="landing-paper-api-link" href="/docs">
-              <span>{text.publicNav.docs}</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
-            </a>
-          </div>
-          <pre className="landing-paper-json">
-            <code>
-              <span className="tok-punct">{'{'}</span>{' '}
-              <span className="tok-key">&quot;ok&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-bool">true</span>
-              <span className="tok-punct">, </span>
-              <span className="tok-key">&quot;data&quot;</span>
-              <span className="tok-punct">: {'{'} </span>
-              <span className="tok-key">&quot;total&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-num">1</span>
-              <span className="tok-punct">, </span>
-              <span className="tok-key">&quot;items&quot;</span>
-              <span className="tok-punct">: [{'{'}</span>
-              {'\n  '}
-              <span className="tok-key">&quot;recipient&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-str">&quot;{fullRecipient}&quot;</span>
-              <span className="tok-punct">,</span>
-              {'\n  '}
-              <span className="tok-key">&quot;subject&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-str">&quot;{activeSubject}&quot;</span>
-              <span className="tok-punct">,</span>
-              {'\n  '}
-              <span className="tok-key">&quot;seen&quot;</span>
-              <span className="tok-punct">: </span>
-              <span className="tok-bool">false</span>
-              {'\n'}
-              <span className="tok-punct">{'}]}] }'}</span>
-            </code>
-          </pre>
-        </div>
-      </div>
+        <g transform="translate(94 74) rotate(-4)">
+          <rect x="8" y="10" width="172" height="118" rx="13" className="ill-shadow-oat" />
+          <rect x="0" y="0" width="172" height="118" rx="13" className="ill-paper" strokeWidth="1.8" />
+          <path d="M7 10 L86 68 L165 10" className="ill-ink-stroke" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M8 110 L62 65" className="ill-ink-stroke-soft" strokeWidth="1.3" strokeLinecap="round" />
+          <path d="M164 110 L110 65" className="ill-ink-stroke-soft" strokeWidth="1.3" strokeLinecap="round" />
+          <circle cx="86" cy="68" r="15" className="ill-fill-focus" />
+          <circle cx="86" cy="68" r="9.5" className="ill-seal-inner" strokeWidth="1.3" />
+          <path d="M81.5 68 L84.5 71 L91 64.5" className="ill-seal-check" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+
+        <g transform="translate(226 48) rotate(7)">
+          <rect x="0" y="0" width="70" height="36" rx="8" className="ill-chip-dark" />
+          <line x1="12" y1="14" x2="43" y2="14" className="ill-focus-stroke" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="12" y1="23" x2="56" y2="23" className="ill-chip-line" strokeWidth="1.8" strokeLinecap="round" />
+        </g>
+      </svg>
     </div>
   );
 }
