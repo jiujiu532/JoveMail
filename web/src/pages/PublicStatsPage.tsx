@@ -94,10 +94,6 @@ export function PublicStatsPage({ signedIn }: { signedIn?: boolean }) {
       <section className="public-stats" aria-label={text.stats.title}>
         <header className="public-stats-hero">
           <div className="public-stats-hero-copy">
-            <span className="public-stats-live-pill">
-              <i aria-hidden="true" />
-              {text.stats.live}
-            </span>
             <h1>{text.stats.title}</h1>
             <p>{text.stats.subtitle}</p>
             {justStarting ? <p className="public-stats-empty">{text.stats.justStarting}</p> : null}

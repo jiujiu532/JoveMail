@@ -468,7 +468,7 @@
 }
 
 .dark .auth-submit-primary {
-  color: #191410;
+  color: var(--accent-foreground);
 }
 
 .auth-submit-primary:hover:not(:disabled) {

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Eye, EyeOff, Fingerprint, Github, Home, Inbox, KeyRound, Lock, Mail, MailCheck, MailPlus, Network, Radio, RefreshCcw, Share2, ShieldCheck, Terminal, User as UserIcon } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Eye, EyeOff, Fingerprint, Github, Home, KeyRound, Lock, Mail, MailCheck, MailPlus, Network, RefreshCcw, Share2, ShieldCheck, Terminal, User as UserIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InstallStatus, User } from '../api';
 import { api, postJSON } from '../api';
@@ -62,6 +62,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const unsealTimerRef = useRef<number | null>(null);
   const [isUnsealing, setIsUnsealing] = useState(false);
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [workbenchTab, setWorkbenchTab] = useState<'mx' | 'api'>('mx');
   const [mxCopied, markMxCopied] = useCopyState();
   const [apiSnippetCopied, markApiSnippetCopied] = useCopyState();
   const [nickname, setNickname] = useState('');
@@ -566,184 +567,201 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
         {!isAuthPage && (
         <section className="landing-how" id="how" aria-label={text.login.flowAria}>
-          <div className="landing-section-banner">
-            <h2>{text.login.howTitle}</h2>
-            <p>{text.login.howDesc}</p>
-          </div>
           <div className="landing-how-split">
-            <ol className="landing-how-list">
-              <li>
-                <span className="landing-how-step">01</span>
-                <span className="landing-how-icon" aria-hidden="true"><Network size={16} /></span>
-                <div className="landing-how-step-copy">
-                  <b>{text.login.flowDns}</b>
-                  <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
-                </div>
-              </li>
-              <li>
-                <span className="landing-how-step">02</span>
-                <span className="landing-how-icon is-sage" aria-hidden="true"><Inbox size={16} /></span>
-                <div className="landing-how-step-copy">
-                  <b>{text.login.flowMailbox}</b>
-                  <span>{text.login.flowMailboxDesc}</span>
-                </div>
-              </li>
-              <li>
-                <span className="landing-how-step">03</span>
-                <span className="landing-how-icon" aria-hidden="true"><Code2 size={16} /></span>
-                <div className="landing-how-step-copy">
-                  <b>{text.login.flowApi}</b>
-                  <span>{text.login.flowApiDesc}</span>
-                </div>
-              </li>
-              <li>
-                <span className="landing-how-step">04</span>
-                <span className="landing-how-icon is-sage" aria-hidden="true"><Radio size={16} /></span>
-                <div className="landing-how-step-copy">
-                  <b>{text.login.flowWebhook}</b>
-                  <span>{text.login.flowWebhookDesc}</span>
-                </div>
-              </li>
-            </ol>
-
-            <div className="landing-how-workbench">
-              <aside className="landing-dns-config-card" aria-label={text.login.mxConfigTitle}>
-                <div className="landing-dns-card-bar">
-                  <span className="landing-dns-card-title">
-                    <Network size={15} aria-hidden="true" />
-                    {text.login.mxConfigTitle}
-                  </span>
-                  <span className="landing-dns-card-tag">DNS · MX</span>
-                </div>
-                <div className="landing-dns-card-body">
-                  <div className="landing-mx-address">
-                    <div>
-                      <span>{text.login.mxConfigValue}</span>
-                      <code>{mxTarget}</code>
+            <div className="landing-how-aside">
+              <div className="landing-section-head">
+                <h2>{text.login.howTitle}</h2>
+                <p>{text.login.howDesc}</p>
+              </div>
+              <ol className="landing-how-list">
+                <li>
+                  <button
+                    type="button"
+                    className={`landing-step-row${workbenchTab === 'mx' ? ' is-active' : ''}`}
+                    onClick={() => setWorkbenchTab('mx')}
+                  >
+                    <span className="landing-how-step">01</span>
+                    <div className="landing-how-step-copy">
+                      <b>{text.login.flowDns}</b>
+                      <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
                     </div>
-                    <button
-                      type="button"
-                      className={`landing-mx-copy-button${mxCopied ? ' is-copied' : ''}`}
-                      aria-label={mxCopied ? text.common.copied : text.common.copy}
-                      title={mxCopied ? text.common.copied : text.common.copy}
-                      onClick={() => {
-                        void copy(mxTarget, { toastMessage: text.common.copied }).then((ok) => {
-                          if (ok) markMxCopied();
-                        });
-                      }}
-                    >
-                      {mxCopied ? <Check size={15} /> : <CopyIcon size={15} />}
-                    </button>
-                  </div>
-                  <div className="landing-dns-meta-pills">
-                    <span className="landing-dns-meta-pill">
-                      <em>{text.login.mxConfigType}</em>
-                      <b>MX</b>
-                    </span>
-                    <span className="landing-dns-meta-pill">
-                      <em className="landing-dns-label-with-tip">
-                        {text.login.mxConfigHost}
-                        <InfoTip text={text.login.mxConfigHostInfo} />
-                      </em>
-                      <b>{text.login.mxConfigHostValue}</b>
-                    </span>
-                    <span className="landing-dns-meta-pill">
-                      <em>{text.login.mxConfigPriority}</em>
-                      <b>10</b>
-                    </span>
-                  </div>
-                  <p className="landing-dns-card-note">{text.login.domainCardDesc}</p>
-                </div>
-              </aside>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className={`landing-step-row${workbenchTab === 'mx' ? ' is-active' : ''}`}
+                    onClick={() => setWorkbenchTab('mx')}
+                  >
+                    <span className="landing-how-step">02</span>
+                    <div className="landing-how-step-copy">
+                      <b>{text.login.flowMailbox}</b>
+                      <span>{text.login.flowMailboxDesc}</span>
+                    </div>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className={`landing-step-row${workbenchTab === 'api' ? ' is-active' : ''}`}
+                    onClick={() => setWorkbenchTab('api')}
+                  >
+                    <span className="landing-how-step">03</span>
+                    <div className="landing-how-step-copy">
+                      <b>{text.login.flowApi}</b>
+                      <span>{text.login.flowApiDesc}</span>
+                    </div>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className={`landing-step-row${workbenchTab === 'api' ? ' is-active' : ''}`}
+                    onClick={() => setWorkbenchTab('api')}
+                  >
+                    <span className="landing-how-step">04</span>
+                    <div className="landing-how-step-copy">
+                      <b>{text.login.flowWebhook}</b>
+                      <span>{text.login.flowWebhookDesc}</span>
+                    </div>
+                  </button>
+                </li>
+              </ol>
+            </div>
 
-              <aside className="landing-how-snippet" aria-label={text.login.apiSnippetAria}>
-                <div className="landing-how-snippet-head">
-                  <span className="landing-how-snippet-title">
+            <aside className="landing-workbench" aria-label={workbenchTab === 'mx' ? text.login.mxConfigTitle : text.login.apiSnippetAria}>
+              <div className="landing-workbench-bar">
+                <div className="landing-workbench-tabs" role="tablist" aria-label={text.login.howTitle}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workbenchTab === 'mx'}
+                    className={`landing-workbench-tab${workbenchTab === 'mx' ? ' is-active' : ''}`}
+                    onClick={() => setWorkbenchTab('mx')}
+                  >
+                    <Network size={14} aria-hidden="true" />
+                    <span>{text.login.mxConfigTitle}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workbenchTab === 'api'}
+                    className={`landing-workbench-tab${workbenchTab === 'api' ? ' is-active' : ''}`}
+                    onClick={() => setWorkbenchTab('api')}
+                  >
                     <Terminal size={14} aria-hidden="true" />
                     <span>{text.login.apiSnippetTitle}</span>
-                  </span>
-                  <div className="landing-how-snippet-meta">
-                    <span className="landing-how-snippet-lang">cURL</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className={`landing-workbench-copy${(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? ' is-copied' : ''}`}
+                  aria-label={(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? text.common.copied : text.common.copy}
+                  title={(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? text.common.copied : text.common.copy}
+                  onClick={() => {
+                    const payload = workbenchTab === 'mx' ? mxTarget : LANDING_API_SNIPPET;
+                    void copy(payload, { toastMessage: text.common.copied }).then((ok) => {
+                      if (!ok) return;
+                      if (workbenchTab === 'mx') {
+                        markMxCopied();
+                      } else {
+                        markApiSnippetCopied();
+                      }
+                    });
+                  }}
+                >
+                  {(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? <Check size={14} /> : <CopyIcon size={14} />}
+                  <span>{(workbenchTab === 'mx' ? mxCopied : apiSnippetCopied) ? text.common.copied : text.common.copy}</span>
+                </button>
+              </div>
+
+              {workbenchTab === 'mx' ? (
+                <div className="landing-workbench-panel">
+                  <div className="landing-workbench-mx-value">
+                    <span className="landing-workbench-label">{text.login.mxConfigValue}</span>
+                    <code>{mxTarget}</code>
+                  </div>
+                  <dl className="landing-workbench-specs">
+                    <div>
+                      <dt>{text.login.mxConfigType}</dt>
+                      <dd>MX</dd>
+                    </div>
+                    <div>
+                      <dt className="landing-dns-label-with-tip">
+                        {text.login.mxConfigHost}
+                        <InfoTip text={text.login.mxConfigHostInfo} />
+                      </dt>
+                      <dd>{text.login.mxConfigHostValue}</dd>
+                    </div>
+                    <div>
+                      <dt>{text.login.mxConfigPriority}</dt>
+                      <dd>10</dd>
+                    </div>
+                  </dl>
+                  <div className="landing-workbench-foot">
+                    <p>{text.login.domainCardDesc}</p>
                     <button
                       type="button"
-                      className={`landing-snippet-copy${apiSnippetCopied ? ' is-copied' : ''}`}
-                      aria-label={apiSnippetCopied ? text.common.copied : text.common.copy}
-                      title={apiSnippetCopied ? text.common.copied : text.common.copy}
-                      onClick={() => {
-                        void copy(LANDING_API_SNIPPET, { toastMessage: text.common.copied }).then((ok) => {
-                          if (ok) markApiSnippetCopied();
-                        });
-                      }}
+                      className="landing-workbench-foot-link"
+                      onClick={() => setWorkbenchTab('api')}
                     >
-                      {apiSnippetCopied ? <Check size={14} /> : <CopyIcon size={14} />}
+                      <span>{text.login.apiSnippetTitle}</span>
+                      <ArrowRight size={14} aria-hidden="true" />
                     </button>
                   </div>
                 </div>
-                <pre className="landing-snippet-req">
-                  <code>
-                    <span className="tok-cmd">curl</span>{' '}
-                    <span className="tok-flag">-sS</span>{' '}
-                    <span className="tok-str">&quot;$JOVEMAIL_ORIGIN/api/emails?limit=20&quot;</span>{' '}
-                    <span className="tok-punct">\</span>
-                    {'\n  '}
-                    <span className="tok-flag">-H</span>{' '}
-                    <span className="tok-str">&quot;X-API-Key: $JOVEMAIL_API_KEY&quot;</span>
-                  </code>
-                </pre>
-                <div className="landing-how-snippet-foot">
-                  <p>{text.login.apiSnippetHint}</p>
-                  <a href="/docs">
-                    <span>{text.publicNav.docs}</span>
-                    <ArrowUpRight size={14} aria-hidden="true" />
-                  </a>
+              ) : (
+                <div className="landing-workbench-panel">
+                  <pre className="landing-workbench-code">
+                    <code>
+                      <span className="tok-cmd">curl</span>{' '}
+                      <span className="tok-flag">-sS</span>{' '}
+                      <span className="tok-str">&quot;$JOVEMAIL_ORIGIN/api/emails?limit=20&quot;</span>{' '}
+                      <span className="tok-punct">\</span>
+                      {'\n  '}
+                      <span className="tok-flag">-H</span>{' '}
+                      <span className="tok-str">&quot;X-API-Key: $JOVEMAIL_API_KEY&quot;</span>
+                    </code>
+                  </pre>
+                  <div className="landing-workbench-foot">
+                    <p>{text.login.apiSnippetHint}</p>
+                    <a className="landing-workbench-foot-link" href="/docs">
+                      <span>{text.publicNav.docs}</span>
+                      <ArrowUpRight size={14} aria-hidden="true" />
+                    </a>
+                  </div>
                 </div>
-              </aside>
-            </div>
+              )}
+            </aside>
           </div>
         </section>
         )}
 
         {!isAuthPage && (
         <section className="landing-capabilities" aria-label={text.login.featuresSectionTitle}>
-          <div className="landing-section-banner">
+          <div className="landing-section-head">
             <h2>{text.login.featuresSectionTitle}</h2>
             <p>{text.login.featuresSectionDesc}</p>
           </div>
           <div className="landing-capabilities-grid">
             <article className="landing-capability">
-              <div className="landing-capability-head">
-                <span className="landing-capability-icon is-terracotta" aria-hidden="true">
-                  <Network size={18} />
-                </span>
-                <h3>{text.login.featureOneTitle}</h3>
-              </div>
+              <Network className="landing-capability-mark" size={18} aria-hidden="true" />
+              <h3>{text.login.featureOneTitle}</h3>
               <p>{text.login.featureOneDesc}</p>
             </article>
             <article className="landing-capability">
-              <div className="landing-capability-head">
-                <span className="landing-capability-icon is-sage" aria-hidden="true">
-                  <Code2 size={18} />
-                </span>
-                <h3>{text.login.featureTwoTitle}</h3>
-              </div>
+              <Code2 className="landing-capability-mark" size={18} aria-hidden="true" />
+              <h3>{text.login.featureTwoTitle}</h3>
               <p>{text.login.featureTwoDesc}</p>
             </article>
             <article className="landing-capability">
-              <div className="landing-capability-head">
-                <span className="landing-capability-icon is-bronze" aria-hidden="true">
-                  <ShieldCheck size={18} />
-                </span>
-                <h3>{text.login.featureThreeTitle}</h3>
-              </div>
+              <ShieldCheck className="landing-capability-mark" size={18} aria-hidden="true" />
+              <h3>{text.login.featureThreeTitle}</h3>
               <p>{text.login.featureThreeDesc}</p>
             </article>
             <article className="landing-capability">
-              <div className="landing-capability-head">
-                <span className="landing-capability-icon is-slate" aria-hidden="true">
-                  <Share2 size={18} />
-                </span>
-                <h3>{text.login.featureFourTitle}</h3>
-              </div>
+              <Share2 className="landing-capability-mark" size={18} aria-hidden="true" />
+              <h3>{text.login.featureFourTitle}</h3>
               <p>{text.login.featureFourDesc}</p>
             </article>
           </div>
@@ -752,17 +770,10 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
         {!isAuthPage && (
         <section className="landing-closing" aria-label={text.login.deployTitle}>
-          <div className="landing-closing-card">
-            <div className="landing-closing-lead">
-              <span className="landing-closing-badge" aria-hidden="true">
-                <AppLogo />
-              </span>
-              <div className="landing-closing-copy">
-                <h2>{text.login.deployTitle}</h2>
-                <p>{text.login.deployDesc}</p>
-              </div>
-            </div>
-            <div className="landing-closing-actions">
+          <div className="landing-closing-inner">
+            <h2>{text.login.deployTitle}</h2>
+            <p>{text.login.deployDesc}</p>
+            <div className="landing-actions">
               {signedIn ? (
                 <a className="landing-btn-primary" href="/#/dashboard">
                   <span>{text.publicNav.openConsole}</span>
@@ -779,7 +790,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                   <ArrowRight size={16} aria-hidden="true" />
                 </a>
               )}
-              <a className="landing-closing-ghost" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
+              <a className="landing-btn-secondary" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
                 <Github size={16} aria-hidden="true" />
                 <span>{text.login.deployGithub}</span>
               </a>

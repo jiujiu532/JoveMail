@@ -305,14 +305,14 @@
 }
 
 .dark .pricing-card.is-flagship {
-  --flagship-bg: #211b15;
-  --flagship-bg-deep: #18130f;
-  --flagship-fg: #f3ece2;
-  --flagship-muted: #afa08f;
-  --flagship-accent: #e7a36b;
-  --flagship-tile: rgba(255, 244, 228, 0.055);
-  --flagship-line: rgba(240, 224, 200, 0.12);
-  border-color: rgba(231, 163, 107, 0.38);
+  --flagship-bg: #1d2028;
+  --flagship-bg-deep: #14161c;
+  --flagship-fg: #f2f3f7;
+  --flagship-muted: #9399a8;
+  --flagship-accent: #ea7c47;
+  --flagship-tile: rgba(242, 243, 247, 0.05);
+  --flagship-line: rgba(242, 243, 247, 0.11);
+  border-color: rgba(234, 124, 71, 0.36);
 }
 
 /* 卡片头部：档位名 + 角色微标 + 标语 */
@@ -546,16 +546,16 @@
 }
 
 .pricing-card-cta.is-flagship.ui-button-secondary {
-  background: #f4ede3;
-  border-color: #f4ede3;
-  color: #241d17;
-  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.45);
+  background: #f2f3f7;
+  border-color: #f2f3f7;
+  color: #131519;
+  box-shadow: 0 8px 20px -10px rgba(5, 6, 9, 0.45);
 }
 
 .pricing-card-cta.is-flagship.ui-button-secondary:hover:not(:disabled) {
-  background: #fdf9f3;
-  border-color: #fdf9f3;
-  color: #1c1611;
+  background: #fafbfe;
+  border-color: #fafbfe;
+  color: #0e1013;
 }
 
 /* 2×2 核心容量微瓷砖（替代冗长 7 行绿钩表，一眼可读 4 档跨度） */

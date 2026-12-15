@@ -1377,7 +1377,7 @@ h1 .info-tip-glyph,
 }
 
 .user-avatar-default-image {
-  background: #241f1b;
+  background: var(--panel);
 }
 
 .user-avatar-fallback {

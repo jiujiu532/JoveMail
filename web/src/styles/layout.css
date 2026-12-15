@@ -608,7 +608,7 @@
 }
 
 .dark .sidebar-mode-switcher {
-  box-shadow: inset 0 1px 2px rgba(12, 9, 7, 0.34);
+  box-shadow: inset 0 1px 2px rgba(5, 6, 9, 0.42);
 }
 
 .sidebar-mode-option,
@@ -682,8 +682,8 @@
 .dark .sidebar-mode-pill {
   border-color: color-mix(in srgb, var(--border-strong) 88%, transparent);
   box-shadow:
-    0 2px 8px -1px rgba(12, 9, 7, 0.42),
-    0 1px 2px rgba(12, 9, 7, 0.28);
+    0 2px 8px -1px rgba(5, 6, 9, 0.48),
+    0 1px 2px rgba(5, 6, 9, 0.32);
 }
 
 .sidebar-collapsed .sidebar-mode-switcher {

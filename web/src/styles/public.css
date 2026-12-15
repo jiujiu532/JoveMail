@@ -134,29 +134,6 @@ button.public-page-chip:disabled {
   gap: 0.45rem;
 }
 
-.public-stats-live-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.42rem;
-  justify-self: start;
-  padding: 0.24rem 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--good) 28%, var(--border));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--good) 10%, var(--panel));
-  color: var(--good);
-  font-size: 0.74rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.public-stats-live-pill i {
-  width: 0.42rem;
-  height: 0.42rem;
-  border-radius: 999px;
-  background: var(--good);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent);
-}
-
 .public-stats-hero-copy h1 {
   margin: 0;
   color: var(--foreground);
