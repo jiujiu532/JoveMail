@@ -47,7 +47,9 @@ export type MailPlaneNavFlags = {
 };
 
 type LocaleText = typeof zhCN;
-type LeafDef = Pick<NavItem, 'page' | 'icon'>;
+type LeafDef = Pick<NavItem, 'page' | 'icon'> & {
+  labelKey?: keyof LocaleText['navHubs'];
+};
 type HubDef = {
   id: keyof LocaleText['navHubs'];
   icon: LucideIcon;
@@ -109,15 +111,7 @@ function adminPage(page: AdminPageId): LeafDef {
 
 const adminItems: (LeafDef | HubDef)[] = [
   adminPage('admin-overview'),
-  {
-    id: 'adminSupply',
-    icon: Inbox,
-    tabs: [
-      adminPage('admin-mail-planes'),
-      adminPage('admin-remote-pools'),
-      adminPage('admin-temp-mail-sources'),
-    ],
-  },
+  { page: 'admin-mail-planes', icon: Inbox, labelKey: 'adminSupply' },
   {
     id: 'adminDomainsDns',
     icon: Globe2,
@@ -186,7 +180,11 @@ function navItem(entry: LeafDef | HubDef, text: LocaleText): NavItem {
   if ('tabs' in entry) {
     return { page: entry.tabs[0].page, label: text.navHubs[entry.id], icon: entry.icon };
   }
-  return { page: entry.page, label: pageTitle(entry.page, text), icon: entry.icon };
+  return {
+    page: entry.page,
+    label: entry.labelKey ? text.navHubs[entry.labelKey] : pageTitle(entry.page, text),
+    icon: entry.icon,
+  };
 }
 
 export function findHubByPage(page: Page, text: LocaleText): NavHub | null {
@@ -228,8 +226,11 @@ export function getPageBreadcrumb(page: Page, text: LocaleText): BreadcrumbSegme
     }
   }
 
+  const isUnifiedSupplyPage =
+    page === 'admin-mail-planes' || page === 'admin-remote-pools' || page === 'admin-temp-mail-sources';
+
   segments.push({
-    label: pageTitle(page, text),
+    label: isUnifiedSupplyPage ? text.navHubs.adminSupply : pageTitle(page, text),
     kind: 'current',
   });
   return segments;

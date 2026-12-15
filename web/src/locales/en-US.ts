@@ -1641,6 +1641,8 @@ const enUS: typeof zhCN = {
       riskDnsTitle: 'DNS Checks',
       riskDnsDesc: '{stale} domains unchecked for over 24h',
       riskDnsRunning: 'DNS check is running',
+      riskSummaryHealthy: 'All 4 core checks are healthy. Click any item to inspect.',
+      riskSummaryAttention: '{count} checks need attention. Click an item to resolve.',
       runningTag: 'Running',
       domainBreakdownTitle: 'Domain Mix',
       userBreakdownTitle: 'User Mix',

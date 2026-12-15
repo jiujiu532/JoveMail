@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import type { MailPlanes } from '../../../api';
 import { patchJSON } from '../../../api';
 import { Button, Input, Switch } from '../../../components/ui';
+import { InfoTip } from '../../../components/shared';
 import { useMailPlanes } from '../../../hooks/useMailPlanes';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 
-export function AdminMailPlanesPage() {
+export function AdminMailPlanesPage({ embedded = false }: { embedded?: boolean }) {
   const text = useText();
   const queryClient = useQueryClient();
   const planes = useMailPlanes();
@@ -67,35 +69,43 @@ export function AdminMailPlanesPage() {
     onError: (error: Error) => toast.error(error.message)
   });
 
-  return (
-    <AdminPageFrame
-      title={text.page['admin-mail-planes']}
-      description={labels.planeHint}
-      isLoading={planes.isLoading}
-      error={!planes.isLoading && incomplete ? new Error(labels.settingsUnverified) : null}
-      onRetry={() => planes.refetch()}
-      actions={(
-        <div className="flex flex-wrap items-center gap-2">
-          {dirty ? (
-            <>
-              <span className="status-pill status-warn" role="status">{labels.draftUnsaved}</span>
-              <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setDraft({})}>
-                {labels.discardDraft}
-              </Button>
-            </>
-          ) : null}
-          <Button
-            variant="primary"
-            loading={save.isPending}
-            disabled={!dirty || !verified}
-            onClick={() => save.mutate()}
-          >
-            {labels.savePlanes}
+  const actionControls = (
+    <div className="flex flex-wrap items-center gap-2">
+      {dirty ? (
+        <>
+          <span className="status-pill status-warn" role="status">{labels.draftUnsaved}</span>
+          <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setDraft({})}>
+            {labels.discardDraft}
           </Button>
+        </>
+      ) : null}
+      <Button
+        variant={dirty ? 'primary' : 'secondary'}
+        size={embedded ? 'sm' : 'md'}
+        loading={save.isPending}
+        disabled={!dirty || !verified}
+        onClick={() => save.mutate()}
+      >
+        {labels.savePlanes}
+      </Button>
+    </div>
+  );
+
+  const body = (
+    <section className="panel supply-section-card" id="supply-section-planes">
+      {embedded ? (
+        <div className="supply-section-head">
+          <div className="supply-section-title">
+            <span className="supply-section-icon" aria-hidden="true">
+              <SlidersHorizontal size={15} />
+            </span>
+            <h2>{text.page['admin-mail-planes']}</h2>
+            <InfoTip wide text={labels.planeHint} />
+          </div>
+          <div className="supply-section-actions">{actionControls}</div>
         </div>
-      )}
-    >
-      <section className="panel grid gap-4 p-4">
+      ) : null}
+      <div className="supply-section-body">
         {!verified && (
           <div className="ops-supply-banner" role="alert">
             <span className="text-xs font-medium text-[var(--warn)]">{labels.settingsUnverified}</span>
@@ -104,7 +114,7 @@ export function AdminMailPlanesPage() {
             </Button>
           </div>
         )}
-        <div className="ops-toggle-grid" data-onboarding-target="admin-mail-planes">
+        <div className="ops-toggle-grid supply-plane-grid" data-onboarding-target="admin-mail-planes">
           {switches.map(([key, label]) => {
             const isChanged = form[key] !== saved[key];
             return (
@@ -137,7 +147,7 @@ export function AdminMailPlanesPage() {
                   <Switch
                     size="sm"
                     aria-label={label}
-                    checked={form[key]}
+                    checked={Boolean(form[key])}
                     disabled={save.isPending}
                     onCheckedChange={(checked) => edit(key, checked)}
                   />
@@ -158,14 +168,29 @@ export function AdminMailPlanesPage() {
                   type="number"
                   min={min}
                   disabled={save.isPending}
-                  value={String(form[key])}
+                  value={form[key] === undefined ? '' : String(form[key])}
                   onChange={(event) => edit(key, Number(event.target.value) || min)}
                 />
               </label>
             );
           })}
         </div>
-      </section>
+      </div>
+    </section>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <AdminPageFrame
+      title={text.page['admin-mail-planes']}
+      description={labels.planeHint}
+      isLoading={planes.isLoading}
+      error={!planes.isLoading && incomplete ? new Error(labels.settingsUnverified) : null}
+      onRetry={() => planes.refetch()}
+      actions={actionControls}
+    >
+      {body}
     </AdminPageFrame>
   );
 }

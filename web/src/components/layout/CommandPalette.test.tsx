@@ -112,7 +112,7 @@ describe('CommandPalette', () => {
     expect(adminOptions.some((el) => el.id === 'cmdk-item-page:users')).toBe(true);
     const pages = (items: HTMLButtonElement[]) => items.filter((el) => el.id.startsWith('cmdk-item-page:'));
     expect(pages(options)).toHaveLength(15);
-    expect(pages(adminOptions)).toHaveLength(35);
+    expect(pages(adminOptions)).toHaveLength(33);
     expect(pages(options).some((el) => el.id.endsWith(':dns-providers'))).toBe(false);
   });
 

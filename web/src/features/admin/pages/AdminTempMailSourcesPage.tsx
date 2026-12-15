@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Mail } from 'lucide-react';
 import { toast } from 'sonner';
-import { SelectDropdown } from '../../../components/shared';
+import { InfoTip, SelectDropdown } from '../../../components/shared';
 import { Button, Input, Switch } from '../../../components/ui';
 import { listPublicSources, patchAdminPublicSource } from '../../public-mailbox/publicMailboxApi';
 import { PUBLIC_SOURCE_IDS, type PublicCredentialMode, type PublicSource, type PublicSourceId } from '../../public-mailbox/types';
@@ -50,7 +51,7 @@ function draftFromSource(row: PublicSource | undefined): Draft {
   };
 }
 
-export function AdminTempMailSourcesPage() {
+export function AdminTempMailSourcesPage({ embedded = false }: { embedded?: boolean }) {
   const text = useText();
   const labels = text.adminPlaceholders;
   const queryClient = useQueryClient();
@@ -58,12 +59,11 @@ export function AdminTempMailSourcesPage() {
     queryKey: queryKeys.publicSources,
     queryFn: listPublicSources
   });
-  const items = sourcesQuery.data?.items ?? [];
   const byId = useMemo(() => {
     const map = new Map<PublicSourceId, PublicSource>();
-    for (const row of items) map.set(row.source_id, row);
+    for (const row of sourcesQuery.data?.items ?? []) map.set(row.source_id, row);
     return map;
-  }, [items]);
+  }, [sourcesQuery.data?.items]);
   const [drafts, setDrafts] = useState<Record<PublicSourceId, Draft>>({} as Record<PublicSourceId, Draft>);
 
   useEffect(() => {
@@ -119,15 +119,25 @@ export function AdminTempMailSourcesPage() {
     { value: 'user_only', label: labels.credentialModeUserOnly }
   ];
 
-  return (
-    <AdminPageFrame
-      title={text.page['admin-temp-mail-sources']}
-      description={labels.publicSourcesDesc}
-      isLoading={sourcesQuery.isLoading}
-      error={sourcesQuery.error instanceof Error ? sourcesQuery.error : null}
-      onRetry={() => sourcesQuery.refetch()}
-    >
-      <section className="panel p-4">
+  const enabledCount = PUBLIC_SOURCE_IDS.filter((id) => (drafts[id] ?? EMPTY_DRAFT).enabled).length;
+
+  const body = (
+    <section className="panel supply-section-card" id="supply-section-sources">
+      {embedded ? (
+        <div className="supply-section-head">
+          <div className="supply-section-title">
+            <span className="supply-section-icon" aria-hidden="true">
+              <Mail size={15} />
+            </span>
+            <h2>{text.page['admin-temp-mail-sources']}</h2>
+            <span className="supply-section-count">
+              {enabledCount} / {PUBLIC_SOURCE_IDS.length}
+            </span>
+            <InfoTip wide text={labels.publicSourcesDesc} />
+          </div>
+        </div>
+      ) : null}
+      <div className="supply-section-body">
         <div className="ops-source-list">
           {PUBLIC_SOURCE_IDS.map((sourceId) => {
             const row = byId.get(sourceId);
@@ -251,7 +261,21 @@ export function AdminTempMailSourcesPage() {
             );
           })}
         </div>
-      </section>
+      </div>
+    </section>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <AdminPageFrame
+      title={text.page['admin-temp-mail-sources']}
+      description={labels.publicSourcesDesc}
+      isLoading={sourcesQuery.isLoading}
+      error={sourcesQuery.error instanceof Error ? sourcesQuery.error : null}
+      onRetry={() => sourcesQuery.refetch()}
+    >
+      {body}
     </AdminPageFrame>
   );
 }

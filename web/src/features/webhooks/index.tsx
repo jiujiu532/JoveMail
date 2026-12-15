@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Layers, Plus, Radio, Webhook } from 'lucide-react';
 import { toast } from 'sonner';
+import type { PaginatedResponse } from '../../api';
 import type { WebhookEditorTarget, WebhookEndpointDTO, WebhookPendingAction, WebhookPendingTarget } from './types';
 import {
   deleteWebhook,
@@ -94,11 +95,48 @@ export function WebhooksFeature() {
     : false;
 
   const toggle = useToggleWebhookMutation({
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: webhookKeys.all });
+    onMutate: (endpoint) => {
+      const listKey = webhookKeys.list(page, rowsPerPage);
+      queryClient.setQueryData<PaginatedResponse<WebhookEndpointDTO>>(listKey, (current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) =>
+                item.id === endpoint.id ? { ...item, enabled: !endpoint.enabled } : item
+              )
+            }
+          : current
+      );
+      void queryClient.cancelQueries({ queryKey: listKey });
+    },
+    onSuccess: (updated, endpoint) => {
+      const listKey = webhookKeys.list(page, rowsPerPage);
+      queryClient.setQueryData<PaginatedResponse<WebhookEndpointDTO>>(listKey, (current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) =>
+                item.id === endpoint.id ? { ...item, ...(updated || {}) } : item
+              )
+            }
+          : current
+      );
       toast.success(text.webhooks.saved);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error, endpoint) => {
+      const listKey = webhookKeys.list(page, rowsPerPage);
+      queryClient.setQueryData<PaginatedResponse<WebhookEndpointDTO>>(listKey, (current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) =>
+                item.id === endpoint.id ? { ...item, enabled: endpoint.enabled } : item
+              )
+            }
+          : current
+      );
+      toast.error(error.message);
+    }
   });
   const rotate = useRotateWebhookSecretMutation({
     onSuccess: (data) => {

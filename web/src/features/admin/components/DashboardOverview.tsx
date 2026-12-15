@@ -261,6 +261,22 @@ export function DashboardOverview({
               </button>
             ))}
           </div>
+          <div className="admin-dashboard-side-foot">
+            <span
+              className={`admin-dashboard-side-dot ${
+                systemRiskItems.some((item) => item.level !== 'ok') ? 'is-warn' : 'is-ok'
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              {systemRiskItems.some((item) => item.level !== 'ok')
+                ? text.admin.dashboard.riskSummaryAttention.replace(
+                    '{count}',
+                    String(systemRiskItems.filter((item) => item.level !== 'ok').length)
+                  )
+                : text.admin.dashboard.riskSummaryHealthy}
+            </span>
+          </div>
         </section>
       </div>
 

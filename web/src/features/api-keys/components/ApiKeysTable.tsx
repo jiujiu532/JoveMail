@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, KeyRound, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
@@ -50,7 +50,7 @@ export function ApiKeysTable({
   const text = useText();
   const isZh = useAppStore((s) => s.language) === 'zh-CN';
   const [copyingKeyId, setCopyingKeyId] = useState<number | null>(null);
-  const [togglingKeyIds, setTogglingKeyIds] = useState<number[]>([]);
+  const [slowTogglingKeyIds, setSlowTogglingKeyIds] = useState<number[]>([]);
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
   const [sortState, setSortState] = useState<DataTableSortState | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -58,6 +58,8 @@ export function ApiKeysTable({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
+  const latestToggleSeqRef = useRef<Map<number, number>>(new Map());
+  const slowToggleTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
   const statusCounts = useMemo(() => {
     let enabled = 0;
@@ -99,17 +101,69 @@ export function ApiKeysTable({
   const visibleKeyIds = useMemo(() => filteredKeys.map((key) => key.id), [filteredKeys]);
   const selectedVisibleCount = filteredKeys.filter((key) => selectedKeyIds.includes(key.id)).length;
   const deletingKeyIdSet = useMemo(() => new Set(deletingKeyIds), [deletingKeyIds]);
-  const togglingKeyIdSet = useMemo(() => new Set(togglingKeyIds), [togglingKeyIds]);
+  const slowTogglingKeyIdSet = useMemo(() => new Set(slowTogglingKeyIds), [slowTogglingKeyIds]);
   const allKeysSelected = filteredKeys.length > 0 && selectedVisibleCount === filteredKeys.length;
   const someKeysSelected = selectedVisibleCount > 0 && !allKeysSelected;
+
+  const clearSlowToggleTimer = useCallback((keyId: number) => {
+    const timer = slowToggleTimersRef.current.get(keyId);
+    if (timer) {
+      clearTimeout(timer);
+      slowToggleTimersRef.current.delete(keyId);
+    }
+    setSlowTogglingKeyIds((current) => (current.includes(keyId) ? current.filter((id) => id !== keyId) : current));
+  }, []);
+
+  useEffect(() => {
+    const timers = slowToggleTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  // 乐观开关（DawnUI 07-29 机制复刻）：点击 0ms 立即更新缓存，乱序回包按 seq 去重，失败自动回滚。
   const toggleKey = useMutation({
-    mutationFn: (key: APIKey) => setApiKeyEnabled(key, !key.enabled),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: apiKeysQueryKey });
+    mutationFn: ({ key, nextEnabled }: { key: APIKey; nextEnabled: boolean; seq: number; prevEnabled: boolean }) =>
+      setApiKeyEnabled(key, nextEnabled),
+    onMutate: ({ key, nextEnabled, seq }) => {
+      // 先同步乐观写缓存实现 0ms 即时翻转，再取消在途查询防止旧回包覆盖。
+      queryClient.setQueryData<APIKey[]>(apiKeysQueryKey, (current) =>
+        current ? current.map((item) => (item.id === key.id ? { ...item, enabled: nextEnabled } : item)) : current
+      );
+      void queryClient.cancelQueries({ queryKey: apiKeysQueryKey });
+      const prevTimer = slowToggleTimersRef.current.get(key.id);
+      if (prevTimer) clearTimeout(prevTimer);
+      slowToggleTimersRef.current.set(
+        key.id,
+        setTimeout(() => {
+          if (latestToggleSeqRef.current.get(key.id) === seq) {
+            setSlowTogglingKeyIds((current) => (current.includes(key.id) ? current : [...current, key.id]));
+          }
+        }, 300)
+      );
+    },
+    onSuccess: (updated, { key, nextEnabled, seq }) => {
+      if (latestToggleSeqRef.current.get(key.id) !== seq) return;
+      clearSlowToggleTimer(key.id);
+      queryClient.setQueryData<APIKey[]>(apiKeysQueryKey, (current) =>
+        current
+          ? current.map((item) =>
+              item.id === key.id
+                ? { ...item, ...(updated && typeof updated === 'object' ? updated : {}), enabled: updated?.enabled ?? nextEnabled }
+                : item
+            )
+          : current
+      );
       notifySuccess(text.toast.apiKeyUpdated, { origin: feedbackOriginRef.current });
       feedbackOriginRef.current = null;
     },
-    onError: (error) => {
+    onError: (error, { key, prevEnabled, seq }) => {
+      if (latestToggleSeqRef.current.get(key.id) !== seq) return;
+      clearSlowToggleTimer(key.id);
+      queryClient.setQueryData<APIKey[]>(apiKeysQueryKey, (current) =>
+        current ? current.map((item) => (item.id === key.id ? { ...item, enabled: prevEnabled } : item)) : current
+      );
       feedbackOriginRef.current = null;
       toast.error(error.message);
     }
@@ -130,15 +184,11 @@ export function ApiKeysTable({
     }
   };
 
-  const handleToggleKey = (key: APIKey, origin: HTMLElement | null) => {
-    if (togglingKeyIdSet.has(key.id)) return;
+  const handleToggleKey = (key: APIKey, nextEnabled: boolean, origin: HTMLElement | null) => {
     feedbackOriginRef.current = origin;
-    setTogglingKeyIds((current) => current.includes(key.id) ? current : [...current, key.id]);
-    toggleKey.mutate(key, {
-      onSettled: () => {
-        setTogglingKeyIds((current) => current.filter((id) => id !== key.id));
-      }
-    });
+    const seq = (latestToggleSeqRef.current.get(key.id) ?? 0) + 1;
+    latestToggleSeqRef.current.set(key.id, seq);
+    toggleKey.mutate({ key, nextEnabled, seq, prevEnabled: key.enabled });
   };
 
   const toggleSelectedKey = (id: number) => {
@@ -360,7 +410,7 @@ export function ApiKeysTable({
           rows={pagedKeys.map((key) => {
         const maskedKey = maskAPIKey(key.key_prefix);
         const keyDeleting = deletingKeyIdSet.has(key.id);
-        const keyToggling = togglingKeyIdSet.has(key.id);
+        const keySlowToggling = slowTogglingKeyIdSet.has(key.id);
         return {
           key: key.id,
           selected: selectedKeyIds.includes(key.id),
@@ -389,11 +439,12 @@ export function ApiKeysTable({
             <Switch
               size="sm"
               checked={key.enabled}
+              pending={keySlowToggling}
               onClick={(event) => {
                 feedbackOriginRef.current = event.currentTarget;
               }}
-              onCheckedChange={() => handleToggleKey(key, feedbackOriginRef.current)}
-              disabled={keyToggling || keyDeleting}
+              onCheckedChange={(nextChecked) => handleToggleKey(key, nextChecked, feedbackOriginRef.current)}
+              disabled={keyDeleting}
               aria-label={key.enabled ? text.common.enabled : text.common.disabled}
             />,
             <QuotaThermometer used={key.used_today} limit={key.daily_limit} />,

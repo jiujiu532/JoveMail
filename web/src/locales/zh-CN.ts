@@ -1641,6 +1641,8 @@ const zhCN = {
       riskDnsTitle: 'DNS 检测',
       riskDnsDesc: '{stale} 个域名超过 24 小时未检测',
       riskDnsRunning: 'DNS 检测正在运行',
+      riskSummaryHealthy: '4 项核心巡检均正常，点击上方条目可进入复核',
+      riskSummaryAttention: '发现 {count} 项待关注巡检，点击上方条目直达处理',
       runningTag: '运行中',
       domainBreakdownTitle: '域名结构',
       userBreakdownTitle: '用户结构',

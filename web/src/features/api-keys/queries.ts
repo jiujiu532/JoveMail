@@ -49,7 +49,7 @@ export function revealApiKey(id: APIKey['id']) {
 }
 
 export function setApiKeyEnabled(key: APIKey, enabled: boolean) {
-  return patchJSON(`/api/api-keys/${key.id}`, { enabled });
+  return patchJSON<APIKey>(`/api/api-keys/${key.id}`, { enabled });
 }
 
 export async function deleteApiKeys(targets: APIKey[]): Promise<DeleteApiKeysResult> {

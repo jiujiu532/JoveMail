@@ -193,167 +193,210 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 16%, transparent);
 }
 
-/* 液态拉伸开关（Stretch Toggle）：双边 left/right 独立滞后过渡，前沿先冲、后沿弹簧追赶 */
+/* 精密物理拉伸开关（机制复刻 DawnUI 04-18 + 07-29，单阶段弹簧零回弹抖动） */
 .ui-switch {
+  --sw-w: 42px;
+  --sw-h: 24px;
+  --sw-pad: 3px;
+  --sw-knob: 18px;
+  --sw-stretch: 3px;
+  --sw-travel: calc(var(--sw-w) - var(--sw-knob) - var(--sw-pad) * 2);
+
   position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  border: 1px solid color-mix(in srgb, var(--border-strong) 88%, var(--muted));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--border-strong) 56%, var(--soft));
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--foreground) 10%, transparent);
+  width: var(--sw-w);
+  height: var(--sw-h);
   padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-strong) 54%, var(--soft));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 11%, transparent),
+    inset 0 1px 2px color-mix(in srgb, var(--foreground) 9%, transparent);
   cursor: pointer;
+  vertical-align: middle;
   transition:
-    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms ease;
+    background-color 200ms var(--ease-snap, cubic-bezier(0.4, 0, 0.2, 1)),
+    box-shadow 200ms var(--ease-snap, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
-.dark .ui-switch:not(.ui-switch-checked) {
-  background: color-mix(in srgb, var(--soft) 84%, var(--background));
-  border-color: color-mix(in srgb, var(--border-strong) 92%, var(--muted));
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--shell) 68%, transparent);
-}
-
-.ui-switch:hover:not(:disabled):not(.ui-switch-checked) {
-  border-color: color-mix(in srgb, var(--foreground) 24%, var(--border-strong));
-  background: color-mix(in srgb, var(--border-strong) 68%, var(--soft));
-}
-
-.dark .ui-switch:hover:not(:disabled):not(.ui-switch-checked) {
-  border-color: color-mix(in srgb, var(--foreground) 28%, var(--border-strong));
-  background: color-mix(in srgb, var(--border) 62%, var(--soft));
-}
-
-/* 轨道几何：md 44x24（内框 42x22，滑块自然 18x18）；sm 38x22（内框 36x20，滑块自然 16x16） */
 .ui-switch-md {
-  width: 44px;
-  height: 24px;
+  --sw-w: 42px;
+  --sw-h: 24px;
+  --sw-pad: 3px;
+  --sw-knob: 18px;
+  --sw-stretch: 3px;
 }
 
 .ui-switch-sm {
-  width: 38px;
-  height: 22px;
+  --sw-w: 36px;
+  --sw-h: 20px;
+  --sw-pad: 2.5px;
+  --sw-knob: 15px;
+  --sw-stretch: 2.5px;
 }
 
-.ui-switch-checked {
-  border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
-  background: var(--primary);
+.dark .ui-switch:not(.ui-switch-checked) {
+  background: color-mix(in srgb, var(--soft) 86%, var(--background));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--panel) 26%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent),
+    inset 0 1px 3px rgba(8, 6, 4, 0.52);
+}
+
+.ui-switch:hover:not(:disabled):not(.ui-switch-checked) {
+  background: color-mix(in srgb, var(--border-strong) 68%, var(--soft));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 18%, transparent),
     inset 0 1px 2px color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 
-.dark .ui-switch-checked {
-  border-color: color-mix(in srgb, var(--primary) 86%, var(--foreground));
+.dark .ui-switch:hover:not(:disabled):not(.ui-switch-checked) {
+  background: color-mix(in srgb, var(--border) 66%, var(--soft));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--foreground) 22%, transparent),
-    inset 0 -1px 2px color-mix(in srgb, var(--shell) 48%, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 18%, transparent),
+    inset 0 1px 3px rgba(8, 6, 4, 0.55);
+}
+
+.ui-switch-checked {
+  background: var(--primary);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent),
+    inset 0 1px 1px color-mix(in srgb, var(--panel) 26%, transparent),
+    0 1px 3px color-mix(in srgb, var(--primary) 26%, transparent);
+}
+
+.dark .ui-switch-checked {
+  background: var(--primary);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent),
+    inset 0 -1px 2px rgba(10, 7, 5, 0.36);
 }
 
 .ui-switch-checked:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--primary) 90%, var(--panel));
-  background: color-mix(in srgb, var(--primary) 90%, var(--panel));
-}
-
-.dark .ui-switch-checked:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--primary) 86%, var(--foreground));
   background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
 
-/* 关闭态（滑块停在左侧）：切回关闭时 left 前沿先冲、right 后沿滞后 65ms 弹簧收圆 */
+.dark .ui-switch-checked:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 90%, var(--foreground));
+}
+
+/* 轨道内隐仪器刻度：左 | 开态标、右 ○ 关态标 */
+.ui-switch-track-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ui-switch-mark-on {
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  width: 1.5px;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-foreground) 72%, transparent);
+  transform: translateY(-50%) scaleY(0.45);
+  opacity: 0;
+  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+.ui-switch-sm .ui-switch-mark-on {
+  left: 6px;
+  height: 6px;
+}
+
+.ui-switch-checked .ui-switch-mark-on {
+  opacity: 0.9;
+  transform: translateY(-50%) scaleY(1);
+}
+
+.dark .ui-switch-checked .ui-switch-mark-on {
+  background: color-mix(in srgb, var(--shell) 72%, transparent);
+}
+
+.ui-switch-mark-off {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  border: 1.25px solid color-mix(in srgb, var(--muted) 56%, transparent);
+  transform: translateY(-50%) scale(1);
+  opacity: 0.82;
+  transition: opacity 160ms ease, transform 200ms ease;
+}
+
+.ui-switch-sm .ui-switch-mark-off {
+  right: 5px;
+  width: 5px;
+  height: 5px;
+}
+
+.ui-switch-checked .ui-switch-mark-off {
+  opacity: 0;
+  transform: translateY(-50%) scale(0.5);
+}
+
+/* 滑块：单阶段 GPU transform + width 弹簧位移，杜绝多阶段反复抖动 */
 .ui-switch-thumb {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
+  top: var(--sw-pad);
+  left: var(--sw-pad);
+  width: var(--sw-knob);
+  height: var(--sw-knob);
   border-radius: 999px;
-  background: var(--panel);
+  background: #fdfbf7;
   box-shadow:
-    0 1px 2px color-mix(in srgb, var(--foreground) 20%, transparent),
-    0 2px 5px -1px color-mix(in srgb, var(--foreground) 14%, transparent),
-    0 0 0 0.5px color-mix(in srgb, var(--foreground) 6%, transparent);
+    0 1px 2px rgba(34, 26, 18, 0.22),
+    0 2px 4px -1px rgba(34, 26, 18, 0.14),
+    inset 0 1px 0 rgba(255, 252, 245, 0.85);
+  transform: translateX(0);
   transition:
-    left 240ms cubic-bezier(0.5, 0, 0.2, 1),
-    right 440ms cubic-bezier(0.34, 1.56, 0.64, 1) 65ms,
-    background-color 220ms ease,
-    box-shadow 220ms ease;
-  will-change: left, right;
+    transform 230ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    width 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    box-shadow 180ms ease;
+  will-change: transform, width;
 }
 
-.dark .ui-switch:not(.ui-switch-checked) .ui-switch-thumb {
-  background: color-mix(in srgb, var(--foreground) 88%, var(--panel));
+.dark .ui-switch-thumb {
+  background: #f3ede3;
   box-shadow:
-    0 1px 2px color-mix(in srgb, var(--shell) 72%, transparent),
-    0 2px 5px -1px color-mix(in srgb, var(--shell) 52%, transparent);
+    0 1px 3px rgba(8, 6, 4, 0.62),
+    0 2px 5px -1px rgba(8, 6, 4, 0.42);
 }
 
-.ui-switch-md .ui-switch-thumb {
-  left: 2px;
-  right: 22px;
-}
-
-.ui-switch-sm .ui-switch-thumb {
-  left: 2px;
-  right: 18px;
-}
-
-/* 开启态（滑块停在右侧）：切向开启时 right 前沿先冲、left 后沿滞后 65ms 弹簧追赶 */
 .ui-switch-checked .ui-switch-thumb {
-  background: var(--panel);
-  box-shadow:
-    0 1px 2px color-mix(in srgb, var(--foreground) 22%, transparent),
-    0 2px 6px -1px color-mix(in srgb, var(--foreground) 16%, transparent);
-  transition:
-    right 240ms cubic-bezier(0.5, 0, 0.2, 1),
-    left 440ms cubic-bezier(0.34, 1.56, 0.64, 1) 65ms,
-    background-color 220ms ease,
-    box-shadow 220ms ease;
+  transform: translateX(var(--sw-travel));
 }
 
-.dark .ui-switch-checked .ui-switch-thumb {
-  background: color-mix(in srgb, var(--foreground) 96%, var(--panel));
-  box-shadow:
-    0 1px 3px color-mix(in srgb, var(--shell) 58%, transparent),
-    0 2px 6px -1px color-mix(in srgb, var(--shell) 38%, transparent);
-}
-
-.ui-switch-md.ui-switch-checked .ui-switch-thumb {
-  left: 22px;
-  right: 2px;
-}
-
-.ui-switch-sm.ui-switch-checked .ui-switch-thumb {
-  left: 18px;
-  right: 2px;
-}
-
-/* 按压态前沿温和预伸 4px，抬手瞬间无缝衔接弹簧过冲 */
+/* 温和按压弹性预伸（锚定当前侧不漂移，抬手瞬间单段回弹到位） */
 .ui-switch:active:not(:disabled) .ui-switch-thumb {
-  transition:
-    left 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    right 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 220ms ease,
-    box-shadow 220ms ease;
+  width: calc(var(--sw-knob) + var(--sw-stretch));
 }
 
-.ui-switch-md:active:not(:disabled) .ui-switch-thumb {
-  right: 18px;
+.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
+  transform: translateX(calc(var(--sw-travel) - var(--sw-stretch)));
+  width: calc(var(--sw-knob) + var(--sw-stretch));
 }
 
-.ui-switch-sm:active:not(:disabled) .ui-switch-thumb {
-  right: 14px;
+/* 慢保存（>300ms）轻脉动呼吸态，取代瞬间变灰闪屏 */
+.ui-switch-pending {
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--primary) 28%, transparent);
+  animation: ui-switch-pending-pulse 1.1s ease-in-out infinite;
 }
 
-.ui-switch-md.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-  left: 18px;
-  right: 2px;
-}
-
-.ui-switch-sm.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-  left: 14px;
-  right: 2px;
+@keyframes ui-switch-pending-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--primary) 34%, transparent);
+  }
 }
 
 .ui-badge {
@@ -576,9 +619,12 @@
   .ui-input,
   .ui-switch,
   .ui-switch-thumb,
+  .ui-switch-mark-on,
+  .ui-switch-mark-off,
   .ui-switch-checked .ui-switch-thumb,
   .ui-switch:active:not(:disabled) .ui-switch-thumb {
     transition: none;
+    animation: none;
   }
 
   .ui-button:hover:not(:disabled),
@@ -586,23 +632,12 @@
     transform: none;
   }
 
-  .ui-switch-md:active:not(:disabled) .ui-switch-thumb {
-    left: 2px;
-    right: 22px;
+  .ui-switch:active:not(:disabled) .ui-switch-thumb,
+  .ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
+    width: var(--sw-knob);
   }
 
-  .ui-switch-md.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-    left: 22px;
-    right: 2px;
-  }
-
-  .ui-switch-sm:active:not(:disabled) .ui-switch-thumb {
-    left: 2px;
-    right: 18px;
-  }
-
-  .ui-switch-sm.ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-    left: 18px;
-    right: 2px;
+  .ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
+    transform: translateX(var(--sw-travel));
   }
 }

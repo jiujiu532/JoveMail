@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, Inbox } from 'lucide-react';
 import { toast } from 'sonner';
 import type { MailPlaneFamily, MailPlanes, MessageSummary, PaginatedResponse } from '../../../api';
 import { patchJSON } from '../../../api';
@@ -85,7 +86,7 @@ function supplyStatus(
   return available === 0 ? labels.checkStock : labels.siteStock.replace('{count}', String(available));
 }
 
-export function AdminRemotePoolsPage() {
+export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean }) {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const labels = text.adminPlaceholders;
@@ -93,6 +94,7 @@ export function AdminRemotePoolsPage() {
   const planes = useMailPlanes();
   const catalog = useAdvancedCatalog();
   const [drafts, setDrafts] = useState<Record<string, FamilyDraft>>({});
+  const [presetsExpanded, setPresetsExpanded] = useState(false);
   const savedFamilies = completeFamilies(planes.data?.families, drafts);
   const savedOutlook = savedFamilies.find((row) => row.family === PURCHASABLE_FAMILY);
   const enabled = planes.isSuccess && !planes.isStale && !planes.isFetching &&
@@ -120,6 +122,8 @@ export function AdminRemotePoolsPage() {
     row.reclaim_hours !== savedFamilies[index].reclaim_hours ||
     (isHostedRemoteFamily(row.family) &&
       (row.bind_enabled !== false) !== (savedFamilies[index].bind_enabled !== false));
+
+  const hasChanges = families.some(changed);
 
   const save = useMutation({
     mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', { families: families.filter(changed) }),
@@ -174,114 +178,179 @@ export function AdminRemotePoolsPage() {
     return text.adminPlaceholders.deleteProviderConfirm;
   }, [pendingDelete, selected, text.adminPlaceholders]);
 
-  return (
-    <AdminPageFrame
-      title={text.page['admin-remote-pools']}
-      description={labels.poolsDesc}
-      isLoading={planes.isLoading}
-      error={planes.isError && !planes.data ? new Error(labels.settingsUnverified) : null}
-      onRetry={() => planes.refetch()}
-      actions={(
-        <Button
-          variant="primary"
-          loading={save.isPending}
-          disabled={enabled === undefined || catalog.isFetching || !families.some(changed)}
-          onClick={() => save.mutate()}
-        >
-          {labels.savePools}
-        </Button>
-      )}
-    >
-      <section className="panel p-4">
-        <div className="ops-supply-banner" data-onboarding-target="admin-remote-pools">
-          <div className="ops-switch-copy" role="status">
-            {enabled !== undefined && <strong>{enabled ? labels.advancedOpen : labels.advancedClosed}</strong>}
-            <span>{planes.isFetching ? labels.checkingSupply : supplyStatus(enabled, savedOutlook, catalog, labels)}</span>
+  // 超过 4 个厂商时（生产环境 11 个），主视图聚焦真正可用的核心厂商（Outlook / Gmail），其余占位预设渐进式收纳。
+  const indexedFamilies = families.map((row, index) => ({ row, saved: savedFamilies[index], index }));
+  const shouldFoldPresets = indexedFamilies.length > 4;
+  const activeFamilies = shouldFoldPresets
+    ? indexedFamilies.filter(({ row }) => row.family === PURCHASABLE_FAMILY || isHostedRemoteFamily(row.family))
+    : indexedFamilies;
+  const presetFamilies = shouldFoldPresets
+    ? indexedFamilies.filter(({ row }) => row.family !== PURCHASABLE_FAMILY && !isHostedRemoteFamily(row.family))
+    : [];
+  const presetDirtyCount = presetFamilies.filter(({ row, index }) => changed(row, index)).length;
+
+  const renderFamilyCard = ({ row, saved, index }: { row: MailPlaneFamily; saved: MailPlaneFamily; index: number }) => {
+    const name = remoteFamilyLabel(row.family, text);
+    const isChanged = changed(row, index);
+    const savedTooltip =
+      isChanged && enabled !== undefined
+        ? (saved.sell_enabled ? labels.savedSaleOn : labels.savedSaleOff).replace('{hours}', String(saved.reclaim_hours))
+        : undefined;
+    return (
+      <div
+        key={row.family}
+        className={`ops-family-row ops-toggle-card ${row.sell_enabled ? 'is-enabled' : ''} ${isChanged ? 'is-dirty' : ''}`}
+      >
+        <div className="ops-toggle-card-head">
+          <div className="ops-toggle-card-copy">
+            <div className="ops-toggle-card-title-row">
+              <strong>{name}</strong>
+              {isChanged && (
+                <span className="ops-draft-badge" role="status" title={savedTooltip}>
+                  <span className="ops-draft-dot" aria-hidden="true" />
+                  {labels.draftUnsaved}
+                </span>
+              )}
+            </div>
+            <p className="ops-toggle-card-desc">{familyCapability(row.family, labels)}</p>
           </div>
-          <Button
-            variant="secondary"
+          <Switch
             size="sm"
-            loading={planes.isFetching || catalog.isFetching}
+            aria-label={`${name} ${labels.sellEnabled}`}
+            checked={row.sell_enabled}
             disabled={save.isPending}
-            onClick={() => { void planes.refetch(); void catalog.refetch(); }}
-          >
-            {labels.refreshSupply}
-          </Button>
+            onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
+          />
         </div>
-        {families.length === 0 ? (
-          <EmptyState label={labels.empty} />
-        ) : (
-          <div className="ops-toggle-grid">
-            {families.map((row, index) => {
-              const saved = savedFamilies[index];
-              const name = remoteFamilyLabel(row.family, text);
-              const isChanged = changed(row, index);
-              const savedTooltip =
-                isChanged && enabled !== undefined
-                  ? (saved.sell_enabled ? labels.savedSaleOn : labels.savedSaleOff).replace('{hours}', String(saved.reclaim_hours))
-                  : undefined;
-              return (
-                <div
-                  key={row.family}
-                  className={`ops-family-row ops-toggle-card ${row.sell_enabled ? 'is-enabled' : ''} ${isChanged ? 'is-dirty' : ''}`}
-                >
-                  <div className="ops-toggle-card-head">
-                    <div className="ops-toggle-card-copy">
-                      <div className="ops-toggle-card-title-row">
-                        <strong>{name}</strong>
-                        {isChanged && (
-                          <span className="ops-draft-badge" role="status" title={savedTooltip}>
-                            <span className="ops-draft-dot" aria-hidden="true" />
-                            {labels.draftUnsaved}
-                          </span>
-                        )}
-                      </div>
-                      <p className="ops-toggle-card-desc">{familyCapability(row.family, labels)}</p>
-                    </div>
-                    <Switch
-                      size="sm"
-                      aria-label={`${name} ${labels.sellEnabled}`}
-                      checked={row.sell_enabled}
-                      disabled={save.isPending}
-                      onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
-                    />
-                  </div>
-                  <div className="ops-toggle-card-footer">
-                    <label className="ops-inline-metric">
-                      <span className="ops-inline-metric-label">{isZh ? '回收时间' : labels.reclaimHours}</span>
-                      <Input
-                        aria-label={`${name} ${labels.reclaimHours}`}
-                        className="ops-compact-number"
-                        controlSize="sm"
-                        type="number"
-                        min={0}
-                        disabled={save.isPending}
-                        value={String(row.reclaim_hours)}
-                        onChange={(event) => {
-                          const next = Number(event.target.value);
-                          edit(saved, 'reclaim_hours', Number.isFinite(next) && next >= 0 ? next : 0);
-                        }}
-                      />
-                      <span className="ops-inline-metric-unit">{isZh ? '小时' : 'h'}</span>
-                    </label>
-                    {isHostedRemoteFamily(row.family) ? (
-                      <label className="ops-inline-metric">
-                        <span className="ops-inline-metric-label">{isZh ? '外部自绑' : 'Self-bind'}</span>
-                        <Switch
-                          size="sm"
-                          aria-label={`${name} ${isZh ? '外部自绑' : 'Self-bind'}`}
-                          checked={row.bind_enabled !== false}
-                          disabled={save.isPending}
-                          onCheckedChange={(checked) => edit(saved, 'bind_enabled', checked)}
-                        />
-                      </label>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })}
+        <div className="ops-toggle-card-footer">
+          <label className="ops-inline-metric">
+            <span className="ops-inline-metric-label">{isZh ? '回收时间' : labels.reclaimHours}</span>
+            <Input
+              aria-label={`${name} ${labels.reclaimHours}`}
+              className="ops-compact-number"
+              controlSize="sm"
+              type="number"
+              min={0}
+              disabled={save.isPending}
+              value={String(row.reclaim_hours)}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                edit(saved, 'reclaim_hours', Number.isFinite(next) && next >= 0 ? next : 0);
+              }}
+            />
+            <span className="ops-inline-metric-unit">{isZh ? '小时' : 'h'}</span>
+          </label>
+          {isHostedRemoteFamily(row.family) ? (
+            <label className="ops-inline-metric">
+              <span className="ops-inline-metric-label">{isZh ? '外部自绑' : 'Self-bind'}</span>
+              <Switch
+                size="sm"
+                aria-label={`${name} ${isZh ? '外部自绑' : 'Self-bind'}`}
+                checked={row.bind_enabled !== false}
+                disabled={save.isPending}
+                onCheckedChange={(checked) => edit(saved, 'bind_enabled', checked)}
+              />
+            </label>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
+  const saveAction = (
+    <div className="flex flex-wrap items-center gap-2">
+      {hasChanges ? (
+        <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setDrafts({})}>
+          {labels.discardDraft}
+        </Button>
+      ) : null}
+      <Button
+        variant={hasChanges ? 'primary' : 'secondary'}
+        size={embedded ? 'sm' : 'md'}
+        loading={save.isPending}
+        disabled={enabled === undefined || catalog.isFetching || !hasChanges}
+        onClick={() => save.mutate()}
+      >
+        {labels.savePools}
+      </Button>
+    </div>
+  );
+
+  const sections = (
+    <>
+      <section className="panel supply-section-card" id="supply-section-pools">
+        {embedded ? (
+          <div className="supply-section-head">
+            <div className="supply-section-title">
+              <span className="supply-section-icon" aria-hidden="true">
+                <Inbox size={15} />
+              </span>
+              <h2>{text.navHubs.adminSupply === text.page['admin-remote-pools'] ? labels.inventory : (isZh ? '高级号池' : 'Advanced Mail Pools')}</h2>
+              <InfoTip wide text={labels.poolsDesc} />
+            </div>
+            <div className="supply-section-actions">{saveAction}</div>
           </div>
-        )}
+        ) : null}
+        <div className="supply-section-body">
+          <div className="ops-supply-banner" data-onboarding-target="admin-remote-pools">
+            <div className="ops-switch-copy" role="status">
+              {enabled !== undefined && <strong>{enabled ? labels.advancedOpen : labels.advancedClosed}</strong>}
+              <span>{planes.isFetching ? labels.checkingSupply : supplyStatus(enabled, savedOutlook, catalog, labels)}</span>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={planes.isFetching || catalog.isFetching}
+              disabled={save.isPending}
+              onClick={() => { void planes.refetch(); void catalog.refetch(); }}
+            >
+              {labels.refreshSupply}
+            </Button>
+          </div>
+          {families.length === 0 ? (
+            <EmptyState label={labels.empty} />
+          ) : (
+            <>
+              <div className={`ops-toggle-grid ${shouldFoldPresets ? 'supply-core-families-grid' : ''}`}>
+                {activeFamilies.map(renderFamilyCard)}
+              </div>
+
+              {presetFamilies.length > 0 ? (
+                <div className="supply-presets-drawer">
+                  <button
+                    type="button"
+                    className={`supply-presets-toggle ${presetsExpanded ? 'is-open' : ''}`}
+                    aria-expanded={presetsExpanded}
+                    onClick={() => setPresetsExpanded((open) => !open)}
+                  >
+                    <span className="supply-presets-toggle-left">
+                      <strong>{isZh ? `其他预设厂商 (${presetFamilies.length})` : `Other preset providers (${presetFamilies.length})`}</strong>
+                      <span className="supply-presets-preview">
+                        {presetFamilies
+                          .slice(0, 5)
+                          .map(({ row }) => remoteFamilyLabel(row.family, text))
+                          .join(' · ')}
+                        {presetFamilies.length > 5 ? ' …' : ''}
+                      </span>
+                      {presetDirtyCount > 0 ? (
+                        <span className="ops-draft-badge" role="status">
+                          <span className="ops-draft-dot" aria-hidden="true" />
+                          {isZh ? `${presetDirtyCount} 项未保存` : `${presetDirtyCount} unsaved`}
+                        </span>
+                      ) : null}
+                    </span>
+                    <ChevronDown size={15} className="supply-presets-chevron" aria-hidden="true" />
+                  </button>
+                  {presetsExpanded ? (
+                    <div className="ops-toggle-grid supply-presets-grid">
+                      {presetFamilies.map(renderFamilyCard)}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
       </section>
 
       <section className="panel admin-table-panel">
@@ -461,6 +530,21 @@ export function AdminRemotePoolsPage() {
           });
         }}
       />
+    </>
+  );
+
+  if (embedded) return sections;
+
+  return (
+    <AdminPageFrame
+      title={text.page['admin-remote-pools']}
+      description={labels.poolsDesc}
+      isLoading={planes.isLoading}
+      error={planes.isError && !planes.data ? new Error(labels.settingsUnverified) : null}
+      onRetry={() => planes.refetch()}
+      actions={saveAction}
+    >
+      {sections}
     </AdminPageFrame>
   );
 }

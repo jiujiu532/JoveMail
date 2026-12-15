@@ -9,11 +9,23 @@ export interface SwitchProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   defaultChecked?: boolean;
   onCheckedChange?: (checked: boolean) => void;
   size?: SwitchSize;
+  /** 慢请求（>300ms）时的轻脉动反馈，避免点击瞬间闪灰锁死（机制复刻 DawnUI 07-29）。 */
+  pending?: boolean;
 }
 
-/** 液态拉伸开关（Stretch Toggle）：基于双边 left/right 独立滞后过渡实现自然拉长与弹簧收圆 */
+/** 精密拉伸物理开关（机制复刻 DawnUI 04-18 Stretch Toggle + 07-29 Optimistic Switch）。 */
 export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch(
-  { className, checked, defaultChecked = false, onCheckedChange, onClick, disabled, size = 'md', ...props },
+  {
+    className,
+    checked,
+    defaultChecked = false,
+    onCheckedChange,
+    onClick,
+    disabled,
+    pending = false,
+    size = 'md',
+    ...props
+  },
   ref
 ) {
   const [internalChecked, setInternalChecked] = useState(defaultChecked);
@@ -35,12 +47,23 @@ export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch
       type="button"
       role="switch"
       aria-checked={isChecked}
+      aria-busy={pending || undefined}
       data-state={isChecked ? 'checked' : 'unchecked'}
-      className={cn('ui-switch', `ui-switch-${size}`, isChecked && 'ui-switch-checked', className)}
+      className={cn(
+        'ui-switch',
+        `ui-switch-${size}`,
+        isChecked && 'ui-switch-checked',
+        pending && 'ui-switch-pending',
+        className
+      )}
       disabled={disabled}
       onClick={handleClick}
       {...props}
     >
+      <span className="ui-switch-track-marks" aria-hidden="true">
+        <span className="ui-switch-mark-on" />
+        <span className="ui-switch-mark-off" />
+      </span>
       <span className="ui-switch-thumb" aria-hidden="true" />
     </button>
   );

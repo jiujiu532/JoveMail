@@ -120,17 +120,13 @@ describe('console navigation', () => {
     ]);
     for (const item of mainGroups[0].items) expect(item).not.toHaveProperty('items');
     expect(findHubByPage('admin-overview', zhCN)).toBeNull();
+    expect(findHubByPage('admin-mail-planes', zhCN)).toBeNull();
     expect(findHubByPage('admin-domain-rewards', zhCN)).toBeNull();
   });
 
-  it('maps all 21 tabs back to their hub in the specified order', () => {
+  it('maps all 18 tabs back to their hub in the specified order', () => {
     const hubs: [string, Page[], string[]][] = [
       ['套餐与账单', ['pricing', 'billing', 'redeem'], ['套餐定价', '订单与余额', 'CDK 兑换']],
-      [
-        '邮件供给',
-        ['admin-mail-planes', 'admin-remote-pools', 'admin-temp-mail-sources'],
-        ['功能开放', '高级号池', '公共邮箱源'],
-      ],
       [
         '域名与 DNS',
         ['admin-site-domains', 'admin-domains', 'admin-dns', 'dns-providers'],
@@ -158,18 +154,23 @@ describe('console navigation', () => {
       if (hub) ids.add(hub.id);
       for (const tab of tabs) expect(findHubByPage(tab, zhCN)).toEqual(hub);
     }
-    expect(ids.size).toBe(7);
+    expect(ids.size).toBe(6);
   });
 
-  it('lists each of the 35 pages exactly once with matching localized titles and hub labels', () => {
+  it('lists each of the 33 destinations once with matching localized titles and hub labels', () => {
+    const unifiedAdminPages = adminPages.filter(
+      (page) => page !== 'admin-remote-pools' && page !== 'admin-temp-mail-sources'
+    );
     for (const text of [zhCN, enUS]) {
       const entries = getCommandPaletteEntries(admin, text);
-      expect(entries).toHaveLength(35);
-      expect(new Set(pages(entries))).toEqual(new Set([...workspacePages, ...adminPages]));
-      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(21);
+      expect(entries).toHaveLength(33);
+      expect(new Set(pages(entries))).toEqual(new Set([...workspacePages, ...unifiedAdminPages]));
+      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(18);
       for (const entry of entries) {
         const hub = findHubByPage(entry.page, text);
-        expect(entry.label).toBe(pageTitle(entry.page, text));
+        const expectedLabel =
+          entry.page === 'admin-mail-planes' ? text.navHubs.adminSupply : pageTitle(entry.page, text);
+        expect(entry.label).toBe(expectedLabel);
         expect(entry.groupTitle).toBeTruthy();
         expect(entry.hubLabel).toBe(hub?.label);
         if (hub)
@@ -191,6 +192,9 @@ describe('console navigation', () => {
   });
 
   it('gates each mail plane in the sidebar and palette without hiding assets or admin pages', () => {
+    const unifiedAdminPages = adminPages.filter(
+      (page) => page !== 'admin-remote-pools' && page !== 'admin-temp-mail-sources'
+    );
     const cases: [MailPlaneNavFlags, Page[]][] = [
       [{ domainEnabled: false }, ['inbox']],
       [{ advancedEnabled: false }, ['advanced-mailboxes']],
@@ -209,7 +213,7 @@ describe('console navigation', () => {
       );
       const commands = getCommandPaletteEntries(admin, zhCN, planes);
       expect(new Set(pages(commands))).toEqual(
-        new Set([...workspacePages.filter((page) => !hidden.includes(page)), ...adminPages])
+        new Set([...workspacePages.filter((page) => !hidden.includes(page)), ...unifiedAdminPages])
       );
     }
   });
