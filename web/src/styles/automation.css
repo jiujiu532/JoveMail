@@ -3872,3 +3872,55 @@
     transition: none;
   }
 }
+
+/* ---- DNS 服务商工作台去套娃与精简空态覆盖 ---- */
+.dns-workbench-stack {
+  display: grid;
+  gap: 0.95rem;
+  min-width: 0;
+}
+
+.dns-stepper-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.dns-stepper-bar .dns-stepper {
+  flex: 1 1 auto;
+  padding: 0.3rem;
+  border-radius: 0.8rem;
+}
+
+.dns-stepper-help {
+  flex: 0 0 auto;
+}
+
+.dns-add-form.is-inline {
+  display: grid;
+  gap: 0.9rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+}
+
+.dns-section.is-collapsed-lock {
+  padding: 0.78rem 1rem;
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+  border-style: dashed;
+  opacity: 1;
+}
+
+.dns-section-head-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.85rem;
+  min-width: 0;
+}
+
+.dns-lock-hint {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+}

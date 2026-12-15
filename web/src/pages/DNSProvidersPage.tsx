@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Cloud,
   Layers3,
   Plus,
@@ -9,11 +10,12 @@ import {
   ShieldCheck,
   Trash2
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { api, postJSON } from '../api';
+import { ConsoleHubContext } from '../components/layout/ConsoleHubContext';
 import { ConfirmModal, EmptyState, InfoTip, SelectDropdown, StatusPill, TitleWithHelp } from '../components/shared';
-import { Button, PageHeader, Panel } from '../components/ui';
+import { Button, PageHeader } from '../components/ui';
 import type { HelpBlock } from '../lib/automationHelp';
 import { dnsErrorMessage } from '../lib/dnsErrors';
 import { useText } from '../locales';
@@ -59,6 +61,7 @@ const RECORD_TYPE_OPTIONS = RECORD_TYPES.map((t) => ({ value: t, label: t }));
 
 export function DNSProvidersPage() {
   const text = useText();
+  const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const help = useMemo<HelpBlock>(
     () => ({
@@ -112,7 +115,10 @@ export function DNSProvidersPage() {
     enabled: selectedProviderId !== '' && Boolean(zoneId || zoneName)
   });
 
-  const list = Array.isArray(providers.data) ? providers.data : [];
+  const list = useMemo(
+    () => (Array.isArray(providers.data) ? providers.data : []),
+    [providers.data]
+  );
   const sets = Array.isArray(changeSets.data) ? changeSets.data : [];
   const zoneList = Array.isArray(zones.data) ? zones.data : [];
   const currentRecords = Array.isArray(records.data) ? records.data : [];
@@ -269,38 +275,45 @@ export function DNSProvidersPage() {
 
   return (
     <div className="automation-page dns-page">
-      <Panel className="automation-panel dns-panel">
-        <PageHeader
-          title={<TitleWithHelp title={dns.title} help={help} />}
-        />
+      <div className="dns-workbench-stack">
+        {!inHub ? (
+          <PageHeader title={<TitleWithHelp title={dns.title} help={help} />} />
+        ) : null}
 
-        <nav className="dns-stepper" aria-label={dns.stepperAria}>
-          {[
-            { n: 1, label: dns.stepAccount },
-            { n: 2, label: dns.stepZone },
-            { n: 3, label: dns.stepRecords },
-            { n: 4, label: dns.stepPreview }
-          ].map((step) => (
-            <div key={step.n} className={`dns-step ${activeStep >= step.n ? 'is-active' : ''} ${activeStep > step.n ? 'is-done' : ''}`}>
-              <span className="dns-step-index">{activeStep > step.n ? <CheckCircle2 size={14} /> : step.n}</span>
-              <span className="dns-step-label">{step.label}</span>
+        <div className="dns-stepper-bar">
+          <nav className="dns-stepper" aria-label={dns.stepperAria}>
+            {[
+              { n: 1, label: dns.stepAccount },
+              { n: 2, label: dns.stepZone },
+              { n: 3, label: dns.stepRecords },
+              { n: 4, label: dns.stepPreview }
+            ].map((step) => (
+              <div key={step.n} className={`dns-step ${activeStep >= step.n ? 'is-active' : ''} ${activeStep > step.n ? 'is-done' : ''}`}>
+                <span className="dns-step-index">{activeStep > step.n ? <CheckCircle2 size={14} /> : step.n}</span>
+                <span className="dns-step-label">{step.label}</span>
+              </div>
+            ))}
+          </nav>
+          {inHub ? (
+            <div className="dns-stepper-help title-with-help">
+              <InfoTip wide text={`${help.summary} ${help.steps.join(' · ')}`} label={dns.title} />
             </div>
-          ))}
-        </nav>
+          ) : null}
+        </div>
 
         {/* Step 1: Accounts */}
         <section className="dns-section">
           <div className="dns-section-head">
             <div>
               <h3 className="dns-section-title page-title-with-tip">
-                <span>{dns.stepAccount}</span>
+                <span>{list.length === 0 && showAddAccount ? dns.addAccount : dns.stepAccount}</span>
                 <InfoTip wide text={dns.accountDesc} />
               </h3>
             </div>
             <Button
-              variant="secondary"
+              variant={showAddAccount ? 'ghost' : 'secondary'}
               size="sm"
-              leadingIcon={<Plus size={14} />}
+              leadingIcon={showAddAccount ? <ChevronUp size={14} /> : <Plus size={14} />}
               onClick={() => setShowAddAccount((v) => !v)}
             >
               {showAddAccount ? dns.collapse : dns.addAccount}
@@ -308,7 +321,7 @@ export function DNSProvidersPage() {
           </div>
 
           {showAddAccount ? (
-            <div className="dns-card dns-add-card">
+            <div className={`dns-add-form ${list.length > 0 ? 'dns-card dns-add-card' : 'is-inline'}`}>
               <div className="dns-field-grid">
                 <label className="dns-field">
                   <span>{dns.fieldProvider}</span>
@@ -343,11 +356,11 @@ export function DNSProvidersPage() {
                     <div className="dns-static-value">API Key + Secret</div>
                   </label>
                 )}
-                <label className="dns-field dns-field-wide">
+                <label className="dns-field">
                   <span>{dns.fieldDisplayName}</span>
                   <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
                 </label>
-                <label className="dns-field dns-field-wide">
+                <label className="dns-field">
                   <span>
                     {provider === 'spaceship' ? 'API Key' : authType === 'api_key' ? 'Global API Key' : 'API Token'}
                   </span>
@@ -367,9 +380,6 @@ export function DNSProvidersPage() {
                 ) : null}
               </div>
               <div className="dns-card-actions">
-                <Button variant="ghost" size="sm" onClick={() => setShowAddAccount(false)}>
-                  {text.common.cancel}
-                </Button>
                 <Button
                   variant="primary"
                   size="sm"
@@ -379,6 +389,11 @@ export function DNSProvidersPage() {
                 >
                   {dns.saveAccount}
                 </Button>
+                {list.length > 0 ? (
+                  <Button variant="ghost" size="sm" onClick={() => setShowAddAccount(false)}>
+                    {text.common.cancel}
+                  </Button>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -388,7 +403,7 @@ export function DNSProvidersPage() {
           ) : providers.isLoading ? (
             <EmptyState label={text.common.loading} />
           ) : list.length === 0 ? (
-            <div className="dns-empty-hint">{dns.emptyAccounts}</div>
+            !showAddAccount ? <div className="dns-empty-hint">{dns.emptyAccounts}</div> : null
           ) : (
             <div className="dns-account-grid" role="listbox" aria-label={dns.accountListAria}>
               {list.map((row) => {
@@ -427,39 +442,42 @@ export function DNSProvidersPage() {
         </section>
 
         {/* Step 2-3: Zone + records workspace */}
-        <section className={`dns-section ${!selectedProviderId ? 'is-disabled' : ''}`}>
+        <section className={`dns-section ${!selectedProviderId ? 'is-collapsed-lock' : ''}`}>
           <div className="dns-section-head">
-            <div>
+            <div className="dns-section-head-inline">
               <h3 className="dns-section-title page-title-with-tip">
                 <span>{dns.zoneAndRecords}</span>
                 <InfoTip wide text={dns.zoneAndRecordsDesc} />
               </h3>
+              {!selectedProviderId ? (
+                <span className="dns-lock-hint">{dns.pickAccountFirst}</span>
+              ) : null}
             </div>
-            <div className="dns-toolbar">
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon={<ShieldCheck size={14} />}
-                disabled={!selectedProviderId || validateProvider.isPending}
-                onClick={() => validateProvider.mutate()}
-              >
-                {dns.validate}
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon={<RefreshCw size={14} />}
-                disabled={!selectedProviderId || zones.isFetching}
-                onClick={() => queryClient.invalidateQueries({ queryKey: ['dns-provider-zones', selectedProviderId] })}
-              >
-                {dns.refreshZones}
-              </Button>
-            </div>
+            {selectedProviderId ? (
+              <div className="dns-toolbar">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<ShieldCheck size={14} />}
+                  disabled={validateProvider.isPending}
+                  onClick={() => validateProvider.mutate()}
+                >
+                  {dns.validate}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<RefreshCw size={14} />}
+                  disabled={zones.isFetching}
+                  onClick={() => queryClient.invalidateQueries({ queryKey: ['dns-provider-zones', selectedProviderId] })}
+                >
+                  {dns.refreshZones}
+                </Button>
+              </div>
+            ) : null}
           </div>
 
-          {!selectedProviderId ? (
-            <div className="dns-empty-hint">{dns.pickAccountFirst}</div>
-          ) : (
+          {!selectedProviderId ? null : (
             <>
               <div className="dns-zone-bar">
                 <label className="dns-field">
@@ -727,22 +745,23 @@ export function DNSProvidersPage() {
         </section>
 
         {/* Step 4 history */}
-        <section className="dns-section">
+        <section className={`dns-section ${!changeSets.isLoading && !changeSets.isError && sets.length === 0 ? 'is-collapsed-lock' : ''}`}>
           <div className="dns-section-head">
-            <div>
+            <div className="dns-section-head-inline">
               <h3 className="dns-section-title page-title-with-tip">
                 <span>{dns.changeSetsTitle}</span>
                 <InfoTip wide text={dns.changeSetsDesc} />
               </h3>
+              {!changeSets.isLoading && !changeSets.isError && sets.length === 0 ? (
+                <span className="dns-lock-hint">{dns.emptyChangeSets}</span>
+              ) : null}
             </div>
           </div>
           {changeSets.isError ? (
             <EmptyState label={dnsErrorMessage(changeSets.error, text)} />
           ) : changeSets.isLoading ? (
             <EmptyState label={text.common.loading} />
-          ) : sets.length === 0 ? (
-            <div className="dns-empty-hint">{dns.emptyChangeSets}</div>
-          ) : (
+          ) : sets.length === 0 ? null : (
             <div className="dns-changeset-list">
               {sets.map((row) => (
                 <div key={row.id} className="dns-changeset-row">
@@ -767,7 +786,7 @@ export function DNSProvidersPage() {
             </div>
           )}
         </section>
-      </Panel>
+      </div>
       <ConfirmModal
         open={applyConfirm != null}
         title={dns.confirmApplyTitle}

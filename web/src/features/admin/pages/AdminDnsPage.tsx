@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2, Play, RefreshCw, Save, ShieldAlert } from 'lucide-react';
+import { Clock3, Loader2, Play, RefreshCw, Save, ShieldAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useText } from '../../../locales';
@@ -8,8 +8,8 @@ import { notifySuccess } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useDirtyNavigationGuard } from '../../../hooks/useDirtyNavigationGuard';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, InfoTip, PaginationControls } from '../../../components/shared';
-import { Switch } from '../../../components/ui';
+import { DataTable, IconButton, InfoTip, PaginationControls } from '../../../components/shared';
+import { Button, Switch } from '../../../components/ui';
 import type { DomainCheckSettings } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { SeverityPill } from '../components/SeverityPill';
@@ -126,59 +126,75 @@ export function AdminDnsPage() {
     saveSettings.mutate(payload);
   };
 
-  const refreshDns = () => {
-    invalidateDnsQueries();
-  };
-
   return (
-    <AdminPageFrame
-      title={text.page['admin-dns']}
-      actions={(
-        <button className="btn-secondary" onClick={refreshDns} disabled={isRefreshing} aria-label={text.admin.refresh}>
-          <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
-          {text.admin.refresh}
-        </button>
-      )}
-    >
-      <section className="panel admin-table-panel" id="admin-dns-check">
-        <div className="panel-header admin-panel-header">
-          <div>
+    <AdminPageFrame title={text.page['admin-dns']}>
+      <section className="panel admin-dns-workbench" id="admin-dns-check">
+        <div className="admin-dns-workbench-head">
+          <div className="admin-dns-head-meta">
             <h2>{text.admin.dnsCheck.title}</h2>
-            <p>
-              {lastRun ? `${domainCheckStatusLabel(lastRun.status)} / ${lastRun.checked}/${lastRun.total}` : text.admin.dnsCheck.noRunsYet}
-              {domainCheckSettings.data?.next_run_at ? ` / ${text.admin.dnsCheck.nextRun} ${relativeTime(domainCheckSettings.data.next_run_at)}` : ''}
-            </p>
+            <div className="admin-dns-status-pills">
+              {lastRun ? (
+                <span className="admin-toolbar-stat-chip">
+                  <span
+                    className={`admin-toolbar-stat-dot ${lastRun.status === 'failed' ? 'is-bad' : lastRun.status === 'running' ? 'is-warn' : 'is-ok'}`}
+                    aria-hidden="true"
+                  />
+                  <span>{domainCheckStatusLabel(lastRun.status)}</span>
+                  <span className="font-mono text-[var(--muted)]">{lastRun.checked}/{lastRun.total}</span>
+                </span>
+              ) : (
+                <span className="admin-toolbar-stat-chip">{text.admin.dnsCheck.noRunsYet}</span>
+              )}
+              {domainCheckSettings.data?.next_run_at ? (
+                <span className="admin-toolbar-stat-chip">
+                  <Clock3 size={12} aria-hidden="true" />
+                  <span>{text.admin.dnsCheck.nextRun} {relativeTime(domainCheckSettings.data.next_run_at)}</span>
+                </span>
+              ) : null}
+            </div>
           </div>
-          <div className="table-actions">
-            <button
+
+          <div className="admin-dns-head-actions">
+            <Button
               ref={saveButtonRef}
-              className="btn-secondary"
+              size="sm"
+              variant={hasSettingsChanges ? 'primary' : 'secondary'}
               type="button"
               onClick={submitSettings}
               disabled={saveSettings.isPending || domainCheckSettings.isError || !hasSettingsChanges}
               title={domainCheckSettings.isError ? text.admin.dnsCheck.settingsError : !hasSettingsChanges ? text.admin.dnsCheck.saved : undefined}
               aria-label={text.admin.dnsCheck.save}
               aria-busy={saveSettings.isPending ? 'true' : undefined}
+              leadingIcon={saveSettings.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
             >
-              {saveSettings.isPending ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Save size={15} aria-hidden="true" />}
               {text.admin.dnsCheck.save}
-            </button>
-            <button
+            </Button>
+            <Button
               ref={runButtonRef}
-              className="btn-secondary"
+              size="sm"
+              variant={hasSettingsChanges ? 'secondary' : 'primary'}
               type="button"
               onClick={() => runCheck.mutate()}
               disabled={runCheck.isPending || hasRunningCheck}
               aria-label={text.admin.dnsCheck.run}
               aria-busy={runCheck.isPending ? 'true' : undefined}
+              leadingIcon={runCheck.isPending ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
             >
-              {runCheck.isPending ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
               {text.admin.dnsCheck.run}
-            </button>
+            </Button>
+            <IconButton
+              title={text.admin.refresh}
+              onClick={invalidateDnsQueries}
+              disabled={isRefreshing}
+              className={isRefreshing ? 'is-pending' : ''}
+            >
+              <RefreshCw size={15} />
+            </IconButton>
           </div>
         </div>
+
         {domainCheckSettings.isError && (
-          <div className="admin-risk admin-risk-warning" role="alert" style={{ marginBottom: '0.9rem' }}>
+          <div className="admin-risk admin-risk-warning" role="alert" style={{ margin: '0.85rem 1.1rem 0' }}>
             <ShieldAlert size={16} />
             <span><small>{queryErrorMessage(domainCheckSettings.error, text.admin.dnsCheck.settingsError)}</small></span>
             <button className="btn-ghost btn-sm" type="button" onClick={() => domainCheckSettings.refetch()} disabled={domainCheckSettings.isFetching}>
@@ -186,9 +202,10 @@ export function AdminDnsPage() {
             </button>
           </div>
         )}
-        <div className="admin-dns-grid">
+
+        <div className="admin-dns-grid admin-dns-workbench-body">
           <div className="admin-dns-settings" aria-busy={domainCheckSettings.isLoading ? 'true' : undefined}>
-            <div className="dns-form-row">
+            <div className="admin-dns-toggle-strip">
               <div className="toggle-row">
                 <span className="toggle-row-label">
                   {text.admin.dnsCheck.enabled}
@@ -262,9 +279,10 @@ export function AdminDnsPage() {
                 {text.admin.dnsCheck.resolvers}
                 <InfoTip text={text.admin.dnsCheck.resolversDesc} />
               </span>
-              <textarea className="input-textarea" rows={4} value={settingsForm.resolvers} onChange={(event) => setSettingsForm((current) => ({ ...current, resolvers: event.target.value }))} />
+              <textarea className="input-textarea font-mono text-xs" rows={4} value={settingsForm.resolvers} onChange={(event) => setSettingsForm((current) => ({ ...current, resolvers: event.target.value }))} />
             </label>
           </div>
+
           <div className="admin-dns-runs">
             <DataTable
               ariaLabel={text.admin.dnsCheck.title}
@@ -292,23 +310,25 @@ export function AdminDnsPage() {
                   relativeTime(run.started_at),
                   domainCheckTriggerLabel(run.trigger),
                   <SeverityPill severity={run.status === 'failed' ? 'critical' : run.status === 'running' ? 'warning' : 'ok'}>{domainCheckStatusLabel(run.status)}</SeverityPill>,
-                  `${run.checked}/${run.total}`,
-                  String(run.passed),
-                  String(run.failed),
-                  domainCheckDuration(run)
+                  <span className="font-mono tabular-nums">{run.checked}/{run.total}</span>,
+                  <span className="font-mono tabular-nums">{run.passed}</span>,
+                  <span className="font-mono tabular-nums">{run.failed}</span>,
+                  <span className="font-mono tabular-nums">{domainCheckDuration(run)}</span>
                 ]
               }))}
             />
-            <PaginationControls
-              page={runsPage?.page || dnsRunsUrlState.page}
-              totalPages={runsPage?.total_pages || 1}
-              totalItems={runsPage?.total}
-              onPageChange={dnsRunsUrlState.setPage}
-              rowsPerPage={dnsRunsUrlState.pageSize}
-              rowsPerPageOptions={[10, 20, 50]}
-              onRowsPerPageChange={dnsRunsUrlState.setPageSize}
-              rowsPerPageLabel={text.common.rowsPerPage}
-            />
+            <div className="admin-dns-runs-pager">
+              <PaginationControls
+                page={runsPage?.page || dnsRunsUrlState.page}
+                totalPages={runsPage?.total_pages || 1}
+                totalItems={runsPage?.total}
+                onPageChange={dnsRunsUrlState.setPage}
+                rowsPerPage={dnsRunsUrlState.pageSize}
+                rowsPerPageOptions={[10, 20, 50]}
+                onRowsPerPageChange={dnsRunsUrlState.setPageSize}
+                rowsPerPageLabel={text.common.rowsPerPage}
+              />
+            </div>
           </div>
         </div>
       </section>

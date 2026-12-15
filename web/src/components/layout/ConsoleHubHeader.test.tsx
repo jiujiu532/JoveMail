@@ -281,16 +281,13 @@ describe('ConsoleHubHeader', () => {
         expect(actions?.textContent).toContain(text.adminPlaceholders.savePools);
       if (
         [
-          'admin-domains',
-          'admin-dns',
           'admin-quota-alerts',
-          'admin-site-domains',
           'admin-orders',
         ].includes(page)
       ) {
         expect(actions?.querySelector('button')).toBeTruthy();
       }
-      if (['admin-share-links', 'admin-webhooks', 'admin-audit'].includes(page)) {
+      if (['admin-domains', 'admin-dns', 'admin-site-domains', 'admin-share-links', 'admin-webhooks', 'admin-audit'].includes(page)) {
         expect(panel().querySelector('.admin-page-header')).toBeNull();
       }
     }

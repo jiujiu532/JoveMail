@@ -2366,3 +2366,136 @@ button.admin-summary-metric {
 .supply-presets-grid {
   padding: 0.2rem 0.9rem 0.9rem;
 }
+
+/* ============================================================================
+   域名与 DNS 统一台账 & DNS 检查工作台（去顶部空行刷新，齐平清爽三段式）
+   ============================================================================ */
+
+.admin-ledger-stack {
+  display: grid;
+  gap: 0.95rem;
+  min-width: 0;
+}
+
+.admin-ledger-stack > .console-list-table-box {
+  flex: none;
+  min-width: 0;
+  min-height: auto;
+  overflow: hidden;
+}
+
+.admin-ledger-stack > .console-list-table-box .data-table-shell {
+  flex: none;
+  min-height: auto;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.admin-toolbar-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 1.95rem;
+  padding: 0 0.62rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: color-mix(in srgb, var(--soft) 68%, var(--panel));
+  color: var(--foreground);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.admin-toolbar-stat-dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.admin-toolbar-stat-dot.is-ok {
+  background: var(--good);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 16%, transparent);
+}
+
+.admin-toolbar-stat-dot.is-warn {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent);
+}
+
+.admin-toolbar-stat-dot.is-bad {
+  background: var(--bad);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent);
+}
+
+.admin-dns-workbench {
+  padding: 0;
+  overflow: hidden;
+}
+
+.admin-dns-workbench-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 0.95rem 1.15rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+}
+
+.admin-dns-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.85rem;
+  min-width: 0;
+}
+
+.admin-dns-head-meta h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.admin-dns-status-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.admin-dns-head-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.admin-dns-workbench-body {
+  padding: 1.1rem 1.15rem 1.15rem;
+}
+
+.admin-dns-toggle-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  padding: 0.55rem 0.78rem;
+  border-radius: 0.68rem;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+}
+
+.admin-dns-toggle-strip .toggle-row {
+  padding: 0.22rem 0;
+}
+
+.admin-dns-toggle-strip .toggle-row + .toggle-row {
+  padding-top: 0.48rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.admin-dns-runs-pager {
+  margin-top: 0.65rem;
+}
