@@ -1,12 +1,13 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CheckCircle, ChevronDown, ChevronRight, Copy, Eye, KeyRound, Loader2, Pencil, Save, Search, Trash2, UserCog } from 'lucide-react';
+import { Ban, CheckCircle, ChevronDown, ChevronRight, Copy, Eye, KeyRound, Loader2, Pencil, Save, Search, SearchX, Trash2, UserCog, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import type { APIKey, PaginatedResponse, PlanDTO, SystemQuotaSettings, User } from '../api';
 import { api, patchJSON, postJSON } from '../api';
 import { roleText, useText } from '../locales';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
+import { useAppStore } from '../store';
 import { boolBadge, formatAPIKeyExpiry, relativeTime } from '../lib/display';
 import { copy as copyText } from '../lib/clipboard';
 import { displayName, displaySubtitle } from '../lib/userDisplay';
@@ -33,6 +34,7 @@ type UserTableFilters = {
 export function UsersPage({ currentUser }: { currentUser: User }) {
   const queryClient = useQueryClient();
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const publicDomainLimitId = useId();
   const userDailyLimitId = useId();
   const requirePublicDomainSwitchId = useId();
@@ -46,6 +48,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     search,
     setSearch,
     filters,
+    setFilters,
     setFilter
   } = useTableUrlState<UserTableFilters>({
     defaultPageSize: 20,
@@ -60,6 +63,28 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   const deferredSearch = useDeferredValue(search.trim());
   const roleFilter = filters.role;
   const statusFilter = filters.status;
+  const hasActiveUserFilters = roleFilter !== 'all' || statusFilter !== 'all';
+  const hasActiveUserQuery = Boolean(search.trim()) || hasActiveUserFilters;
+  const [pendingFilterReset, setPendingFilterReset] = useState(false);
+
+  // useTableUrlState 的 setSearch / setFilters 各自基于当前渲染闭包写回全量状态，双条件同时清空需分步提交
+  useEffect(() => {
+    if (!pendingFilterReset) return;
+    setPendingFilterReset(false);
+    setFilters({ role: 'all', status: 'all' }, 'replace');
+  }, [pendingFilterReset, setFilters]);
+
+  const resetUserQuery = () => {
+    const hasSearch = Boolean(search.trim());
+    if (hasSearch && hasActiveUserFilters) {
+      setSearch('', 'replace');
+      setPendingFilterReset(true);
+    } else if (hasSearch) {
+      setSearch('', 'replace');
+    } else if (hasActiveUserFilters) {
+      setFilters({ role: 'all', status: 'all' }, 'replace');
+    }
+  };
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
   const [expandedUserIds, setExpandedUserIds] = useState<number[]>([]);
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -364,6 +389,20 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
             hiddenLabel={text.common.noColumnsSelected}
             showAllColumnsLabel={text.common.showAllColumns}
             emptyLabel={text.users.empty}
+            emptyTone={hasActiveUserQuery ? 'neutral' : 'accent'}
+            emptyIcon={hasActiveUserQuery ? <SearchX size={18} strokeWidth={1.65} /> : <Users size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              hasActiveUserQuery
+                ? (isZh ? '当前搜索或筛选条件下没有匹配的用户。' : 'No users match the current search or filters.')
+                : text.users.desc
+            }
+            emptyAction={
+              hasActiveUserQuery ? (
+                <button className="btn-ghost" type="button" onClick={resetUserQuery}>
+                  {text.common.reset}
+                </button>
+              ) : undefined
+            }
             loading={users.isLoading}
             loadingLabel={text.common.loading}
             error={users.isError}
@@ -555,8 +594,10 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
 
 function UserApiKeysPanel({ user }: { user: User }) {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search.trim());
+  const hasActiveKeySearch = Boolean(search.trim());
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [revealedKeys, setRevealedKeys] = useState<Record<number, string>>({});
@@ -645,6 +686,27 @@ function UserApiKeysPanel({ user }: { user: User }) {
         stickyActions={false}
         columns={keyColumns}
         emptyLabel={text.apiKeys.empty}
+        emptyTone="neutral"
+        emptyIcon={hasActiveKeySearch ? <SearchX size={18} strokeWidth={1.65} /> : <KeyRound size={18} strokeWidth={1.65} />}
+        emptyDescription={
+          hasActiveKeySearch
+            ? (isZh ? '没有匹配当前关键词的 API 密钥。' : 'No API keys match the current search.')
+            : (isZh ? '该用户暂未创建 API 密钥。' : 'This user has not created any API keys yet.')
+        }
+        emptyAction={
+          hasActiveKeySearch ? (
+            <button
+              className="btn-ghost"
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setPage(1);
+              }}
+            >
+              {text.common.reset}
+            </button>
+          ) : undefined
+        }
         loading={keys.isLoading}
         loadingLabel={text.common.loading}
         error={keys.isError}

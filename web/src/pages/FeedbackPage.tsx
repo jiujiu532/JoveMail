@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, MessageSquarePlus, RefreshCw, Send } from 'lucide-react';
+import { ArrowLeft, MessageSquare, MessageSquarePlus, MessagesSquare, RefreshCw, SearchX, Send } from 'lucide-react';
 import { EmptyState, SegmentedTabs } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { createFeedbackTicket, getFeedbackTicket, listFeedbackTickets, replyFeedbackTicket } from '../features/feedback/feedbackApi';
@@ -185,7 +185,27 @@ export function FeedbackPage() {
           {tickets.isLoading ? (
             <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
           ) : filteredList.length === 0 ? (
-            <EmptyState variant="quiet" label={text.feedback.empty} />
+            statusFilter !== 'all' && list.length > 0 ? (
+              <EmptyState
+                variant="box"
+                compact
+                tone="neutral"
+                icon={<SearchX size={18} strokeWidth={1.65} />}
+                label={text.feedback.empty}
+                action={(
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setStatusFilter('all')}>
+                    {text.feedback.filterAll}
+                  </Button>
+                )}
+              />
+            ) : (
+              <EmptyState
+                variant="box"
+                compact
+                icon={<MessageSquare size={18} strokeWidth={1.65} />}
+                label={text.feedback.empty}
+              />
+            )
           ) : (
             <ul className="feedback-ticket-list">
               {filteredList.map((ticket) => (
@@ -220,7 +240,12 @@ export function FeedbackPage() {
 
         <Panel className="automation-panel feedback-detail-panel">
           {selectedId == null ? (
-            <EmptyState variant="fill" label={text.feedback.pickTicket} />
+            <EmptyState
+              variant="fill"
+              tone="neutral"
+              icon={<MessagesSquare size={18} strokeWidth={1.65} />}
+              label={text.feedback.pickTicket}
+            />
           ) : (
             <>
               <button
@@ -257,7 +282,12 @@ export function FeedbackPage() {
                   adminLabel={text.feedback.admin}
                 />
               ) : (
-                <EmptyState variant="quiet" label={text.feedback.empty} />
+                <EmptyState
+                  variant="quiet"
+                  tone="neutral"
+                  icon={<MessageSquare size={14} strokeWidth={1.65} />}
+                  label={text.feedback.empty}
+                />
               )}
 
               {thread?.status === 'open' ? (

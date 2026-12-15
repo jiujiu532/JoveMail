@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Download, Plus, RefreshCw, X } from 'lucide-react';
+import { Copy, Download, Plus, RefreshCw, SearchX, Ticket, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO } from '../../../api';
 import { api, quotaDimensionLabelKey } from '../../../api';
@@ -22,6 +22,7 @@ import { copy } from '../../../lib/clipboard';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
+import { useAppStore } from '../../../store';
 import { createAdminCDKs, listAdminCDKs, voidAdminCDK } from '../../cdk/api';
 import type { AdminCDKCreatedDTO, CDKCodeType, CreateCDKPayload } from '../../cdk/types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
@@ -55,6 +56,7 @@ function downloadCodesTxt(items: AdminCDKCreatedDTO[]) {
 
 export function AdminCdkPage() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('');
@@ -133,6 +135,13 @@ export function AdminCdkPage() {
     };
   });
 
+  const hasActiveFilter = typeFilter !== '' || statusFilter !== '';
+  const resetFilter = () => {
+    setTypeFilter('');
+    setStatusFilter('');
+    setPage(1);
+  };
+
   return (
     <AdminPageFrame
       title={text.page['admin-cdk']}
@@ -196,6 +205,20 @@ export function AdminCdkPage() {
           ariaLabel={text.page['admin-cdk']}
           density="compact"
           emptyLabel={text.adminCdk.empty}
+          emptyTone={hasActiveFilter ? 'neutral' : 'accent'}
+          emptyIcon={hasActiveFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Ticket size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            hasActiveFilter
+              ? (isZh ? '当前类型或状态筛选下没有匹配的兑换码。' : 'No redeem codes match the current type or status filter.')
+              : text.adminCdk.desc
+          }
+          emptyAction={
+            hasActiveFilter ? (
+              <button className="btn-ghost" type="button" onClick={resetFilter}>
+                {text.common.reset}
+              </button>
+            ) : undefined
+          }
           loading={list.isLoading}
           loadingLabel={text.common.loading}
           error={list.isError}

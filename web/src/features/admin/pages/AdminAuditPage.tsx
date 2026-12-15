@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { useContext, useMemo, useState } from 'react';
-import { RefreshCw, Search } from 'lucide-react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import { RefreshCw, ScrollText, Search, SearchX } from 'lucide-react';
 import { api } from '../../../api';
 import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AuditLog, AuditLogPage } from '../../../types';
 import { relativeTime } from '../../../lib/display';
 import { currentText, useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
+import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { DataTable, DataTableToolbar, DataTableViewOptions, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
@@ -100,6 +101,7 @@ export function AdminAuditPage() {
 
 export function AdminAuditLog() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const inHub = useContext(ConsoleHubContext);
   const {
     page: auditPage,
@@ -109,6 +111,7 @@ export function AdminAuditLog() {
     search: auditSearch,
     setSearch: setAuditSearch,
     filters: auditFilters,
+    setFilters: setAuditFilters,
     setFilter: setAuditFilter
   } = useTableUrlState<AuditLogFilters>({
     defaultPageSize: 20,
@@ -126,6 +129,33 @@ export function AdminAuditLog() {
     pageSizeOptions: AUDIT_PAGE_SIZE_OPTIONS
   });
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
+  const auditDefaults = defaultAuditFilters();
+  const hasActiveAuditFilters =
+    auditFilters.category !== auditDefaults.category ||
+    auditFilters.severity !== auditDefaults.severity ||
+    auditFilters.action !== auditDefaults.action ||
+    auditFilters.targetType !== auditDefaults.targetType;
+  const hasActiveAuditQuery = Boolean(auditSearch.trim()) || hasActiveAuditFilters;
+  const [pendingFilterReset, setPendingFilterReset] = useState(false);
+
+  // useTableUrlState 的 setSearch / setFilters 各自基于当前渲染闭包写回全量状态，双条件同时清空需分步提交
+  useEffect(() => {
+    if (!pendingFilterReset) return;
+    setPendingFilterReset(false);
+    setAuditFilters(defaultAuditFilters(), 'replace');
+  }, [pendingFilterReset, setAuditFilters]);
+
+  const resetAuditQuery = () => {
+    const hasSearch = Boolean(auditSearch.trim());
+    if (hasSearch && hasActiveAuditFilters) {
+      setAuditSearch('', 'replace');
+      setPendingFilterReset(true);
+    } else if (hasSearch) {
+      setAuditSearch('', 'replace');
+    } else if (hasActiveAuditFilters) {
+      setAuditFilters(defaultAuditFilters(), 'replace');
+    }
+  };
 
   const auditLogs = useQuery({
     queryKey: queryKeys.admin.auditLogs(auditFilters, auditSearch, auditPage, auditPerPage),
@@ -328,6 +358,20 @@ export function AdminAuditLog() {
       <DataTable
         ariaLabel={text.admin.auditLogs.title}
         emptyLabel={text.admin.auditLogs.empty}
+        emptyTone={hasActiveAuditQuery ? 'neutral' : 'accent'}
+        emptyIcon={hasActiveAuditQuery ? <SearchX size={18} strokeWidth={1.65} /> : <ScrollText size={18} strokeWidth={1.65} />}
+        emptyDescription={
+          hasActiveAuditQuery
+            ? (isZh ? '当前搜索或筛选条件下没有匹配的审计日志。' : 'No audit logs match the current search or filters.')
+            : text.admin.auditLogs.desc
+        }
+        emptyAction={
+          hasActiveAuditQuery ? (
+            <button className="btn-ghost" type="button" onClick={resetAuditQuery}>
+              {text.common.reset}
+            </button>
+          ) : undefined
+        }
         loading={auditLogs.isLoading}
         loadingLabel={text.common.loading}
         error={auditLogs.isError}

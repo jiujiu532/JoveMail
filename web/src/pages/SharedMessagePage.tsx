@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useReducedMotion } from 'framer-motion';
-import { LockKeyhole, Mail, Paperclip, Unlock } from 'lucide-react';
+import { FileText, LockKeyhole, Mail, MailOpen, Paperclip, Unlock } from 'lucide-react';
 import { toast } from 'sonner';
 import type {
   AttachmentMetadata,
@@ -99,7 +99,7 @@ export function SharedMessagePage({ token }: { token: string }) {
           <SharedMailbox token={token} data={data} accessKey={mailboxKey} />
         ) : (
           <section className="panel shared-panel">
-            <EmptyState label={text.shared.notFound} />
+            <EmptyState tone="error" label={text.shared.notFound} />
           </section>
         )}
       </section>
@@ -211,7 +211,7 @@ function SharedMailbox({ token, data, accessKey }: { token: string; data: Public
           <code>{email}</code>
         </div>
         {messages.isError ? (
-          <EmptyState label={errorMessage(messages.error, text)} />
+          <EmptyState variant="fill" tone="error" label={errorMessage(messages.error, text)} />
         ) : (
           <MessageList
             text={text}
@@ -276,7 +276,18 @@ function SharedMailboxMessageDetail({
       </aside>
     );
   }
-  if (!message) return <aside className="panel mail-detail-panel mail-detail-empty text-sm text-[var(--muted)]">{text.inbox.selectMessage}</aside>;
+  if (!message) {
+    return (
+      <aside className="panel mail-detail-panel mail-detail-empty">
+        <EmptyState
+          variant="fill"
+          tone="neutral"
+          icon={<MailOpen size={18} strokeWidth={1.65} />}
+          label={text.inbox.selectMessage}
+        />
+      </aside>
+    );
+  }
   const code = extractCode(message);
   const hasHtml = Boolean(message.html_content?.trim());
 
@@ -312,7 +323,11 @@ function SharedMailboxMessageDetail({
       ) : message.text_content ? (
         <div className="message-rendered-text">{message.text_content}</div>
       ) : (
-        <EmptyState label={text.shared.noContent} />
+        <EmptyState
+          tone="neutral"
+          icon={<FileText size={18} strokeWidth={1.65} />}
+          label={text.shared.noContent}
+        />
       )}
     </aside>
   );
@@ -351,7 +366,7 @@ function SharedMessageDetailSkeleton({ label }: { label: string }) {
 function RetryState({ label, actionLabel, onRetry }: { label: string; actionLabel: string; onRetry: () => void }) {
   return (
     <div className="grid gap-3 place-items-center text-center" role="alert">
-      <EmptyState label={label} />
+      <EmptyState tone="error" label={label} />
       <button className="btn-secondary btn-sm" type="button" onClick={onRetry}>
         {actionLabel}
       </button>

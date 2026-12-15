@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Inbox } from 'lucide-react';
+import { ChevronDown, Inbox, Layers, Mail, MousePointerClick } from 'lucide-react';
 import { toast } from 'sonner';
 import type { MailPlaneFamily, MailPlanes, MessageSummary, PaginatedResponse } from '../../../api';
 import { patchJSON } from '../../../api';
@@ -308,7 +308,11 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
             </Button>
           </div>
           {families.length === 0 ? (
-            <EmptyState label={labels.empty} />
+            <EmptyState
+              label={labels.empty}
+              icon={<Layers size={18} strokeWidth={1.65} />}
+              description={labels.poolsDesc}
+            />
           ) : (
             <>
               <div className={`ops-toggle-grid ${shouldFoldPresets ? 'supply-core-families-grid' : ''}`}>
@@ -366,6 +370,12 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
           ariaLabel={text.adminPlaceholders.inventory}
           density="compact"
           emptyLabel={text.adminPlaceholders.inventoryEmpty}
+          emptyIcon={<Layers size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            isZh
+              ? '当前页暂无可展示的号池库存，可切换分页或导入库存后查看。'
+              : 'No pool inventory records on this page yet. Switch pages or import inventory.'
+          }
           loading={inventory.isLoading}
           loadingLabel={text.common.loading}
           error={inventory.isError}
@@ -448,6 +458,12 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
             ariaLabel={text.adminPlaceholders.screenDelete}
             density="compact"
             emptyLabel={text.inbox.empty}
+            emptyIcon={<Mail size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              isZh
+                ? '该库存邮箱当前没有可筛删的同步邮件。'
+                : 'No synced messages available to screen in this inventory mailbox.'
+            }
             loading={messages.isLoading}
             loadingLabel={text.common.loading}
             error={messages.isError}
@@ -505,7 +521,12 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
           />
         </section>
       ) : (
-        <EmptyState variant="quiet" label={text.adminPlaceholders.pickInventoryRow} />
+        <EmptyState
+          variant="quiet"
+          tone="neutral"
+          icon={<MousePointerClick size={15} strokeWidth={1.65} />}
+          label={text.adminPlaceholders.pickInventoryRow}
+        />
       )}
 
       <ConfirmModal

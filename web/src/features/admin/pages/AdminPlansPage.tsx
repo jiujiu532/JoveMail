@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, SquarePen, X } from 'lucide-react';
+import { Layers, Plus, RefreshCw, SquarePen, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO, PlanQuotaValues } from '../../../api';
 import { api, patchJSON, postJSON } from '../../../api';
@@ -305,6 +305,8 @@ export function AdminPlansPage() {
           ariaLabel={text.admin.plans.title}
           density="compact"
           emptyLabel={text.admin.plans.empty}
+          emptyIcon={<Layers size={18} strokeWidth={1.65} />}
+          emptyDescription={text.admin.plans.desc}
           loading={plans.isLoading}
           loadingLabel={text.common.loading}
           error={plans.isError}

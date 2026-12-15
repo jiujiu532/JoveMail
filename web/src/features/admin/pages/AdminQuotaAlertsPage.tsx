@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, ShieldCheck } from 'lucide-react';
 import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
@@ -19,6 +19,7 @@ const QUOTA_ALERT_PAGE_SIZE_OPTIONS = [8, 20, 50] as const;
 
 export function AdminQuotaAlertsPage() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
   const setPage = useAppStore((state) => state.setPage);
   const quotaAlertsUrlState = useTableUrlState({
@@ -56,6 +57,13 @@ export function AdminQuotaAlertsPage() {
           ariaLabel={text.admin.quotaAlerts.title}
           density="compact"
           emptyLabel={text.admin.quotaAlerts.empty}
+          emptyTone="ok"
+          emptyIcon={<ShieldCheck size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            isZh
+              ? '当前所有用户与域名均在安全配额内。'
+              : 'All users and domains are currently within safe quota limits.'
+          }
           loading={quotaAlerts.isLoading}
           loadingLabel={text.common.loading}
           error={quotaAlerts.isError}

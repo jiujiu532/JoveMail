@@ -6,6 +6,7 @@ import {
   Copy,
   Eraser,
   FlaskConical,
+  Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -651,9 +652,9 @@ export function ExtractorRulesPage() {
           </div>
 
           {rules.isError ? (
-            <EmptyState label={rules.error.message} />
+            <EmptyState tone="error" label={rules.error.message} />
           ) : rules.isLoading ? (
-            <EmptyState label={text.common.loading} />
+            <EmptyState tone="neutral" icon={<Loader2 size={18} className="animate-spin" />} label={text.common.loading} />
           ) : list.length === 0 ? (
             <div className="extractor-empty-card" role="status" aria-live="polite">
               <span className="extractor-empty-badge" aria-hidden="true">

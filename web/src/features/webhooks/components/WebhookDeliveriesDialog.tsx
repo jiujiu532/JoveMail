@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X } from 'lucide-react';
+import { Send, X } from 'lucide-react';
 import type { WebhookDeliveryDTO, WebhookEndpointDTO } from '../types';
 import { useWebhookDeliveriesQuery } from '../queries';
 import { useText } from '../../../locales';
@@ -37,6 +37,8 @@ export function WebhookDeliveriesDialog({ endpoint, onClose }: WebhookDeliveries
         <DataTable
           ariaLabel={text.webhooks.deliveriesTitle}
           density="compact"
+          loading={deliveries.isLoading}
+          loadingLabel={text.common.loading}
           columns={[
             { key: 'delivery', header: text.webhooks.delivery, minWidth: '12rem' },
             { key: 'event', header: text.webhooks.event, width: '10rem' },
@@ -46,7 +48,9 @@ export function WebhookDeliveriesDialog({ endpoint, onClose }: WebhookDeliveries
             { key: 'response', header: text.webhooks.response, width: '7rem' },
             { key: 'error', header: text.webhooks.error, minWidth: '14rem' }
           ]}
-          emptyLabel={deliveries.isLoading ? text.common.loading : text.webhooks.noDeliveries}
+          emptyLabel={text.webhooks.noDeliveries}
+          emptyTone="neutral"
+          emptyIcon={<Send size={18} strokeWidth={1.65} />}
           rows={(deliveries.data?.items || []).map((delivery) => ({
             key: delivery.id,
             cells: [

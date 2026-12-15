@@ -17,6 +17,7 @@ export { StatusPill } from './StatusPill';
 export { OrderStatusPill } from './OrderStatusPill';
 export { IconButton } from './IconButton';
 export { EmptyState } from './EmptyState';
+export type { EmptyStateTone, EmptyStateVariant } from './EmptyState';
 export { CenteredState } from './CenteredState';
 export { PageTransition } from './PageTransition';
 export { LoadingIndicator, LoadingState } from './LoadingIndicator';

@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
-import { Inbox, Search, Trash2, X } from 'lucide-react';
+import { Inbox, Loader2, MailPlus, Search, SearchX, Trash2, X } from 'lucide-react';
 import type { MailboxInfo } from '../../api';
 import { EmptyState, IconButton, PaginationControls } from '../../components/shared';
 import { formatCount } from './utils';
@@ -78,7 +78,12 @@ export function MailboxList({
       {error ? (
         <InboxListError label={readErrorMessage(error)} actionLabel={text.common.refresh} onRetry={onRetry} />
       ) : isLoading ? (
-        <EmptyState variant="quiet" label={text.common.loading} />
+        <EmptyState
+          variant="quiet"
+          tone="neutral"
+          icon={<Loader2 size={14} className="animate-spin" />}
+          label={text.common.loading}
+        />
       ) : items.length > 0 ? (
         <div className="inbox-scroll-list inbox-mailbox-list" role="list">
           {items.map((mailbox) => (
@@ -96,7 +101,12 @@ export function MailboxList({
           ))}
         </div>
       ) : (
-        <EmptyState variant="quiet" label={search ? (searchEmptyLabel || text.inbox.mailboxSearchEmpty) : (emptyLabel || text.inbox.start)} />
+        <EmptyState
+          variant="quiet"
+          tone={search ? 'neutral' : 'accent'}
+          icon={search ? <SearchX size={14} strokeWidth={1.65} /> : <MailPlus size={14} strokeWidth={1.65} />}
+          label={search ? (searchEmptyLabel || text.inbox.mailboxSearchEmpty) : (emptyLabel || text.inbox.start)}
+        />
       )}
       <PaginationControls
         page={page}

@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, CheckCircle2, Copy, Eye, Link2, ListChecks, Loader2, RefreshCw, Search, Share2, Trash2, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Eye, History, Link2, ListChecks, Loader2, RefreshCw, Search, Share2, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { MailboxInfo, PaginatedResponse, ShareLinkAccessLogDTO, ShareLinkDTO } from '../api';
 import { api, postJSON } from '../api';
@@ -417,7 +417,7 @@ export function ShareLinksPage() {
 
           <div className="console-list-table-box">
             {links.isError ? (
-              <EmptyState label={links.error.message} />
+              <EmptyState label={links.error.message} tone="error" />
             ) : (
               <DataTable
                 ariaLabel={text.shareLinks.title}
@@ -743,6 +743,8 @@ function ShareAccessLogsModal({ link, onClose }: { link: ShareLinkDTO; onClose: 
           <DataTable
             ariaLabel={text.shareLinks.accessLogsTitle}
             density="compact"
+            loading={logs.isLoading}
+            loadingLabel={text.common.loading}
             columns={[
               { key: 'time', header: text.shareLinks.created, width: '9rem' },
               { key: 'success', header: text.shareLinks.status, align: 'center', width: '6rem' },
@@ -750,7 +752,9 @@ function ShareAccessLogsModal({ link, onClose }: { link: ShareLinkDTO; onClose: 
               { key: 'reason', header: text.shareLinks.reason, minWidth: '9rem' },
               { key: 'ua', header: text.shareLinks.userAgent, minWidth: '16rem' }
             ]}
-            emptyLabel={logs.isLoading ? text.common.loading : text.shareLinks.noLogs}
+            emptyLabel={text.shareLinks.noLogs}
+            emptyTone="neutral"
+            emptyIcon={<History size={18} strokeWidth={1.65} />}
             rows={(logs.data?.items || []).map((log) => ({
               key: log.id,
               cells: [

@@ -525,10 +525,11 @@
   .data-table-mobile-empty {
     display: grid;
     place-items: center;
-    min-height: 6rem;
-    border: 1px dashed var(--border);
-    border-radius: 0.62rem;
-    background: color-mix(in srgb, var(--panel) 72%, transparent);
+    min-height: 7rem;
+    border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+    border-radius: 0.78rem;
+    background: var(--panel);
+    padding: 0.35rem 0.5rem;
   }
 
   .data-table-mobile-empty.data-table-state-cell {
@@ -574,10 +575,23 @@
 }
 
 .data-table .table-empty {
-  height: 5.5rem;
+  height: auto;
   background: var(--panel);
   color: var(--muted);
   font-size: 0.875rem;
+  padding: 0.25rem 0.75rem;
+}
+
+.data-table .table-empty:has(.empty-state-table),
+.data-table .table-empty:has(.external-empty-stage),
+.data-table .table-empty:has(.billing-empty-state) {
+  padding: 0;
+}
+
+.data-table-empty-dash {
+  display: inline-block;
+  padding: 2rem 0;
+  color: var(--muted);
 }
 
 .data-table-state-cell {

@@ -212,7 +212,7 @@ export function ApiKeysFeature({ user: _user }: { user: User }) {
 
           {keys.isError ? (
             <div className="console-list-table-box">
-              <EmptyState label={keys.error.message} />
+              <EmptyState variant="table" tone="error" label={keys.error.message} />
             </div>
           ) : (
             <ApiKeysTable

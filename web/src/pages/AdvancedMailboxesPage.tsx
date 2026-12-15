@@ -207,6 +207,7 @@ export function AdvancedMailboxesPage() {
       </div>
       <EmptyState
         variant="fill"
+        tone="neutral"
         label={
           activeSource === 'mine'
             ? (mineRows.length > 0

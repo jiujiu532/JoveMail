@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useContext, useMemo, useState } from 'react';
-import { ListChecks, Loader2, RefreshCw, Search, ShieldOff, Trash2, X } from 'lucide-react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import { History, Link2, ListChecks, Loader2, RefreshCw, Search, SearchX, ShieldOff, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AdminShareLinkDTO, PaginatedResponse, ShareLinkAccessLogDTO } from '../../../api';
@@ -8,6 +8,7 @@ import { api, postJSON } from '../../../api';
 import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
+import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
@@ -37,6 +38,7 @@ export function AdminShareLinksPage() {
 
 export function AdminShareLinksPanel() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [logsTarget, setLogsTarget] = useState<AdminShareLinkDTO | null>(null);
@@ -54,7 +56,29 @@ export function AdminShareLinksPanel() {
     filterOptions: { status: ADMIN_SHARE_STATUS_OPTIONS },
     pageSizeOptions: ADMIN_SHARE_PAGE_SIZE_OPTIONS
   });
-  const { page, pageSize, search, filters } = shareUrlState;
+  const { page, pageSize, search, filters, setSearch: setShareSearch, setFilters: setShareFilters } = shareUrlState;
+  const hasActiveShareFilters = filters.status !== DEFAULT_ADMIN_SHARE_FILTERS.status;
+  const hasActiveShareQuery = Boolean(search.trim()) || hasActiveShareFilters;
+  const [pendingFilterReset, setPendingFilterReset] = useState(false);
+
+  // useTableUrlState 的 setSearch / setFilters 各自基于当前渲染闭包写回全量状态，双条件同时清空需分步提交
+  useEffect(() => {
+    if (!pendingFilterReset) return;
+    setPendingFilterReset(false);
+    setShareFilters(DEFAULT_ADMIN_SHARE_FILTERS, 'replace');
+  }, [pendingFilterReset, setShareFilters]);
+
+  const resetShareQuery = () => {
+    const hasSearch = Boolean(search.trim());
+    if (hasSearch && hasActiveShareFilters) {
+      setShareSearch('', 'replace');
+      setPendingFilterReset(true);
+    } else if (hasSearch) {
+      setShareSearch('', 'replace');
+    } else if (hasActiveShareFilters) {
+      setShareFilters(DEFAULT_ADMIN_SHARE_FILTERS, 'replace');
+    }
+  };
   const links = useQuery({
     queryKey: queryKeys.admin.shareLinks(page, pageSize, search, filters),
     queryFn: () => api<PaginatedResponse<AdminShareLinkDTO>>(`/api/admin/share-links?${buildAdminShareLinksQuery(search, filters, page, pageSize)}`),
@@ -165,6 +189,20 @@ export function AdminShareLinksPanel() {
       <DataTable
         ariaLabel={text.admin.shareLinks.title}
         emptyLabel={text.admin.shareLinks.empty}
+        emptyTone={hasActiveShareQuery ? 'neutral' : 'accent'}
+        emptyIcon={hasActiveShareQuery ? <SearchX size={18} strokeWidth={1.65} /> : <Link2 size={18} strokeWidth={1.65} />}
+        emptyDescription={
+          hasActiveShareQuery
+            ? (isZh ? '当前搜索或状态筛选下没有匹配的分享链接。' : 'No share links match the current search or status filter.')
+            : text.admin.shareLinks.desc
+        }
+        emptyAction={
+          hasActiveShareQuery ? (
+            <button className="btn-ghost" type="button" onClick={resetShareQuery}>
+              {text.common.reset}
+            </button>
+          ) : undefined
+        }
         loading={links.isLoading}
         loadingLabel={text.common.loading}
         error={links.isError}
@@ -249,6 +287,7 @@ export function AdminShareLinksPanel() {
 
 function AdminShareAccessLogsModal({ link, onClose }: { link: AdminShareLinkDTO; onClose: () => void }) {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const [page, setPage] = useState(1);
   const logs = useQuery({
     queryKey: queryKeys.admin.shareLinkAccessLogs(link.id, page),
@@ -283,6 +322,13 @@ function AdminShareAccessLogsModal({ link, onClose }: { link: AdminShareLinkDTO;
             { key: 'ua', header: text.shareLinks.userAgent, minWidth: '16rem' }
           ]}
           emptyLabel={text.shareLinks.noLogs}
+          emptyTone="neutral"
+          emptyIcon={<History size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            isZh
+              ? '该分享链接暂未被外部访问。'
+              : 'This share link has not been accessed externally yet.'
+          }
           loading={logs.isLoading}
           loadingLabel={text.common.loading}
           error={logs.isError}

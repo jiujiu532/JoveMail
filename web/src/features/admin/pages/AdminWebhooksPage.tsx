@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useContext, useMemo, useState } from 'react';
-import { ListChecks, Loader2, RefreshCw, Search, ShieldOff, Trash2, X } from 'lucide-react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import { ListChecks, Loader2, RefreshCw, Search, SearchX, Send, ShieldOff, Trash2, Webhook, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AdminWebhookEndpointDTO, WebhookDeliveryDTO } from '../../../api';
@@ -13,6 +13,7 @@ import {
 import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
+import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
@@ -46,6 +47,7 @@ export function AdminWebhooksPage() {
 
 export function AdminWebhooksPanel() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [deliveriesTarget, setDeliveriesTarget] = useState<AdminWebhookEndpointDTO | null>(null);
@@ -63,7 +65,31 @@ export function AdminWebhooksPanel() {
     filterOptions: { status: ADMIN_WEBHOOK_STATUS_OPTIONS, scope: ADMIN_WEBHOOK_SCOPE_OPTIONS },
     pageSizeOptions: ADMIN_WEBHOOK_PAGE_SIZE_OPTIONS
   });
-  const { page, pageSize, search, filters } = webhookUrlState;
+  const { page, pageSize, search, filters, setSearch: setWebhookSearch, setFilters: setWebhookFilters } = webhookUrlState;
+  const hasActiveWebhookFilters =
+    filters.status !== DEFAULT_ADMIN_WEBHOOK_FILTERS.status ||
+    filters.scope !== DEFAULT_ADMIN_WEBHOOK_FILTERS.scope;
+  const hasActiveWebhookQuery = Boolean(search.trim()) || hasActiveWebhookFilters;
+  const [pendingFilterReset, setPendingFilterReset] = useState(false);
+
+  // useTableUrlState 的 setSearch / setFilters 各自基于当前渲染闭包写回全量状态，双条件同时清空需分步提交
+  useEffect(() => {
+    if (!pendingFilterReset) return;
+    setPendingFilterReset(false);
+    setWebhookFilters(DEFAULT_ADMIN_WEBHOOK_FILTERS, 'replace');
+  }, [pendingFilterReset, setWebhookFilters]);
+
+  const resetWebhookQuery = () => {
+    const hasSearch = Boolean(search.trim());
+    if (hasSearch && hasActiveWebhookFilters) {
+      setWebhookSearch('', 'replace');
+      setPendingFilterReset(true);
+    } else if (hasSearch) {
+      setWebhookSearch('', 'replace');
+    } else if (hasActiveWebhookFilters) {
+      setWebhookFilters(DEFAULT_ADMIN_WEBHOOK_FILTERS, 'replace');
+    }
+  };
   const query = buildAdminWebhooksQuery(search, filters, page, pageSize);
   const webhooks = useAdminWebhooksQuery(query);
   const list = webhooks.data?.items || [];
@@ -180,6 +206,20 @@ export function AdminWebhooksPanel() {
       <DataTable
         ariaLabel={text.admin.webhooks.title}
         emptyLabel={text.admin.webhooks.empty}
+        emptyTone={hasActiveWebhookQuery ? 'neutral' : 'accent'}
+        emptyIcon={hasActiveWebhookQuery ? <SearchX size={18} strokeWidth={1.65} /> : <Webhook size={18} strokeWidth={1.65} />}
+        emptyDescription={
+          hasActiveWebhookQuery
+            ? (isZh ? '当前搜索或筛选条件下没有匹配的 Webhook 端点。' : 'No webhook endpoints match the current search or filters.')
+            : text.admin.webhooks.desc
+        }
+        emptyAction={
+          hasActiveWebhookQuery ? (
+            <button className="btn-ghost" type="button" onClick={resetWebhookQuery}>
+              {text.common.reset}
+            </button>
+          ) : undefined
+        }
         loading={webhooks.isLoading}
         loadingLabel={text.common.loading}
         error={webhooks.isError}
@@ -275,6 +315,7 @@ export function AdminWebhooksPanel() {
 
 function AdminWebhookDeliveriesModal({ endpoint, onClose }: { endpoint: AdminWebhookEndpointDTO; onClose: () => void }) {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const [page, setPage] = useState(1);
   const deliveries = useAdminWebhookDeliveriesQuery(endpoint.id, page);
 
@@ -308,6 +349,13 @@ function AdminWebhookDeliveriesModal({ endpoint, onClose }: { endpoint: AdminWeb
             { key: 'error', header: text.webhooks.error, minWidth: '14rem' }
           ]}
           emptyLabel={text.webhooks.noDeliveries}
+          emptyTone="neutral"
+          emptyIcon={<Send size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            isZh
+              ? '该端点尚未产生投递记录，触发事件后将显示在这里。'
+              : 'No delivery records yet. Records will appear here after events are dispatched.'
+          }
           loading={deliveries.isLoading}
           loadingLabel={text.common.loading}
           error={deliveries.isError}

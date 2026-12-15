@@ -172,6 +172,8 @@ export function AnnouncementsPage() {
         <DataTable
           ariaLabel={text.announcements.listTitle}
           emptyLabel={text.announcements.noAnnouncements}
+          emptyIcon={<Megaphone size={18} strokeWidth={1.65} />}
+          emptyDescription={text.announcements.createHint}
           loading={announcements.isLoading}
           loadingLabel={text.common.loading}
           error={announcements.isError}

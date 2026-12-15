@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Clock3, Gift, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Clock3, Gift, Globe2, Loader2, Plus, RefreshCw, Sprout, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Domain, User, UserOnboardingStatus } from '../api';
 import { api, patchJSON, postJSON } from '../api';
@@ -346,9 +346,13 @@ export function DomainManagementPage({ user }: { user: User }) {
             </div>
           </DataTableToolbar>
         {domains.isLoading ? (
-          <EmptyState label={text.domains.domainListLoading} />
+          <EmptyState
+            label={text.domains.domainListLoading}
+            tone="neutral"
+            icon={<Loader2 size={18} className="animate-spin" />}
+          />
         ) : domains.isError ? (
-          <EmptyState label={text.domains.domainsError} />
+          <EmptyState label={text.domains.domainsError} tone="error" />
         ) : (
           <>
           <DataTable
@@ -419,6 +423,12 @@ export function DomainManagementPage({ user }: { user: User }) {
               };
             })}
             emptyLabel={text.domains.noDomains}
+            emptyIcon={<Globe2 size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              language === 'zh-CN'
+                ? '点击上方按钮绑定域名并完成 MX 解析后，即可开始收信。'
+                : 'Click the button above to add a domain and complete MX verification.'
+            }
           />
           <PaginationControls
             page={safeManagedPage}
@@ -651,7 +661,11 @@ export function DomainManagementPage({ user }: { user: User }) {
           </div>
         </div>
         {donateLedgers.length === 0 ? (
-          <EmptyState label={text.donate.growthEmpty} />
+          <EmptyState
+            label={text.donate.growthEmpty}
+            icon={<Sprout size={18} strokeWidth={1.65} />}
+            compact
+          />
         ) : (
           <>
             <div className="donate-growth">

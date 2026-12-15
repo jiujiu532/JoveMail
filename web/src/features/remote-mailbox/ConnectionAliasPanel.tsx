@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Tags } from 'lucide-react';
+import { Loader2, Tags } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState, InfoTip } from '../../components/shared';
@@ -149,9 +149,9 @@ export function ConnectionAliasPanel({ connection, family, onClose }: Props) {
       </div>
 
       {aliases.isError ? (
-        <EmptyState label={aliases.error.message} />
+        <EmptyState compact tone="error" label={aliases.error.message} />
       ) : aliases.isLoading ? (
-        <EmptyState label={text.common.loading} />
+        <EmptyState compact tone="neutral" icon={<Loader2 size={16} className="animate-spin" />} label={text.common.loading} />
       ) : (
         <label className="api-key-field">
           <span>{rm.aliasRegistered}</span>

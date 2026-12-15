@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Cloud,
   Layers3,
+  Loader2,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -399,9 +400,9 @@ export function DNSProvidersPage() {
           ) : null}
 
           {providers.isError ? (
-            <EmptyState label={dnsErrorMessage(providers.error, text)} />
+            <EmptyState compact tone="error" label={dnsErrorMessage(providers.error, text)} />
           ) : providers.isLoading ? (
-            <EmptyState label={text.common.loading} />
+            <EmptyState compact tone="neutral" icon={<Loader2 size={16} className="animate-spin" />} label={text.common.loading} />
           ) : list.length === 0 ? (
             !showAddAccount ? <div className="dns-empty-hint">{dns.emptyAccounts}</div> : null
           ) : (
@@ -758,9 +759,9 @@ export function DNSProvidersPage() {
             </div>
           </div>
           {changeSets.isError ? (
-            <EmptyState label={dnsErrorMessage(changeSets.error, text)} />
+            <EmptyState compact tone="error" label={dnsErrorMessage(changeSets.error, text)} />
           ) : changeSets.isLoading ? (
-            <EmptyState label={text.common.loading} />
+            <EmptyState compact tone="neutral" icon={<Loader2 size={16} className="animate-spin" />} label={text.common.loading} />
           ) : sets.length === 0 ? null : (
             <div className="dns-changeset-list">
               {sets.map((row) => (

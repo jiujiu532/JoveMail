@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, Save, Search, Trash2, Unlock } from 'lucide-react';
+import { Award, Plus, RefreshCw, Save, Search, SearchX, Trash2, Unlock } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConfirmModal, DataTable, DataTableToolbar, PaginationControls, SegmentedTabs, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn, DataTableRow } from '../../../components/shared';
@@ -232,6 +232,13 @@ export function AdminDomainRewardsPage() {
         return acc + (Array.isArray(list) ? list.length : 0);
       }, 0)
     : 0;
+
+  const hasActiveLedgerFilter = status !== 'all' || Boolean(q.trim());
+  const resetLedgerFilter = () => {
+    setStatus('all');
+    setQ('');
+    setPage(1);
+  };
 
   return (
     <AdminPageFrame
@@ -696,6 +703,20 @@ export function AdminDomainRewardsPage() {
           ariaLabel={text.adminDomainRewards.ledgers}
           density="compact"
           emptyLabel={text.adminDomainRewards.empty}
+          emptyTone={hasActiveLedgerFilter ? 'neutral' : 'accent'}
+          emptyIcon={hasActiveLedgerFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Award size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            hasActiveLedgerFilter
+              ? (isZh ? '当前搜索或状态筛选下没有匹配的奖励账本。' : 'No reward ledgers match the current search or status filter.')
+              : text.adminDomainRewards.desc
+          }
+          emptyAction={
+            hasActiveLedgerFilter ? (
+              <button className="btn-ghost" type="button" onClick={resetLedgerFilter}>
+                {text.common.reset}
+              </button>
+            ) : undefined
+          }
           loading={ledgers.isLoading}
           loadingLabel={text.common.loading}
           error={ledgers.isError}

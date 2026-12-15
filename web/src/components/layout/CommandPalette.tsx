@@ -9,6 +9,7 @@ import {
   Moon,
   PanelLeft,
   Search,
+  SearchX,
   Sun,
   X,
   type LucideIcon
@@ -380,7 +381,12 @@ export function CommandPalette({ open, onClose, user, onOpenShortcuts }: Command
 
             <div className="cmdk-list" id="cmdk-listbox" role="listbox" aria-label={text.commandPalette.dialogLabel}>
               {groupedEntries.length === 0 ? (
-                <div className="cmdk-empty">{text.commandPalette.empty}</div>
+                <div className="cmdk-empty" role="status" aria-live="polite">
+                  <span className="cmdk-empty-badge" aria-hidden="true">
+                    <SearchX size={18} strokeWidth={1.65} />
+                  </span>
+                  <p className="cmdk-empty-title">{text.commandPalette.empty}</p>
+                </div>
               ) : (
                 groupedEntries.map((group) => (
                   <div className="cmdk-group" key={group.title} role="group" aria-label={group.title}>

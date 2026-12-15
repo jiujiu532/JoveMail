@@ -296,7 +296,7 @@ export function WebhooksFeature() {
 
           {webhooks.isError ? (
             <div className="console-list-table-box">
-              <EmptyState label={webhooks.error.message} />
+              <EmptyState variant="table" tone="error" label={webhooks.error.message} />
             </div>
           ) : (
             <WebhooksTable

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useContext, useMemo, useState } from 'react';
-import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, X } from 'lucide-react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, SearchX, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
@@ -12,6 +12,7 @@ import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
+import { useAppStore } from '../../../store';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { queryErrorMessage } from '../utils/adminFormatting';
 import '../../../styles/automation.css';
@@ -41,6 +42,7 @@ export function AdminFeedbackPage() {
 
 function AdminFeedbackPanel() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [detailId, setDetailId] = useState<number | null>(null);
@@ -57,7 +59,31 @@ function AdminFeedbackPanel() {
     filterOptions: { status: ADMIN_FEEDBACK_STATUS_OPTIONS, waiting: ADMIN_FEEDBACK_WAITING_OPTIONS },
     pageSizeOptions: ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS
   });
-  const { page, pageSize, search, filters } = urlState;
+  const { page, pageSize, search, filters, setSearch: setFeedbackSearch, setFilters: setFeedbackFilters } = urlState;
+  const hasActiveFeedbackFilters =
+    filters.status !== DEFAULT_ADMIN_FEEDBACK_FILTERS.status ||
+    filters.waiting !== DEFAULT_ADMIN_FEEDBACK_FILTERS.waiting;
+  const hasActiveFeedbackQuery = Boolean(search.trim()) || hasActiveFeedbackFilters;
+  const [pendingFilterReset, setPendingFilterReset] = useState(false);
+
+  // useTableUrlState 的 setSearch / setFilters 各自基于当前渲染闭包写回全量状态，双条件同时清空需分步提交
+  useEffect(() => {
+    if (!pendingFilterReset) return;
+    setPendingFilterReset(false);
+    setFeedbackFilters(DEFAULT_ADMIN_FEEDBACK_FILTERS, 'replace');
+  }, [pendingFilterReset, setFeedbackFilters]);
+
+  const resetFeedbackQuery = () => {
+    const hasSearch = Boolean(search.trim());
+    if (hasSearch && hasActiveFeedbackFilters) {
+      setFeedbackSearch('', 'replace');
+      setPendingFilterReset(true);
+    } else if (hasSearch) {
+      setFeedbackSearch('', 'replace');
+    } else if (hasActiveFeedbackFilters) {
+      setFeedbackFilters(DEFAULT_ADMIN_FEEDBACK_FILTERS, 'replace');
+    }
+  };
   const tickets = useQuery({
     queryKey: queryKeys.admin.feedbackTickets(page, pageSize, search, filters),
     queryFn: () => listAdminFeedbackTickets({
@@ -155,6 +181,20 @@ function AdminFeedbackPanel() {
       <DataTable
         ariaLabel={text.admin.feedback.title}
         emptyLabel={text.admin.feedback.empty}
+        emptyTone={hasActiveFeedbackQuery ? 'neutral' : 'accent'}
+        emptyIcon={hasActiveFeedbackQuery ? <SearchX size={18} strokeWidth={1.65} /> : <MessageSquare size={18} strokeWidth={1.65} />}
+        emptyDescription={
+          hasActiveFeedbackQuery
+            ? (isZh ? '当前搜索或筛选条件下没有匹配的工单。' : 'No feedback tickets match the current search or filters.')
+            : text.admin.feedback.desc
+        }
+        emptyAction={
+          hasActiveFeedbackQuery ? (
+            <button className="btn-ghost" type="button" onClick={resetFeedbackQuery}>
+              {text.common.reset}
+            </button>
+          ) : undefined
+        }
         loading={tickets.isLoading}
         loadingLabel={text.common.loading}
         error={tickets.isError}

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Receipt, RefreshCw, SearchX } from 'lucide-react';
 import { toast } from 'sonner';
 import type { BillingOrderDTO, PaginatedResponse, PlanDTO } from '../../../api';
 import { api, postJSON } from '../../../api';
 import { billingProviderLabel, orderApproveErrorMessage } from '../../../lib/billingErrors';
 import { useText } from '../../../locales';
+import { useAppStore } from '../../../store';
 import { queryKeys } from '../../../lib/queryKeys';
 import { relativeTime } from '../../../lib/display';
 import { DataTable, ConfirmModal, OrderStatusPill, PaginationControls, SegmentedTabs } from '../../../components/shared';
@@ -20,6 +21,7 @@ const STATUS_FILTERS: StatusFilter[] = ['all', 'manual_review', 'pending', 'paid
 
 export function AdminOrdersPage() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [page, setPage] = useState(1);
@@ -101,6 +103,12 @@ export function AdminOrdersPage() {
     ]
   }));
 
+  const hasActiveFilter = statusFilter !== 'all';
+  const resetFilter = () => {
+    setStatusFilter('all');
+    setPage(1);
+  };
+
   return (
     <AdminPageFrame
       title={text.page['admin-orders']}
@@ -137,6 +145,20 @@ export function AdminOrdersPage() {
           ariaLabel={text.admin.orders.title}
           density="compact"
           emptyLabel={text.admin.orders.empty}
+          emptyTone={hasActiveFilter ? 'neutral' : 'accent'}
+          emptyIcon={hasActiveFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Receipt size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            hasActiveFilter
+              ? (isZh ? '当前订单状态下没有匹配的记录，可切换状态或重置筛选。' : 'No orders match this status filter. Switch tabs or reset.')
+              : text.admin.orders.desc
+          }
+          emptyAction={
+            hasActiveFilter ? (
+              <button className="btn-ghost" type="button" onClick={resetFilter}>
+                {text.common.reset}
+              </button>
+            ) : undefined
+          }
           loading={orders.isLoading}
           loadingLabel={text.common.loading}
           error={orders.isError}

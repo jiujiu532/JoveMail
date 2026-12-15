@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Bell, CheckCheck, Mail, Megaphone, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Bell, BellOff, CheckCheck, Loader2, Mail, Megaphone, RefreshCw, X } from 'lucide-react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { toast } from 'sonner';
 import type { AppNotification, Announcement } from '../../api';
@@ -206,7 +206,11 @@ export function NotificationBell() {
                 clearTitle={text.notifications.clearMailNotifications}
               >
                 {mailNotifications.length === 0 ? (
-                  <div className="notification-empty">{text.notifications.noMailNotifications}</div>
+                  <NotificationSectionEmpty
+                    tone="mail"
+                    icon={<Mail size={13} strokeWidth={1.7} />}
+                    label={text.notifications.noMailNotifications}
+                  />
                 ) : (
                   mailNotifications.slice(0, 8).map((mail) => (
                     <button
@@ -245,7 +249,10 @@ export function NotificationBell() {
                 count={annCount}
               >
                 {announcements.isLoading ? (
-                  <div className="notification-empty">{text.common.loading}</div>
+                  <NotificationSectionEmpty
+                    icon={<Loader2 size={13} className="animate-spin" />}
+                    label={text.common.loading}
+                  />
                 ) : announcements.isError ? (
                   <NotificationSectionError
                     label={announcements.error instanceof Error ? announcements.error.message : text.announcements.loadError}
@@ -254,7 +261,11 @@ export function NotificationBell() {
                     isPending={announcements.isFetching}
                   />
                 ) : annList.length === 0 ? (
-                  <div className="notification-empty">{text.announcements.noAnnouncements}</div>
+                  <NotificationSectionEmpty
+                    tone="announcement"
+                    icon={<Megaphone size={13} strokeWidth={1.7} />}
+                    label={text.announcements.noAnnouncements}
+                  />
                 ) : (
                   annList.slice(0, 5).map((ann) => (
                     <div key={ann.id} className="message-center-announcement-wrapper">
@@ -306,7 +317,10 @@ export function NotificationBell() {
                 count={sysCount}
               >
                 {notifications.isLoading ? (
-                  <div className="notification-empty">{text.common.loading}</div>
+                  <NotificationSectionEmpty
+                    icon={<Loader2 size={13} className="animate-spin" />}
+                    label={text.common.loading}
+                  />
                 ) : notifications.isError ? (
                   <NotificationSectionError
                     label={notifications.error instanceof Error ? notifications.error.message : text.notifications.empty}
@@ -315,7 +329,10 @@ export function NotificationBell() {
                     isPending={notifications.isFetching}
                   />
                 ) : sysList.length === 0 ? (
-                  <div className="notification-empty">{text.notifications.empty}</div>
+                  <NotificationSectionEmpty
+                    icon={<BellOff size={13} strokeWidth={1.7} />}
+                    label={text.notifications.empty}
+                  />
                 ) : (
                   sysList.map((notification) => (
                     <button
@@ -342,6 +359,25 @@ export function NotificationBell() {
           </motion.div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+function NotificationSectionEmpty({
+  icon,
+  label,
+  tone = 'neutral'
+}: {
+  icon: React.ReactNode;
+  label: string;
+  tone?: 'mail' | 'announcement' | 'neutral';
+}) {
+  return (
+    <div className={`notification-empty notification-empty-${tone}`} role="status">
+      <span className="notification-empty-badge" aria-hidden="true">
+        {icon}
+      </span>
+      <span className="notification-empty-label">{label}</span>
     </div>
   );
 }

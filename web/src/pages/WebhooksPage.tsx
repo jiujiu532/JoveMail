@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Edit3, ListChecks, Play, Plus, RefreshCw, Trash2, Webhook, X } from 'lucide-react';
+import { Check, Copy, Edit3, ListChecks, Play, Plus, RefreshCw, Send, Trash2, Webhook, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PaginatedResponse, WebhookDeliveryDTO, WebhookEndpointDTO } from '../api';
 import { api, patchJSON, postJSON } from '../api';
@@ -102,10 +102,12 @@ export function WebhooksPage() {
         </div>
         {oneTimeSecret && <OneTimeSecretCard endpoint={oneTimeSecret} onClose={() => setOneTimeSecret(null)} />}
         {webhooks.isError ? (
-          <EmptyState label={webhooks.error.message} />
+          <EmptyState label={webhooks.error.message} tone="error" />
         ) : (
           <DataTable
             ariaLabel={text.webhooks.title}
+            loading={webhooks.isLoading}
+            loadingLabel={text.common.loading}
             columns={[
               { key: 'name', header: text.webhooks.name, minWidth: '8.5rem' },
               { key: 'url', header: text.webhooks.url, minWidth: '14rem' },
@@ -117,7 +119,9 @@ export function WebhooksPage() {
               { key: 'secret', header: text.webhooks.secret, width: '6rem' },
               { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '11.5rem' }
             ]}
-            emptyLabel={webhooks.isLoading ? text.common.loading : text.webhooks.empty}
+            emptyLabel={text.webhooks.empty}
+            emptyIcon={<Webhook size={18} strokeWidth={1.65} />}
+            emptyDescription={text.webhooks.dialogDesc}
             rows={(webhooks.data?.items || []).map((endpoint) => ({
               key: endpoint.id,
               cells: [
@@ -355,6 +359,8 @@ function WebhookDeliveriesModal({ endpoint, onClose }: { endpoint: WebhookEndpoi
           <DataTable
             ariaLabel={text.webhooks.deliveriesTitle}
             density="compact"
+            loading={deliveries.isLoading}
+            loadingLabel={text.common.loading}
             columns={[
               { key: 'delivery', header: text.webhooks.delivery, minWidth: '12rem' },
               { key: 'event', header: text.webhooks.event, width: '10rem' },
@@ -364,7 +370,9 @@ function WebhookDeliveriesModal({ endpoint, onClose }: { endpoint: WebhookEndpoi
               { key: 'response', header: text.webhooks.response, width: '7rem' },
               { key: 'error', header: text.webhooks.error, minWidth: '14rem' }
             ]}
-            emptyLabel={deliveries.isLoading ? text.common.loading : text.webhooks.noDeliveries}
+            emptyLabel={text.webhooks.noDeliveries}
+            emptyTone="neutral"
+            emptyIcon={<Send size={18} strokeWidth={1.65} />}
             rows={(deliveries.data?.items || []).map((delivery) => ({
               key: delivery.id,
               cells: [

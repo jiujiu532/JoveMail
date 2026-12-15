@@ -1,6 +1,7 @@
 import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, Loader2, RefreshCw } from 'lucide-react';
 import { isValidElement, type CSSProperties, type ReactNode } from 'react';
 import { useText } from '../../locales';
+import { EmptyState, type EmptyStateTone } from './EmptyState';
 
 export type DataTableSortDirection = 'asc' | 'desc';
 
@@ -50,6 +51,10 @@ export type DataTableProps = {
   columns: DataTableColumn[];
   rows: DataTableRow[];
   emptyLabel?: ReactNode;
+  emptyDescription?: ReactNode;
+  emptyIcon?: ReactNode;
+  emptyAction?: ReactNode;
+  emptyTone?: EmptyStateTone;
   hiddenLabel?: ReactNode;
   showAllColumnsLabel?: ReactNode;
   loading?: boolean;
@@ -76,6 +81,10 @@ export function DataTable({
   columns,
   rows,
   emptyLabel = '-',
+  emptyDescription,
+  emptyIcon,
+  emptyAction,
+  emptyTone = 'accent',
   hiddenLabel = 'No columns selected',
   showAllColumnsLabel = 'Show all columns',
   loading = false,
@@ -131,6 +140,28 @@ export function DataTable({
       ) : null}
     </>
   );
+
+  // 纯文本空态自动升级为统一的暖纸徽标空状态，保留自定义 ReactNode 的独立呈现
+  const resolvedEmptyContent = (() => {
+    if (typeof emptyLabel === 'string' || typeof emptyLabel === 'number') {
+      const labelText = String(emptyLabel).trim();
+      if (!labelText || labelText === '-') {
+        return <span className="data-table-empty-dash">{emptyLabel}</span>;
+      }
+      return (
+        <EmptyState
+          variant="table"
+          compact={density === 'compact'}
+          tone={emptyTone}
+          icon={emptyIcon}
+          label={labelText}
+          description={emptyDescription}
+          action={emptyAction}
+        />
+      );
+    }
+    return emptyLabel;
+  })();
 
   return (
     <div className={shellClassName}>
@@ -191,7 +222,7 @@ export function DataTable({
             ))
           ) : (
             <tr>
-              <td className="table-empty" colSpan={visibleColumnCount}>{emptyLabel}</td>
+              <td className="table-empty" colSpan={visibleColumnCount}>{resolvedEmptyContent}</td>
             </tr>
           )}
         </tbody>
@@ -200,7 +231,7 @@ export function DataTable({
         {renderMobileRows({
           rows,
           visibleColumns,
-          emptyLabel,
+          emptyContent: resolvedEmptyContent,
           hiddenLabel,
           showAllColumnsLabel,
           onHiddenColumnKeysChange,
@@ -221,7 +252,7 @@ export function DataTable({
 function renderMobileRows({
   rows,
   visibleColumns,
-  emptyLabel,
+  emptyContent,
   hiddenLabel,
   showAllColumnsLabel,
   onHiddenColumnKeysChange,
@@ -236,7 +267,7 @@ function renderMobileRows({
 }: {
   rows: DataTableRow[];
   visibleColumns: Array<{ column: DataTableColumn; index: number }>;
-  emptyLabel: ReactNode;
+  emptyContent: ReactNode;
   hiddenLabel: ReactNode;
   showAllColumnsLabel: ReactNode;
   onHiddenColumnKeysChange: DataTableProps['onHiddenColumnKeysChange'];
@@ -275,7 +306,7 @@ function renderMobileRows({
   }
 
   if (rows.length === 0) {
-    return <div className="table-empty data-table-mobile-empty">{emptyLabel}</div>;
+    return <div className="table-empty data-table-mobile-empty">{emptyContent}</div>;
   }
 
   return rows.map((row) => renderMobileCard(row, visibleColumns));

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, Copy, MailOpen, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Copy, Mail, MailOpen, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError, type MessageDetail, type MessageSummary } from '../api';
 import { EmptyState, IconButton, SelectDropdown, SenderBrandAvatar } from '../components/shared';
@@ -563,11 +563,25 @@ export function PublicMailboxesPage() {
             ) : null}
           </div>
           {!selectedBox ? (
-            <EmptyState variant="fill" label={text.placeholders.publicPickBox} />
+            <EmptyState
+              variant="fill"
+              tone="neutral"
+              icon={<MailOpen size={18} strokeWidth={1.65} />}
+              label={text.placeholders.publicPickBox}
+            />
           ) : mailQuery.isError ? (
-            <EmptyState variant="fill" label={mailQuery.error instanceof Error ? mailQuery.error.message : text.common.retry} />
+            <EmptyState
+              variant="fill"
+              tone="error"
+              label={mailQuery.error instanceof Error ? mailQuery.error.message : text.common.retry}
+            />
           ) : messages.length === 0 ? (
-            <EmptyState variant="fill" label={text.inbox.empty} />
+            <EmptyState
+              variant="fill"
+              tone="neutral"
+              icon={<Mail size={18} strokeWidth={1.65} />}
+              label={text.inbox.empty}
+            />
           ) : (
             <div className="mail-list inbox-scroll-list" role="list">
               {messages.map((message) => {
@@ -683,7 +697,7 @@ function PublicMessageDetail({
     return (
       <aside className="panel mail-detail-panel mail-detail-empty">
         <div className="grid gap-3 place-items-center text-center">
-          <EmptyState label={error instanceof Error ? error.message : text.common.retry} />
+          <EmptyState tone="error" label={error instanceof Error ? error.message : text.common.retry} />
           {onRetry ? (
             <Button size="sm" variant="secondary" onClick={onRetry}>
               {text.common.retry}

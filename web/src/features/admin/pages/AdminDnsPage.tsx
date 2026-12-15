@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Clock3, Loader2, Play, RefreshCw, Save, ShieldAlert } from 'lucide-react';
+import { Activity, Clock3, Loader2, Play, RefreshCw, Save, ShieldAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { notifySuccess } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
+import { useAppStore } from '../../../store';
 import { useDirtyNavigationGuard } from '../../../hooks/useDirtyNavigationGuard';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { DataTable, IconButton, InfoTip, PaginationControls } from '../../../components/shared';
@@ -55,6 +56,7 @@ const DEFAULT_SETTINGS_FORM: DomainCheckSettingsForm = {
 
 export function AdminDnsPage() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
   const dnsRunsUrlState = useTableUrlState({
     pageParam: 'dnsPage',
@@ -288,6 +290,13 @@ export function AdminDnsPage() {
               ariaLabel={text.admin.dnsCheck.title}
               density="compact"
               emptyLabel={text.admin.dnsCheck.empty}
+              emptyTone="neutral"
+              emptyIcon={<Activity size={18} strokeWidth={1.65} />}
+              emptyDescription={
+                isZh
+                  ? '点击上方「立即检测」或等待定时巡检即可生成记录。'
+                  : 'Click "Run now" above or wait for the scheduled check to generate records.'
+              }
               loading={domainCheckRuns.isLoading}
               loadingLabel={text.common.loading}
               error={domainCheckRuns.isError}

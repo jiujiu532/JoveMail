@@ -1,6 +1,6 @@
 import { forwardRef, memo, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { ChevronDown, MailOpen } from 'lucide-react';
+import { ChevronDown, Inbox, Mail, MailOpen } from 'lucide-react';
 import type { MessageSummary } from '../../api';
 import { EmptyState, SenderBrandAvatar } from '../../components/shared';
 import { extractCode, relativeTime } from '../../lib/display';
@@ -98,8 +98,22 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
         ))}
         {email && Boolean(error) && <InboxListError label={readErrorMessage(error)} actionLabel={text.common.refresh} onRetry={onRetry} />}
         {showInitialSkeleton && <MessageListSkeleton label={text.common.loading} />}
-        {email && !error && !isLoading && items.length === 0 && <EmptyState variant="fill" label={emptyLabel} />}
-        {!email && <EmptyState variant="fill" label={text.inbox.start} />}
+        {email && !error && !isLoading && items.length === 0 && (
+          <EmptyState
+            variant="fill"
+            tone="neutral"
+            icon={<Mail size={18} strokeWidth={1.65} />}
+            label={emptyLabel}
+          />
+        )}
+        {!email && (
+          <EmptyState
+            variant="fill"
+            tone="neutral"
+            icon={<Inbox size={18} strokeWidth={1.65} />}
+            label={text.inbox.start}
+          />
+        )}
         {email && hasMore && (
           <div ref={sentinelRef} className="mail-scroll-sentinel" aria-live="polite">
             {isLoadingMore ? <span>{text.common.loading}</span> : null}

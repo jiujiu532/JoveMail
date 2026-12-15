@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2, RefreshCw, Search, ShieldAlert, Trash2, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { Globe2, Loader2, RefreshCw, Search, SearchX, ShieldAlert, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useText } from '../../../locales';
 import { formatDomainExpiry } from '../../../lib/display';
@@ -144,10 +144,38 @@ export function AdminDomainsPage() {
   const healthDesc = text.admin.domainHealth.desc
     .replace('{failed}', String(failedDomainsCount))
     .replace('{stale}', String(staleDomainsCount));
+  const isZh = language === 'zh-CN';
   const recheckingDomainId = recheckDomain.isPending ? recheckDomain.variables?.id : null;
   const changingModeDomainId = updateDomainMode.isPending ? updateDomainMode.variables?.domain.id : null;
   const deletingDomainId = deleteDomain.isPending ? deleteDomain.variables?.id : null;
   const isRefreshing = stats.isFetching || domainHealth.isFetching;
+  const { setFilters: setDomainFilters } = domainHealthUrlState;
+  const hasActiveDomainFilters =
+    domainHealthUrlState.filters.mode !== DEFAULT_DOMAIN_HEALTH_FILTERS.mode ||
+    domainHealthUrlState.filters.status !== DEFAULT_DOMAIN_HEALTH_FILTERS.status ||
+    domainHealthUrlState.filters.mx !== DEFAULT_DOMAIN_HEALTH_FILTERS.mx ||
+    domainHealthUrlState.filters.severity !== DEFAULT_DOMAIN_HEALTH_FILTERS.severity;
+  const hasActiveDomainQuery = Boolean(domainHealthUrlState.search.trim()) || hasActiveDomainFilters;
+  const [pendingFilterReset, setPendingFilterReset] = useState(false);
+
+  // useTableUrlState 的 setSearch / setFilters 各自基于当前渲染闭包写回全量状态，双条件同时清空需分步提交
+  useEffect(() => {
+    if (!pendingFilterReset) return;
+    setPendingFilterReset(false);
+    setDomainFilters(DEFAULT_DOMAIN_HEALTH_FILTERS, 'replace');
+  }, [pendingFilterReset, setDomainFilters]);
+
+  const resetDomainQuery = () => {
+    const hasSearch = Boolean(domainHealthUrlState.search.trim());
+    if (hasSearch && hasActiveDomainFilters) {
+      domainHealthUrlState.setSearch('', 'replace');
+      setPendingFilterReset(true);
+    } else if (hasSearch) {
+      domainHealthUrlState.setSearch('', 'replace');
+    } else if (hasActiveDomainFilters) {
+      setDomainFilters(DEFAULT_DOMAIN_HEALTH_FILTERS, 'replace');
+    }
+  };
 
   const refreshDomains = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainHealthRoot });
@@ -274,6 +302,20 @@ export function AdminDomainsPage() {
           <DataTable
             ariaLabel={text.admin.domainHealth.title}
             emptyLabel={text.admin.domainHealth.empty}
+            emptyTone={hasActiveDomainQuery ? 'neutral' : 'accent'}
+            emptyIcon={hasActiveDomainQuery ? <SearchX size={18} strokeWidth={1.65} /> : <Globe2 size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              hasActiveDomainQuery
+                ? (isZh ? '当前搜索或筛选条件下没有匹配的域名，可调整条件或重置。' : 'No domains match the current search or filters. Adjust or reset to view all.')
+                : healthDesc
+            }
+            emptyAction={
+              hasActiveDomainQuery ? (
+                <button className="btn-ghost" type="button" onClick={resetDomainQuery}>
+                  {text.common.reset}
+                </button>
+              ) : undefined
+            }
             loading={domainHealth.isLoading}
             loadingLabel={text.common.loading}
             error={domainHealth.isError}
