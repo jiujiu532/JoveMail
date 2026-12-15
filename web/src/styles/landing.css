@@ -11,10 +11,7 @@
 }
 
 .dark .landing-page {
-  background:
-    radial-gradient(ellipse 58% 30% at 50% 0%, rgba(234, 124, 71, 0.07), transparent 68%),
-    radial-gradient(ellipse 72% 40% at 50% 8%, rgba(242, 243, 247, 0.03), transparent 72%),
-    var(--background);
+  background: var(--background);
 }
 
 .landing-page:not(.public-chrome) {
@@ -1031,6 +1028,10 @@
   padding: clamp(3.6rem, 7vh, 5rem) 0 clamp(4rem, 7.5vh, 5.4rem);
   border-top: 1px solid var(--border);
   background: radial-gradient(ellipse 56% 78% at 50% 0%, color-mix(in srgb, var(--focus) 7%, transparent), transparent 72%);
+}
+
+.dark .landing-closing {
+  background: transparent;
 }
 
 .landing-closing-inner {

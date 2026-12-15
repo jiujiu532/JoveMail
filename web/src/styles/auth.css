@@ -9,6 +9,10 @@
   position: relative;
 }
 
+.dark .login-page {
+  background: var(--background);
+}
+
 .login-page::before {
   content: "";
   position: fixed;
