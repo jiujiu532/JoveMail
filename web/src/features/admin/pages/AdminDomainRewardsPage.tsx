@@ -403,64 +403,43 @@ export function AdminDomainRewardsPage() {
           {editorMode === 'visual' && parsedMachine ? (
             <div className="rewards-stage-workbench">
               <div
-                className="rewards-stage-tabs"
-                role="tablist"
-                aria-label={text.adminDomainRewards.colStage}
-              >
-                {STAGES.map((stage) => {
-                  const cfg = parsedMachine[stage] ?? {};
-                  const prizes = Array.isArray(cfg.prizes) ? cfg.prizes : [];
-                  const totalWeight = calcTotalWeight(prizes);
-                  const theme = resolveStageTheme(stage, cfg.style?.theme);
-                  const promoteDays = cfg.promote_after_days ?? 0;
-                  const drawDays = cfg.draw_every_days ?? 7;
-                  const customLabel = cfg.style?.label?.trim();
-                  const baseName = stageLabel(stage);
-                  const isActive = activeStage === stage;
-
-                  return (
-                    <button
-                      key={stage}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      data-active={isActive ? 'true' : undefined}
-                      className={`rewards-stage-tab rewards-tier-${theme}`}
-                      onClick={() => setActiveStage(stage)}
-                    >
-                      <span className="rewards-stage-tab-top">
-                        <span className="rewards-stage-tab-heading">
-                          <span className="rewards-tier-dot" aria-hidden="true" />
-                          <span className="rewards-stage-tab-name">{baseName}</span>
-                          {customLabel && customLabel !== baseName ? (
-                            <span className="rewards-stage-tab-alias">· {customLabel}</span>
-                          ) : null}
-                        </span>
-                        <span className="rewards-weight-chip">Σ {totalWeight}</span>
-                      </span>
-                      <span className="rewards-stage-tab-summary">
-                        {isZh
-                          ? `晋级 ${promoteDays}d · 周期 ${drawDays}d · ${prizes.length} 项奖品`
-                          : `Promote ${promoteDays}d · Cycle ${drawDays}d · ${prizes.length} prizes`}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div
                 className={`rewards-stage-panel rewards-tier-${activeStageTheme}`}
                 role="tabpanel"
                 aria-label={stageLabel(activeStage)}
               >
-                {/* 阶段基础属性（4 列整齐网格） */}
+                {/* 阶段切换条（统一全局暖纸浮卡 Tabs）+ 当前档位摘要 */}
                 <div className="rewards-stage-meta-section">
                   <div className="rewards-stage-meta-head">
-                    <span className="rewards-stage-active-badge">
-                      <span className="rewards-tier-dot" aria-hidden="true" />
-                      <span>{stageLabel(activeStage)}</span>
-                    </span>
-                    <span className="rewards-stage-tier-pill">{tierLabel(activeStageTheme)}</span>
+                    <SegmentedTabs
+                      size="md"
+                      value={activeStage}
+                      ariaLabel={text.adminDomainRewards.colStage}
+                      items={STAGES.map((stage) => {
+                        const cfg = parsedMachine[stage] ?? {};
+                        const prizes = Array.isArray(cfg.prizes) ? cfg.prizes : [];
+                        const theme = resolveStageTheme(stage, cfg.style?.theme);
+                        const customLabel = cfg.style?.label?.trim();
+                        return {
+                          value: stage,
+                          icon: <span className={`rewards-tier-dot rewards-tier-${theme}`} aria-hidden="true" />,
+                          label: customLabel || stageLabel(stage),
+                          badge: prizes.length
+                        };
+                      })}
+                      onValueChange={(nextStage) => setActiveStage(nextStage as DonateStage)}
+                    />
+                    <div className="rewards-stage-meta-summary">
+                      <span className="rewards-stage-meta-stat">
+                        {(activeStageCfg.promote_after_days ?? 0) > 0
+                          ? (isZh ? `晋级 ${activeStageCfg.promote_after_days}d` : `Promote ${activeStageCfg.promote_after_days}d`)
+                          : (isZh ? '最高档' : 'Top tier')}
+                        {' · '}
+                        {isZh ? `周期 ${activeStageCfg.draw_every_days ?? 7}d` : `Cycle ${activeStageCfg.draw_every_days ?? 7}d`}
+                        {' · '}
+                        Σ {activeTotalWeight}
+                      </span>
+                      <span className="rewards-stage-tier-pill">{tierLabel(activeStageTheme)}</span>
+                    </div>
                   </div>
 
                   <div className="rewards-stage-meta-grid">

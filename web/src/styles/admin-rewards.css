@@ -232,82 +232,13 @@
   --tier-text: #ebd082;
 }
 
-.rewards-stage-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.65rem;
-  min-width: 0;
-}
-
-.rewards-stage-tab {
-  display: grid;
-  gap: 0.48rem;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 0.68rem;
-  background: color-mix(in srgb, var(--soft) 50%, var(--panel));
-  padding: 0.78rem 0.9rem;
-  color: var(--foreground);
-  text-align: left;
-  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
-}
-
-.rewards-stage-tab:hover {
-  border-color: var(--border-strong);
-  background: color-mix(in srgb, var(--soft) 28%, var(--panel));
-}
-
-.rewards-stage-tab:focus-visible {
-  outline: 0;
-  border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--focus-soft);
-}
-
-.rewards-stage-tab[data-active="true"] {
-  border-color: var(--tier-border);
-  background: var(--tier-tint);
-  box-shadow: var(--shadow-sm);
-}
-
-.rewards-stage-tab-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.rewards-stage-tab-heading {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-width: 0;
-}
-
 .rewards-tier-dot {
-  width: 0.55rem;
-  height: 0.55rem;
+  width: 0.5rem;
+  height: 0.5rem;
   flex: 0 0 auto;
   border-radius: 999px;
   background: var(--tier-dot);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tier-dot) 18%, transparent);
-}
-
-.rewards-stage-tab-name {
-  color: var(--foreground);
-  font-size: 0.86rem;
-  font-weight: 600;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
-.rewards-stage-tab-alias {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 0.73rem;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--tier-dot) 18%, transparent);
 }
 
 .rewards-weight-chip {
@@ -327,23 +258,6 @@
   line-height: 1;
 }
 
-.rewards-stage-tab[data-active="true"] .rewards-weight-chip {
-  border-color: var(--tier-border);
-  color: var(--tier-text);
-}
-
-.rewards-stage-tab-summary {
-  overflow: hidden;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* 阶段详情工作区面板 */
 .rewards-stage-panel {
   display: grid;
@@ -356,7 +270,7 @@
 
 .rewards-stage-meta-section {
   display: grid;
-  gap: 0.75rem;
+  gap: 0.85rem;
   padding: 0.95rem 1.05rem;
   background: color-mix(in srgb, var(--soft) 36%, var(--panel));
   border-bottom: 1px solid var(--border);
@@ -367,16 +281,22 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.65rem 1rem;
 }
 
-.rewards-stage-active-badge {
+.rewards-stage-meta-summary {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem;
-  color: var(--foreground);
-  font-size: 0.84rem;
-  font-weight: 600;
+  gap: 0.55rem;
+}
+
+.rewards-stage-meta-stat {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
 .rewards-stage-tier-pill {
@@ -742,10 +662,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .rewards-stage-tabs {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .rewards-unblock-row {
     align-items: flex-start;
   }
@@ -813,7 +729,6 @@
 @media (prefers-reduced-motion: reduce) {
   .rewards-rule-card,
   .rewards-unit-field,
-  .rewards-stage-tab,
   .rewards-prize-row,
   .rewards-prob-fill,
   .rewards-delete-btn,
