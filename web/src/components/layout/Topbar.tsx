@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, CircleHelp, Github, Home, LogOut, PanelLeftOpen, Search, UserCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InboxSSEEvent, User, UserOnboardingStatus } from '../../api';
-import { api, parseFromAddress, postJSON } from '../../api';
+import { api, clearPendingGetRequests, parseFromAddress, postJSON } from '../../api';
 import { roleText, useText } from '../../locales';
 import { useAppStore, type Page } from '../../store';
 import { getPageBreadcrumb } from './navArchitecture';
@@ -84,10 +84,13 @@ export function Topbar({
   const showFallbackTutorialReplay = Boolean(onReplayTutorial && onboarding.data?.enabled);
 
   const logout = useMutation({
-    mutationFn: () => postJSON('/api/auth/logout', {}),
+    mutationFn: () => {
+      clearPendingGetRequests();
+      return postJSON('/api/auth/logout', {});
+    },
     onSuccess: () => {
       clearUserSession(queryClient);
-      if (window.location.hash) window.location.hash = '';
+      navigatePublic('/home');
     }
   });
 
@@ -323,6 +326,7 @@ export function Topbar({
                   role="menuitem"
                   onClick={() => {
                     setAccountOpen(false);
+                    clearPendingGetRequests();
                     navigatePublic('/home');
                   }}
                 >

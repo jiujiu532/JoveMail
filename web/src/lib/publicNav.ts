@@ -67,7 +67,9 @@ export function navigatePublic(href: string) {
   const url = new URL(href, window.location.origin);
   const next = `${url.pathname}${url.search}${url.hash}`;
   const current = currentLocationKey();
+  const prevHash = window.location.hash;
   const samePath = url.pathname === window.location.pathname && url.search === window.location.search;
+  const crossesAppHash = prevHash.startsWith('#/') || url.hash.startsWith('#/');
 
   if (next === current) {
     if (url.hash) {
@@ -81,14 +83,14 @@ export function navigatePublic(href: string) {
 
   window.history.pushState(window.history.state, '', next);
 
-  if (samePath) {
+  if (samePath && !crossesAppHash) {
     scrollToHash(url.hash);
     notifyHash();
     return;
   }
 
   window.dispatchEvent(new Event(PUBLIC_NAV_EVENT));
-  if (url.hash) {
+  if (url.hash && !url.hash.startsWith('#/')) {
     window.setTimeout(() => {
       scrollToHash(url.hash);
       notifyHash();

@@ -10,7 +10,7 @@ import { CenteredState, ErrorBoundary, PageTransition } from './components/share
 import { notifySuccess } from './lib/feedback';
 import { setMonitoringTag, setMonitoringUser } from './lib/monitoring';
 import { expireUserSession } from './lib/queryClient';
-import { PUBLIC_NAV_EVENT, bindPublicSpaClicks } from './lib/publicNav';
+import { PUBLIC_NAV_EVENT, bindPublicSpaClicks, navigatePublic } from './lib/publicNav';
 
 const InstallPage = lazy(() => import('./pages/InstallPage').then(m => ({ default: m.InstallPage })));
 const LandingPage = lazy(() => import('./pages/LandingPage').then(m => ({ default: m.LandingPage })));
@@ -206,7 +206,7 @@ function AppContent() {
                   initialMode={authRoute ?? 'login'}
                   onDone={() => {
                     queryClient.invalidateQueries({ queryKey: ['me'] });
-                    window.location.hash = postLoginRedirect ? `#/${postLoginRedirect}` : '#/dashboard';
+                    navigatePublic(postLoginRedirect ? `/#/${postLoginRedirect}` : '/#/dashboard');
                   }}
                 />
               ) : (

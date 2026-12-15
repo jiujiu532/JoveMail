@@ -104,6 +104,20 @@ describe('public nav', () => {
     window.removeEventListener(PUBLIC_NAV_EVENT, onNav);
   });
 
+  it('notifies App when leaving or entering a console #/ hash on the same pathname', () => {
+    window.history.replaceState(null, '', '/#/dashboard');
+    const dispatched: string[] = [];
+    const onNav = (event: Event) => dispatched.push(event.type);
+    window.addEventListener(PUBLIC_NAV_EVENT, onNav);
+
+    navigatePublic('/');
+
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.hash).toBe('');
+    expect(dispatched).toEqual([PUBLIC_NAV_EVENT]);
+    window.removeEventListener(PUBLIC_NAV_EVENT, onNav);
+  });
+
   it('intercepts same-origin public links but leaves modified clicks and hashes alone', () => {
     const link = document.createElement('a');
     link.href = '/docs';
