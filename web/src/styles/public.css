@@ -19,10 +19,10 @@
 
 .public-chrome .public-main {
   flex: 1 1 auto;
-  width: min(calc(100% - 2rem), 1180px);
+  width: min(calc(100% - 2.5rem), 1180px);
   margin: 0 auto;
   overflow: visible;
-  padding: 6.15rem 0 2.5rem;
+  padding: 2.25rem 0 3rem;
 }
 
 .public-chrome .landing-footer-links a {
@@ -34,12 +34,6 @@
 
 .public-chrome .landing-footer-links a:hover {
   color: var(--foreground);
-}
-
-@media (max-width: 720px) {
-  .public-chrome .public-nav-sections {
-    display: none;
-  }
 }
 
 .public-page-head {
@@ -243,8 +237,8 @@ button.public-page-chip:disabled {
 
 @media (max-width: 560px) {
   .public-chrome .public-main {
-    width: min(calc(100% - 1rem), 1180px);
-    padding-top: 5.4rem;
+    width: min(calc(100% - 1.5rem), 1180px);
+    padding-top: 1.5rem;
   }
 
   .public-stats-grid {
