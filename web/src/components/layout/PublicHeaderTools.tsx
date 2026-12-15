@@ -41,7 +41,7 @@ export function PublicHeaderTools({ tone = 'public' }: PublicHeaderToolsProps) {
   const languageLabel = language === 'zh-CN' ? text.settings.zhCN : text.settings.enUS;
   const buttonClass = tone === 'console' ? 'header-settings-btn' : 'landing-nav-link landing-nav-icon';
   const wrapClass = tone === 'console' ? 'header-tools' : 'landing-header-tools';
-  const iconSize = tone === 'console' ? 21 : 16;
+  const iconSize = tone === 'console' ? 17 : 16;
 
   return (
     <div className={wrapClass} role="group" aria-label={text.settings.aria}>

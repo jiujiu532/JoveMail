@@ -27,9 +27,9 @@ describe('sidebar & topbar layout CSS', () => {
     expect(appMain).not.toContain('padding-left');
   });
 
-  it('locks topbar height to 68px and collapsed icon rail width to 60px', () => {
+  it('locks topbar height to 56px and collapsed icon rail width to 60px', () => {
     expect(indexCSS).toContain('--sidebar-width: 14.5rem;');
-    expect(appFrameCSS).toContain('--app-header-height: 4.25rem;');
+    expect(appFrameCSS).toContain('--app-header-height: 3.5rem;');
     expect(appFrameCSS).toContain('--sidebar-icon-size: 2.25rem;');
     expect(appFrameCSS).toContain('--sidebar-icon-shell-width: 3.75rem;');
     expect(appFrameCSS).not.toContain('margin-left: var(--app-inset-gap);');
@@ -112,8 +112,8 @@ describe('sidebar & topbar layout CSS', () => {
     expect(sidebarHeader).toContain('flex: 0 0 var(--app-header-height);');
     expect(collapsedHeader).toContain('justify-content: center;');
     expect(collapsedHeader).not.toMatch(/height:|margin|padding/);
-    expect(collapseBtn).toContain('width: 2.25rem;');
-    expect(collapseBtn).toContain('height: 2.25rem;');
+    expect(collapseBtn).toContain('width: 1.875rem;');
+    expect(collapseBtn).toContain('height: 1.875rem;');
     expect(collapsedToggle).toContain('width: var(--sidebar-icon-size);');
     expect(collapsedToggle).toContain('height: var(--sidebar-icon-size);');
     expect(layoutCSS).toContain('.sidebar-collapsed:hover .sidebar-collapsed-expand');

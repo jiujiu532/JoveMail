@@ -215,7 +215,7 @@ export function Topbar({
                 <Fragment key={`${segment.kind}:${segment.label}`}>
                   {index > 0 && (
                     <li className="app-header-breadcrumb-sep-item" aria-hidden="true">
-                      <ChevronRight size={16} strokeWidth={1.75} className="app-header-breadcrumb-sep" />
+                      <ChevronRight size={14} strokeWidth={1.75} className="app-header-breadcrumb-sep" />
                     </li>
                   )}
                   <li className={`app-header-breadcrumb-item app-header-breadcrumb-item-${segment.kind}`}>
@@ -254,7 +254,7 @@ export function Topbar({
             aria-keyshortcuts="Meta+K Control+K"
             onClick={handleOpenCommandPalette}
           >
-            <Search size={18} className="app-header-cmdk-icon" aria-hidden="true" />
+            <Search size={15} className="app-header-cmdk-icon" aria-hidden="true" />
             <span className="app-header-cmdk-placeholder">{text.commandPalette.triggerPlaceholder}</span>
             <kbd className="app-header-kbd">⌘K</kbd>
           </button>
@@ -267,7 +267,7 @@ export function Topbar({
             aria-keyshortcuts="Shift+?"
             onClick={handleOpenShortcuts}
           >
-            <CircleHelp size={21} />
+            <CircleHelp size={17} />
           </button>
           <a
             className="app-header-github"
@@ -276,7 +276,7 @@ export function Topbar({
             rel="noopener noreferrer"
             aria-label="GitHub"
           >
-            <Github size={21} />
+            <Github size={17} />
           </a>
           <PublicHeaderTools tone="console" />
           <div className="header-account" ref={accountMenuRef}>
