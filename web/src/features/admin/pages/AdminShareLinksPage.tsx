@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { History, Link2, ListChecks, Loader2, RefreshCw, Search, SearchX, ShieldOff, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AdminShareLinkDTO, PaginatedResponse, ShareLinkAccessLogDTO } from '../../../api';
 import { api, postJSON } from '../../../api';
 import { useText } from '../../../locales';
@@ -10,7 +9,7 @@ import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { queryErrorMessage } from '../utils/adminFormatting';
@@ -39,7 +38,6 @@ export function AdminShareLinksPage() {
 export function AdminShareLinksPanel() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
-  const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [logsTarget, setLogsTarget] = useState<AdminShareLinkDTO | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AdminShareLinkDTO | null>(null);
@@ -87,15 +85,15 @@ export function AdminShareLinksPanel() {
   });
   const list = links.data?.items || [];
   const columns = useMemo<DataTableColumn[]>(() => [
-    { key: 'mailbox', header: text.admin.shareLinks.colMailbox, minWidth: '14rem', hideable: false, mobileTitle: true },
-    { key: 'owner', header: text.admin.shareLinks.colOwner, minWidth: '13rem', mobileSubtitle: true },
-    { key: 'token', header: text.shareLinks.tokenPrefix, minWidth: '12rem', hideable: true },
-    { key: 'status', header: text.shareLinks.status, align: 'center', width: '7rem', mobileBadge: true },
-    { key: 'shareKey', header: text.shareLinks.shareKeySet, align: 'center', width: '7rem', hideable: true, mobilePriority: 2 },
-    { key: 'expires', header: text.shareLinks.expiresAt, width: '9rem', mobilePriority: 1 },
-    { key: 'accesses', header: text.shareLinks.accesses, align: 'right', width: '6rem', mobilePriority: 3 },
-    { key: 'last', header: text.shareLinks.lastAccessed, width: '8rem', mobilePriority: 4 },
-    { key: 'actions', role: 'actions', header: text.shareLinks.actions, align: 'right', width: '7rem', hideable: false }
+    { key: 'mailbox', header: text.admin.shareLinks.colMailbox, minWidth: '10.5rem', hideable: false, mobileTitle: true },
+    { key: 'owner', header: text.admin.shareLinks.colOwner, minWidth: '9.5rem', mobileSubtitle: true },
+    { key: 'token', header: text.shareLinks.tokenPrefix, minWidth: '8.5rem', hideable: true },
+    { key: 'status', header: text.shareLinks.status, align: 'center', width: '5.5rem', mobileBadge: true },
+    { key: 'shareKey', header: text.shareLinks.shareKeySet, align: 'center', width: '5.5rem', hideable: true, mobilePriority: 2 },
+    { key: 'expires', header: text.shareLinks.expiresAt, width: '8.5rem', mobilePriority: 1 },
+    { key: 'accesses', header: text.shareLinks.accesses, align: 'right', width: '4.8rem', mobilePriority: 3 },
+    { key: 'last', header: text.shareLinks.lastAccessed, width: '6.5rem', mobilePriority: 4 },
+    { key: 'actions', role: 'actions', header: text.shareLinks.actions, align: 'right', width: '7.2rem', hideable: false }
   ], [text]);
 
   const revoke = useMutation({
@@ -126,134 +124,148 @@ export function AdminShareLinksPanel() {
     .replace('{total}', String(links.data?.total ?? 0));
   const revokingLinkId = revoke.isPending ? revoke.variables?.id : null;
   const deletingLinkId = deleteLink.isPending ? deleteLink.variables?.id : null;
-  const refreshButton = (
-    <button className="btn-secondary" type="button" onClick={() => links.refetch()} disabled={links.isFetching}>
-      <RefreshCw size={14} className={links.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-      {text.common.refresh}
-    </button>
-  );
 
   return (
-    <section className="panel admin-table-panel" id="admin-share-links">
-      {/* Hub 模式下页签与 AdminPageFrame 已呈现标题和说明，避免面板头部重复渲染。 */}
-      {!inHub && (
-        <div className="panel-header admin-panel-header">
-          <div>
-            <h2>{text.admin.shareLinks.title}</h2>
+    <>
+      <div className="admin-ledger-stack" id="admin-share-links">
+        <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.shareLinks.title}>
+          <div className="console-list-toolbar-row">
+            <div className="console-list-toolbar-left">
+              <label className="table-toolbar-search console-list-toolbar-search" aria-label={text.admin.shareLinks.search}>
+                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => shareUrlState.setSearch(event.target.value, 'replace')}
+                  placeholder={text.admin.shareLinks.searchPlaceholder}
+                />
+                {search ? (
+                  <button
+                    type="button"
+                    className="table-toolbar-search-clear"
+                    onClick={() => shareUrlState.setSearch('', 'replace')}
+                    aria-label={text.common.clear}
+                    title={text.common.clear}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </label>
+              <div className="admin-domain-health-filters">
+                <SelectDropdown
+                  size="sm"
+                  value={filters.status}
+                  ariaLabel={text.admin.shareLinks.filterStatus}
+                  onChange={(value) => shareUrlState.setFilter('status', value as AdminShareFilters['status'])}
+                  options={[
+                    { value: 'all', label: text.admin.shareLinks.filterStatusAll },
+                    { value: 'active', label: text.shareLinks.active },
+                    { value: 'revoked', label: text.shareLinks.revoked },
+                    { value: 'expired', label: text.shareLinks.expired }
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="console-list-toolbar-right">
+              <div className="console-list-toolbar-utils">
+                <span className="admin-toolbar-stat-chip" title={text.admin.shareLinks.desc}>
+                  <span>{resultCount}</span>
+                </span>
+                <InfoTip wide text={text.admin.shareLinks.desc} />
+                <DataTableViewOptions
+                  columns={columns}
+                  hiddenColumnKeys={hiddenColumnKeys}
+                  onHiddenColumnKeysChange={setHiddenColumnKeys}
+                  label={text.common.view}
+                  menuLabel={text.common.toggleColumns}
+                  resetLabel={text.common.reset}
+                  emptyLabel={text.common.noToggleColumns}
+                />
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={() => links.refetch()}
+                  disabled={links.isFetching}
+                  className={links.isFetching ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              </div>
+            </div>
           </div>
-          {refreshButton}
         </div>
-      )}
-      <DataTableToolbar
-        className="admin-domain-health-toolbar"
-        search={(
-          <label className="admin-domain-health-search" aria-label={text.admin.shareLinks.search}>
-            <Search size={15} aria-hidden="true" />
-            <input
-              value={search}
-              onChange={(event) => shareUrlState.setSearch(event.target.value, 'replace')}
-              placeholder={text.admin.shareLinks.searchPlaceholder}
-            />
-          </label>
-        )}
-        filters={(
-          <div className="admin-domain-health-filters">
-            <SelectDropdown
-              size="sm"
-              value={filters.status}
-              ariaLabel={text.admin.shareLinks.filterStatus}
-              onChange={(value) => shareUrlState.setFilter('status', value as AdminShareFilters['status'])}
-              options={[
-                { value: 'all', label: text.admin.shareLinks.filterStatusAll },
-                { value: 'active', label: text.shareLinks.active },
-                { value: 'revoked', label: text.shareLinks.revoked },
-                { value: 'expired', label: text.shareLinks.expired }
-              ]}
-            />
-          </div>
-        )}
-        state={<span className="admin-domain-health-count">{resultCount}</span>}
-        viewOptions={(
-          <DataTableViewOptions
+        <div className="console-list-table-box">
+          <DataTable
+            ariaLabel={text.admin.shareLinks.title}
+            emptyLabel={text.admin.shareLinks.empty}
+            emptyTone={hasActiveShareQuery ? 'neutral' : 'accent'}
+            emptyIcon={hasActiveShareQuery ? <SearchX size={18} strokeWidth={1.65} /> : <Link2 size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              hasActiveShareQuery
+                ? (isZh ? '当前搜索或状态筛选下没有匹配的分享链接。' : 'No share links match the current search or status filter.')
+                : text.admin.shareLinks.desc
+            }
+            emptyAction={
+              hasActiveShareQuery ? (
+                <button className="btn-ghost" type="button" onClick={resetShareQuery}>
+                  {text.common.reset}
+                </button>
+              ) : undefined
+            }
+            loading={links.isLoading}
+            loadingLabel={text.common.loading}
+            error={links.isError}
+            errorLabel={queryErrorMessage(links.error, text.admin.shareLinks.empty)}
+            retryLabel={text.common.retry}
+            onRetry={() => links.refetch()}
+            retryPending={links.isFetching}
             columns={columns}
             hiddenColumnKeys={hiddenColumnKeys}
             onHiddenColumnKeysChange={setHiddenColumnKeys}
-            label={text.common.view}
-            menuLabel={text.common.toggleColumns}
-            resetLabel={text.common.reset}
-            emptyLabel={text.common.noToggleColumns}
+            hiddenLabel={text.common.noColumnsSelected}
+            showAllColumnsLabel={text.common.showAllColumns}
+            rows={list.map((link) => {
+              const rowPending = revokingLinkId === link.id || deletingLinkId === link.id;
+              const target = shareTargetText(link, text);
+              return {
+                key: link.id,
+                cells: [
+                  shareTarget(link, text),
+                  ownerTarget(link, text),
+                  <code className="automation-code">{link.token_prefix}</code>,
+                  shareStatus(link, text),
+                  link.key_set ? text.common.yes : text.common.no,
+                  formatDateTime(link.expires_at, text.shareLinks.noExpiry),
+                  link.access_count,
+                  link.last_accessed_at ? relativeTime(link.last_accessed_at) : '-',
+                  <div className="table-actions" data-share-link-id={link.id}>
+                    <IconButton title={text.shareLinks.logs} ariaLabel={`${text.shareLinks.logs} ${target}`} onClick={() => setLogsTarget(link)} disabled={rowPending}>
+                      <ListChecks size={14} aria-hidden="true" />
+                    </IconButton>
+                    <IconButton title={text.shareLinks.revoke} ariaLabel={`${text.shareLinks.revoke} ${target}`} onClick={() => setRevokeTarget(link)} disabled={rowPending || Boolean(link.revoked_at)}>
+                      {revokingLinkId === link.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ShieldOff size={14} aria-hidden="true" />}
+                    </IconButton>
+                    <IconButton title={text.shareLinks.deleteLink} ariaLabel={`${text.shareLinks.deleteLink} ${target}`} onClick={() => setDeleteTarget(link)} disabled={rowPending}>
+                      {deletingLinkId === link.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Trash2 size={14} aria-hidden="true" />}
+                    </IconButton>
+                  </div>
+                ]
+              };
+            })}
           />
-        )}
-        actions={inHub ? refreshButton : undefined}
-      />
-      <DataTable
-        ariaLabel={text.admin.shareLinks.title}
-        emptyLabel={text.admin.shareLinks.empty}
-        emptyTone={hasActiveShareQuery ? 'neutral' : 'accent'}
-        emptyIcon={hasActiveShareQuery ? <SearchX size={18} strokeWidth={1.65} /> : <Link2 size={18} strokeWidth={1.65} />}
-        emptyDescription={
-          hasActiveShareQuery
-            ? (isZh ? '当前搜索或状态筛选下没有匹配的分享链接。' : 'No share links match the current search or status filter.')
-            : text.admin.shareLinks.desc
-        }
-        emptyAction={
-          hasActiveShareQuery ? (
-            <button className="btn-ghost" type="button" onClick={resetShareQuery}>
-              {text.common.reset}
-            </button>
-          ) : undefined
-        }
-        loading={links.isLoading}
-        loadingLabel={text.common.loading}
-        error={links.isError}
-        errorLabel={queryErrorMessage(links.error, text.admin.shareLinks.empty)}
-        retryLabel={text.common.retry}
-        onRetry={() => links.refetch()}
-        retryPending={links.isFetching}
-        columns={columns}
-        hiddenColumnKeys={hiddenColumnKeys}
-        onHiddenColumnKeysChange={setHiddenColumnKeys}
-        hiddenLabel={text.common.noColumnsSelected}
-        showAllColumnsLabel={text.common.showAllColumns}
-        rows={list.map((link) => {
-          const rowPending = revokingLinkId === link.id || deletingLinkId === link.id;
-          const target = shareTargetText(link, text);
-          return {
-            key: link.id,
-            cells: [
-              shareTarget(link, text),
-              ownerTarget(link, text),
-              <code className="automation-code">{link.token_prefix}</code>,
-              shareStatus(link, text),
-              link.key_set ? text.common.yes : text.common.no,
-              formatDateTime(link.expires_at, text.shareLinks.noExpiry),
-              link.access_count,
-              link.last_accessed_at ? relativeTime(link.last_accessed_at) : '-',
-              <div className="table-actions" data-share-link-id={link.id}>
-                <IconButton title={text.shareLinks.logs} ariaLabel={`${text.shareLinks.logs} ${target}`} onClick={() => setLogsTarget(link)} disabled={rowPending}>
-                  <ListChecks size={14} aria-hidden="true" />
-                </IconButton>
-                <IconButton title={text.shareLinks.revoke} ariaLabel={`${text.shareLinks.revoke} ${target}`} onClick={() => setRevokeTarget(link)} disabled={rowPending || Boolean(link.revoked_at)}>
-                  {revokingLinkId === link.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ShieldOff size={14} aria-hidden="true" />}
-                </IconButton>
-                <IconButton title={text.shareLinks.deleteLink} ariaLabel={`${text.shareLinks.deleteLink} ${target}`} onClick={() => setDeleteTarget(link)} disabled={rowPending}>
-                  {deletingLinkId === link.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Trash2 size={14} aria-hidden="true" />}
-                </IconButton>
-              </div>
-            ]
-          };
-        })}
-      />
-      <PaginationControls
-        page={links.data?.page || page}
-        totalPages={links.data?.total_pages || 1}
-        totalItems={links.data?.total}
-        onPageChange={shareUrlState.setPage}
-        rowsPerPage={pageSize}
-        rowsPerPageOptions={[...ADMIN_SHARE_PAGE_SIZE_OPTIONS]}
-        onRowsPerPageChange={shareUrlState.setPageSize}
-        rowsPerPageLabel={text.common.rowsPerPage}
-      />
+        </div>
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={links.data?.page || page}
+            totalPages={links.data?.total_pages || 1}
+            totalItems={links.data?.total}
+            onPageChange={shareUrlState.setPage}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={[...ADMIN_SHARE_PAGE_SIZE_OPTIONS]}
+            onRowsPerPageChange={shareUrlState.setPageSize}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
+        </div>
+      </div>
       {logsTarget && <AdminShareAccessLogsModal link={logsTarget} onClose={() => setLogsTarget(null)} />}
       <ConfirmModal
         open={revokeTarget !== null}
@@ -281,7 +293,7 @@ export function AdminShareLinksPanel() {
           if (!deleteLink.isPending) setDeleteTarget(null);
         }}
       />
-    </section>
+    </>
   );
 }
 

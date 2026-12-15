@@ -273,21 +273,31 @@ describe('ConsoleHubHeader', () => {
       expect(panel().querySelector('.admin-page')).not.toBeNull();
       expect(container.querySelectorAll('h1')).toHaveLength(1);
       const actions = panel().querySelector('.admin-page-actions');
-      if (page === 'admin-plans') expect(actions?.textContent).toContain(text.admin.plans.create);
-      if (page === 'admin-cdk') expect(actions?.textContent).toContain(text.adminCdk.issue);
+      const toolbar = panel().querySelector('.console-list-toolbar');
+      if (page === 'admin-plans') expect(toolbar?.textContent).toContain(text.admin.plans.create);
+      if (page === 'admin-cdk') expect(toolbar?.textContent).toContain(text.adminCdk.issue);
       if (page === 'admin-mail-planes')
         expect(actions?.textContent).toContain(text.adminPlaceholders.savePlanes);
       if (page === 'admin-remote-pools')
         expect(actions?.textContent).toContain(text.adminPlaceholders.savePools);
+      if (['admin-quota-alerts', 'admin-orders'].includes(page)) {
+        expect(toolbar?.querySelector('button')).toBeTruthy();
+      }
       if (
         [
+          'admin-domains',
+          'admin-dns',
+          'admin-site-domains',
           'admin-quota-alerts',
+          'admin-plans',
           'admin-orders',
+          'admin-cdk',
+          'admin-feedback',
+          'admin-share-links',
+          'admin-webhooks',
+          'admin-audit',
         ].includes(page)
       ) {
-        expect(actions?.querySelector('button')).toBeTruthy();
-      }
-      if (['admin-domains', 'admin-dns', 'admin-site-domains', 'admin-share-links', 'admin-webhooks', 'admin-audit'].includes(page)) {
         expect(panel().querySelector('.admin-page-header')).toBeNull();
       }
     }

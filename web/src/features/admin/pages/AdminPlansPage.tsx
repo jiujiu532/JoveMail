@@ -9,10 +9,12 @@ import { planSaveErrorMessage } from '../../../lib/billingErrors';
 import { isQuotaDimensionKey } from '../../../lib/quotaDimensions';
 import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
+import { useAppStore } from '../../../store';
 import { Button, Switch } from '../../../components/ui';
-import { DataTable, DialogShell, IconButton, PaginationControls } from '../../../components/shared';
+import { DataTable, DialogShell, IconButton, InfoTip, PaginationControls } from '../../../components/shared';
 import type { DataTableColumn, DataTableRow } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
+import '../../../styles/automation.css';
 
 type PlanFormState = {
   id: number | null;
@@ -158,6 +160,7 @@ function buildPlanPayload(form: PlanFormState, quota: PlanQuotaValues) {
 
 export function AdminPlansPage() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -280,47 +283,61 @@ export function AdminPlansPage() {
   });
 
   return (
-    <AdminPageFrame
-      title={text.page['admin-plans']}
-      description={text.admin.plans.desc}
-      actions={(
-        <div className="flex items-center gap-2">
-          <button
-            className="btn-secondary"
-            onClick={() => plans.refetch()}
-            disabled={plans.isFetching}
-            aria-label={text.common.refresh}
-          >
-            <RefreshCw size={16} className={plans.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-            {text.common.refresh}
-          </button>
-          <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={openCreate}>
-            {text.admin.plans.create}
-          </Button>
+    <AdminPageFrame title={text.page['admin-plans']}>
+      <div className="admin-ledger-stack" id="admin-plans">
+        <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.plans.title}>
+          <div className="console-list-toolbar-row">
+            <div className="console-list-toolbar-left">
+              <span className="admin-toolbar-stat-chip">
+                <span>{isZh ? `共 ${allPlans.length} 个套餐` : `${allPlans.length} plans`}</span>
+              </span>
+            </div>
+            <div className="console-list-toolbar-right">
+              <div className="console-list-toolbar-utils">
+                <InfoTip wide text={text.admin.plans.desc} />
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={() => plans.refetch()}
+                  disabled={plans.isFetching}
+                  className={plans.isFetching ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              </div>
+              <div className="console-list-toolbar-actions">
+                <Button variant="primary" size="sm" leadingIcon={<Plus size={15} />} onClick={openCreate}>
+                  {text.admin.plans.create}
+                </Button>
+              </div>
+            </div>
+          </div>
         </div>
-      )}
-    >
-      <section className="panel admin-table-panel" id="admin-plans">
-        <DataTable
-          ariaLabel={text.admin.plans.title}
-          density="compact"
-          emptyLabel={text.admin.plans.empty}
-          emptyIcon={<Layers size={18} strokeWidth={1.65} />}
-          emptyDescription={text.admin.plans.desc}
-          loading={plans.isLoading}
-          loadingLabel={text.common.loading}
-          error={plans.isError}
-          errorLabel={text.admin.plans.empty}
-          retryLabel={text.common.retry}
-          onRetry={() => plans.refetch()}
-          retryPending={plans.isFetching}
-          columns={columns}
-          rows={rows}
-        />
+
+        <div className="console-list-table-box">
+          <DataTable
+            ariaLabel={text.admin.plans.title}
+            density="compact"
+            emptyLabel={text.admin.plans.empty}
+            emptyIcon={<Layers size={18} strokeWidth={1.65} />}
+            emptyDescription={text.admin.plans.desc}
+            loading={plans.isLoading}
+            loadingLabel={text.common.loading}
+            error={plans.isError}
+            errorLabel={text.admin.plans.empty}
+            retryLabel={text.common.retry}
+            onRetry={() => plans.refetch()}
+            retryPending={plans.isFetching}
+            columns={columns}
+            rows={rows}
+          />
+        </div>
+
         {totalPages > 1 && (
-          <PaginationControls page={page} totalPages={totalPages} onPageChange={setPage} />
+          <div className="console-list-pager-bar">
+            <PaginationControls page={page} totalPages={totalPages} onPageChange={setPage} />
+          </div>
         )}
-      </section>
+      </div>
 
       <DialogShell
         open={form != null}

@@ -2391,6 +2391,12 @@ button.admin-summary-metric {
   overflow-y: visible;
 }
 
+.admin-ledger-stack .console-list-toolbar-actions .btn-secondary {
+  height: 2rem;
+  padding: 0 0.75rem;
+  font-size: 0.8rem;
+}
+
 .admin-toolbar-stat-chip {
   display: inline-flex;
   align-items: center;

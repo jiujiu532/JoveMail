@@ -1,9 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, SearchX, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Button } from '../../../components/ui';
 import { closeAdminFeedbackTicket, getAdminFeedbackTicket, listAdminFeedbackTickets, replyAdminFeedbackTicket } from '../../feedback/feedbackApi';
@@ -34,7 +33,7 @@ const DEFAULT_ADMIN_FEEDBACK_FILTERS: AdminFeedbackFilters = {
 export function AdminFeedbackPage() {
   const text = useText();
   return (
-    <AdminPageFrame title={text.page['admin-feedback']} description={text.admin.feedback.desc}>
+    <AdminPageFrame title={text.page['admin-feedback']}>
       <AdminFeedbackPanel />
     </AdminPageFrame>
   );
@@ -43,7 +42,6 @@ export function AdminFeedbackPage() {
 function AdminFeedbackPanel() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
-  const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [detailId, setDetailId] = useState<number | null>(null);
   const [closeTarget, setCloseTarget] = useState<AdminFeedbackTicket | null>(null);
@@ -108,141 +106,155 @@ function AdminFeedbackPanel() {
   const resultCount = text.admin.feedback.resultCount
     .replace('{shown}', String(list.length))
     .replace('{total}', String(tickets.data?.total ?? 0));
-  const refreshButton = (
-    <button className="btn-secondary" type="button" onClick={() => tickets.refetch()} disabled={tickets.isFetching}>
-      <RefreshCw size={14} className={tickets.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-      {text.common.refresh}
-    </button>
-  );
 
   return (
-    <section className="panel admin-table-panel" id="admin-feedback">
-      {/* Hub 模式下页签与 AdminPageFrame 已呈现标题和说明，避免面板头部重复渲染。 */}
-      {!inHub && (
-        <div className="panel-header admin-panel-header">
-          <div>
-            <h2>{text.admin.feedback.title}</h2>
+    <>
+      <div className="admin-ledger-stack" id="admin-feedback">
+        <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.feedback.title}>
+          <div className="console-list-toolbar-row">
+            <div className="console-list-toolbar-left">
+              <label className="table-toolbar-search console-list-toolbar-search" aria-label={text.admin.feedback.search}>
+                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => urlState.setSearch(event.target.value, 'replace')}
+                  placeholder={text.admin.feedback.searchPlaceholder}
+                />
+                {search ? (
+                  <button
+                    type="button"
+                    className="table-toolbar-search-clear"
+                    onClick={() => urlState.setSearch('', 'replace')}
+                    aria-label={text.common.clear}
+                    title={text.common.clear}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </label>
+              <div className="admin-domain-health-filters">
+                <SelectDropdown
+                  size="sm"
+                  value={filters.status}
+                  ariaLabel={text.admin.feedback.filterStatus}
+                  onChange={(value) => urlState.setFilter('status', value as AdminFeedbackFilters['status'])}
+                  options={[
+                    { value: 'all', label: text.admin.feedback.filterStatusAll },
+                    { value: 'open', label: text.admin.feedback.statusOpen },
+                    { value: 'closed', label: text.admin.feedback.statusClosed }
+                  ]}
+                />
+                <SelectDropdown
+                  size="sm"
+                  value={filters.waiting}
+                  ariaLabel={text.admin.feedback.filterWaiting}
+                  onChange={(value) => urlState.setFilter('waiting', value as AdminFeedbackFilters['waiting'])}
+                  options={[
+                    { value: 'all', label: text.admin.feedback.filterWaitingAll },
+                    { value: 'admin', label: text.admin.feedback.waitingAdmin },
+                    { value: 'user', label: text.admin.feedback.waitingUser }
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="console-list-toolbar-right">
+              <div className="console-list-toolbar-utils">
+                <span className="admin-toolbar-stat-chip" title={text.admin.feedback.desc}>
+                  <span>{resultCount}</span>
+                </span>
+                <InfoTip wide text={text.admin.feedback.desc} />
+                <DataTableViewOptions
+                  columns={columns}
+                  hiddenColumnKeys={hiddenColumnKeys}
+                  onHiddenColumnKeysChange={setHiddenColumnKeys}
+                  label={text.common.view}
+                  menuLabel={text.common.toggleColumns}
+                  resetLabel={text.common.reset}
+                  emptyLabel={text.common.noToggleColumns}
+                />
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={() => tickets.refetch()}
+                  disabled={tickets.isFetching}
+                  className={tickets.isFetching ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              </div>
+            </div>
           </div>
-          {refreshButton}
         </div>
-      )}
-      <DataTableToolbar
-        className="admin-domain-health-toolbar"
-        search={(
-          <label className="admin-domain-health-search" aria-label={text.admin.feedback.search}>
-            <Search size={15} aria-hidden="true" />
-            <input
-              value={search}
-              onChange={(event) => urlState.setSearch(event.target.value, 'replace')}
-              placeholder={text.admin.feedback.searchPlaceholder}
-            />
-          </label>
-        )}
-        filters={(
-          <div className="admin-domain-health-filters">
-            <SelectDropdown
-              size="sm"
-              value={filters.status}
-              ariaLabel={text.admin.feedback.filterStatus}
-              onChange={(value) => urlState.setFilter('status', value as AdminFeedbackFilters['status'])}
-              options={[
-                { value: 'all', label: text.admin.feedback.filterStatusAll },
-                { value: 'open', label: text.admin.feedback.statusOpen },
-                { value: 'closed', label: text.admin.feedback.statusClosed }
-              ]}
-            />
-            <SelectDropdown
-              size="sm"
-              value={filters.waiting}
-              ariaLabel={text.admin.feedback.filterWaiting}
-              onChange={(value) => urlState.setFilter('waiting', value as AdminFeedbackFilters['waiting'])}
-              options={[
-                { value: 'all', label: text.admin.feedback.filterWaitingAll },
-                { value: 'admin', label: text.admin.feedback.waitingAdmin },
-                { value: 'user', label: text.admin.feedback.waitingUser }
-              ]}
-            />
-          </div>
-        )}
-        state={<span className="admin-domain-health-count">{resultCount}</span>}
-        viewOptions={(
-          <DataTableViewOptions
+        <div className="console-list-table-box">
+          <DataTable
+            ariaLabel={text.admin.feedback.title}
+            emptyLabel={text.admin.feedback.empty}
+            emptyTone={hasActiveFeedbackQuery ? 'neutral' : 'accent'}
+            emptyIcon={hasActiveFeedbackQuery ? <SearchX size={18} strokeWidth={1.65} /> : <MessageSquare size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              hasActiveFeedbackQuery
+                ? (isZh ? '当前搜索或筛选条件下没有匹配的工单。' : 'No feedback tickets match the current search or filters.')
+                : text.admin.feedback.desc
+            }
+            emptyAction={
+              hasActiveFeedbackQuery ? (
+                <button className="btn-ghost" type="button" onClick={resetFeedbackQuery}>
+                  {text.common.reset}
+                </button>
+              ) : undefined
+            }
+            loading={tickets.isLoading}
+            loadingLabel={text.common.loading}
+            error={tickets.isError}
+            errorLabel={queryErrorMessage(tickets.error, text.admin.feedback.empty)}
+            retryLabel={text.common.retry}
+            onRetry={() => tickets.refetch()}
+            retryPending={tickets.isFetching}
             columns={columns}
             hiddenColumnKeys={hiddenColumnKeys}
             onHiddenColumnKeysChange={setHiddenColumnKeys}
-            label={text.common.view}
-            menuLabel={text.common.toggleColumns}
-            resetLabel={text.common.reset}
-            emptyLabel={text.common.noToggleColumns}
+            hiddenLabel={text.common.noColumnsSelected}
+            showAllColumnsLabel={text.common.showAllColumns}
+            rows={list.map((ticket) => ({
+              key: ticket.id,
+              cells: [
+                ticket.subject,
+                ticket.user_email || `#${ticket.user_id}`,
+                <span className={`status-pill ${ticket.status === 'open' ? 'status-ok' : 'status-bad'}`}>
+                  {ticket.status === 'open' ? text.admin.feedback.statusOpen : text.admin.feedback.statusClosed}
+                </span>,
+                waitingLabel(ticket, text),
+                relativeTime(ticket.last_message_at || ticket.created_at),
+                <div className="table-actions">
+                  <IconButton title={text.admin.feedback.open} ariaLabel={`${text.admin.feedback.open} ${ticket.subject}`} onClick={() => setDetailId(ticket.id)}>
+                    <MessageSquare size={14} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    title={canCloseAdminFeedbackTicket(ticket) ? text.admin.feedback.close : text.admin.feedback.closeNeedsReply}
+                    ariaLabel={`${text.admin.feedback.close} ${ticket.subject}`}
+                    onClick={() => setCloseTarget(ticket)}
+                    disabled={!canCloseAdminFeedbackTicket(ticket)}
+                  >
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                  </IconButton>
+                </div>
+              ]
+            }))}
           />
-        )}
-        actions={inHub ? refreshButton : undefined}
-      />
-      <DataTable
-        ariaLabel={text.admin.feedback.title}
-        emptyLabel={text.admin.feedback.empty}
-        emptyTone={hasActiveFeedbackQuery ? 'neutral' : 'accent'}
-        emptyIcon={hasActiveFeedbackQuery ? <SearchX size={18} strokeWidth={1.65} /> : <MessageSquare size={18} strokeWidth={1.65} />}
-        emptyDescription={
-          hasActiveFeedbackQuery
-            ? (isZh ? '当前搜索或筛选条件下没有匹配的工单。' : 'No feedback tickets match the current search or filters.')
-            : text.admin.feedback.desc
-        }
-        emptyAction={
-          hasActiveFeedbackQuery ? (
-            <button className="btn-ghost" type="button" onClick={resetFeedbackQuery}>
-              {text.common.reset}
-            </button>
-          ) : undefined
-        }
-        loading={tickets.isLoading}
-        loadingLabel={text.common.loading}
-        error={tickets.isError}
-        errorLabel={queryErrorMessage(tickets.error, text.admin.feedback.empty)}
-        retryLabel={text.common.retry}
-        onRetry={() => tickets.refetch()}
-        retryPending={tickets.isFetching}
-        columns={columns}
-        hiddenColumnKeys={hiddenColumnKeys}
-        onHiddenColumnKeysChange={setHiddenColumnKeys}
-        hiddenLabel={text.common.noColumnsSelected}
-        showAllColumnsLabel={text.common.showAllColumns}
-        rows={list.map((ticket) => ({
-          key: ticket.id,
-          cells: [
-            ticket.subject,
-            ticket.user_email || `#${ticket.user_id}`,
-            <span className={`status-pill ${ticket.status === 'open' ? 'status-ok' : 'status-bad'}`}>
-              {ticket.status === 'open' ? text.admin.feedback.statusOpen : text.admin.feedback.statusClosed}
-            </span>,
-            waitingLabel(ticket, text),
-            relativeTime(ticket.last_message_at || ticket.created_at),
-            <div className="table-actions">
-              <IconButton title={text.admin.feedback.open} ariaLabel={`${text.admin.feedback.open} ${ticket.subject}`} onClick={() => setDetailId(ticket.id)}>
-                <MessageSquare size={14} aria-hidden="true" />
-              </IconButton>
-              <IconButton
-                title={canCloseAdminFeedbackTicket(ticket) ? text.admin.feedback.close : text.admin.feedback.closeNeedsReply}
-                ariaLabel={`${text.admin.feedback.close} ${ticket.subject}`}
-                onClick={() => setCloseTarget(ticket)}
-                disabled={!canCloseAdminFeedbackTicket(ticket)}
-              >
-                <CheckCircle2 size={14} aria-hidden="true" />
-              </IconButton>
-            </div>
-          ]
-        }))}
-      />
-      <PaginationControls
-        page={tickets.data?.page || page}
-        totalPages={tickets.data?.total_pages || 1}
-        totalItems={tickets.data?.total}
-        onPageChange={urlState.setPage}
-        rowsPerPage={pageSize}
-        rowsPerPageOptions={[...ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS]}
-        onRowsPerPageChange={urlState.setPageSize}
-        rowsPerPageLabel={text.common.rowsPerPage}
-      />
+        </div>
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={tickets.data?.page || page}
+            totalPages={tickets.data?.total_pages || 1}
+            totalItems={tickets.data?.total}
+            onPageChange={urlState.setPage}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={[...ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS]}
+            onRowsPerPageChange={urlState.setPageSize}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
+        </div>
+      </div>
       {detailId != null && (
         <AdminFeedbackDetailModal
           ticketId={detailId}
@@ -271,7 +283,7 @@ function AdminFeedbackPanel() {
         }}
         onCancel={() => setCloseTarget(null)}
       />
-    </section>
+    </>
   );
 }
 

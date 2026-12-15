@@ -12,6 +12,7 @@ import {
   DateTimePicker,
   DialogShell,
   IconButton,
+  InfoTip,
   PaginationControls,
   SelectDropdown,
   SegmentedTabs
@@ -26,6 +27,7 @@ import { useAppStore } from '../../../store';
 import { createAdminCDKs, listAdminCDKs, voidAdminCDK } from '../../cdk/api';
 import type { AdminCDKCreatedDTO, CDKCodeType, CreateCDKPayload } from '../../cdk/types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
+import '../../../styles/automation.css';
 
 const PAGE_SIZE = 20;
 const QUOTA_DIMENSIONS = QUOTA_DIMENSION_KEYS;
@@ -143,99 +145,105 @@ export function AdminCdkPage() {
   };
 
   return (
-    <AdminPageFrame
-      title={text.page['admin-cdk']}
-      description={text.adminCdk.desc}
-      actions={(
-        <div className="flex items-center gap-2">
-          <button
-            className="btn-secondary"
-            onClick={() => list.refetch()}
-            disabled={list.isFetching}
-            aria-label={text.common.refresh}
-            type="button"
-          >
-            <RefreshCw size={16} className={list.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-            {text.common.refresh}
-          </button>
-          <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setIssueOpen(true)}>
-            {text.adminCdk.issue}
-          </Button>
-        </div>
-      )}
-    >
-      <section className="panel admin-table-panel" id="admin-cdks">
-        <div className="panel-header admin-panel-header">
-          <div>
-            <h2>{text.page['admin-cdk']}</h2>
+    <AdminPageFrame title={text.page['admin-cdk']}>
+      <div className="admin-ledger-stack" id="admin-cdks">
+        <div className="console-list-toolbar" role="toolbar" aria-label={text.page['admin-cdk']}>
+          <div className="console-list-toolbar-row">
+            <div className="console-list-toolbar-left">
+              <SegmentedTabs
+                value={typeFilter}
+                items={[
+                  { value: '', label: text.adminCdk.filterAll },
+                  { value: 'balance', label: text.adminCdk.typeBalance },
+                  { value: 'plan', label: text.adminCdk.typePlan },
+                  { value: 'addon', label: text.adminCdk.typeAddon }
+                ]}
+                onValueChange={(value) => {
+                  setTypeFilter(value as TypeFilter);
+                  setPage(1);
+                }}
+                ariaLabel={text.adminCdk.type}
+                size="sm"
+              />
+              <SegmentedTabs
+                value={statusFilter}
+                items={[
+                  { value: '', label: text.adminCdk.filterAll },
+                  { value: 'active', label: text.adminCdk.statusActive },
+                  { value: 'void', label: text.adminCdk.statusVoid }
+                ]}
+                onValueChange={(value) => {
+                  setStatusFilter(value as StatusFilter);
+                  setPage(1);
+                }}
+                ariaLabel={text.adminCdk.status}
+                size="sm"
+              />
+            </div>
+            <div className="console-list-toolbar-right">
+              <div className="console-list-toolbar-utils">
+                <span className="admin-toolbar-stat-chip">
+                  <span>{isZh ? `共 ${list.data?.total ?? 0} 个兑换码` : `${list.data?.total ?? 0} codes`}</span>
+                </span>
+                <InfoTip wide text={text.adminCdk.desc} />
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={() => list.refetch()}
+                  disabled={list.isFetching}
+                  className={list.isFetching ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              </div>
+              <div className="console-list-toolbar-actions">
+                <Button variant="primary" size="sm" leadingIcon={<Plus size={15} />} onClick={() => setIssueOpen(true)}>
+                  {text.adminCdk.issue}
+                </Button>
+              </div>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedTabs
-              value={typeFilter}
-              items={[
-                { value: '', label: text.adminCdk.filterAll },
-                { value: 'balance', label: text.adminCdk.typeBalance },
-                { value: 'plan', label: text.adminCdk.typePlan },
-                { value: 'addon', label: text.adminCdk.typeAddon }
-              ]}
-              onValueChange={(value) => {
-                setTypeFilter(value as TypeFilter);
-                setPage(1);
-              }}
-              ariaLabel={text.adminCdk.type}
-              size="sm"
-            />
-            <SegmentedTabs
-              value={statusFilter}
-              items={[
-                { value: '', label: text.adminCdk.filterAll },
-                { value: 'active', label: text.adminCdk.statusActive },
-                { value: 'void', label: text.adminCdk.statusVoid }
-              ]}
-              onValueChange={(value) => {
-                setStatusFilter(value as StatusFilter);
-                setPage(1);
-              }}
-              ariaLabel={text.adminCdk.status}
-              size="sm"
-            />
-          </div>
         </div>
-        <DataTable
-          ariaLabel={text.page['admin-cdk']}
-          density="compact"
-          emptyLabel={text.adminCdk.empty}
-          emptyTone={hasActiveFilter ? 'neutral' : 'accent'}
-          emptyIcon={hasActiveFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Ticket size={18} strokeWidth={1.65} />}
-          emptyDescription={
-            hasActiveFilter
-              ? (isZh ? '当前类型或状态筛选下没有匹配的兑换码。' : 'No redeem codes match the current type or status filter.')
-              : text.adminCdk.desc
-          }
-          emptyAction={
-            hasActiveFilter ? (
-              <button className="btn-ghost" type="button" onClick={resetFilter}>
-                {text.common.reset}
-              </button>
-            ) : undefined
-          }
-          loading={list.isLoading}
-          loadingLabel={text.common.loading}
-          error={list.isError}
-          errorLabel={list.error instanceof Error ? list.error.message : text.adminCdk.empty}
-          retryLabel={text.common.retry}
-          onRetry={() => list.refetch()}
-          retryPending={list.isFetching}
-          columns={columns}
-          rows={rows}
-        />
-        <PaginationControls
-          page={list.data?.page || page}
-          totalPages={list.data?.total_pages || 1}
-          totalItems={list.data?.total}
-          onPageChange={setPage}
-        />
-      </section>
+
+        <div className="console-list-table-box">
+          <DataTable
+            ariaLabel={text.page['admin-cdk']}
+            density="compact"
+            emptyLabel={text.adminCdk.empty}
+            emptyTone={hasActiveFilter ? 'neutral' : 'accent'}
+            emptyIcon={hasActiveFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Ticket size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              hasActiveFilter
+                ? (isZh ? '当前类型或状态筛选下没有匹配的兑换码。' : 'No redeem codes match the current type or status filter.')
+                : text.adminCdk.desc
+            }
+            emptyAction={
+              hasActiveFilter ? (
+                <button className="btn-ghost" type="button" onClick={resetFilter}>
+                  {text.common.reset}
+                </button>
+              ) : undefined
+            }
+            loading={list.isLoading}
+            loadingLabel={text.common.loading}
+            error={list.isError}
+            errorLabel={list.error instanceof Error ? list.error.message : text.adminCdk.empty}
+            retryLabel={text.common.retry}
+            onRetry={() => list.refetch()}
+            retryPending={list.isFetching}
+            columns={columns}
+            rows={rows}
+          />
+        </div>
+
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={list.data?.page || page}
+            totalPages={list.data?.total_pages || 1}
+            totalItems={list.data?.total}
+            onPageChange={setPage}
+          />
+        </div>
+      </div>
 
       <IssueCDKDialog
         open={issueOpen}

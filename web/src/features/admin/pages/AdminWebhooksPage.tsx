@@ -1,8 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ListChecks, Loader2, RefreshCw, Search, SearchX, Send, ShieldOff, Trash2, Webhook, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AdminWebhookEndpointDTO, WebhookDeliveryDTO } from '../../../api';
 import {
   useAdminWebhookDeliveriesQuery,
@@ -15,7 +14,7 @@ import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, DialogShell, IconButton, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Badge } from '../../../components/ui';
 import { AdminPageFrame } from '../components/AdminPageFrame';
@@ -48,7 +47,6 @@ export function AdminWebhooksPage() {
 export function AdminWebhooksPanel() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
-  const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
   const [deliveriesTarget, setDeliveriesTarget] = useState<AdminWebhookEndpointDTO | null>(null);
   const [disableTarget, setDisableTarget] = useState<AdminWebhookEndpointDTO | null>(null);
@@ -94,16 +92,16 @@ export function AdminWebhooksPanel() {
   const webhooks = useAdminWebhooksQuery(query);
   const list = webhooks.data?.items || [];
   const columns = useMemo<DataTableColumn[]>(() => [
-    { key: 'name', header: text.webhooks.name, minWidth: '12rem', hideable: false, mobileTitle: true },
-    { key: 'owner', header: text.admin.webhooks.colOwner, minWidth: '13rem', mobileSubtitle: true },
-    { key: 'url', header: text.webhooks.url, minWidth: '18rem', hideable: true },
-    { key: 'scope', header: text.webhooks.scope, align: 'center', width: '10rem', mobileBadge: true },
-    { key: 'status', header: text.webhooks.status, align: 'center', width: '7rem', mobileBadge: true },
-    { key: 'failures', header: text.webhooks.failures, align: 'right', width: '6rem', mobilePriority: 1 },
-    { key: 'last-success', header: text.webhooks.lastSuccess, width: '8rem', mobilePriority: 2 },
-    { key: 'last-failure', header: text.webhooks.lastFailure, width: '8rem', mobilePriority: 3 },
-    { key: 'created', header: text.common.createdAt, width: '8rem', mobilePriority: 4 },
-    { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '11rem', hideable: false }
+    { key: 'name', header: text.webhooks.name, minWidth: '8.5rem', hideable: false, mobileTitle: true },
+    { key: 'owner', header: text.admin.webhooks.colOwner, minWidth: '9rem', mobileSubtitle: true },
+    { key: 'url', header: text.webhooks.url, minWidth: '11rem', hideable: true },
+    { key: 'scope', header: text.webhooks.scope, align: 'center', width: '7.5rem', mobileBadge: true },
+    { key: 'status', header: text.webhooks.status, align: 'center', width: '5.2rem', mobileBadge: true },
+    { key: 'failures', header: text.webhooks.failures, align: 'right', width: '4.5rem', mobilePriority: 1 },
+    { key: 'last-success', header: text.webhooks.lastSuccess, width: '6rem', mobilePriority: 2 },
+    { key: 'last-failure', header: text.webhooks.lastFailure, width: '6rem', mobilePriority: 3 },
+    { key: 'created', header: text.common.createdAt, width: '6rem', mobilePriority: 4 },
+    { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', width: '7.2rem', hideable: false }
   ], [text]);
 
   const disable = useDisableAdminWebhookMutation({
@@ -132,156 +130,170 @@ export function AdminWebhooksPanel() {
     .replace('{total}', String(webhooks.data?.total ?? 0));
   const disablingWebhookId = disable.isPending ? disable.variables?.id : null;
   const deletingWebhookId = deleteWebhook.isPending ? deleteWebhook.variables?.id : null;
-  const refreshButton = (
-    <button className="btn-secondary" type="button" onClick={() => webhooks.refetch()} disabled={webhooks.isFetching}>
-      <RefreshCw size={14} className={webhooks.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-      {text.common.refresh}
-    </button>
-  );
 
   return (
-    <section className="panel admin-table-panel" id="admin-webhooks">
-      {/* Hub 模式下页签与 AdminPageFrame 已呈现标题和说明，避免面板头部重复渲染。 */}
-      {!inHub && (
-        <div className="panel-header admin-panel-header">
-          <div>
-            <h2>{text.admin.webhooks.title}</h2>
+    <>
+      <div className="admin-ledger-stack" id="admin-webhooks">
+        <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.webhooks.title}>
+          <div className="console-list-toolbar-row">
+            <div className="console-list-toolbar-left">
+              <label className="table-toolbar-search console-list-toolbar-search" aria-label={text.admin.webhooks.search}>
+                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => webhookUrlState.setSearch(event.target.value, 'replace')}
+                  placeholder={text.admin.webhooks.searchPlaceholder}
+                />
+                {search ? (
+                  <button
+                    type="button"
+                    className="table-toolbar-search-clear"
+                    onClick={() => webhookUrlState.setSearch('', 'replace')}
+                    aria-label={text.common.clear}
+                    title={text.common.clear}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </label>
+              <div className="admin-domain-health-filters">
+                <SelectDropdown
+                  size="sm"
+                  value={filters.status}
+                  ariaLabel={text.admin.webhooks.filterStatus}
+                  onChange={(value) => webhookUrlState.setFilter('status', value as AdminWebhookFilters['status'])}
+                  options={[
+                    { value: 'all', label: text.admin.webhooks.filterStatusAll },
+                    { value: 'enabled', label: text.common.enabled },
+                    { value: 'disabled', label: text.common.disabled }
+                  ]}
+                />
+                <SelectDropdown
+                  size="sm"
+                  value={filters.scope}
+                  ariaLabel={text.admin.webhooks.filterScope}
+                  onChange={(value) => webhookUrlState.setFilter('scope', value as AdminWebhookFilters['scope'])}
+                  options={[
+                    { value: 'any', label: text.admin.webhooks.filterScopeAll },
+                    { value: 'all', label: text.webhooks.scopeAll },
+                    { value: 'domain', label: text.webhooks.scopeDomain },
+                    { value: 'mailbox', label: text.webhooks.scopeMailbox }
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="console-list-toolbar-right">
+              <div className="console-list-toolbar-utils">
+                <span className="admin-toolbar-stat-chip" title={text.admin.webhooks.desc}>
+                  <span>{resultCount}</span>
+                </span>
+                <InfoTip wide text={text.admin.webhooks.desc} />
+                <DataTableViewOptions
+                  columns={columns}
+                  hiddenColumnKeys={hiddenColumnKeys}
+                  onHiddenColumnKeysChange={setHiddenColumnKeys}
+                  label={text.common.view}
+                  menuLabel={text.common.toggleColumns}
+                  resetLabel={text.common.reset}
+                  emptyLabel={text.common.noToggleColumns}
+                />
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={() => webhooks.refetch()}
+                  disabled={webhooks.isFetching}
+                  className={webhooks.isFetching ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              </div>
+            </div>
           </div>
-          {refreshButton}
         </div>
-      )}
-      <DataTableToolbar
-        className="admin-domain-health-toolbar"
-        search={(
-          <label className="admin-domain-health-search" aria-label={text.admin.webhooks.search}>
-            <Search size={15} aria-hidden="true" />
-            <input
-              value={search}
-              onChange={(event) => webhookUrlState.setSearch(event.target.value, 'replace')}
-              placeholder={text.admin.webhooks.searchPlaceholder}
-            />
-          </label>
-        )}
-        filters={(
-          <div className="admin-domain-health-filters">
-            <SelectDropdown
-              size="sm"
-              value={filters.status}
-              ariaLabel={text.admin.webhooks.filterStatus}
-              onChange={(value) => webhookUrlState.setFilter('status', value as AdminWebhookFilters['status'])}
-              options={[
-                { value: 'all', label: text.admin.webhooks.filterStatusAll },
-                { value: 'enabled', label: text.common.enabled },
-                { value: 'disabled', label: text.common.disabled }
-              ]}
-            />
-            <SelectDropdown
-              size="sm"
-              value={filters.scope}
-              ariaLabel={text.admin.webhooks.filterScope}
-              onChange={(value) => webhookUrlState.setFilter('scope', value as AdminWebhookFilters['scope'])}
-              options={[
-                { value: 'any', label: text.admin.webhooks.filterScopeAll },
-                { value: 'all', label: text.webhooks.scopeAll },
-                { value: 'domain', label: text.webhooks.scopeDomain },
-                { value: 'mailbox', label: text.webhooks.scopeMailbox }
-              ]}
-            />
-          </div>
-        )}
-        state={<span className="admin-domain-health-count">{resultCount}</span>}
-        viewOptions={(
-          <DataTableViewOptions
+        <div className="console-list-table-box">
+          <DataTable
+            ariaLabel={text.admin.webhooks.title}
+            emptyLabel={text.admin.webhooks.empty}
+            emptyTone={hasActiveWebhookQuery ? 'neutral' : 'accent'}
+            emptyIcon={hasActiveWebhookQuery ? <SearchX size={18} strokeWidth={1.65} /> : <Webhook size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              hasActiveWebhookQuery
+                ? (isZh ? '当前搜索或筛选条件下没有匹配的 Webhook 端点。' : 'No webhook endpoints match the current search or filters.')
+                : text.admin.webhooks.desc
+            }
+            emptyAction={
+              hasActiveWebhookQuery ? (
+                <button className="btn-ghost" type="button" onClick={resetWebhookQuery}>
+                  {text.common.reset}
+                </button>
+              ) : undefined
+            }
+            loading={webhooks.isLoading}
+            loadingLabel={text.common.loading}
+            error={webhooks.isError}
+            errorLabel={queryErrorMessage(webhooks.error, text.admin.webhooks.empty)}
+            retryLabel={text.common.retry}
+            onRetry={() => webhooks.refetch()}
+            retryPending={webhooks.isFetching}
             columns={columns}
             hiddenColumnKeys={hiddenColumnKeys}
             onHiddenColumnKeysChange={setHiddenColumnKeys}
-            label={text.common.view}
-            menuLabel={text.common.toggleColumns}
-            resetLabel={text.common.reset}
-            emptyLabel={text.common.noToggleColumns}
+            hiddenLabel={text.common.noColumnsSelected}
+            showAllColumnsLabel={text.common.showAllColumns}
+            rows={list.map((endpoint) => {
+              const rowPending = disablingWebhookId === endpoint.id || deletingWebhookId === endpoint.id;
+              const target = webhookTargetText(endpoint, text);
+              return {
+                key: endpoint.id,
+                cells: [
+                  <span className="automation-primary-cell">{endpoint.name}</span>,
+                  ownerTarget(endpoint, text),
+                  <code className="automation-code">{endpoint.url}</code>,
+                  scopeTarget(endpoint, text),
+                  webhookStatus(endpoint, text),
+                  endpoint.failure_count,
+                  endpoint.last_success_at ? relativeTime(endpoint.last_success_at) : '-',
+                  endpoint.last_failure_at ? relativeTime(endpoint.last_failure_at) : '-',
+                  relativeTime(endpoint.created_at),
+                  <div className="table-actions" data-webhook-id={endpoint.id}>
+                    <IconButton title={text.webhooks.deliveries} ariaLabel={`${text.webhooks.deliveries} ${target}`} onClick={() => setDeliveriesTarget(endpoint)} disabled={rowPending}>
+                      <ListChecks size={14} aria-hidden="true" />
+                    </IconButton>
+                    <IconButton
+                      title={text.common.disabled}
+                      ariaLabel={`${text.common.disabled} ${target}`}
+                      onClick={() => setDisableTarget(endpoint)}
+                      disabled={rowPending || !endpoint.enabled}
+                    >
+                      {disablingWebhookId === endpoint.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ShieldOff size={14} aria-hidden="true" />}
+                    </IconButton>
+                    <IconButton
+                      title={text.common.delete}
+                      ariaLabel={`${text.common.delete} ${target}`}
+                      onClick={() => setDeleteTarget(endpoint)}
+                      disabled={rowPending}
+                    >
+                      {deletingWebhookId === endpoint.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Trash2 size={14} aria-hidden="true" />}
+                    </IconButton>
+                  </div>
+                ]
+              };
+            })}
           />
-        )}
-        actions={inHub ? refreshButton : undefined}
-      />
-      <DataTable
-        ariaLabel={text.admin.webhooks.title}
-        emptyLabel={text.admin.webhooks.empty}
-        emptyTone={hasActiveWebhookQuery ? 'neutral' : 'accent'}
-        emptyIcon={hasActiveWebhookQuery ? <SearchX size={18} strokeWidth={1.65} /> : <Webhook size={18} strokeWidth={1.65} />}
-        emptyDescription={
-          hasActiveWebhookQuery
-            ? (isZh ? '当前搜索或筛选条件下没有匹配的 Webhook 端点。' : 'No webhook endpoints match the current search or filters.')
-            : text.admin.webhooks.desc
-        }
-        emptyAction={
-          hasActiveWebhookQuery ? (
-            <button className="btn-ghost" type="button" onClick={resetWebhookQuery}>
-              {text.common.reset}
-            </button>
-          ) : undefined
-        }
-        loading={webhooks.isLoading}
-        loadingLabel={text.common.loading}
-        error={webhooks.isError}
-        errorLabel={queryErrorMessage(webhooks.error, text.admin.webhooks.empty)}
-        retryLabel={text.common.retry}
-        onRetry={() => webhooks.refetch()}
-        retryPending={webhooks.isFetching}
-        columns={columns}
-        hiddenColumnKeys={hiddenColumnKeys}
-        onHiddenColumnKeysChange={setHiddenColumnKeys}
-        hiddenLabel={text.common.noColumnsSelected}
-        showAllColumnsLabel={text.common.showAllColumns}
-        rows={list.map((endpoint) => {
-          const rowPending = disablingWebhookId === endpoint.id || deletingWebhookId === endpoint.id;
-          const target = webhookTargetText(endpoint, text);
-          return {
-            key: endpoint.id,
-            cells: [
-              <span className="automation-primary-cell">{endpoint.name}</span>,
-              ownerTarget(endpoint, text),
-              <code className="automation-code">{endpoint.url}</code>,
-              scopeTarget(endpoint, text),
-              webhookStatus(endpoint, text),
-              endpoint.failure_count,
-              endpoint.last_success_at ? relativeTime(endpoint.last_success_at) : '-',
-              endpoint.last_failure_at ? relativeTime(endpoint.last_failure_at) : '-',
-              relativeTime(endpoint.created_at),
-              <div className="table-actions" data-webhook-id={endpoint.id}>
-                <IconButton title={text.webhooks.deliveries} ariaLabel={`${text.webhooks.deliveries} ${target}`} onClick={() => setDeliveriesTarget(endpoint)} disabled={rowPending}>
-                  <ListChecks size={14} aria-hidden="true" />
-                </IconButton>
-                <IconButton
-                  title={text.common.disabled}
-                  ariaLabel={`${text.common.disabled} ${target}`}
-                  onClick={() => setDisableTarget(endpoint)}
-                  disabled={rowPending || !endpoint.enabled}
-                >
-                  {disablingWebhookId === endpoint.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ShieldOff size={14} aria-hidden="true" />}
-                </IconButton>
-                <IconButton
-                  title={text.common.delete}
-                  ariaLabel={`${text.common.delete} ${target}`}
-                  onClick={() => setDeleteTarget(endpoint)}
-                  disabled={rowPending}
-                >
-                  {deletingWebhookId === endpoint.id ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Trash2 size={14} aria-hidden="true" />}
-                </IconButton>
-              </div>
-            ]
-          };
-        })}
-      />
-      <PaginationControls
-        page={webhooks.data?.page || page}
-        totalPages={webhooks.data?.total_pages || 1}
-        totalItems={webhooks.data?.total}
-        onPageChange={webhookUrlState.setPage}
-        rowsPerPage={pageSize}
-        rowsPerPageOptions={[...ADMIN_WEBHOOK_PAGE_SIZE_OPTIONS]}
-        onRowsPerPageChange={webhookUrlState.setPageSize}
-        rowsPerPageLabel={text.common.rowsPerPage}
-      />
+        </div>
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={webhooks.data?.page || page}
+            totalPages={webhooks.data?.total_pages || 1}
+            totalItems={webhooks.data?.total}
+            onPageChange={webhookUrlState.setPage}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={[...ADMIN_WEBHOOK_PAGE_SIZE_OPTIONS]}
+            onRowsPerPageChange={webhookUrlState.setPageSize}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
+        </div>
+      </div>
       {deliveriesTarget && <AdminWebhookDeliveriesModal endpoint={deliveriesTarget} onClose={() => setDeliveriesTarget(null)} />}
       <ConfirmModal
         open={disableTarget !== null}
@@ -309,7 +321,7 @@ export function AdminWebhooksPanel() {
           if (!deleteWebhook.isPending) setDeleteTarget(null);
         }}
       />
-    </section>
+    </>
   );
 }
 

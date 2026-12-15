@@ -1,17 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
-import { useContext, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, ScrollText, Search, SearchX } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { RefreshCw, ScrollText, Search, SearchX, X } from 'lucide-react';
 import { api } from '../../../api';
-import { ConsoleHubContext } from '../../../components/layout/ConsoleHubContext';
 import type { AuditLog, AuditLogPage } from '../../../types';
 import { relativeTime } from '../../../lib/display';
 import { currentText, useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, DataTableToolbar, DataTableViewOptions, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { DataTable, DataTableViewOptions, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
+import '../../../styles/automation.css';
 import { SeverityPill } from '../components/SeverityPill';
 import { queryErrorMessage } from '../utils/adminFormatting';
 
@@ -102,7 +102,6 @@ export function AdminAuditPage() {
 export function AdminAuditLog() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
-  const inHub = useContext(ConsoleHubContext);
   const {
     page: auditPage,
     setPage: setAuditPage,
@@ -171,46 +170,35 @@ export function AdminAuditLog() {
     { key: 'target', header: text.admin.auditLogs.colTarget, minWidth: '12rem', mobilePriority: 2 }
   ], [text]);
 
-  const refreshButton = (
-    <button
-      className="btn-secondary"
-      type="button"
-      onClick={() => auditLogs.refetch()}
-      disabled={auditLogs.isFetching}
-    >
-      <RefreshCw size={14} className={auditLogs.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-      {text.common.refresh}
-    </button>
-  );
-  const viewOptions = (
-    <DataTableViewOptions
-      columns={columns}
-      hiddenColumnKeys={hiddenColumnKeys}
-      onHiddenColumnKeysChange={setHiddenColumnKeys}
-      label={text.common.view}
-      menuLabel={text.common.toggleColumns}
-      resetLabel={text.common.reset}
-      emptyLabel={text.common.noToggleColumns}
-    />
-  );
+  const totalEventsLabel = isZh
+    ? `共 ${auditLogs.data?.total ?? 0} 条记录`
+    : `${auditLogs.data?.total ?? 0} events`;
 
   return (
-    <section className="panel admin-table-panel" id="admin-audit-logs">
-      {/* Hub 模式下页签与 AdminPageFrame 已呈现标题和说明，改为单层工具栏并入视图与刷新操作。 */}
-      {inHub ? (
-        <DataTableToolbar
-          className="admin-domain-health-toolbar"
-          search={(
-            <label className="admin-domain-health-search" aria-label={text.admin.auditLogs.search}>
-              <Search size={15} aria-hidden="true" />
+    <div className="admin-ledger-stack" id="admin-audit-logs">
+      <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.auditLogs.title}>
+        <div className="console-list-toolbar-row">
+          <div className="console-list-toolbar-left">
+            <label className="table-toolbar-search console-list-toolbar-search" aria-label={text.admin.auditLogs.search}>
+              <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
               <input
+                type="search"
                 value={auditSearch}
                 onChange={(event) => setAuditSearch(event.target.value, 'replace')}
                 placeholder={text.admin.auditLogs.searchPlaceholder}
               />
+              {auditSearch ? (
+                <button
+                  type="button"
+                  className="table-toolbar-search-clear"
+                  onClick={() => setAuditSearch('', 'replace')}
+                  aria-label={text.common.clear}
+                  title={text.common.clear}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              ) : null}
             </label>
-          )}
-          filters={(
             <div className="admin-domain-health-filters">
               <SelectDropdown
                 size="sm"
@@ -261,147 +249,83 @@ export function AdminAuditLog() {
                 ]}
               />
             </div>
-          )}
-          viewOptions={viewOptions}
-          actions={refreshButton}
+          </div>
+          <div className="console-list-toolbar-right">
+            <div className="console-list-toolbar-utils">
+              <span className="admin-toolbar-stat-chip" title={text.admin.auditLogs.desc}>
+                <span>{totalEventsLabel}</span>
+              </span>
+              <InfoTip wide text={text.admin.auditLogs.desc} />
+              <DataTableViewOptions
+                columns={columns}
+                hiddenColumnKeys={hiddenColumnKeys}
+                onHiddenColumnKeysChange={setHiddenColumnKeys}
+                label={text.common.view}
+                menuLabel={text.common.toggleColumns}
+                resetLabel={text.common.reset}
+                emptyLabel={text.common.noToggleColumns}
+              />
+              <IconButton
+                title={text.common.refresh}
+                onClick={() => auditLogs.refetch()}
+                disabled={auditLogs.isFetching}
+                className={auditLogs.isFetching ? 'is-pending' : ''}
+              >
+                <RefreshCw size={15} />
+              </IconButton>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="console-list-table-box">
+        <DataTable
+          ariaLabel={text.admin.auditLogs.title}
+          emptyLabel={text.admin.auditLogs.empty}
+          emptyTone={hasActiveAuditQuery ? 'neutral' : 'accent'}
+          emptyIcon={hasActiveAuditQuery ? <SearchX size={18} strokeWidth={1.65} /> : <ScrollText size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            hasActiveAuditQuery
+              ? (isZh ? '当前搜索或筛选条件下没有匹配的审计日志。' : 'No audit logs match the current search or filters.')
+              : text.admin.auditLogs.desc
+          }
+          emptyAction={
+            hasActiveAuditQuery ? (
+              <button className="btn-ghost" type="button" onClick={resetAuditQuery}>
+                {text.common.reset}
+              </button>
+            ) : undefined
+          }
+          loading={auditLogs.isLoading}
+          loadingLabel={text.common.loading}
+          error={auditLogs.isError}
+          errorLabel={queryErrorMessage(auditLogs.error, text.admin.auditLogs.empty)}
+          retryLabel={text.common.retry}
+          onRetry={() => auditLogs.refetch()}
+          retryPending={auditLogs.isFetching}
+          columns={columns}
+          hiddenColumnKeys={hiddenColumnKeys}
+          onHiddenColumnKeysChange={setHiddenColumnKeys}
+          hiddenLabel={text.common.noColumnsSelected}
+          showAllColumnsLabel={text.common.showAllColumns}
+          rows={(auditLogs.data?.items || []).map((log) => ({
+            key: log.id,
+            cells: [
+              relativeTime(log.created_at),
+              <div className="admin-audit-event">
+                <b>{auditActionLabel(log.action)}</b>
+                <small>
+                  {auditCategoryLabel(log.category)}
+                  {auditMetadataLabel(log.action, log.metadata) ? ` / ${auditMetadataLabel(log.action, log.metadata)}` : ''}
+                </small>
+              </div>,
+              <SeverityPill severity={auditSeverityLevel(log.severity)}>{auditSeverityLabel(log.severity)}</SeverityPill>,
+              log.actor || '-',
+              <span className="admin-log-target" title={log.target || undefined}>{log.target || '-'}</span>
+            ]
+          }))}
         />
-      ) : (
-        <>
-          <div className="panel-header admin-panel-header">
-            <div>
-              <h2>{text.admin.auditLogs.title}</h2>
-            </div>
-            <div className="table-actions">
-              {refreshButton}
-              {viewOptions}
-            </div>
-          </div>
-          <div className="admin-audit-filters">
-            <label className="admin-audit-search">
-              <span>{text.admin.auditLogs.search}</span>
-              <div className="admin-audit-search-box">
-                <Search size={15} aria-hidden="true" />
-                <input
-                  value={auditSearch}
-                  onChange={(event) => setAuditSearch(event.target.value, 'replace')}
-                  placeholder={text.admin.auditLogs.searchPlaceholder}
-                />
-              </div>
-            </label>
-            <label>
-              <span>{text.admin.auditLogs.filterCategory}</span>
-              <SelectDropdown
-                className="form-select-dropdown"
-                size="sm"
-                value={auditFilters.category}
-                ariaLabel={text.admin.auditLogs.filterCategory}
-                onChange={(value) => setAuditFilter('category', value)}
-                options={[
-                  { value: 'security', label: text.admin.auditLogs.categorySecurity },
-                  { value: 'activity', label: text.admin.auditLogs.categoryActivity },
-                  { value: 'system', label: text.admin.auditLogs.categorySystem },
-                  { value: 'all', label: text.admin.auditLogs.all }
-                ]}
-              />
-            </label>
-            <label>
-              <span>{text.admin.auditLogs.filterSeverity}</span>
-              <SelectDropdown
-                className="form-select-dropdown"
-                size="sm"
-                value={auditFilters.severity}
-                ariaLabel={text.admin.auditLogs.filterSeverity}
-                onChange={(value) => setAuditFilter('severity', value)}
-                options={[
-                  { value: 'all', label: text.admin.auditLogs.all },
-                  { value: 'critical', label: text.admin.auditLogs.severityCritical },
-                  { value: 'warning', label: text.admin.auditLogs.severityWarning },
-                  { value: 'info', label: text.admin.auditLogs.severityInfo }
-                ]}
-              />
-            </label>
-            <label>
-              <span>{text.admin.auditLogs.filterAction}</span>
-              <SelectDropdown
-                className="form-select-dropdown"
-                size="sm"
-                value={auditFilters.action}
-                ariaLabel={text.admin.auditLogs.filterAction}
-                onChange={(value) => setAuditFilter('action', value)}
-                options={[
-                  { value: 'all', label: text.admin.auditLogs.all },
-                  ...auditActionOptions.map((action) => ({ value: action, label: auditActionLabel(action) }))
-                ]}
-              />
-            </label>
-            <label>
-              <span>{text.admin.auditLogs.filterTarget}</span>
-              <SelectDropdown
-                className="form-select-dropdown"
-                size="sm"
-                value={auditFilters.targetType}
-                ariaLabel={text.admin.auditLogs.filterTarget}
-                onChange={(value) => setAuditFilter('targetType', value)}
-                options={[
-                  { value: 'all', label: text.admin.auditLogs.all },
-                  { value: 'user', label: text.admin.auditLogs.targetUser },
-                  { value: 'domain', label: text.admin.auditLogs.targetDomain },
-                  { value: 'api_key', label: text.admin.auditLogs.targetAPIKey },
-                  { value: 'mailbox', label: text.admin.auditLogs.targetMailbox },
-                  { value: 'oauth_provider', label: text.admin.auditLogs.targetOAuth }
-                ]}
-              />
-            </label>
-          </div>
-        </>
-      )}
-      <DataTable
-        ariaLabel={text.admin.auditLogs.title}
-        emptyLabel={text.admin.auditLogs.empty}
-        emptyTone={hasActiveAuditQuery ? 'neutral' : 'accent'}
-        emptyIcon={hasActiveAuditQuery ? <SearchX size={18} strokeWidth={1.65} /> : <ScrollText size={18} strokeWidth={1.65} />}
-        emptyDescription={
-          hasActiveAuditQuery
-            ? (isZh ? '当前搜索或筛选条件下没有匹配的审计日志。' : 'No audit logs match the current search or filters.')
-            : text.admin.auditLogs.desc
-        }
-        emptyAction={
-          hasActiveAuditQuery ? (
-            <button className="btn-ghost" type="button" onClick={resetAuditQuery}>
-              {text.common.reset}
-            </button>
-          ) : undefined
-        }
-        loading={auditLogs.isLoading}
-        loadingLabel={text.common.loading}
-        error={auditLogs.isError}
-        errorLabel={queryErrorMessage(auditLogs.error, text.admin.auditLogs.empty)}
-        retryLabel={text.common.retry}
-        onRetry={() => auditLogs.refetch()}
-        retryPending={auditLogs.isFetching}
-        columns={columns}
-        hiddenColumnKeys={hiddenColumnKeys}
-        onHiddenColumnKeysChange={setHiddenColumnKeys}
-        hiddenLabel={text.common.noColumnsSelected}
-        showAllColumnsLabel={text.common.showAllColumns}
-        rows={(auditLogs.data?.items || []).map((log) => ({
-          key: log.id,
-          cells: [
-            relativeTime(log.created_at),
-            <div className="admin-audit-event">
-              <b>{auditActionLabel(log.action)}</b>
-              <small>
-                {auditCategoryLabel(log.category)}
-                {auditMetadataLabel(log.action, log.metadata) ? ` / ${auditMetadataLabel(log.action, log.metadata)}` : ''}
-              </small>
-            </div>,
-            <SeverityPill severity={auditSeverityLevel(log.severity)}>{auditSeverityLabel(log.severity)}</SeverityPill>,
-            log.actor || '-',
-            <span className="admin-log-target" title={log.target || undefined}>{log.target || '-'}</span>
-          ]
-        }))}
-      />
-      <div className="admin-audit-pagination">
+      </div>
+      <div className="console-list-pager-bar">
         <PaginationControls
           page={auditLogs.data?.page || auditPage}
           totalPages={auditLogs.data?.total_pages || 1}
@@ -413,7 +337,7 @@ export function AdminAuditLog() {
           rowsPerPageLabel={text.common.rowsPerPage}
         />
       </div>
-    </section>
+    </div>
   );
 }
 

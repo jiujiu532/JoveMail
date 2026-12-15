@@ -9,9 +9,10 @@ import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
 import { queryKeys } from '../../../lib/queryKeys';
 import { relativeTime } from '../../../lib/display';
-import { DataTable, ConfirmModal, OrderStatusPill, PaginationControls, SegmentedTabs } from '../../../components/shared';
+import { DataTable, ConfirmModal, IconButton, InfoTip, OrderStatusPill, PaginationControls, SegmentedTabs } from '../../../components/shared';
 import type { DataTableColumn, DataTableRow } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
+import '../../../styles/automation.css';
 
 const PAGE_SIZE = 20;
 
@@ -66,14 +67,14 @@ export function AdminOrdersPage() {
   }));
 
   const columns: DataTableColumn[] = [
-    { key: 'order_no', header: text.billing.colOrderNo, minWidth: '13rem' },
-    { key: 'user', header: text.admin.orders.colUser, minWidth: '12rem' },
-    { key: 'plan', header: text.billing.colPlan, width: '8rem' },
-    { key: 'amount', header: text.billing.colAmount, align: 'right', width: '8rem' },
-    { key: 'status', header: text.billing.colStatus, align: 'center', width: '9rem' },
-    { key: 'provider', header: text.billing.colProvider, align: 'center', width: '8rem' },
-    { key: 'created', header: text.billing.colTime, align: 'right', width: '9rem' },
-    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '8rem' }
+    { key: 'order_no', header: text.billing.colOrderNo, minWidth: '11rem' },
+    { key: 'user', header: text.admin.orders.colUser, minWidth: '10.5rem' },
+    { key: 'plan', header: text.billing.colPlan, width: '7rem' },
+    { key: 'amount', header: text.billing.colAmount, align: 'right', width: '7rem' },
+    { key: 'status', header: text.billing.colStatus, align: 'center', width: '7.5rem' },
+    { key: 'provider', header: text.billing.colProvider, align: 'center', width: '7.5rem' },
+    { key: 'created', header: text.billing.colTime, align: 'right', width: '7.5rem' },
+    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '7rem' }
   ];
 
   const rows: DataTableRow[] = (orders.data?.items || []).map((order) => ({
@@ -110,72 +111,81 @@ export function AdminOrdersPage() {
   };
 
   return (
-    <AdminPageFrame
-      title={text.page['admin-orders']}
-      description={text.admin.orders.desc}
-      actions={(
-        <button
-          className="btn-secondary"
-          onClick={() => orders.refetch()}
-          disabled={orders.isFetching}
-          aria-label={text.common.refresh}
-        >
-          <RefreshCw size={16} className={orders.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-          {text.common.refresh}
-        </button>
-      )}
-    >
-      <section className="panel admin-table-panel" id="admin-orders">
-        <div className="panel-header admin-panel-header">
-          <div>
-            <h2>{text.admin.orders.title}</h2>
+    <AdminPageFrame title={text.page['admin-orders']}>
+      <div className="admin-ledger-stack" id="admin-orders">
+        <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.orders.title}>
+          <div className="console-list-toolbar-row">
+            <div className="console-list-toolbar-left">
+              <SegmentedTabs
+                value={statusFilter}
+                items={statusTabs}
+                onValueChange={(value) => {
+                  setStatusFilter(value);
+                  setPage(1);
+                }}
+                ariaLabel={text.billing.colStatus}
+                size="sm"
+              />
+            </div>
+            <div className="console-list-toolbar-right">
+              <div className="console-list-toolbar-utils">
+                <span className="admin-toolbar-stat-chip">
+                  <span>{isZh ? `共 ${orders.data?.total ?? 0} 笔订单` : `${orders.data?.total ?? 0} orders`}</span>
+                </span>
+                <InfoTip wide text={text.admin.orders.desc} />
+                <IconButton
+                  title={text.common.refresh}
+                  onClick={() => orders.refetch()}
+                  disabled={orders.isFetching}
+                  className={orders.isFetching ? 'is-pending' : ''}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+              </div>
+            </div>
           </div>
-          <SegmentedTabs
-            value={statusFilter}
-            items={statusTabs}
-            onValueChange={(value) => {
-              setStatusFilter(value);
-              setPage(1);
-            }}
-            ariaLabel={text.billing.colStatus}
-            size="sm"
+        </div>
+
+        <div className="console-list-table-box">
+          <DataTable
+            ariaLabel={text.admin.orders.title}
+            density="compact"
+            emptyLabel={text.admin.orders.empty}
+            emptyTone={hasActiveFilter ? 'neutral' : 'accent'}
+            emptyIcon={hasActiveFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Receipt size={18} strokeWidth={1.65} />}
+            emptyDescription={
+              hasActiveFilter
+                ? (isZh ? '当前订单状态下没有匹配的记录，可切换状态或重置筛选。' : 'No orders match this status filter. Switch tabs or reset.')
+                : text.admin.orders.desc
+            }
+            emptyAction={
+              hasActiveFilter ? (
+                <button className="btn-ghost" type="button" onClick={resetFilter}>
+                  {text.common.reset}
+                </button>
+              ) : undefined
+            }
+            loading={orders.isLoading}
+            loadingLabel={text.common.loading}
+            error={orders.isError}
+            errorLabel={text.admin.orders.empty}
+            retryLabel={text.common.retry}
+            onRetry={() => orders.refetch()}
+            retryPending={orders.isFetching}
+            columns={columns}
+            rows={rows}
           />
         </div>
-        <DataTable
-          ariaLabel={text.admin.orders.title}
-          density="compact"
-          emptyLabel={text.admin.orders.empty}
-          emptyTone={hasActiveFilter ? 'neutral' : 'accent'}
-          emptyIcon={hasActiveFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Receipt size={18} strokeWidth={1.65} />}
-          emptyDescription={
-            hasActiveFilter
-              ? (isZh ? '当前订单状态下没有匹配的记录，可切换状态或重置筛选。' : 'No orders match this status filter. Switch tabs or reset.')
-              : text.admin.orders.desc
-          }
-          emptyAction={
-            hasActiveFilter ? (
-              <button className="btn-ghost" type="button" onClick={resetFilter}>
-                {text.common.reset}
-              </button>
-            ) : undefined
-          }
-          loading={orders.isLoading}
-          loadingLabel={text.common.loading}
-          error={orders.isError}
-          errorLabel={text.admin.orders.empty}
-          retryLabel={text.common.retry}
-          onRetry={() => orders.refetch()}
-          retryPending={orders.isFetching}
-          columns={columns}
-          rows={rows}
-        />
-        <PaginationControls
-          page={orders.data?.page || page}
-          totalPages={orders.data?.total_pages || 1}
-          totalItems={orders.data?.total}
-          onPageChange={setPage}
-        />
-      </section>
+
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={orders.data?.page || page}
+            totalPages={orders.data?.total_pages || 1}
+            totalItems={orders.data?.total}
+            onPageChange={setPage}
+          />
+        </div>
+      </div>
 
       <ConfirmModal
         open={approving != null}
