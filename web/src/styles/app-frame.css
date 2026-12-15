@@ -43,23 +43,16 @@
 }
 
 .app-inset {
-  min-height: calc(100vh - var(--app-header-height) - var(--app-inset-gap));
-  height: calc(100vh - var(--app-header-height) - var(--app-inset-gap));
-  margin: 0 var(--app-inset-gap) var(--app-inset-gap) 0;
+  min-height: calc(100vh - var(--app-header-height));
+  height: calc(100vh - var(--app-header-height));
+  margin: 0;
   overflow: hidden;
-  border-radius: var(--app-inset-radius);
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: var(--app-inset-radius) 0 0 0;
   background: var(--background);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--border) 66%, transparent),
-    0 18px 45px rgba(44, 34, 24, 0.04);
   display: flex;
   flex-direction: column;
-}
-
-.dark .app-inset {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--border) 66%, transparent),
-    0 18px 45px rgba(5, 6, 9, 0.36);
 }
 
 .app-inset-content {
@@ -387,8 +380,11 @@ html.dark[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='a
 
   .app-inset,
   .app-frame-collapsed .app-inset {
-    min-height: calc(100vh - var(--app-header-height) - var(--app-inset-gap));
-    margin: 0 var(--app-inset-gap) var(--app-inset-gap);
+    min-height: calc(100vh - var(--app-header-height));
+    height: calc(100vh - var(--app-header-height));
+    margin: 0;
+    border-left: 0;
+    border-radius: 0;
   }
 }
 

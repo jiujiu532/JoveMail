@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { LayoutGroup, motion, useReducedMotion, type Transition } from 'framer-motion';
-import { LayoutGrid, PanelLeftClose, PanelLeftOpen, Shield } from 'lucide-react';
+import { CircleHelp, LayoutGrid, PanelLeftClose, PanelLeftOpen, Shield } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useText } from '../../locales';
-import type { User } from '../../api';
+import { clearPendingGetRequests, type User } from '../../api';
+import { navigatePublic } from '../../lib/publicNav';
 import { useAppStore, type Page } from '../../store';
 import { mailPlaneNavFlags, useMailPlanes } from '../../hooks/useMailPlanes';
 import { AppLogo } from '../shared/AppLogo';
@@ -216,6 +217,20 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
               </motion.div>
               {footerItems.length > 0 && (
                 <div className="sidebar-footer sidebar-nav-items">
+                  <button
+                    type="button"
+                    className="nav-item"
+                    title={visuallyCollapsed ? text.publicNav.faq : undefined}
+                    aria-label={visuallyCollapsed ? text.publicNav.faq : undefined}
+                    onClick={() => {
+                      if (mobileSidebarOpen) closeMobileSidebar();
+                      clearPendingGetRequests();
+                      navigatePublic('/faq');
+                    }}
+                  >
+                    <CircleHelp className="nav-icon" size={16} aria-hidden="true" />
+                    <span className="nav-label sidebar-label">{text.publicNav.faq}</span>
+                  </button>
                   {footerItems.map(renderItem)}
                 </div>
               )}

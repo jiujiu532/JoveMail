@@ -102,6 +102,7 @@ describe('Sidebar', () => {
     expect(buttons('.sidebar-nav .nav-item')).toHaveLength(12);
     expect(container.querySelector('.sidebar-nav .sidebar-footer')).toBeNull();
     expect(buttons('.sidebar-footer .nav-item').map((item) => item.textContent)).toEqual([
+      '常见问题',
       '反馈与支持',
     ]);
     expect(buttons('[aria-current="page"]')[0].textContent).toBe('仪表盘');
@@ -125,7 +126,7 @@ describe('Sidebar', () => {
   it('switches between 11+2 and 8 flat entries, restores each mode and highlights the hub for deep links', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-option[aria-pressed="true"]')[0].textContent).toBe('工作台');
-    expect(buttons('.nav-item')).toHaveLength(13);
+    expect(buttons('.nav-item')).toHaveLength(14);
     act(() => useAppStore.getState().setPage('redeem'));
     expectActive('套餐与账单', 'redeem');
     click('管理后台');
@@ -147,7 +148,7 @@ describe('Sidebar', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-switcher button')).toHaveLength(1);
     expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Admin');
-    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(13);
+    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(14);
     click('Switch to Admin');
     expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Workspace');
     expect(buttons('.nav-item[title][aria-label]')).toHaveLength(8);
