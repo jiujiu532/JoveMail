@@ -33,7 +33,7 @@ export type SegmentedTabsProps<T extends string> = {
   onValueChange: (value: T, origin?: HTMLButtonElement) => void;
   ariaLabel: string;
   className?: string;
-  size?: 'xs' | 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
   /** surface: 工具栏/视图切换（暖白滑块）；solid: 内容/表单内功能属性选择（深暖炭滑块） */
   variant?: 'surface' | 'solid';
   fullWidth?: boolean;

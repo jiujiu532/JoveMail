@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { DocsChapter } from '../components/layout/DocsChapterHead';
+import { SegmentedTabs } from '../components/shared';
 import { generateCode, codeGenLabel, type CodeGenLang, type CodeGenRequest } from '../lib/codegen';
 import type { DocEndpoint } from '../lib/apiDocs';
 import { endpointTitle, explorerDefaults } from '../lib/apiDocs';
@@ -230,20 +231,14 @@ function ScenarioCodeBlocks({
 
   return (
     <div className="api-docs-scenario-code">
-      <div className="api-docs-codegen-tabs" role="tablist" aria-label={docs.exampleLanguage}>
-        {CODE_LANGS.map((item) => (
-          <button
-            key={item}
-            type="button"
-            role="tab"
-            aria-selected={lang === item}
-            className={lang === item ? 'active' : ''}
-            onClick={() => setLang(item)}
-          >
-            {codeGenLabel(item)}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        size="sm"
+        className="api-docs-codegen-tabs"
+        value={lang}
+        ariaLabel={docs.exampleLanguage}
+        items={CODE_LANGS.map((item) => ({ value: item, label: codeGenLabel(item) }))}
+        onValueChange={(next) => setLang(next)}
+      />
       <pre aria-label={`${codeGenLabel(lang)} example`}>
         <code>{code}</code>
       </pre>

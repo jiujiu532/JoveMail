@@ -1,9 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Award, Plus, RefreshCw, Save, Search, SearchX, Trash2, Unlock } from 'lucide-react';
+import {
+  Award,
+  Code2,
+  Plus,
+  ReceiptText,
+  RefreshCw,
+  Save,
+  Search,
+  SearchX,
+  SlidersHorizontal,
+  Trash2,
+  Unlock,
+  X
+} from 'lucide-react';
 import { toast } from 'sonner';
-import { ConfirmModal, DataTable, DataTableToolbar, PaginationControls, SegmentedTabs, SelectDropdown } from '../../../components/shared';
+import {
+  ConfirmModal,
+  DataTable,
+  IconButton,
+  InfoTip,
+  PaginationControls,
+  SegmentedTabs,
+  SelectDropdown
+} from '../../../components/shared';
 import type { DataTableColumn, DataTableRow } from '../../../components/shared';
 import { Button, Input } from '../../../components/ui';
 import { queryKeys } from '../../../lib/queryKeys';
@@ -16,11 +37,14 @@ import {
   unblockDonateUser
 } from '../../donate/api';
 import type { DonateStage } from '../../donate/types';
-import { AdminPageFrame } from '../components/AdminPageFrame';
+import '../../../styles/automation.css';
+import '../../../styles/console-hub.css';
+import '../../../styles/admin.css';
 import '../../../styles/admin-rewards.css';
 
 const PAGE_SIZE = 20;
 const STAGES: DonateStage[] = ['junior', 'middle', 'senior'];
+type RewardsTab = 'config' | 'ledgers';
 type StatusFilter = 'all' | 'active' | 'exited_mx' | 'exited_admin' | 'exited_user';
 type EditorMode = 'visual' | 'json';
 type TierTheme = 'bronze' | 'silver' | 'gold';
@@ -73,6 +97,7 @@ export function AdminDomainRewardsPage() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<RewardsTab>('config');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -233,6 +258,7 @@ export function AdminDomainRewardsPage() {
       }, 0)
     : 0;
 
+  const totalLedgers = ledgers.data?.total ?? ledgers.data?.items.length ?? 0;
   const hasActiveLedgerFilter = status !== 'all' || Boolean(q.trim());
   const resetLedgerFilter = () => {
     setStatus('all');
@@ -241,64 +267,97 @@ export function AdminDomainRewardsPage() {
   };
 
   return (
-    <AdminPageFrame
-      title={text.page['admin-domain-rewards']}
-      description={text.adminDomainRewards.desc}
-      actions={(
-        <div className="rewards-header-actions">
+    <div className="admin-page grid gap-4 rewards-page">
+      {/* 与管理后台 Hub 对齐的双 Tab 顶栏 */}
+      <header className="rewards-hub-bar">
+        <div className="rewards-hub-title">
+          <h1>
+            <span className="console-hub-title-icon" aria-hidden="true">
+              <Award size={17} />
+            </span>
+            <span>{text.page['admin-domain-rewards']}</span>
+          </h1>
+        </div>
+        <div className="rewards-hub-tabs">
           <SegmentedTabs
-            size="sm"
-            value={editorMode}
-            ariaLabel={text.adminDomainRewards.machineJson}
+            size="lg"
+            value={activeTab}
+            ariaLabel={text.page['admin-domain-rewards']}
             items={[
-              { value: 'visual', label: text.adminDomainRewards.visualEditor },
-              { value: 'json', label: text.adminDomainRewards.jsonEditor }
-            ]}
-            onValueChange={(value) => {
-              if (value === 'visual' && !parsedMachine) {
-                toast.error(text.adminDomainRewards.jsonInvalid);
-                return;
+              {
+                value: 'config',
+                label: text.adminDomainRewards.settings,
+                icon: <SlidersHorizontal size={15} aria-hidden="true" />
+              },
+              {
+                value: 'ledgers',
+                label: text.adminDomainRewards.ledgers,
+                icon: <ReceiptText size={15} aria-hidden="true" />
               }
-              setEditorMode(value as EditorMode);
-            }}
+            ]}
+            onValueChange={(value) => setActiveTab(value as RewardsTab)}
           />
-          <span className="rewards-header-divider" aria-hidden="true" />
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            leadingIcon={<Save size={14} aria-hidden="true" />}
-            loading={save.isPending}
-            onClick={() => save.mutate()}
-          >
-            {text.adminDomainRewards.save}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            leadingIcon={<RefreshCw size={14} className={ledgers.isFetching ? 'animate-spin' : ''} aria-hidden="true" />}
-            onClick={() => ledgers.refetch()}
-            disabled={ledgers.isFetching}
-            aria-label={text.common.refresh}
-          >
-            {text.common.refresh}
-          </Button>
         </div>
-      )}
-    >
-      {/* 规则与奖池配置区 */}
-      <section className="panel rewards-config-panel">
-        <div className="rewards-panel-head">
-          <h2 className="rewards-section-title">{text.adminDomainRewards.settings}</h2>
-          <span className="rewards-panel-meta">
-            {editorMode === 'visual' && parsedMachine
-              ? (isZh ? `${STAGES.length} 个阶段 · ${totalConfiguredPrizes} 项奖品` : `${STAGES.length} stages · ${totalConfiguredPrizes} prizes`)
-              : text.adminDomainRewards.jsonEditor}
-          </span>
-        </div>
+      </header>
 
-        <form id="rewards-settings-form" className="rewards-config-form" onSubmit={onSave}>
+      {activeTab === 'config' ? (
+        <div className="rewards-config-stack">
+          <div
+            className="console-list-toolbar rewards-config-toolbar"
+            role="toolbar"
+            aria-label={text.adminDomainRewards.settings}
+          >
+            <div className="console-list-toolbar-row">
+              <div className="console-list-toolbar-left">
+                <SegmentedTabs
+                  size="sm"
+                  value={editorMode}
+                  ariaLabel={text.adminDomainRewards.machineJson}
+                  items={[
+                    {
+                      value: 'visual',
+                      label: text.adminDomainRewards.visualEditor,
+                      icon: <SlidersHorizontal size={13} aria-hidden="true" />
+                    },
+                    {
+                      value: 'json',
+                      label: text.adminDomainRewards.jsonEditor,
+                      icon: <Code2 size={13} aria-hidden="true" />
+                    }
+                  ]}
+                  onValueChange={(value) => {
+                    if (value === 'visual' && !parsedMachine) {
+                      toast.error(text.adminDomainRewards.jsonInvalid);
+                      return;
+                    }
+                    setEditorMode(value as EditorMode);
+                  }}
+                />
+                <span className="admin-toolbar-stat-chip">
+                  {editorMode === 'visual' && parsedMachine
+                    ? (isZh ? `${STAGES.length} 个阶段 · ${totalConfiguredPrizes} 项奖品` : `${STAGES.length} stages · ${totalConfiguredPrizes} prizes`)
+                    : text.adminDomainRewards.jsonEditor}
+                </span>
+              </div>
+              <div className="console-list-toolbar-right">
+                <InfoTip wide text={text.adminDomainRewards.desc} />
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  leadingIcon={<Save size={14} aria-hidden="true" />}
+                  loading={save.isPending}
+                  onClick={() => save.mutate()}
+                >
+                  {text.adminDomainRewards.save}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* 规则与奖池配置区 */}
+          <section className="panel rewards-config-panel">
+            <form id="rewards-settings-form" className="rewards-config-form" onSubmit={onSave}>
           {/* 第一层：全局准入与风控规则条 */}
           <div className="rewards-rules-grid">
             <label className="rewards-rule-card">
@@ -622,119 +681,153 @@ export function AdminDomainRewardsPage() {
               ) : null}
             </div>
           )}
-        </form>
-      </section>
+            </form>
+          </section>
+        </div>
+      ) : (
+        <div className="admin-ledger-stack">
+          <div className="console-list-toolbar" role="toolbar" aria-label={text.adminDomainRewards.ledgers}>
+            <div className="console-list-toolbar-row rewards-ledger-toolbar-row">
+              <div className="console-list-toolbar-left">
+                <label className="table-toolbar-search console-list-toolbar-search">
+                  <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={q}
+                    onChange={(event) => {
+                      setQ(event.target.value);
+                      setPage(1);
+                    }}
+                    placeholder={text.adminSiteDomains.search}
+                    aria-label={text.adminSiteDomains.search}
+                  />
+                  {q ? (
+                    <button
+                      type="button"
+                      className="table-toolbar-search-clear"
+                      onClick={() => {
+                        setQ('');
+                        setPage(1);
+                      }}
+                      aria-label={text.common.clear}
+                      title={text.common.clear}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </label>
+                <SegmentedTabs
+                  value={status}
+                  items={[
+                    { value: 'all', label: text.adminDomainRewards.statusAll },
+                    { value: 'active', label: text.adminDomainRewards.statusActive },
+                    { value: 'exited_mx', label: text.adminDomainRewards.statusMx },
+                    { value: 'exited_admin', label: text.adminDomainRewards.statusAdmin },
+                    { value: 'exited_user', label: text.adminDomainRewards.statusUser }
+                  ]}
+                  onValueChange={(value) => {
+                    setStatus(value as StatusFilter);
+                    setPage(1);
+                  }}
+                  ariaLabel={text.adminDomainRewards.colStatus}
+                  size="sm"
+                />
+              </div>
+              <div className="console-list-toolbar-right">
+                <div className="console-list-toolbar-utils">
+                  <span className="admin-toolbar-stat-chip">
+                    {isZh ? `共 ${totalLedgers} 条账本` : `${totalLedgers} ledgers`}
+                  </span>
+                  <InfoTip wide text={text.adminDomainRewards.unblockHint} />
+                  <IconButton
+                    title={text.common.refresh}
+                    onClick={() => ledgers.refetch()}
+                    disabled={ledgers.isFetching}
+                    className={ledgers.isFetching ? 'is-pending' : ''}
+                  >
+                    <RefreshCw size={15} />
+                  </IconButton>
+                </div>
+              </div>
+            </div>
 
-      {/* 独立奖励账本与解封区 */}
-      <section className="panel admin-table-panel rewards-ledger-panel">
-        <div className="rewards-ledger-header">
-          <div className="rewards-ledger-heading">
-            <h2 className="rewards-section-title">{text.adminDomainRewards.ledgers}</h2>
-            <p className="rewards-ledger-hint">{text.adminDomainRewards.unblockHint}</p>
+            <div className="toolbar-selection-row rewards-unblock-row">
+              <div className="toolbar-selection-left rewards-unblock-controls">
+                <label htmlFor="rewards-unblock-uid" className="rewards-unblock-label">
+                  {text.adminDomainRewards.unblockSection}
+                </label>
+                <Input
+                  id="rewards-unblock-uid"
+                  controlSize="sm"
+                  className="rewards-unblock-input"
+                  placeholder={text.adminDomainRewards.userId}
+                  value={unblockId}
+                  onChange={(event) => setUnblockId(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      triggerManualUnblock();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<Unlock size={13} aria-hidden="true" />}
+                  disabled={!(Number(unblockId) > 0)}
+                  onClick={triggerManualUnblock}
+                >
+                  {text.adminDomainRewards.unblock}
+                </Button>
+              </div>
+              <div className="toolbar-selection-right">
+                <span className="rewards-unblock-hint">{text.adminDomainRewards.unblockHint}</span>
+              </div>
+            </div>
           </div>
-          <div className="rewards-unblock-bar">
-            <label htmlFor="rewards-unblock-uid" className="rewards-unblock-label">
-              {text.adminDomainRewards.unblockSection}
-            </label>
-            <Input
-              id="rewards-unblock-uid"
-              controlSize="sm"
-              className="rewards-unblock-input"
-              placeholder={text.adminDomainRewards.userId}
-              value={unblockId}
-              onChange={(event) => setUnblockId(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  triggerManualUnblock();
-                }
-              }}
+
+          <div className="console-list-table-box">
+            <DataTable
+              ariaLabel={text.adminDomainRewards.ledgers}
+              density="compact"
+              emptyLabel={text.adminDomainRewards.empty}
+              emptyTone={hasActiveLedgerFilter ? 'neutral' : 'accent'}
+              emptyIcon={hasActiveLedgerFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Award size={18} strokeWidth={1.65} />}
+              emptyDescription={
+                hasActiveLedgerFilter
+                  ? (isZh ? '当前搜索或状态筛选下没有匹配的奖励账本。' : 'No reward ledgers match the current search or status filter.')
+                  : text.adminDomainRewards.desc
+              }
+              emptyAction={
+                hasActiveLedgerFilter ? (
+                  <button className="btn-ghost" type="button" onClick={resetLedgerFilter}>
+                    {text.common.reset}
+                  </button>
+                ) : undefined
+              }
+              loading={ledgers.isLoading}
+              loadingLabel={text.common.loading}
+              error={ledgers.isError}
+              errorLabel={text.adminDomainRewards.empty}
+              retryLabel={text.common.retry}
+              onRetry={() => ledgers.refetch()}
+              retryPending={ledgers.isFetching}
+              columns={columns}
+              rows={rows}
             />
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              leadingIcon={<Unlock size={13} aria-hidden="true" />}
-              disabled={!(Number(unblockId) > 0)}
-              onClick={triggerManualUnblock}
-            >
-              {text.adminDomainRewards.unblock}
-            </Button>
+          </div>
+
+          <div className="console-list-pager-bar">
+            <PaginationControls
+              page={ledgers.data?.page || page}
+              totalPages={ledgers.data?.total_pages || 1}
+              totalItems={ledgers.data?.total}
+              onPageChange={setPage}
+            />
           </div>
         </div>
-
-        <DataTableToolbar
-          className="rewards-ledger-toolbar"
-          search={(
-            <div className="external-toolbar-search">
-              <Search size={14} aria-hidden="true" />
-              <Input
-                controlSize="sm"
-                value={q}
-                onChange={(event) => {
-                  setQ(event.target.value);
-                  setPage(1);
-                }}
-                placeholder={text.adminSiteDomains.search}
-              />
-            </div>
-          )}
-          actions={(
-            <SegmentedTabs
-              value={status}
-              items={[
-                { value: 'all', label: text.adminDomainRewards.statusAll },
-                { value: 'active', label: text.adminDomainRewards.statusActive },
-                { value: 'exited_mx', label: text.adminDomainRewards.statusMx },
-                { value: 'exited_admin', label: text.adminDomainRewards.statusAdmin },
-                { value: 'exited_user', label: text.adminDomainRewards.statusUser }
-              ]}
-              onValueChange={(value) => {
-                setStatus(value as StatusFilter);
-                setPage(1);
-              }}
-              ariaLabel={text.adminDomainRewards.colStatus}
-              size="sm"
-            />
-          )}
-        />
-
-        <DataTable
-          ariaLabel={text.adminDomainRewards.ledgers}
-          density="compact"
-          emptyLabel={text.adminDomainRewards.empty}
-          emptyTone={hasActiveLedgerFilter ? 'neutral' : 'accent'}
-          emptyIcon={hasActiveLedgerFilter ? <SearchX size={18} strokeWidth={1.65} /> : <Award size={18} strokeWidth={1.65} />}
-          emptyDescription={
-            hasActiveLedgerFilter
-              ? (isZh ? '当前搜索或状态筛选下没有匹配的奖励账本。' : 'No reward ledgers match the current search or status filter.')
-              : text.adminDomainRewards.desc
-          }
-          emptyAction={
-            hasActiveLedgerFilter ? (
-              <button className="btn-ghost" type="button" onClick={resetLedgerFilter}>
-                {text.common.reset}
-              </button>
-            ) : undefined
-          }
-          loading={ledgers.isLoading}
-          loadingLabel={text.common.loading}
-          error={ledgers.isError}
-          errorLabel={text.adminDomainRewards.empty}
-          retryLabel={text.common.retry}
-          onRetry={() => ledgers.refetch()}
-          retryPending={ledgers.isFetching}
-          columns={columns}
-          rows={rows}
-        />
-
-        <PaginationControls
-          page={ledgers.data?.page || page}
-          totalPages={ledgers.data?.total_pages || 1}
-          totalItems={ledgers.data?.total}
-          onPageChange={setPage}
-        />
-      </section>
+      )}
 
       <ConfirmModal
         open={pendingUnblockId != null}
@@ -752,6 +845,6 @@ export function AdminDomainRewardsPage() {
         }}
         onCancel={() => setPendingUnblockId(null)}
       />
-    </AdminPageFrame>
+    </div>
   );
 }

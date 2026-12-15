@@ -1,39 +1,65 @@
 /* 捐域激励管理页专用样式（遵循 DawmUI v4.0 + Impeccable 工艺基线，严禁纯黑白与单边竖彩条） */
 
-/* ========== 1. 吸顶页头与右上角操作组 ========== */
-.admin-page:has(.rewards-config-panel) > .admin-page-header {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  align-items: center;
-  gap: 0.85rem 1.25rem;
-  margin: -0.35rem -0.25rem 0;
-  padding: 0.7rem 0.25rem 0.78rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background: color-mix(in srgb, var(--background) 92%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+/* ========== 1. 双 Tab Hub 顶栏与配置工具栏 ========== */
+.rewards-page {
+  min-width: 0;
 }
 
-.rewards-header-actions {
+.rewards-hub-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 0.5rem;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  min-width: 0;
 }
 
-.rewards-header-divider {
-  width: 1px;
-  height: 1.25rem;
-  flex: 0 0 auto;
-  background: var(--border);
+.rewards-hub-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
-.rewards-header-actions .ui-button-sm {
-  height: 2rem;
-  min-height: 2rem;
-  padding-inline: 0.72rem;
+.rewards-hub-title h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  color: var(--foreground);
+  font-size: 1.38rem;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.rewards-hub-tabs {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.rewards-hub-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.rewards-config-stack {
+  display: grid;
+  gap: 0.95rem;
+  min-width: 0;
+}
+
+.rewards-config-toolbar .console-list-toolbar-left,
+.rewards-ledger-toolbar-row .console-list-toolbar-left {
+  flex-wrap: wrap;
+}
+
+.rewards-config-toolbar .ui-button-sm {
+  height: 2.125rem;
+  min-height: 2.125rem;
+  padding-inline: 0.78rem;
   font-weight: 600;
 }
 
@@ -43,36 +69,6 @@
   gap: 1.1rem;
   padding: 1.1rem 1.15rem;
   min-width: 0;
-}
-
-.rewards-panel-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  padding-bottom: 0.78rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-}
-
-.rewards-section-title {
-  margin: 0;
-  color: var(--foreground);
-  font-size: 0.94rem;
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-}
-
-.rewards-panel-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.73rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
 }
 
 .rewards-config-form {
@@ -684,98 +680,42 @@
   line-height: 1.45;
 }
 
-/* ========== 5. 奖励账本与解封独立区 ========== */
-.rewards-ledger-panel {
-  padding: 1.05rem 1.15rem;
-  gap: 0.85rem;
+/* ========== 5. 奖励账本工具栏第二轨（用户解封） ========== */
+.rewards-unblock-row {
+  gap: 0.45rem 0.9rem;
 }
 
-.rewards-ledger-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.85rem 1.25rem;
-  padding-bottom: 0.82rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-}
-
-.rewards-ledger-heading {
-  display: grid;
-  gap: 0.2rem;
-  min-width: 0;
-}
-
-.rewards-ledger-hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.76rem;
-  font-weight: 400;
-  line-height: 1.45;
-}
-
-.rewards-unblock-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
-  flex: 0 0 auto;
-  padding: 0.35rem 0.45rem 0.35rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 0.58rem;
-  background: color-mix(in srgb, var(--soft) 56%, var(--panel));
+.rewards-unblock-controls {
+  gap: 0.48rem;
 }
 
 .rewards-unblock-label {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .rewards-unblock-input.ui-input {
-  width: 6.5rem;
+  width: 7rem;
   height: 1.9rem;
   min-height: 1.9rem;
+  background: color-mix(in srgb, var(--background) 55%, var(--panel));
   font-family: var(--font-mono);
   font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
 }
 
-.rewards-unblock-bar .ui-button-sm {
+.rewards-unblock-controls .ui-button-sm {
   height: 1.9rem;
   min-height: 1.9rem;
 }
 
-.rewards-ledger-toolbar.data-table-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-}
-
-.rewards-ledger-toolbar .data-table-toolbar-main {
-  flex: 1 1 14rem;
-}
-
-.rewards-ledger-toolbar .data-table-toolbar-search {
-  flex: 1 1 14rem;
-  max-width: 22rem;
-}
-
-.rewards-ledger-toolbar .external-toolbar-search {
-  width: 100%;
-  max-width: none;
-}
-
-.rewards-ledger-toolbar .external-toolbar-search .ui-input-sm {
-  height: 2rem;
-  min-height: 2rem;
-}
-
-.rewards-ledger-toolbar .data-table-toolbar-actions {
-  flex: 0 1 auto;
+.rewards-unblock-hint {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.4;
 }
 
 /* ========== 6. 响应式断点与动效降级 ========== */
@@ -806,32 +746,26 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .rewards-header-divider {
-    display: none;
+  .rewards-unblock-row {
+    align-items: flex-start;
   }
 
-  .rewards-header-actions {
-    justify-content: flex-start;
-  }
-
-  .rewards-ledger-header {
-    align-items: stretch;
-  }
-
-  .rewards-unblock-bar {
+  .rewards-unblock-controls {
     width: 100%;
-    justify-content: space-between;
   }
 
   .rewards-unblock-input.ui-input {
-    flex: 1 1 6rem;
+    flex: 1 1 6.5rem;
     width: auto;
   }
 }
 
 @media (max-width: 640px) {
-  .rewards-config-panel,
-  .rewards-ledger-panel {
+  .rewards-hub-bar {
+    gap: 0.65rem;
+  }
+
+  .rewards-config-panel {
     padding: 0.85rem;
   }
 

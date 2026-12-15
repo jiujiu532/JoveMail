@@ -19,7 +19,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { postJSON, type ShareLinkDTO } from '../../api';
-import { ConfirmModal, IconButton, SelectDropdown, SenderBrandAvatar } from '../../components/shared';
+import { ConfirmModal, IconButton, SegmentedTabs, SelectDropdown, SenderBrandAvatar } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { copy } from '../../lib/clipboard';
 import { extractCode, relativeTime } from '../../lib/display';
@@ -674,24 +674,15 @@ export function ConnectionMessagePanel({
         )}
 
         {/* 文件夹分段切换（全部邮件 / 收件箱 / 垃圾邮件） */}
-        <div className="remote-folder-tabs" role="tablist" aria-label={rm.folderAria}>
-          {folderTabs.map((tab) => {
-            const active = activeFolderTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`remote-folder-tab ${active ? 'is-active' : ''}`}
-                onClick={() => handleFolderClick(tab.id)}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedTabs
+          size="sm"
+          fullWidth
+          className="remote-folder-tabs"
+          value={activeFolderTab}
+          ariaLabel={rm.folderAria}
+          items={folderTabs.map((tab) => ({ value: tab.id, label: tab.label, icon: tab.icon }))}
+          onValueChange={(next) => handleFolderClick(next)}
+        />
 
         {/* 精简筛选搜索行 */}
         <div className={triPane ? 'remote-tri-filter-bar' : 'remote-mail-toolbar'}>

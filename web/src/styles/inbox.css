@@ -1595,41 +1595,7 @@
 
 .remote-folder-tabs {
   flex: 0 0 auto;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.22rem;
-  padding: 0.22rem;
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  border-radius: 0.62rem;
-  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
-}
-
-.remote-folder-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.34rem;
-  height: 1.95rem;
-  padding: 0 0.45rem;
-  border: 0;
-  border-radius: 0.46rem;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.77rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
-}
-
-.remote-folder-tab:hover {
-  color: var(--foreground);
-}
-
-.remote-folder-tab.is-active {
-  background: var(--foreground);
-  color: var(--panel);
-  box-shadow: var(--shadow-sm);
+  width: 100%;
 }
 
 .remote-folder-pill {

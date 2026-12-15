@@ -80,7 +80,7 @@ describe('AdminDomainRewardsPage', () => {
     client.clear();
   });
 
-  it('renders settings and ledgers without comingSoon copy', async () => {
+  it('renders config tab by default and switches to ledgers tab without comingSoon copy', async () => {
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
@@ -92,9 +92,25 @@ describe('AdminDomainRewardsPage', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('grown.example.test');
+
+    const configTab = container.querySelector<HTMLButtonElement>('[role="tab"][data-segmented-tab-value="config"]');
+    const ledgersTab = container.querySelector<HTMLButtonElement>('[role="tab"][data-segmented-tab-value="ledgers"]');
+    expect(configTab?.getAttribute('aria-selected')).toBe('true');
+    expect(ledgersTab?.getAttribute('aria-selected')).toBe('false');
     expect(container.textContent).toContain('奖励配置');
+    expect(container.textContent).not.toContain('grown.example.test');
     expect(container.textContent).not.toContain('本轮只占入口');
     expect(container.textContent).not.toContain('账本稍后开放');
+
+    await act(async () => {
+      ledgersTab?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(ledgersTab?.getAttribute('aria-selected')).toBe('true');
+    expect(container.textContent).toContain('grown.example.test');
   });
 });

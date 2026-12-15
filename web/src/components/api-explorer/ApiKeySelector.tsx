@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type { APIKey } from '../../api';
 import { api } from '../../api';
 import { useText } from '../../locales';
-import { LoadingIndicator, SelectDropdown } from '../shared';
+import { LoadingIndicator, SegmentedTabs, SelectDropdown } from '../shared';
 
 export type ApiKeySelectorProps = {
   value: string;
@@ -156,24 +156,18 @@ export function ApiKeySelector({ value, onChange, onStatusChange, placeholder }:
 
   return (
     <div className="api-key-selector">
-      <div className="api-key-selector-tabs" role="tablist" aria-label={text.apiDocs.apiKey}>
-        <button
-          type="button"
-          className={mode === 'manual' ? 'active' : ''}
-          aria-pressed={mode === 'manual'}
-          onClick={() => switchMode('manual')}
-        >
-          {text.apiDocs.apiKeyManual}
-        </button>
-        <button
-          type="button"
-          className={mode === 'saved' ? 'active' : ''}
-          aria-pressed={mode === 'saved'}
-          onClick={() => switchMode('saved')}
-        >
-          {text.apiDocs.apiKeySaved}
-        </button>
-      </div>
+      <SegmentedTabs
+        size="sm"
+        fullWidth
+        className="api-key-selector-tabs"
+        value={mode}
+        ariaLabel={text.apiDocs.apiKey}
+        items={[
+          { value: 'manual', label: text.apiDocs.apiKeyManual },
+          { value: 'saved', label: text.apiDocs.apiKeySaved }
+        ]}
+        onValueChange={(next) => switchMode(next)}
+      />
 
       {mode === 'manual' ? (
         <div className="api-key-selector-control">

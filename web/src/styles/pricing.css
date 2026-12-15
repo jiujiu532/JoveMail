@@ -85,14 +85,18 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.2rem;
+  gap: 0.22rem;
   padding: 0.25rem;
-  border-radius: 0.85rem;
-  border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
-  background: color-mix(in srgb, var(--soft) 84%, var(--panel));
-  box-shadow: inset 0 1px 2px rgba(44, 34, 24, 0.04);
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--soft) 84%, var(--background));
+  box-shadow: inset 0 1px 2px rgba(44, 34, 24, 0.05);
   flex: 0 0 auto;
   max-width: 100%;
+}
+
+.dark .pricing-cycle-dock {
+  box-shadow: inset 0 1px 2px rgba(12, 9, 7, 0.34);
 }
 
 .pricing-cycle-btn {
@@ -100,44 +104,51 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 2.25rem;
-  padding: 0 0.95rem;
+  height: 2.2rem;
+  padding: 0 0.9rem;
   border: 0;
-  border-radius: 0.625rem;
+  border-radius: 0.56rem;
   background: transparent;
   color: var(--muted);
-  font-size: 0.83rem;
-  font-weight: 600;
-  transition: color 180ms var(--ease-standard);
+  font-size: 0.9rem;
+  font-weight: 500;
+  transition: color 160ms ease, background-color 160ms ease;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .pricing-cycle-btn:hover:not(.is-active) {
   color: var(--foreground);
+  background: color-mix(in srgb, var(--panel) 48%, transparent);
 }
 
 .pricing-cycle-btn.is-active {
   color: var(--foreground);
+  font-weight: 600;
 }
 
 .pricing-cycle-btn:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .pricing-cycle-pill {
   position: absolute;
   inset: 0;
-  border-radius: 0.625rem;
+  border-radius: 0.56rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
   background: var(--panel);
-  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-  box-shadow: 0 2px 6px rgba(44, 34, 24, 0.07), 0 1px 2px rgba(44, 34, 24, 0.04);
+  box-shadow:
+    0 2px 6px -1px rgba(44, 34, 24, 0.1),
+    0 1px 2px rgba(44, 34, 24, 0.06);
+  pointer-events: none;
   z-index: 0;
 }
 
 .dark .pricing-cycle-pill {
-  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
-  box-shadow: 0 2px 8px rgba(10, 7, 5, 0.35);
+  box-shadow:
+    0 2px 8px -1px rgba(12, 9, 7, 0.48),
+    0 1px 2px rgba(12, 9, 7, 0.32);
 }
 
 .pricing-cycle-btn-inner {
