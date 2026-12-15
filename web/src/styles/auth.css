@@ -34,7 +34,12 @@
   flex: 1 1 auto;
   display: grid;
   place-items: center;
-  padding: clamp(2rem, 6vh, 3.6rem) 1.25rem clamp(2.8rem, 7vh, 4.5rem);
+  padding: clamp(2.2rem, 6.2vh, 3.8rem) 1.25rem clamp(2.8rem, 7vh, 4.5rem);
+  transition: opacity 260ms var(--ease-standard) 320ms;
+}
+
+.auth-stage.is-unsealing {
+  pointer-events: none;
 }
 
 .auth-card-wrap {
@@ -43,18 +48,25 @@
   flex-direction: column;
   align-items: stretch;
   gap: 1.15rem;
+  perspective: 1100px;
 }
 
 .auth-panel {
+  position: relative;
   width: 100%;
   border: 1px solid var(--border-strong);
   border-radius: 1rem;
   background: var(--panel);
-  padding: 2.1rem 2.1rem 1.95rem;
+  padding: 0;
+  overflow: visible;
   box-shadow:
     0 1px 2px rgba(44, 34, 24, 0.04),
     0 18px 42px -18px rgba(44, 34, 24, 0.14);
   animation: landing-settle 340ms var(--ease-standard) both;
+  transition:
+    transform 360ms var(--ease-standard) 220ms,
+    opacity 280ms ease 280ms,
+    box-shadow 320ms ease;
 }
 
 .dark .auth-panel {
@@ -63,26 +75,200 @@
     0 22px 48px -18px rgba(0, 0, 0, 0.55);
 }
 
-/* 项目图标徽章（复用真实 /brand-logo.svg） */
+/* 卡片顶部内嵌信封 V 形折盖与骑缝火漆项目图标 */
+
+.auth-envelope-head {
+  position: relative;
+  height: 5.5rem;
+  perspective: 1000px;
+  z-index: 3;
+}
+
+.auth-envelope-pocket {
+  position: absolute;
+  inset: 0;
+  border-radius: 0.94rem 0.94rem 0 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--soft) 42%, var(--background)) 0%,
+    var(--panel) 88%
+  );
+  opacity: 0;
+  transition: opacity 220ms ease;
+  pointer-events: none;
+}
+
+.auth-envelope-flap {
+  position: absolute;
+  inset: 0;
+  transform-origin: top center;
+  transform-style: preserve-3d;
+  transform: rotateX(0deg);
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.auth-envelope-flap-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 0.94rem 0.94rem 0 0;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.auth-envelope-flap-front {
+  filter: drop-shadow(0 3px 5px rgba(44, 34, 24, 0.06));
+}
+
+.dark .auth-envelope-flap-front {
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.28));
+}
+
+.auth-envelope-flap-back {
+  transform: rotateY(180deg);
+}
+
+.auth-flap-fill {
+  fill: color-mix(in srgb, var(--soft) 72%, var(--panel));
+}
+
+.dark .auth-flap-fill {
+  fill: color-mix(in srgb, var(--soft) 84%, var(--panel));
+}
+
+.auth-flap-lining {
+  fill: color-mix(in srgb, var(--soft) 64%, var(--panel));
+}
+
+.dark .auth-flap-lining {
+  fill: color-mix(in srgb, var(--soft) 72%, var(--background));
+}
+
+.auth-flap-crease {
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+}
+
+/* 骑缝火漆项目图标（复用真实 /brand-logo.svg） */
 
 .auth-brand-badge {
+  position: absolute;
+  left: 50%;
+  top: 3.35rem;
   width: 3rem;
   height: 3rem;
-  margin: 0 auto 1.15rem;
+  transform: translateX(-50%);
   padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
+  overflow: visible;
+  border: 1.5px solid color-mix(in srgb, var(--focus) 34%, var(--border-strong));
   border-radius: 0.78rem;
   background: var(--background);
   display: grid;
   place-items: center;
-  box-shadow: var(--shadow-sm);
+  box-shadow:
+    0 0 0 3px var(--panel),
+    0 4px 12px -4px rgba(44, 34, 24, 0.16);
+  z-index: 4;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease 80ms,
+    border-color 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.auth-brand-badge::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 0.96rem;
+  border: 1.5px solid var(--focus);
+  opacity: 0;
+  transform: scale(0.88);
+  pointer-events: none;
 }
 
 .auth-brand-badge .app-logo {
   width: 100%;
   height: 100%;
   display: block;
+  border-radius: 0.68rem;
+}
+
+.auth-envelope-sheet {
+  position: relative;
+  z-index: 2;
+  padding: 1.75rem 2.1rem 1.95rem;
+  border-radius: 0 0 1rem 1rem;
+  transition:
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1) 140ms,
+    opacity 260ms ease 240ms;
+  will-change: transform, opacity;
+}
+
+/* ── 原地开封动画（仅登录 / 注册 / Passkey 成功触发，总计 ~580ms） ── */
+
+.auth-panel.is-unsealing {
+  transform: translateY(-10px) scale(1.02);
+  opacity: 0;
+  box-shadow:
+    0 2px 4px rgba(44, 34, 24, 0.05),
+    0 28px 56px -20px rgba(44, 34, 24, 0.18);
+}
+
+.auth-panel.is-unsealing .auth-envelope-pocket {
+  opacity: 1;
+}
+
+.auth-panel.is-unsealing .auth-envelope-flap {
+  transform: rotateX(-165deg);
+}
+
+.auth-panel.is-unsealing .auth-brand-badge {
+  transform: translateX(-50%) translateY(-12px) scale(0.84);
+  opacity: 0;
+  border-color: var(--focus);
+}
+
+.auth-panel.is-unsealing .auth-brand-badge::after {
+  animation: auth-seal-pulse 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.auth-panel.is-unsealing .auth-envelope-sheet {
+  transform: translateY(-20px);
+  opacity: 0.35;
+}
+
+.auth-stage.is-unsealing .auth-page-terms {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+@keyframes auth-seal-pulse {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-panel,
+  .auth-envelope-flap,
+  .auth-brand-badge,
+  .auth-envelope-sheet {
+    transition: none;
+    animation: none;
+  }
 }
 
 .auth-heading {
@@ -314,8 +500,21 @@
   }
 
   .auth-panel {
-    padding: 1.65rem 1.35rem 1.55rem;
     border-radius: 0.9rem;
+  }
+
+  .auth-envelope-head {
+    height: 4.9rem;
+  }
+
+  .auth-brand-badge {
+    top: 2.85rem;
+    width: 2.85rem;
+    height: 2.85rem;
+  }
+
+  .auth-envelope-sheet {
+    padding: 1.55rem 1.35rem 1.55rem;
   }
 }
 

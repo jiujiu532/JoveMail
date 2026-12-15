@@ -59,6 +59,8 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   const loginTabRef = useRef<HTMLButtonElement>(null);
   const registerTabRef = useRef<HTMLButtonElement>(null);
   const completedVerificationDeliveryRef = useRef('');
+  const unsealTimerRef = useRef<number | null>(null);
+  const [isUnsealing, setIsUnsealing] = useState(false);
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [mxCopied, markMxCopied] = useCopyState();
   const [apiSnippetCopied, markApiSnippetCopied] = useCopyState();
@@ -112,6 +114,38 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => () => {
+    if (unsealTimerRef.current !== null) {
+      window.clearTimeout(unsealTimerRef.current);
+      unsealTimerRef.current = null;
+    }
+  }, []);
+
+  /**
+   * 登录 / 注册 / Passkey 成功后原地播放 3D 信封开封动画，并在后台并发预热 Console 代码块与会话，
+   * 开启减弱动效偏好时直接切入控制台，保证零额外等待。
+   */
+  const completeAuthWithUnseal = (toastMessage: string, origin: HTMLElement | null) => {
+    notifySuccess(toastMessage, { origin });
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!isAuthPage || reduceMotion) {
+      onDone();
+      return;
+    }
+
+    setIsUnsealing(true);
+    // 仅预热 Console 懒加载块，避免提前改写 ['me'] 缓存导致开封动画中途被卸载
+    void import('../components/layout/Console');
+
+    if (unsealTimerRef.current !== null) {
+      window.clearTimeout(unsealTimerRef.current);
+    }
+    unsealTimerRef.current = window.setTimeout(() => {
+      unsealTimerRef.current = null;
+      onDone();
+    }, 580);
+  };
 
   const refreshCaptcha = () => {
     setCaptchaAnswer('');
@@ -275,8 +309,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       return postJSON<User>('/api/auth/login', { email: normalizedEmail, password, turnstile_token: turnstileToken });
     },
     onSuccess: () => {
-      notifySuccess(text.toast.loginDone, { origin: authSubmitRef.current });
-      onDone();
+      completeAuthWithUnseal(text.toast.loginDone, authSubmitRef.current);
     },
     onError: (error) => {
       resetTurnstile();
@@ -346,8 +379,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       return postJSON<User>('/api/auth/register/verify', { verification_id: verification.verification_id, code });
     },
     onSuccess: () => {
-      notifySuccess(text.login.registerDone, { origin: authSubmitRef.current });
-      onDone();
+      completeAuthWithUnseal(text.login.registerDone, authSubmitRef.current);
     },
     onError: (error) => {
       toast.error(error.message);
@@ -359,8 +391,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       return loginWithPasskey(email.trim());
     },
     onSuccess: () => {
-      notifySuccess(text.toast.loginDone, { origin: passkeySubmitRef.current });
-      onDone();
+      completeAuthWithUnseal(text.toast.loginDone, passkeySubmitRef.current);
     },
     onError: (error) => toast.error(error.message),
   });
@@ -390,7 +421,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       toast.error(delivery.error || text.login.verificationDeliveryFailed);
     }
   }, [text.login.verificationDeliveryFailed, text.login.verificationSent, verificationDelivery.data]);
-  const pending = login.isPending || register.isPending || verifyRegister.isPending || passkeyLogin.isPending;
+  const pending = isUnsealing || login.isPending || register.isPending || verifyRegister.isPending || passkeyLogin.isPending;
   const registerCaptchaBlocked = captchaRequired && (registerCaptcha.isLoading || !registerCaptcha.data?.captcha_id);
   const verificationRequestBlocked = register.isPending || verificationDeliveryInProgress || (turnstileEnabled && !turnstileToken) || registerCaptchaBlocked;
   const authSubmitBlocked = pending ||
@@ -745,13 +776,27 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         )}
 
         {isAuthPage && (
-        <div className="auth-stage">
+        <div className={`auth-stage${isUnsealing ? ' is-unsealing' : ''}`}>
           <div className="auth-card-wrap">
-            <section id="auth-panel" ref={authPanelRef} className="auth-panel" aria-labelledby="auth-heading-title">
-              <div className="auth-brand-badge" aria-hidden="true">
-                <AppLogo />
+            <section id="auth-panel" ref={authPanelRef} className={`auth-panel${isUnsealing ? ' is-unsealing' : ''}`} aria-labelledby="auth-heading-title">
+              <div className="auth-envelope-head" aria-hidden="true">
+                <div className="auth-envelope-pocket" />
+                <div className="auth-envelope-flap">
+                  <svg className="auth-envelope-flap-face auth-envelope-flap-front" viewBox="0 0 424 88" preserveAspectRatio="none">
+                    <path className="auth-flap-fill" d="M0 0H424V22L212 82L0 22V0Z" />
+                    <path className="auth-flap-crease" d="M0 22L212 82L424 22" fill="none" />
+                  </svg>
+                  <svg className="auth-envelope-flap-face auth-envelope-flap-back" viewBox="0 0 424 88" preserveAspectRatio="none">
+                    <path className="auth-flap-lining" d="M0 0H424V22L212 82L0 22V0Z" />
+                    <path className="auth-flap-crease" d="M0 22L212 82L424 22" fill="none" />
+                  </svg>
+                </div>
+                <div className="auth-brand-badge">
+                  <AppLogo />
+                </div>
               </div>
-              <div className="auth-heading">
+              <div className="auth-envelope-sheet">
+                <div className="auth-heading">
                 <h1 id="auth-heading-title">{isRegister ? text.login.registerTitle : text.login.title}</h1>
                 <p>{registrationUnavailableResolved ? (emailDeliveryPending ? text.login.registrationDeliveryPendingDesc : text.login.registrationUnavailableAdmin) : isRegister && oauthOnlyRegistration ? text.login.oauthOnlyRegisterDesc : isRegister ? text.login.registerDesc : text.login.desc}</p>
                 {(registerModeSelectable || isRegister) && (
@@ -1091,6 +1136,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                 {loginSettings.isError && (
                   <p className="oauth-error-fallback">{text.oauth.load_error}</p>
                 )}
+              </div>
             </section>
             <p className="auth-page-terms">
               {text.login.termsPrefix || 'By continuing, you agree to our '}
