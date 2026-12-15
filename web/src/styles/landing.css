@@ -258,19 +258,6 @@
   transform: translateY(-1px);
 }
 
-.landing-header-cta-ghost {
-  background: var(--panel);
-  border-color: var(--border);
-  color: var(--foreground);
-}
-
-.landing-header-cta-ghost:hover {
-  background: var(--soft);
-  border-color: var(--border-strong);
-  color: var(--foreground);
-  box-shadow: var(--shadow-sm);
-}
-
 .landing-header-cta:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -295,7 +282,7 @@
 .landing-hero {
   width: min(calc(100% - 2.5rem), 1200px);
   margin: 0 auto;
-  padding: clamp(1.8rem, 4.2vh, 3.2rem) 0 clamp(2.8rem, 5.5vh, 4rem);
+  padding: clamp(2.2rem, 5vh, 3.8rem) 0 clamp(3rem, 6vh, 4.4rem);
 }
 
 .landing-hero-theater {
@@ -522,51 +509,6 @@
 .landing-btn-link:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-
-/* 极简细线台账底栏（彻底摒弃丑陋的 1/2/3 灰胶囊） */
-
-.landing-hero-ledger {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: min(100%, 40rem);
-  margin-top: 0.9rem;
-  padding-top: 1.35rem;
-  border-top: 1px solid var(--border);
-}
-
-.landing-ledger-item {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0 0.9rem;
-  border-right: 1px solid var(--border);
-}
-
-.landing-ledger-item:last-child {
-  border-right: 0;
-}
-
-.landing-ledger-item b {
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: 1.28rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.025em;
-  line-height: 1;
-}
-
-.landing-ledger-item span {
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.landing-ledger-item.is-loading b {
-  opacity: 0.4;
 }
 
 /* 暖纸系自然语法着色（亮暗模式自适应） */
@@ -1394,18 +1336,6 @@
 
   .landing-hero-lead {
     font-size: 0.92rem;
-  }
-
-  .landing-hero-ledger {
-    grid-template-columns: 1fr;
-    gap: 0.7rem;
-    padding-top: 1.1rem;
-  }
-
-  .landing-ledger-item {
-    justify-content: space-between;
-    padding: 0 0.2rem;
-    border-right: 0;
   }
 
   .landing-dns-config-list {

@@ -1,19 +1,17 @@
 import { useState, useRef, useEffect } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Eye, EyeOff, Fingerprint, Github, Globe2, Home, Inbox, KeyRound, Lock, Mail, MailCheck, MailPlus, Network, Radio, RefreshCcw, Share2, ShieldCheck, Terminal, User as UserIcon, Users, Zap } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleUserRound, Code2, Copy as CopyIcon, Eye, EyeOff, Fingerprint, Github, Home, Inbox, KeyRound, Lock, Mail, MailCheck, MailPlus, Network, Radio, RefreshCcw, Share2, ShieldCheck, Terminal, User as UserIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InstallStatus, User } from '../api';
 import { api, postJSON } from '../api';
 import type { EmailDelivery, PublicLoginSettings, RegisterCaptcha, RegisterResponse } from '../types';
 import { useText } from '../locales';
-import { useCountUp } from '../hooks/useCountUp';
 import { useCopyState } from '../hooks/useCopyState';
-import { PublicHeaderTools } from '../components/layout/PublicHeaderTools';
 import { PublicSiteHeader } from '../components/layout/PublicSiteHeader';
 import { AppLogo } from '../components/shared/AppLogo';
 import { InfoTip, LoadingIndicator } from '../components/shared';
-import { LandingEnvelopeEmblem, LandingMailStage } from './landing/LandingMailStage';
+import { LandingMailStage } from './landing/LandingMailStage';
 import { copy } from '../lib/clipboard';
 import { formatDeliveryError, isEmailDeliveryDone, isEmailDeliveryFailed, isEmailDeliveryInProgress, isEmailDeliverySucceeded } from '../lib/emailDelivery';
 import { notifySuccess } from '../lib/feedback';
@@ -50,17 +48,10 @@ type LandingPageProps = {
   signedIn?: boolean;
 };
 
-export function LandingPage({ status, onDone, authMode = 'home', initialMode = 'login', statsLoading = false, signedIn = false }: LandingPageProps) {
+export function LandingPage({ status, onDone, authMode = 'home', initialMode = 'login', signedIn = false }: LandingPageProps) {
   const text = useText();
   const isAuthPage = authMode === 'auth';
   const mxTarget = (status?.config?.expected_mx || status?.config?.mail_hostname || 'mail.example.com').replace(/\.$/, '');
-  const siteApiCallsToday = status?.site_api_calls_today ?? 0;
-  const registeredUsers = status?.registered_users ?? 0;
-  const hostedDomains = status?.hosted_domains ?? 0;
-  const publicStatsLoading = !isAuthPage && statsLoading;
-  const proofLine = text.login.proofLine
-    .replace('{users}', registeredUsers.toLocaleString())
-    .replace('{domains}', hostedDomains.toLocaleString());
   const authPanelRef = useRef<HTMLElement>(null);
   const authSubmitRef = useRef<HTMLButtonElement>(null);
   const verificationRequestRef = useRef<HTMLButtonElement>(null);
@@ -499,9 +490,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
       <a href={isAuthPage ? '#auth-panel' : '#home-main'} className="skip-to-content">
         {text.login.skipToContent}
       </a>
-      {!isAuthPage && (
-        <PublicSiteHeader active="home" signedIn={signedIn} />
-      )}
+      <PublicSiteHeader active={isAuthPage ? null : 'home'} signedIn={signedIn} isAuthPage={isAuthPage} />
 
       <main id={isAuthPage ? undefined : 'home-main'} className={isAuthPage ? 'login-main' : 'landing-main landing-main-public'}>
         {!isAuthPage && (
@@ -539,12 +528,6 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                   <ArrowUpRight size={14} aria-hidden="true" />
                 </a>
               </div>
-            </div>
-
-            <div className="landing-hero-ledger" aria-label={proofLine}>
-              <LandingStatInline value={registeredUsers} label={text.login.statUsers} loading={publicStatsLoading} />
-              <LandingStatInline value={hostedDomains} label={text.login.statHostedDomains} loading={publicStatsLoading} />
-              <LandingStatInline value={siteApiCallsToday} label={text.login.statApiToday} loading={publicStatsLoading} />
             </div>
           </div>
         </section>
@@ -762,113 +745,52 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         )}
 
         {isAuthPage && (
-        <div className="auth-split">
-          <aside className="auth-showcase" aria-label="JoveMail">
-            <div className="auth-showcase-top">
-              <a className="auth-showcase-brand" href="/" aria-label={text.publicNav.home}>
-                <span className="app-header-brand-mark">
-                  <AppLogo />
-                </span>
-                <span>JoveMail</span>
-              </a>
-              <a className="auth-showcase-back" href="/">
-                <ArrowLeft size={14} aria-hidden="true" />
-                <span>{text.publicNav.home}</span>
-              </a>
-            </div>
-
-            <div className="auth-showcase-body">
-              <LandingEnvelopeEmblem />
-              <h2>{text.login.homeTitle}</h2>
-              <p className="auth-showcase-lead">{text.login.homeSlogan}</p>
-
-              <ul className="auth-showcase-points">
-                <li>
-                  <CheckCircle2 size={15} aria-hidden="true" />
-                  <span>{text.login.featureOneTitle}</span>
-                </li>
-                <li>
-                  <CheckCircle2 size={15} aria-hidden="true" />
-                  <span>{text.login.featureTwoTitle}</span>
-                </li>
-                <li>
-                  <CheckCircle2 size={15} aria-hidden="true" />
-                  <span>{text.login.featureThreeTitle}</span>
-                </li>
-              </ul>
-            </div>
-
-            <div className="auth-showcase-foot">
-              <div className="auth-showcase-stats">
-                <span><Users size={13} aria-hidden="true" /> {registeredUsers.toLocaleString()}</span>
-                <span><Globe2 size={13} aria-hidden="true" /> {hostedDomains.toLocaleString()}</span>
-                <span><Zap size={13} aria-hidden="true" /> {siteApiCallsToday.toLocaleString()}</span>
+        <div className="auth-stage">
+          <div className="auth-card-wrap">
+            <section id="auth-panel" ref={authPanelRef} className="auth-panel" aria-labelledby="auth-heading-title">
+              <div className="auth-brand-badge" aria-hidden="true">
+                <AppLogo />
               </div>
-              <span>&copy; {new Date().getFullYear()} JoveMail</span>
-            </div>
-          </aside>
-
-          <div className="auth-workspace">
-            <div className="auth-workspace-bar">
-              <a className="auth-mobile-brand" href="/" aria-label={text.publicNav.home}>
-                <span className="app-header-brand-mark">
-                  <AppLogo />
-                </span>
-                <span>JoveMail</span>
-              </a>
-              <div className="auth-workspace-tools">
-                <a className="landing-nav-link landing-nav-icon" href="/" aria-label={text.login.homeLink || text.publicNav.home} title={text.publicNav.home}>
-                  <Home size={16} aria-hidden="true" />
-                </a>
-                <a className="landing-nav-link landing-nav-icon" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
-                  <Github size={16} aria-hidden="true" />
-                </a>
-                <PublicHeaderTools />
-              </div>
-            </div>
-
-            <div className="auth-workspace-center">
-              <section id="auth-panel" ref={authPanelRef} className="auth-panel" aria-labelledby="auth-heading-title">
-                <div className="auth-heading">
-                  <h1 id="auth-heading-title">{isRegister ? text.login.registerTitle : text.login.title}</h1>
-                  <p>{registrationUnavailableResolved ? (emailDeliveryPending ? text.login.registrationDeliveryPendingDesc : text.login.registrationUnavailableAdmin) : isRegister && oauthOnlyRegistration ? text.login.oauthOnlyRegisterDesc : isRegister ? text.login.registerDesc : text.login.desc}</p>
-                  {(registerModeSelectable || isRegister) && (
-                    <div
-                      className="auth-mode-switch"
-                      role="tablist"
-                      aria-orientation="horizontal"
-                      aria-label={`${text.login.loginTab} / ${text.login.registerTab}`}
-                      onKeyDown={handleAuthTabKeyDown}
+              <div className="auth-heading">
+                <h1 id="auth-heading-title">{isRegister ? text.login.registerTitle : text.login.title}</h1>
+                <p>{registrationUnavailableResolved ? (emailDeliveryPending ? text.login.registrationDeliveryPendingDesc : text.login.registrationUnavailableAdmin) : isRegister && oauthOnlyRegistration ? text.login.oauthOnlyRegisterDesc : isRegister ? text.login.registerDesc : text.login.desc}</p>
+                {(registerModeSelectable || isRegister) && (
+                  <div
+                    className="auth-mode-switch"
+                    role="tablist"
+                    aria-orientation="horizontal"
+                    aria-label={`${text.login.loginTab} / ${text.login.registerTab}`}
+                    onKeyDown={handleAuthTabKeyDown}
+                  >
+                    <button
+                      id="auth-mode-login"
+                      ref={loginTabRef}
+                      className={!isRegister ? 'auth-mode-active' : ''}
+                      type="button"
+                      role="tab"
+                      aria-controls="auth-panel"
+                      aria-selected={!isRegister}
+                      tabIndex={!isRegister ? 0 : -1}
+                      onClick={() => selectAuthMode('login')}
                     >
-                      <button
-                        id="auth-mode-login"
-                        ref={loginTabRef}
-                        className={!isRegister ? 'auth-mode-active' : ''}
-                        type="button"
-                        role="tab"
-                        aria-controls="auth-panel"
-                        aria-selected={!isRegister}
-                        tabIndex={!isRegister ? 0 : -1}
-                        onClick={() => selectAuthMode('login')}
-                      >
-                        {text.login.loginTab}
-                      </button>
-                      <button
-                        id="auth-mode-register"
-                        ref={registerTabRef}
-                        className={isRegister ? 'auth-mode-active' : ''}
-                        type="button"
-                        role="tab"
-                        aria-controls="auth-panel"
-                        aria-selected={isRegister}
-                        tabIndex={isRegister ? 0 : -1}
-                        onClick={() => selectAuthMode('register')}
-                      >
-                        {text.login.registerTab}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                      {text.login.loginTab}
+                    </button>
+                    <button
+                      id="auth-mode-register"
+                      ref={registerTabRef}
+                      className={isRegister ? 'auth-mode-active' : ''}
+                      type="button"
+                      role="tab"
+                      aria-controls="auth-panel"
+                      aria-selected={isRegister}
+                      tabIndex={isRegister ? 0 : -1}
+                      onClick={() => selectAuthMode('register')}
+                    >
+                      {text.login.registerTab}
+                    </button>
+                  </div>
+                )}
+              </div>
                 {oauthError?.code === 'registration_closed' && (
                   <div className="oauth-error-alert" role="alert">
                     <span className="oauth-error-alert-icon">
@@ -1169,17 +1091,16 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                 {loginSettings.isError && (
                   <p className="oauth-error-fallback">{text.oauth.load_error}</p>
                 )}
-                <p className="auth-page-terms">
-                  {text.login.termsPrefix || 'By continuing, you agree to our '}
-                  <a href="/terms">{text.login.termsService || 'Terms of Service'}</a>
-                  {' '}
-                  {text.login.termsAnd || 'and'}
-                  {' '}
-                  <a href="/privacy">{text.login.privacyPolicy || 'Privacy Policy'}</a>
-                  .
-                </p>
-              </section>
-            </div>
+            </section>
+            <p className="auth-page-terms">
+              {text.login.termsPrefix || 'By continuing, you agree to our '}
+              <a href="/terms">{text.login.termsService || 'Terms of Service'}</a>
+              {' '}
+              {text.login.termsAnd || 'and'}
+              {' '}
+              <a href="/privacy">{text.login.privacyPolicy || 'Privacy Policy'}</a>
+              .
+            </p>
           </div>
         </div>
         )}
@@ -1250,24 +1171,6 @@ function oauthProviderDisplayName(provider: string) {
   if (provider === 'github') return 'GitHub';
   if (provider === 'linuxdo') return 'Linux.do';
   return provider;
-}
-
-type LandingStatInlineProps = {
-  value: number;
-  label: string;
-  loading: boolean;
-};
-
-function LandingStatInline({ value, label, loading }: LandingStatInlineProps) {
-  const animatedValue = useCountUp(loading ? 0 : value);
-  const displayValue = loading ? 0 : animatedValue;
-
-  return (
-    <div className={`landing-ledger-item${loading ? ' is-loading' : ''}`} aria-busy={loading}>
-      <b>{displayValue.toLocaleString()}</b>
-      <span>{label}</span>
-    </div>
-  );
 }
 
 function AuthPanelSkeleton({ label }: { label: string }) {

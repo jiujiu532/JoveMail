@@ -50,24 +50,22 @@ export function PublicSiteHeader({ active = null, signedIn = false, isAuthPage =
           <span className="landing-brand-name">JoveMail</span>
         </a>
 
-        {!isAuthPage && (
-          <nav className="landing-nav-sections public-nav-sections" aria-label={text.publicNav.home}>
-            {PUBLIC_NAV_ITEMS.map((item) => {
-              const isActive = active === item.id;
-              return (
-                <a
-                  key={item.id}
-                  href={signedIn && item.id === 'home' ? '/home' : item.href}
-                  className={`landing-nav-tab${isActive ? ' landing-nav-active' : ''}`}
-                  aria-current={isActive ? 'page' : undefined}
-                >
-                  <span className="landing-nav-tab-label">{text.publicNav[item.id]}</span>
-                  <span className="landing-nav-tab-bar" aria-hidden="true" />
-                </a>
-              );
-            })}
-          </nav>
-        )}
+        <nav className="landing-nav-sections public-nav-sections" aria-label={text.publicNav.home}>
+          {PUBLIC_NAV_ITEMS.map((item) => {
+            const isActive = active === item.id;
+            return (
+              <a
+                key={item.id}
+                href={signedIn && item.id === 'home' ? '/home' : item.href}
+                className={`landing-nav-tab${isActive ? ' landing-nav-active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+              >
+                <span className="landing-nav-tab-label">{text.publicNav[item.id]}</span>
+                <span className="landing-nav-tab-bar" aria-hidden="true" />
+              </a>
+            );
+          })}
+        </nav>
 
         <div className="landing-header-actions">
           <div className="landing-header-util">
@@ -87,15 +85,15 @@ export function PublicSiteHeader({ active = null, signedIn = false, isAuthPage =
           <span className="landing-header-divider" aria-hidden="true" />
 
           <nav className="landing-nav" aria-label={text.publicNav.openConsole}>
-            {isAuthPage ? (
-              <a className="landing-header-cta landing-header-cta-ghost" href="/">
-                <Home size={14} aria-hidden="true" />
-                <span>{text.publicNav.home}</span>
-              </a>
-            ) : signedIn ? (
+            {signedIn ? (
               <a className="landing-header-cta" href="/#/dashboard">
                 <span>{text.publicNav.openConsole}</span>
                 <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+            ) : isAuthPage ? (
+              <a className="landing-header-cta" href="/">
+                <Home size={14} aria-hidden="true" />
+                <span>{text.publicNav.home}</span>
               </a>
             ) : (
               <a className="landing-header-cta" href="/login">
