@@ -9,12 +9,12 @@
 .notification-trigger {
   position: relative;
   display: grid;
-  width: 2.15rem;
-  height: 2.15rem;
+  width: 2.25rem;
+  height: 2.25rem;
   place-items: center;
-  border: 1px solid var(--border);
-  border-radius: 0.58rem;
-  background: color-mix(in srgb, var(--background) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 0.56rem;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
   color: var(--foreground);
   transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
 }

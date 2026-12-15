@@ -1,4 +1,4 @@
-/* 顶栏：锁定 50px，锚定右侧工作区列（左路径面包屑 + 右工具区） */
+/* 顶栏：锁定 60px，锚定右侧工作区列（左路径面包屑 + 右工具区） */
 .topbar {
   position: sticky;
   top: 0;
@@ -34,12 +34,12 @@
 .header-settings-btn,
 .header-account-btn {
   display: grid;
-  width: 2rem;
-  height: 2rem;
+  width: 2.25rem;
+  height: 2.25rem;
   flex: 0 0 auto;
   place-items: center;
   border: 1px solid transparent;
-  border-radius: 0.5rem;
+  border-radius: 0.56rem;
   background: transparent;
   color: var(--foreground);
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms ease;
@@ -118,7 +118,7 @@
   flex: 1 1 auto;
   align-items: center;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.94rem;
   line-height: 1;
 }
 
@@ -161,13 +161,13 @@
 .app-header-breadcrumb-link,
 .app-header-breadcrumb-node {
   display: inline-flex;
-  height: 1.75rem;
+  height: 2rem;
   align-items: center;
   border: 0;
-  border-radius: 0.42rem;
+  border-radius: 0.45rem;
   background: transparent;
   color: var(--muted);
-  padding: 0 0.42rem;
+  padding: 0 0.46rem;
   font: inherit;
   font-weight: 500;
   line-height: 1;
@@ -194,12 +194,12 @@
   display: block;
   min-width: 0;
   max-width: 100%;
-  height: 1.75rem;
-  padding: 0 0.35rem;
+  height: 2rem;
+  padding: 0 0.38rem;
   overflow: hidden;
   color: var(--foreground);
   font-weight: 600;
-  line-height: 1.75rem;
+  line-height: 2rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -210,23 +210,23 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.38rem;
+  gap: 0.45rem;
 }
 
 /* ⌘K 命令面板触发槽 */
 .app-header-cmdk {
   display: inline-flex;
-  height: 2rem;
-  min-width: 12.5rem;
+  height: 2.25rem;
+  min-width: 14rem;
   flex: 0 0 auto;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
   border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
-  border-radius: 0.5rem;
+  border-radius: 0.56rem;
   background: color-mix(in srgb, var(--panel) 84%, transparent);
   color: var(--muted);
-  padding: 0 0.45rem 0 0.58rem;
-  font-size: 0.85rem;
+  padding: 0 0.52rem 0 0.68rem;
+  font-size: 0.875rem;
   font-weight: 500;
   line-height: 1;
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
@@ -274,7 +274,7 @@
 .header-tools {
   display: inline-flex;
   align-items: center;
-  gap: 0.32rem;
+  gap: 0.4rem;
 }
 
 .header-theme-toggle {
@@ -499,24 +499,24 @@
 
 .sidebar-brand-mark {
   display: grid;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.75rem;
+  height: 1.75rem;
   flex: 0 0 auto;
   place-items: center;
   border: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
-  border-radius: 0.44rem;
+  border-radius: 0.5rem;
   background: var(--panel);
   color: var(--foreground);
-  padding: 0.22rem;
+  padding: 0.24rem;
   box-shadow: var(--shadow-sm);
 }
 
 .sidebar-brand-name {
   min-width: 0;
   overflow: hidden;
-  font-size: 1.05rem;
+  font-size: 1.12rem;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -593,22 +593,20 @@
   transform: scale(1);
 }
 
+/* 无框底线游标分类切换器（Linear / Stripe 风格：去双层盒子，2px 暖陶橙弹簧滑轨） */
 .sidebar-mode-switcher {
   display: flex;
   flex: 0 0 var(--sidebar-icon-size);
   height: var(--sidebar-icon-size);
-  gap: 0.18rem;
+  gap: 0.25rem;
   margin-bottom: 0.625rem;
-  padding: 0.2rem;
-  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-  border-radius: 0.72rem;
-  background: var(--seg-track);
-  box-shadow: inset 0 1px 2px rgba(44, 34, 24, 0.05);
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   box-sizing: border-box;
-}
-
-.dark .sidebar-mode-switcher {
-  box-shadow: inset 0 1px 2px rgba(5, 6, 9, 0.55);
 }
 
 .sidebar-mode-option,
@@ -626,16 +624,17 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.32rem;
+  gap: 0.38rem;
   flex: 1 1 0;
-  border-radius: 0.52rem;
-  padding: 0 0.35rem;
-  font-size: 0.82rem;
+  height: 100%;
+  border-radius: 0.42rem 0.42rem 0 0;
+  padding: 0 0.25rem 0.12rem;
+  font-size: 0.84rem;
   font-weight: 500;
 }
 
 .sidebar-mode-option:not([aria-pressed="true"]):hover {
-  background: var(--seg-hover);
+  background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
   color: var(--foreground);
 }
 
@@ -668,22 +667,16 @@
 
 .sidebar-mode-pill {
   position: absolute;
-  inset: 0;
-  z-index: -1;
-  border: 1px solid var(--seg-thumb-border);
-  border-radius: inherit;
-  background: var(--seg-thumb);
-  box-shadow:
-    0 2px 6px -1px rgba(44, 34, 24, 0.1),
-    0 1px 2px rgba(44, 34, 24, 0.06);
+  left: 0.35rem;
+  right: 0.35rem;
+  bottom: -1px;
+  height: 2px;
+  z-index: 1;
+  border: 0;
+  border-radius: 999px;
+  background: var(--focus);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--focus) 42%, transparent);
   pointer-events: none;
-}
-
-.dark .sidebar-mode-pill {
-  box-shadow:
-    inset 0 1px 0 rgba(242, 243, 247, 0.08),
-    0 2px 8px -1px rgba(5, 6, 9, 0.56),
-    0 1px 2px rgba(5, 6, 9, 0.36);
 }
 
 .sidebar-collapsed .sidebar-mode-switcher {

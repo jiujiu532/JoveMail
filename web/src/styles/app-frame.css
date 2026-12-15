@@ -1,6 +1,6 @@
 :root {
-  /* 顶栏高度锁定 50px，折叠侧栏轨宽 60px、图标严格 36×36px 正方形 */
-  --app-header-height: 3.125rem;
+  /* 顶栏高度锁定 60px，折叠侧栏轨宽 60px、图标严格 36×36px 正方形 */
+  --app-header-height: 3.75rem;
   --app-inset-gap: 0.5rem;
   --app-inset-radius: 0.75rem;
   --sidebar-drawer-width: min(17rem, calc(100vw - 1.25rem));
