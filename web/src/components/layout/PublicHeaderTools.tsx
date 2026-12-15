@@ -41,6 +41,7 @@ export function PublicHeaderTools({ tone = 'public' }: PublicHeaderToolsProps) {
   const languageLabel = language === 'zh-CN' ? text.settings.zhCN : text.settings.enUS;
   const buttonClass = tone === 'console' ? 'header-settings-btn' : 'landing-nav-link landing-nav-icon';
   const wrapClass = tone === 'console' ? 'header-tools' : 'landing-header-tools';
+  const iconSize = tone === 'console' ? 19 : 16;
 
   return (
     <div className={wrapClass} role="group" aria-label={text.settings.aria}>
@@ -60,7 +61,7 @@ export function PublicHeaderTools({ tone = 'public' }: PublicHeaderToolsProps) {
             exit={shouldReduceMotion ? { opacity: 0 } : { rotate: 70, scale: 0.72, opacity: 0 }}
             transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.4, 0, 0.2, 1] }}
           >
-            {resolvedTheme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
+            {resolvedTheme === 'dark' ? <Moon size={iconSize} /> : <Sun size={iconSize} />}
           </motion.span>
         </AnimatePresence>
       </button>
@@ -71,7 +72,7 @@ export function PublicHeaderTools({ tone = 'public' }: PublicHeaderToolsProps) {
         aria-label={`${text.settings.language}: ${languageLabel}`}
         onClick={() => setLanguage(nextLanguage(language))}
       >
-        <Languages size={16} />
+        <Languages size={iconSize} />
       </button>
     </div>
   );

@@ -415,7 +415,7 @@ export function NotificationBell() {
         aria-haspopup="true"
         onClick={() => setOpen((value) => !value)}
       >
-        <Bell size={16} />
+        <Bell size={19} />
         {totalCount > 0 && (
           <span className="notification-count">{formatBadgeCount(totalCount)}</span>
         )}

@@ -9,27 +9,27 @@
 .notification-trigger {
   position: relative;
   display: grid;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2.5rem;
+  height: 2.5rem;
   place-items: center;
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 0.56rem;
-  background: color-mix(in srgb, var(--panel) 84%, transparent);
-  color: var(--foreground);
-  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+  border: 1px solid transparent;
+  border-radius: 0.625rem;
+  background: transparent;
+  color: color-mix(in srgb, var(--foreground) 78%, var(--muted));
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
 .notification-trigger:hover,
 .notification-trigger-active {
-  border-color: color-mix(in srgb, var(--focus) 34%, var(--border));
-  background: color-mix(in srgb, var(--focus) 12%, var(--background));
-  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--border) 72%, transparent);
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  color: var(--foreground);
 }
 
 .notification-count {
   position: absolute;
-  top: -0.35rem;
-  right: -0.35rem;
+  top: 0.14rem;
+  right: 0.14rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;

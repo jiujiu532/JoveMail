@@ -254,7 +254,7 @@ export function Topbar({
             aria-keyshortcuts="Meta+K Control+K"
             onClick={handleOpenCommandPalette}
           >
-            <Search size={14} className="app-header-cmdk-icon" aria-hidden="true" />
+            <Search size={16} className="app-header-cmdk-icon" aria-hidden="true" />
             <span className="app-header-cmdk-placeholder">{text.commandPalette.triggerPlaceholder}</span>
             <kbd className="app-header-kbd">⌘K</kbd>
           </button>
@@ -267,7 +267,7 @@ export function Topbar({
             aria-keyshortcuts="Shift+?"
             onClick={handleOpenShortcuts}
           >
-            <CircleHelp size={16} />
+            <CircleHelp size={19} />
           </button>
           <a
             className="app-header-github"
@@ -276,7 +276,7 @@ export function Topbar({
             rel="noopener noreferrer"
             aria-label="GitHub"
           >
-            <Github size={16} />
+            <Github size={19} />
           </a>
           <PublicHeaderTools tone="console" />
           <div className="header-account" ref={accountMenuRef}>
