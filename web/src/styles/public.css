@@ -496,7 +496,7 @@ button.public-page-chip:disabled {
   padding: 0.24rem;
   border: 1px solid var(--border);
   border-radius: 0.68rem;
-  background: color-mix(in srgb, var(--soft) 72%, var(--background));
+  background: var(--seg-track);
 }
 
 .public-stats-metric-tab {
@@ -520,8 +520,8 @@ button.public-page-chip:disabled {
 }
 
 .public-stats-metric-tab.is-active {
-  border-color: var(--border);
-  background: var(--panel);
+  border-color: var(--seg-thumb-border);
+  background: var(--seg-thumb);
   color: var(--foreground);
   box-shadow: var(--shadow-sm);
 }

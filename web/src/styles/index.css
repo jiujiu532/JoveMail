@@ -32,6 +32,10 @@
   --scrim-soft: rgba(24, 19, 14, 0.34);
   --scrim: rgba(24, 19, 14, 0.46);
   --scrim-strong: rgba(24, 19, 14, 0.58);
+  --seg-track: color-mix(in srgb, var(--soft) 84%, var(--background));
+  --seg-thumb: var(--panel);
+  --seg-thumb-border: color-mix(in srgb, var(--border-strong) 78%, transparent);
+  --seg-hover: color-mix(in srgb, var(--panel) 54%, transparent);
   --shadow-sm: 0 1px 2px rgba(44, 34, 24, 0.05);
   --shadow-md: 0 8px 24px -6px rgba(44, 34, 24, 0.09), 0 2px 6px rgba(44, 34, 24, 0.05);
   --shadow-lg: 0 20px 44px -12px rgba(44, 34, 24, 0.14), 0 4px 12px rgba(44, 34, 24, 0.06);
@@ -73,6 +77,10 @@
   --scrim-soft: rgba(5, 6, 9, 0.6);
   --scrim: rgba(5, 6, 9, 0.72);
   --scrim-strong: rgba(5, 6, 9, 0.8);
+  --seg-track: #0a0b0e;
+  --seg-thumb: #242731;
+  --seg-thumb-border: rgba(242, 243, 247, 0.14);
+  --seg-hover: rgba(242, 243, 247, 0.055);
   --shadow-sm: 0 1px 2px rgba(5, 6, 9, 0.42);
   --shadow-md: 0 12px 30px -8px rgba(5, 6, 9, 0.58), 0 2px 6px rgba(5, 6, 9, 0.36);
   --shadow-lg: 0 24px 56px -14px rgba(5, 6, 9, 0.72), 0 4px 14px rgba(5, 6, 9, 0.44);
