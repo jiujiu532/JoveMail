@@ -166,7 +166,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
                     </span>
                   </span>
                   <span className="sidebar-collapsed-expand" aria-hidden="true">
-                    <PanelLeftOpen size={18} />
+                    <PanelLeftOpen size={20} />
                   </span>
                 </button>
               ) : (
@@ -192,7 +192,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
                     aria-label={text.nav.collapseSidebar}
                     onClick={() => (mobileSidebarOpen ? closeMobileSidebar() : toggleSidebar())}
                   >
-                    <PanelLeftClose size={18} aria-hidden="true" />
+                    <PanelLeftClose size={20} aria-hidden="true" />
                   </button>
                 </>
               )}

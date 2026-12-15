@@ -21,10 +21,11 @@
 
 .app-header-left {
   display: flex;
+  height: 100%;
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
 .app-header-trigger,
@@ -34,12 +35,12 @@
 .header-settings-btn,
 .header-account-btn {
   display: grid;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2.625rem;
+  height: 2.625rem;
   flex: 0 0 auto;
   place-items: center;
   border: 1px solid transparent;
-  border-radius: 0.625rem;
+  border-radius: 0.65rem;
   background: transparent;
   color: color-mix(in srgb, var(--foreground) 78%, var(--muted));
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
@@ -109,20 +110,22 @@
 
 .app-header-breadcrumb {
   display: flex;
+  height: 100%;
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
   color: var(--muted);
-  font-size: 1rem;
+  font-size: 1.0625rem;
   line-height: 1;
 }
 
 .app-header-breadcrumb-list {
   display: inline-flex;
+  height: 2.625rem;
   min-width: 0;
   max-width: 100%;
   align-items: center;
-  gap: 0.1rem;
+  gap: 0.16rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -130,6 +133,7 @@
 
 .app-header-breadcrumb-item {
   display: inline-flex;
+  height: 100%;
   flex: 0 0 auto;
   min-width: 0;
   align-items: center;
@@ -142,9 +146,10 @@
 
 .app-header-breadcrumb-sep-item {
   display: inline-flex;
+  height: 100%;
   flex: 0 0 auto;
   align-items: center;
-  color: color-mix(in srgb, var(--muted) 52%, transparent);
+  color: color-mix(in srgb, var(--muted) 56%, transparent);
   pointer-events: none;
   user-select: none;
 }
@@ -156,13 +161,13 @@
 .app-header-breadcrumb-link,
 .app-header-breadcrumb-node {
   display: inline-flex;
-  height: 2.25rem;
+  height: 2.375rem;
   align-items: center;
   border: 0;
-  border-radius: 0.48rem;
+  border-radius: 0.52rem;
   background: transparent;
   color: var(--muted);
-  padding: 0 0.5rem;
+  padding: 0 0.52rem;
   font: inherit;
   font-weight: 500;
   line-height: 1;
@@ -186,21 +191,28 @@
 }
 
 .app-header-breadcrumb-current {
-  display: block;
+  display: inline-flex;
   min-width: 0;
   max-width: 100%;
-  height: 2.25rem;
-  padding: 0 0.42rem;
-  overflow: hidden;
+  height: 2.375rem;
+  align-items: center;
+  padding: 0 0.45rem;
   color: var(--foreground);
   font-weight: 600;
-  line-height: 2.25rem;
+  line-height: 1;
+}
+
+.app-header-breadcrumb-current-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .app-header-main {
   display: flex;
+  height: 100%;
   min-width: 0;
   flex: 0 0 auto;
   align-items: center;
@@ -211,18 +223,18 @@
 /* ⌘K 命令面板触发槽 */
 .app-header-cmdk {
   display: inline-flex;
-  height: 2.5rem;
-  min-width: 15.5rem;
+  height: 2.625rem;
+  min-width: 16.5rem;
   flex: 0 0 auto;
   align-items: center;
-  gap: 0.55rem;
-  margin-right: 0.25rem;
+  gap: 0.6rem;
+  margin-right: 0.3rem;
   border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
-  border-radius: 0.625rem;
+  border-radius: 0.65rem;
   background: color-mix(in srgb, var(--panel) 84%, transparent);
   color: var(--muted);
-  padding: 0 0.6rem 0 0.78rem;
-  font-size: 0.92rem;
+  padding: 0 0.65rem 0 0.85rem;
+  font-size: 0.96875rem;
   font-weight: 500;
   line-height: 1;
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
@@ -250,18 +262,18 @@
 .app-header-kbd,
 .cmdk-kbd {
   display: inline-flex;
-  height: 1.4rem;
-  min-width: 1.4rem;
+  height: 1.5rem;
+  min-width: 1.5rem;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
-  border-radius: 0.38rem;
+  border-radius: 0.4rem;
   background: color-mix(in srgb, var(--soft) 88%, var(--panel));
   color: var(--muted);
-  padding: 0 0.38rem;
+  padding: 0 0.42rem;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0;
@@ -316,13 +328,13 @@
 }
 
 .header-account-avatar {
-  width: 2.125rem;
-  height: 2.125rem;
+  width: 2.25rem;
+  height: 2.25rem;
   border: 1px solid color-mix(in srgb, var(--border-strong) 72%, transparent);
-  border-radius: 0.56rem;
+  border-radius: 0.6rem;
   background: var(--accent);
   color: var(--accent-foreground);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   font-weight: 700;
 }
 
@@ -478,11 +490,11 @@
   display: inline-flex;
   flex: 1 1 auto;
   min-width: 0;
-  height: 2rem;
+  height: 2.625rem;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.55rem;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: 0.55rem;
   background: transparent;
   color: var(--foreground);
   padding: 0 0.35rem;
@@ -496,24 +508,24 @@
 
 .sidebar-brand-mark {
   display: grid;
-  width: 2.05rem;
-  height: 2.05rem;
+  width: 2.25rem;
+  height: 2.25rem;
   flex: 0 0 auto;
   place-items: center;
   border: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
-  border-radius: 0.56rem;
+  border-radius: 0.6rem;
   background: var(--panel);
   color: var(--foreground);
-  padding: 0.28rem;
+  padding: 0.3rem;
   box-shadow: var(--shadow-sm);
 }
 
 .sidebar-brand-name {
   min-width: 0;
   overflow: hidden;
-  font-size: 1.22rem;
+  font-size: 1.3rem;
   font-weight: 700;
-  letter-spacing: -0.022em;
+  letter-spacing: -0.024em;
   line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -521,12 +533,12 @@
 
 .sidebar-collapse-btn {
   display: grid;
-  width: 2rem;
-  height: 2rem;
+  width: 2.25rem;
+  height: 2.25rem;
   flex: 0 0 auto;
   place-items: center;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: 0.52rem;
   background: transparent;
   color: var(--muted);
   transition: background-color 150ms ease, color 150ms ease;

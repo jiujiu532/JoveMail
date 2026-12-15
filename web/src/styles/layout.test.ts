@@ -112,8 +112,8 @@ describe('sidebar & topbar layout CSS', () => {
     expect(sidebarHeader).toContain('flex: 0 0 var(--app-header-height);');
     expect(collapsedHeader).toContain('justify-content: center;');
     expect(collapsedHeader).not.toMatch(/height:|margin|padding/);
-    expect(collapseBtn).toContain('width: 2rem;');
-    expect(collapseBtn).toContain('height: 2rem;');
+    expect(collapseBtn).toContain('width: 2.25rem;');
+    expect(collapseBtn).toContain('height: 2.25rem;');
     expect(collapsedToggle).toContain('width: var(--sidebar-icon-size);');
     expect(collapsedToggle).toContain('height: var(--sidebar-icon-size);');
     expect(layoutCSS).toContain('.sidebar-collapsed:hover .sidebar-collapsed-expand');
