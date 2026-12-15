@@ -217,21 +217,26 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
               </motion.div>
               {footerItems.length > 0 && (
                 <div className="sidebar-footer">
-                  <button
-                    type="button"
-                    className="nav-item"
-                    title={visuallyCollapsed ? text.publicNav.faq : undefined}
-                    aria-label={visuallyCollapsed ? text.publicNav.faq : undefined}
-                    onClick={() => {
-                      if (mobileSidebarOpen) closeMobileSidebar();
-                      clearPendingGetRequests();
-                      navigatePublic('/faq');
-                    }}
-                  >
-                    <CircleHelp className="nav-icon" size={16} aria-hidden="true" />
-                    <span className="nav-label sidebar-label">{text.publicNav.faq}</span>
-                  </button>
-                  {footerItems.map(renderItem)}
+                  <div className="sidebar-group-title">
+                    <span className="sidebar-group-title-text">{text.navGroup.support}</span>
+                  </div>
+                  <div className="sidebar-nav-items">
+                    <button
+                      type="button"
+                      className="nav-item"
+                      title={visuallyCollapsed ? text.publicNav.faq : undefined}
+                      aria-label={visuallyCollapsed ? text.publicNav.faq : undefined}
+                      onClick={() => {
+                        if (mobileSidebarOpen) closeMobileSidebar();
+                        clearPendingGetRequests();
+                        navigatePublic('/faq');
+                      }}
+                    >
+                      <CircleHelp className="nav-icon" size={16} aria-hidden="true" />
+                      <span className="nav-label sidebar-label">{text.publicNav.faq}</span>
+                    </button>
+                    {footerItems.map(renderItem)}
+                  </div>
                 </div>
               )}
             </LayoutGroup>

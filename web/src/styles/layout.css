@@ -758,22 +758,14 @@
   gap: 0.125rem;
 }
 
-/* 侧栏底栏（方案二）：圆角柔底托盘承载完整双行入口，脱离右侧分页横线体系，避免跨区错位 */
+/* 侧栏底栏（方案 A）：沿用上方同款分组小标题无框贴底，0 边框 0 错位横线，与主菜单左边缘像素级对齐 */
 .sidebar-footer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
   flex: 0 0 auto;
+  min-width: 0;
+  flex-direction: column;
   gap: 0.125rem;
-  margin-top: 0.35rem;
-  padding: 0.32rem;
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  border-radius: 0.75rem;
-  background: color-mix(in srgb, var(--panel) 54%, transparent);
-}
-
-.dark .sidebar-footer {
-  border-color: color-mix(in srgb, var(--border) 86%, transparent);
-  background: color-mix(in srgb, var(--panel) 62%, transparent);
+  padding-top: 0.35rem;
 }
 
 .sidebar-group-title {
@@ -897,7 +889,8 @@
   pointer-events: none;
 }
 
-.sidebar-collapsed .sidebar-nav-group:not(:first-child) .sidebar-group-title::after {
+.sidebar-collapsed .sidebar-nav-group:not(:first-child) .sidebar-group-title::after,
+.sidebar-collapsed .sidebar-footer .sidebar-group-title::after {
   width: 1.15rem;
   height: 1px;
   border-radius: 999px;
@@ -905,7 +898,8 @@
   content: "";
 }
 
-.sidebar-collapsed .sidebar-nav-group {
+.sidebar-collapsed .sidebar-nav-group,
+.sidebar-collapsed .sidebar-footer {
   align-items: center;
 }
 
@@ -919,26 +913,6 @@
   justify-content: center;
   gap: 0;
   padding: 0;
-}
-
-/* 折叠态回归单列 36×36 居中图标轨，与上方分组保持同款短细线视觉节律 */
-.sidebar-collapsed .sidebar-footer {
-  justify-items: center;
-  gap: 0.2rem;
-  margin-top: 0.25rem;
-  padding: 0.35rem 0 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.sidebar-collapsed .sidebar-footer::before {
-  width: 1.15rem;
-  height: 1px;
-  margin-bottom: 0.3rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--border-strong) 72%, transparent);
-  content: "";
 }
 
 .sidebar-rail {

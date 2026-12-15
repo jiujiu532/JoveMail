@@ -92,7 +92,7 @@ describe('sidebar & topbar layout CSS', () => {
     expect(sidebarNav).toContain('overscroll-behavior-y: contain;');
     expect(cssRule(layoutCSS, '.sidebar-nav-group')).toContain('flex: 0 0 auto;');
     expect(footer).toContain('flex: 0 0 auto;');
-    expect(footer).toContain('border-radius: 0.75rem;');
+    expect(footer).not.toContain('border-top');
     expect(footer).not.toContain('position:');
     expect(layoutCSS).not.toMatch(/\.nav-branch|\.nav-sub-item|\.sidebar-flyout/);
   });

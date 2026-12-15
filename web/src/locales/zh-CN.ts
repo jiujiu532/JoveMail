@@ -65,7 +65,8 @@ const zhCN = {
     overview: '总览',
     mailWorkspaces: '收件工作区',
     assets: '资产与连接',
-    developer: '开发集成'
+    developer: '开发集成',
+    support: '帮助与支持'
   },
   navHubs: {
     billing: '套餐与账单',

@@ -67,7 +67,8 @@ const enUS: typeof zhCN = {
     overview: 'Overview',
     mailWorkspaces: 'Inboxes',
     assets: 'Assets & Connections',
-    developer: 'Developer Tools'
+    developer: 'Developer Tools',
+    support: 'Help & Support'
   },
   navHubs: {
     billing: 'Plans & Billing',
