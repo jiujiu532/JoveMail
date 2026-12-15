@@ -1,4 +1,4 @@
-/* 全局顶部居中暖调 Toast 样式：适配暖牛皮纸（亮色）与暖咖暗房（暗色）语义色阶 */
+/* 全局顶部居中暖调 Toast 样式：适配暖牛皮纸（亮色）与黑曜石石墨（暗色）语义色阶 */
 
 [data-sonner-toaster] {
   --width: min(26rem, calc(100vw - 2rem));
@@ -30,16 +30,17 @@
   align-items: center;
 }
 
-/* 暗色（暖咖暗房）：更深暖黑褐浮影 + 柔和语义微光混色 */
+/* 暗色（黑曜石石墨）：更深冷黑浮影 + 柔和语义微光混色 */
 .dark [data-sonner-toaster] [data-sonner-toast].app-toast,
-[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast {
+[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast,
+[data-sonner-toaster][data-sonner-theme='dark'] [data-sonner-toast].app-toast {
   border-color: color-mix(in srgb, var(--app-toast-accent) 34%, var(--border-strong));
   background: color-mix(in srgb, var(--app-toast-accent) 12%, var(--panel));
   color: var(--foreground);
   box-shadow:
     inset 3px 0 0 color-mix(in srgb, var(--app-toast-accent) 84%, transparent),
-    0 16px 36px -8px rgba(12, 9, 7, 0.56),
-    0 4px 12px -2px rgba(12, 9, 7, 0.34);
+    0 16px 36px -8px rgba(5, 6, 9, 0.56),
+    0 4px 12px -2px rgba(5, 6, 9, 0.34);
 }
 
 /* 四态语义主色映射 */
@@ -76,7 +77,8 @@
 }
 
 .dark [data-sonner-toaster] [data-sonner-toast].app-toast [data-icon].app-toast-icon,
-[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast [data-icon].app-toast-icon {
+[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast [data-icon].app-toast-icon,
+[data-sonner-toaster][data-sonner-theme='dark'] [data-sonner-toast].app-toast [data-icon].app-toast-icon {
   background: color-mix(in srgb, var(--app-toast-accent) 18%, transparent);
 }
 
@@ -104,6 +106,7 @@
 /* 关闭按钮：重定位至卡片内部右侧垂直居中，去除凸出圆框 */
 [data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close,
 [data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast [data-close-button].app-toast-close,
+[data-sonner-toaster][data-sonner-theme='dark'] [data-sonner-toast].app-toast [data-close-button].app-toast-close,
 .dark [data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close {
   position: absolute;
   left: auto;
@@ -131,6 +134,8 @@
 
 [data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast:hover [data-close-button].app-toast-close:hover,
 [data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast [data-close-button].app-toast-close:hover,
+[data-sonner-toaster][data-sonner-theme='dark'] [data-sonner-toast].app-toast:hover [data-close-button].app-toast-close:hover,
+[data-sonner-toaster][data-sonner-theme='dark'] [data-sonner-toast].app-toast [data-close-button].app-toast-close:hover,
 .dark [data-sonner-toaster] [data-sonner-toast].app-toast:hover [data-close-button].app-toast-close:hover,
 .dark [data-sonner-toaster] [data-sonner-toast].app-toast [data-close-button].app-toast-close:hover {
   border-color: transparent;
@@ -172,6 +177,16 @@
   box-shadow:
     inset 3px 0 0 color-mix(in srgb, var(--app-toast-accent) 78%, transparent),
     0 12px 30px -8px rgba(44, 34, 24, 0.16),
+    0 0 0 2px var(--focus-soft);
+}
+
+.dark [data-sonner-toaster] [data-sonner-toast].app-toast:focus-visible,
+[data-sonner-toaster][data-theme='dark'] [data-sonner-toast].app-toast:focus-visible,
+[data-sonner-toaster][data-sonner-theme='dark'] [data-sonner-toast].app-toast:focus-visible {
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--app-toast-accent) 84%, transparent),
+    0 16px 36px -8px rgba(5, 6, 9, 0.56),
+    0 4px 12px -2px rgba(5, 6, 9, 0.34),
     0 0 0 2px var(--focus-soft);
 }
 

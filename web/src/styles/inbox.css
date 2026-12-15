@@ -1717,7 +1717,7 @@
 .remote-mail-checkbox.is-checked {
   border-color: var(--primary);
   background: var(--primary);
-  color: #faf8f3;
+  color: var(--accent-foreground);
 }
 
 .mail-row-remote {

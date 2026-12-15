@@ -804,8 +804,8 @@ h1 .info-tip-glyph,
   background: color-mix(in srgb, var(--panel) 96%, var(--soft));
   color: var(--foreground);
   box-shadow:
-    0 18px 38px -8px rgba(12, 9, 7, 0.58),
-    0 4px 12px -2px rgba(12, 9, 7, 0.34);
+    0 18px 38px -8px rgba(5, 6, 9, 0.58),
+    0 4px 12px -2px rgba(5, 6, 9, 0.34);
 }
 
 .dark .info-tip-popup.info-tip-surface::after {
@@ -1204,20 +1204,17 @@ h1 .info-tip-glyph,
   line-height: 1;
 }
 
+/* 模态遮罩：统一由 --scrim 语义变量驱动亮/暗双主题深浅 */
 .modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 70;
   display: grid;
   place-items: center;
-  background: rgba(24, 19, 14, 0.46);
+  background: var(--scrim);
   padding: 1rem;
   animation: modal-backdrop-in 180ms ease both;
   backdrop-filter: blur(8px);
-}
-
-.dark .modal-backdrop {
-  background: rgba(12, 9, 7, 0.66);
 }
 
 .modal-panel {
@@ -1238,8 +1235,8 @@ h1 .info-tip-glyph,
 
 .dark .modal-panel {
   box-shadow:
-    0 28px 64px -14px rgba(12, 9, 7, 0.62),
-    0 10px 24px -6px rgba(12, 9, 7, 0.38),
+    0 28px 64px -14px rgba(5, 6, 9, 0.62),
+    0 10px 24px -6px rgba(5, 6, 9, 0.38),
     0 0 0 1px color-mix(in srgb, var(--border-strong) 55%, transparent);
 }
 

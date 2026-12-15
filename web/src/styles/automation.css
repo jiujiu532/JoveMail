@@ -1134,7 +1134,7 @@
 
 .remote-mail-list-pane {
   background: color-mix(in srgb, var(--soft) 58%, var(--panel));
-  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--foreground) 14%, var(--border));
+  box-shadow: inset -1px 0 0 var(--border-strong);
 }
 
 .remote-mail-detail-pane {
@@ -1148,7 +1148,7 @@
   align-items: center;
   gap: 0.55rem;
   padding: 0.55rem 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 12%, var(--border));
+  border-bottom: 1px solid var(--border-strong);
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
 }
 
@@ -1165,7 +1165,7 @@
   align-items: center;
   gap: 0.45rem;
   padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 10%, var(--border));
+  border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--panel) 88%, var(--soft));
 }
 
@@ -1202,7 +1202,7 @@
 .remote-pane-pager {
   flex-shrink: 0;
   padding: 0.45rem 0.75rem;
-  border-top: 1px solid color-mix(in srgb, var(--foreground) 10%, var(--border));
+  border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--soft) 40%, var(--panel));
 }
 
@@ -1225,18 +1225,18 @@
   gap: 0.16rem;
   border: 0;
   border-radius: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 8%, var(--border));
+  border-bottom: 1px solid var(--border);
   background: transparent;
   padding: 0.62rem 0.85rem 0.62rem 0.95rem;
 }
 
 .remote-mail-workspace .remote-message-item:hover {
-  border-color: color-mix(in srgb, var(--foreground) 8%, var(--border));
+  border-color: var(--border);
   background: color-mix(in srgb, var(--panel) 78%, transparent);
 }
 
 .remote-mail-workspace .remote-message-item.is-active {
-  border-color: color-mix(in srgb, var(--foreground) 8%, var(--border));
+  border-color: var(--border);
   background: color-mix(in srgb, var(--focus-soft) 42%, var(--panel));
 }
 
@@ -1274,7 +1274,7 @@
 
 .remote-mail-workspace .remote-message-detail-header {
   padding: 0.85rem 1rem 0.8rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 12%, var(--border));
+  border-bottom: 1px solid var(--border-strong);
   background: color-mix(in srgb, var(--soft) 36%, var(--panel));
 }
 
@@ -1579,8 +1579,8 @@
 }
 
 .remote-group-delete:hover {
-  background: color-mix(in srgb, #b91c1c 10%, transparent);
-  color: #b91c1c;
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  color: var(--bad);
 }
 
 .remote-group-create {
@@ -1863,7 +1863,7 @@
 .dns-step.is-active {
   background: var(--panel);
   color: var(--foreground);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 8%, transparent);
+  box-shadow: var(--shadow-sm);
 }
 
 .dns-step.is-done {
@@ -2209,8 +2209,8 @@
 }
 
 .dns-diff-item.is-create .dns-diff-op {
-  background: color-mix(in srgb, #16a34a 16%, transparent);
-  color: #15803d;
+  background: color-mix(in srgb, var(--good) 16%, transparent);
+  color: var(--good);
 }
 
 .dns-diff-item.is-update .dns-diff-op {
@@ -2219,8 +2219,8 @@
 }
 
 .dns-diff-item.is-delete .dns-diff-op {
-  background: color-mix(in srgb, #b91c1c 14%, transparent);
-  color: #b91c1c;
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
 }
 
 .dns-changeset-list {

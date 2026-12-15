@@ -19,6 +19,7 @@ import { notifySuccess } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { PUBLIC_NAV_ITEMS, navigatePublic } from '../lib/publicNav';
 import { loginWithPasskey } from '../lib/passkeys';
+import { resolveTheme } from '../lib/theme';
 import { normalizeNicknameInput, validateNicknameInput } from '../lib/userDisplay';
 import '../styles/auth.css';
 import '../styles/layout.css';
@@ -52,6 +53,10 @@ type LandingPageProps = {
 export function LandingPage({ status, onDone, authMode = 'home', initialMode = 'login', signedIn = false }: LandingPageProps) {
   const text = useText();
   const language = useAppStore((state) => state.language);
+  const theme = useAppStore((state) => state.theme);
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() =>
+    typeof window === 'undefined' ? 'light' : resolveTheme(theme)
+  );
   const isEn = language === 'en-US';
   const isAuthPage = authMode === 'auth';
   const mxTarget = (status?.config?.expected_mx || status?.config?.mail_hostname || 'mail.example.com').replace(/\.$/, '');
@@ -116,6 +121,17 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncTheme = () => setResolvedTheme(resolveTheme(theme));
+    syncTheme();
+    if (theme !== 'system' || !window.matchMedia) return;
+
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    media.addEventListener('change', syncTheme);
+    return () => media.removeEventListener('change', syncTheme);
+  }, [theme]);
 
   useEffect(() => () => {
     if (unsealTimerRef.current !== null) {
@@ -224,7 +240,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
             setTurnstileToken('');
           },
           appearance: 'always',
-          theme: 'auto'
+          theme: resolvedTheme
         });
         setTurnstileLoadError(false);
       } catch {
@@ -284,7 +300,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         turnstileWidgetId.current = null;
       }
     };
-  }, [mode, turnstileSiteKey, turnstileVisible]);
+  }, [mode, resolvedTheme, turnstileSiteKey, turnstileVisible]);
 
   const login = useMutation({
     mutationFn: () => {

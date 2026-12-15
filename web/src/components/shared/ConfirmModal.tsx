@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { AlertTriangle, Loader2, X } from 'lucide-react'
 
@@ -113,7 +114,7 @@ export function ConfirmModal({
     }
   }
 
-  return (
+  const modalContent = (
     <AnimatePresence initial={!shouldReduceMotion}>
       {open && (
         <motion.div
@@ -123,10 +124,10 @@ export function ConfirmModal({
           exit={{ opacity: 0 }}
           transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.15 }}
         >
-          {/* Backdrop */}
+          {/* Backdrop：使用语义遮罩变量 + 轻度毛玻璃，避免暗色下 color-mix(var(--foreground)) 泛白 */}
           <div
-            className="absolute inset-0"
-            style={{ background: 'color-mix(in srgb, var(--foreground) 50%, transparent)' }}
+            className="absolute inset-0 backdrop-blur-[8px]"
+            style={{ background: 'var(--scrim)' }}
             onClick={() => {
               if (!isConfirmPending) onCancel()
             }}
@@ -140,7 +141,7 @@ export function ConfirmModal({
             aria-modal="true"
             aria-labelledby="confirm-modal-title"
             aria-describedby="confirm-modal-desc"
-            className="relative z-10 w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-xl"
+            className="relative z-10 w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-[var(--shadow-lg)]"
             initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.95 }}
             animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
             exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95 }}
@@ -233,6 +234,12 @@ export function ConfirmModal({
       )}
     </AnimatePresence>
   )
+
+  if (typeof document === 'undefined') {
+    return modalContent
+  }
+
+  return createPortal(modalContent, document.body)
 }
 
 function isPromiseLike(value: void | Promise<unknown>): value is Promise<unknown> {

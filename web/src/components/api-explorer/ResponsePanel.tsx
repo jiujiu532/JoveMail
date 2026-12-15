@@ -31,7 +31,7 @@ function getStatusPillClasses(status: number): string {
     return 'bg-[var(--good)]/10 text-[var(--good)]';
   }
   if (status >= 300 && status < 400) {
-    return 'bg-yellow-500/10 text-yellow-600';
+    return 'bg-[var(--warn)]/10 text-[var(--warn)]';
   }
   return 'bg-[var(--bad)]/10 text-[var(--bad)]';
 }

@@ -164,7 +164,7 @@
 .dark .data-table.data-table-sticky-last td:last-child:not([colspan]) {
   box-shadow:
     -1px 0 0 color-mix(in srgb, var(--border) 82%, var(--panel)),
-    -0.65rem 0 1rem -0.95rem rgba(12, 9, 7, 0.44);
+    -0.65rem 0 1rem -0.95rem rgba(5, 6, 9, 0.44);
 }
 
 .data-table.data-table-sticky-last th:last-child {
@@ -384,7 +384,7 @@
     padding: 0.78rem;
     box-shadow:
       inset 0 1px 0 color-mix(in srgb, var(--background) 70%, transparent),
-      0 1px 2px color-mix(in srgb, var(--foreground) 5%, transparent);
+      var(--shadow-sm);
   }
 
   .data-table-mobile-card[data-selected="true"] {
@@ -844,8 +844,8 @@
 
 .dark .data-table-view-menu {
   box-shadow:
-    0 14px 36px -8px rgba(12, 9, 7, 0.52),
-    0 4px 12px -2px rgba(12, 9, 7, 0.32);
+    0 14px 36px -8px rgba(5, 6, 9, 0.52),
+    0 4px 12px -2px rgba(5, 6, 9, 0.32);
 }
 
 .data-table-view-menu[data-placement="top"] {

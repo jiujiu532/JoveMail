@@ -73,7 +73,7 @@
 
 .users-api-keys-detail-row > td {
   border-top: 0;
-  background: color-mix(in srgb, var(--panel-muted) 76%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 56%, var(--panel));
   padding: 0.8rem;
 }
 

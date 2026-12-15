@@ -28,7 +28,7 @@
 .dark .tour-spotlight-ring {
   box-shadow:
     0 0 0 4px color-mix(in srgb, var(--focus) 26%, transparent),
-    0 0 0 9999px rgba(12, 9, 7, 0.48);
+    0 0 0 9999px rgba(5, 6, 9, 0.62);
 }
 
 /* 滚动期间关闭位置过渡，确保聚光灯框 60fps 紧贴目标无拖尾 */
@@ -47,7 +47,7 @@
 }
 
 .dark .tour-spotlight-backdrop {
-  background: rgba(12, 9, 7, 0.36);
+  background: rgba(5, 6, 9, 0.52);
 }
 
 /* 跟手锚定气泡卡片 */
@@ -75,8 +75,8 @@
 
 .dark .tour-popover {
   box-shadow:
-    0 20px 48px -10px rgba(12, 9, 7, 0.62),
-    0 4px 14px -2px rgba(12, 9, 7, 0.4),
+    0 20px 48px -10px rgba(5, 6, 9, 0.66),
+    0 4px 14px -2px rgba(5, 6, 9, 0.42),
     0 0 0 1px color-mix(in srgb, var(--border-strong) 40%, transparent) inset;
 }
 

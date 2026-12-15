@@ -75,8 +75,8 @@
 
 .dark .auth-panel {
   box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.25),
-    0 22px 48px -18px rgba(0, 0, 0, 0.55);
+    0 1px 2px rgba(5, 6, 9, 0.25),
+    0 22px 48px -18px rgba(5, 6, 9, 0.55);
 }
 
 /* 卡片顶部内嵌信封 V 形折盖与骑缝火漆项目图标 */
@@ -130,7 +130,7 @@
 }
 
 .dark .auth-envelope-flap-front {
-  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.28));
+  filter: drop-shadow(0 4px 8px rgba(5, 6, 9, 0.28));
 }
 
 .auth-envelope-flap-back {
@@ -184,6 +184,12 @@
     opacity 200ms ease 80ms,
     border-color 200ms ease,
     box-shadow 200ms ease;
+}
+
+.dark .auth-brand-badge {
+  box-shadow:
+    0 0 0 3px var(--panel),
+    0 6px 16px -4px rgba(5, 6, 9, 0.52);
 }
 
 .auth-brand-badge::after {
@@ -433,7 +439,7 @@
 }
 
 .auth-form .auth-input:hover {
-  border-color: color-mix(in srgb, var(--foreground) 26%, var(--border-strong));
+  border-color: var(--border-strong);
 }
 
 .auth-form .auth-input:focus {
@@ -546,10 +552,22 @@
 
 .auth-form .input:-webkit-autofill,
 .auth-form .input:-webkit-autofill:hover,
-.auth-form .input:-webkit-autofill:focus {
+.auth-form .input:-webkit-autofill:focus,
+.auth-form .auth-input:-webkit-autofill,
+.auth-form .auth-input:-webkit-autofill:hover,
+.auth-form .auth-input:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--foreground);
   box-shadow: 0 0 0 1000px var(--panel) inset;
   transition: background-color 9999s ease-out;
+}
+
+.dark .auth-form .input:-webkit-autofill,
+.dark .auth-form .input:-webkit-autofill:hover,
+.dark .auth-form .input:-webkit-autofill:focus,
+.dark .auth-form .auth-input:-webkit-autofill,
+.dark .auth-form .auth-input:-webkit-autofill:hover,
+.dark .auth-form .auth-input:-webkit-autofill:focus {
+  box-shadow: 0 0 0 1000px var(--background) inset;
 }
 
 .auth-loading-state {
@@ -620,10 +638,10 @@
 
 .auth-turnstile-error {
   margin: -0.2rem 0 0;
-  border: 1px solid color-mix(in srgb, var(--danger, #dc2626) 28%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--bad) 28%, var(--border));
   border-radius: 0.65rem;
-  background: color-mix(in srgb, var(--danger, #dc2626) 8%, var(--background));
-  color: color-mix(in srgb, var(--danger, #dc2626) 82%, var(--foreground));
+  background: color-mix(in srgb, var(--bad) 8%, var(--background));
+  color: color-mix(in srgb, var(--bad) 82%, var(--foreground));
   padding: 0.55rem 0.65rem;
   font-size: 0.76rem;
   font-weight: 600;
@@ -798,7 +816,7 @@
 
 .oauth-error-fallback {
   margin: 0.5rem 0 0;
-  color: var(--destructive, #e65054);
+  color: var(--bad);
   font-size: 0.78rem;
   font-weight: 600;
 }
@@ -915,7 +933,7 @@
 
 .legal-back-button:hover {
   background: var(--soft);
-  border-color: color-mix(in srgb, var(--foreground) 20%, var(--border));
+  border-color: var(--border-strong);
 }
 
 .legal-page-content {

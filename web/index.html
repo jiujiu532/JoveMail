@@ -8,6 +8,19 @@
     <meta name="keywords" content="JoveMail, 自托管邮件, 域名收信, SMTP catch-all, 邮件 API, Webhook, 邮件测试" />
     <meta name="application-name" content="JoveMail" />
     <meta name="theme-color" content="#f5f0e6" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('jovemail.theme');
+          var isDark = saved === 'dark' || ((!saved || saved === 'system') && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#0f1013');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="JoveMail" />
     <meta property="og:title" content="JoveMail - 自托管邮件收信与域名管理平台" />

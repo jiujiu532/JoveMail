@@ -11,6 +11,7 @@ import { notifySuccess } from './lib/feedback';
 import { setMonitoringTag, setMonitoringUser } from './lib/monitoring';
 import { expireUserSession } from './lib/queryClient';
 import { PUBLIC_NAV_EVENT, bindPublicSpaClicks, navigatePublic } from './lib/publicNav';
+import { syncThemeColorMeta } from './lib/theme';
 
 const InstallPage = lazy(() => import('./pages/InstallPage').then(m => ({ default: m.InstallPage })));
 const LandingPage = lazy(() => import('./pages/LandingPage').then(m => ({ default: m.LandingPage })));
@@ -70,7 +71,9 @@ function AppContent() {
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const applyTheme = () => {
-      document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && media.matches));
+      const isDark = theme === 'dark' || (theme === 'system' && media.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+      syncThemeColorMeta(isDark ? 'dark' : 'light');
     };
 
     applyTheme();

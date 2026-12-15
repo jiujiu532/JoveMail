@@ -415,7 +415,7 @@
   inset: 0;
   z-index: 55;
   border: 0;
-  background: rgba(24, 19, 14, 0.36);
+  background: var(--scrim-soft);
   cursor: default;
   animation: sidebar-overlay-in 180ms ease both;
   backdrop-filter: blur(6px);
@@ -508,7 +508,7 @@
   background: var(--panel);
   color: var(--foreground);
   padding: 0.22rem;
-  box-shadow: 0 1px 2px rgba(44, 34, 24, 0.06);
+  box-shadow: var(--shadow-sm);
 }
 
 .sidebar-brand-name {
@@ -943,8 +943,8 @@
   border-color: color-mix(in srgb, var(--border) 88%, transparent);
   background: color-mix(in srgb, var(--panel) 88%, var(--soft));
   box-shadow:
-    inset 0 1px 0 rgba(239, 232, 222, 0.06),
-    0 8px 20px rgba(12, 9, 7, 0.36);
+    inset 0 1px 0 rgba(242, 243, 247, 0.06),
+    0 8px 20px rgba(5, 6, 9, 0.45);
   color: var(--foreground);
 }
 
@@ -957,7 +957,7 @@
   display: grid;
   align-items: start;
   justify-items: center;
-  background: rgba(24, 19, 14, 0.44);
+  background: var(--scrim);
   padding: clamp(3.5rem, 11vh, 6.5rem) 1rem 1.5rem;
   backdrop-filter: blur(6px);
 }
@@ -1350,6 +1350,10 @@
     width: var(--sidebar-drawer-width);
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
     box-shadow: 1rem 0 3rem rgba(24, 19, 14, 0.24);
+  }
+
+  .dark .sidebar {
+    box-shadow: 1rem 0 3rem rgba(5, 6, 9, 0.65);
   }
 
   .sidebar-mobile-closed {

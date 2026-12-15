@@ -363,7 +363,8 @@
 
 .api-docs-toc-overlay-backdrop {
   border: 0;
-  background: color-mix(in srgb, var(--foreground) 28%, transparent);
+  background: var(--scrim-soft);
+  backdrop-filter: blur(4px);
 }
 
 .api-docs-toc-overlay-panel {
@@ -1453,7 +1454,7 @@
 }
 
 .dark .api-docs-codegen-tabs:not(.segmented-tabs) {
-  box-shadow: inset 0 1px 2px rgba(12, 9, 7, 0.34);
+  box-shadow: inset 0 1px 2px rgba(5, 6, 9, 0.34);
 }
 
 .api-docs-codegen-tabs:not(.segmented-tabs) button {
@@ -1487,8 +1488,8 @@
 
 .dark .api-docs-codegen-tabs:not(.segmented-tabs) button.active {
   box-shadow:
-    0 2px 8px -1px rgba(12, 9, 7, 0.48),
-    0 1px 2px rgba(12, 9, 7, 0.32);
+    0 2px 8px -1px rgba(5, 6, 9, 0.48),
+    0 1px 2px rgba(5, 6, 9, 0.32);
 }
 
 /* 认证与统一返回双列说明 */

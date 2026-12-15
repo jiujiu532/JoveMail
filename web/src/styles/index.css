@@ -8,7 +8,7 @@
 @import "./animations.css";
 @import "./extended-features.css";
 
-/* Warm Kraft Paper 类牛皮纸暖白 + 暖咖暗房色阶（无纯黑与纯白） */
+/* Warm Kraft Paper 浅色暖棉纸 + 深色黑曜石石墨色阶（无纯黑与纯白） */
 :root {
   color-scheme: light;
   --shell: #eee8dc;
@@ -29,6 +29,9 @@
   --warn: #b8741e;
   --good: #3c7d56;
   --bad: #b9443a;
+  --scrim-soft: rgba(24, 19, 14, 0.34);
+  --scrim: rgba(24, 19, 14, 0.46);
+  --scrim-strong: rgba(24, 19, 14, 0.58);
   --shadow-sm: 0 1px 2px rgba(44, 34, 24, 0.05);
   --shadow-md: 0 8px 24px -6px rgba(44, 34, 24, 0.09), 0 2px 6px rgba(44, 34, 24, 0.05);
   --shadow-lg: 0 20px 44px -12px rgba(44, 34, 24, 0.14), 0 4px 12px rgba(44, 34, 24, 0.06);
@@ -67,6 +70,9 @@
   --warn: #ebb04d;
   --good: #4cc38a;
   --bad: #ec6d62;
+  --scrim-soft: rgba(5, 6, 9, 0.6);
+  --scrim: rgba(5, 6, 9, 0.72);
+  --scrim-strong: rgba(5, 6, 9, 0.8);
   --shadow-sm: 0 1px 2px rgba(5, 6, 9, 0.42);
   --shadow-md: 0 12px 30px -8px rgba(5, 6, 9, 0.58), 0 2px 6px rgba(5, 6, 9, 0.36);
   --shadow-lg: 0 24px 56px -14px rgba(5, 6, 9, 0.72), 0 4px 14px rgba(5, 6, 9, 0.44);

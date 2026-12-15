@@ -56,6 +56,12 @@
   flex-direction: column;
 }
 
+.dark .app-inset {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--border) 66%, transparent),
+    0 18px 45px rgba(5, 6, 9, 0.36);
+}
+
 .app-inset-content {
   --inset-pad-x: 1.5rem;
   --inset-pad-y: 1rem;
@@ -268,6 +274,13 @@ html[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-do
   outline: 3px solid var(--focus);
   outline-offset: 5px;
   box-shadow: 0 0 0 9px var(--focus-soft), 0 14px 32px rgba(44, 34, 24, 0.18);
+}
+
+html.dark[data-onboarding-active='add-domain'] [data-onboarding-target='add-domain'],
+html.dark[data-onboarding-active='create-mailbox'] [data-onboarding-target='create-mailbox'],
+html.dark[data-onboarding-active='create-api-key'] [data-onboarding-target='create-api-key'],
+html.dark[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='api-docs-explorer'] {
+  box-shadow: 0 0 0 9px var(--focus-soft), 0 14px 32px rgba(5, 6, 9, 0.56);
 }
 
 /* 全局功能引导浮层内容排版（外层定位与聚光灯由 TourSpotlight 统一驱动） */

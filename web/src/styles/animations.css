@@ -150,7 +150,7 @@ html.theme-switching::view-transition-new(root) {
 }
 
 .dark .brand-loader-logo {
-  filter: drop-shadow(0 2px 8px rgba(242, 234, 222, 0.08)) invert(1);
+  filter: invert(1) drop-shadow(0 2px 8px rgba(5, 6, 9, 0.45));
 }
 
 .brand-loader-text {

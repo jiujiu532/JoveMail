@@ -13,6 +13,13 @@ export function resolveTheme(mode: ThemeMode) {
   return mode;
 }
 
+export function syncThemeColorMeta(resolved: 'light' | 'dark') {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) {
+    meta.content = resolved === 'dark' ? '#0f1013' : '#f5f0e6';
+  }
+}
+
 export function animateThemeSwitch(
   event: ReactMouseEvent<HTMLElement> | null | undefined,
   nextMode: ThemeMode,
@@ -27,6 +34,7 @@ export function animateThemeSwitch(
   const currentTheme = root.classList.contains('dark') ? 'dark' : 'light';
   const applyTheme = () => {
     root.classList.toggle('dark', nextTheme === 'dark');
+    syncThemeColorMeta(nextTheme);
     setTheme(nextMode);
   };
 
@@ -71,7 +79,7 @@ export function animateThemeSwitch(
   ripple.style.setProperty('--theme-x', `${x}px`);
   ripple.style.setProperty('--theme-y', `${y}px`);
   ripple.style.setProperty('--theme-radius', `${endRadius}px`);
-  ripple.style.background = nextTheme === 'dark' ? '#1c1815' : '#f5f0e6';
+  ripple.style.background = nextTheme === 'dark' ? '#131519' : '#f5f0e6';
   document.body.appendChild(ripple);
   requestAnimationFrame(() => ripple.classList.add('theme-ripple-active'));
   window.setTimeout(() => flushSync(applyTheme), 200);
