@@ -295,31 +295,48 @@ export function ApiKeysTable({
         </div>
         <div className="toolbar-selection-row">
           <div className="toolbar-selection-left">
-            <span className="toolbar-selection-badge">
-              {isZh ? `已选 ${selectedKeyIds.length} 项` : `${selectedKeyIds.length} selected`}
+            <span className="toolbar-selection-status">
+              <span className="toolbar-selection-dot" aria-hidden="true" />
+              <span>{isZh ? `已选 ${selectedKeyIds.length} 项` : `${selectedKeyIds.length} selected`}</span>
             </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={selectedKeyIds.length === 0}
-              onClick={() => onSelectedKeyIdsChange([])}
-            >
-              {isZh ? '取消选择' : 'Clear'}
-            </Button>
+            <span className="toolbar-selection-divider" aria-hidden="true" />
+            <div className="toolbar-selection-actions">
+              <button
+                type="button"
+                className="toolbar-sel-btn is-danger"
+                ref={deleteTriggerRef}
+                disabled={selectedKeyIds.length === 0 || deletePending}
+                onClick={onRequestBulkDelete}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                <span>
+                  {selectedKeyIds.length > 0
+                    ? `${text.apiKeys.deleteSelected} (${selectedKeyIds.length})`
+                    : text.apiKeys.deleteSelected}
+                </span>
+              </button>
+            </div>
           </div>
           <div className="toolbar-selection-right">
-            <Button
-              size="sm"
-              variant="danger"
-              ref={deleteTriggerRef}
-              disabled={selectedKeyIds.length === 0 || deletePending}
-              leadingIcon={<Trash2 size={14} />}
-              onClick={onRequestBulkDelete}
-            >
-              {selectedKeyIds.length > 0
-                ? `${text.apiKeys.deleteSelected} (${selectedKeyIds.length})`
-                : text.apiKeys.deleteSelected}
-            </Button>
+            {selectedKeyIds.length > 0 ? (
+              <button
+                type="button"
+                className="toolbar-sel-toggle"
+                onClick={() => onSelectedKeyIdsChange([])}
+              >
+                <X size={13} aria-hidden="true" />
+                <span>{isZh ? '取消选择' : 'Clear'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="toolbar-sel-toggle"
+                disabled={filteredKeys.length === 0}
+                onClick={toggleSelectAllKeys}
+              >
+                <span>{isZh ? '全选当前页' : 'Select page'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

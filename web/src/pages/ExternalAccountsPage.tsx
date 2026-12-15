@@ -645,47 +645,61 @@ export function ExternalAccountsPage() {
 
                 <div className="toolbar-selection-row">
                   <div className="toolbar-selection-left">
-                    <span className="toolbar-selection-badge">
-                      {labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
+                    <span className="toolbar-selection-status">
+                      <span className="toolbar-selection-dot" aria-hidden="true" />
+                      <span>{labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}</span>
                     </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={selectedRows.length === 0}
-                      onClick={() => setSelectedIds([])}
-                    >
-                      {labels.externalClearSelection}
-                    </Button>
+                    <span className="toolbar-selection-divider" aria-hidden="true" />
+                    <div className="toolbar-selection-actions">
+                      <button
+                        type="button"
+                        className="toolbar-sel-btn"
+                        disabled={selectedRows.length === 0 || bulkSync.isPending}
+                        onClick={() => bulkSync.mutate()}
+                      >
+                        <RefreshCw size={13} className={bulkSync.isPending ? 'animate-spin' : undefined} aria-hidden="true" />
+                        <span>{labels.externalSyncNow}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="toolbar-sel-btn"
+                        disabled={selectedRows.length === 0}
+                        onClick={() => setExportOpen(true)}
+                      >
+                        <Download size={13} aria-hidden="true" />
+                        <span>{labels.externalExportCreds}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="toolbar-sel-btn is-danger"
+                        disabled={selectedRows.length === 0}
+                        onClick={() => setPendingBulkDelete(true)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        <span>{text.common.delete}</span>
+                      </button>
+                    </div>
                   </div>
                   <div className="toolbar-selection-right">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      leadingIcon={<RefreshCw size={13} />}
-                      disabled={selectedRows.length === 0 || bulkSync.isPending}
-                      loading={bulkSync.isPending}
-                      onClick={() => bulkSync.mutate()}
-                    >
-                      {labels.externalSyncNow}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      leadingIcon={<Download size={13} />}
-                      disabled={selectedRows.length === 0}
-                      onClick={() => setExportOpen(true)}
-                    >
-                      {labels.externalExportCreds}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      leadingIcon={<Trash2 size={13} />}
-                      disabled={selectedRows.length === 0}
-                      onClick={() => setPendingBulkDelete(true)}
-                    >
-                      {text.common.delete}
-                    </Button>
+                    {selectedRows.length > 0 ? (
+                      <button
+                        type="button"
+                        className="toolbar-sel-toggle"
+                        onClick={() => setSelectedIds([])}
+                      >
+                        <X size={13} aria-hidden="true" />
+                        <span>{labels.externalClearSelection}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="toolbar-sel-toggle"
+                        disabled={pagedRows.length === 0}
+                        onClick={() => toggleSelectPage(true)}
+                      >
+                        <span>{isZh ? '全选当前页' : 'Select page'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

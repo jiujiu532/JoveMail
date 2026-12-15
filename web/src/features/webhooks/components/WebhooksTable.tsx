@@ -231,31 +231,47 @@ export function WebhooksTable({
         </div>
         <div className="toolbar-selection-row">
           <div className="toolbar-selection-left">
-            <span className="toolbar-selection-badge">
-              {isZh ? `已选 ${selectedIds.length} 项` : `${selectedIds.length} selected`}
+            <span className="toolbar-selection-status">
+              <span className="toolbar-selection-dot" aria-hidden="true" />
+              <span>{isZh ? `已选 ${selectedIds.length} 项` : `${selectedIds.length} selected`}</span>
             </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={selectedIds.length === 0}
-              onClick={() => onSelectedIdsChange([])}
-            >
-              {isZh ? '取消选择' : 'Clear'}
-            </Button>
+            <span className="toolbar-selection-divider" aria-hidden="true" />
+            <div className="toolbar-selection-actions">
+              <button
+                type="button"
+                className="toolbar-sel-btn is-danger"
+                disabled={selectedIds.length === 0 || bulkDeletePending}
+                onClick={onRequestBulkDelete}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                <span>
+                  {selectedIds.length > 0
+                    ? `${text.common.delete} (${selectedIds.length})`
+                    : text.common.delete}
+                </span>
+              </button>
+            </div>
           </div>
           <div className="toolbar-selection-right">
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={selectedIds.length === 0 || bulkDeletePending}
-              loading={bulkDeletePending}
-              leadingIcon={<Trash2 size={14} />}
-              onClick={onRequestBulkDelete}
-            >
-              {selectedIds.length > 0
-                ? `${text.common.delete} (${selectedIds.length})`
-                : text.common.delete}
-            </Button>
+            {selectedIds.length > 0 ? (
+              <button
+                type="button"
+                className="toolbar-sel-toggle"
+                onClick={() => onSelectedIdsChange([])}
+              >
+                <X size={13} aria-hidden="true" />
+                <span>{isZh ? '取消选择' : 'Clear'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="toolbar-sel-toggle"
+                disabled={filteredEndpoints.length === 0}
+                onClick={toggleSelectAll}
+              >
+                <span>{isZh ? '全选当前页' : 'Select page'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

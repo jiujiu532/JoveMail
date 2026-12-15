@@ -3336,7 +3336,7 @@
   box-shadow: var(--shadow-sm);
 }
 
-/* 第一块：固定不动的独立圆角工具栏框（支持多行：第一行常驻筛选/操作，有勾选时下方自然展开第二行批量操作） */
+/* 第一块：固定不动的统一工具栏卡片（同色一体双轨：上轨搜索筛选与主操作，内缩细线隔开下轨批量选择操作） */
 .console-list-toolbar,
 .external-toolbar-box {
   flex: 0 0 auto;
@@ -3345,16 +3345,10 @@
   align-items: stretch;
   gap: 0;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 0.8rem;
   background: var(--panel);
   box-shadow: var(--shadow-sm);
-  transition: border-color 180ms ease;
-}
-
-.console-list-toolbar.is-selection-mode,
-.external-toolbar-box.is-selection-mode {
-  border-color: color-mix(in srgb, var(--focus) 34%, var(--border));
 }
 
 .console-list-toolbar-row {
@@ -3363,8 +3357,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.65rem;
-  min-height: 3.25rem;
-  padding: 0.55rem 0.75rem;
+  min-height: 3.2rem;
+  padding: 0.6rem 0.85rem;
 }
 
 .toolbar-selection-row {
@@ -3373,60 +3367,142 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
-  padding: 0.48rem 0.75rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 0 0 calc(0.75rem - 1px) calc(0.75rem - 1px);
-  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
-  transition: background-color 160ms ease, border-color 160ms ease;
-}
-
-.console-list-toolbar.is-selection-mode .toolbar-selection-row,
-.external-toolbar-box.is-selection-mode .toolbar-selection-row {
-  border-top-color: color-mix(in srgb, var(--focus) 22%, var(--border));
-  background: color-mix(in srgb, var(--focus-soft) 46%, var(--panel));
+  margin: 0 0.85rem;
+  padding: 0.45rem 0 0.55rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 56%, transparent);
+  background: transparent;
 }
 
 .toolbar-selection-left {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.5rem;
   min-width: 0;
 }
 
-.toolbar-selection-badge {
+.toolbar-selection-status {
   display: inline-flex;
   align-items: center;
-  height: 1.75rem;
-  padding: 0 0.6rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--soft) 86%, var(--panel));
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  gap: 0.42rem;
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+  white-space: nowrap;
+  transition: color 150ms ease;
 }
 
-.console-list-toolbar.is-selection-mode .toolbar-selection-badge,
-.external-toolbar-box.is-selection-mode .toolbar-selection-badge {
-  border-color: color-mix(in srgb, var(--focus) 28%, transparent);
-  background: color-mix(in srgb, var(--focus) 14%, var(--panel));
-  color: var(--focus);
+.toolbar-selection-dot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-strong) 92%, transparent);
+  flex: 0 0 auto;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.console-list-toolbar.is-selection-mode .toolbar-selection-status,
+.external-toolbar-box.is-selection-mode .toolbar-selection-status {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.console-list-toolbar.is-selection-mode .toolbar-selection-dot,
+.external-toolbar-box.is-selection-mode .toolbar-selection-dot {
+  background: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.toolbar-selection-divider {
+  width: 1px;
+  height: 0.95rem;
+  background: color-mix(in srgb, var(--border) 82%, transparent);
+  flex: 0 0 auto;
+}
+
+.toolbar-selection-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.toolbar-sel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.34rem;
+  height: 1.85rem;
+  padding: 0 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 0.48rem;
+  background: var(--panel);
+  color: var(--foreground);
+  font-size: 0.77rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.toolbar-sel-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 70%, var(--panel));
+}
+
+.toolbar-sel-btn:disabled {
+  border-color: color-mix(in srgb, var(--border) 66%, transparent);
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.toolbar-sel-btn.is-danger:not(:disabled) {
+  border-color: color-mix(in srgb, var(--bad) 34%, var(--border));
+  background: color-mix(in srgb, var(--bad) 6%, var(--panel));
+  color: var(--bad);
+}
+
+.toolbar-sel-btn.is-danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--bad) 52%, var(--border));
+  background: color-mix(in srgb, var(--bad) 12%, var(--panel));
 }
 
 .toolbar-selection-right {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.45rem;
+  gap: 0.4rem;
 }
 
-.toolbar-selection-right > :is(.ui-button, .btn-primary, .btn-secondary, .btn-danger) {
-  height: 2.125rem;
-  line-height: 1;
+.toolbar-sel-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  height: 1.85rem;
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.toolbar-sel-toggle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--soft) 76%, var(--panel));
+  color: var(--foreground);
+}
+
+.toolbar-sel-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .console-list-toolbar-left,
