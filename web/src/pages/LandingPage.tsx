@@ -566,43 +566,45 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
         {!isAuthPage && (
         <section className="landing-how" id="how" aria-label={text.login.flowAria}>
+          <div className="landing-section-banner">
+            <h2>{text.login.howTitle}</h2>
+            <p>{text.login.howDesc}</p>
+          </div>
           <div className="landing-how-split">
-            <div className="landing-how-copy">
-              <div className="landing-how-heading">
-                <h2>{text.login.howTitle}</h2>
-                <p>{text.login.howDesc}</p>
-              </div>
-              <ol className="landing-how-list">
-                <li>
-                  <span className="landing-how-icon" aria-hidden="true"><Network size={16} /></span>
-                  <div>
-                    <b>{text.login.flowDns}</b>
-                    <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
-                  </div>
-                </li>
-                <li>
-                  <span className="landing-how-icon" aria-hidden="true"><Inbox size={16} /></span>
-                  <div>
-                    <b>{text.login.flowMailbox}</b>
-                    <span>{text.login.flowMailboxDesc}</span>
-                  </div>
-                </li>
-                <li>
-                  <span className="landing-how-icon" aria-hidden="true"><Code2 size={16} /></span>
-                  <div>
-                    <b>{text.login.flowApi}</b>
-                    <span>{text.login.flowApiDesc}</span>
-                  </div>
-                </li>
-                <li>
-                  <span className="landing-how-icon" aria-hidden="true"><Radio size={16} /></span>
-                  <div>
-                    <b>{text.login.flowWebhook}</b>
-                    <span>{text.login.flowWebhookDesc}</span>
-                  </div>
-                </li>
-              </ol>
-            </div>
+            <ol className="landing-how-list">
+              <li>
+                <span className="landing-how-step">01</span>
+                <span className="landing-how-icon" aria-hidden="true"><Network size={16} /></span>
+                <div className="landing-how-step-copy">
+                  <b>{text.login.flowDns}</b>
+                  <span>{text.login.flowDnsDesc.replace('{mx}', mxTarget)}</span>
+                </div>
+              </li>
+              <li>
+                <span className="landing-how-step">02</span>
+                <span className="landing-how-icon is-sage" aria-hidden="true"><Inbox size={16} /></span>
+                <div className="landing-how-step-copy">
+                  <b>{text.login.flowMailbox}</b>
+                  <span>{text.login.flowMailboxDesc}</span>
+                </div>
+              </li>
+              <li>
+                <span className="landing-how-step">03</span>
+                <span className="landing-how-icon" aria-hidden="true"><Code2 size={16} /></span>
+                <div className="landing-how-step-copy">
+                  <b>{text.login.flowApi}</b>
+                  <span>{text.login.flowApiDesc}</span>
+                </div>
+              </li>
+              <li>
+                <span className="landing-how-step">04</span>
+                <span className="landing-how-icon is-sage" aria-hidden="true"><Radio size={16} /></span>
+                <div className="landing-how-step-copy">
+                  <b>{text.login.flowWebhook}</b>
+                  <span>{text.login.flowWebhookDesc}</span>
+                </div>
+              </li>
+            </ol>
 
             <div className="landing-how-workbench">
               <aside className="landing-dns-config-card" aria-label={text.login.mxConfigTitle}>
@@ -633,22 +635,22 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                       {mxCopied ? <Check size={15} /> : <CopyIcon size={15} />}
                     </button>
                   </div>
-                  <div className="landing-dns-config-list">
-                    <div className="landing-dns-config-row">
-                      <span>{text.login.mxConfigType}</span>
+                  <div className="landing-dns-meta-pills">
+                    <span className="landing-dns-meta-pill">
+                      <em>{text.login.mxConfigType}</em>
                       <b>MX</b>
-                    </div>
-                    <div className="landing-dns-config-row">
-                      <span className="landing-dns-label-with-tip">
+                    </span>
+                    <span className="landing-dns-meta-pill">
+                      <em className="landing-dns-label-with-tip">
                         {text.login.mxConfigHost}
                         <InfoTip text={text.login.mxConfigHostInfo} />
-                      </span>
+                      </em>
                       <b>{text.login.mxConfigHostValue}</b>
-                    </div>
-                    <div className="landing-dns-config-row">
-                      <span>{text.login.mxConfigPriority}</span>
+                    </span>
+                    <span className="landing-dns-meta-pill">
+                      <em>{text.login.mxConfigPriority}</em>
                       <b>10</b>
-                    </div>
+                    </span>
                   </div>
                   <p className="landing-dns-card-note">{text.login.domainCardDesc}</p>
                 </div>
@@ -703,41 +705,47 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
         {!isAuthPage && (
         <section className="landing-capabilities" aria-label={text.login.featuresSectionTitle}>
-          <div className="landing-capabilities-layout">
-            <div className="landing-section-head">
-              <h2>{text.login.featuresSectionTitle}</h2>
-              <p>{text.login.featuresSectionDesc}</p>
-            </div>
-            <div className="landing-capabilities-grid">
-              <article className="landing-capability">
-                <span className="landing-capability-icon" aria-hidden="true">
+          <div className="landing-section-banner">
+            <h2>{text.login.featuresSectionTitle}</h2>
+            <p>{text.login.featuresSectionDesc}</p>
+          </div>
+          <div className="landing-capabilities-grid">
+            <article className="landing-capability">
+              <div className="landing-capability-head">
+                <span className="landing-capability-icon is-terracotta" aria-hidden="true">
                   <Network size={18} />
                 </span>
                 <h3>{text.login.featureOneTitle}</h3>
-                <p>{text.login.featureOneDesc}</p>
-              </article>
-              <article className="landing-capability">
-                <span className="landing-capability-icon" aria-hidden="true">
+              </div>
+              <p>{text.login.featureOneDesc}</p>
+            </article>
+            <article className="landing-capability">
+              <div className="landing-capability-head">
+                <span className="landing-capability-icon is-sage" aria-hidden="true">
                   <Code2 size={18} />
                 </span>
                 <h3>{text.login.featureTwoTitle}</h3>
-                <p>{text.login.featureTwoDesc}</p>
-              </article>
-              <article className="landing-capability">
-                <span className="landing-capability-icon" aria-hidden="true">
+              </div>
+              <p>{text.login.featureTwoDesc}</p>
+            </article>
+            <article className="landing-capability">
+              <div className="landing-capability-head">
+                <span className="landing-capability-icon is-bronze" aria-hidden="true">
                   <ShieldCheck size={18} />
                 </span>
                 <h3>{text.login.featureThreeTitle}</h3>
-                <p>{text.login.featureThreeDesc}</p>
-              </article>
-              <article className="landing-capability">
-                <span className="landing-capability-icon" aria-hidden="true">
+              </div>
+              <p>{text.login.featureThreeDesc}</p>
+            </article>
+            <article className="landing-capability">
+              <div className="landing-capability-head">
+                <span className="landing-capability-icon is-slate" aria-hidden="true">
                   <Share2 size={18} />
                 </span>
                 <h3>{text.login.featureFourTitle}</h3>
-                <p>{text.login.featureFourDesc}</p>
-              </article>
-            </div>
+              </div>
+              <p>{text.login.featureFourDesc}</p>
+            </article>
           </div>
         </section>
         )}
@@ -745,9 +753,14 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         {!isAuthPage && (
         <section className="landing-closing" aria-label={text.login.deployTitle}>
           <div className="landing-closing-card">
-            <div className="landing-closing-copy">
-              <h2>{text.login.deployTitle}</h2>
-              <p>{text.login.deployDesc}</p>
+            <div className="landing-closing-lead">
+              <span className="landing-closing-badge" aria-hidden="true">
+                <AppLogo />
+              </span>
+              <div className="landing-closing-copy">
+                <h2>{text.login.deployTitle}</h2>
+                <p>{text.login.deployDesc}</p>
+              </div>
             </div>
             <div className="landing-closing-actions">
               {signedIn ? (

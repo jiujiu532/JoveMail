@@ -542,14 +542,39 @@
   color: var(--muted);
 }
 
-/* ── 第二屏：杂志细线分栏（从 DNS 接到 API + 暖纸实操卡） ── */
+/* ── 第二屏：居中节奏标题 + 编号步骤卡片 & 实操工作台 ── */
+
+.landing-section-banner {
+  display: grid;
+  gap: 0.48rem;
+  justify-items: center;
+  text-align: center;
+  margin-bottom: clamp(1.8rem, 3.6vh, 2.5rem);
+}
+
+.landing-section-banner h2 {
+  margin: 0;
+  color: var(--foreground);
+  font-size: clamp(1.55rem, 2.6vw, 2.1rem);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  line-height: 1.2;
+}
+
+.landing-section-banner p {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--muted);
+  font-size: 0.94rem;
+  line-height: 1.68;
+}
 
 .landing-how {
   position: relative;
   z-index: 1;
-  width: min(calc(100% - 2.5rem), 1200px);
+  width: min(calc(100% - 2.5rem), 1140px);
   margin: 0 auto;
-  padding: 3.6rem 0;
+  padding: 3.4rem 0 3.8rem;
   border-top: 1px solid var(--border);
   scroll-margin-top: 5rem;
 }
@@ -557,71 +582,68 @@
 .landing-how-split {
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-  gap: clamp(2.2rem, 4.8vw, 4.2rem);
+  gap: clamp(1.5rem, 3.2vw, 2.4rem);
   align-items: start;
-}
-
-.landing-how-copy {
-  display: grid;
-  gap: 1.5rem;
-  min-width: 0;
-}
-
-.landing-how-heading {
-  display: grid;
-  gap: 0.48rem;
-}
-
-.landing-how-heading h2 {
-  margin: 0;
-  color: var(--foreground);
-  font-size: clamp(1.5rem, 2.5vw, 2.05rem);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
-}
-
-.landing-how-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.94rem;
-  line-height: 1.68;
 }
 
 .landing-how-list {
   display: grid;
-  gap: 0;
+  gap: 0.78rem;
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--border);
 }
 
 .landing-how-list li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 0.95rem;
-  padding: 1.05rem 0;
-  border-bottom: 1px solid var(--border);
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--border);
+  border-radius: 0.88rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 180ms ease, transform 180ms var(--ease-standard), box-shadow 180ms ease;
+}
+
+.landing-how-list li:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+
+.landing-how-step {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
 }
 
 .landing-how-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.1rem;
-  height: 2.1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--control-radius, 0.5rem);
-  background: var(--panel);
+  width: 2.3rem;
+  height: 2.3rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 20%, var(--border));
+  border-radius: 0.62rem;
+  background: color-mix(in srgb, var(--focus) 9%, var(--panel));
   color: var(--focus);
   flex: none;
 }
 
-.landing-how-list div {
+.landing-how-icon.is-sage {
+  border-color: color-mix(in srgb, var(--good) 24%, var(--border));
+  background: color-mix(in srgb, var(--good) 10%, var(--panel));
+  color: var(--good);
+}
+
+.landing-how-step-copy {
   display: grid;
-  gap: 0.2rem;
+  gap: 0.18rem;
   min-width: 0;
 }
 
@@ -633,13 +655,13 @@
 
 .landing-how-list span {
   color: var(--muted);
-  font-size: 0.84rem;
-  line-height: 1.6;
+  font-size: 0.83rem;
+  line-height: 1.55;
 }
 
 .landing-how-workbench {
   display: grid;
-  gap: 1rem;
+  gap: 0.95rem;
   min-width: 0;
 }
 
@@ -650,7 +672,7 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--panel-radius, 0.85rem);
+  border-radius: 0.95rem;
   background: var(--panel);
   box-shadow: var(--shadow-sm);
 }
@@ -660,9 +682,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.8rem 1.1rem;
+  padding: 0.78rem 1.15rem;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--soft) 50%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
 }
 
 .landing-dns-card-title {
@@ -670,7 +692,7 @@
   align-items: center;
   gap: 0.48rem;
   color: var(--foreground);
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 700;
 }
 
@@ -682,19 +704,19 @@
 .landing-dns-card-tag {
   display: inline-flex;
   align-items: center;
-  padding: 0.16rem 0.5rem;
+  padding: 0.16rem 0.52rem;
   border-radius: 999px;
   background: var(--primary-soft);
   color: var(--focus);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.69rem;
   font-weight: 600;
 }
 
 .landing-dns-card-body {
   display: grid;
   gap: 0.85rem;
-  padding: 1.1rem;
+  padding: 1.1rem 1.15rem;
 }
 
 .landing-mx-address {
@@ -703,9 +725,9 @@
   align-items: center;
   gap: 0.7rem;
   border: 1px solid var(--border);
-  border-radius: 0.62rem;
+  border-radius: 0.66rem;
   background: var(--background);
-  padding: 0.7rem 0.7rem 0.7rem 0.9rem;
+  padding: 0.7rem 0.75rem 0.7rem 0.95rem;
 }
 
 .landing-mx-address div {
@@ -761,68 +783,53 @@
   outline-offset: 2px;
 }
 
-.landing-dns-config-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  overflow: hidden;
+.landing-dns-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.landing-dns-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.34rem 0.66rem;
   border: 1px solid var(--border);
-  border-radius: 0.62rem;
+  border-radius: var(--control-radius, 0.5rem);
   background: var(--background);
+  font-size: 0.76rem;
 }
 
-.landing-dns-config-row {
-  display: grid;
-  min-width: 0;
-  gap: 0.22rem;
-  padding: 0.66rem 0.8rem;
-  border-right: 1px solid var(--border);
-}
-
-.landing-dns-config-row:last-child {
-  border-right: 0;
-}
-
-.landing-dns-config-row span {
+.landing-dns-meta-pill em {
+  font-style: normal;
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
+}
+
+.landing-dns-meta-pill b {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 .landing-dns-label-with-tip {
   display: inline-flex;
-  min-width: 0;
   align-items: center;
-  gap: 0.28rem;
+  gap: 0.25rem;
 }
 
 .landing-dns-label-with-tip .info-tip {
   color: var(--muted);
-  opacity: 0.75;
-}
-
-.landing-dns-label-with-tip .info-tip:hover,
-.landing-dns-label-with-tip .info-tip-active {
-  color: var(--foreground);
-  opacity: 1;
-}
-
-.landing-dns-config-row b {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: 0.85rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  opacity: 0.78;
 }
 
 .landing-dns-card-note {
   margin: 0;
   color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.65;
+  font-size: 0.8rem;
+  line-height: 1.6;
 }
 
 /* 暖纸系 cURL 快速复制卡 */
@@ -832,7 +839,7 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--panel-radius, 0.85rem);
+  border-radius: 0.95rem;
   background: var(--panel);
   color: var(--foreground);
   box-shadow: var(--shadow-sm);
@@ -843,9 +850,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.72rem 1.1rem;
+  padding: 0.72rem 1.15rem;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--soft) 50%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 44%, var(--panel));
 }
 
 .landing-how-snippet-title {
@@ -868,7 +875,7 @@
 }
 
 .landing-how-snippet-lang {
-  padding: 0.14rem 0.46rem;
+  padding: 0.14rem 0.48rem;
   border-radius: 999px;
   background: var(--background);
   border: 1px solid var(--border);
@@ -905,8 +912,9 @@
 .landing-snippet-req {
   margin: 0;
   overflow-x: auto;
-  padding: 1rem 1.1rem;
+  padding: 1.05rem 1.15rem;
   background: var(--background);
+  border-left: 3px solid color-mix(in srgb, var(--focus) 55%, transparent);
 }
 
 .landing-snippet-req code {
@@ -914,7 +922,7 @@
   font-family: var(--font-mono);
   font-size: 0.82rem;
   font-weight: 500;
-  line-height: 1.68;
+  line-height: 1.7;
   white-space: pre;
 }
 
@@ -924,7 +932,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.7rem;
-  padding: 0.76rem 1.1rem;
+  padding: 0.76rem 1.15rem;
   border-top: 1px solid var(--border);
   background: var(--panel);
 }
@@ -952,78 +960,84 @@
   text-underline-offset: 0.2rem;
 }
 
-/* ── 第三屏：非对称杂志细线能力目录 ── */
+/* ── 第三屏：2×2 暖纸精装能力卡片矩阵（居中标题 + 饱满卡片层次） ── */
 
 .landing-capabilities {
-  width: min(calc(100% - 2.5rem), 1200px);
+  width: min(calc(100% - 2.5rem), 1140px);
   margin: 0 auto;
-  padding: 3.6rem 0;
+  padding: 3.4rem 0 3.8rem;
   border-top: 1px solid var(--border);
-}
-
-.landing-capabilities-layout {
-  display: grid;
-  grid-template-columns: minmax(15rem, 0.42fr) minmax(0, 1fr);
-  gap: clamp(2rem, 4.5vw, 4rem);
-  align-items: start;
-}
-
-.landing-section-head {
-  display: grid;
-  gap: 0.52rem;
-}
-
-.landing-section-head h2 {
-  margin: 0;
-  color: var(--foreground);
-  font-size: clamp(1.5rem, 2.5vw, 2.05rem);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
-}
-
-.landing-section-head p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.94rem;
-  line-height: 1.7;
 }
 
 .landing-capabilities-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-top: 1px solid var(--border);
+  gap: 1.1rem;
 }
 
 .landing-capability {
   display: grid;
   align-content: start;
-  gap: 0.62rem;
-  padding: 1.6rem 1.7rem 1.75rem 0;
-  border-bottom: 1px solid var(--border);
+  gap: 0.75rem;
+  padding: 1.5rem 1.55rem 1.6rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 180ms ease, transform 180ms var(--ease-standard), box-shadow 180ms ease;
 }
 
-.landing-capability:nth-child(even) {
-  padding-left: 1.7rem;
-  padding-right: 0;
-  border-left: 1px solid var(--border);
+.landing-capability:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.landing-capability-head {
+  display: flex;
+  align-items: center;
+  gap: 0.82rem;
 }
 
 .landing-capability-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.2rem;
-  height: 2.2rem;
-  border-radius: var(--control-radius, 0.5rem);
-  background: var(--primary-soft);
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.68rem;
+  border: 1px solid var(--border);
+  flex: none;
+}
+
+.landing-capability-icon.is-terracotta {
+  background: color-mix(in srgb, var(--focus) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--focus) 22%, var(--border));
   color: var(--focus);
 }
 
-.landing-capability h3 {
-  margin: 0.12rem 0 0;
+.landing-capability-icon.is-sage {
+  background: color-mix(in srgb, var(--good) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--good) 24%, var(--border));
+  color: var(--good);
+}
+
+.landing-capability-icon.is-bronze {
+  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--warn) 26%, var(--border));
+  color: var(--warn);
+}
+
+.landing-capability-icon.is-slate {
+  background: color-mix(in srgb, var(--foreground) 7%, var(--panel));
+  border-color: var(--border-strong);
   color: var(--foreground);
-  font-size: 1rem;
+}
+
+.landing-capability h3 {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 1.02rem;
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.35;
@@ -1033,54 +1047,94 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.87rem;
-  line-height: 1.7;
+  line-height: 1.72;
 }
 
-/* ── 第四屏：温润暖沙行动收束横幅 ── */
+/* ── 第四屏：点阵暖纸信笺行动收束卡 ── */
 
 .landing-closing {
-  width: min(calc(100% - 2.5rem), 1200px);
+  width: min(calc(100% - 2.5rem), 1140px);
   margin: 0 auto;
-  padding: 0 0 4rem;
+  padding: 0 0 4.2rem;
 }
 
 .landing-closing-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1.5rem 2.2rem;
-  padding: clamp(1.9rem, 3.8vw, 2.8rem) clamp(1.6rem, 3.8vw, 3rem);
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius, 0.85rem);
+  padding: clamp(2rem, 3.8vw, 2.75rem) clamp(1.75rem, 3.8vw, 2.8rem);
+  border: 1px solid var(--border-strong);
+  border-radius: 1.05rem;
   background:
-    radial-gradient(ellipse 52% 90% at 92% 10%, color-mix(in srgb, var(--focus) 11%, transparent), transparent 68%),
-    color-mix(in srgb, var(--soft) 62%, var(--panel));
+    radial-gradient(ellipse 46% 110% at 96% 0%, color-mix(in srgb, var(--focus) 10%, transparent), transparent 68%),
+    var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.landing-closing-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(color-mix(in srgb, var(--foreground) 8%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.36), transparent 65%);
+}
+
+.landing-closing-lead {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 1.15rem;
+  max-width: 38rem;
+}
+
+.landing-closing-badge {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 0.78rem;
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  background: var(--background);
+  box-shadow: var(--shadow-sm);
+  flex: none;
+}
+
+.landing-closing-badge .app-logo {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .landing-closing-copy {
   display: grid;
-  gap: 0.42rem;
-  max-width: 34rem;
+  gap: 0.32rem;
 }
 
 .landing-closing-copy h2 {
   margin: 0;
   color: var(--foreground);
-  font-size: clamp(1.4rem, 2.4vw, 1.95rem);
-  font-weight: 600;
+  font-size: clamp(1.35rem, 2.3vw, 1.82rem);
+  font-weight: 700;
   letter-spacing: -0.025em;
-  line-height: 1.2;
+  line-height: 1.22;
 }
 
 .landing-closing-copy p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.93rem;
+  font-size: 0.9rem;
   line-height: 1.65;
 }
 
 .landing-closing-actions {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1304,10 +1358,8 @@
     grid-template-columns: 1fr;
   }
 
-  .landing-capability,
-  .landing-capability:nth-child(even) {
-    padding: 1.35rem 0;
-    border-left: 0;
+  .landing-closing-lead {
+    align-items: flex-start;
   }
 }
 
