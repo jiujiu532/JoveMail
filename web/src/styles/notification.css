@@ -1,3 +1,4 @@
+/* 顶栏通知中心：暖纸陶土弹窗 + 分段筛选 + 混合聚合消息流 */
 .notification-bell {
   position: relative;
   display: flex;
@@ -5,8 +6,7 @@
   align-items: center;
 }
 
-.notification-trigger,
-.notification-mark-all {
+.notification-trigger {
   position: relative;
   display: grid;
   width: 2.15rem;
@@ -20,17 +20,10 @@
 }
 
 .notification-trigger:hover,
-.notification-trigger-active,
-.notification-mark-all:hover {
+.notification-trigger-active {
   border-color: color-mix(in srgb, var(--focus) 34%, var(--border));
   background: color-mix(in srgb, var(--focus) 12%, var(--background));
   transform: translateY(-1px);
-}
-
-.notification-mark-all:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-  transform: none;
 }
 
 .notification-count {
@@ -60,106 +53,259 @@
   top: calc(100% + 0.55rem);
   right: 0;
   z-index: 70;
-  width: min(24rem, calc(100vw - 1.5rem));
+  width: min(23.5rem, calc(100vw - 1.5rem));
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 62%, var(--border));
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
   box-shadow: var(--shadow-lg);
   backdrop-filter: blur(18px);
 }
 
+/* 顶部头栏 */
 .notification-popover-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  border-bottom: 1px solid var(--border);
-  padding: 0.75rem;
+  gap: 0.65rem;
+  padding: 0.78rem 0.85rem 0.68rem;
+}
+
+.notification-head-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 .notification-popover-head h2 {
   margin: 0;
+  color: var(--foreground);
   font-size: 0.92rem;
   font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
-.notification-popover-head p {
-  margin: 0.12rem 0 0;
+.notification-unread-pill {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 999px;
+  padding: 0.14rem 0.48rem;
+  font-size: 0.69rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notification-unread-pill-active {
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
+  background: color-mix(in srgb, var(--primary-soft) 72%, var(--panel));
+  color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-soft) 38%, transparent);
+}
+
+.notification-unread-pill-quiet {
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  background: color-mix(in srgb, var(--soft) 74%, var(--panel));
   color: var(--muted);
-  font-size: 0.74rem;
 }
 
-.notification-list {
+.notification-mark-all-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.72rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 58%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--background) 82%, var(--panel));
+  color: var(--foreground);
+  padding: 0 0.6rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.notification-mark-all-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 36%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--panel));
+  color: var(--primary);
+}
+
+.notification-mark-all-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* 分类筛选 Tabs 槽 */
+.notification-tabs-bar {
+  padding: 0 0.75rem 0.65rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+}
+
+.notification-tabs-bar .segmented-tab {
+  gap: 0.24rem;
+  padding-inline: 0.34rem;
+  font-size: 0.75rem;
+}
+
+.notification-tabs-bar .segmented-tab-badge {
+  min-width: 1.05rem;
+  padding: 0.08rem 0.3rem;
+  font-size: 0.64rem;
+}
+
+/* 智能内容流区域 */
+.notification-feed {
   display: grid;
-  max-height: min(28rem, calc(100vh - 7rem));
-  overflow: auto;
-  padding: 0.35rem;
+  align-content: start;
+  gap: 0.32rem;
+  max-height: min(26rem, calc(100vh - 10.5rem));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 0.5rem;
 }
 
-.notification-empty {
+/* 新邮件单分类轻提示栏 */
+.notification-subbar {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.8rem 0.9rem;
+  padding: 0.24rem 0.45rem 0.32rem;
   color: var(--muted);
-  font-size: 0.78rem;
-  line-height: 1.4;
+  font-size: 0.72rem;
+}
+
+.notification-subbar-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  height: 1.48rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.notification-subbar-clear:hover {
+  border-color: color-mix(in srgb, var(--bad) 24%, transparent);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  color: var(--bad);
+}
+
+/* 居中暖纸空态与加载态 */
+.notification-empty {
+  display: grid;
+  justify-items: center;
+  gap: 0.42rem;
+  padding: 2.15rem 1.35rem;
+  color: var(--muted);
   text-align: center;
 }
 
 .notification-empty-badge {
   display: inline-grid;
-  width: 1.65rem;
-  height: 1.65rem;
-  flex: 0 0 auto;
+  width: 2.5rem;
+  height: 2.5rem;
   place-items: center;
   border: 1px solid color-mix(in srgb, var(--border-strong) 68%, var(--border));
   border-radius: 999px;
-  background: color-mix(in srgb, var(--soft) 80%, var(--panel));
+  background: color-mix(in srgb, var(--soft) 84%, var(--panel));
   color: var(--muted);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--soft) 45%, transparent);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--soft) 45%, transparent);
 }
 
 .notification-empty-mail .notification-empty-badge {
-  border-color: color-mix(in srgb, var(--focus) 22%, var(--border));
-  background: color-mix(in srgb, var(--focus) 10%, var(--panel));
-  color: var(--focus);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 7%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 26%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 72%, var(--panel));
+  color: var(--primary);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary-soft) 32%, transparent);
 }
 
 .notification-empty-announcement .notification-empty-badge {
-  border-color: color-mix(in srgb, var(--warn) 24%, var(--border));
-  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  border-color: color-mix(in srgb, var(--warn) 28%, var(--border));
+  background: color-mix(in srgb, var(--warn) 14%, var(--panel));
   color: var(--warn);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 7%, transparent);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--warn) 8%, transparent);
 }
 
 .notification-empty-label {
-  min-width: 0;
+  color: var(--foreground);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
+.notification-empty-desc {
+  margin: 0;
+  max-width: 17.5rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+/* 错误重试条 */
 .notification-error {
   display: grid;
-  gap: 0.55rem;
   justify-items: center;
+  gap: 0.55rem;
+  padding: 1.5rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--bad) 22%, var(--border));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--bad) 6%, var(--panel));
   color: var(--bad);
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.notification-error-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.74rem;
+  text-align: left;
+}
+
+.notification-error-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .notification-error-retry {
   display: inline-flex;
-  height: 1.8rem;
+  flex: 0 0 auto;
+  height: 1.72rem;
   align-items: center;
   justify-content: center;
-  gap: 0.35rem;
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
+  gap: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 64%, var(--border));
+  border-radius: 0.48rem;
   background: var(--panel);
   color: var(--foreground);
   padding: 0 0.55rem;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 600;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.notification-error-retry:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
+  background: color-mix(in srgb, var(--soft) 65%, var(--panel));
 }
 
 .notification-error-retry:disabled {
@@ -167,26 +313,91 @@
   opacity: 0.55;
 }
 
+/* 消息条目 */
 .notification-item {
   display: grid;
+  width: 100%;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.6rem;
-  border-radius: 0.55rem;
-  padding: 0.65rem;
+  align-items: start;
+  gap: 0.62rem;
+  border: 1px solid transparent;
+  border-radius: 0.65rem;
+  background: transparent;
+  padding: 0.62rem 0.66rem;
   text-align: left;
+  transition: background-color 160ms ease, border-color 160ms ease;
 }
 
-.notification-item:hover,
+.notification-item:hover {
+  background: color-mix(in srgb, var(--soft) 62%, var(--panel));
+}
+
 .notification-item-unread {
-  background: var(--soft);
+  border-color: color-mix(in srgb, var(--primary) 22%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 36%, var(--panel));
 }
 
+.notification-item-unread:hover {
+  border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 52%, var(--panel));
+}
+
+/* 公告卡片（含展开正文时的整体暖纸容器） */
+.notification-announcement-card {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 0.65rem;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.notification-announcement-card-unread {
+  border-color: color-mix(in srgb, var(--primary) 22%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 36%, var(--panel));
+}
+
+.notification-announcement-card-expanded {
+  border-color: color-mix(in srgb, var(--border-strong) 62%, var(--border));
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+}
+
+.notification-announcement-card-unread.notification-announcement-card-expanded {
+  border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 34%, var(--panel));
+}
+
+.notification-announcement-card .notification-item {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.notification-announcement-card:hover .notification-item {
+  background: color-mix(in srgb, var(--soft) 58%, transparent);
+}
+
+.notification-announcement-card-unread:hover .notification-item {
+  background: color-mix(in srgb, var(--primary-soft) 44%, transparent);
+}
+
+/* 语义图标徽章 */
 .notification-icon {
   display: grid;
-  width: 1.7rem;
-  height: 1.7rem;
+  width: 1.8rem;
+  height: 1.8rem;
   place-items: center;
-  border-radius: 0.5rem;
+  border-radius: 0.52rem;
+  margin-top: 0.06rem;
+}
+
+.message-center-mail-item .notification-icon {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+.message-center-announcement-item .notification-icon {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
 }
 
 .notification-icon-ok {
@@ -204,129 +415,116 @@
   color: var(--bad);
 }
 
+/* 消息文本排版 */
 .notification-copy {
   display: grid;
   min-width: 0;
-  gap: 0.12rem;
+  gap: 0.18rem;
+}
+
+.notification-item-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.notification-item-title-wrap {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.36rem;
 }
 
 .notification-copy b {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
   font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.notification-copy span {
+.notification-unread-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-soft) 65%, transparent);
+}
+
+.notification-item-meta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.notification-type-tag {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.06rem 0.38rem;
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.notification-type-tag-mail {
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+  color: var(--primary);
+}
+
+.notification-type-tag-announcement {
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  color: var(--warn);
+}
+
+.notification-type-tag-system {
+  background: color-mix(in srgb, var(--bad) 13%, transparent);
+  color: var(--bad);
+}
+
+.notification-expand-chevron {
+  color: var(--muted);
+  transition: transform 180ms ease, color 160ms ease;
+}
+
+.notification-expand-chevron.is-expanded {
+  transform: rotate(180deg);
+  color: var(--foreground);
+}
+
+.notification-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
   color: var(--muted);
   font-size: 0.76rem;
   line-height: 1.45;
-  text-overflow: ellipsis;
+  word-break: break-word;
 }
 
 .notification-copy small {
-  color: color-mix(in srgb, var(--muted) 78%, transparent);
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
   font-size: 0.68rem;
   font-variant-numeric: tabular-nums;
 }
 
-/* Message Center (Unified Notification Bell) */
-.message-center-sections {
-  display: grid;
-  max-height: min(40rem, calc(100vh - 7rem));
-  overflow: auto;
-}
-
-.message-center-section {
-  display: grid;
-}
-
-.message-center-section:not(:last-child) {
-  border-bottom: 1px solid var(--border);
-}
-
-.message-center-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.5rem 0.75rem;
-  background: color-mix(in srgb, var(--soft) 40%, transparent);
-}
-
-.message-center-section-head > span {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.message-center-section-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.15rem;
-  height: 1.15rem;
-  padding: 0 0.28rem;
-  border-radius: 999px;
-  background: var(--focus);
-  color: var(--background);
-  font-family: var(--font-mono);
-  font-size: 0.6rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.message-center-section-clear {
-  display: grid;
-  width: 1.55rem;
-  height: 1.55rem;
-  place-items: center;
-  border: none;
-  border-radius: 0.4rem;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition: background 150ms ease, color 150ms ease;
-}
-
-.message-center-section-clear:hover {
-  background: color-mix(in srgb, var(--bad) 12%, transparent);
-  color: var(--bad);
-}
-
-.message-center-icon-mail {
-  color: var(--focus);
-}
-
-.message-center-icon-announcement {
-  color: var(--warn);
-}
-
-.message-center-icon-system {
-  color: var(--bad);
-}
-
-.message-center-mail-item .notification-icon {
-  background: color-mix(in srgb, var(--focus) 14%, transparent);
-  color: var(--focus);
-}
-
-.message-center-announcement-wrapper {
-  display: grid;
-}
-
-.message-center-announcement-item .notification-icon {
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
-  color: var(--warn);
-}
-
+/* 公告展开正文（同时保留 .message-center-markdown 供 AnnouncementsPage 复用） */
 .message-center-announcement-body {
   overflow: hidden;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   padding: 0 0.75rem;
+  background: color-mix(in srgb, var(--panel) 72%, var(--background));
 }
 
 .message-center-markdown {

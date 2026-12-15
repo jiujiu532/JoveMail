@@ -170,6 +170,14 @@ function AppContent() {
         ) : publicRoute ? (
           // share → legal → public → boot → install → auth/landing → Console
           <PageTransition key={`public-${publicRoute.kind}-${publicRoute.slug ?? ''}`}>
+            {publicRoute.kind === 'home' && (
+              <LandingPage
+                status={installStatus.data}
+                statsLoading={installStatus.isLoading}
+                signedIn={Boolean(me.data?.user)}
+                onDone={() => queryClient.invalidateQueries({ queryKey: ['me'] })}
+              />
+            )}
             {publicRoute.kind === 'pricing' && <PublicPricingPage signedIn={Boolean(me.data?.user)} />}
             {publicRoute.kind === 'docs' && <PublicDocsPage signedIn={Boolean(me.data?.user)} />}
             {publicRoute.kind === 'faq' && <FaqPage signedIn={Boolean(me.data?.user)} />}
@@ -329,7 +337,7 @@ function legalRouteFromLocation(routeKey: string): 'terms' | 'privacy' | null {
 }
 
 type PublicRoute = {
-  kind: 'pricing' | 'docs' | 'faq' | 'blog' | 'blog-article' | 'stats';
+  kind: 'home' | 'pricing' | 'docs' | 'faq' | 'blog' | 'blog-article' | 'stats';
   slug?: string;
 };
 
@@ -341,6 +349,7 @@ function publicRouteFromLocation(routeKey: string): PublicRoute | null {
   // hash 别名只在站点根生效，避免 /login#/faq 盖过登录页。
   const hashAlias = pathOnly === '/';
 
+  if (pathOnly === '/home' || (hashAlias && hashPath === '#/home')) return { kind: 'home' };
   if (pathOnly === '/pricing' || (hashAlias && hashPath === '#/plans')) return { kind: 'pricing' };
   if (pathOnly === '/docs' || (hashAlias && hashPath === '#/docs')) return { kind: 'docs' };
   if (pathOnly === '/faq' || (hashAlias && hashPath === '#/faq')) return { kind: 'faq' };
@@ -362,6 +371,7 @@ function publicRouteFromLocation(routeKey: string): PublicRoute | null {
 }
 
 function publicPageTitle(route: PublicRoute, text: ReturnType<typeof useText>) {
+  if (route.kind === 'home') return text.publicNav.home;
   if (route.kind === 'pricing') return text.pricing.title;
   if (route.kind === 'docs') return text.docsPublic.title;
   if (route.kind === 'faq') return text.faq.title;

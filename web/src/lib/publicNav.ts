@@ -17,6 +17,7 @@ export const PUBLIC_HASH_EVENT = 'jovemail:public-hash';
 
 const PUBLIC_SPA_PATHS = new Set([
   '/',
+  '/home',
   '/pricing',
   '/docs',
   '/faq',

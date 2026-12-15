@@ -45,9 +45,10 @@ type LandingPageProps = {
   authMode?: 'home' | 'auth';
   initialMode?: 'login' | 'register';
   statsLoading?: boolean;
+  signedIn?: boolean;
 };
 
-export function LandingPage({ status, onDone, authMode = 'home', initialMode = 'login', statsLoading = false }: LandingPageProps) {
+export function LandingPage({ status, onDone, authMode = 'home', initialMode = 'login', statsLoading = false, signedIn = false }: LandingPageProps) {
   const text = useText();
   const isAuthPage = authMode === 'auth';
   const mxTarget = (status?.config?.expected_mx || status?.config?.mail_hostname || 'mail.example.com').replace(/\.$/, '');
@@ -565,7 +566,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         {text.login.skipToContent}
       </a>
       <header ref={headerRef} className="landing-header">
-        <a className="landing-brand" href="/" aria-label={text.publicNav.home}>
+        <a className="landing-brand" href={signedIn ? '/home' : '/'} aria-label={text.publicNav.home}>
           <span className="app-header-brand-mark">
             <AppLogo />
           </span>
@@ -576,7 +577,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
             {PUBLIC_NAV_ITEMS.map((item) => (
               <a
                 key={item.id}
-                href={item.href}
+                href={signedIn && item.id === 'home' ? '/home' : item.href}
                 className={item.id === 'home' ? 'landing-nav-active' : undefined}
                 aria-current={item.id === 'home' ? 'page' : undefined}
               >
@@ -590,6 +591,10 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
             {isAuthPage ? (
               <a className="landing-nav-link landing-nav-icon" href="/" aria-label={text.login.homeLink || 'Home'}>
                 <Home size={18} />
+              </a>
+            ) : signedIn ? (
+              <a className="landing-nav-link" href="/#/dashboard">
+                {text.publicNav.openConsole}
               </a>
             ) : (
               <a className="landing-nav-link landing-nav-icon" href="/login" aria-label={text.login.loginTab}>
@@ -616,12 +621,17 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
               <h1>JoveMail</h1>
               <p className="landing-hero-lead">{text.login.homeTitle}</p>
               <div className="landing-actions">
-                {registrationAvailable && (
+                {signedIn ? (
+                  <a className="btn-primary" href="/#/dashboard">
+                    <ArrowRight size={16} />
+                    {text.publicNav.openConsole}
+                  </a>
+                ) : registrationAvailable ? (
                   <a className="btn-primary" href="/register">
                     <MailPlus size={16} />
                     {text.login.primaryAction}
                   </a>
-                )}
+                ) : null}
                 <a className="btn-secondary" href="https://github.com/jovemail/JoveMail" target="_blank" rel="noopener noreferrer">
                   <Github size={16} />
                   {text.login.secondaryAction}

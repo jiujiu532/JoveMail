@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, CircleHelp, Github, LogOut, PanelLeftOpen, Search, UserCircle } from 'lucide-react';
+import { ChevronRight, CircleHelp, Github, Home, LogOut, PanelLeftOpen, Search, UserCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InboxSSEEvent, User, UserOnboardingStatus } from '../../api';
 import { api, parseFromAddress, postJSON } from '../../api';
@@ -11,6 +11,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useBrowserNotification } from '../../hooks/useBrowserNotification';
 import { useVisibilityChange } from '../../hooks/useVisibilityChange';
 import { MOBILE_NAVIGATION_QUERY } from '../../lib/navigationBreakpoint';
+import { navigatePublic } from '../../lib/publicNav';
 import { clearUserSession } from '../../lib/queryClient';
 import { queryKeys } from '../../lib/queryKeys';
 import { sseStream } from '../../lib/sse';
@@ -315,6 +316,18 @@ export function Topbar({
                 >
                   <UserCircle size={15} />
                   <span>{text.profile.open}</span>
+                </button>
+                <button
+                  className="header-account-menu-item"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountOpen(false);
+                    navigatePublic('/home');
+                  }}
+                >
+                  <Home size={15} />
+                  <span>{text.publicNav.home}</span>
                 </button>
                 <HeaderVersionCheck user={user} />
                 <button

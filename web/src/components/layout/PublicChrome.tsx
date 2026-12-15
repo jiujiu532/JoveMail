@@ -24,7 +24,7 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
   return (
     <div className="landing-page public-chrome">
       <header className="landing-header">
-        <a className="landing-brand" href="/" aria-label={text.publicNav.home}>
+        <a className="landing-brand" href={signedIn ? '/home' : '/'} aria-label={text.publicNav.home}>
           <span className="app-header-brand-mark">
             <AppLogo />
           </span>
@@ -34,7 +34,7 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
           {PUBLIC_NAV_ITEMS.map((item) => (
             <a
               key={item.id}
-              href={item.href}
+              href={signedIn && item.id === 'home' ? '/home' : item.href}
               className={active === item.id ? 'landing-nav-active' : undefined}
               aria-current={active === item.id ? 'page' : undefined}
             >
@@ -45,7 +45,7 @@ export function PublicChrome({ children, signedIn, active }: PublicChromeProps) 
         <div className="landing-header-actions">
           <nav className="landing-nav">
             {signedIn ? (
-              <a className="landing-nav-link" href="/">
+              <a className="landing-nav-link" href="/#/dashboard">
                 {text.publicNav.openConsole}
               </a>
             ) : (

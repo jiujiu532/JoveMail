@@ -77,28 +77,32 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
       );
     }
 
-    return modes.map((option) => (
-      <button
-        key={option}
-        type="button"
-        className="sidebar-mode-option"
-        aria-pressed={option === mode}
-        onClick={() => {
-          if (option !== mode) switchConsoleMode(option);
-          else if (mobileSidebarOpen) closeMobileSidebar();
-        }}
-      >
-        {option === mode && (
-          <motion.span
-            layoutId="sidebar-mode-pill"
-            className="sidebar-mode-pill"
-            aria-hidden="true"
-            transition={pillTransition}
-          />
-        )}
-        <span>{text.navMode[option]}</span>
-      </button>
-    ));
+    return modes.map((option) => {
+      const Icon = option === 'workspace' ? LayoutGrid : Shield;
+      return (
+        <button
+          key={option}
+          type="button"
+          className="sidebar-mode-option"
+          aria-pressed={option === mode}
+          onClick={() => {
+            if (option !== mode) switchConsoleMode(option);
+            else if (mobileSidebarOpen) closeMobileSidebar();
+          }}
+        >
+          {option === mode && (
+            <motion.span
+              layoutId="sidebar-mode-pill"
+              className="sidebar-mode-pill"
+              aria-hidden="true"
+              transition={pillTransition}
+            />
+          )}
+          <Icon size={13} className="sidebar-mode-icon" aria-hidden="true" />
+          <span>{text.navMode[option]}</span>
+        </button>
+      );
+    });
   };
 
   const renderItem = ({ page, label, icon: Icon }: NavItem) => {
