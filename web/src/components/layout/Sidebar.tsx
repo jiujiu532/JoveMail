@@ -216,7 +216,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
                 ))}
               </motion.div>
               {footerItems.length > 0 && (
-                <div className="sidebar-footer sidebar-nav-items">
+                <div className="sidebar-footer">
                   <button
                     type="button"
                     className="nav-item"
