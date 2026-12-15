@@ -8,6 +8,7 @@ import { listPublicSources, patchAdminPublicSource } from '../../public-mailbox/
 import { PUBLIC_SOURCE_IDS, type PublicCredentialMode, type PublicSource, type PublicSourceId } from '../../public-mailbox/types';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
+import { useAppStore } from '../../../store';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 
 type Draft = {
@@ -53,6 +54,7 @@ function draftFromSource(row: PublicSource | undefined): Draft {
 
 export function AdminTempMailSourcesPage({ embedded = false }: { embedded?: boolean }) {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const labels = text.adminPlaceholders;
   const queryClient = useQueryClient();
   const sourcesQuery = useQuery({
@@ -137,8 +139,15 @@ export function AdminTempMailSourcesPage({ embedded = false }: { embedded?: bool
           </div>
         </div>
       ) : null}
-      <div className="supply-section-body">
-        <div className="ops-source-list">
+      <div className="supply-section-body is-flush">
+        <div className="ops-source-table">
+          <div className="ops-source-table-head" aria-hidden="true">
+            <span>{text.page['admin-temp-mail-sources']}</span>
+            <span>{labels.credentialMode}</span>
+            <span>{labels.siteSecret}</span>
+            <span>{labels.baseUrl}</span>
+            <span className="text-right">{isZh ? '操作' : 'Actions'}</span>
+          </div>
           {PUBLIC_SOURCE_IDS.map((sourceId) => {
             const row = byId.get(sourceId);
             const draft = drafts[sourceId] ?? EMPTY_DRAFT;
@@ -157,18 +166,8 @@ export function AdminTempMailSourcesPage({ embedded = false }: { embedded?: bool
             );
 
             return (
-              <div key={sourceId} className={`ops-source-row ops-toggle-card ${draft.enabled ? 'is-enabled' : ''} ${isDirty ? 'is-dirty' : ''}`}>
-                <div className="ops-source-head">
-                  <div className="ops-source-badges">
-                    <strong className="text-sm font-semibold">{sourceLabel(sourceId, text)}</strong>
-                    {keyStatusPill}
-                    {isDirty ? (
-                      <span className="ops-draft-badge" role="status">
-                        <span className="ops-draft-dot" aria-hidden="true" />
-                        {labels.unsavedChanges}
-                      </span>
-                    ) : null}
-                  </div>
+              <div key={sourceId} className={`ops-source-row ${draft.enabled ? 'is-enabled' : ''} ${isDirty ? 'is-dirty' : ''}`}>
+                <div className="ops-source-identity">
                   <Switch
                     size="sm"
                     aria-label={`${sourceLabel(sourceId, text)} ${text.common.enabled}`}
@@ -180,82 +179,92 @@ export function AdminTempMailSourcesPage({ embedded = false }: { embedded?: bool
                       }));
                     }}
                   />
+                  <div className="ops-source-name-wrap">
+                    <div className="ops-source-title-line">
+                      <strong className="ops-source-name">{sourceLabel(sourceId, text)}</strong>
+                      {isDirty ? (
+                        <span className="ops-draft-badge" role="status">
+                          <span className="ops-draft-dot" aria-hidden="true" />
+                          {labels.unsavedChanges}
+                        </span>
+                      ) : null}
+                    </div>
+                    {keyStatusPill}
+                  </div>
                 </div>
-                <div className="ops-source-fields">
-                  <label className="ops-field">
-                    <span className="ops-field-label">{labels.credentialMode}</span>
-                    <SelectDropdown
-                      ariaLabel={labels.credentialMode}
-                      size="sm"
-                      value={draft.credential_mode}
-                      options={modeOptions}
-                      onChange={(value) => {
-                        setDrafts((current) => ({
-                          ...current,
-                          [sourceId]: {
-                            ...(current[sourceId] ?? EMPTY_DRAFT),
-                            credential_mode: value as PublicCredentialMode
-                          }
-                        }));
-                      }}
-                    />
-                  </label>
-                  <label className="ops-field">
-                    <span className="ops-field-label">{labels.siteSecret}</span>
-                    <Input
-                      controlSize="sm"
-                      type="password"
-                      autoComplete="off"
-                      value={draft.site_secret}
-                      placeholder={labels.siteSecretPlaceholder}
-                      onChange={(event) => {
-                        setDrafts((current) => ({
-                          ...current,
-                          [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), site_secret: event.target.value }
-                        }));
-                      }}
-                    />
-                  </label>
-                  <label className="ops-field">
-                    <span className="ops-field-label">{labels.baseUrl}</span>
-                    <Input
-                      controlSize="sm"
-                      value={draft.base_url}
-                      placeholder="https://…"
-                      onChange={(event) => {
-                        setDrafts((current) => ({
-                          ...current,
-                          [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), base_url: event.target.value }
-                        }));
-                      }}
-                    />
-                  </label>
-                  <div className="ops-source-save gap-2">
-                    {isDirty ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        type="button"
-                        disabled={save.isPending && save.variables === sourceId}
-                        onClick={() => {
-                          setDrafts((current) => ({
-                            ...current,
-                            [sourceId]: draftFromSource(row)
-                          }));
-                        }}
-                      >
-                        {labels.discardDraft}
-                      </Button>
-                    ) : null}
+                <label className="ops-source-cell">
+                  <span className="ops-source-mobile-label">{labels.credentialMode}</span>
+                  <SelectDropdown
+                    ariaLabel={labels.credentialMode}
+                    size="sm"
+                    value={draft.credential_mode}
+                    options={modeOptions}
+                    onChange={(value) => {
+                      setDrafts((current) => ({
+                        ...current,
+                        [sourceId]: {
+                          ...(current[sourceId] ?? EMPTY_DRAFT),
+                          credential_mode: value as PublicCredentialMode
+                        }
+                      }));
+                    }}
+                  />
+                </label>
+                <label className="ops-source-cell">
+                  <span className="ops-source-mobile-label">{labels.siteSecret}</span>
+                  <Input
+                    controlSize="sm"
+                    type="password"
+                    autoComplete="off"
+                    value={draft.site_secret}
+                    placeholder={labels.siteSecretPlaceholder}
+                    onChange={(event) => {
+                      setDrafts((current) => ({
+                        ...current,
+                        [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), site_secret: event.target.value }
+                      }));
+                    }}
+                  />
+                </label>
+                <label className="ops-source-cell">
+                  <span className="ops-source-mobile-label">{labels.baseUrl}</span>
+                  <Input
+                    controlSize="sm"
+                    value={draft.base_url}
+                    placeholder="https://…"
+                    onChange={(event) => {
+                      setDrafts((current) => ({
+                        ...current,
+                        [sourceId]: { ...(current[sourceId] ?? EMPTY_DRAFT), base_url: event.target.value }
+                      }));
+                    }}
+                  />
+                </label>
+                <div className="ops-source-save">
+                  {isDirty ? (
                     <Button
                       size="sm"
-                      variant={isDirty ? 'primary' : 'secondary'}
-                      loading={save.isPending && save.variables === sourceId}
-                      onClick={() => save.mutate(sourceId)}
+                      variant="ghost"
+                      type="button"
+                      disabled={save.isPending && save.variables === sourceId}
+                      onClick={() => {
+                        setDrafts((current) => ({
+                          ...current,
+                          [sourceId]: draftFromSource(row)
+                        }));
+                      }}
                     >
-                      {labels.saveSource}
+                      {labels.discardDraft}
                     </Button>
-                  </div>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant={isDirty ? 'primary' : 'secondary'}
+                    loading={save.isPending && save.variables === sourceId}
+                    onClick={() => save.mutate(sourceId)}
+                  >
+                    {labels.saveSource}
+                  </Button>
                 </div>
               </div>
             );

@@ -82,7 +82,8 @@ const enUS: typeof zhCN = {
   navLabels: {
     feedback: 'Feedback & Support',
     redeem: 'Redeem a Code',
-    'admin-remote-pools': 'Advanced Mail Pools',
+    'admin-mail-planes': 'Channels',
+    'admin-remote-pools': 'Pools & Stock',
     'admin-site-domains': 'Public Domain Pool',
     'dns-providers': 'DNS Providers',
     'admin-domain-rewards': 'Domain Incentives',

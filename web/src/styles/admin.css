@@ -1481,36 +1481,89 @@ button.admin-summary-metric {
   font-size: 0.875rem;
 }
 
-.ops-source-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.8rem;
+/* 公共邮箱源紧凑配置清单：单容器细线分行，彻底告别 5 个臃肿大卡片 */
+.ops-source-table {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ops-source-table-head {
+  display: none;
 }
 
 .ops-source-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem 0.75rem;
+  align-items: center;
+  padding: 0.72rem 1.1rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  background: transparent;
+  transition: background-color 150ms ease;
+}
+
+.ops-source-row:first-of-type {
+  border-top: 0;
+}
+
+.ops-source-row:hover {
+  background: color-mix(in srgb, var(--soft) 32%, transparent);
+}
+
+.ops-source-row.is-dirty {
+  background: color-mix(in srgb, var(--warn) 6%, transparent);
+}
+
+.ops-source-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.ops-source-name-wrap {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-}
-
-.ops-source-head {
-  display: flex;
+  align-items: flex-start;
+  gap: 0.2rem;
   min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
 }
 
-.ops-source-fields {
-  display: grid;
-  gap: 0.65rem 0.85rem;
-  padding-top: 0.65rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+.ops-source-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.ops-source-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--foreground);
+  line-height: 1.25;
+}
+
+.ops-source-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.ops-source-mobile-label {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .ops-source-save {
   display: flex;
-  align-items: end;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  flex-shrink: 0;
 }
 
 .ops-json {
@@ -1535,14 +1588,43 @@ button.admin-summary-metric {
     grid-template-columns: repeat(2, minmax(7rem, 11rem));
   }
 
-  .ops-source-fields {
+  .ops-source-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ops-source-identity,
+  .ops-source-save {
+    grid-column: 1 / -1;
   }
 }
 
-@media (min-width: 900px) {
-  .ops-source-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (min-width: 1080px) {
+  .ops-source-table-head {
+    display: grid;
+    grid-template-columns: minmax(11.5rem, 1.15fr) minmax(8.5rem, 0.9fr) minmax(11rem, 1.15fr) minmax(9.5rem, 1fr) minmax(5.25rem, auto);
+    gap: 0.75rem;
+    align-items: center;
+    padding: 0.52rem 1.1rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+    background: color-mix(in srgb, var(--soft) 28%, var(--panel));
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .ops-source-row {
+    grid-template-columns: minmax(11.5rem, 1.15fr) minmax(8.5rem, 0.9fr) minmax(11rem, 1.15fr) minmax(9.5rem, 1fr) minmax(5.25rem, auto);
+    gap: 0.75rem;
+    padding: 0.62rem 1.1rem;
+  }
+
+  .ops-source-identity,
+  .ops-source-save {
+    grid-column: auto;
+  }
+
+  .ops-source-mobile-label {
+    display: none;
   }
 }
 
@@ -2298,21 +2380,138 @@ button.admin-summary-metric {
 
 .supply-section-body {
   display: grid;
-  gap: 0.95rem;
-  padding: 1.05rem 1.15rem 1.15rem;
+  gap: 0.85rem;
+  padding: 0.95rem 1.1rem 1.05rem;
 }
 
-@media (min-width: 760px) {
-  .supply-core-families-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.supply-section-body.is-flush {
+  gap: 0;
+  padding: 0;
 }
 
-/* 渐进式披露：9 个未实现占位预设厂商折叠抽屉 */
+/* 高级号池核心厂商：单容器细线紧凑行列表（Gmail / Outlook 合计仅 ~108px，无空旷大框） */
+.supply-family-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 0.72rem;
+  background: color-mix(in srgb, var(--soft) 26%, var(--panel));
+  overflow: hidden;
+}
+
+.supply-family-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.9rem;
+  min-width: 0;
+  padding: 0.62rem 0.9rem;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.supply-family-list > .supply-family-item + .supply-family-item {
+  border-top: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+}
+
+.supply-family-item:hover {
+  background: color-mix(in srgb, var(--panel) 84%, var(--soft));
+}
+
+.supply-family-item.is-enabled {
+  background: color-mix(in srgb, var(--primary) 3.5%, var(--panel));
+}
+
+.supply-family-item.is-dirty {
+  background: color-mix(in srgb, var(--warn) 6%, var(--panel));
+}
+
+.supply-family-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.supply-family-identity .ui-switch {
+  flex-shrink: 0;
+}
+
+.supply-family-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.supply-family-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.supply-family-title-row strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--foreground);
+}
+
+.supply-family-desc {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.supply-family-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.9rem;
+  flex-shrink: 0;
+}
+
+.supply-family-metric,
+.supply-family-bind {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.supply-family-metric-label,
+.supply-family-metric-unit {
+  font-size: 0.76rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.supply-family-number,
+.supply-family-number.ui-input,
+.supply-family-number.input {
+  width: 3.75rem;
+  min-height: 1.75rem;
+  height: 1.75rem;
+  padding-inline: 0.35rem;
+  text-align: center;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 渐进式披露：9 个预设厂商超紧凑 3 列矩阵（单行 ~50px 高，不再占满半屏） */
 .supply-presets-drawer {
-  border-radius: 0.75rem;
-  border: 1px dashed color-mix(in srgb, var(--border-strong) 82%, transparent);
-  background: color-mix(in srgb, var(--soft) 28%, var(--panel));
+  border-radius: 0.72rem;
+  border: 1px dashed color-mix(in srgb, var(--border-strong) 80%, transparent);
+  background: color-mix(in srgb, var(--soft) 22%, var(--panel));
   overflow: hidden;
 }
 
@@ -2322,7 +2521,7 @@ button.admin-summary-metric {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.72rem 0.95rem;
+  padding: 0.62rem 0.9rem;
   border: 0;
   background: transparent;
   color: var(--foreground);
@@ -2331,25 +2530,25 @@ button.admin-summary-metric {
 }
 
 .supply-presets-toggle:hover {
-  background: color-mix(in srgb, var(--soft) 56%, transparent);
+  background: color-mix(in srgb, var(--soft) 52%, transparent);
 }
 
 .supply-presets-toggle-left {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: 0.45rem 0.7rem;
   min-width: 0;
 }
 
 .supply-presets-toggle-left strong {
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: var(--foreground);
 }
 
 .supply-presets-preview {
-  font-size: 0.77rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
@@ -2363,8 +2562,51 @@ button.admin-summary-metric {
   transform: rotate(180deg);
 }
 
-.supply-presets-grid {
-  padding: 0.2rem 0.9rem 0.9rem;
+.supply-preset-matrix {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.45rem;
+  padding: 0.15rem 0.8rem 0.8rem;
+}
+
+.supply-preset-matrix > .supply-family-item.is-preset {
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+  padding: 0.48rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 0.58rem;
+  background: color-mix(in srgb, var(--panel) 88%, var(--soft));
+}
+
+.supply-preset-matrix > .supply-family-item.is-preset .supply-family-identity {
+  flex: 1 1 auto;
+  gap: 0.5rem;
+}
+
+.supply-preset-matrix > .supply-family-item.is-preset .supply-family-desc {
+  font-size: 0.7rem;
+}
+
+.supply-preset-matrix > .supply-family-item.is-preset .supply-family-metric-label {
+  display: none;
+}
+
+.supply-preset-matrix > .supply-family-item.is-preset .supply-family-number {
+  width: 3.2rem;
+  height: 1.65rem;
+  min-height: 1.65rem;
+}
+
+@media (min-width: 720px) {
+  .supply-preset-matrix {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1120px) {
+  .supply-preset-matrix {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 /* ============================================================================

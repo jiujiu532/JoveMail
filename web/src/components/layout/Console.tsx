@@ -204,7 +204,13 @@ export function Console({ user }: { user: User }) {
         />
         <Main>
           {/* 保留中心页头，切换子页时键盘焦点和指示器可以连续移动。 */}
-          {hub && <ConsoleHubHeader key={`hub:${hub.id}`} hub={hub} activePage={visiblePage} />}
+          {hub && (
+            <ConsoleHubHeader
+              key={`hub:${hub.id}`}
+              hub={hub}
+              activePage={visiblePage === 'admin-temp-mail-sources' ? 'admin-mail-planes' : visiblePage}
+            />
+          )}
           {/* 切页时连同滚动容器和 Suspense 旧树一起卸载；同页更新不重置工作区。 */}
           <AppInset key={visiblePage}>
             {hub ? (
@@ -215,7 +221,7 @@ export function Console({ user }: { user: User }) {
                   role="tabpanel"
                   tabIndex={0}
                   id="console-hub-panel"
-                  aria-labelledby={`console-hub-tab-${visiblePage}`}
+                  aria-labelledby={`console-hub-tab-${visiblePage === 'admin-temp-mail-sources' ? 'admin-mail-planes' : visiblePage}`}
                 >
                   {content}
                 </div>

@@ -80,7 +80,8 @@ const zhCN = {
   navLabels: {
     feedback: '反馈与支持',
     redeem: 'CDK 兑换',
-    'admin-remote-pools': '高级号池',
+    'admin-mail-planes': '渠道配置',
+    'admin-remote-pools': '号池库存',
     'admin-site-domains': '公开域池',
     'dns-providers': 'DNS 服务商',
     'admin-domain-rewards': '捐域激励',

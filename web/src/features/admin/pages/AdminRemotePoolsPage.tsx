@@ -189,9 +189,13 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
     : [];
   const presetDirtyCount = presetFamilies.filter(({ row, index }) => changed(row, index)).length;
 
-  const renderFamilyCard = ({ row, saved, index }: { row: MailPlaneFamily; saved: MailPlaneFamily; index: number }) => {
+  const renderFamilyRow = (
+    { row, saved, index }: { row: MailPlaneFamily; saved: MailPlaneFamily; index: number },
+    variant: 'core' | 'preset'
+  ) => {
     const name = remoteFamilyLabel(row.family, text);
     const isChanged = changed(row, index);
+    const capability = familyCapability(row.family, labels);
     const savedTooltip =
       isChanged && enabled !== undefined
         ? (saved.sell_enabled ? labels.savedSaleOn : labels.savedSaleOff).replace('{hours}', String(saved.reclaim_hours))
@@ -199,11 +203,18 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
     return (
       <div
         key={row.family}
-        className={`ops-family-row ops-toggle-card ${row.sell_enabled ? 'is-enabled' : ''} ${isChanged ? 'is-dirty' : ''}`}
+        className={`ops-family-row supply-family-item is-${variant} ${row.sell_enabled ? 'is-enabled' : ''} ${isChanged ? 'is-dirty' : ''}`}
       >
-        <div className="ops-toggle-card-head">
-          <div className="ops-toggle-card-copy">
-            <div className="ops-toggle-card-title-row">
+        <div className="supply-family-identity">
+          <Switch
+            size="sm"
+            aria-label={`${name} ${labels.sellEnabled}`}
+            checked={row.sell_enabled}
+            disabled={save.isPending}
+            onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
+          />
+          <div className="supply-family-copy">
+            <div className="supply-family-title-row">
               <strong>{name}</strong>
               {isChanged && (
                 <span className="ops-draft-badge" role="status" title={savedTooltip}>
@@ -212,22 +223,15 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
                 </span>
               )}
             </div>
-            <p className="ops-toggle-card-desc">{familyCapability(row.family, labels)}</p>
+            <span className="supply-family-desc" title={capability}>{capability}</span>
           </div>
-          <Switch
-            size="sm"
-            aria-label={`${name} ${labels.sellEnabled}`}
-            checked={row.sell_enabled}
-            disabled={save.isPending}
-            onCheckedChange={(checked) => edit(saved, 'sell_enabled', checked)}
-          />
         </div>
-        <div className="ops-toggle-card-footer">
-          <label className="ops-inline-metric">
-            <span className="ops-inline-metric-label">{isZh ? '回收时间' : labels.reclaimHours}</span>
+        <div className="supply-family-controls">
+          <label className="supply-family-metric">
+            <span className="supply-family-metric-label">{isZh ? '回收' : labels.reclaimHours}</span>
             <Input
               aria-label={`${name} ${labels.reclaimHours}`}
-              className="ops-compact-number"
+              className="supply-family-number"
               controlSize="sm"
               type="number"
               min={0}
@@ -238,11 +242,11 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
                 edit(saved, 'reclaim_hours', Number.isFinite(next) && next >= 0 ? next : 0);
               }}
             />
-            <span className="ops-inline-metric-unit">{isZh ? '小时' : 'h'}</span>
+            <span className="supply-family-metric-unit">{isZh ? '小时' : 'h'}</span>
           </label>
           {isHostedRemoteFamily(row.family) ? (
-            <label className="ops-inline-metric">
-              <span className="ops-inline-metric-label">{isZh ? '外部自绑' : 'Self-bind'}</span>
+            <label className="supply-family-bind">
+              <span className="supply-family-metric-label">{isZh ? '外部自绑' : 'Self-bind'}</span>
               <Switch
                 size="sm"
                 aria-label={`${name} ${isZh ? '外部自绑' : 'Self-bind'}`}
@@ -315,8 +319,8 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
             />
           ) : (
             <>
-              <div className={`ops-toggle-grid ${shouldFoldPresets ? 'supply-core-families-grid' : ''}`}>
-                {activeFamilies.map(renderFamilyCard)}
+              <div className="supply-family-list">
+                {activeFamilies.map((entry) => renderFamilyRow(entry, 'core'))}
               </div>
 
               {presetFamilies.length > 0 ? (
@@ -346,8 +350,8 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
                     <ChevronDown size={15} className="supply-presets-chevron" aria-hidden="true" />
                   </button>
                   {presetsExpanded ? (
-                    <div className="ops-toggle-grid supply-presets-grid">
-                      {presetFamilies.map(renderFamilyCard)}
+                    <div className="supply-preset-matrix">
+                      {presetFamilies.map((entry) => renderFamilyRow(entry, 'preset'))}
                     </div>
                   ) : null}
                 </div>

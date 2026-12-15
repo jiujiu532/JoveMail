@@ -111,7 +111,14 @@ function adminPage(page: AdminPageId): LeafDef {
 
 const adminItems: (LeafDef | HubDef)[] = [
   adminPage('admin-overview'),
-  { page: 'admin-mail-planes', icon: Inbox, labelKey: 'adminSupply' },
+  {
+    id: 'adminSupply',
+    icon: Inbox,
+    tabs: [
+      adminPage('admin-mail-planes'),
+      adminPage('admin-remote-pools'),
+    ],
+  },
   {
     id: 'adminDomainsDns',
     icon: Globe2,
@@ -188,7 +195,8 @@ function navItem(entry: LeafDef | HubDef, text: LocaleText): NavItem {
 }
 
 export function findHubByPage(page: Page, text: LocaleText): NavHub | null {
-  const hub = hubByPage.get(page);
+  const lookupPage: Page = page === 'admin-temp-mail-sources' ? 'admin-mail-planes' : page;
+  const hub = hubByPage.get(lookupPage);
   if (!hub) return null;
   return {
     id: hub.id,
@@ -226,11 +234,10 @@ export function getPageBreadcrumb(page: Page, text: LocaleText): BreadcrumbSegme
     }
   }
 
-  const isUnifiedSupplyPage =
-    page === 'admin-mail-planes' || page === 'admin-remote-pools' || page === 'admin-temp-mail-sources';
+  const currentPage = page === 'admin-temp-mail-sources' ? 'admin-mail-planes' : page;
 
   segments.push({
-    label: isUnifiedSupplyPage ? text.navHubs.adminSupply : pageTitle(page, text),
+    label: pageTitle(currentPage, text),
     kind: 'current',
   });
   return segments;
