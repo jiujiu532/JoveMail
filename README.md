@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/jiujiu532/JoveMail"><img src="https://img.shields.io/github/stars/jiujiu532/JoveMail?style=flat-square&logo=github" alt="GitHub stars"></a>
-  <a href="VERSION"><img src="https://img.shields.io/badge/version-v1.0.0-2563eb?style=flat-square" alt="Version"></a>
+  <a href="VERSION"><img src="https://img.shields.io/badge/version-v1.1.0-2563eb?style=flat-square" alt="Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f97316?style=flat-square" alt="License"></a>
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.25-00ADD8?style=flat-square&logo=go" alt="Go"></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react" alt="React"></a>
@@ -194,8 +194,6 @@ go build -o jovemail ./cmd/server
 | `internal/db` + `internal/models` | 迁移双轨 + GORM 模型 |
 | `web/` | Vite React 控制台（产品 UI） |
 | `openapi-snapshot.json` | OpenAPI 快照（前端 codegen 输入） |
-
-> `参考库/`、`legacy-first-slice/` 仅为本地历史参考，**不在仓库跟踪范围**。
 
 ## API 与文档
 

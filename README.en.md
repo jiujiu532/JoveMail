@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/jiujiu532/JoveMail"><img src="https://img.shields.io/github/stars/jiujiu532/JoveMail?style=flat-square&logo=github" alt="GitHub stars"></a>
-  <a href="VERSION"><img src="https://img.shields.io/badge/version-v1.0.0-2563eb?style=flat-square" alt="Version"></a>
+  <a href="VERSION"><img src="https://img.shields.io/badge/version-v1.1.0-2563eb?style=flat-square" alt="Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f97316?style=flat-square" alt="License"></a>
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.25-00ADD8?style=flat-square&logo=go" alt="Go"></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react" alt="React"></a>
@@ -194,8 +194,6 @@ The server loads `web/dist` by default. To embed the frontend, copy the contents
 | `internal/db` + `internal/models` | Dual-track migrations + GORM models |
 | `web/` | Vite React console (product UI) |
 | `openapi-snapshot.json` | OpenAPI snapshot (frontend codegen input) |
-
-> `参考库/` and `legacy-first-slice/` are local historical references only and are **not** tracked in this repository.
 
 ## API & docs
 

@@ -1,0 +1,38 @@
+# VCS
+.git/
+
+# Local env / secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data / build outputs / deps
+storage/
+node_modules/
+web/node_modules/
+web/dist/
+bin/
+*.exe
+*.db
+*.log
+
+# Ad-hoc screenshots (keep product public assets)
+*.png
+!web/public/**/*.png
+
+# Local Windows helpers & historical references
+start-*.bat
+参考库/
+legacy-first-slice/
+
+# Local AI / editor / workflow tooling
+.agents/
+.claude/
+.codegraph/
+.codex/
+.cursor/
+.omo/
+.opencode/
+.playwright-cli/
+.playwright-mcp/
+.trellis/

@@ -14,11 +14,17 @@ storage/
 *.db
 
 # local AI / workflow tooling (do not upload)
+.agents/
+.claude/
+.codegraph/
+.codex/
+.cursor/
+.gitattributes
 .omo/
 .opencode/
+.playwright-cli/
 .playwright-mcp/
 .trellis/
-.claude/
 
 # reference / historical mocks (local only)
 参考库/
