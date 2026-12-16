@@ -949,7 +949,6 @@ const enUS: typeof zhCN = {
     mail: 'Mail',
     manageTitle: 'My domains',
     manageDesc: 'Add your own domains and finish MX verification. Public/private only changes intake. Donate into the site pool to start rewards after the minimum stay; private-only domains never earn.',
-    openDnsProviders: 'Manage my DNS providers',
     domainsError: 'Failed to load domain list',
     domainListLoading: 'Loading domain list...',
     addButton: 'Add Domain',

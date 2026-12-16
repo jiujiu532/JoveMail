@@ -32,7 +32,6 @@ export function DomainManagementPage({ user }: { user: User }) {
   const queryClient = useQueryClient();
   const text = useText();
   const language = useAppStore((state) => state.language);
-  const setPage = useAppStore((state) => state.setPage);
   const [addOpen, setAddOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [managedHiddenColumns, setManagedHiddenColumns] = useState<string[]>([]);
@@ -308,11 +307,6 @@ export function DomainManagementPage({ user }: { user: User }) {
             <h1>{text.domains.manageTitle}</h1>
           </div>
           <div className="admin-table-page-actions domain-management-actions">
-            {user.role === 'admin' ? (
-              <button className="btn-secondary" type="button" onClick={() => setPage('dns-providers')}>
-                {text.domains.openDnsProviders}
-              </button>
-            ) : null}
             <button className="btn-primary" data-onboarding-target="add-domain" onClick={() => setAddOpen(true)}>
               <Plus size={16} />
               {text.domains.addButton}

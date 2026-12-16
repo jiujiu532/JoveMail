@@ -120,7 +120,7 @@ describe('DomainManagementPage donate axis', () => {
     expect(container.textContent).not.toContain('管理我的 DNS 提供商');
   });
 
-  it('shows DNS provider entry for admins', async () => {
+  it('keeps DNS provider entry out of the workspace domain page even for admins', async () => {
     const admin: User = { ...USER, role: 'admin' };
     client.setQueryData(['user-onboarding', admin.id], { required: false });
     await act(async () => {
@@ -134,7 +134,7 @@ describe('DomainManagementPage donate axis', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('管理我的 DNS 提供商');
+    expect(container.textContent).not.toContain('管理我的 DNS 提供商');
   });
 
   it('paginates managed domains and donate growth ledgers', async () => {

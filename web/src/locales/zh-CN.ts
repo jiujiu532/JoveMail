@@ -948,7 +948,6 @@ const zhCN = {
     mail: '邮件',
     manageTitle: '我的域名',
     manageDesc: '接入自己的域并完成 MX 验证。公开/私有只影响收信策略。捐入站点域名池后满规定天数才记账，仅自己用不得奖励。',
-    openDnsProviders: '管理我的 DNS 提供商',
     domainsError: '域名列表加载失败',
     domainListLoading: '正在加载域名列表...',
     addButton: '添加域名',
