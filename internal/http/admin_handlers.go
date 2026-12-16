@@ -979,7 +979,7 @@ func (h *Handler) adminLoginSettings(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, loginSettingsDTO(h.Config, settings))
+	ok(c, loginSettingsDTO(h.Config, h.decryptLoginSettings(settings)))
 }
 
 func (h *Handler) patchAdminLoginSettings(c *gin.Context) {
@@ -996,25 +996,52 @@ func (h *Handler) patchAdminLoginSettings(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	applyAdminLoginSettingsInput(settings, input)
-	if settings.TurnstileEnabled && (settings.TurnstileSiteKey == "" || settings.TurnstileSecretKey == "") {
+	// 先在内存中解封已有密文（兼容存量明文行），确保校验与邮件测试指纹始终基于明文一致计算。
+	plainSettings := h.decryptLoginSettings(settings)
+	applyAdminLoginSettingsInput(plainSettings, input)
+	if plainSettings.TurnstileEnabled && (plainSettings.TurnstileSiteKey == "" || plainSettings.TurnstileSecretKey == "") {
 		fail(c, http.StatusBadRequest, "turnstile site key and secret key are required when turnstile is enabled")
 		return
 	}
-	if err := validateLoginEmailSettings(settings); err != nil {
+	if err := validateLoginEmailSettings(plainSettings); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if settings.EmailRegistrationEnabled && !loginEmailDeliveryReady(h.Config, settings) {
+	if plainSettings.EmailRegistrationEnabled && !loginEmailDeliveryReady(h.Config, plainSettings) {
 		fail(c, http.StatusBadRequest, "send a test email successfully before enabling email registration")
 		return
 	}
-	if err := h.DB.Save(settings).Error; err != nil {
+	toSave := *plainSettings
+	// 非空敏感字段统一通过 sealSecret 加密后再落库；若本次未修改密钥且原密文存在，则保留原库密文避免轮换期误清空。
+	turnstileUnchanged := input.TurnstileSecretKey == nil || strings.TrimSpace(*input.TurnstileSecretKey) == "***"
+	if toSave.TurnstileSecretKey != "" {
+		sealed, err := h.sealSecret(toSave.TurnstileSecretKey)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "secret encryption is unavailable")
+			return
+		}
+		toSave.TurnstileSecretKey = sealed
+	} else if turnstileUnchanged && strings.TrimSpace(settings.TurnstileSecretKey) != "" {
+		toSave.TurnstileSecretKey = settings.TurnstileSecretKey
+	}
+	smtpPasswordUnchanged := input.SMTPPassword == nil || strings.TrimSpace(*input.SMTPPassword) == "***"
+	if toSave.SMTPPassword != "" {
+		sealed, err := h.sealSecret(toSave.SMTPPassword)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "secret encryption is unavailable")
+			return
+		}
+		toSave.SMTPPassword = sealed
+	} else if smtpPasswordUnchanged && strings.TrimSpace(settings.SMTPPassword) != "" {
+		toSave.SMTPPassword = settings.SMTPPassword
+	}
+	if err := h.DB.Save(&toSave).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	plainSettings.UpdatedAt = toSave.UpdatedAt
 	h.audit("login_settings.patch", actor(c), "login-settings", "")
-	ok(c, loginSettingsDTO(h.Config, settings))
+	ok(c, loginSettingsDTO(h.Config, plainSettings))
 }
 
 func (h *Handler) testAdminLoginSettingsEmail(c *gin.Context) {
@@ -1039,7 +1066,7 @@ func (h *Handler) testAdminLoginSettingsEmail(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	candidate := *settings
+	candidate := *h.decryptLoginSettings(settings)
 	if input.Settings != nil {
 		applyAdminLoginSettingsInput(&candidate, *input.Settings)
 	}
@@ -1064,7 +1091,7 @@ func (h *Handler) testAdminLoginSettingsEmail(c *gin.Context) {
 		return
 	}
 	h.audit("login_settings.test_email", actor(c), "login-settings", recipient)
-	response := loginSettingsDTO(h.Config, settings)
+	response := loginSettingsDTO(h.Config, h.decryptLoginSettings(settings))
 	response["tested_mode"] = strings.ToLower(strings.TrimSpace(candidate.EmailVerificationMode))
 	for key, value := range emailDeliveryStatusFields(delivery) {
 		response[key] = value

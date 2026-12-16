@@ -1692,7 +1692,7 @@ export interface paths {
         post?: never;
         /**
          * 删除远程连接邮件
-         * @description 网页登录会话端点。对 microsoft_graph 先调用服务商侧删除，成功后再清理本地导入快照与附件 blob；IMAP 类连接返回明确不支持。需要 Mail.ReadWrite 写权限。
+         * @description 网页登录会话端点。记录本地删除墓碑（防止后续同步重复导入）并清理本地导入副本与附件 blob，不执行服务商侧远端删除。仅连接管理方（自绑连接）可调用，号池领用方不可删除。
          */
         delete: operations["deleteRemoteMessage"];
         options?: never;
@@ -1849,7 +1849,7 @@ export interface paths {
         };
         /**
          * 列出远程邮箱账号池
-         * @description API Key 或登录会话。列出当前 owner 的远程连接（无凭据），类似 outlookEmail external/accounts。
+         * @description API Key 或登录会话。列出当前 owner 的远程连接（无凭据）。
          */
         get: operations["listRemoteMailAccounts"];
         put?: never;
@@ -2416,9 +2416,21 @@ export interface components {
         CreateShareLinkRequest: {
             /** Format: date-time */
             expires_at?: string;
-            /** Format: uint64 */
-            mailbox_id: number;
-            resource_type?: string;
+            /**
+             * Format: uint64
+             * @description 当 resource_type 为 mailbox 时必填。
+             */
+            mailbox_id?: number;
+            /**
+             * Format: uint64
+             * @description 当 resource_type 为 remote_connection 时必填。
+             */
+            remote_connection_id?: number;
+            /**
+             * @description 分享资源类型：mailbox（默认，需要 mailbox_id）或 remote_connection（需要 remote_connection_id）。
+             * @enum {string}
+             */
+            resource_type?: "mailbox" | "remote_connection";
         };
         DeleteMailboxData: {
             deleted: boolean;
@@ -2918,7 +2930,7 @@ export interface components {
         EnvelopePublicShared: {
             /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
             code?: string;
-            data: components["schemas"]["PublicSharedLocked"] | components["schemas"]["PublicSharedMailbox"];
+            data: components["schemas"]["PublicSharedLocked"] | components["schemas"]["PublicSharedMailbox"] | components["schemas"]["PublicSharedRemoteConnection"];
             error: string | null;
             quota?: components["schemas"]["QuotaDimensionUsage"];
             /** Format: date-time */
@@ -3732,6 +3744,27 @@ export interface components {
             /** Format: int64 */
             message_count: number;
         };
+        PublicSharedRemoteConnection: {
+            connection: components["schemas"]["PublicSharedRemoteConnectionMetadata"];
+            /** Format: date-time */
+            expires_at?: string;
+            locked?: boolean;
+            resource_type: string;
+            token_prefix: string;
+        };
+        PublicSharedRemoteConnectionMetadata: {
+            /** Format: email */
+            address: string;
+            display_name?: string;
+            /** Format: uint64 */
+            id: number;
+            /** Format: date-time */
+            last_sync_at?: string;
+            /** Format: int64 */
+            message_count: number;
+            provider_kind: components["schemas"]["RemoteProviderKind"];
+            status?: string;
+        };
         PublicSourceCredentialRequest: {
             secret?: string;
         };
@@ -4152,7 +4185,12 @@ export interface components {
             /** Format: email */
             mailbox_email?: string;
             /** Format: uint64 */
-            mailbox_id: number;
+            mailbox_id?: number;
+            remote_connection?: components["schemas"]["ShareLinkRemoteConnection"];
+            /** Format: email */
+            remote_connection_address?: string;
+            /** Format: uint64 */
+            remote_connection_id?: number;
             resource_type: string;
             /** Format: date-time */
             revoked_at?: string;
@@ -4199,6 +4237,14 @@ export interface components {
             total: number;
             /** Format: int32 */
             total_pages: number;
+        };
+        ShareLinkRemoteConnection: {
+            /** Format: email */
+            address: string;
+            display_name?: string;
+            /** Format: uint64 */
+            id: number;
+            provider_kind: components["schemas"]["RemoteProviderKind"];
         };
         StatsData: {
             /** Format: int64 */

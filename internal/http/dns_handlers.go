@@ -273,7 +273,7 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 	zoneID := strings.TrimSpace(req.ZoneID)
 	client, err := h.dnsAdapter(account)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, sanitizeDNSProviderError(err))
 		return
 	}
 	ctx := c.Request.Context()
@@ -552,7 +552,7 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 	}
 	client, err := h.dnsAdapter(account)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, sanitizeDNSProviderError(err))
 		return
 	}
 	var ops []models.DNSChangeOperation

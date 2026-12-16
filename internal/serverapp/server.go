@@ -90,6 +90,7 @@ func Run(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("secret cipher init failed: %w", err)
 		}
+		secrets.SetRejectLegacyPlaintext(!cfg.DevMode)
 	}
 	var billingOpener billing.SecretOpener
 	if secrets != nil {

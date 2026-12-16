@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/config"
 	"jovemail/internal/models"
 	"jovemail/internal/remotesync"
+	"jovemail/internal/secret"
 
 	"github.com/gin-gonic/gin"
 )
@@ -565,4 +567,93 @@ func decodeRemoteConnectionDTOs(t *testing.T, body []byte) []remoteConnectionDTO
 		t.Fatalf("decode connections: %v body=%s", err, string(body))
 	}
 	return envelope.Data
+}
+
+func TestOpenSecretBlocksEncPrefixOutsideDevMode(t *testing.T) {
+	ciph, err := secret.New("open-secret-test-key-0123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := ciph.Seal("real-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prodHandler := &Handler{Config: config.Config{DevMode: false}, Secrets: ciph}
+	if got := prodHandler.openSecret(sealed); got != "real-secret" {
+		t.Fatalf("prod openSecret(v1) = %q, want real-secret", got)
+	}
+	if got := prodHandler.openSecret("enc:should-be-blocked"); got != "" {
+		t.Fatalf("prod openSecret(enc:) = %q, want empty", got)
+	}
+
+	devHandler := &Handler{Config: config.Config{DevMode: true}, Secrets: ciph}
+	if got := devHandler.openSecret("enc:dev-allowed"); got != "dev-allowed" {
+		t.Fatalf("dev openSecret(enc:) = %q, want dev-allowed", got)
+	}
+	if got := devHandler.openSecret(sealed); got != "real-secret" {
+		t.Fatalf("dev openSecret(v1) = %q, want real-secret", got)
+	}
+}
+
+func TestRemoteConnectionWriteSanitizesRawDBErrors(t *testing.T) {
+	handler, user, _ := newRemoteHandlerTest(t)
+	conn := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "gmail_imap", Address: "existing@gmail.com", SecretCipher: "enc:pass",
+	}
+	if err := handler.DB.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 破坏 tag 关联表以模拟底层 DB 错误，验证不会向客户端泄露 SQL / 表名错误原文。
+	if err := handler.DB.Migrator().DropTable(&models.RemoteConnectionTagJoin{}); err != nil {
+		t.Fatal(err)
+	}
+
+	patchCtx, patchRec := remoteContext(http.MethodPatch, "/?family=gmail", []byte(`{"tag_ids":[1]}`), user)
+	patchCtx.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
+	handler.patchRemoteConnectionMeta(patchCtx)
+	if patchRec.Code != http.StatusBadRequest {
+		t.Fatalf("patch status = %d body=%s", patchRec.Code, patchRec.Body.String())
+	}
+	if strings.Contains(strings.ToLower(patchRec.Body.String()), "no such table") || strings.Contains(patchRec.Body.String(), "remote_connection_tag_joins") {
+		t.Fatalf("patchRemoteConnectionMeta leaked raw DB error: %s", patchRec.Body.String())
+	}
+	if !strings.Contains(patchRec.Body.String(), "failed to update remote connection") {
+		t.Fatalf("patchRemoteConnectionMeta body = %s, want sanitized error", patchRec.Body.String())
+	}
+
+	// 通过 SQLite BEFORE INSERT 触发器模拟非唯一底层 DB 错误，验证 createRemoteConnection 与
+	// batchImportRemoteConnections 均脱敏，不泄露触发器/SQL 错误原文。
+	if err := handler.DB.Exec(`
+CREATE TRIGGER fail_remote_connection_insert
+BEFORE INSERT ON remote_connections
+BEGIN
+  SELECT RAISE(ABORT, 'simulated sqlite internal trigger failure');
+END;`).Error; err != nil {
+		t.Fatal(err)
+	}
+	createCtx, createRec := remoteContext(http.MethodPost, "/?family=gmail", []byte(`{"provider_kind":"gmail_imap","address":"new@gmail.com","secret":"app-pass"}`), user)
+	handler.createRemoteConnection(createCtx)
+	if createRec.Code != http.StatusBadRequest {
+		t.Fatalf("create status = %d body=%s", createRec.Code, createRec.Body.String())
+	}
+	if strings.Contains(strings.ToLower(createRec.Body.String()), "simulated sqlite internal trigger failure") {
+		t.Fatalf("createRemoteConnection leaked raw DB error: %s", createRec.Body.String())
+	}
+	if !strings.Contains(createRec.Body.String(), "failed to create remote connection") {
+		t.Fatalf("createRemoteConnection body = %s, want sanitized error", createRec.Body.String())
+	}
+
+	batchCtx, batchRec := remoteContext(http.MethodPost, "/?family=gmail", []byte(`{"connections":[{"provider_kind":"gmail_imap","address":"batch@gmail.com","secret":"app-pass"}]}`), user)
+	handler.batchImportRemoteConnections(batchCtx)
+	if batchRec.Code != http.StatusCreated {
+		t.Fatalf("batch status = %d body=%s", batchRec.Code, batchRec.Body.String())
+	}
+	if strings.Contains(strings.ToLower(batchRec.Body.String()), "simulated sqlite internal trigger failure") {
+		t.Fatalf("batchImportRemoteConnections leaked raw DB error: %s", batchRec.Body.String())
+	}
+	if !strings.Contains(batchRec.Body.String(), "failed to create remote connection") {
+		t.Fatalf("batchImportRemoteConnections body = %s, want sanitized error", batchRec.Body.String())
+	}
 }

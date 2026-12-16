@@ -384,7 +384,7 @@ var registry = []Operation{
 		Path:        "/api/remote-mail/accounts",
 		Tags:        []string{TagAutomation},
 		Summary:     "列出远程邮箱账号池",
-		Description: "API Key 或登录会话。列出当前 owner 的远程连接（无凭据），类似 outlookEmail external/accounts。",
+		Description: "API Key 或登录会话。列出当前 owner 的远程连接（无凭据）。",
 		Auth:        AuthAPIKey,
 		Parameters:  []Parameter{queryParam("family", "可选 gmail/outlook。", schemaRef("RemoteFamily"), false, "outlook")},
 		Responses:   okResponses("EnvelopeGeneric"),
@@ -1187,7 +1187,7 @@ var registry = []Operation{
 		Path:        "/api/remote-connections/{id}/messages/{message_id}",
 		Tags:        []string{TagWebSession},
 		Summary:     "删除远程连接邮件",
-		Description: "网页登录会话端点。对 microsoft_graph 先调用服务商侧删除，成功后再清理本地导入快照与附件 blob；IMAP 类连接返回明确不支持。需要 Mail.ReadWrite 写权限。",
+		Description: "网页登录会话端点。记录本地删除墓碑（防止后续同步重复导入）并清理本地导入副本与附件 blob，不执行服务商侧远端删除。仅连接管理方（自绑连接）可调用，号池领用方不可删除。",
 		Auth:        AuthSession,
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
@@ -1195,7 +1195,7 @@ var registry = []Operation{
 			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
 		Responses: okResponses("EnvelopeOk"),
-		Frontend:  &FrontendHints{Title: "删除远程邮件", Description: "Web 会话；Graph 服务商侧删除。", RequestPath: "/api/remote-connections/1/messages/msg-uuid", Dangerous: true},
+		Frontend:  &FrontendHints{Title: "删除远程邮件", Description: "Web 会话；仅清理本地副本并记录墓碑，不删除服务商原邮件。", RequestPath: "/api/remote-connections/1/messages/msg-uuid", Dangerous: true},
 	},
 	{
 		ID:          "downloadRemoteMessageRaw",

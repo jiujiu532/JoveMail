@@ -59,6 +59,18 @@ func (h *Handler) generateEmail(c *gin.Context) {
 	if !allowed {
 		return
 	}
+	// 域名邮箱平面关闭时拒绝生成新地址（无表时跳过，兼容精简单测库）。
+	if h.DB != nil && h.DB.Migrator().HasTable(&models.SystemMailPlaneSettings{}) {
+		settings, _, err := h.loadMailPlaneSettings()
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !settings.DomainEnabled {
+			fail(c, http.StatusConflict, "domain plane is disabled")
+			return
+		}
+	}
 	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}

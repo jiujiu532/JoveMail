@@ -53,6 +53,10 @@ func (h *Handler) purchaseAdvancedCatalog(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !settings.AdvancedEnabled {
+		fail(c, http.StatusConflict, "advanced plane is disabled")
+		return
+	}
 	if !appdb.MailPlaneFamilySellEnabled(families, family) {
 		fail(c, http.StatusConflict, "family is not on sale")
 		return

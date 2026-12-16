@@ -10886,7 +10886,7 @@
           "网页登录会话 API"
         ],
         "summary": "删除远程连接邮件",
-        "description": "网页登录会话端点。对 microsoft_graph 先调用服务商侧删除，成功后再清理本地导入快照与附件 blob；IMAP 类连接返回明确不支持。需要 Mail.ReadWrite 写权限。",
+        "description": "网页登录会话端点。记录本地删除墓碑（防止后续同步重复导入）并清理本地导入副本与附件 blob，不执行服务商侧远端删除。仅连接管理方（自绑连接）可调用，号池领用方不可删除。",
         "operationId": "deleteRemoteMessage",
         "security": [
           {
@@ -12092,7 +12092,7 @@
           "API Key 自动化"
         ],
         "summary": "列出远程邮箱账号池",
-        "description": "API Key 或登录会话。列出当前 owner 的远程连接（无凭据），类似 outlookEmail external/accounts。",
+        "description": "API Key 或登录会话。列出当前 owner 的远程连接（无凭据）。",
         "operationId": "listRemoteMailAccounts",
         "security": [
           {
@@ -15421,16 +15421,24 @@
             "type": "string"
           },
           "mailbox_id": {
+            "description": "当 resource_type 为 mailbox 时必填。",
+            "format": "uint64",
+            "type": "integer"
+          },
+          "remote_connection_id": {
+            "description": "当 resource_type 为 remote_connection 时必填。",
             "format": "uint64",
             "type": "integer"
           },
           "resource_type": {
+            "description": "分享资源类型：mailbox（默认，需要 mailbox_id）或 remote_connection（需要 remote_connection_id）。",
+            "enum": [
+              "mailbox",
+              "remote_connection"
+            ],
             "type": "string"
           }
         },
-        "required": [
-          "mailbox_id"
-        ],
         "type": "object"
       },
       "DeleteMailboxData": {
@@ -17106,6 +17114,9 @@
               },
               {
                 "$ref": "#/components/schemas/PublicSharedMailbox"
+              },
+              {
+                "$ref": "#/components/schemas/PublicSharedRemoteConnection"
               }
             ]
           },
@@ -19773,6 +19784,70 @@
         ],
         "type": "object"
       },
+      "PublicSharedRemoteConnection": {
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/PublicSharedRemoteConnectionMetadata"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "resource_type": {
+            "type": "string"
+          },
+          "token_prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_type",
+          "token_prefix",
+          "connection"
+        ],
+        "type": "object"
+      },
+      "PublicSharedRemoteConnectionMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "format": "email",
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "last_sync_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "message_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "provider_kind": {
+            "$ref": "#/components/schemas/RemoteProviderKind"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "provider_kind",
+          "message_count"
+        ],
+        "type": "object"
+      },
       "PublicSourceCredentialRequest": {
         "additionalProperties": false,
         "properties": {
@@ -21071,6 +21146,17 @@
             "format": "uint64",
             "type": "integer"
           },
+          "remote_connection": {
+            "$ref": "#/components/schemas/ShareLinkRemoteConnection"
+          },
+          "remote_connection_address": {
+            "format": "email",
+            "type": "string"
+          },
+          "remote_connection_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
           "resource_type": {
             "type": "string"
           },
@@ -21096,7 +21182,6 @@
         "required": [
           "id",
           "resource_type",
-          "mailbox_id",
           "token_prefix",
           "key_set",
           "access_count",
@@ -21218,6 +21303,31 @@
           "per_page",
           "total",
           "total_pages"
+        ],
+        "type": "object"
+      },
+      "ShareLinkRemoteConnection": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "format": "email",
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "provider_kind": {
+            "$ref": "#/components/schemas/RemoteProviderKind"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "provider_kind"
         ],
         "type": "object"
       },
@@ -22054,7 +22164,7 @@
       "requestPath": "/api/remote-connections/1/messages/msg-uuid",
       "dangerous": true,
       "title": "删除远程邮件",
-      "description": "Web 会话；Graph 服务商侧删除。"
+      "description": "Web 会话；仅清理本地副本并记录墓碑，不删除服务商原邮件。"
     },
     {
       "method": "GET",

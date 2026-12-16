@@ -71,7 +71,8 @@ func (h *Handler) createRemoteConnectionShare(conn models.RemoteConnection, expi
 	return &link, token, accessKey, nil
 }
 
-func (h *Handler) writeSharedRemoteConnectionMetadata(c *gin.Context, link *models.ShareLink, unlocked bool) {
+// handleSharedRemoteConnectionMetadata 处理公开远程分享元数据查询：未提供 key 返回锁定态，校验通过后返回连接摘要。
+func (h *Handler) handleSharedRemoteConnectionMetadata(c *gin.Context, link *models.ShareLink) {
 	if link.RemoteConnectionID == nil {
 		fail(c, http.StatusNotFound, "share link not found")
 		return
@@ -81,39 +82,68 @@ func (h *Handler) writeSharedRemoteConnectionMetadata(c *gin.Context, link *mode
 		fail(c, http.StatusNotFound, "remote connection not found")
 		return
 	}
+	key := strings.TrimSpace(c.Query("key"))
+	if key == "" {
+		h.writeSharedRemoteConnectionMetadata(c, link, &conn, false)
+		return
+	}
+	if !auth.VerifySecret(link.AccessKeyHash, key) {
+		if err := h.recordShareAccess(c, link, false, "invalid_key"); err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		fail(c, http.StatusUnauthorized, "invalid share key")
+		return
+	}
+	if err := h.recordShareAccess(c, link, true, ""); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.writeSharedRemoteConnectionMetadata(c, link, &conn, true)
+}
+
+func (h *Handler) writeSharedRemoteConnectionMetadata(c *gin.Context, link *models.ShareLink, conn *models.RemoteConnection, unlocked bool) {
+	if link.RemoteConnectionID == nil || conn == nil {
+		fail(c, http.StatusNotFound, "share link not found")
+		return
+	}
 	if !unlocked {
-		publicOK(c, gin.H{
+		// 未解锁前不返回远程邮箱地址或连接详情，与首方邮箱锁定态保持一致；空时间字段省略以匹配非空 schema。
+		payload := gin.H{
 			"resource_type": models.ShareResourceTypeRemoteConnection,
 			"token_prefix":  link.TokenPrefix,
 			"key_required":  true,
 			"locked":        true,
-			"expires_at":    link.ExpiresAt,
-			"connection": gin.H{
-				"id":            conn.ID,
-				"address":       conn.Address,
-				"provider_kind": conn.ProviderKind,
-				"display_name":  conn.DisplayName,
-			},
-		})
+		}
+		if link.ExpiresAt != nil {
+			payload["expires_at"] = link.ExpiresAt
+		}
+		publicOK(c, payload)
 		return
 	}
 	var count int64
 	_ = h.DB.Model(&models.Message{}).Where("remote_connection_id = ? AND owner_id = ?", conn.ID, conn.OwnerID).Count(&count)
-	publicOK(c, gin.H{
+	connPayload := gin.H{
+		"id":            conn.ID,
+		"address":       conn.Address,
+		"provider_kind": conn.ProviderKind,
+		"display_name":  conn.DisplayName,
+		"message_count": count,
+		"status":        conn.Status,
+	}
+	if conn.LastSyncAt != nil {
+		connPayload["last_sync_at"] = conn.LastSyncAt
+	}
+	payload := gin.H{
 		"resource_type": models.ShareResourceTypeRemoteConnection,
 		"token_prefix":  link.TokenPrefix,
 		"locked":        false,
-		"expires_at":    link.ExpiresAt,
-		"connection": gin.H{
-			"id":            conn.ID,
-			"address":       conn.Address,
-			"provider_kind": conn.ProviderKind,
-			"display_name":  conn.DisplayName,
-			"message_count": count,
-			"status":        conn.Status,
-			"last_sync_at":  conn.LastSyncAt,
-		},
-	})
+		"connection":    connPayload,
+	}
+	if link.ExpiresAt != nil {
+		payload["expires_at"] = link.ExpiresAt
+	}
+	publicOK(c, payload)
 }
 
 func (h *Handler) resolveRemoteShareWithKey(c *gin.Context) (*models.ShareLink, *models.RemoteConnection, bool) {
@@ -125,19 +155,22 @@ func (h *Handler) resolveRemoteShareWithKey(c *gin.Context) (*models.ShareLink, 
 		fail(c, http.StatusNotFound, "share link not found")
 		return nil, nil, false
 	}
-	key := strings.TrimSpace(c.Query("key"))
-	if key == "" {
-		h.writeSharedRemoteConnectionMetadata(c, link, false)
-		return nil, nil, false
-	}
-	if !auth.VerifySecret(link.AccessKeyHash, key) {
-		_ = h.recordShareAccess(c, link, false, "invalid_key")
-		fail(c, http.StatusUnauthorized, "invalid share key")
-		return nil, nil, false
-	}
 	var conn models.RemoteConnection
 	if err := h.DB.First(&conn, "id = ?", *link.RemoteConnectionID).Error; err != nil {
 		fail(c, http.StatusNotFound, "remote connection not found")
+		return nil, nil, false
+	}
+	key := strings.TrimSpace(c.Query("key"))
+	if key == "" {
+		fail(c, http.StatusUnauthorized, "share key required")
+		return nil, nil, false
+	}
+	if !auth.VerifySecret(link.AccessKeyHash, key) {
+		if err := h.recordShareAccess(c, link, false, "invalid_key"); err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return nil, nil, false
+		}
+		fail(c, http.StatusUnauthorized, "invalid share key")
 		return nil, nil, false
 	}
 	return link, &conn, true
@@ -167,9 +200,17 @@ func (h *Handler) listSharedRemoteMessages(c *gin.Context) {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		_ = h.recordShareAccess(c, link, true, "")
+		summaries, err := h.messageSummariesWithAttachmentCounts(messages)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := h.recordShareAccess(c, link, true, ""); err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
 		publicOK(c, paginatedResponse[messageSummary]{
-			Items: messageSummaries(messages), Page: page, PerPage: perPage, Total: total, TotalPages: totalPages,
+			Items: summaries, Page: page, PerPage: perPage, Total: total, TotalPages: totalPages,
 		})
 		return
 	}
@@ -178,8 +219,16 @@ func (h *Handler) listSharedRemoteMessages(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_ = h.recordShareAccess(c, link, true, "")
-	publicOK(c, messageSummaries(messages))
+	summaries, err := h.messageSummariesWithAttachmentCounts(messages)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := h.recordShareAccess(c, link, true, ""); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	publicOK(c, summaries)
 }
 
 func (h *Handler) getSharedRemoteMessage(c *gin.Context) {
@@ -192,8 +241,16 @@ func (h *Handler) getSharedRemoteMessage(c *gin.Context) {
 		fail(c, http.StatusNotFound, "message not found")
 		return
 	}
-	_ = h.recordShareAccess(c, link, true, "")
-	publicOK(c, webMessageDetail(msg))
+	attachments, err := h.attachmentMetadataForMessage(msg.ID)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := h.recordShareAccess(c, link, true, ""); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	publicOK(c, publicSharedMailboxMessageDTO(msg, attachments))
 }
 
 func (h *Handler) peekPublicShare(c *gin.Context) (*models.ShareLink, bool) {

@@ -195,4 +195,74 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	if !gmailKept || outlookHours != 48 {
 		t.Fatalf("partial family patch = %+v, want gmail still on sale and outlook reclaim=48", patchedPlanes.Data.Families)
 	}
+
+	// 关闭 advanced 平面后，目录返回空列表以隐藏库存。
+	disableAdv := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
+		"advanced_enabled": false,
+	}, adminHeaders)
+	if disableAdv.Code != http.StatusOK {
+		t.Fatalf("disable advanced = %d: %s", disableAdv.Code, disableAdv.Body.String())
+	}
+	closedCatalog := perform(router, http.MethodGet, "/api/advanced-catalog", nil, userHeaders)
+	if closedCatalog.Code != http.StatusOK {
+		t.Fatalf("closed catalog = %d: %s", closedCatalog.Code, closedCatalog.Body.String())
+	}
+	var closedPayload testEnvelope[advancedCatalogDTO]
+	if err := json.Unmarshal(closedCatalog.Body.Bytes(), &closedPayload); err != nil {
+		t.Fatal(err)
+	}
+	if len(closedPayload.Data.Items) != 0 {
+		t.Fatalf("closed advanced catalog = %+v, want empty items", closedPayload.Data)
+	}
+}
+
+func TestGenerateEmailRejectedWhenDomainPlaneDisabled(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "domplane-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	user := models.User{Email: "domplane-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{
+		Domain:         "plane-guard.test",
+		Mode:           models.DomainModePublic,
+		Active:         true,
+		MXVerified:     true,
+		PoolMembership: models.PoolMembershipIn,
+		PoolOrigin:     models.PoolOriginSite,
+	}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	adminLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": admin.Email, "password": "password123"}, nil)
+	userLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": user.Email, "password": "password123"}, nil)
+	adminHeaders := sessionHeaders(adminLogin)
+	userHeaders := sessionHeaders(userLogin)
+
+	// 默认 domain_enabled = true 时正常生成。
+	first := perform(router, http.MethodPost, "/api/generate-email", map[string]any{"domain": "plane-guard.test"}, userHeaders)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("enabled generate-email = %d: %s", first.Code, first.Body.String())
+	}
+
+	// 关闭 domain 平面后返回 409。
+	disable := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{"domain_enabled": false}, adminHeaders)
+	if disable.Code != http.StatusOK {
+		t.Fatalf("disable domain plane = %d: %s", disable.Code, disable.Body.String())
+	}
+	blocked := perform(router, http.MethodPost, "/api/generate-email", map[string]any{"domain": "plane-guard.test"}, userHeaders)
+	if blocked.Code != http.StatusConflict {
+		t.Fatalf("disabled generate-email = %d: %s, want 409", blocked.Code, blocked.Body.String())
+	}
+	if !strings.Contains(blocked.Body.String(), "domain plane is disabled") {
+		t.Fatalf("disabled generate-email body = %s", blocked.Body.String())
+	}
 }

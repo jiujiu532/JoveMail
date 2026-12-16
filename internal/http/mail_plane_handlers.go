@@ -313,12 +313,17 @@ func (h *Handler) getAdvancedCatalog(c *gin.Context) {
 	if _, loggedIn := h.requireLogin(c); !loggedIn {
 		return
 	}
-	_, families, err := h.loadMailPlaneSettings()
+	settings, families, err := h.loadMailPlaneSettings()
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	items := make([]advancedCatalogItemDTO, 0)
+	// 高级邮箱平面关闭时返回空目录，避免继续暴露池库存。
+	if !settings.AdvancedEnabled {
+		ok(c, advancedCatalogDTO{Items: items})
+		return
+	}
 	for _, family := range families {
 		if !family.SellEnabled {
 			continue

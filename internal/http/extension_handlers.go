@@ -266,7 +266,7 @@ func (h *Handler) createRemoteConnection(c *gin.Context) {
 	}
 	var req remoteConnectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if !h.quotaDimensionAllowedForUser(c, user, quota.DimRemoteConnections) {
@@ -274,7 +274,7 @@ func (h *Handler) createRemoteConnection(c *gin.Context) {
 	}
 	row, err := h.createRemoteConnectionRow(user.ID, family, req)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotePublicWriteError(err, "failed to create remote connection"))
 		return
 	}
 	created(c, h.toRemoteConnectionDTO(*row))
@@ -335,15 +335,37 @@ func (h *Handler) syncRemoteConnection(c *gin.Context) {
 }
 
 func (h *Handler) openSecret(payload string) string {
-	if h.Secrets != nil {
-		if plain, err := h.Secrets.Open(payload); err == nil {
+	trimmed := strings.TrimSpace(payload)
+	if trimmed == "" {
+		return ""
+	}
+	// 仅在开发模式下允许回退读取 "enc:" 明文占位前缀，生产环境一律拒绝。
+	if strings.HasPrefix(trimmed, "enc:") {
+		if h != nil && h.Config.DevMode {
+			return strings.TrimPrefix(trimmed, "enc:")
+		}
+		return ""
+	}
+	if h != nil && h.Secrets != nil {
+		if plain, err := h.Secrets.Open(trimmed); err == nil {
 			return plain
 		}
 	}
-	if strings.HasPrefix(payload, "enc:") {
-		return strings.TrimPrefix(payload, "enc:")
-	}
 	return ""
+}
+
+// openLegacyOrSealedSecret 读取加密落库或旧版明文存量的配置密钥：
+// - "v1:" 与 "enc:" 前缀走 openSecret（生产环境不放行 "enc:"，且解密失败不回退密文）；
+// - 其余非空值视为升级前的历史明文行，保持平滑兼容。
+func (h *Handler) openLegacyOrSealedSecret(stored string) string {
+	trimmed := strings.TrimSpace(stored)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "v1:") || strings.HasPrefix(trimmed, "enc:") {
+		return h.openSecret(trimmed)
+	}
+	return trimmed
 }
 
 func (h *Handler) sealSecret(plain string) (string, error) {

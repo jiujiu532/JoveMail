@@ -70,6 +70,28 @@ type shareLinkAccessLogDTO struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+// shareLinkRemoteConnectionDTO 分享链接列表中的远程连接只读摘要（严禁包含凭据或密文）。
+type shareLinkRemoteConnectionDTO struct {
+	ID           uint   `json:"id"`
+	Address      string `json:"address"`
+	ProviderKind string `json:"provider_kind"`
+	DisplayName  string `json:"display_name,omitempty"`
+}
+
+// shareLinkResponseDTO 在 ShareLinkDTO 基础上补充远程连接只读摘要。
+type shareLinkResponseDTO struct {
+	ShareLinkDTO
+	RemoteConnection *shareLinkRemoteConnectionDTO `json:"remote_connection,omitempty"`
+}
+
+// adminShareLinkResponseDTO 在 AdminShareLinkDTO 基础上补充远程连接标识与只读摘要。
+type adminShareLinkResponseDTO struct {
+	AdminShareLinkDTO
+	RemoteConnectionID   *uint                         `json:"remote_connection_id,omitempty"`
+	RemoteConnectionAddr string                        `json:"remote_connection_address,omitempty"`
+	RemoteConnection     *shareLinkRemoteConnectionDTO `json:"remote_connection,omitempty"`
+}
+
 func (h *Handler) createShareLink(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
@@ -160,11 +182,11 @@ func (h *Handler) listShareLinks(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	items := make([]ShareLinkDTO, 0, len(links))
+	items := make([]shareLinkResponseDTO, 0, len(links))
 	for _, link := range links {
 		items = append(items, h.shareLinkDTO(c, link, "", ""))
 	}
-	ok(c, paginatedResponse[ShareLinkDTO]{
+	ok(c, paginatedResponse[shareLinkResponseDTO]{
 		Items:      items,
 		Page:       page,
 		PerPage:    perPage,
@@ -213,7 +235,7 @@ func (h *Handler) patchShareLink(c *gin.Context) {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if err := h.DB.Preload("Mailbox").First(link, "id = ?", link.ID).Error; err != nil {
+		if err := h.DB.Preload("Mailbox").Preload("RemoteConnection").First(link, "id = ?", link.ID).Error; err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -355,6 +377,7 @@ func (h *Handler) listAdminShareLinks(c *gin.Context) {
 	if err := query.Session(&gorm.Session{}).
 		Preload("Owner").
 		Preload("Mailbox").
+		Preload("RemoteConnection").
 		Order("share_links.created_at desc").
 		Limit(perPage).
 		Offset((page - 1) * perPage).
@@ -362,11 +385,11 @@ func (h *Handler) listAdminShareLinks(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	items := make([]AdminShareLinkDTO, 0, len(links))
+	items := make([]adminShareLinkResponseDTO, 0, len(links))
 	for _, link := range links {
 		items = append(items, h.adminShareLinkDTO(c, link))
 	}
-	webOK(c, paginatedResponse[AdminShareLinkDTO]{
+	webOK(c, paginatedResponse[adminShareLinkResponseDTO]{
 		Items:      items,
 		Page:       page,
 		PerPage:    perPage,
@@ -477,7 +500,7 @@ func (h *Handler) getSharedLink(c *gin.Context) {
 	case models.ShareResourceTypeMailbox:
 		h.writeSharedMailboxMetadata(c, link, false)
 	case models.ShareResourceTypeRemoteConnection:
-		h.writeSharedRemoteConnectionMetadata(c, link, false)
+		h.handleSharedRemoteConnectionMetadata(c, link)
 	default:
 		fail(c, http.StatusNotFound, "share link not found")
 	}
@@ -586,7 +609,7 @@ func (h *Handler) getSharedMailboxMessage(c *gin.Context) {
 }
 
 func (h *Handler) ownShareLinksForUser(user *models.User) *gorm.DB {
-	query := h.DB.Model(&models.ShareLink{}).Preload("Mailbox")
+	query := h.DB.Model(&models.ShareLink{}).Preload("Mailbox").Preload("RemoteConnection")
 	if user == nil {
 		return query.Where("1 = 0")
 	}
@@ -610,13 +633,17 @@ func (h *Handler) findOwnShareLinkForUser(c *gin.Context, user *models.User) (*m
 func (h *Handler) adminShareLinksQuery(c *gin.Context) *gorm.DB {
 	query := h.DB.Model(&models.ShareLink{}).
 		Joins("LEFT JOIN users ON users.id = share_links.owner_id").
-		Joins("LEFT JOIN mailboxes ON mailboxes.id = share_links.mailbox_id")
+		Joins("LEFT JOIN mailboxes ON mailboxes.id = share_links.mailbox_id").
+		Joins("LEFT JOIN remote_connections ON remote_connections.id = share_links.remote_connection_id")
 
 	if search := strings.TrimSpace(strings.ToLower(c.Query("q"))); search != "" {
 		like := likeContainsLiteral(search)
 		query = query.Where(
-			"LOWER(users.email) LIKE ?"+likeEscapeClause+" OR LOWER(mailboxes.email) LIKE ?"+likeEscapeClause+" OR LOWER(share_links.token_prefix) LIKE ?"+likeEscapeClause,
-			like, like, like,
+			"LOWER(users.email) LIKE ?"+likeEscapeClause+
+				" OR LOWER(mailboxes.email) LIKE ?"+likeEscapeClause+
+				" OR LOWER(remote_connections.address) LIKE ?"+likeEscapeClause+
+				" OR LOWER(share_links.token_prefix) LIKE ?"+likeEscapeClause,
+			like, like, like, like,
 		)
 	}
 
@@ -635,7 +662,7 @@ func (h *Handler) adminShareLinksQuery(c *gin.Context) *gorm.DB {
 
 func (h *Handler) findAdminShareLink(c *gin.Context) (*models.ShareLink, bool) {
 	var link models.ShareLink
-	err := h.DB.Preload("Owner").Preload("Mailbox").First(&link, "id = ?", c.Param("id")).Error
+	err := h.DB.Preload("Owner").Preload("Mailbox").Preload("RemoteConnection").First(&link, "id = ?", c.Param("id")).Error
 	if err == nil {
 		return &link, true
 	}
@@ -822,8 +849,20 @@ func (h *Handler) recordShareAccess(c *gin.Context, link *models.ShareLink, succ
 	})
 }
 
-func (h *Handler) shareLinkDTO(c *gin.Context, link models.ShareLink, token, accessKey string) ShareLinkDTO {
-	dto := ShareLinkDTO{
+func shareLinkRemoteConnectionSummary(conn *models.RemoteConnection) *shareLinkRemoteConnectionDTO {
+	if conn == nil || conn.ID == 0 {
+		return nil
+	}
+	return &shareLinkRemoteConnectionDTO{
+		ID:           conn.ID,
+		Address:      conn.Address,
+		ProviderKind: conn.ProviderKind,
+		DisplayName:  conn.DisplayName,
+	}
+}
+
+func (h *Handler) shareLinkDTO(c *gin.Context, link models.ShareLink, token, accessKey string) shareLinkResponseDTO {
+	base := ShareLinkDTO{
 		ID:                 link.ID,
 		ResourceType:       link.ResourceType,
 		MailboxID:          link.MailboxID,
@@ -838,29 +877,32 @@ func (h *Handler) shareLinkDTO(c *gin.Context, link models.ShareLink, token, acc
 		UpdatedAt:          link.UpdatedAt,
 	}
 	if link.Mailbox != nil && link.Mailbox.ID != 0 {
-		dto.MailboxEmail = link.Mailbox.Email
+		base.MailboxEmail = link.Mailbox.Email
 	}
 	if link.RemoteConnection != nil && link.RemoteConnection.ID != 0 {
-		dto.RemoteConnectionAddr = link.RemoteConnection.Address
+		base.RemoteConnectionAddr = link.RemoteConnection.Address
 	}
 	if token != "" {
-		dto.Token = token
-		dto.ShareURL = h.shareWebURL(c, token)
+		base.Token = token
+		base.ShareURL = h.shareWebURL(c, token)
 	}
 	if accessKey != "" {
-		dto.AccessKey = accessKey
-		if dto.ShareURL == "" && token != "" {
-			dto.ShareURL = h.shareWebURL(c, token)
+		base.AccessKey = accessKey
+		if base.ShareURL == "" && token != "" {
+			base.ShareURL = h.shareWebURL(c, token)
 		}
-		if dto.ShareURL != "" {
-			dto.AccessURL = shareAccessURL(dto.ShareURL, accessKey)
+		if base.ShareURL != "" {
+			base.AccessURL = shareAccessURL(base.ShareURL, accessKey)
 		}
 	}
-	return dto
+	return shareLinkResponseDTO{
+		ShareLinkDTO:     base,
+		RemoteConnection: shareLinkRemoteConnectionSummary(link.RemoteConnection),
+	}
 }
 
-func (h *Handler) adminShareLinkDTO(c *gin.Context, link models.ShareLink) AdminShareLinkDTO {
-	dto := AdminShareLinkDTO{
+func (h *Handler) adminShareLinkDTO(c *gin.Context, link models.ShareLink) adminShareLinkResponseDTO {
+	base := AdminShareLinkDTO{
 		ID:             link.ID,
 		ResourceType:   link.ResourceType,
 		MailboxID:      link.MailboxID,
@@ -875,14 +917,22 @@ func (h *Handler) adminShareLinkDTO(c *gin.Context, link models.ShareLink) Admin
 		OwnerID:        link.OwnerID,
 	}
 	if link.Owner.ID != 0 {
-		dto.OwnerEmail = link.Owner.Email
-		dto.OwnerRole = link.Owner.Role
+		base.OwnerEmail = link.Owner.Email
+		base.OwnerRole = link.Owner.Role
 	}
 	if link.Mailbox != nil && link.Mailbox.ID != 0 {
-		dto.MailboxEmail = link.Mailbox.Email
-		dto.MailboxOwnerID = link.Mailbox.OwnerID
+		base.MailboxEmail = link.Mailbox.Email
+		base.MailboxOwnerID = link.Mailbox.OwnerID
 	}
-	return dto
+	out := adminShareLinkResponseDTO{
+		AdminShareLinkDTO:  base,
+		RemoteConnectionID: link.RemoteConnectionID,
+		RemoteConnection:   shareLinkRemoteConnectionSummary(link.RemoteConnection),
+	}
+	if link.RemoteConnection != nil && link.RemoteConnection.ID != 0 {
+		out.RemoteConnectionAddr = link.RemoteConnection.Address
+	}
+	return out
 }
 
 func shareLinkAuditTarget(link models.ShareLink) string {
@@ -906,6 +956,12 @@ func adminShareLinkAuditMetadata(link models.ShareLink) string {
 	}
 	if link.Mailbox != nil && link.Mailbox.Email != "" {
 		parts = append(parts, "mailbox_email="+strings.TrimSpace(link.Mailbox.Email))
+	}
+	if link.RemoteConnectionID != nil {
+		parts = append(parts, fmt.Sprintf("remote_connection_id=%d", *link.RemoteConnectionID))
+	}
+	if link.RemoteConnection != nil && link.RemoteConnection.Address != "" {
+		parts = append(parts, "remote_connection_address="+strings.TrimSpace(link.RemoteConnection.Address))
 	}
 	return strings.Join(parts, " ")
 }

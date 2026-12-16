@@ -805,7 +805,19 @@ func BackfillMessageDailyStats(db *gorm.DB) error {
 	if existing > 0 {
 		return nil
 	}
-	rows, err := db.Unscoped().Model(&models.Message{}).Select("created_at").Rows()
+	// 仅统计第一方域邮消息，严格隔离远程邮箱与公共邮箱消息。
+	query := db.Unscoped().Model(&models.Message{}).Select("created_at")
+	if hasRemote, err := hasTableColumns(db, "messages", "remote_connection_id"); err != nil {
+		return err
+	} else if hasRemote {
+		query = query.Where("remote_connection_id IS NULL")
+	}
+	if hasPublic, err := hasTableColumns(db, "messages", "public_mailbox_id"); err != nil {
+		return err
+	} else if hasPublic {
+		query = query.Where("public_mailbox_id IS NULL")
+	}
+	rows, err := query.Rows()
 	if err != nil {
 		return err
 	}

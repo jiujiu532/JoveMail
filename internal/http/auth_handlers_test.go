@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -15,8 +18,10 @@ import (
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
 	appdb "jovemail/internal/db"
+	"jovemail/internal/emaildelivery"
 	"jovemail/internal/mailer"
 	"jovemail/internal/models"
+	"jovemail/internal/secret"
 
 	"gorm.io/gorm"
 )
@@ -943,4 +948,302 @@ func hasSessionCookie(cookies []*http.Cookie) bool {
 		}
 	}
 	return false
+}
+
+func TestInstallDNSCheckBlockedAfterInstallAndGatesDevMode(t *testing.T) {
+	// 生产模式（cfg.DevMode=false）即使请求体传入 dev_mode=true，也不得走 .test 跳过捷径。
+	prodDB := httpTestDB(t)
+	prodRouter := testRouterWithConfig(t, prodDB, func(cfg *config.Config) {
+		cfg.DevMode = false
+		cfg.MailHostname = "mail.demo.test"
+		cfg.ExpectedMX = "mail.demo.test"
+	})
+	prodResp := perform(prodRouter, http.MethodPost, "/api/install/dns-check", map[string]any{
+		"domain":   "demo.test",
+		"dev_mode": true,
+	}, nil)
+	if prodResp.Code != http.StatusBadRequest {
+		t.Fatalf("prod dns-check with body dev_mode=true = %d %s, want 400", prodResp.Code, prodResp.Body.String())
+	}
+
+	// 开发模式（cfg.DevMode=true）未安装前允许 .test 捷径。
+	devDB := httpTestDB(t)
+	devRouter := testRouterWithConfig(t, devDB, func(cfg *config.Config) {
+		cfg.DevMode = true
+		cfg.MailHostname = "mail.demo.test"
+		cfg.ExpectedMX = "mail.demo.test"
+	})
+	devResp := perform(devRouter, http.MethodPost, "/api/install/dns-check", map[string]any{
+		"domain":   "demo.test",
+		"dev_mode": true,
+	}, nil)
+	if devResp.Code != http.StatusOK || !strings.Contains(devResp.Body.String(), `"verified":true`) {
+		t.Fatalf("dev dns-check before install = %d %s, want 200 verified", devResp.Code, devResp.Body.String())
+	}
+
+	// 已安装后，无论 dev_mode 如何都必须返回 409 already installed。
+	createInstalledAdmin(t, devDB)
+	afterInstall := perform(devRouter, http.MethodPost, "/api/install/dns-check", map[string]any{
+		"domain":   "demo.test",
+		"dev_mode": true,
+	}, nil)
+	if afterInstall.Code != http.StatusConflict {
+		t.Fatalf("dns-check after install = %d %s, want 409", afterInstall.Code, afterInstall.Body.String())
+	}
+	if !strings.Contains(afterInstall.Body.String(), "already installed") {
+		t.Fatalf("dns-check after install body = %s", afterInstall.Body.String())
+	}
+}
+
+func TestInstallStatusRedactsInternalConfigForRegularUser(t *testing.T) {
+	database := httpTestDB(t)
+	createInstalledAdmin(t, database)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	regular := models.User{
+		Email:         "regular-status@example.test",
+		PasswordHash:  hash,
+		EmailVerified: true,
+		Role:          models.UserRoleUser,
+		Enabled:       true,
+	}
+	if err := database.Create(&regular).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouterWithConfig(t, database, func(cfg *config.Config) {
+		cfg.HTTPAddr = ":3000"
+		cfg.SMTPAddr = ":2525"
+		cfg.PublicBaseURL = "https://mail.example.com"
+		cfg.MailHostname = "mail.example.com"
+		cfg.ExpectedMX = "mail.example.com"
+		cfg.DatabaseDriver = "postgres"
+		cfg.DatabaseURL = "postgres://user:pass@127.0.0.1:5432/jovemail?sslmode=disable"
+		cfg.EnvPath = "/opt/jovemail/.env"
+	})
+
+	userLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    regular.Email,
+		"password": "password123",
+	}, nil)
+	if userLogin.Code != http.StatusOK {
+		t.Fatalf("user login = %d %s", userLogin.Code, userLogin.Body.String())
+	}
+	userStatus := perform(router, http.MethodGet, "/api/install/status", nil, sessionHeaders(userLogin))
+	if userStatus.Code != http.StatusOK {
+		t.Fatalf("user install status = %d %s", userStatus.Code, userStatus.Body.String())
+	}
+	var payload testEnvelope[map[string]any]
+	if err := json.Unmarshal(userStatus.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := payload.Data["deployment"]; exists {
+		t.Fatalf("regular user install status leaked deployment: %s", userStatus.Body.String())
+	}
+	cfgMap, ok := payload.Data["config"].(map[string]any)
+	if !ok {
+		t.Fatalf("regular user install status config missing: %s", userStatus.Body.String())
+	}
+	for _, forbidden := range []string{"http_addr", "smtp_addr", "database_driver", "database_url", "env_path"} {
+		if _, exists := cfgMap[forbidden]; exists {
+			t.Fatalf("regular user install status leaked config.%s: %s", forbidden, userStatus.Body.String())
+		}
+	}
+}
+
+func TestInstallWritesSecretEncryptionKeyToEnv(t *testing.T) {
+	t.Run("auto-generates 64-char hex key when absent", func(t *testing.T) {
+		database := httpTestDB(t)
+		envPath := filepath.Join(t.TempDir(), ".env")
+		router := testRouterWithConfig(t, database, func(cfg *config.Config) {
+			cfg.DevMode = false
+			cfg.EnvPath = envPath
+			cfg.SecretEncryptionKey = ""
+		})
+		resp := perform(router, http.MethodPost, "/api/install", map[string]any{
+			"admin_email":     "admin@example.com",
+			"admin_password":  "password123",
+			"database_driver": "sqlite",
+			"database_url":    ":memory:",
+			"public_base_url": "https://mail.example.com",
+			"mail_hostname":   "mail.example.com",
+			"expected_mx":     "mail.example.com",
+		}, nil)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("install = %d %s", resp.Code, resp.Body.String())
+		}
+		raw, err := os.ReadFile(envPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		match := regexp.MustCompile(`SECRET_ENCRYPTION_KEY="([^"]+)"`).FindStringSubmatch(string(raw))
+		if len(match) != 2 {
+			t.Fatalf("env missing SECRET_ENCRYPTION_KEY:\n%s", string(raw))
+		}
+		if len(match[1]) != 64 {
+			t.Fatalf("generated SECRET_ENCRYPTION_KEY len = %d, want 64", len(match[1]))
+		}
+		if _, err := hex.DecodeString(match[1]); err != nil {
+			t.Fatalf("generated SECRET_ENCRYPTION_KEY not valid hex: %v", err)
+		}
+	})
+
+	t.Run("preserves configured key", func(t *testing.T) {
+		database := httpTestDB(t)
+		envPath := filepath.Join(t.TempDir(), ".env")
+		preset := strings.Repeat("ab", 32)
+		router := testRouterWithConfig(t, database, func(cfg *config.Config) {
+			cfg.DevMode = false
+			cfg.EnvPath = envPath
+			cfg.SecretEncryptionKey = preset
+		})
+		resp := perform(router, http.MethodPost, "/api/install", map[string]any{
+			"admin_email":     "admin@example.com",
+			"admin_password":  "password123",
+			"database_driver": "sqlite",
+			"database_url":    ":memory:",
+			"public_base_url": "https://mail.example.com",
+			"mail_hostname":   "mail.example.com",
+			"expected_mx":     "mail.example.com",
+		}, nil)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("install = %d %s", resp.Code, resp.Body.String())
+		}
+		raw, err := os.ReadFile(envPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `SECRET_ENCRYPTION_KEY="`+preset+`"`) {
+			t.Fatalf("env did not preserve configured SECRET_ENCRYPTION_KEY:\n%s", string(raw))
+		}
+	})
+}
+
+func TestAdminLoginSettingsSealsSecretsAtRestAndDecryptsOnUse(t *testing.T) {
+	database := httpTestDB(t)
+	createInstalledAdmin(t, database)
+	ciph, err := secret.New("login-settings-encryption-key-0123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := &capturingMailer{}
+	cfg := config.Config{
+		DevMode:             false,
+		MailHostname:        "mail.example.com",
+		ExpectedMX:          "mail.example.com",
+		SessionSecret:       "login-settings-session-secret-0123456789",
+		InboxTokenSecret:    "login-settings-inbox-secret-0123456789",
+		SecretEncryptionKey: "login-settings-encryption-key-0123456789",
+	}
+	handler := &Handler{
+		Config:   cfg,
+		DB:       database,
+		Sessions: auth.NewSessionService(cfg.SessionSecret, database),
+		Mailer:   sender,
+		Secrets:  ciph,
+	}
+	handler.EmailWorker = emaildelivery.NewWorker(database, sender)
+	handler.EmailWorker.OnSuccess = EmailDeliverySuccessCallback(cfg)
+	router := NewRouter(handler)
+
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    "admin@example.com",
+		"password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("admin login = %d %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+
+	settingsPayload := map[string]any{
+		"turnstile_enabled":          true,
+		"turnstile_site_key":         "ts-site-key",
+		"turnstile_secret_key":       "ts-secret-plain-value",
+		"registration_open":          true,
+		"email_registration_enabled": true,
+		"email_verification_mode":    models.EmailVerificationModeSMTP,
+		"smtp_host":                  "smtp.example.com",
+		"smtp_port":                  587,
+		"smtp_security":              models.SMTPSecuritySTARTTLS,
+		"smtp_username":              "mailer",
+		"smtp_password":              "smtp-pass-plain-value",
+		"smtp_from_email":            "no-reply@example.com",
+	}
+
+	tested := perform(router, http.MethodPost, "/api/admin/login-settings/test-email", map[string]any{
+		"recipient": "owner@example.com",
+		"settings":  settingsPayload,
+	}, headers)
+	if tested.Code != http.StatusOK {
+		t.Fatalf("test email = %d %s", tested.Code, tested.Body.String())
+	}
+
+	saved := perform(router, http.MethodPatch, "/api/admin/login-settings", settingsPayload, headers)
+	if saved.Code != http.StatusOK {
+		t.Fatalf("patch login settings = %d %s", saved.Code, saved.Body.String())
+	}
+	if strings.Contains(saved.Body.String(), "ts-secret-plain-value") || strings.Contains(saved.Body.String(), "smtp-pass-plain-value") {
+		t.Fatalf("patch response leaked plaintext secrets: %s", saved.Body.String())
+	}
+
+	// 数据库必须存 AES-GCM v1: 密文，而非明文。
+	var stored models.LoginSettings
+	if err := database.First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stored.TurnstileSecretKey, "v1:") || strings.Contains(stored.TurnstileSecretKey, "ts-secret-plain-value") {
+		t.Fatalf("turnstile_secret_key not sealed in DB: %q", stored.TurnstileSecretKey)
+	}
+	if !strings.HasPrefix(stored.SMTPPassword, "v1:") || strings.Contains(stored.SMTPPassword, "smtp-pass-plain-value") {
+		t.Fatalf("smtp_password not sealed in DB: %q", stored.SMTPPassword)
+	}
+
+	// 读取管理端与公开端登录设置时，email_delivery_ready 必须因明文指纹一致仍为 true。
+	adminGet := perform(router, http.MethodGet, "/api/admin/login-settings", nil, headers)
+	if adminGet.Code != http.StatusOK || !strings.Contains(adminGet.Body.String(), `"email_delivery_ready":true`) {
+		t.Fatalf("admin get login settings = %d %s", adminGet.Code, adminGet.Body.String())
+	}
+	publicGet := perform(router, http.MethodGet, "/api/auth/login-settings", nil, nil)
+	if publicGet.Code != http.StatusOK || !strings.Contains(publicGet.Body.String(), `"email_delivery_ready":true`) {
+		t.Fatalf("public get login settings = %d %s", publicGet.Code, publicGet.Body.String())
+	}
+
+	// 使用掩码 "***" 再次触发测试邮件时，应解封密文并向 SMTP 发送真实明文密码。
+	retest := perform(router, http.MethodPost, "/api/admin/login-settings/test-email", map[string]any{
+		"recipient": "owner@example.com",
+		"settings": map[string]any{
+			"smtp_password": "***",
+		},
+	}, headers)
+	if retest.Code != http.StatusOK {
+		t.Fatalf("retest email = %d %s", retest.Code, retest.Body.String())
+	}
+	if len(sender.settings) < 2 || sender.settings[1].SMTPPassword != "smtp-pass-plain-value" {
+		t.Fatalf("retest mailer settings = %+v, want decrypted smtp password", sender.settings)
+	}
+
+	// Turnstile 校验应向 Cloudflare 发送解封后的真实明文密钥。
+	var sentTurnstileSecret string
+	originalClient := oauthHTTPClient
+	oauthHTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		rawBody, _ := io.ReadAll(req.Body)
+		var body map[string]string
+		_ = json.Unmarshal(rawBody, &body)
+		sentTurnstileSecret = body["secret"]
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"success":true}`)),
+			Request:    req,
+		}, nil
+	})}
+	defer func() { oauthHTTPClient = originalClient }()
+
+	if err := handler.verifyTurnstileIfEnabled("tok-123"); err != nil {
+		t.Fatalf("verifyTurnstileIfEnabled failed: %v", err)
+	}
+	if sentTurnstileSecret != "ts-secret-plain-value" {
+		t.Fatalf("turnstile verify secret = %q, want decrypted plaintext", sentTurnstileSecret)
+	}
 }

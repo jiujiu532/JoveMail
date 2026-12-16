@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	appdomain "jovemail/internal/domain"
 	"jovemail/internal/mailer"
 	"jovemail/internal/models"
+	"jovemail/internal/secret"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -60,8 +62,9 @@ func (h *Handler) installStatus(c *gin.Context) {
 		"public_base_url": h.Config.PublicBaseURL,
 	}
 
-	// Internal details only for authenticated users or during initial setup.
-	if currentUser(c) != nil || !installed {
+	// 仅在未安装阶段或管理员会话下暴露内部部署与数据库配置详情。
+	user := currentUser(c)
+	if !installed || (user != nil && user.Role == models.UserRoleAdmin) {
 		resp["config"].(gin.H)["http_addr"] = h.Config.HTTPAddr
 		resp["config"].(gin.H)["smtp_addr"] = h.Config.SMTPAddr
 		resp["config"].(gin.H)["database_driver"] = h.Config.DatabaseDriver
@@ -153,6 +156,12 @@ func (h *Handler) install(c *gin.Context) {
 	if !restartRequired {
 		h.Config = targetCfg
 		h.Sessions = auth.NewSessionService(targetCfg.SessionSecret, h.DB)
+		if strings.TrimSpace(targetCfg.SecretEncryptionKey) != "" {
+			if ciph, err := secret.New(targetCfg.SecretEncryptionKey); err == nil {
+				ciph.SetRejectLegacyPlaintext(!targetCfg.DevMode)
+				h.Secrets = ciph
+			}
+		}
 	}
 	response := gin.H{
 		"installed":          true,
@@ -167,17 +176,22 @@ func (h *Handler) install(c *gin.Context) {
 }
 
 func (h *Handler) installDNSCheck(c *gin.Context) {
+	if h.isInstalled() {
+		fail(c, http.StatusConflict, "already installed")
+		return
+	}
 	var input installDNSCheckInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
 	input.applyDefaults(h.Config)
-	if err := input.validate(); err != nil {
+	if err := input.validate(h.Config.DevMode); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if input.DevMode && strings.HasSuffix(input.Domain, ".test") {
+	// 仅当服务端处于 DevMode 时才允许 .test 域名跳过外部 DNS 检测。
+	if h.Config.DevMode && input.DevMode && strings.HasSuffix(input.Domain, ".test") {
 		ok(c, gin.H{
 			"verified":      true,
 			"domain":        input.Domain,
@@ -275,6 +289,7 @@ func (h *Handler) registrationCaptcha(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	settings = h.decryptLoginSettings(settings)
 	if !settings.RegistrationOpen || !loginEmailRegistrationReady(h.Config, settings) {
 		fail(c, http.StatusForbidden, "email registration is disabled")
 		return
@@ -343,6 +358,7 @@ func (h *Handler) register(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	settings = h.decryptLoginSettings(settings)
 	if !settings.RegistrationOpen || !loginEmailRegistrationReady(h.Config, settings) {
 		fail(c, http.StatusForbidden, "email registration is disabled")
 		return
@@ -751,6 +767,7 @@ func (h *Handler) loginSettings(c *gin.Context) {
 		ok(c, response)
 		return
 	}
+	settings = h.decryptLoginSettings(settings)
 	response["turnstile_enabled"] = settings.TurnstileEnabled
 	response["turnstile_site_key"] = settings.TurnstileSiteKey
 	response["passkey_enabled"] = settings.PasskeyEnabled
@@ -809,11 +826,12 @@ type installInput struct {
 	DatabasePassword string `json:"database_password"`
 	DatabaseSSLMode  string `json:"database_sslmode"`
 	FrontendDist     string `json:"frontend_dist"`
-	AdminEmail       string `json:"admin_email"`
-	AdminPassword    string `json:"admin_password"`
-	InboxTokenSecret string `json:"inbox_token_secret"`
-	SessionSecret    string `json:"session_secret"`
-	DevMode          bool   `json:"dev_mode"`
+	AdminEmail          string `json:"admin_email"`
+	AdminPassword       string `json:"admin_password"`
+	InboxTokenSecret    string `json:"inbox_token_secret"`
+	SessionSecret       string `json:"session_secret"`
+	SecretEncryptionKey string `json:"secret_encryption_key"`
+	DevMode             bool   `json:"dev_mode"`
 }
 
 type installDNSCheckInput struct {
@@ -875,6 +893,16 @@ func (i *installInput) applyDefaults(cfg config.Config) error {
 			return err
 		}
 		i.SessionSecret = secret
+	}
+	if strings.TrimSpace(i.SecretEncryptionKey) == "" {
+		i.SecretEncryptionKey = strings.TrimSpace(cfg.SecretEncryptionKey)
+	}
+	if strings.TrimSpace(i.SecretEncryptionKey) == "" {
+		key, err := randomSecretEncryptionKey()
+		if err != nil {
+			return err
+		}
+		i.SecretEncryptionKey = key
 	}
 	return nil
 }
@@ -947,6 +975,7 @@ func (i installInput) applyToConfig(cfg *config.Config) {
 	cfg.FrontendDist = i.FrontendDist
 	cfg.InboxTokenSecret = i.InboxTokenSecret
 	cfg.SessionSecret = i.SessionSecret
+	cfg.SecretEncryptionKey = strings.TrimSpace(i.SecretEncryptionKey)
 	cfg.DevMode = i.DevMode
 }
 
@@ -960,6 +989,9 @@ func (i *installInput) preserveRuntimeConfig(cfg config.Config) {
 	i.DatabaseDriver = cfg.DatabaseDriver
 	i.DatabaseURL = cfg.DatabaseURL
 	i.FrontendDist = cfg.FrontendDist
+	if strings.TrimSpace(cfg.SecretEncryptionKey) != "" {
+		i.SecretEncryptionKey = strings.TrimSpace(cfg.SecretEncryptionKey)
+	}
 	i.DevMode = cfg.DevMode
 }
 
@@ -980,7 +1012,7 @@ func (i *installDNSCheckInput) applyDefaults(cfg config.Config) {
 	}
 }
 
-func (i installDNSCheckInput) validate() error {
+func (i installDNSCheckInput) validate(serverDevMode bool) error {
 	if i.Domain == "" || !strings.Contains(i.Domain, ".") {
 		return fmt.Errorf("domain is required for DNS verification")
 	}
@@ -990,7 +1022,7 @@ func (i installDNSCheckInput) validate() error {
 	if i.ExpectedMX == "" || !strings.Contains(i.ExpectedMX, ".") {
 		return fmt.Errorf("MX target is required for DNS verification")
 	}
-	if strings.TrimSpace(i.ServerIP) == "" && !(i.DevMode && strings.HasSuffix(i.Domain, ".test")) {
+	if strings.TrimSpace(i.ServerIP) == "" && !(serverDevMode && i.DevMode && strings.HasSuffix(i.Domain, ".test")) {
 		return fmt.Errorf("server ip is required for DNS A/AAAA verification")
 	}
 	return nil
@@ -1045,6 +1077,12 @@ func runInstallMXCheck(ctx context.Context, checker appdomain.DNSChecker, host, 
 }
 
 func buildEnvFileContent(input installInput) string {
+	encryptionKey := strings.TrimSpace(input.SecretEncryptionKey)
+	if encryptionKey == "" {
+		if generated, err := randomSecretEncryptionKey(); err == nil {
+			encryptionKey = generated
+		}
+	}
 	return strings.Join([]string{
 		"HTTP_ADDR=" + quoteEnv(input.HTTPAddr),
 		"SMTP_ADDR=" + quoteEnv(input.SMTPAddr),
@@ -1058,6 +1096,7 @@ func buildEnvFileContent(input installInput) string {
 		"DEV_MODE=" + quoteEnv(fmt.Sprintf("%t", input.DevMode)),
 		"INBOX_TOKEN_SECRET=" + quoteEnv(input.InboxTokenSecret),
 		"SESSION_SECRET=" + quoteEnv(input.SessionSecret),
+		"SECRET_ENCRYPTION_KEY=" + quoteEnv(encryptionKey),
 		"",
 	}, "\n")
 }
@@ -1098,6 +1137,15 @@ func randomInstallSecret() (string, error) {
 		return "", fmt.Errorf("generate install secret: %w", err)
 	}
 	return secret, nil
+}
+
+// randomSecretEncryptionKey 生成 32 字节随机十六进制密钥（64 字符），确保向导生成的 .env 可直接用于生产重启。
+func randomSecretEncryptionKey() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate secret encryption key: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
 }
 
 func friendlyDatabaseSetupError(stage string, err error, databaseURL string) string {
@@ -1222,8 +1270,19 @@ func (h *Handler) loginSettingsOrNil() *models.LoginSettings {
 	return settings
 }
 
+// decryptLoginSettings 返回解封凭据字段后的浅拷贝，避免意外将明文回写数据库。
+func (h *Handler) decryptLoginSettings(settings *models.LoginSettings) *models.LoginSettings {
+	if settings == nil {
+		return nil
+	}
+	copied := *settings
+	copied.TurnstileSecretKey = h.openLegacyOrSealedSecret(copied.TurnstileSecretKey)
+	copied.SMTPPassword = h.openLegacyOrSealedSecret(copied.SMTPPassword)
+	return &copied
+}
+
 func (h *Handler) verifyTurnstileIfEnabled(token string) error {
-	settings := h.loginSettingsOrNil()
+	settings := h.decryptLoginSettings(h.loginSettingsOrNil())
 	if settings == nil || !settings.TurnstileEnabled {
 		return nil
 	}

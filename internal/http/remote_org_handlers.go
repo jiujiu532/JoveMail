@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -333,7 +334,7 @@ func (h *Handler) patchRemoteConnectionMeta(c *gin.Context) {
 	}
 	var req remoteConnectionMetaRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.DisplayName != nil {
@@ -346,7 +347,7 @@ func (h *Handler) patchRemoteConnectionMeta(c *gin.Context) {
 		connection.GroupID = nil
 	} else if req.GroupID != nil {
 		if err := h.validateConnectionGroup(user.ID, *req.GroupID, connection.ProviderKind); err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
+			fail(c, http.StatusBadRequest, remotePublicWriteError(err, "invalid group"))
 			return
 		}
 		connection.GroupID = req.GroupID
@@ -356,7 +357,7 @@ func (h *Handler) patchRemoteConnectionMeta(c *gin.Context) {
 	} else if req.ProxyURL != nil {
 		sealed, err := h.sealProxyURL(*req.ProxyURL)
 		if err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
+			fail(c, http.StatusBadRequest, remotePublicWriteError(err, "invalid proxy_url"))
 			return
 		}
 		connection.ProxyURLCipher = sealed
@@ -370,7 +371,7 @@ func (h *Handler) patchRemoteConnectionMeta(c *gin.Context) {
 		}
 		return nil
 	}); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, remotePublicWriteError(err, "failed to update remote connection"))
 		return
 	}
 	_ = h.DB.Preload("Tags").First(connection, connection.ID)
@@ -391,7 +392,7 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 	}
 	var req remoteBatchImportRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if len(req.Connections) == 0 {
@@ -435,7 +436,7 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 		row, err := h.createRemoteConnectionRow(user.ID, family, item)
 		if err != nil {
 			result.Status = "invalid"
-			result.Error = err.Error()
+			result.Error = remotePublicWriteError(err, "failed to create remote connection")
 			results = append(results, result)
 			continue
 		}
@@ -561,18 +562,35 @@ func (h *Handler) bulkDeleteRemoteConnections(c *gin.Context) {
 	ok(c, gin.H{"results": results})
 }
 
+// remoteClientError 表示可安全透出给客户端的校验/冲突错误；底层 DB/驱动错误不会包装为此类型。
+type remoteClientError struct {
+	message string
+}
+
+func (e remoteClientError) Error() string {
+	return e.message
+}
+
+func remotePublicWriteError(err error, fallback string) string {
+	var clientErr remoteClientError
+	if errors.As(err, &clientErr) && strings.TrimSpace(clientErr.message) != "" {
+		return clientErr.message
+	}
+	return fallback
+}
+
 func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req remoteConnectionRequest) (*models.RemoteConnection, error) {
 	kind := strings.TrimSpace(req.ProviderKind)
 	address := strings.ToLower(strings.TrimSpace(req.Address))
 	secretValue := strings.TrimSpace(req.Secret)
 	if kind == "" || address == "" || secretValue == "" {
-		return nil, fmt.Errorf("provider_kind, address and secret are required")
+		return nil, remoteClientError{message: "provider_kind, address and secret are required"}
 	}
 	if !models.IsRemoteProviderKind(kind) {
-		return nil, fmt.Errorf("unsupported provider_kind")
+		return nil, remoteClientError{message: "unsupported provider_kind"}
 	}
 	if family != "" && models.RemoteProviderFamily(kind) != family {
-		return nil, fmt.Errorf("provider_kind does not belong to requested family")
+		return nil, remoteClientError{message: "provider_kind does not belong to requested family"}
 	}
 	clientID := strings.TrimSpace(req.ClientID)
 	if kind == "microsoft_graph" || kind == "microsoft_imap" {
@@ -592,7 +610,7 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 	}
 	secretCipher, err := h.sealSecret(secretValue)
 	if err != nil {
-		return nil, err
+		return nil, remoteClientError{message: "secret encryption is unavailable"}
 	}
 	proxyCipher, err := h.sealProxyURL(req.ProxyURL)
 	if err != nil {
@@ -622,7 +640,7 @@ func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req rem
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&row).Error; err != nil {
 			if isUniqueViolation(err) {
-				return fmt.Errorf("connection address already exists for owner")
+				return remoteClientError{message: "connection address already exists for owner"}
 			}
 			return err
 		}
@@ -647,18 +665,22 @@ func (h *Handler) sealProxyURL(plain string) (string, error) {
 	}
 	// Validate template with a placeholder address so {mail} is accepted.
 	if _, err := remotesync.ExpandProxyURL(plain, "user@example.com"); err != nil {
-		return "", fmt.Errorf("invalid proxy_url")
+		return "", remoteClientError{message: "invalid proxy_url"}
 	}
-	return h.sealSecret(plain)
+	sealed, err := h.sealSecret(plain)
+	if err != nil {
+		return "", remoteClientError{message: "secret encryption is unavailable"}
+	}
+	return sealed, nil
 }
 
 func (h *Handler) validateConnectionGroup(ownerID, groupID uint, providerKind string) error {
 	var group models.RemoteConnectionGroup
 	if err := h.DB.Where("id = ? AND owner_id = ?", groupID, ownerID).First(&group).Error; err != nil {
-		return fmt.Errorf("group not found")
+		return remoteClientError{message: "group not found"}
 	}
 	if group.Family != models.RemoteProviderFamily(providerKind) {
-		return fmt.Errorf("group family does not match provider")
+		return remoteClientError{message: "group family does not match provider"}
 	}
 	return nil
 }
@@ -676,7 +698,7 @@ func (h *Handler) replaceConnectionTags(tx *gorm.DB, ownerID, connectionID uint,
 		return err
 	}
 	if int(count) != len(ids) {
-		return fmt.Errorf("one or more tags not found")
+		return remoteClientError{message: "one or more tags not found"}
 	}
 	joins := make([]models.RemoteConnectionTagJoin, 0, len(ids))
 	for _, tagID := range ids {

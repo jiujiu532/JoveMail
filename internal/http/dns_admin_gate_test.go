@@ -3,11 +3,16 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/billing"
+	"jovemail/internal/config"
+	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
+	"jovemail/internal/secret"
 )
 
 func TestDNSProviderRoutesRequireAdminSession(t *testing.T) {
@@ -146,5 +151,219 @@ func TestDNSProviderRoutesRequireAdminSession(t *testing.T) {
 	}
 	if !strings.Contains(foreign.Body.String(), "provider not found") {
 		t.Fatalf("foreign zones body = %s", foreign.Body.String())
+	}
+
+	// 管理员自身 API Key 同样不得绕过 admin 会话门禁，且不消耗额度。
+	adminKey, adminPlain, err := (auth.APIKeyService{DB: db}).CreateFor(&admin.ID, "dns-admin-key", 10, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range paths {
+		rec := perform(router, tc.method, tc.path, tc.body, map[string]string{"X-API-Key": adminPlain})
+		assertNotFound(rec.Result(), "admin api key "+tc.method+" "+tc.path, rec.Body.String())
+	}
+	var refreshedAdminKey models.APIKey
+	if err := db.First(&refreshedAdminKey, adminKey.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshedAdminKey.UsedToday != 0 || refreshedAdminKey.TotalUsed != 0 {
+		t.Fatalf("admin api key consumed quota on dns route: used_today=%d total_used=%d", refreshedAdminKey.UsedToday, refreshedAdminKey.TotalUsed)
+	}
+}
+
+func TestEpayCallbackStrictlyRejectsUnsignedAndInvalidSignatures(t *testing.T) {
+	db := billingHTTPTestDB(t)
+	billingSeedAccount(t, db, "epay-admin@example.test", models.UserRoleAdmin)
+	buyer := billingSeedAccount(t, db, "epay-buyer@example.test", models.UserRoleUser)
+	plan := billingSeedPlan(t, db, "plus", 990, true)
+
+	ciph, err := secret.New("epay-test-encryption-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedKey, err := ciph.Seal("strict-epay-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := appdb.EnsureBillingSettings(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.EpayGatewayURL = "https://pay.example.test/submit.php"
+	settings.EpayPID = "1001"
+	settings.EpayKey = sealedKey
+	settings.EpayChannel = models.EpayChannelAlipay
+	if err := db.Save(settings).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	order := models.Order{
+		OrderNo:     "ORD-EPAY-STRICT-1",
+		UserID:      buyer.ID,
+		PlanID:      plan.ID,
+		Duration:    models.OrderDurationMonthly,
+		AmountCents: 990,
+		Status:      models.OrderStatusPending,
+		Provider:    models.PaymentProviderEpay,
+	}
+	if err := db.Create(&order).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	handler := &Handler{
+		Config:   config.Config{DevMode: false, SessionSecret: "strict-session-secret-0123456789"},
+		DB:       db,
+		Sessions: auth.NewSessionService("strict-session-secret-0123456789", db),
+		Secrets:  ciph,
+	}
+	router := NewRouter(handler)
+
+	validParams := map[string]string{
+		"pid":          "1001",
+		"type":         "alipay",
+		"out_trade_no": order.OrderNo,
+		"trade_no":     "EXT-STRICT-1",
+		"trade_status": "TRADE_SUCCESS",
+		"money":        "9.90",
+	}
+	validSign := billing.SignParams(validParams, "strict-epay-secret")
+
+	badCases := []struct {
+		name   string
+		params map[string]string
+	}{
+		{
+			name: "missing sign",
+			params: map[string]string{
+				"pid": "1001", "type": "alipay", "out_trade_no": order.OrderNo,
+				"trade_no": "EXT-1", "trade_status": "TRADE_SUCCESS", "money": "9.90", "sign_type": "MD5",
+			},
+		},
+		{
+			name: "empty sign",
+			params: map[string]string{
+				"pid": "1001", "type": "alipay", "out_trade_no": order.OrderNo,
+				"trade_no": "EXT-2", "trade_status": "TRADE_SUCCESS", "money": "9.90", "sign": "", "sign_type": "MD5",
+			},
+		},
+		{
+			name: "bad sign",
+			params: map[string]string{
+				"pid": "1001", "type": "alipay", "out_trade_no": order.OrderNo,
+				"trade_no": "EXT-3", "trade_status": "TRADE_SUCCESS", "money": "9.90",
+				"sign": strings.Repeat("a", 32), "sign_type": "MD5",
+			},
+		},
+		{
+			name: "tampered money with valid signature",
+			params: map[string]string{
+				"pid": "1001", "type": "alipay", "out_trade_no": order.OrderNo,
+				"trade_no": "EXT-STRICT-1", "trade_status": "TRADE_SUCCESS", "money": "0.01",
+				"sign": validSign, "sign_type": "MD5",
+			},
+		},
+		{
+			name:   "empty query",
+			params: map[string]string{},
+		},
+	}
+
+	encode := func(m map[string]string) string {
+		values := url.Values{}
+		for k, v := range m {
+			values.Set(k, v)
+		}
+		return values.Encode()
+	}
+
+	for _, tc := range badCases {
+		rec := perform(router, http.MethodGet, "/api/callbacks/payments/epay?"+encode(tc.params), nil, nil)
+		if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != "fail" {
+			t.Fatalf("%s: status=%d body=%q, want 400 fail", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	var stillPending models.Order
+	if err := db.First(&stillPending, "order_no = ?", order.OrderNo).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stillPending.Status != models.OrderStatusPending {
+		t.Fatalf("order status = %q after invalid callbacks, want pending", stillPending.Status)
+	}
+
+	// 正确签名应通过并履约订单。
+	validParams["sign"] = validSign
+	validParams["sign_type"] = "MD5"
+	okRec := perform(router, http.MethodGet, "/api/callbacks/payments/epay?"+encode(validParams), nil, nil)
+	if okRec.Code != http.StatusOK || strings.TrimSpace(okRec.Body.String()) != "success" {
+		t.Fatalf("valid callback: status=%d body=%q, want 200 success", okRec.Code, okRec.Body.String())
+	}
+}
+
+func TestDNSChangeSetSanitizesAdapterError(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "dns-sanitize-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 无有效密文（非 DevMode 下 enc: 会被拒绝），触发 dnsAdapter 错误并验证返回不包含 secret 原文。
+	ownerID := admin.ID
+	account := models.DNSProviderAccount{
+		OwnerID:      &ownerID,
+		Provider:     "cloudflare",
+		DisplayName:  "cf-broken",
+		SecretCipher: "enc:cf_live_token_must_not_leak",
+		Enabled:      true,
+	}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	cs := models.DNSChangeSet{
+		ProviderAccountID: account.ID,
+		ZoneName:          "example.com",
+		Status:            "previewed",
+		RequestedByUserID: admin.ID,
+	}
+	if err := db.Create(&cs).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	ciph, err := secret.New("dns-sanitize-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{
+		Config:   config.Config{DevMode: false, SessionSecret: "dns-sanitize-session-0123456789"},
+		DB:       db,
+		Sessions: auth.NewSessionService("dns-sanitize-session-0123456789", db),
+		Secrets:  ciph,
+	}
+	router := NewRouter(handler)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": admin.Email, "password": "password123"}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+
+	preview := perform(router, http.MethodPost, "/api/dns-providers/"+uintPath(account.ID)+"/change-sets", map[string]any{
+		"zone_name": "example.com",
+	}, headers)
+	if preview.Code != http.StatusBadRequest {
+		t.Fatalf("preview = %d %s, want 400", preview.Code, preview.Body.String())
+	}
+	if strings.Contains(preview.Body.String(), "cf_live_token_must_not_leak") || strings.Contains(strings.ToLower(preview.Body.String()), "secret") {
+		t.Fatalf("createDNSChangeSet leaked unsanitized adapter error: %s", preview.Body.String())
+	}
+
+	applied := perform(router, http.MethodPost, "/api/dns-change-sets/"+uintPath(cs.ID)+"/apply", nil, headers)
+	if applied.Code != http.StatusBadRequest {
+		t.Fatalf("apply = %d %s, want 400", applied.Code, applied.Body.String())
+	}
+	if strings.Contains(applied.Body.String(), "cf_live_token_must_not_leak") || strings.Contains(strings.ToLower(applied.Body.String()), "secret") {
+		t.Fatalf("applyDNSChangeSet leaked unsanitized adapter error: %s", applied.Body.String())
 	}
 }

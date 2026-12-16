@@ -14,7 +14,9 @@ import (
 	"testing"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/config"
 	"jovemail/internal/models"
+	"jovemail/internal/secret"
 )
 
 func TestBindOAuthIdentityCreatesSingleProviderBinding(t *testing.T) {
@@ -835,4 +837,93 @@ func oauthTestResponse(req *http.Request, status int, body string) *http.Respons
 
 func unsignedLinuxDoIDToken(claims string) string {
 	return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+}
+
+func TestOAuthProviderClientSecretSealedAtRestAndLegacyCompatible(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{
+		Email:         "oauth-seal-admin@example.test",
+		PasswordHash:  hash,
+		EmailVerified: true,
+		Role:          models.UserRoleAdmin,
+		Enabled:       true,
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	ciph, err := secret.New("oauth-seal-key-0123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{
+		Config: config.Config{
+			DevMode:             false,
+			PublicBaseURL:       "https://mail.example.com",
+			SessionSecret:       "oauth-seal-session-secret-0123456789",
+			SecretEncryptionKey: "oauth-seal-key-0123456789",
+		},
+		DB:       db,
+		Sessions: auth.NewSessionService("oauth-seal-session-secret-0123456789", db),
+		Secrets:  ciph,
+	}
+	router := NewRouter(handler)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    admin.Email,
+		"password": "password123",
+	}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d %s", login.Code, login.Body.String())
+	}
+	headers := sessionHeaders(login)
+
+	patch := perform(router, http.MethodPatch, "/api/admin/oauth/providers/github", map[string]any{
+		"client_id":     "gh-client-id",
+		"client_secret": "gh-plain-secret-xyz",
+		"enabled":       true,
+	}, headers)
+	if patch.Code != http.StatusOK {
+		t.Fatalf("patch oauth provider = %d %s", patch.Code, patch.Body.String())
+	}
+	if strings.Contains(patch.Body.String(), "gh-plain-secret-xyz") {
+		t.Fatalf("oauth patch response leaked secret: %s", patch.Body.String())
+	}
+
+	// 数据库应存储 v1: 密文。
+	var stored models.OAuthProviderSetting
+	if err := db.First(&stored, "provider = ?", oauthProviderGitHub).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stored.ClientSecret, "v1:") || strings.Contains(stored.ClientSecret, "gh-plain-secret-xyz") {
+		t.Fatalf("oauth client_secret not sealed in DB: %q", stored.ClientSecret)
+	}
+
+	// 运行时读取应解封回真实明文。
+	eff, okCfg, err := handler.effectiveOAuthConfig(oauthProviderGitHub)
+	if err != nil || !okCfg || eff.ClientSecret != "gh-plain-secret-xyz" {
+		t.Fatalf("effectiveOAuthConfig = (%+v, %t, %v), want decrypted secret", eff, okCfg, err)
+	}
+
+	// 兼容升级前的旧版明文存量行。
+	if err := db.Model(&models.OAuthProviderSetting{}).Where("provider = ?", oauthProviderGitHub).
+		Update("client_secret", "legacy-plain-oauth-secret").Error; err != nil {
+		t.Fatal(err)
+	}
+	effLegacy, okLegacy, err := handler.effectiveOAuthConfig(oauthProviderGitHub)
+	if err != nil || !okLegacy || effLegacy.ClientSecret != "legacy-plain-oauth-secret" {
+		t.Fatalf("legacy effectiveOAuthConfig = (%+v, %t, %v), want legacy plaintext", effLegacy, okLegacy, err)
+	}
+
+	// 非 DevMode 下不得接受 enc: 明文前缀。
+	if err := db.Model(&models.OAuthProviderSetting{}).Where("provider = ?", oauthProviderGitHub).
+		Update("client_secret", "enc:dev-only-secret").Error; err != nil {
+		t.Fatal(err)
+	}
+	effEnc, okEnc, err := handler.effectiveOAuthConfig(oauthProviderGitHub)
+	if err != nil || !okEnc || effEnc.ClientSecret != "" {
+		t.Fatalf("prod enc: effectiveOAuthConfig = (%+v, %t, %v), want empty secret", effEnc, okEnc, err)
+	}
 }

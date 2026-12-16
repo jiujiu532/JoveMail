@@ -20,7 +20,16 @@ var (
 // Cipher encrypts secrets at rest using AES-GCM.
 // Key material is derived via SHA-256 from the configured secret string.
 type Cipher struct {
-	gcm cipher.AEAD
+	gcm                   cipher.AEAD
+	rejectLegacyPlaintext bool
+}
+
+// SetRejectLegacyPlaintext 控制是否拒绝明文 "enc:" 前缀回退（生产环境应开启，覆盖 HTTP/remotesync/billing 全路径）。
+func (c *Cipher) SetRejectLegacyPlaintext(reject bool) {
+	if c == nil {
+		return
+	}
+	c.rejectLegacyPlaintext = reject
 }
 
 func New(key string) (*Cipher, error) {
@@ -60,6 +69,9 @@ func (c *Cipher) Open(payload string) (string, error) {
 		return "", nil
 	}
 	if strings.HasPrefix(payload, "enc:") {
+		if c != nil && c.rejectLegacyPlaintext {
+			return "", ErrBadPayload
+		}
 		return strings.TrimPrefix(payload, "enc:"), nil
 	}
 	if c == nil || c.gcm == nil {

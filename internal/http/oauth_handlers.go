@@ -190,10 +190,26 @@ func (h *Handler) adminUpdateOAuthProvider(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "client_id and client_secret are required before enabling this provider")
 		return
 	}
+	// OAuth client_secret 经 sealSecret 加密落库，避免明文存库；未传新密钥时保留原库密文。
+	storedSecret := ""
+	secretUpdated := input.ClientSecret != nil && strings.TrimSpace(*input.ClientSecret) != "" && strings.TrimSpace(*input.ClientSecret) != "***"
+	if current.ClientSecret != "" {
+		sealed, err := h.sealSecret(current.ClientSecret)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "secret encryption is unavailable")
+			return
+		}
+		storedSecret = sealed
+	} else if !secretUpdated {
+		var existing models.OAuthProviderSetting
+		if err := h.DB.First(&existing, "provider = ?", provider).Error; err == nil && strings.TrimSpace(existing.ClientSecret) != "" {
+			storedSecret = existing.ClientSecret
+		}
+	}
 	setting := models.OAuthProviderSetting{
 		Provider:     provider,
 		ClientID:     current.ClientID,
-		ClientSecret: current.ClientSecret,
+		ClientSecret: storedSecret,
 		RedirectURL:  current.RedirectURL,
 		Enabled:      current.Enabled,
 	}
@@ -364,7 +380,7 @@ func (h *Handler) effectiveOAuthConfig(provider string) (config.OAuthProviderCon
 	if err == nil {
 		cfg = config.OAuthProviderConfig{
 			ClientID:     strings.TrimSpace(setting.ClientID),
-			ClientSecret: strings.TrimSpace(setting.ClientSecret),
+			ClientSecret: h.openLegacyOrSealedSecret(setting.ClientSecret),
 			RedirectURL:  strings.TrimSpace(setting.RedirectURL),
 			Enabled:      setting.Enabled,
 		}

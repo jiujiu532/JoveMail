@@ -3,10 +3,11 @@ package version
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
-// 只校验源码默认构建版本，不把根目录 VERSION 发行标识或 OpenAPI 协议版本算进来。
+// 校验根目录 VERSION 与源码默认构建版本及前端/OpenAPI 快照版本保持一致。
 func TestDefaultBuildVersions(t *testing.T) {
 	type metadata struct {
 		Version string `json:"version"`
@@ -32,7 +33,13 @@ func TestDefaultBuildVersions(t *testing.T) {
 			t.Fatalf("%s: %v", path, err)
 		}
 	}
+	rootVersionBytes, err := os.ReadFile("../../VERSION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootVersion := strings.TrimSpace(string(rootVersionBytes))
 	for field, got := range map[string]string{
+		"VERSION":                                    rootVersion,
 		"web/package.json version":                   web.Version,
 		"web/package-lock.json version":              lock.Version,
 		`web/package-lock.json packages[""].version`: lock.Packages[""].Version,

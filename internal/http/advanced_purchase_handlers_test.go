@@ -314,3 +314,39 @@ func TestMailPlanesPatchBuyRangeValidation(t *testing.T) {
 		t.Fatalf("patched range = %d-%d, want 2-8", planes.Data.AdvancedBuyMin, planes.Data.AdvancedBuyMax)
 	}
 }
+
+func TestPurchaseAdvancedCatalogRejectedWhenAdvancedPlaneDisabled(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "purchase-off-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	user := models.User{Email: "purchase-off-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	seedPurchaseOutlookInventory(t, db, admin.ID, user.ID)
+	enableFamilySale(t, db, models.RemoteFamilyOutlook, 24)
+	if err := db.Model(&models.SystemMailPlaneSettings{}).Where("id = ?", 1).Update("advanced_enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	handler, engine := purchaseTestHandler(t, db)
+	headers := purchaseSessionHeaders(t, handler, user)
+	resp := perform(engine, http.MethodPost, "/api/advanced-catalog/purchase", map[string]any{
+		"family": "outlook", "count": 1,
+	}, headers)
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("disabled advanced purchase = %d %s, want 409", resp.Code, resp.Body.String())
+	}
+	if !strings.Contains(resp.Body.String(), "advanced plane is disabled") {
+		t.Fatalf("disabled advanced purchase body = %s", resp.Body.String())
+	}
+	if countAssignments(t, db) != 0 {
+		t.Fatalf("disabled advanced purchase created assignments")
+	}
+}
