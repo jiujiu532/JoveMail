@@ -85,8 +85,8 @@ export function DataTable({
   emptyIcon,
   emptyAction,
   emptyTone = 'accent',
-  hiddenLabel = 'No columns selected',
-  showAllColumnsLabel = 'Show all columns',
+  hiddenLabel,
+  showAllColumnsLabel,
   loading = false,
   loadingLabel,
   loadingRowCount = 5,
@@ -107,6 +107,8 @@ export function DataTable({
   onSortChange
 }: DataTableProps) {
   const text = useText();
+  const resolvedHiddenLabel = hiddenLabel ?? text.common.noColumnsSelected;
+  const resolvedShowAllColumnsLabel = showAllColumnsLabel ?? text.common.showAllColumns;
   const hiddenColumnSet = new Set(hiddenColumnKeys);
   const visibleColumns = columns
     .map((column, index) => ({ column, index }))
@@ -132,10 +134,10 @@ export function DataTable({
 
   const renderHiddenState = () => (
     <>
-      <span>{hiddenLabel}</span>
+      <span>{resolvedHiddenLabel}</span>
       {onHiddenColumnKeysChange ? (
         <button className="data-table-empty-action" type="button" onClick={() => onHiddenColumnKeysChange([])}>
-          {showAllColumnsLabel}
+          {resolvedShowAllColumnsLabel}
         </button>
       ) : null}
     </>
@@ -188,7 +190,7 @@ export function DataTable({
                 </th>
               );
             }) : (
-              <th className="sr-only" scope="col">Columns</th>
+              <th className="sr-only" scope="col">{text.common.columns}</th>
             )}
           </tr>
         </thead>
@@ -232,8 +234,8 @@ export function DataTable({
           rows,
           visibleColumns,
           emptyContent: resolvedEmptyContent,
-          hiddenLabel,
-          showAllColumnsLabel,
+          hiddenLabel: resolvedHiddenLabel,
+          showAllColumnsLabel: resolvedShowAllColumnsLabel,
           onHiddenColumnKeysChange,
           renderHiddenState,
           state,

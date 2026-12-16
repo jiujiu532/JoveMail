@@ -1,18 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Copy, KeyRound, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { KeyRound, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataTable, DataTableViewOptions, IconButton, PaginationControls, QuotaThermometer, SegmentedTabs } from '../../../components/shared';
 import type { DataTableColumn, DataTableSortState, SegmentedTabItem } from '../../../components/shared';
 import { Button, Switch } from '../../../components/ui';
-import { copy } from '../../../lib/clipboard';
 import { formatAPIKeyExpiry, relativeTime } from '../../../lib/display';
 import { notifySuccess } from '../../../lib/feedback';
-import { cn } from '../../../lib/utils';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
-import { apiKeysQueryKey, revealApiKey, setApiKeyEnabled } from '../queries';
+import { apiKeysQueryKey, setApiKeyEnabled } from '../queries';
 import type { APIKey } from '../types';
 
 type ApiKeyStatusFilter = 'all' | 'enabled' | 'disabled';
@@ -49,7 +47,6 @@ export function ApiKeysTable({
   const queryClient = useQueryClient();
   const text = useText();
   const isZh = useAppStore((s) => s.language) === 'zh-CN';
-  const [copyingKeyId, setCopyingKeyId] = useState<number | null>(null);
   const [slowTogglingKeyIds, setSlowTogglingKeyIds] = useState<number[]>([]);
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
   const [sortState, setSortState] = useState<DataTableSortState | null>(null);
@@ -168,21 +165,6 @@ export function ApiKeysTable({
       toast.error(error.message);
     }
   });
-
-  const handleCopyKey = async (key: APIKey) => {
-    setCopyingKeyId(key.id);
-    try {
-      const data = await revealApiKey(key.id);
-      // 常规复制不撒花（仅创建密钥时庆祝）；label 省略则 burst 不带文字标签。
-      await copy(data.plain_key, {
-        toastMessage: text.apiKeys.copiedSecret
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : text.apiKeys.copyUnavailable);
-    } finally {
-      setCopyingKeyId(null);
-    }
-  };
 
   const handleToggleKey = (key: APIKey, nextEnabled: boolean, origin: HTMLElement | null) => {
     feedbackOriginRef.current = origin;
@@ -425,17 +407,12 @@ export function ApiKeysTable({
               />
             </label>,
             key.name,
-            <button
-              onClick={(event) => {
-                event.preventDefault();
-                handleCopyKey(key);
-              }}
-              disabled={copyingKeyId === key.id}
-              className={cn('key-copy', copyingKeyId === key.id && 'key-copy-loading')}
+            <code
+              className="key-copy-mask font-mono text-xs text-[var(--foreground)]"
+              title={isZh ? '密钥以哈希存储，仅创建时展示一次完整明文' : 'Keys are stored as hashes and only shown once upon creation'}
             >
-              <span className="key-copy-mask">{maskedKey}</span>
-              {copyingKeyId === key.id ? <Loader2 size={13} className="animate-spin" /> : <Copy size={13} />}
-            </button>,
+              {maskedKey}
+            </code>,
             <Switch
               size="sm"
               checked={key.enabled}

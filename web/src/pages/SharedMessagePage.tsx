@@ -17,12 +17,41 @@ import { buildEmailSrcDoc } from '../lib/emailHtml';
 import { extractCode } from '../lib/display';
 import { VerificationCodeCopyButton } from '../lib/VerificationCodeCopyButton';
 import { useText } from '../locales';
+import { useAppStore } from '../store';
 import { EmptyState, LoadingState, SenderBrandAvatar } from '../components/shared';
 import { MessageList } from './inbox/MessageList';
 import '../styles/automation.css';
 import '../styles/inbox.css';
 
 const SHARED_MAILBOX_PAGE_SIZE = 12;
+
+type PublicSharedRemoteConnectionMetadata = {
+  id: number;
+  address: string;
+  provider_kind?: string;
+  display_name?: string;
+  message_count?: number;
+  status?: string;
+  last_sync_at?: string;
+};
+
+type PublicSharedRemoteConnection = {
+  resource_type: 'remote_connection';
+  token_prefix?: string;
+  locked?: boolean;
+  expires_at?: string;
+  connection: PublicSharedRemoteConnectionMetadata;
+};
+
+type PublicSharedResource = PublicSharedResponse | PublicSharedRemoteConnection;
+
+type SharedInboxView = {
+  isRemote: boolean;
+  email: string;
+  displayName?: string;
+  providerKind?: string;
+  messageCount?: number;
+};
 
 export function SharedMessagePage({ token }: { token: string }) {
   const text = useText();
@@ -32,25 +61,26 @@ export function SharedMessagePage({ token }: { token: string }) {
 
   const shared = useQuery({
     queryKey: ['shared-resource', token, mailboxKey],
-    queryFn: () => api<PublicSharedResponse>(sharedResourcePath(token, mailboxKey)),
+    queryFn: () => api<PublicSharedResource>(sharedResourcePath(token, mailboxKey)),
     retry: false
   });
 
   const data = shared.data;
   const statusMessage = errorMessage(shared.error, text);
   const isClearingRejectedKey = Boolean(mailboxKey && isInvalidShareKeyError(shared.error));
-  const mailboxNeedsKey = data && isSharedMailbox(data) && !mailboxKey;
+  const unlockedInbox = data ? toSharedInboxView(data) : null;
+  const inboxNeedsKey = Boolean(unlockedInbox && !mailboxKey);
   const lockedData = data && isLockedShare(data)
     ? data
-    : mailboxNeedsKey
-      ? mailboxAsLocked(data)
+    : data && inboxNeedsKey
+      ? resourceAsLocked(data)
       : null;
 
   useEffect(() => {
-    if (!keyFromURL.current || !mailboxKey || !data || !isSharedMailbox(data)) return;
+    if (!keyFromURL.current || !mailboxKey || !unlockedInbox) return;
     stripShareKeyFromLocation();
     keyFromURL.current = false;
-  }, [data, mailboxKey]);
+  }, [unlockedInbox, mailboxKey]);
 
   useEffect(() => {
     if (!mailboxKey || !isInvalidShareKeyError(shared.error)) return;
@@ -70,7 +100,7 @@ export function SharedMessagePage({ token }: { token: string }) {
 
   return (
     <main className="shared-page min-h-screen bg-[var(--background)] text-[var(--foreground)]">
-      <section className={`shared-shell ${data && isSharedMailbox(data) ? 'shared-mailbox-shell' : ''}`}>
+      <section className={`shared-shell ${unlockedInbox ? 'shared-mailbox-shell' : ''}`}>
         <div className="shared-brand">
           <span className="shared-brand-mark"><Mail size={18} /></span>
           <span>JoveMail</span>
@@ -95,8 +125,8 @@ export function SharedMessagePage({ token }: { token: string }) {
             onShareKeyChange={setShareKey}
             onSubmit={submitLockedShare}
           />
-        ) : data && isSharedMailbox(data) ? (
-          <SharedMailbox token={token} data={data} accessKey={mailboxKey} />
+        ) : unlockedInbox ? (
+          <SharedMailbox token={token} inbox={unlockedInbox} accessKey={mailboxKey} />
         ) : (
           <section className="panel shared-panel">
             <EmptyState tone="error" label={text.shared.notFound} />
@@ -121,7 +151,12 @@ function LockedShare({
   onSubmit: (event: FormEvent) => void;
 }) {
   const text = useText();
-  const title = data.mailbox?.email || text.shared.sharedMailbox;
+  const isEn = useAppStore((s) => s.language) === 'en-US';
+  const isRemote = data.resource_type === 'remote_connection';
+  const defaultTitle = isRemote
+    ? (isEn ? 'Shared Remote Mailbox' : '远程邮箱分享')
+    : text.shared.sharedMailbox;
+  const title = data.mailbox?.email || defaultTitle;
   const firstMetaValue = data.mailbox?.email || '-';
   const secondMetaValue = formatCount(data.mailbox?.message_count, text.shared.unknownCount);
 
@@ -156,13 +191,18 @@ function LockedShare({
   );
 }
 
-function SharedMailbox({ token, data, accessKey }: { token: string; data: PublicSharedMailbox; accessKey: string }) {
+function SharedMailbox({ token, inbox, accessKey }: { token: string; inbox: SharedInboxView; accessKey: string }) {
   const text = useText();
+  const isEn = useAppStore((s) => s.language) === 'en-US';
   const shouldReduceMotion = useReducedMotion();
   const [selectedID, setSelectedID] = useState('');
   const [mobileStep, setMobileStep] = useState<'messages' | 'detail'>('messages');
   const emptyPulseIds = useMemo(() => new Set<string>(), []);
-  const email = data.mailbox.email;
+  const email = inbox.email;
+  const heading = inbox.isRemote
+    ? (isEn ? 'Shared Remote Mailbox' : '远程邮箱分享')
+    : text.shared.sharedMailbox;
+  const providerBadge = inbox.isRemote ? formatRemoteProviderLabel(inbox.providerKind, isEn) : '';
 
   const messages = useInfiniteQuery({
     queryKey: ['shared-mailbox-messages', token, accessKey],
@@ -193,18 +233,21 @@ function SharedMailbox({ token, data, accessKey }: { token: string; data: Public
     }
     return out;
   }, [messages.data?.pages]);
-  const total = messages.data?.pages?.[0]?.total ?? data.mailbox.message_count ?? items.length;
+  const total = messages.data?.pages?.[0]?.total ?? inbox.messageCount ?? items.length;
 
   return (
     <div className="shared-mailbox-layout">
       <section className={`panel inbox-column inbox-message-column ${mobileStep !== 'messages' ? 'inbox-drilldown-hidden' : ''}`}>
         <div className="inbox-mobile-stepbar">
-          <span>{text.shared.sharedMailbox}</span>
+          <span>{heading}</span>
         </div>
         <div className="panel-header inbox-column-header">
           <div className="min-w-0">
-            <h2>{text.shared.sharedMailbox}</h2>
-            <p className="truncate">{email}</p>
+            <div className="flex items-center gap-2">
+              <h2>{heading}</h2>
+              {providerBadge ? <span className="badge">{providerBadge}</span> : null}
+            </div>
+            <p className="truncate">{inbox.displayName && inbox.displayName !== email ? `${inbox.displayName} · ${email}` : email}</p>
           </div>
         </div>
         <div className="inbox-active-mailbox">
@@ -391,23 +434,61 @@ export function AttachmentList({ attachments }: { attachments: AttachmentMetadat
   );
 }
 
-function isLockedShare(data: PublicSharedResponse): data is PublicSharedLocked {
+function isLockedShare(data: PublicSharedResource): data is PublicSharedLocked {
   return Boolean(('locked' in data && data.locked) || ('key_required' in data && data.key_required));
 }
 
-function isSharedMailbox(data: PublicSharedResponse): data is PublicSharedMailbox {
-  return data.resource_type === 'mailbox' && 'mailbox' in data && !isLockedShare(data);
+function isSharedMailbox(data: PublicSharedResource): data is PublicSharedMailbox {
+  return data.resource_type === 'mailbox' && 'mailbox' in data && Boolean(data.mailbox) && !isLockedShare(data);
 }
 
-function mailboxAsLocked(data: PublicSharedMailbox): PublicSharedLocked {
+function isSharedRemoteConnection(data: PublicSharedResource): data is PublicSharedRemoteConnection {
+  return data.resource_type === 'remote_connection' && 'connection' in data && Boolean(data.connection) && !isLockedShare(data);
+}
+
+function toSharedInboxView(data: PublicSharedResource): SharedInboxView | null {
+  if (isSharedMailbox(data)) {
+    return {
+      isRemote: false,
+      email: data.mailbox.email,
+      messageCount: data.mailbox.message_count
+    };
+  }
+  if (isSharedRemoteConnection(data)) {
+    return {
+      isRemote: true,
+      email: data.connection.address,
+      displayName: data.connection.display_name,
+      providerKind: data.connection.provider_kind,
+      messageCount: data.connection.message_count
+    };
+  }
+  return null;
+}
+
+function resourceAsLocked(data: PublicSharedResource): PublicSharedLocked {
   return {
-    resource_type: 'mailbox',
+    resource_type: data.resource_type,
     token_prefix: data.token_prefix || '',
     key_required: true,
     locked: true,
     expires_at: data.expires_at,
-    mailbox: data.mailbox
+    mailbox: isSharedMailbox(data) ? data.mailbox : undefined
   };
+}
+
+function formatRemoteProviderLabel(providerKind: string | undefined, isEn: boolean) {
+  switch ((providerKind || '').toLowerCase()) {
+    case 'gmail_imap':
+      return 'Gmail';
+    case 'microsoft_graph':
+    case 'microsoft_imap':
+      return 'Outlook';
+    case 'generic_imap':
+      return 'IMAP';
+    default:
+      return isEn ? 'Remote' : '远程邮箱';
+  }
 }
 
 function sharedResourcePath(token: string, key: string) {

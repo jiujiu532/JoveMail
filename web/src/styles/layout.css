@@ -354,7 +354,6 @@
   transition: background-color 160ms ease, color 160ms ease;
 }
 
-.header-account-card:hover,
 .header-account-menu-item:hover {
   background: var(--soft);
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Copy, Check, ChevronDown, ChevronUp, AlertCircle } from 'lucide-react';
+import { useAppStore } from '../../store';
 import { JsonViewer } from './JsonViewer';
 
 export type ExplorerResult = {
@@ -52,6 +53,7 @@ export function ResponsePanel({
 }: ResponsePanelProps) {
   const [headersExpanded, setHeadersExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const isEn = useAppStore((s) => s.language) === 'en-US';
 
   const handleCopy = () => {
     onCopyBody?.();
@@ -95,16 +97,17 @@ export function ResponsePanel({
             </span>
 
             <button
+              type="button"
               onClick={handleCopy}
               className="inline-flex items-center gap-1 ml-auto px-2 py-1 rounded-md text-xs font-medium text-[var(--foreground)] bg-[var(--soft)] hover:bg-[var(--border)] transition-colors"
-              title="Copy response body"
+              title={isEn ? 'Copy response body' : '复制响应体'}
             >
               {copied ? (
                 <Check className="w-3.5 h-3.5" />
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
-              {copied ? 'Copied' : 'Copy'}
+              {copied ? (isEn ? 'Copied' : '已复制') : (isEn ? 'Copy' : '复制')}
             </button>
           </div>
 
@@ -112,11 +115,12 @@ export function ResponsePanel({
           {responseHeaders && Object.keys(responseHeaders).length > 0 && (
             <div className="border border-[var(--border)] rounded-lg overflow-hidden">
               <button
+                type="button"
                 onClick={() => setHeadersExpanded((v) => !v)}
                 aria-expanded={headersExpanded}
                 className="flex items-center justify-between w-full px-3 py-2 text-xs font-medium text-[var(--foreground)] bg-[var(--panel)] hover:bg-[var(--soft)] transition-colors"
               >
-                <span>Response Headers</span>
+                <span>{isEn ? 'Response Headers' : '响应头'}</span>
                 {headersExpanded ? (
                   <ChevronUp className="w-3.5 h-3.5" />
                 ) : (
@@ -145,7 +149,8 @@ export function ResponsePanel({
                 (() => {
                   try {
                     const parsed = JSON.parse(result.body);
-                    return <JsonViewer data={parsed} initiallyExpanded className="max-h-none" />;
+                    // ResponsePanel 顶栏已提供复制响应体按钮，隐藏 JsonViewer 内置复制避免重复。
+                    return <JsonViewer data={parsed} initiallyExpanded hideCopy className="max-h-none" />;
                   } catch {
                     return (
                       <pre className="whitespace-pre-wrap break-all leading-relaxed">

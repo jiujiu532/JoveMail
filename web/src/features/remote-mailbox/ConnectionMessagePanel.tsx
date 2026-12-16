@@ -32,12 +32,6 @@ import { useAppStore } from '../../store';
 import { useDebouncedValue } from './debounce';
 import { resolveLiveMessageBodyMode, resolveRemoteMessageBodyMode } from './messageBodyMode';
 import {
-  filterPreviewImported,
-  filterPreviewLive,
-  isPreviewMessageId,
-  previewImportedDetail
-} from './previewMessages';
-import {
   bulkMarkRemoteMessagesRead,
   deleteRemoteMessage,
   getRemoteMessage,
@@ -135,8 +129,6 @@ export function ConnectionMessagePanel({
   const [folder, setFolder] = useState<'all' | 'inbox' | 'junk'>('all');
   const [searchQ, setSearchQ] = useState('');
   const debouncedSearch = useDebouncedValue(searchQ);
-  const previewAvailable = import.meta.env.DEV;
-  const [previewOn, setPreviewOn] = useState(() => previewAvailable);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   // 渲染期同步重置选中态与分享条，避免连接切换时残留旧 selectedId 闪现一帧并触发无效详情请求
@@ -211,7 +203,7 @@ export function ConnectionMessagePanel({
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined)
   });
 
-  const realList = useMemo(() => {
+  const list = useMemo(() => {
     const pages = messages.data?.pages;
     if (!pages || pages.length === 0) return [];
     const seen = new Set<string>();
@@ -228,31 +220,6 @@ export function ConnectionMessagePanel({
   }, [messages.data?.pages]);
 
   const firstPage = messages.data?.pages?.[0];
-  const previewActive =
-    previewAvailable && previewOn && !messages.isLoading && !messages.isError && realList.length === 0;
-
-  const previewList = useMemo(() => {
-    if (!previewActive) return [];
-    const raw = sourceMode === 'live' ? filterPreviewLive(debouncedSearch) : filterPreviewImported(debouncedSearch);
-    if (sourceMode === 'live' && folder !== 'all') {
-      return (raw as LiveRemoteMessage[]).filter((item) => (item.folder || 'inbox').toLowerCase() === folder);
-    }
-    return raw;
-  }, [previewActive, sourceMode, debouncedSearch, folder]);
-
-  const list = previewActive ? previewList : realList;
-
-  useEffect(() => {
-    if (!previewActive) {
-      if (isPreviewMessageId(selectedId)) setSelectedId(null);
-      return;
-    }
-    const ids = list.map((item) =>
-      sourceMode === 'live' ? (item as LiveRemoteMessage).provider_message_id : (item as { id: string }).id
-    );
-    if (selectedId && ids.includes(selectedId)) return;
-    setSelectedId(ids[0] ?? null);
-  }, [previewActive, selectedId, list, sourceMode]);
 
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = messages;
 
@@ -268,7 +235,7 @@ export function ConnectionMessagePanel({
   }, [messages.isLoading, scopeKey]);
 
   useEffect(() => {
-    if (previewActive || !hasNextPage || isFetchingNextPage) return undefined;
+    if (!hasNextPage || isFetchingNextPage) return undefined;
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return undefined;
     const observer = new IntersectionObserver(
@@ -281,15 +248,13 @@ export function ConnectionMessagePanel({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [previewActive, hasNextPage, isFetchingNextPage, fetchNextPage, list.length]);
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, list.length]);
 
   const detail = useQuery({
     queryKey: remoteMailboxKeys.message(connection.id, selectedId || ''),
     queryFn: () => getRemoteMessage(family, connection.id, selectedId || ''),
-    enabled: Boolean(selectedId) && sourceMode === 'imported' && !isPreviewMessageId(selectedId)
+    enabled: Boolean(selectedId) && sourceMode === 'imported'
   });
-
-  const previewDetail = previewActive && selectedId ? previewImportedDetail(selectedId) : undefined;
 
   const selectedLive = useMemo(() => {
     if (sourceMode !== 'live' || !selectedId) return null;
@@ -310,9 +275,7 @@ export function ConnectionMessagePanel({
     enabled: Boolean(
       sourceMode === 'live' &&
       selectedLive?.has_attachments &&
-      !liveIsImap &&
-      !previewActive &&
-      !isPreviewMessageId(selectedLive?.provider_message_id)
+      !liveIsImap
     )
   });
 
@@ -394,7 +357,8 @@ export function ConnectionMessagePanel({
     onSuccess: (link) => {
       setShareLink(link);
       void queryClient.invalidateQueries({ queryKey: ['share-links'] });
-      toast.success(text.shareLinks.mailboxCreatedFromInbox);
+      // 远程连接分享不复用第一方域名邮箱文案，避免混用双平面语义
+      toast.success(language === 'en-US' ? 'Remote connection share link created' : '远程邮箱分享链接已创建');
     },
     onError: (err) => toast.error(shareErrorMessage(err, text))
   });
@@ -413,7 +377,7 @@ export function ConnectionMessagePanel({
     onError: (err: Error) => toast.error(err.message)
   });
 
-  const importedDetail = previewDetail ?? detail.data;
+  const importedDetail = detail.data;
   const selectedBodyMode = importedDetail ? resolveRemoteMessageBodyMode(importedDetail) : 'empty';
   const liveBodyMode = selectedLive ? resolveLiveMessageBodyMode(selectedLive) : 'empty';
   const noSubject = text.common.noSubject;
@@ -460,26 +424,12 @@ export function ConnectionMessagePanel({
   };
 
   const handleListScroll = (event: React.UIEvent<HTMLDivElement>) => {
-    if (previewActive || !hasNextPage || isFetchingNextPage) return;
+    if (!hasNextPage || isFetchingNextPage) return;
     const el = event.currentTarget;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
       void fetchNextPage();
     }
   };
-
-  const setPreview = (next: boolean) => {
-    setPreviewOn(next);
-    if (!next) {
-      setSelectedId(null);
-      onMobileStageChange('list');
-    }
-  };
-
-  const previewToggle = previewAvailable ? (
-    <Button variant="ghost" size="sm" onClick={() => setPreview(!previewOn)}>
-      {previewActive ? rm.previewHide : rm.previewShow}
-    </Button>
-  ) : null;
 
   const importedCode = importedDetail ? extractCode(importedDetail) : '';
   const liveCode = selectedLive
@@ -530,14 +480,14 @@ export function ConnectionMessagePanel({
           code={liveCode}
           folderBadge={folderBadgeMeta(selectedLive.folder, isZh)}
           downloadEmlHref={
-            !previewActive && !liveIsImap
+            !liveIsImap
               ? remoteLiveRawUrl(family, connection.id, selectedLive.provider_message_id)
               : undefined
           }
-          attachments={!liveIsImap && !previewActive ? liveAttachments : undefined}
-          attachmentsLoading={Boolean(selectedLive.has_attachments && !liveIsImap && !previewActive && liveAttachmentsQuery.isLoading)}
+          attachments={!liveIsImap ? liveAttachments : undefined}
+          attachmentsLoading={Boolean(selectedLive.has_attachments && !liveIsImap && liveAttachmentsQuery.isLoading)}
           hasAttachmentsFallbackLabel={
-            selectedLive.has_attachments && !liveIsImap && !previewActive && liveAttachments.length === 0
+            selectedLive.has_attachments && !liveIsImap && liveAttachments.length === 0
               ? rm.hasAttachments
               : undefined
           }
@@ -546,19 +496,15 @@ export function ConnectionMessagePanel({
       );
     }
 
-    if (previewActive && !previewDetail) return <PaneEmpty title={rm.liveNotFound} />;
-    if (!previewActive && detail.isError) return <PaneEmpty title={detail.error.message} />;
-    if (!previewActive && (detail.isLoading || !detail.data)) return <PaneEmpty title={text.common.loading} />;
-    if (!importedDetail) return <PaneEmpty title={text.common.loading} />;
+    if (detail.isError) return <PaneEmpty title={detail.error.message} />;
+    if (detail.isLoading || !importedDetail) return <PaneEmpty title={text.common.loading} />;
 
-    const attachments: MailDetailAttachment[] = !previewActive
-      ? (importedDetail.attachments || []).map((att) => ({
-          id: att.id,
-          name: att.filename || `${text.shared.attachment} ${att.sequence}`,
-          sizeBytes: att.size_bytes,
-          href: att.download_url || (att.downloadable ? remoteMessageAttachmentUrl(family, connection.id, importedDetail.id, att.id) : '')
-        }))
-      : [];
+    const attachments: MailDetailAttachment[] = (importedDetail.attachments || []).map((att) => ({
+      id: att.id,
+      name: att.filename || `${text.shared.attachment} ${att.sequence}`,
+      sizeBytes: att.size_bytes,
+      href: att.download_url || (att.downloadable ? remoteMessageAttachmentUrl(family, connection.id, importedDetail.id, att.id) : '')
+    }));
 
     return (
       <MailDetailReader
@@ -571,14 +517,14 @@ export function ConnectionMessagePanel({
         htmlContent={selectedBodyMode === 'html' ? importedDetail.html_content : undefined}
         textContent={importedDetail.text_content}
         code={importedCode}
-        downloadEmlHref={!previewActive ? remoteMessageRawUrl(family, connection.id, importedDetail.id) : undefined}
+        downloadEmlHref={remoteMessageRawUrl(family, connection.id, importedDetail.id)}
         attachments={attachments}
         attachmentsZipHref={
-          !previewActive && attachments.length > 1
+          attachments.length > 1
             ? remoteMessageAttachmentsZipUrl(family, connection.id, importedDetail.id)
             : undefined
         }
-        onDelete={canManage && !previewActive ? () => setPendingDeleteIds([importedDetail.id]) : undefined}
+        onDelete={canManage ? () => setPendingDeleteIds([importedDetail.id]) : undefined}
         deleteTitle={text.placeholders.deleteLocalCopy}
         deleteDisabled={removeMessages.isPending}
         emptyBodyLabel={rm.noBody}
@@ -590,7 +536,6 @@ export function ConnectionMessagePanel({
     <section
       className={`remote-mail-workspace ${triPane ? 'is-tri-pane' : ''}`}
       data-mobile-stage={mobileStage}
-      data-preview={previewActive ? 'on' : 'off'}
       aria-label={rm.mailAria.replace('{address}', connection.address)}
     >
       <div className={`remote-mail-list-pane ${triPane ? 'panel inbox-column inbox-message-column' : ''}`}>
@@ -725,7 +670,7 @@ export function ConnectionMessagePanel({
         </div>
 
         {/* 复选框多选批量操作栏 */}
-        {visibleCheckedCount > 0 && !previewActive ? (
+        {visibleCheckedCount > 0 ? (
           <div className="remote-mail-bulk-bar" role="region" aria-label={isZh ? '已选邮件操作' : 'Selected mail actions'}>
             <div className="remote-mail-bulk-left">
               <button
@@ -774,13 +719,6 @@ export function ConnectionMessagePanel({
           </div>
         ) : null}
 
-        {previewActive ? (
-          <div className="remote-preview-banner" role="status">
-            <span>{rm.previewBanner}</span>
-            {previewToggle}
-          </div>
-        ) : null}
-
         <div className="remote-pane-body">
           {messages.isError ? (
             <PaneEmpty title={messages.error.message} />
@@ -790,7 +728,6 @@ export function ConnectionMessagePanel({
             <PaneEmpty
               title={sourceMode === 'live' ? rm.emptyLiveTitle : rm.emptyImportedTitle}
               hint={sourceMode === 'live' ? rm.emptyLiveHint : rm.emptyImportedHint}
-              action={previewOn ? undefined : previewToggle}
             />
           ) : (
             /* 统一采用与域名邮箱一致的紧凑两行条形列表（仅左侧多一枚轻量复选框） */
@@ -844,7 +781,7 @@ export function ConnectionMessagePanel({
                       onClick={() => {
                         setSelectedId(id);
                         onMobileStageChange('detail');
-                        if (!previewActive && !seen) {
+                        if (!seen) {
                           if (!isLive || !liveIsImap) markRead.mutate(id);
                         }
                       }}
@@ -883,7 +820,7 @@ export function ConnectionMessagePanel({
                 );
               })}
 
-              {!previewActive && hasNextPage ? (
+              {hasNextPage ? (
                 <div ref={sentinelRef} className="mail-scroll-sentinel" aria-live="polite">
                   {isFetchingNextPage ? <span>{text.common.loading}</span> : null}
                 </div>

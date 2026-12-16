@@ -1,6 +1,6 @@
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CheckCircle, ChevronDown, ChevronRight, Copy, Eye, KeyRound, Loader2, Pencil, Save, Search, SearchX, Trash2, UserCog, Users } from 'lucide-react';
+import { Ban, CheckCircle, ChevronDown, ChevronRight, KeyRound, Pencil, Save, Search, SearchX, Trash2, UserCog, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import type { APIKey, PaginatedResponse, PlanDTO, SystemQuotaSettings, User } from '../api';
 import { api, patchJSON, postJSON } from '../api';
@@ -9,10 +9,9 @@ import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { useAppStore } from '../store';
 import { boolBadge, formatAPIKeyExpiry, relativeTime } from '../lib/display';
-import { copy as copyText } from '../lib/clipboard';
 import { displayName, displaySubtitle } from '../lib/userDisplay';
 import { useTableUrlState } from '../hooks/useTableUrlState';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, IconButton, InfoTip, PaginationControls, QuotaThermometer, SelectDropdown } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, InfoTip, PaginationControls, QuotaThermometer, SelectDropdown } from '../components/shared';
 import type { DataTableColumn } from '../components/shared';
 import { Switch } from '../components/ui';
 import { CreateUserDialog } from './CreateUserDialog';
@@ -600,8 +599,6 @@ function UserApiKeysPanel({ user }: { user: User }) {
   const hasActiveKeySearch = Boolean(search.trim());
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [revealedKeys, setRevealedKeys] = useState<Record<number, string>>({});
-  const [revealing, setRevealing] = useState<{ keyId: number; action: 'view' | 'copy' } | null>(null);
 
   const keys = useQuery({
     queryKey: ['users', user.id, 'api-keys', page, pageSize, deferredSearch],
@@ -624,35 +621,11 @@ function UserApiKeysPanel({ user }: { user: User }) {
     { key: 'today', header: text.apiKeys.today, align: 'center', width: '8rem', mobilePriority: 1 },
     { key: 'total', header: text.apiKeys.total, align: 'center', width: '8rem', mobilePriority: 2 },
     { key: 'expires', header: text.apiKeys.expires, width: '9rem', mobilePriority: 3 },
-    { key: 'last-used', header: text.apiKeys.lastUsed, width: '8rem', mobilePriority: 4 },
-    { key: 'actions', role: 'actions', header: text.apiKeys.actions, align: 'right', width: '6rem', hideable: false }
+    { key: 'last-used', header: text.apiKeys.lastUsed, width: '8rem', mobilePriority: 4 }
   ], [text]);
 
   const keyPage = keys.data;
   const visibleKeys = keyPage?.items || [];
-
-  const revealKey = async (key: APIKey, event: MouseEvent<Element>, action: 'view' | 'copy') => {
-    setRevealing({ keyId: key.id, action });
-    try {
-      const data = await postJSON<{ plain_key: string }>(`/api/admin/users/${user.id}/api-keys/${key.id}/reveal`, {});
-      setRevealedKeys((current) => ({ ...current, [key.id]: data.plain_key }));
-      if (action === 'copy') {
-        await copyText(data.plain_key, {
-          toastMessage: text.apiKeys.copiedSecret
-        });
-      } else {
-        toast.success(text.users.apiKeyRevealed);
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : text.apiKeys.copyUnavailable);
-    } finally {
-      setRevealing(null);
-    }
-  };
-
-  const isRevealing = (key: APIKey, action: 'view' | 'copy') => (
-    revealing?.keyId === key.id && revealing.action === action
-  );
 
   return (
     <div className="users-api-keys-detail-panel">
@@ -714,40 +687,20 @@ function UserApiKeysPanel({ user }: { user: User }) {
         retryLabel={text.common.retry}
         retryPending={keys.isFetching}
         onRetry={() => { void keys.refetch(); }}
-        rows={visibleKeys.map((key) => {
-          const plainKey = revealedKeys[key.id];
-          return {
-            key: key.id,
-            cells: [
-              key.name,
-              <div className="users-api-key-secret">
-                <code>{key.key_prefix}</code>
-                {plainKey && <code className="users-api-key-secret-full">{plainKey}</code>}
-              </div>,
-              boolBadge(key.enabled),
-              <QuotaThermometer used={key.used_today} limit={key.daily_limit} />,
-              <QuotaThermometer used={key.total_used} limit={key.total_limit} />,
-              formatAPIKeyExpiry(key.expires_at),
-              key.last_used_at ? relativeTime(key.last_used_at) : '-',
-              <div className="table-actions users-api-key-actions">
-                <IconButton
-                  title={`${text.users.viewApiKey}: ${key.name}`}
-                  onClick={(event) => revealKey(key, event, 'view')}
-                  disabled={Boolean(revealing)}
-                >
-                  {isRevealing(key, 'view') ? <Loader2 size={14} className="animate-spin" /> : <Eye size={14} />}
-                </IconButton>
-                <IconButton
-                  title={`${text.apiKeys.copySecret}: ${key.name}`}
-                  onClick={(event) => revealKey(key, event, 'copy')}
-                  disabled={Boolean(revealing)}
-                >
-                  {isRevealing(key, 'copy') ? <Loader2 size={14} className="animate-spin" /> : <Copy size={14} />}
-                </IconButton>
-              </div>
-            ]
-          };
-        })}
+        rows={visibleKeys.map((key) => ({
+          key: key.id,
+          cells: [
+            key.name,
+            <div className="users-api-key-secret">
+              <code>{key.key_prefix}</code>
+            </div>,
+            boolBadge(key.enabled),
+            <QuotaThermometer used={key.used_today} limit={key.daily_limit} />,
+            <QuotaThermometer used={key.total_used} limit={key.total_limit} />,
+            formatAPIKeyExpiry(key.expires_at),
+            key.last_used_at ? relativeTime(key.last_used_at) : '-'
+          ]
+        }))}
       />
       <PaginationControls
         className="users-api-keys-pagination"

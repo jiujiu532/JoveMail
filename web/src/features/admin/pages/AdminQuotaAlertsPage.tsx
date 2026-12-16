@@ -22,7 +22,6 @@ export function AdminQuotaAlertsPage() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
-  const setPage = useAppStore((state) => state.setPage);
   const quotaAlertsUrlState = useTableUrlState({
     defaultPageSize: 8,
     pageParam: 'quotaPage',
@@ -69,16 +68,6 @@ export function AdminQuotaAlertsPage() {
                 >
                   <RefreshCw size={15} />
                 </IconButton>
-              </div>
-              <div className="console-list-toolbar-actions">
-                <button
-                  className="btn-secondary"
-                  type="button"
-                  onClick={() => setPage('users')}
-                  aria-label={text.admin.quotaAlerts.goToUsers || text.admin.domainHealth.goToUsers}
-                >
-                  {text.admin.quotaAlerts.goToUsers || text.admin.domainHealth.goToUsers}
-                </button>
               </div>
             </div>
           </div>

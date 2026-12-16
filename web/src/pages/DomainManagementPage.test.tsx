@@ -118,6 +118,13 @@ describe('DomainManagementPage donate axis', () => {
     );
     expect(keepBtn).toBeTruthy();
     expect(container.textContent).not.toContain('管理我的 DNS 提供商');
+    // 主表工具栏不重复渲染与 h1 同名的 h2 标题
+    const h1 = container.querySelector('h1');
+    const duplicateH2 = Array.from(container.querySelectorAll('h2')).find(
+      (node) => node.textContent?.trim() === h1?.textContent?.trim()
+    );
+    expect(duplicateH2).toBeUndefined();
+    expect(container.querySelector('.domain-section-count')?.textContent).toContain('1');
   });
 
   it('keeps DNS provider entry out of the workspace domain page even for admins', async () => {

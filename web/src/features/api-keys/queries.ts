@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, patchJSON, postJSON } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
-import type { APIKey, CreateApiKeyPayload, CreateApiKeyResponse, MailboxStats, RevealApiKeyResponse } from './types';
+import type { APIKey, CreateApiKeyPayload, CreateApiKeyResponse, MailboxStats } from './types';
 
 export const apiKeysQueryKey = queryKeys.apiKeys.all;
 export const apiKeyMailboxStatsQueryKey = queryKeys.apiKeys.mailboxStats;
@@ -42,10 +42,6 @@ export function fetchApiKeyMailboxStats() {
 
 export function createApiKey(payload: CreateApiKeyPayload) {
   return postJSON<CreateApiKeyResponse>('/api/api-keys', payload);
-}
-
-export function revealApiKey(id: APIKey['id']) {
-  return postJSON<RevealApiKeyResponse>(`/api/api-keys/${id}/reveal`, {});
 }
 
 export function setApiKeyEnabled(key: APIKey, enabled: boolean) {

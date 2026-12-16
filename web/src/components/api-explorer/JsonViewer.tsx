@@ -1,8 +1,10 @@
 import React, { useCallback, useState } from 'react';
+import { useAppStore } from '../../store';
 
 export interface JsonViewerProps {
   data: unknown;
   initiallyExpanded?: boolean;
+  hideCopy?: boolean;
   className?: string;
 }
 
@@ -18,12 +20,14 @@ interface JsonNodeProps {
   value: unknown;
   isLast?: boolean;
   initiallyExpanded?: boolean;
+  isEn: boolean;
 }
 
 const JsonNode: React.FC<JsonNodeProps> = ({
   value,
   isLast = true,
   initiallyExpanded = false,
+  isEn,
 }) => {
   const [isExpanded, setIsExpanded] = useState(initiallyExpanded);
   const toggle = useCallback(() => setIsExpanded((prev) => !prev), []);
@@ -107,7 +111,7 @@ const JsonNode: React.FC<JsonNodeProps> = ({
         </button>
         {!isExpanded && (
           <span style={{ color: 'var(--muted)' }}>
-            ... {value.length} items]
+            {isEn ? `... ${value.length} items]` : `... ${value.length} 项]`}
             {!isLast && ','}
           </span>
         )}
@@ -119,6 +123,7 @@ const JsonNode: React.FC<JsonNodeProps> = ({
                   value={item}
                   isLast={index === value.length - 1}
                   initiallyExpanded={initiallyExpanded}
+                  isEn={isEn}
                 />
               </div>
             ))}
@@ -158,7 +163,7 @@ const JsonNode: React.FC<JsonNodeProps> = ({
         </button>
         {!isExpanded && (
           <span style={{ color: 'var(--muted)' }}>
-            ... {keys.length} items {'}'}
+            {isEn ? `... ${keys.length} items }` : `... ${keys.length} 项 }`}
             {!isLast && ','}
           </span>
         )}
@@ -174,6 +179,7 @@ const JsonNode: React.FC<JsonNodeProps> = ({
                   value={value[key]}
                   isLast={index === keys.length - 1}
                   initiallyExpanded={initiallyExpanded}
+                  isEn={isEn}
                 />
               </div>
             ))}
@@ -200,9 +206,11 @@ const JsonNode: React.FC<JsonNodeProps> = ({
 export const JsonViewer: React.FC<JsonViewerProps> = ({
   data,
   initiallyExpanded = false,
+  hideCopy = false,
   className = '',
 }) => {
   const [copied, setCopied] = useState(false);
+  const isEn = useAppStore((s) => s.language) === 'en-US';
 
   const handleCopy = useCallback(() => {
     let text: string;
@@ -248,18 +256,21 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({
     <div
       className={`relative max-h-96 overflow-auto rounded border border-[var(--border)] bg-[var(--panel)] p-3 ${className}`}
     >
-      <button
-        type="button"
-        onClick={handleCopy}
-        className="absolute top-2 right-2 rounded border border-[var(--border)] bg-[var(--soft)] px-2 py-1 text-xs text-[var(--foreground)] transition-colors hover:bg-[var(--background)]"
-      >
-        {copied ? 'Copied!' : 'Copy'}
-      </button>
-      <div className="pr-14 font-mono text-xs">
+      {!hideCopy && (
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="absolute top-2 right-2 rounded border border-[var(--border)] bg-[var(--soft)] px-2 py-1 text-xs text-[var(--foreground)] transition-colors hover:bg-[var(--background)]"
+        >
+          {copied ? (isEn ? 'Copied' : '已复制') : (isEn ? 'Copy' : '复制')}
+        </button>
+      )}
+      <div className={`${hideCopy ? '' : 'pr-14 '}font-mono text-xs`}>
         <JsonNode
           value={data}
           isLast={true}
           initiallyExpanded={initiallyExpanded}
+          isEn={isEn}
         />
       </div>
     </div>

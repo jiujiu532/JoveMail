@@ -24,6 +24,19 @@ const SHARE_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 type ShareStatusFilter = 'all' | 'active' | 'inactive';
 
+type RemoteConnectionShareSummary = {
+  id?: number;
+  address?: string;
+  provider_kind?: string;
+  display_name?: string;
+};
+
+type ShareLinkWithRemote = ShareLinkDTO & {
+  remote_connection_id?: number;
+  remote_connection_address?: string;
+  remote_connection?: RemoteConnectionShareSummary;
+};
+
 export function shareErrorMessage(error: unknown, text: ReturnType<typeof useText>) {
   const message = error instanceof Error ? error.message : '';
   if (message === 'mailbox_id is required') return text.shareLinks.mailboxIdRequired;
@@ -52,16 +65,16 @@ export function ShareLinksPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<ShareStatusFilter>('all');
   const [createOpen, setCreateOpen] = useState(false);
-  const [logsTarget, setLogsTarget] = useState<ShareLinkDTO | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<ShareLinkDTO | null>(null);
-  const [rotateTarget, setRotateTarget] = useState<ShareLinkDTO | null>(null);
-  const [oneTimeLink, setOneTimeLink] = useState<ShareLinkDTO | null>(null);
+  const [logsTarget, setLogsTarget] = useState<ShareLinkWithRemote | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ShareLinkWithRemote | null>(null);
+  const [rotateTarget, setRotateTarget] = useState<ShareLinkWithRemote | null>(null);
+  const [oneTimeLink, setOneTimeLink] = useState<ShareLinkWithRemote | null>(null);
   const [dissolveTarget, setDissolveTarget] = useState<HTMLElement | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const links = useQuery({
     queryKey: ['share-links', page, pageSize],
-    queryFn: () => api<PaginatedResponse<ShareLinkDTO>>(`/api/share-links?page=${page}&per_page=${pageSize}`),
+    queryFn: () => api<PaginatedResponse<ShareLinkWithRemote>>(`/api/share-links?page=${page}&per_page=${pageSize}`),
     retry: false
   });
   const [mountNow] = useState(() => Date.now());
@@ -93,18 +106,18 @@ export function ShareLinksPage() {
       if (statusFilter === 'active' && !active) return false;
       if (statusFilter === 'inactive' && active) return false;
       if (!normalizedSearch) return true;
-      const target = shareTargetText(link, text).toLowerCase();
-      const email = (link.mailbox_email || '').toLowerCase();
+      const target = shareTargetText(link, text, isZh).toLowerCase();
+      const email = (link.mailbox_email || link.remote_connection?.address || link.remote_connection_address || '').toLowerCase();
       const token = (link.token_prefix || '').toLowerCase();
-      const mailboxId = link.mailbox_id ? String(link.mailbox_id) : '';
+      const resourceId = link.mailbox_id ? String(link.mailbox_id) : (link.remote_connection_id ? String(link.remote_connection_id) : '');
       return (
         target.includes(normalizedSearch) ||
         email.includes(normalizedSearch) ||
         token.includes(normalizedSearch) ||
-        mailboxId.includes(normalizedSearch)
+        resourceId.includes(normalizedSearch)
       );
     });
-  }, [list, normalizedSearch, nowMs, statusFilter, text]);
+  }, [isZh, list, normalizedSearch, nowMs, statusFilter, text]);
 
   const hasActiveFilter = Boolean(normalizedSearch) || statusFilter !== 'all';
   const resetFilters = () => {
@@ -442,7 +455,7 @@ export function ShareLinksPage() {
                         aria-label={`${isZh ? '选择分享链接' : 'Select share link'} ${link.token_prefix}`}
                       />
                     </label>,
-                    shareTarget(link, text),
+                    shareTarget(link, text, isZh),
                     <code className="automation-code">{link.token_prefix}</code>,
                     shareStatus(link, text, nowMs),
                     link.key_set ? text.common.yes : text.common.no,
@@ -715,8 +728,9 @@ export function OneTimeLinkCard({ link, onClose }: { link: ShareLinkDTO; onClose
   );
 }
 
-function ShareAccessLogsModal({ link, onClose }: { link: ShareLinkDTO; onClose: () => void }) {
+function ShareAccessLogsModal({ link, onClose }: { link: ShareLinkWithRemote; onClose: () => void }) {
   const text = useText();
+  const isZh = useAppStore((s) => s.language) === 'zh-CN';
   const [page, setPage] = useState(1);
   const logs = useQuery({
     queryKey: ['share-link-access-logs', link.id, page],
@@ -733,7 +747,7 @@ function ShareAccessLogsModal({ link, onClose }: { link: ShareLinkDTO; onClose: 
         <div className="modal-header">
           <div>
             <h2 id="share-access-logs-title">{text.shareLinks.accessLogsTitle}</h2>
-            <p id="share-access-logs-desc">{shareTargetText(link, text)}</p>
+            <p id="share-access-logs-desc">{shareTargetText(link, text, isZh)}</p>
           </div>
           <IconButton title={text.common.close} onClick={onClose}>
             <X size={16} />
@@ -801,19 +815,54 @@ function shareStatus(link: ShareLinkDTO, text: ReturnType<typeof useText>, nowMs
   return <span className="status-pill status-ok">{text.shareLinks.active}</span>;
 }
 
-function shareTarget(link: ShareLinkDTO, text: ReturnType<typeof useText>) {
+function formatRemoteProviderBadge(providerKind: string | undefined, isZh: boolean) {
+  switch ((providerKind || '').toLowerCase()) {
+    case 'gmail_imap':
+      return 'Gmail';
+    case 'microsoft_graph':
+    case 'microsoft_imap':
+      return 'Outlook';
+    case 'generic_imap':
+      return 'IMAP';
+    default:
+      return isZh ? '远程邮箱' : 'Remote';
+  }
+}
+
+function shareTarget(link: ShareLinkWithRemote, text: ReturnType<typeof useText>, isZh: boolean) {
+  if (link.resource_type === 'remote_connection') {
+    const connId = link.remote_connection?.id || link.remote_connection_id;
+    const providerLabel = formatRemoteProviderBadge(link.remote_connection?.provider_kind, isZh);
+    const meta = [connId ? `#${connId}` : '', link.remote_connection?.display_name || ''].filter(Boolean).join(' · ');
+    return (
+      <div className="admin-domain-cell">
+        <b>{shareTargetText(link, text, isZh)}</b>
+        <small className="inline-flex items-center gap-1.5">
+          <span className="badge">{providerLabel}</span>
+          {meta ? <span>{meta}</span> : null}
+        </small>
+      </div>
+    );
+  }
   const detail = link.resource_type === 'mailbox' && link.mailbox_id ? `#${link.mailbox_id}` : '';
   return (
     <div className="admin-domain-cell">
-      <b>{shareTargetText(link, text)}</b>
+      <b>{shareTargetText(link, text, isZh)}</b>
       {detail && <small>{detail}</small>}
     </div>
   );
 }
 
-function shareTargetText(link: ShareLinkDTO, text: ReturnType<typeof useText>) {
+function shareTargetText(link: ShareLinkWithRemote, text: ReturnType<typeof useText>, isZh: boolean) {
   if (link.resource_type === 'mailbox') {
     return link.mailbox_email || (link.mailbox_id ? `${text.shareLinks.mailbox} #${link.mailbox_id}` : text.shareLinks.mailbox);
+  }
+  if (link.resource_type === 'remote_connection') {
+    const addr = link.remote_connection?.address || link.remote_connection_address;
+    if (addr) return addr;
+    const connId = link.remote_connection?.id || link.remote_connection_id;
+    const fallback = isZh ? '远程邮箱' : 'Remote mailbox';
+    return connId ? `${fallback} #${connId}` : fallback;
   }
   return text.shareLinks.unsupportedResource;
 }

@@ -172,4 +172,45 @@ describe('ExternalAccountsPage', () => {
     expect(importButtons.length).toBe(1);
     expect(container.textContent).toContain('还没有导入 Outlook 账号');
   });
+
+  it('hides go-to-advanced button when advanced plane is closed or no families are enabled, and uses clean disabled copy', async () => {
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: true,
+      advanced_enabled: false,
+      public_enabled: true,
+      families: [
+        { family: 'outlook', sell_enabled: false, bind_enabled: true, reclaim_hours: 24 },
+        { family: 'gmail', sell_enabled: false, bind_enabled: false, reclaim_hours: 0 }
+      ]
+    });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <ExternalAccountsPage />
+        </QueryClientProvider>
+      );
+    });
+    expect(container.textContent).not.toContain('去高级邮箱读信');
+
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: true,
+      advanced_enabled: true,
+      public_enabled: true,
+      families: [
+        { family: 'outlook', sell_enabled: false, bind_enabled: false, reclaim_hours: 24 },
+        { family: 'gmail', sell_enabled: false, bind_enabled: false, reclaim_hours: 0 }
+      ]
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <ExternalAccountsPage />
+        </QueryClientProvider>
+      );
+    });
+    expect(container.textContent).not.toContain('去高级邮箱读信');
+    expect(container.textContent).not.toContain('号池与平台管理');
+    expect(container.textContent).toContain('请联系管理员在管理后台开启外部自绑接入后再使用');
+  });
 });

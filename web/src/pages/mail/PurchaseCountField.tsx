@@ -77,7 +77,7 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
       {inlineAction ? (
         <div className="public-inline-order-row">
           <label className="public-inline-count" title={domain ? text.inbox.buyCount : labels.buyCount}>
-            <span className="public-inline-count-tag">{domain ? text.inbox.buyCount : '数量'}</span>
+            <span className="public-inline-count-tag">{domain ? text.inbox.buyCount : labels.buyCount}</span>
             {countInput}
           </label>
           {inlineAction}
@@ -85,7 +85,7 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
       ) : pairField && compactPair ? (
         <div className="inbox-composer-metrics-row">
           <label className="public-inline-count" title={domain ? text.inbox.buyCount : labels.buyCount}>
-            <span className="public-inline-count-tag">{domain ? text.inbox.buyCount : '数量'}</span>
+            <span className="public-inline-count-tag">{domain ? text.inbox.buyCount : labels.buyCount}</span>
             {countInput}
           </label>
           {pairField}

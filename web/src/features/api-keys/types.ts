@@ -13,7 +13,3 @@ export type CreateApiKeyResponse = {
   api_key: APIKey;
   plain_key: string;
 };
-
-export type RevealApiKeyResponse = {
-  plain_key: string;
-};

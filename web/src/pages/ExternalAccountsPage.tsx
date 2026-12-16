@@ -161,7 +161,7 @@ export function ExternalAccountsPage() {
             emptyDescOutlook: '点击上方「导入账号」或「批量导入」接入凭据，也可通过「刷新凭证」一键换取令牌。',
             emptyDescGmail: '点击上方「导入账号」或「批量导入」接入 Gmail 应用专用密码或 IMAP 凭据。',
             disabledTitle: '管理员暂未开启外部邮箱服务',
-            disabledDesc: '请联系管理员在后台「号池与平台管理」中开启外部自绑接入后再使用。',
+            disabledDesc: '请联系管理员在管理后台开启外部自绑接入后再使用。',
             tabsAria: '外部邮箱服务切换',
             toolbarAria: '外部邮箱筛选与操作工具栏'
           }
@@ -504,14 +504,16 @@ export function ExternalAccountsPage() {
                 onValueChange={(value) => setSelectedFamily(value as RemoteFamily)}
               />
             ) : null}
-            <Button
-              variant="secondary"
-              size="sm"
-              trailingIcon={<ArrowRight size={14} />}
-              onClick={() => setPage('advanced-mailboxes')}
-            >
-              {labels.goReadAdvanced}
-            </Button>
+            {mailPlanes.data?.advanced_enabled !== false && Boolean(activeFamily) ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                trailingIcon={<ArrowRight size={14} />}
+                onClick={() => setPage('advanced-mailboxes')}
+              >
+                {labels.goReadAdvanced}
+              </Button>
+            ) : null}
           </div>
         </header>
 

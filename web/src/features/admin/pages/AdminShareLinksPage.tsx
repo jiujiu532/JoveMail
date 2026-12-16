@@ -22,6 +22,17 @@ type AdminShareFilters = {
   status: (typeof ADMIN_SHARE_STATUS_OPTIONS)[number];
 };
 
+type AdminShareLinkWithRemote = AdminShareLinkDTO & {
+  remote_connection_id?: number;
+  remote_connection_address?: string;
+  remote_connection?: {
+    id?: number;
+    address?: string;
+    provider_kind?: string;
+    display_name?: string;
+  };
+};
+
 const DEFAULT_ADMIN_SHARE_FILTERS: AdminShareFilters = {
   status: 'all'
 };
@@ -39,9 +50,9 @@ export function AdminShareLinksPanel() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
-  const [logsTarget, setLogsTarget] = useState<AdminShareLinkDTO | null>(null);
-  const [revokeTarget, setRevokeTarget] = useState<AdminShareLinkDTO | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<AdminShareLinkDTO | null>(null);
+  const [logsTarget, setLogsTarget] = useState<AdminShareLinkWithRemote | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<AdminShareLinkWithRemote | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminShareLinkWithRemote | null>(null);
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
   const shareUrlState = useTableUrlState<AdminShareFilters>({
     defaultPageSize: 10,
@@ -79,7 +90,7 @@ export function AdminShareLinksPanel() {
   };
   const links = useQuery({
     queryKey: queryKeys.admin.shareLinks(page, pageSize, search, filters),
-    queryFn: () => api<PaginatedResponse<AdminShareLinkDTO>>(`/api/admin/share-links?${buildAdminShareLinksQuery(search, filters, page, pageSize)}`),
+    queryFn: () => api<PaginatedResponse<AdminShareLinkWithRemote>>(`/api/admin/share-links?${buildAdminShareLinksQuery(search, filters, page, pageSize)}`),
     retry: false,
     staleTime: 30_000
   });
@@ -225,11 +236,11 @@ export function AdminShareLinksPanel() {
             showAllColumnsLabel={text.common.showAllColumns}
             rows={list.map((link) => {
               const rowPending = revokingLinkId === link.id || deletingLinkId === link.id;
-              const target = shareTargetText(link, text);
+              const target = shareTargetText(link, text, isZh);
               return {
                 key: link.id,
                 cells: [
-                  shareTarget(link, text),
+                  shareTarget(link, text, isZh),
                   ownerTarget(link, text),
                   <code className="automation-code">{link.token_prefix}</code>,
                   shareStatus(link, text),
@@ -270,7 +281,7 @@ export function AdminShareLinksPanel() {
       <ConfirmModal
         open={revokeTarget !== null}
         title={text.shareLinks.revoke}
-        description={revokeTarget ? text.admin.shareLinks.revokeConfirm.replace('{target}', shareTargetText(revokeTarget, text)) : ''}
+        description={revokeTarget ? text.admin.shareLinks.revokeConfirm.replace('{target}', shareTargetText(revokeTarget, text, isZh)) : ''}
         confirmText={text.shareLinks.revoke}
         cancelText={text.common.cancel}
         danger
@@ -283,7 +294,7 @@ export function AdminShareLinksPanel() {
       <ConfirmModal
         open={deleteTarget !== null}
         title={text.shareLinks.deleteLink}
-        description={deleteTarget ? text.admin.shareLinks.deleteConfirm.replace('{target}', shareTargetText(deleteTarget, text)) : ''}
+        description={deleteTarget ? text.admin.shareLinks.deleteConfirm.replace('{target}', shareTargetText(deleteTarget, text, isZh)) : ''}
         confirmText={text.shareLinks.deleteLink}
         cancelText={text.common.cancel}
         danger
@@ -297,7 +308,7 @@ export function AdminShareLinksPanel() {
   );
 }
 
-function AdminShareAccessLogsModal({ link, onClose }: { link: AdminShareLinkDTO; onClose: () => void }) {
+function AdminShareAccessLogsModal({ link, onClose }: { link: AdminShareLinkWithRemote; onClose: () => void }) {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const [page, setPage] = useState(1);
@@ -316,7 +327,7 @@ function AdminShareAccessLogsModal({ link, onClose }: { link: AdminShareLinkDTO;
       <div className="modal-header">
         <div>
           <h2 id="admin-share-access-logs-title">{text.shareLinks.accessLogsTitle}</h2>
-          <p id="admin-share-access-logs-desc">{shareTargetText(link, text)}</p>
+          <p id="admin-share-access-logs-desc">{shareTargetText(link, text, isZh)}</p>
         </div>
         <IconButton title={text.common.close} onClick={onClose}>
           <X size={16} />
@@ -384,18 +395,52 @@ function ownerTarget(link: AdminShareLinkDTO, text: ReturnType<typeof useText>) 
   );
 }
 
-function shareTarget(link: AdminShareLinkDTO, text: ReturnType<typeof useText>) {
+function formatAdminRemoteProviderBadge(providerKind: string | undefined, isZh: boolean) {
+  switch ((providerKind || '').toLowerCase()) {
+    case 'gmail_imap':
+      return 'Gmail';
+    case 'microsoft_graph':
+    case 'microsoft_imap':
+      return 'Outlook';
+    case 'generic_imap':
+      return 'IMAP';
+    default:
+      return isZh ? '远程邮箱' : 'Remote';
+  }
+}
+
+function shareTarget(link: AdminShareLinkWithRemote, text: ReturnType<typeof useText>, isZh: boolean) {
+  if (link.resource_type === 'remote_connection') {
+    const connId = link.remote_connection?.id || link.remote_connection_id;
+    const providerLabel = formatAdminRemoteProviderBadge(link.remote_connection?.provider_kind, isZh);
+    return (
+      <div className="admin-domain-cell">
+        <b>{shareTargetText(link, text, isZh)}</b>
+        <small className="inline-flex items-center gap-1.5">
+          <span className="badge">{providerLabel}</span>
+          <span>{connId ? `#${connId}` : '-'}</span>
+        </small>
+      </div>
+    );
+  }
   return (
     <div className="admin-domain-cell">
-      <b>{shareTargetText(link, text)}</b>
+      <b>{shareTargetText(link, text, isZh)}</b>
       <small>{link.mailbox_id ? `#${link.mailbox_id}` : '-'}</small>
     </div>
   );
 }
 
-function shareTargetText(link: AdminShareLinkDTO, text: ReturnType<typeof useText>) {
+function shareTargetText(link: AdminShareLinkWithRemote, text: ReturnType<typeof useText>, isZh: boolean) {
   if (link.resource_type === 'mailbox') {
     return link.mailbox_email || (link.mailbox_id ? `${text.shareLinks.mailbox} #${link.mailbox_id}` : text.shareLinks.mailbox);
+  }
+  if (link.resource_type === 'remote_connection') {
+    const addr = link.remote_connection?.address || link.remote_connection_address;
+    if (addr) return addr;
+    const connId = link.remote_connection?.id || link.remote_connection_id;
+    const fallback = isZh ? '远程邮箱' : 'Remote mailbox';
+    return connId ? `${fallback} #${connId}` : fallback;
   }
   return text.shareLinks.unsupportedResource;
 }

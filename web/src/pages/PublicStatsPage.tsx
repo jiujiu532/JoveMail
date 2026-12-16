@@ -214,15 +214,15 @@ export function PublicStatsPage({ signedIn }: { signedIn?: boolean }) {
               </div>
               <aside className="public-stats-trend-summary" aria-label={activeMetric.label}>
                 <div className="public-stats-summary-row">
-                  <span>7D</span>
+                  <span>{text.stats.summary7d}</span>
                   <b>{loading ? '—' : activeMetric.total.toLocaleString()}</b>
                 </div>
                 <div className="public-stats-summary-row">
-                  <span>AVG</span>
+                  <span>{text.stats.summaryAvg}</span>
                   <b>{loading ? '—' : formatCompactAvg(avg7d)}</b>
                 </div>
                 <div className="public-stats-summary-row">
-                  <span>PEAK</span>
+                  <span>{text.stats.summaryPeak}</span>
                   <b>{loading ? '—' : peak7d.toLocaleString()}</b>
                 </div>
               </aside>

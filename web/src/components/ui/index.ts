@@ -6,7 +6,7 @@ export { Input } from './input';
 export type { InputProps, InputSize } from './input';
 export { PageHeader } from './page-header';
 export type { PageHeaderProps } from './page-header';
-export { Panel, PanelContent, PanelDescription, PanelFooter, PanelHeader, PanelTitle } from './panel';
+export { Panel } from './panel';
 export type { PanelPadding, PanelProps, PanelTone } from './panel';
 export { Switch } from './switch';
 export type { SwitchProps, SwitchSize } from './switch';

@@ -335,7 +335,6 @@ export function DomainManagementPage({ user }: { user: User }) {
             )}
           >
             <div className="admin-table-toolbar-copy domain-section-copy">
-              <h2>{text.domains.manageTitle}</h2>
               <span className="domain-section-count">{managedDomains.length} {text.domains.domain}</span>
             </div>
           </DataTableToolbar>

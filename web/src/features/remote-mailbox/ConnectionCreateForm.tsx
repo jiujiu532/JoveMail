@@ -57,13 +57,13 @@ export function ConnectionCreateForm({
       <div className="automation-form-grid">
         <label className="api-key-field">
           <span className="field-label-with-tip">
-            Provider
+            {copy.providerLabel}
             <InfoTip text={providerMeta?.hint || copy.providerHintFallback} />
           </span>
           <SelectDropdown
             className="form-select-dropdown"
             value={providerKind}
-            ariaLabel="Provider"
+            ariaLabel={copy.providerLabel}
             onChange={(next) => {
               const matched = family.providers.find((item) => item.value === next);
               if (!matched) return;
@@ -128,7 +128,7 @@ export function ConnectionCreateForm({
               className="input mono-input"
               value={clientId}
               onChange={(event) => onClientIdChange(event.target.value)}
-              placeholder="Azure / Microsoft app client_id"
+              placeholder={copy.clientIdPlaceholder}
               autoComplete="off"
             />
           </label>
@@ -152,7 +152,7 @@ export function ConnectionCreateForm({
         {config.supportsCredentialsUpdate ? (
           <>
             <label className="api-key-field">
-              <span>Scopes</span>
+              <span>{copy.scopes}</span>
               <input className="input mono-input" value={scopes} onChange={(event) => onScopesChange(event.target.value)} />
             </label>
             <label className="api-key-field">

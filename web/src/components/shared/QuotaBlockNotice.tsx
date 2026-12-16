@@ -1,4 +1,5 @@
 import { CircleAlert, X } from 'lucide-react';
+import { useText } from '../../locales';
 
 export type QuotaBlockNoticeAction = {
   label: string;
@@ -14,6 +15,7 @@ export function QuotaBlockNotice({
   actions?: QuotaBlockNoticeAction[];
   onDismiss?: () => void;
 }) {
+  const text = useText();
   return (
     <div className="quota-block-notice" role="alert">
       <CircleAlert size={15} className="quota-block-notice-icon" aria-hidden="true" />
@@ -28,7 +30,7 @@ export function QuotaBlockNotice({
         </span>
       )}
       {onDismiss && (
-        <button className="quota-block-notice-dismiss" type="button" aria-label="dismiss" onClick={onDismiss}>
+        <button className="quota-block-notice-dismiss" type="button" aria-label={text.common.dismiss} onClick={onDismiss}>
           <X size={14} />
         </button>
       )}

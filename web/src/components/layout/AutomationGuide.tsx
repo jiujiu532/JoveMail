@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, CircleHelp, X } from 'lucide-react';
+import { mailPlaneNavFlags, useMailPlanes } from '../../hooks/useMailPlanes';
 import { AUTOMATION_GUIDE_KEY, automationGuideSteps } from '../../lib/automationHelp';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
@@ -43,25 +44,35 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   const followPages = useRef(false);
   const pinnedPage = useRef<Page | null>(null);
 
+  const mailPlanes = useMailPlanes();
+  const { domainEnabled, advancedEnabled, publicEnabled } = mailPlaneNavFlags(mailPlanes.data);
+
   const steps = useMemo(
     () =>
-      automationGuideSteps.map((item) => {
-        switch (item.id) {
-          case 'extractor-rules':
-            return { ...item, title: text.automationGuide.extractorTitle, body: text.automationGuide.extractorBody };
-          case 'external-accounts':
-            return { ...item, title: text.automationGuide.externalTitle, body: text.automationGuide.externalBody };
-          case 'advanced-mailboxes':
-            return { ...item, title: text.automationGuide.advancedTitle, body: text.automationGuide.advancedBody };
-          case 'api-keys':
-            return { ...item, title: text.automationGuide.apiKeysTitle, body: text.automationGuide.apiKeysBody };
-          default:
-            return item;
-        }
-      }),
-    [text]
+      automationGuideSteps
+        .filter((item) => {
+          // 过滤已关闭邮件平面对应的引导步骤，避免引导跳转到不可用页面。
+          if (item.page === 'inbox' && !domainEnabled) return false;
+          if (item.page === 'advanced-mailboxes' && !advancedEnabled) return false;
+          if (item.page === 'public-mailboxes' && !publicEnabled) return false;
+          return true;
+        })
+        .map((item) => {
+          switch (item.id) {
+            case 'extractor-rules':
+              return { ...item, title: text.automationGuide.extractorTitle, body: text.automationGuide.extractorBody };
+            case 'external-accounts':
+              return { ...item, title: text.automationGuide.externalTitle, body: text.automationGuide.externalBody };
+            case 'advanced-mailboxes':
+              return { ...item, title: text.automationGuide.advancedTitle, body: text.automationGuide.advancedBody };
+            case 'api-keys':
+              return { ...item, title: text.automationGuide.apiKeysTitle, body: text.automationGuide.apiKeysBody };
+          }
+        }),
+    [advancedEnabled, domainEnabled, publicEnabled, text]
   );
-  const current = steps[Math.min(step, steps.length - 1)];
+  const safeStep = steps.length > 0 ? Math.min(step, steps.length - 1) : 0;
+  const current = steps.length > 0 ? steps[safeStep] : undefined;
 
   const close = (persist: boolean) => {
     if (persist) markDone();
@@ -71,10 +82,11 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   };
 
   const moveToStep = (index: number, hijack: boolean) => {
+    if (steps.length === 0) return;
     const next = Math.min(Math.max(index, 0), steps.length - 1);
     const target = steps[next];
     if (hijack && target?.page) {
-      setPage(target.page as Page);
+      setPage(target.page);
       // 用户保留草稿时立即结束本次重播，后续换页不再抢回引导目标。
       if (useAppStore.getState().page !== target.page) {
         close(false);
@@ -134,7 +146,7 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
 
   if (!isVisible || !current) return null;
 
-  const isLast = step >= steps.length - 1;
+  const isLast = safeStep >= steps.length - 1;
 
   return (
     <TourSpotlight
@@ -151,7 +163,7 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
         <div className="automation-guide-badge">
           <CircleHelp size={15} />
           {text.automationGuide.badge
-            .replace('{current}', String(step + 1))
+            .replace('{current}', String(safeStep + 1))
             .replace('{total}', String(steps.length))}
         </div>
         <button type="button" className="btn-ghost automation-guide-close" onClick={() => close(true)} aria-label={text.common.close}>
@@ -162,7 +174,7 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
       <p className="automation-guide-body">{current.body}</p>
       <div className="automation-guide-dots" aria-hidden>
         {steps.map((s, i) => (
-          <span key={s.id} className={`automation-guide-dot ${i === step ? 'is-active' : i < step ? 'is-done' : ''}`} />
+          <span key={s.id} className={`automation-guide-dot ${i === safeStep ? 'is-active' : i < safeStep ? 'is-done' : ''}`} />
         ))}
       </div>
       <div className="automation-guide-actions">
@@ -170,8 +182,8 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
           {text.automationGuide.skip}
         </button>
         <div className="automation-guide-actions-right">
-          {step > 0 ? (
-            <button type="button" className="btn-secondary" onClick={() => moveToStep(step - 1, true)}>
+          {safeStep > 0 ? (
+            <button type="button" className="btn-secondary" onClick={() => moveToStep(safeStep - 1, true)}>
               {text.automationGuide.prev}
             </button>
           ) : null}

@@ -39,7 +39,7 @@ export function AdminPageFrame({
   return (
     <div className="admin-page grid gap-4">
       {breadcrumbs && breadcrumbs.length > 0 && (
-        <nav className="admin-breadcrumbs" aria-label="Breadcrumb">
+        <nav className="admin-breadcrumbs" aria-label={text.common.breadcrumb}>
           <ol className="flex items-center gap-2 text-sm text-[var(--muted)]">
             {breadcrumbs.map((crumb, index) => (
               <li key={index} className="flex items-center gap-2">
@@ -98,8 +98,8 @@ export function AdminPageFrame({
           <div className="flex items-start gap-3 p-4">
             <AlertCircle size={20} className="text-[var(--bad)] flex-shrink-0 mt-0.5" aria-hidden="true" />
             <div className="flex-1">
-              <h2 className="font-semibold mb-1">Error</h2>
-              <p className="text-sm text-[var(--muted)]">{error.message || 'An error occurred'}</p>
+              <h2 className="font-semibold mb-1">{text.common.errorTitle}</h2>
+              <p className="text-sm text-[var(--muted)]">{error.message || text.common.errorOccurred}</p>
             </div>
             {onRetry && (
               <button className="btn-secondary" onClick={onRetry}>

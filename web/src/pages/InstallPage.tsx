@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Check, Database, ExternalLink, Globe2, Lock, RefreshCw, Server, Shield } from 'lucide-react';
 import { toast } from 'sonner';
-import type { InstallDNSCheckResult, InstallResult, InstallStatus, User } from '../api';
+import type { InstallDNSCheckResult, InstallResult, InstallStatus } from '../api';
 import { postJSON } from '../api';
 import { useText } from '../locales';
 import { notifySuccess } from '../lib/feedback';
@@ -43,13 +43,11 @@ type DNSState = {
 type InstallFieldErrors = Partial<Record<'admin_email' | 'admin_password', string>>;
 
 const INSTALL_FORM_KEY = 'jovemail:install-form';
-const DEV_SKIP_INSTALL_KEY = 'jovemail_skip_install';
 
 export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone: () => void }) {
   const text = useText();
   const installButtonRef = useRef<HTMLButtonElement>(null);
   const dnsCheckButtonRef = useRef<HTMLButtonElement>(null);
-  const logoTapRef = useRef({ count: 0, since: 0 });
   const runtimeConfigLocked = Boolean(status?.deployment?.config_locked);
   const [mailHostEdited, setMailHostEdited] = useState(false);
   const [dnsState, setDNSState] = useState<DNSState | null>(null);
@@ -128,31 +126,16 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
   });
 
   const install = useMutation({
-    mutationFn: (override?: InstallForm) => {
-      const data = override || form;
-      return postJSON<InstallResult>('/api/install', {
-        ...data,
-        database_url: override ? databaseURLFor(override) : databaseURL
-      });
-    },
-    onSuccess: async (data) => {
+    mutationFn: () =>
+      postJSON<InstallResult>('/api/install', {
+        ...form,
+        database_url: databaseURL
+      }),
+    onSuccess: (data) => {
       try { sessionStorage.removeItem(INSTALL_FORM_KEY); } catch { /* ignore */ }
-      const isDevSkip = import.meta.env.DEV && getDevSkipInstall();
-      if (!isDevSkip) {
-        setInstallResult(data);
-      }
-      // Dev skip: auto-login after install
-      if (isDevSkip) {
-        try {
-          await postJSON<User>('/api/auth/login', { email: 'dev@localhost', password: 'devdevdev' });
-        } catch { /* fall through — user can log in manually */ }
-      }
+      setInstallResult(data);
       const message = data.restart_required ? text.toast.installDoneRestart : text.toast.installDone;
-      if (!isDevSkip) {
-        notifySuccess(message, { origin: installButtonRef.current });
-      } else {
-        notifySuccess(message);
-      }
+      notifySuccess(message, { origin: installButtonRef.current });
       onDone();
     },
     onError: (error) => toast.error(error.message)
@@ -196,46 +179,8 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
       }
       return;
     }
-    install.mutate(undefined);
+    install.mutate();
   };
-
-  const handleLogoTap = useCallback(() => {
-    if (!import.meta.env.DEV) return;
-    const now = Date.now();
-    const t = logoTapRef.current;
-    if (now - t.since > 2000) { t.count = 0; }
-    t.since = now;
-    t.count += 1;
-    if (t.count >= 3) {
-      t.count = 0;
-      setDevSkipInstall();
-      const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-      const devForm: InstallForm = {
-        admin_email: 'dev@localhost',
-        admin_password: 'devdevdev',
-        database_driver: 'sqlite',
-        database_url: 'storage/jovemail.db',
-        database_host: '',
-        database_port: '5432',
-        database_name: '',
-        database_user: '',
-        database_password: '',
-        database_sslmode: 'disable',
-        public_base_url: origin,
-        mail_hostname: 'mail.example.com',
-        expected_mx: 'mail.example.com',
-        setup_domain: 'example.com',
-        server_ip: '',
-        check_wildcard: false,
-        http_addr: ':3000',
-        smtp_addr: ':2525',
-        frontend_dist: 'web/dist',
-        dev_mode: true,
-      };
-      setForm(devForm);
-      install.mutate(devForm);
-    }
-  }, [install]);
 
   // Derive step from state
   const currentStep = runtimeConfigLocked ? 2 : (dnsVerified ? 2 : (form.admin_email && form.admin_password ? 1 : 0));
@@ -243,7 +188,7 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
   // ---- Install Complete View ----
   if (installResult) {
     return (
-      <InstallShell status={status} runtimeConfigLocked={runtimeConfigLocked} text={text} onLogoTap={handleLogoTap}>
+      <InstallShell status={status} runtimeConfigLocked={runtimeConfigLocked} text={text}>
         <section className="panel install-complete-panel">
           <div className="panel-header">
             <div>
@@ -283,7 +228,7 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
 
   // ---- Main Install Form ----
   return (
-    <InstallShell status={status} runtimeConfigLocked={runtimeConfigLocked} text={text} onLogoTap={handleLogoTap}>
+    <InstallShell status={status} runtimeConfigLocked={runtimeConfigLocked} text={text}>
       <StepIndicator current={currentStep} text={text} />
 
       <form className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,1fr)_25rem]" onSubmit={handleSubmit} noValidate>
@@ -490,19 +435,17 @@ function InstallShell({
   status,
   runtimeConfigLocked,
   text,
-  children,
-  onLogoTap
+  children
 }: {
   status?: InstallStatus;
   runtimeConfigLocked: boolean;
   text: ReturnType<typeof useText>;
   children: ReactNode;
-  onLogoTap?: () => void;
 }) {
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-8 text-[var(--foreground)]">
       <div className="install-brand mx-auto max-w-6xl">
-        <AppLogo onClick={onLogoTap} />
+        <AppLogo />
         <div className="install-brand-copy">
           <strong>JoveMail</strong>
           <span>{runtimeConfigLocked ? text.install.installTitleDocker : text.install.installTitleDefault}</span>
@@ -590,24 +533,6 @@ function sanitizeDatabaseURLForStorage(value: string) {
   }
   if (/[?&](password|pass|pwd)=/i.test(trimmed)) return '';
   return value;
-}
-
-function getDevSkipInstall() {
-  if (!import.meta.env.DEV || typeof window === 'undefined') return false;
-  try {
-    return sessionStorage.getItem(DEV_SKIP_INSTALL_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function setDevSkipInstall() {
-  if (!import.meta.env.DEV || typeof window === 'undefined') return;
-  try {
-    sessionStorage.setItem(DEV_SKIP_INSTALL_KEY, '1');
-  } catch {
-    /* ignore */
-  }
 }
 
 function buildInitialForm(status?: InstallStatus): InstallForm {

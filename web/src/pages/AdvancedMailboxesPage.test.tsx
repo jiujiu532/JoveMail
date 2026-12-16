@@ -387,21 +387,27 @@ describe('AdvancedMailboxesPage availability', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('does not reopen a confirmed off-sale source just because the list contains a lease', async () => {
+  it('keeps rented site mailboxes readable when off-sale while hiding purchase controls', async () => {
     client.setQueryData(remoteMailboxKeys.connections('outlook'), [
       { id: 2, address: 'rented@example.test', access_mode: 'pool', provider_kind: 'outlook_graph' }
     ]);
     await renderPage();
     act(() => client.setQueryData(queryKeys.advancedCatalog, { items: [] }));
     await settle();
+    // 已有有效租约时不得锁定或强切离「本站高级」，仅隐藏购买表单并保留读信能力
+    expect(button(zhCN.placeholders.siteAdvanced).disabled).toBe(false);
+    expect(button(zhCN.placeholders.siteAdvanced).getAttribute('aria-pressed')).toBe('true');
+    expect(container.textContent).toContain('rented@example.test');
+    expect(container.querySelector('.mail-shelf-panel')).toBeNull();
+    act(() => button('rented@example.test').click());
+    expect(container.textContent).toContain('Reading 2');
+    expect(post).not.toHaveBeenCalled();
+
+    // 当用户名下没有任何已租用本站邮箱且停售时，再切回「我的高级」并禁用「本站高级」
+    act(() => client.setQueryData(remoteMailboxKeys.connections('outlook'), []));
+    await settle();
     expect(button(zhCN.placeholders.siteAdvanced).disabled).toBe(true);
     expect(button(zhCN.placeholders.mineAdvanced).getAttribute('aria-pressed')).toBe('true');
-    expect(container.textContent).not.toContain('rented@example.test');
-    act(() => client.setQueryData(queryKeys.advancedCatalog, {}));
-    await settle();
-    expect(button(zhCN.placeholders.mineAdvanced).getAttribute('aria-pressed')).toBe('true');
-    expect(container.textContent).not.toContain('rented@example.test');
-    expect(post).not.toHaveBeenCalled();
   });
 
   it('distinguishes initial loading, no sale and a family not yet supported', async () => {

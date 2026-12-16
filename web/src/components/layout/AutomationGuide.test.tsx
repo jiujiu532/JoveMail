@@ -1,7 +1,9 @@
-import { act } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTOMATION_GUIDE_KEY } from '../../lib/automationHelp';
+import { queryKeys } from '../../lib/queryKeys';
 
 async function importFresh() {
   vi.resetModules();
@@ -15,11 +17,18 @@ async function importFresh() {
 describe('AutomationGuide', () => {
   let container: HTMLDivElement;
   let root: Root;
+  let client: QueryClient;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     localStorage.clear();
     window.location.hash = '#/inbox';
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: true,
+      advanced_enabled: true,
+      public_enabled: true
+    });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -29,8 +38,13 @@ describe('AutomationGuide', () => {
     act(() => {
       root.unmount();
     });
+    client.clear();
     container.remove();
   });
+
+  function renderWithClient(node: ReactNode) {
+    root.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+  }
 
   async function flush() {
     await act(async () => {
@@ -45,7 +59,7 @@ describe('AutomationGuide', () => {
     const block = vi.fn((event: Event) => event.preventDefault());
     window.addEventListener('jovemail:before-page-change', block);
     try {
-      await act(async () => root.render(<AutomationGuide enabled replayKey={1} />));
+      await act(async () => renderWithClient(<AutomationGuide enabled replayKey={1} />));
       await flush();
       expect(block).toHaveBeenCalledTimes(1);
       expect(useAppStore.getState().page).toBe('admin-dns');
@@ -63,7 +77,7 @@ describe('AutomationGuide', () => {
     useAppStore.setState({ page: 'inbox' });
 
     await act(async () => {
-      root.render(<AutomationGuide enabled replayKey={1} />);
+      renderWithClient(<AutomationGuide enabled replayKey={1} />);
     });
     await flush();
 
@@ -79,7 +93,7 @@ describe('AutomationGuide', () => {
     useAppStore.setState({ page: 'inbox' });
 
     await act(async () => {
-      root.render(<AutomationGuide enabled replayKey={1} />);
+      renderWithClient(<AutomationGuide enabled replayKey={1} />);
     });
     await flush();
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
@@ -99,7 +113,7 @@ describe('AutomationGuide', () => {
     useAppStore.setState({ page: 'dashboard' });
 
     await act(async () => {
-      root.render(<AutomationGuide enabled replayKey={0} />);
+      renderWithClient(<AutomationGuide enabled replayKey={0} />);
     });
     await flush();
 
@@ -116,7 +130,7 @@ describe('AutomationGuide', () => {
     useAppStore.setState({ page: 'dashboard' });
 
     await act(async () => {
-      root.render(<AutomationGuide enabled replayKey={0} />);
+      renderWithClient(<AutomationGuide enabled replayKey={0} />);
     });
     await flush();
 
@@ -140,7 +154,7 @@ describe('AutomationGuide', () => {
     useAppStore.setState({ page: 'dashboard' });
 
     await act(async () => {
-      root.render(<AutomationGuide enabled replayKey={0} />);
+      renderWithClient(<AutomationGuide enabled replayKey={0} />);
     });
     await flush();
     expect(useAppStore.getState().page).toBe('dashboard');
@@ -163,5 +177,36 @@ describe('AutomationGuide', () => {
     const { automationGuideSteps } = await import('../../lib/automationHelp');
     expect(automationGuideSteps.map((step) => step.page)).not.toContain('dns-providers');
     expect(automationGuideSteps.at(-1)?.page).toBe('api-keys');
+  });
+
+  it('skips steps pointing to disabled mail planes', async () => {
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: true,
+      advanced_enabled: false,
+      public_enabled: false
+    });
+    const { AutomationGuide, useAppStore } = await importFresh();
+    useAppStore.setState({ page: 'dashboard' });
+
+    await act(async () => {
+      renderWithClient(<AutomationGuide enabled replayKey={1} />);
+    });
+    await flush();
+
+    // 共 4 步中关闭 advanced-mailboxes 后应剩余 3 步
+    expect(container.textContent).toContain('1/3');
+    const visited: string[] = [useAppStore.getState().page];
+    for (let i = 0; i < 2; i += 1) {
+      const next = Array.from(container.querySelectorAll('button')).find((btn) =>
+        btn.textContent?.includes('下一步')
+      );
+      expect(next).toBeTruthy();
+      await act(async () => {
+        next?.click();
+      });
+      await flush();
+      visited.push(useAppStore.getState().page);
+    }
+    expect(visited).toEqual(['extractor-rules', 'external-accounts', 'api-keys']);
   });
 });

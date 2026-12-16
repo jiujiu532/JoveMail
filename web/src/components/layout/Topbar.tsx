@@ -293,21 +293,14 @@ export function Topbar({
             </button>
             {accountOpen && (
               <div className="header-account-popover" role="menu" aria-label={accountTitle}>
-                <button
-                  className="header-account-card"
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setProfileOpen(true);
-                    setAccountOpen(false);
-                  }}
-                >
+                {/* 顶部用户信息摘要保持静态展示，避免与下方「个人资料」菜单项重复触发同一弹窗 */}
+                <div className="header-account-card" style={{ cursor: 'default' }}>
                   <UserAvatar user={user} className="header-account-card-avatar" />
                   <span className="header-account-copy">
                     <strong>{userName}</strong>
                     <small>{userSubtitle}</small>
                   </span>
-                </button>
+                </div>
                 <button
                   className="header-account-menu-item"
                   type="button"

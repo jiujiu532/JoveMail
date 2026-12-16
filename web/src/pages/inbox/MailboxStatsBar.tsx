@@ -29,11 +29,11 @@ export function MailboxStatsBar({ text, stats, variant = 'header' }: MailboxStat
     return (
       <div className="mailbox-header-stats" aria-label={`${publicTip} · ${privateTip}`}>
         <span className="mailbox-header-stat-pill" title={publicTip}>
-          <span className="mailbox-header-stat-label">本域</span>
+          <span className="mailbox-header-stat-label">{text.inbox.publicMailboxShortLabel}</span>
           <strong className="mailbox-header-stat-val">{publicShort}</strong>
         </span>
         <span className="mailbox-header-stat-pill" title={privateTip}>
-          <span className="mailbox-header-stat-label">私有</span>
+          <span className="mailbox-header-stat-label">{text.inbox.privateMailboxShortLabel}</span>
           <strong className="mailbox-header-stat-val">{stats.private_mailbox_created}</strong>
         </span>
       </div>

@@ -40,6 +40,7 @@ import {
   type DateRangeValue
 } from '../components/shared';
 import { LineChart, type ChartDisplayType } from '../components/charts/LineChart';
+import { mailPlaneNavFlags, useMailPlanes } from '../hooks/useMailPlanes';
 import { copy } from '../lib/clipboard';
 import { relativeTime } from '../lib/display';
 import { displayName } from '../lib/userDisplay';
@@ -178,6 +179,14 @@ export function Dashboard({ user }: { user: User }) {
     staleTime: 30_000,
   });
   const domains = useAvailableDomains();
+  const mailPlanes = useMailPlanes();
+  const { domainEnabled, advancedEnabled, publicEnabled } = mailPlaneNavFlags(mailPlanes.data);
+  const isPageEnabled = (target: Page) => {
+    if (target === 'inbox') return domainEnabled;
+    if (target === 'external-accounts' || target === 'advanced-mailboxes') return advancedEnabled;
+    if (target === 'public-mailboxes') return publicEnabled;
+    return true;
+  };
   const counts = stats.isSuccess && stats.fetchStatus === 'idle' ? stats.data : undefined;
   const pool = domains.isSuccess && domains.fetchStatus === 'idle' ? publicDomainMetric(domains.data, text.dashboard) : undefined;
 
@@ -256,6 +265,7 @@ export function Dashboard({ user }: { user: User }) {
   };
 
   const handleOpenRecentMessage = (message: MessageSummary) => {
+    if (!domainEnabled) return;
     useAppStore.getState().setEmail(message.recipient);
     navigate('inbox');
   };
@@ -276,21 +286,22 @@ export function Dashboard({ user }: { user: User }) {
     icon: typeof MailPlus;
     title: string;
     desc: string;
-  }> = isZh
+  }> = (isZh
     ? [
-        { page: 'inbox', icon: MailPlus, title: '生成域名邮箱', desc: '创建临时或自定义地址' },
-        { page: 'domain-management', icon: Globe2, title: '接入我的域名', desc: '绑定自有域并配置 MX' },
-        { page: 'api-keys', icon: KeyRound, title: '创建 API 密钥', desc: '自动化脚本与接口鉴权' },
-        { page: 'extractor-rules', icon: ScanSearch, title: '配置提取规则', desc: '正则自动识别验证码' },
-        { page: 'external-accounts', icon: Plug, title: '绑定外部邮箱', desc: '导入 Gmail / Outlook' }
+        { page: 'inbox' as Page, icon: MailPlus, title: '生成域名邮箱', desc: '创建临时或自定义地址' },
+        { page: 'domain-management' as Page, icon: Globe2, title: '接入我的域名', desc: '绑定自有域并配置 MX' },
+        { page: 'api-keys' as Page, icon: KeyRound, title: '创建 API 密钥', desc: '自动化脚本与接口鉴权' },
+        { page: 'extractor-rules' as Page, icon: ScanSearch, title: '配置提取规则', desc: '正则自动识别验证码' },
+        { page: 'external-accounts' as Page, icon: Plug, title: '绑定外部邮箱', desc: '导入 Gmail / Outlook' }
       ]
     : [
-        { page: 'inbox', icon: MailPlus, title: 'Create Mailbox', desc: 'Generate temp or custom address' },
-        { page: 'domain-management', icon: Globe2, title: 'Add Domain', desc: 'Connect domain & verify MX' },
-        { page: 'api-keys', icon: KeyRound, title: 'API Keys', desc: 'Authenticate automation scripts' },
-        { page: 'extractor-rules', icon: ScanSearch, title: 'Extractor Rules', desc: 'Auto-extract OTP codes' },
-        { page: 'external-accounts', icon: Plug, title: 'External Accounts', desc: 'Import Gmail / Outlook' }
-      ];
+        { page: 'inbox' as Page, icon: MailPlus, title: 'Create Mailbox', desc: 'Generate temp or custom address' },
+        { page: 'domain-management' as Page, icon: Globe2, title: 'Add Domain', desc: 'Connect domain & verify MX' },
+        { page: 'api-keys' as Page, icon: KeyRound, title: 'API Keys', desc: 'Authenticate automation scripts' },
+        { page: 'extractor-rules' as Page, icon: ScanSearch, title: 'Extractor Rules', desc: 'Auto-extract OTP codes' },
+        { page: 'external-accounts' as Page, icon: Plug, title: 'External Accounts', desc: 'Import Gmail / Outlook' }
+      ]
+  ).filter((action) => isPageEnabled(action.page));
 
   const hasQuotaSection = quotaUsage.isSuccess && Boolean(quotaUsage.data);
 
@@ -452,7 +463,7 @@ export function Dashboard({ user }: { user: User }) {
           value={count(counts?.held_domain_mailboxes)}
           loading={stats.isFetching}
           tone="primary"
-          onClick={() => navigate('inbox')}
+          onClick={domainEnabled ? () => navigate('inbox') : undefined}
         />
         <Metric
           icon={Globe2}
@@ -469,7 +480,7 @@ export function Dashboard({ user }: { user: User }) {
           value={count(counts?.messages)}
           loading={stats.isFetching}
           tone="accent"
-          onClick={() => navigate('inbox')}
+          onClick={domainEnabled ? () => navigate('inbox') : undefined}
         />
         <Metric
           icon={Activity}
@@ -576,14 +587,16 @@ export function Dashboard({ user }: { user: User }) {
               emptyLabel={activeTrend.emptyLabel}
               emptyHint={activeTrend.emptyHint}
               emptyAction={
-                <button
-                  type="button"
-                  className="dashboard-inline-link dashboard-trend-empty-cta"
-                  onClick={() => navigate(activeTrend.actionPage)}
-                >
-                  <span>{activeTrend.actionLabel}</span>
-                  <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
-                </button>
+                isPageEnabled(activeTrend.actionPage) ? (
+                  <button
+                    type="button"
+                    className="dashboard-inline-link dashboard-trend-empty-cta"
+                    onClick={() => navigate(activeTrend.actionPage)}
+                  >
+                    <span>{activeTrend.actionLabel}</span>
+                    <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+                  </button>
+                ) : undefined
               }
               ariaLabel={activeTrend.label}
             />
@@ -708,14 +721,16 @@ export function Dashboard({ user }: { user: User }) {
               <h2>{isZh ? '最近邮件' : 'Recent Mail'}</h2>
               <span className="dashboard-count-pill">{recentTotal}</span>
             </div>
-            <button
-              type="button"
-              className="dashboard-inline-link"
-              onClick={() => navigate('inbox')}
-            >
-              <span>{isZh ? '前往收件箱' : 'Open inbox'}</span>
-              <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
-            </button>
+            {domainEnabled && (
+              <button
+                type="button"
+                className="dashboard-inline-link"
+                onClick={() => navigate('inbox')}
+              >
+                <span>{isZh ? '前往收件箱' : 'Open inbox'}</span>
+                <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           {recentEmails.isLoading ? (
@@ -744,14 +759,16 @@ export function Dashboard({ user }: { user: User }) {
                   ? '生成域名邮箱或绑定自有域后，最新来信与自动提取的验证码会实时显示在这里。'
                   : 'Generate a mailbox or connect a domain—incoming mail and extracted codes appear here live.'}
               </p>
-              <button
-                type="button"
-                className="btn-primary dashboard-quick-btn"
-                onClick={() => navigate('inbox')}
-              >
-                <MailPlus size={15} strokeWidth={1.85} aria-hidden="true" />
-                <span>{text.dashboard.quickGenerate}</span>
-              </button>
+              {domainEnabled && (
+                <button
+                  type="button"
+                  className="btn-primary dashboard-quick-btn"
+                  onClick={() => navigate('inbox')}
+                >
+                  <MailPlus size={15} strokeWidth={1.85} aria-hidden="true" />
+                  <span>{text.dashboard.quickGenerate}</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="dashboard-recent-list" role="list">
@@ -763,14 +780,14 @@ export function Dashboard({ user }: { user: User }) {
                     key={message.id}
                     role="listitem"
                     className={`dashboard-recent-item${message.seen ? '' : ' is-unread'}`}
-                    onClick={() => handleOpenRecentMessage(message)}
-                    onKeyDown={(event) => {
+                    onClick={domainEnabled ? () => handleOpenRecentMessage(message) : undefined}
+                    onKeyDown={domainEnabled ? (event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
                         handleOpenRecentMessage(message);
                       }
-                    }}
-                    tabIndex={0}
+                    } : undefined}
+                    tabIndex={domainEnabled ? 0 : undefined}
                   >
                     <div className="dashboard-recent-item-top">
                       <div className="dashboard-recent-sender-row">

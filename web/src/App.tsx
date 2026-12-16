@@ -66,7 +66,6 @@ function AppContent() {
     retry: false,
     enabled: !isSharedRoute
   });
-  const skipInstall = import.meta.env.DEV && typeof window !== 'undefined' && sessionStorage.getItem('jovemail_skip_install') === '1';
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -136,12 +135,6 @@ function AppContent() {
           : text.page[page];
     document.title = `${unreadCount > 0 ? `(${unreadCount}) ` : ''}${pageTitle} | JoveMail`;
   }, [authRoute, awayAnnouncementCount, awayMailCount, isAuthRoute, isSharedRoute, needsInstall, me.data?.user, me.isError, page, postLoginRedirect, publicRoute, text]);
-
-  useEffect(() => {
-    if (skipInstall && me.data?.user) {
-      sessionStorage.removeItem('jovemail_skip_install');
-    }
-  }, [skipInstall, me.data?.user]);
 
   useEffect(() => {
     if (!me.data?.user) return;

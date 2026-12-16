@@ -1,10 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import type { APIKey } from '../../api';
-import { api } from '../../api';
+import { useEffect } from 'react';
 import { useText } from '../../locales';
-import { LoadingIndicator, SegmentedTabs, SelectDropdown } from '../shared';
+import { useAppStore } from '../../store';
 
 export type ApiKeySelectorProps = {
   value: string;
@@ -23,188 +19,51 @@ export type ApiKeySelectorStatus = {
   hasSavedSelection: boolean;
 };
 
+const MANUAL_STATUS: ApiKeySelectorStatus = {
+  mode: 'manual',
+  selectedKeyId: '',
+  revealLoading: false,
+  revealFailed: false,
+  hasSavedSelection: false
+};
+
 export function ApiKeySelector({ value, onChange, onStatusChange, placeholder }: ApiKeySelectorProps) {
   const text = useText();
-  const { data: keys, isLoading, error } = useQuery({
-    queryKey: ['api-keys'],
-    queryFn: () => api<APIKey[]>('/api/api-keys'),
-  });
+  const isEn = useAppStore((s) => s.language) === 'en-US';
+  const setPage = useAppStore((s) => s.setPage);
 
-  const [mode, setMode] = useState<ApiKeyMode>('manual');
-  const [manualValue, setManualValue] = useState(value);
-  const [selectValue, setSelectValue] = useState('');
-  const [revealedSecrets, setRevealedSecrets] = useState<Map<string, string>>(new Map());
-  const [revealLoadingId, setRevealLoadingId] = useState<string | null>(null);
-  const [revealFailedId, setRevealFailedId] = useState<string | null>(null);
-  const modeRef = useRef<ApiKeyMode>('manual');
-  const selectedIdRef = useRef('');
-
-  const keyMap = useMemo(() => {
-    const map = new Map<string, APIKey>();
-    keys?.forEach((key) => map.set(String(key.id), key));
-    return map;
-  }, [keys]);
-
-  const selectedKey = selectValue ? keyMap.get(selectValue) : undefined;
-  const selectedFullKey = selectedKey ? revealedSecrets.get(String(selectedKey.id)) || '' : '';
-  const hasKeys = Boolean(keys && keys.length > 0);
-  const revealLoading = mode === 'saved' && Boolean(revealLoadingId);
-  const revealFailed = mode === 'saved' && Boolean(selectedKey) && revealFailedId === String(selectedKey?.id);
-  const showUnavailable = mode === 'saved' && Boolean(selectedKey) && !revealLoadingId && revealFailedId === String(selectedKey?.id);
-
+  // 服务端仅保存 API 密钥哈希，不再发起必然 409 的 /reveal 请求；统一由用户粘贴已保存密钥或前往新建。
   useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
-
-  useEffect(() => {
-    selectedIdRef.current = selectValue;
-  }, [selectValue]);
-
-  useEffect(() => {
-    if (mode === 'manual' && value !== manualValue) {
-      setManualValue(value);
-    }
-  }, [manualValue, mode, value]);
-
-  useEffect(() => {
-    if (mode !== 'saved' || !value || !keys) return;
-    const match = keys.find((key) => {
-      const secret = revealedSecrets.get(String(key.id));
-      return secret ? secret === value : key.key_prefix && value.startsWith(key.key_prefix);
-    });
-    setSelectValue(match ? String(match.id) : '');
-  }, [mode, value, keys, revealedSecrets]);
-
-  useEffect(() => {
-    onStatusChange?.({
-      mode,
-      selectedKeyId: selectValue,
-      revealLoading,
-      revealFailed,
-      hasSavedSelection: Boolean(selectedKey)
-    });
-  }, [mode, onStatusChange, revealFailed, revealLoading, selectValue, selectedKey]);
-
-  const switchMode = (nextMode: ApiKeyMode) => {
-    modeRef.current = nextMode;
-    setMode(nextMode);
-    setRevealFailedId(null);
-    if (nextMode === 'manual') {
-      onChange(manualValue);
-      return;
-    }
-    onChange(selectedFullKey);
-  };
-
-  const selectPlaceholder = isLoading
-    ? text.apiDocs.apiKeyLoading
-    : error
-      ? text.apiDocs.apiKeyLoadError
-      : hasKeys
-        ? text.apiDocs.apiKeySelectPlaceholder
-        : text.apiDocs.apiKeyNoSaved;
-
-  const savedKeyOptions = useMemo(() => {
-    if (isLoading || error || !hasKeys || !keys) return [];
-    return [
-      { value: '', label: text.apiDocs.apiKeySelectPlaceholder },
-      ...keys.map((key) => ({
-        value: String(key.id),
-        label: `${key.name} (${key.key_prefix}****)`
-      }))
-    ];
-  }, [error, hasKeys, isLoading, keys, text.apiDocs.apiKeySelectPlaceholder]);
-
-  const handleSelect = async (id: string) => {
-    selectedIdRef.current = id;
-    setSelectValue(id);
-    setRevealFailedId(null);
-    if (!id) {
-      onChange('');
-      return;
-    }
-    const cached = revealedSecrets.get(id);
-    if (cached) {
-      onChange(cached);
-      return;
-    }
-    onChange('');
-    setRevealLoadingId(id);
-    try {
-      const data = await api<{ plain_key: string }>(`/api/api-keys/${id}/reveal`, { method: 'POST', body: JSON.stringify({}) });
-      setRevealedSecrets((prev) => {
-        const next = new Map(prev);
-        next.set(id, data.plain_key);
-        return next;
-      });
-      if (modeRef.current === 'saved' && selectedIdRef.current === id) {
-        onChange(data.plain_key);
-      }
-    } catch {
-      setRevealFailedId(id);
-      toast.error(text.apiDocs.apiKeyRevealFailed);
-    } finally {
-      setRevealLoadingId(null);
-    }
-  };
-
-  const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setManualValue(event.target.value);
-    setSelectValue('');
-    onChange(event.target.value);
-  };
+    onStatusChange?.(MANUAL_STATUS);
+  }, [onStatusChange]);
 
   return (
     <div className="api-key-selector">
-      <SegmentedTabs
-        size="sm"
-        fullWidth
-        className="api-key-selector-tabs"
-        value={mode}
-        ariaLabel={text.apiDocs.apiKey}
-        items={[
-          { value: 'manual', label: text.apiDocs.apiKeyManual },
-          { value: 'saved', label: text.apiDocs.apiKeySaved }
-        ]}
-        onValueChange={(next) => switchMode(next)}
-      />
-
-      {mode === 'manual' ? (
-        <div className="api-key-selector-control">
-          <input
-            type="password"
-            className="input"
-            value={manualValue}
-            onChange={handleInputChange}
-            placeholder={placeholder || text.apiDocs.apiKeyPlaceholder}
-            autoComplete="off"
-          />
-          {isLoading && (
-            <span className="api-key-selector-loader" aria-hidden="true">
-              <LoadingIndicator />
-            </span>
-          )}
-        </div>
-      ) : (
-        <SelectDropdown
-          className="form-select-dropdown"
-          value={selectValue}
-          options={savedKeyOptions}
-          onChange={handleSelect}
-          ariaLabel={text.apiDocs.apiKeySaved}
-          placeholder={selectPlaceholder}
-          disabled={isLoading || Boolean(error) || !hasKeys || revealLoading}
+      <div className="api-key-selector-control">
+        <input
+          type="password"
+          className="input"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder || text.apiDocs.apiKeyPlaceholder}
+          aria-label={text.apiDocs.apiKey}
+          autoComplete="off"
         />
-      )}
+      </div>
 
-      {mode === 'saved' && revealLoadingId && (
-        <p className="api-key-selector-note api-key-selector-loading">
-          <LoadingIndicator size={14} label={text.apiDocs.apiKeyRevealing} />
-        </p>
-      )}
-      {showUnavailable && (
-        <p className="api-key-selector-note api-key-selector-error">{text.apiDocs.apiKeyRevealFailed}</p>
-      )}
+      <p className="api-key-selector-note">
+        {isEn
+          ? 'API keys are stored as hashes and cannot be revealed again. Paste your saved key, or '
+          : 'API 密钥以哈希形式存储，无法从服务端找回。请粘贴创建时保存的密钥，或'}
+        <button
+          type="button"
+          className="underline underline-offset-2 text-[var(--focus)] hover:opacity-80 cursor-pointer"
+          onClick={() => setPage('api-keys')}
+        >
+          {isEn ? 'create a new key' : '前往创建新密钥'}
+        </button>
+        {isEn ? '.' : '。'}
+      </p>
     </div>
   );
 }

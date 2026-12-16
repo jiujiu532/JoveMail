@@ -17,8 +17,6 @@ export type ParsedImportLine = {
   raw: string;
   input?: CreateConnectionInput;
   errorKey?: ImportErrorKey;
-  /** Fallback detail for tests/logs; UI renders from errorKey. */
-  error?: string;
 };
 
 /**
@@ -40,19 +38,19 @@ export function parseImportLines(
     const line: ParsedImportLine = { line: index + 1, raw };
     const parts = raw.split('----').map((part) => part.trim());
     if (parts.length < 2) {
-      rows.push({ ...line, errorKey: 'tooFewSegments', error: '格式错误：至少需要 邮箱----凭据' });
+      rows.push({ ...line, errorKey: 'tooFewSegments' });
       return;
     }
     const address = parts[0].toLowerCase();
     if (!address.includes('@')) {
-      rows.push({ ...line, errorKey: 'invalidAddress', error: '邮箱地址无效' });
+      rows.push({ ...line, errorKey: 'invalidAddress' });
       return;
     }
 
     if (family === 'gmail') {
       const secret = parts[1];
       if (!secret) {
-        rows.push({ ...line, errorKey: 'gmailMissingSecret', error: '缺少 App Password' });
+        rows.push({ ...line, errorKey: 'gmailMissingSecret' });
         return;
       }
       rows.push({
@@ -79,22 +77,20 @@ export function parseImportLines(
     } else {
       rows.push({
         ...line,
-        errorKey: 'outlookNeedThreeParts',
-        error: 'Outlook 需要 邮箱----client_id----refresh_token'
+        errorKey: 'outlookNeedThreeParts'
       });
       return;
     }
     if (!clientId || !refreshToken) {
       rows.push({
         ...line,
-        errorKey: 'outlookMissingSecrets',
-        error: 'Outlook 需要 client_id 与 refresh_token'
+        errorKey: 'outlookMissingSecrets'
       });
       return;
     }
     const provider: ProviderKind = 'microsoft_graph';
     if (!isProviderAllowed(family, provider)) {
-      rows.push({ ...line, errorKey: 'providerNotAllowed', error: 'Provider 不属于当前模块' });
+      rows.push({ ...line, errorKey: 'providerNotAllowed' });
       return;
     }
     rows.push({

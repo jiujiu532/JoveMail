@@ -11,7 +11,7 @@ describe('parseImportLines', () => {
   it('parses gmail app password lines', () => {
     const rows = parseImportLines('a@gmail.com----abcd efgh ijkl mnop\n', 'gmail', 'gmail_imap');
     expect(rows).toHaveLength(1);
-    expect(rows[0].error).toBeUndefined();
+    expect(rows[0].errorKey).toBeUndefined();
     expect(rows[0].input).toMatchObject({
       provider_kind: 'gmail_imap',
       address: 'a@gmail.com',
@@ -27,7 +27,7 @@ describe('parseImportLines', () => {
       'microsoft_graph'
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0].error).toBeUndefined();
+    expect(rows[0].errorKey).toBeUndefined();
     expect(rows[0].input).toMatchObject({
       provider_kind: 'microsoft_graph',
       address: 'user@outlook.com',
@@ -44,7 +44,7 @@ describe('parseImportLines', () => {
       'microsoft_graph'
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0].error).toBeUndefined();
+    expect(rows[0].errorKey).toBeUndefined();
     expect(rows[0].input).toMatchObject({
       address: 'user@outlook.com',
       client_id: 'my-client',
@@ -59,7 +59,7 @@ describe('parseImportLines', () => {
       'microsoft_graph'
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0].error).toBeUndefined();
+    expect(rows[0].errorKey).toBeUndefined();
     expect(rows[0].input).toMatchObject({
       address: 'user@outlook.com',
       client_id: 'my-client',
@@ -76,7 +76,7 @@ describe('parseImportLines', () => {
       'microsoft_graph'
     );
     expect(rows[0].input).toBeUndefined();
-    expect(rows[0].error).toMatch(/client_id/);
+    expect(rows[0].errorKey).toBe('outlookNeedThreeParts');
   });
 
   it('does not guess token order by string length for 3-part lines', () => {
@@ -89,12 +89,12 @@ describe('parseImportLines', () => {
   it('rejects outlook 2-part lines', () => {
     const rows = parseImportLines('user@outlook.com----only-one-secret', 'outlook', 'microsoft_graph');
     expect(rows[0].input).toBeUndefined();
-    expect(rows[0].error).toMatch(/client_id/);
+    expect(rows[0].errorKey).toBe('outlookNeedThreeParts');
   });
 
   it('rejects invalid address', () => {
     const rows = parseImportLines('not-an-email----secret', 'gmail', 'gmail_imap');
-    expect(rows[0].error).toBe('邮箱地址无效');
+    expect(rows[0].input).toBeUndefined();
     expect(rows[0].errorKey).toBe('invalidAddress');
   });
 

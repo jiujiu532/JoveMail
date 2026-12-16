@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, ToggleLeft, ToggleRight } from 'lucide-react';
 import { runDeleteEffect } from '../../lib/feedback';
 import { useText } from '../../locales';
+import { useAppStore } from '../../store';
 import { SelectDropdown } from '../shared';
 
 const BOOLEAN_OPTIONS = [
@@ -116,6 +117,7 @@ function buildJsonString(rows: JsonRow[]): string {
 
 export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderProps) {
   const text = useText();
+  const isEn = useAppStore((s) => s.language) === 'en-US';
   const lastGenerated = useRef(value);
   const [isRaw, setIsRaw] = useState(false);
 
@@ -237,11 +239,13 @@ export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderPr
             ) : (
               <ToggleLeft size={16} className="text-[var(--muted)]" />
             )}
-            <span>{isRaw ? 'Raw' : 'Form'}</span>
+            <span>{isRaw ? (isEn ? 'Raw' : '原始') : (isEn ? 'Form' : '表单')}</span>
           </button>
 
           {mode === 'json' && !jsonFlat && (
-            <span className="text-xs text-[var(--bad)]">Nested object — raw only</span>
+            <span className="text-xs text-[var(--bad)]">
+              {isEn ? 'Nested object — raw only' : '嵌套对象 — 仅支持原始编辑'}
+            </span>
           )}
         </div>
       </div>
@@ -252,6 +256,7 @@ export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderPr
           <QueryForm
             rows={queryRows}
             disabled={disabled}
+            isEn={isEn}
             removeLabel={text.apiDocs.removeParam}
             onAdd={addQueryRow}
             onRemove={removeQueryRow}
@@ -261,6 +266,7 @@ export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderPr
           <JsonForm
             rows={jsonRows}
             disabled={disabled}
+            isEn={isEn}
             removeLabel={text.apiDocs.removeParam}
             onAdd={addJsonRow}
             onRemove={removeJsonRow}
@@ -281,6 +287,7 @@ export function ParamBuilder({ value, mode, onChange, disabled }: ParamBuilderPr
 function QueryForm({
   rows,
   disabled,
+  isEn,
   removeLabel,
   onAdd,
   onRemove,
@@ -288,11 +295,15 @@ function QueryForm({
 }: {
   rows: QueryRow[];
   disabled?: boolean;
+  isEn: boolean;
   removeLabel: string;
   onAdd: () => void;
   onRemove: (id: string) => void;
   onPatch: (id: string, patch: Partial<QueryRow>) => void;
 }) {
+  const includeLabel = isEn ? 'Include in output' : '包含在请求中';
+  const keyPlaceholder = isEn ? 'key' : '参数名';
+  const valuePlaceholder = isEn ? 'value' : '参数值';
   return (
     <div className="flex flex-col gap-2">
       {rows.map((row) => (
@@ -305,7 +316,8 @@ function QueryForm({
             checked={row.enabled}
             onChange={(e) => onPatch(row.id, { enabled: e.target.checked })}
             disabled={disabled}
-            title="Include in output"
+            title={includeLabel}
+            aria-label={includeLabel}
             className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--focus)] disabled:cursor-not-allowed"
           />
           <input
@@ -313,7 +325,7 @@ function QueryForm({
             value={row.key}
             onChange={(e) => onPatch(row.id, { key: e.target.value })}
             disabled={disabled}
-            placeholder="key"
+            placeholder={keyPlaceholder}
             className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-50"
           />
           <input
@@ -321,7 +333,7 @@ function QueryForm({
             value={row.value}
             onChange={(e) => onPatch(row.id, { value: e.target.value })}
             disabled={disabled}
-            placeholder="value"
+            placeholder={valuePlaceholder}
             className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-50"
           />
           <button
@@ -348,7 +360,7 @@ function QueryForm({
         className="flex items-center justify-center gap-1.5 rounded-md border border-dashed border-[var(--border)] bg-[var(--panel)] py-2 text-sm text-[var(--muted)] transition-colors hover:border-[var(--focus)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Plus size={16} />
-        Add parameter
+        {isEn ? 'Add parameter' : '添加参数'}
       </button>
     </div>
   );
@@ -357,6 +369,7 @@ function QueryForm({
 function JsonForm({
   rows,
   disabled,
+  isEn,
   removeLabel,
   onAdd,
   onRemove,
@@ -364,11 +377,15 @@ function JsonForm({
 }: {
   rows: JsonRow[];
   disabled?: boolean;
+  isEn: boolean;
   removeLabel: string;
   onAdd: () => void;
   onRemove: (id: string) => void;
   onPatch: (id: string, patch: Partial<JsonRow>) => void;
 }) {
+  const includeLabel = isEn ? 'Include in output' : '包含在请求中';
+  const keyPlaceholder = isEn ? 'key' : '字段名';
+  const valuePlaceholder = isEn ? 'value' : '字段值';
   return (
     <div className="flex flex-col gap-2">
       {rows.map((row) => (
@@ -381,7 +398,8 @@ function JsonForm({
             checked={row.enabled}
             onChange={(e) => onPatch(row.id, { enabled: e.target.checked })}
             disabled={disabled}
-            title="Include in output"
+            title={includeLabel}
+            aria-label={includeLabel}
             className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--focus)] disabled:cursor-not-allowed"
           />
           <input
@@ -389,7 +407,7 @@ function JsonForm({
             value={row.key}
             onChange={(e) => onPatch(row.id, { key: e.target.value })}
             disabled={disabled}
-            placeholder="key"
+            placeholder={keyPlaceholder}
             className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-50"
           />
 
@@ -398,7 +416,7 @@ function JsonForm({
               size="sm"
               className="min-w-0 flex-1"
               value={row.value ? 'true' : 'false'}
-              ariaLabel={row.key || 'boolean'}
+              ariaLabel={row.key || (isEn ? 'boolean' : '布尔值')}
               disabled={disabled}
               options={BOOLEAN_OPTIONS}
               onChange={(nextValue) => onPatch(row.id, { value: nextValue === 'true' })}
@@ -412,7 +430,7 @@ function JsonForm({
                 onPatch(row.id, { value: num });
               }}
               disabled={disabled}
-              placeholder="value"
+              placeholder={valuePlaceholder}
               className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-50"
             />
           ) : (
@@ -421,7 +439,7 @@ function JsonForm({
               value={row.value === null ? '' : row.value}
               onChange={(e) => onPatch(row.id, { value: e.target.value })}
               disabled={disabled}
-              placeholder={row.value === null ? 'null' : 'value'}
+              placeholder={row.value === null ? 'null' : valuePlaceholder}
               className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-50"
             />
           )}
@@ -450,7 +468,7 @@ function JsonForm({
         className="flex items-center justify-center gap-1.5 rounded-md border border-dashed border-[var(--border)] bg-[var(--panel)] py-2 text-sm text-[var(--muted)] transition-colors hover:border-[var(--focus)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Plus size={16} />
-        Add field
+        {isEn ? 'Add field' : '添加字段'}
       </button>
     </div>
   );

@@ -567,7 +567,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
         {!isAuthPage && (
         <section className="landing-how" id="how" aria-label={text.login.flowAria}>
           <div className="landing-section-head">
-            <span className="landing-section-eyebrow">DEVELOPER EXPERIENCE</span>
+            <span className="landing-section-eyebrow">{text.login.howEyebrow}</span>
             <h2>{text.login.howTitle}</h2>
             <p>{text.login.howDesc}</p>
           </div>
@@ -677,7 +677,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                     onClick={() => setWorkbenchTab('api')}
                   >
                     <Terminal size={12} aria-hidden="true" />
-                    <span>terminal</span>
+                    <span>{text.login.terminalTab}</span>
                   </button>
                   <button
                     type="button"

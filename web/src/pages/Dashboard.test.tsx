@@ -38,6 +38,11 @@ describe('Dashboard workspace resources', () => {
     client.setQueryData(['dashboard-recent-emails', 5], { items: [], page: 1, per_page: 5, total: 0, total_pages: 1 });
     client.setQueryData(['stats-timeseries'], {});
     client.setQueryData(['notifications-dashboard'], []);
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: true,
+      advanced_enabled: true,
+      public_enabled: true
+    });
     client.setQueryData(queryKeys.plans, { plans: [] });
     client.setQueryData(queryKeys.quotaUsage, [{ name: 'mailboxes_total', used: 5, limit: 20, remaining: 15 }]);
     vi.spyOn(openApi, 'getStats').mockResolvedValue(stats);
@@ -144,6 +149,11 @@ describe('Dashboard workspace resources', () => {
     client.setQueryData(['dashboard-recent-emails', 5], { items: [], page: 1, per_page: 5, total: 0, total_pages: 1 });
     client.setQueryData(['stats-timeseries'], {});
     client.setQueryData(['notifications-dashboard'], []);
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: true,
+      advanced_enabled: true,
+      public_enabled: true
+    });
     client.setQueryData(queryKeys.plans, { plans: [] });
     client.setQueryData(queryKeys.quotaUsage, []);
     vi.mocked(openApi.getStats).mockResolvedValueOnce({ ...stats, held_domain_mailboxes: 1 });
@@ -219,5 +229,21 @@ describe('Dashboard workspace resources', () => {
     );
     act(() => barBtn?.click());
     expect(container.querySelector('.chart-wrap')?.getAttribute('data-chart-type')).toBe('bar');
+  });
+
+  it('hides quick actions and inbox links for disabled mail planes', async () => {
+    client.setQueryData(queryKeys.mailPlanes, {
+      domain_enabled: false,
+      advanced_enabled: false,
+      public_enabled: false
+    });
+    await render();
+    const actionLabels = Array.from(container.querySelectorAll('.dashboard-action-tile')).map(
+      (el) => el.textContent || ''
+    );
+    expect(actionLabels.some((label) => label.includes('生成域名邮箱'))).toBe(false);
+    expect(actionLabels.some((label) => label.includes('绑定外部邮箱'))).toBe(false);
+    expect(actionLabels.some((label) => label.includes('接入我的域名'))).toBe(true);
+    expect(container.textContent).not.toContain('前往收件箱');
   });
 });

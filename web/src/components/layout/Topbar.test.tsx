@@ -114,4 +114,19 @@ describe('Topbar breadcrumb', () => {
     act(() => rootBtn.click());
     expect(useAppStore.getState().page).toBe('admin-overview');
   });
+
+  it('renders the account popover header card as static non-interactive block without duplicating profile button', () => {
+    renderTopbar('dashboard');
+    const trigger = container.querySelector<HTMLButtonElement>('.header-account-btn')!;
+    act(() => trigger.click());
+
+    const card = container.querySelector('.header-account-card');
+    expect(card).not.toBeNull();
+    expect(card?.tagName).toBe('DIV');
+    expect(card?.getAttribute('role')).toBeNull();
+
+    const menuItems = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    const profileItems = menuItems.filter((btn) => btn.textContent?.includes('个人资料'));
+    expect(profileItems).toHaveLength(1);
+  });
 });

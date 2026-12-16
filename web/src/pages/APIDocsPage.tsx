@@ -25,7 +25,7 @@ import {
   fetchOpenAPIDocument,
   type DocEndpoint
 } from '../lib/apiDocs';
-import { useRequestHistory } from '../hooks/useRequestHistory';
+import { redactHistoryText, useRequestHistory } from '../hooks/useRequestHistory';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { generateCode, codeGenLabel, type CodeGenLang } from '../lib/codegen';
 import { ParamBuilder } from '../components/api-explorer/ParamBuilder';
@@ -386,7 +386,8 @@ export function APIDocsPage() {
         requestBody,
         status: response.status,
         statusText: response.statusText,
-        responsePreview: raw.slice(0, 500),
+        // 先对完整响应做敏感字段脱敏再截断，避免长响应切片导致敏感值明文落盘。
+        responsePreview: redactHistoryText(raw).slice(0, 500),
         duration: elapsed
       });
     } catch (error) {

@@ -107,12 +107,15 @@ export function AdvancedMailboxesPage() {
     message: catalogItems.some((item) => item.sell_enabled) ? labels.onlyOutlookPurchasable : labels.siteNotOnSale,
     retry: () => catalog.refetch({ cancelRefetch: false })
   });
-  // 目录不完整时保留原选项供读信，但不能恢复上次明确停售时已撤下的来源。
+  // 仅在明确停售且用户没有已租用的本站邮箱时，才切回「我的高级」并禁用「本站高级」标签；
+  // 若用户已持有租用邮箱，仍保持「本站高级」可读，仅关闭购买表单。
   const offSale = !catalogIncomplete && !onSale;
-  const activeSource = offSale ? 'mine' : source;
+  const lockSiteTab = offSale && siteRows.length === 0;
+  const activeSource = lockSiteTab ? 'mine' : source;
   useEffect(() => {
-    if (offSale && source === 'site') setSource('mine');
-  }, [offSale, source]);
+    if (lockSiteTab && source === 'site') setSource('mine');
+  }, [lockSiteTab, source]);
+  const siteTabDisabled = !onSale && siteRows.length === 0;
   const selectedSite = siteRows.find((row) => row.id === selectedSiteId) ?? null;
   const selectedMine = mineRows.find((row) => row.id === selectedMineId) ?? null;
   const selected = activeSource === 'site' ? selectedSite : selectedMine;
@@ -245,10 +248,10 @@ export function AdvancedMailboxesPage() {
             <button
               type="button"
               className={`mail-source-switcher-btn ${activeSource === 'site' ? 'is-active' : ''}`}
-              disabled={!onSale}
+              disabled={siteTabDisabled}
               aria-pressed={activeSource === 'site'}
               onClick={() => {
-                if (!onSale) return;
+                if (siteTabDisabled) return;
                 setSource('site');
                 setMobileStage('list');
               }}
@@ -286,29 +289,31 @@ export function AdvancedMailboxesPage() {
                 />
               ) : null}
 
-              <div className="mail-shelf-panel">
-                <div className="mail-shelf-head">
-                  <span className="text-xs font-semibold text-[var(--foreground)]">
-                    {text.placeholders.siteShelf} · {remoteFamilyLabel(PURCHASABLE_FAMILY, text)}
-                  </span>
-                  {!saleIssue && (
-                    <span className={`mail-shelf-stock-pill ${(outlook?.available ?? 0) === 0 ? 'is-empty' : ''}`}>
-                      {labels.availableCount.replace('{count}', String(outlook?.available))}
+              {!offSale && (
+                <div className="mail-shelf-panel">
+                  <div className="mail-shelf-head">
+                    <span className="text-xs font-semibold text-[var(--foreground)]">
+                      {text.placeholders.siteShelf} · {remoteFamilyLabel(PURCHASABLE_FAMILY, text)}
                     </span>
-                  )}
+                    {!saleIssue && (
+                      <span className={`mail-shelf-stock-pill ${(outlook?.available ?? 0) === 0 ? 'is-empty' : ''}`}>
+                        {labels.availableCount.replace('{count}', String(outlook?.available))}
+                      </span>
+                    )}
+                  </div>
+                  <PurchaseCountField quantity={quantity} available={!saleIssue} stock={outlook?.available} />
+                  <Button
+                    className="w-full"
+                    disabled={buyDisabled}
+                    loading={purchase.isPending}
+                    onClick={() => {
+                      if (!buyDisabled) purchase.mutate(quantity.count);
+                    }}
+                  >
+                    {quantity.submitLabel}
+                  </Button>
                 </div>
-                <PurchaseCountField quantity={quantity} available={!saleIssue} stock={outlook?.available} />
-                <Button
-                  className="w-full"
-                  disabled={buyDisabled}
-                  loading={purchase.isPending}
-                  onClick={() => {
-                    if (!buyDisabled) purchase.mutate(quantity.count);
-                  }}
-                >
-                  {quantity.submitLabel}
-                </Button>
-              </div>
+              )}
 
               <div className="inbox-section-heading">
                 <p>{text.placeholders.siteRented}</p>

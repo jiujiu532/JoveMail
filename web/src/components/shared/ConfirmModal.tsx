@@ -3,6 +3,7 @@ import type { MouseEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { AlertTriangle, Loader2, X } from 'lucide-react'
+import { useText } from '../../locales'
 
 type ConfirmModalProps = {
   open: boolean
@@ -24,8 +25,8 @@ export function ConfirmModal({
   open,
   title,
   description,
-  confirmText = 'Confirm',
-  cancelText = 'Cancel',
+  confirmText,
+  cancelText,
   danger = false,
   requireType,
   confirmLoading = false,
@@ -34,6 +35,10 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
+  const text = useText()
+  const resolvedConfirmText = confirmText ?? text.common.confirm
+  const resolvedCancelText = cancelText ?? text.common.cancel
+  const [confirmPrefix, confirmSuffix = ''] = text.common.typeToConfirm.split('{value}')
   const [inputValue, setInputValue] = useState('')
   const [promisePending, setPromisePending] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -153,7 +158,7 @@ export function ConfirmModal({
               onClick={onCancel}
               disabled={isConfirmPending}
               className="absolute right-4 top-4 rounded-md p-1 text-[var(--muted)] transition-colors hover:bg-[var(--soft)] hover:text-[var(--foreground)]"
-              aria-label="Close"
+              aria-label={text.common.close}
             >
               <X size={18} />
             </button>
@@ -187,7 +192,9 @@ export function ConfirmModal({
             {requireType && (
               <div className="mb-6">
                 <label className="mb-2 block text-sm text-[var(--muted)]">
-                  Type <span className="font-medium text-[var(--foreground)]">'{requireType}'</span> to confirm
+                  {confirmPrefix}
+                  <span className="font-medium text-[var(--foreground)]">{requireType}</span>
+                  {confirmSuffix}
                 </label>
                 <input
                   ref={inputRef}
@@ -212,7 +219,7 @@ export function ConfirmModal({
                 disabled={isConfirmPending}
                 className="rounded-lg border border-[var(--border)] bg-[var(--soft)] px-4 py-2 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--border)]"
               >
-                {cancelText}
+                {resolvedCancelText}
               </button>
               <button
                 ref={confirmButtonRef}
@@ -226,7 +233,7 @@ export function ConfirmModal({
                 } disabled:cursor-not-allowed`}
               >
                 {isConfirmPending && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}
-                {confirmText}
+                {resolvedConfirmText}
               </button>
             </div>
           </motion.div>
