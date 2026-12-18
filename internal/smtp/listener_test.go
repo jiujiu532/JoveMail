@@ -38,38 +38,43 @@ func (*controlledListener) Addr() net.Addr { return fakeAddr("mail.test:2525") }
 func TestSMTPReadinessFollowsListener(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var ready atomic.Bool
-		var listeners []*controlledListener
-		attempts := 0
+		var attempts atomic.Int32
+		newListener := func() *controlledListener {
+			return &controlledListener{interrupted: make(chan struct{}), closed: make(chan struct{})}
+		}
+		first := newListener()
 		listen := func(_ context.Context, network, addr string) (net.Listener, error) {
 			if network != "tcp" || addr != "mail.test:2525" {
 				t.Errorf("unexpected bind: %s %s", network, addr)
 			}
-			attempts++
-			if attempts == 1 {
+			switch attempts.Add(1) {
+			case 1:
 				return nil, errors.New("bind failed")
+			case 2:
+				return first, nil
+			default:
+				return newListener(), nil
 			}
-			l := &controlledListener{interrupted: make(chan struct{}), closed: make(chan struct{})}
-			listeners = append(listeners, l)
-			return l, nil
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		service := Service{Config: config.Config{SMTPAddr: "mail.test:2525"}, Ready: &ready}
 		server := startSMTP(ctx, service, listen, ratelimit.NewWithOptions(ratelimit.Options{}))
-		check := func(wantAttempts int, wantReady bool) {
+		check := func(wantAttempts int32, wantReady bool) {
 			t.Helper()
 			synctest.Wait()
-			if attempts != wantAttempts || ready.Load() != wantReady {
-				t.Fatalf("bind attempts = %d, ready = %t, want %d, %t", attempts, ready.Load(), wantAttempts, wantReady)
+			gotAttempts, gotReady := attempts.Load(), ready.Load()
+			if gotAttempts != wantAttempts || gotReady != wantReady {
+				t.Fatalf("bind attempts = %d, ready = %t, want %d, %t", gotAttempts, gotReady, wantAttempts, wantReady)
 			}
 		}
 		check(1, false)
 		time.Sleep(time.Second)
 		check(2, true)
-		close(listeners[0].interrupted)
+		close(first.interrupted)
 		check(2, false)
 		select {
-		case <-listeners[0].closed:
+		case <-first.closed:
 		default:
 			t.Fatal("failed listener still open")
 		}
