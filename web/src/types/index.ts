@@ -18,7 +18,6 @@ export type TimeseriesStats = {
   message_totals?: number[];
   new_messages?: number[];
   new_remote_messages?: number[];
-  new_public_messages?: number[];
   domains: number[];
   new_domains?: number[];
   mailboxes?: number[];
@@ -31,7 +30,6 @@ export type TimeseriesStats = {
 export type AdminGrowthCounts = {
   messages: number;
   remote_messages?: number;
-  public_messages?: number;
   mailboxes: number;
   domains: number;
   users: number;
@@ -42,7 +40,6 @@ export type AdminStats = {
   messages: number;
   first_party_messages?: number;
   remote_messages?: number;
-  public_messages?: number;
   remote_connections?: number;
   remote_connections_healthy?: number;
   remote_connections_degraded?: number;
@@ -114,7 +111,6 @@ export type DomainCheckSettings = {
   check_inactive: boolean;
   failure_threshold: number;
   recovery_threshold: number;
-  global_probe_enabled: boolean;
   last_run_at?: string;
   next_run_at?: string;
   last_run?: DomainCheckRun;

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { useQuery, useQueryClient, type QueryClient, type QueryKey, type UseQueryResult } from '@tanstack/react-query';
+import { useQuery, type QueryClient, type QueryKey, type UseQueryResult } from '@tanstack/react-query';
 import { api, ApiError, type QuotaUsageItem } from '../../api';
+import { isSiteRoot } from '../../features/admin/permissions';
+import { useSessionUser } from '../../hooks/useSessionUser';
 import { useVisibilityChange } from '../../hooks/useVisibilityChange';
 import { queryKeys } from '../../lib/queryKeys';
 import { purchaseLimits, type PurchaseRules } from '../../lib/walletPurchase';
 import { useText } from '../../locales';
-import type { MeResponse } from '../../types';
 
 export type PurchaseIssue = { message: string; retry?: () => void };
 
@@ -15,9 +16,6 @@ export function purchaseRejection(error: Error) {
   if (error.kind === 'business') return error.message;
   if (error.kind !== 'http') return;
   if (error.status >= 400 && error.status < 500 && error.status !== 408) return error.message;
-  // 公共源以这两种固定的公开错误表示已知拒绝，由公共邮箱页本地化。
-  if ((error.status === 503 && error.message === 'source busy') ||
-      (error.status === 502 && error.message === 'source request failed')) return error.message;
 }
 
 // 写入前开始的续读不能替代写后核对。等旧 GET 退出请求合并后再查，换人或已有新读则不追加。
@@ -72,26 +70,26 @@ export function usePurchaseQueryIssue(
 
 export function usePurchaseCount(rules: PurchaseRules, enabled = true) {
   const labels = useText().placeholders;
-  const client = useQueryClient();
-  const admin = client.getQueryData<MeResponse>(queryKeys.me)?.user?.role === 'admin';
+  const user = useSessionUser();
+  const root = user != null && isSiteRoot(user);
   const quota = useQuery({
     queryKey: queryKeys.quotaUsage,
     queryFn: () => api<QuotaUsageItem[]>('/api/quota/usage'),
     // 只缩短本次申请涉及的额度窗口。收到时已过期的响应归为不完整，等待手动重试。
     staleTime: ({ state }) => {
-      const snapshot = purchaseLimits(rules, state.data, admin, state.dataUpdatedAt);
+      const snapshot = purchaseLimits(rules, state.data, root, state.dataUpdatedAt);
       if (typeof snapshot === 'string') return 15_000;
       return Math.min(15_000, ...snapshot.allowances.map(({ resetAt }) =>
         resetAt ? Date.parse(resetAt) - state.dataUpdatedAt : Infinity
       ));
     },
-    enabled: enabled && !admin
+    enabled: enabled && !root
   });
   // 只在用户未编辑时跟随起订量；余额变化、清空输入和输入中间值都不能改写订单。
   const [entered, setValue] = useState<string>();
   const value = entered ?? String(rules.min ?? '');
   const count = Number(value);
-  const result = purchaseLimits(rules, quota.data, admin, quota.dataUpdatedAt);
+  const result = purchaseLimits(rules, quota.data, root, quota.dataUpdatedAt);
   const issue = usePurchaseQueryIssue(labels, [{
     query: quota, failure: labels.buyQuotaFailed, incomplete: result === 'quota'
   }]);

@@ -7,6 +7,7 @@ import {
   isAdminConsolePage,
   type ConsoleMode
 } from './features/admin/pageIds';
+import { authRouteFromLocation, isPublicLocation, PUBLIC_HASH_EVENT, PUBLIC_NAV_EVENT, requestPageChange } from './lib/publicNav';
 import enUS from './locales/en-US';
 import zhCN from './locales/zh-CN';
 
@@ -14,7 +15,7 @@ const basePages = [
   'dashboard',
   'inbox',
   'advanced-mailboxes',
-  'public-mailboxes',
+  'batch-review',
   'share-links',
   'domain-management',
   'external-accounts',
@@ -157,9 +158,18 @@ export function resolvePageFromHash(hash: string): { page: Page; unknown: boolea
   return { page: defaultPage, unknown: true };
 }
 
+export function consoleLocation(location: Pick<Location, 'pathname' | 'search' | 'hash'>) {
+  if (isPublicLocation(location)) return null;
+  const resolved = resolvePageFromHash(location.hash);
+  // 登录地址可携带控制台目标。保留有效页和旧别名，登录页自身的片段则交给 App。
+  if (authRouteFromLocation(location.pathname + location.search + location.hash) &&
+    (resolved.unknown || !location.hash.startsWith('#/'))) return null;
+  return resolved;
+}
+
 export const pageFromHash = (): Page => {
   if (typeof window === 'undefined') return defaultPage;
-  return resolvePageFromHash(window.location.hash).page;
+  return consoleLocation(window.location)?.page ?? defaultPage;
 };
 
 // 旧浏览器的 popstate 不提供方向。给控制台历史项补位置，以便取消后按原路返回。
@@ -239,8 +249,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPage: (page) => {
     // 不能等异步 hashchange：同步切页会先卸载挂有草稿守卫的旧页面。
     if (typeof window !== 'undefined' && get().page !== page) {
-      const request = new CustomEvent('jovemail:before-page-change', { cancelable: true, detail: `#/${page}` });
-      if (!window.dispatchEvent(request)) return;
+      if (!requestPageChange(`#/${page}`)) return;
     }
     writePageHash(page);
     if (get().page !== page) set(pageState(page));
@@ -329,8 +338,9 @@ function unknownPageCopy() {
 
 function syncPageFromLocation() {
   if (typeof window === 'undefined') return;
-  const resolved = resolvePageFromHash(window.location.hash);
-  if (window.location.hash && !resolved.unknown) trackHistoryPosition();
+  trackHistoryPosition();
+  const resolved = consoleLocation(window.location);
+  if (!resolved) return;
   if (resolved.unknown) {
     toast.info(unknownPageCopy().common.unknownPage);
     // 未知地址已通过离页确认，原地纠正，避免再触发一次守卫或留下无效历史项。
@@ -349,6 +359,9 @@ function ensureHashSync() {
     syncPageFromLocation();
   };
   window.addEventListener('hashchange', onHashChange);
+  window.addEventListener('popstate', onHashChange);
+  window.addEventListener(PUBLIC_NAV_EVENT, onHashChange);
+  window.addEventListener(PUBLIC_HASH_EVENT, trackHistoryPosition);
   window.addEventListener('jovemail:hash-search-change', trackHistoryPosition);
   syncPageFromLocation();
 }
@@ -356,6 +369,9 @@ function ensureHashSync() {
 export function destroyHashSync() {
   if (!onHashChange) return;
   window.removeEventListener('hashchange', onHashChange);
+  window.removeEventListener('popstate', onHashChange);
+  window.removeEventListener(PUBLIC_NAV_EVENT, onHashChange);
+  window.removeEventListener(PUBLIC_HASH_EVENT, trackHistoryPosition);
   window.removeEventListener('jovemail:hash-search-change', trackHistoryPosition);
   onHashChange = undefined;
 }

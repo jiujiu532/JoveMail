@@ -1,0 +1,481 @@
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useAppStore } from '../../store';
+import { queryKeys } from '../../lib/queryKeys';
+import { BillingPage } from '../../pages/BillingPage';
+import { PricingPage } from '../../pages/PricingPage';
+import { AdminOrdersPage } from '../admin/pages/AdminOrdersPage';
+import { AdminPlansPage } from '../admin/pages/AdminPlansPage';
+import { ApiKeysFeature } from '../api-keys';
+import { apiKeyMailboxStatsQueryKey, apiKeysQueryKey } from '../api-keys/queries';
+import { keyDraft, keyPolicy } from '../api-keys/keyPolicy';
+import { parseCents, wholeNumber, yuan, type BillingPlan } from './contracts';
+import { effectiveTier, reducedBenefits } from './planBenefits';
+
+const user = {
+  id: 7, role: 'admin' as const, is_root: true, enabled: true, nickname: 'test', email: 'test@example.test',
+  daily_limit: 0, total_limit: 0, used_today: 0, total_used: 0, public_mailbox_created: 0,
+  public_mailbox_today: 0, private_mailbox_created: 0, created_at: '2026-01-01T00:00:00Z'
+};
+const plan: BillingPlan = {
+  id: 3, code: 'plus', name: 'Plus', tier: 1, domain_free_monthly: 4, rental_discount_bps: 200,
+  sort_order: 0, is_active: true, duration_days: 30, price_monthly_cents: 995, price_quarterly_cents: 0,
+  price_yearly_cents: 10888, quota_json: JSON.stringify({ domain_mailbox_daily: 50 })
+};
+const higher = { ...plan, id: 4, code: 'pro', name: 'Pro', tier: 2, domain_free_monthly: 0, rental_discount_bps: 0 };
+const order = {
+  id: 47, order_no: 'JM-test47', user_id: 7, kind: 'plan', plan_id: 3, plan_name: 'Plus', duration: 'monthly',
+  amount_cents: 995, provider: 'manual', created_at: user.created_at, expire_at: '2099-01-01T00:00:00Z', status: 'pending'
+};
+const settings = {
+  epay_gateway_url: 'https://checkout.example.test', epay_pid: '1001', epay_key_set: true,
+  epay_channel: 'alipay', manual_claim_note: '', outlook_unit_cents: 121, domain_unit_cents: 1,
+  api_pack_cents: 150, api_pack_calls: 200, topup_cents: 500, updated_at: user.created_at
+};
+const page = <T,>(items: T[]) => ({ items, total: items.length, page: 1, per_page: 10, total_pages: 1 });
+const wallet = {
+  balance_cents: 2500, api_calls: 50, api_pack_cents: 150, api_pack_calls: 200, topup_cents: 500,
+  exchange_available: true, domain_free_remaining: 3, domain_free_reset_at: '2026-11-01T00:00:00Z',
+  effective_plan: plan, plan_expires_at: null,
+  entries: page([{ id: 1, reason: 'auto_exchange', ref_id: 'exchange-1', api_key_id: 2, created_at: user.created_at, delta_cents: -150, delta_calls: 200 }])
+};
+const apiKey = {
+  id: 2, name: 'Scheduler', key_prefix: 'masked', enabled: true, daily_limit: 10, total_limit: 100,
+  used_today: 1, total_used: 2, created_at: user.created_at, allow_api_wallet: false, auto_exchange: false,
+  exchange_daily_cents: 0, exchange_monthly_cents: 0, allow_mailbox_spend: false
+};
+const response = (data: unknown) => Response.json({ success: true, data });
+const failure = (status: number) => Response.json({ success: false, error: 'Request failed' }, { status });
+
+let client: QueryClient;
+let host: HTMLDivElement;
+let root: Root;
+type Write = { path: string; body: Record<string, unknown>; method: string };
+let writes: Write[];
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  useAppStore.setState({ ...useAppStore.getInitialState(), language: 'zh-CN' });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
+  client.setQueryData(queryKeys.me, { user });
+  writes = [];
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  client.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function requests(handler: (path: string, body: Record<string, unknown>) => Response | Promise<Response> | undefined) {
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    const path = String(url).split('?')[0];
+    const body = JSON.parse(String(init.body || '{}'));
+    if (init.method && init.method !== 'GET') writes.push({ path, body, method: init.method });
+    const result = handler(path, body);
+    if (result) return result;
+    if (path === '/api/billing/balance') return response(wallet);
+    if (path === '/api/billing/orders' || path === '/api/admin/orders') return response(page([order]));
+    if (path === '/api/plans' || path === '/api/admin/plans') return response({ plans: [plan, higher] });
+    if (path === '/api/admin/billing-settings') return response(settings);
+    if (path === '/api/api-keys') return response([apiKey]);
+    if (path === '/api/quota/usage') return response([]);
+    return failure(404);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  return fetcher;
+}
+async function render(node: ReactNode) {
+  await act(async () => root.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
+  await flush();
+}
+async function flush() {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+}
+function get<T extends HTMLElement = HTMLElement>(selector: string): T {
+  const element = document.querySelector<T>(selector);
+  if (!element) throw new Error(`Missing ${selector}`);
+  return element;
+}
+function button(label: string, parent: ParentNode = document) {
+  const target = Array.from(parent.querySelectorAll('button')).find(b => b.textContent?.trim() === label);
+  if (!target) throw new Error(`Missing button ${label}`);
+  return target;
+}
+async function click(node: HTMLElement) {
+  await act(async () => node.click());
+  await flush();
+}
+function input(node: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = node instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  act(() => {
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(node, value);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+function field(label: string) {
+  const row = Array.from(document.querySelectorAll('label')).find(item => item.textContent?.includes(label));
+  const node = row?.querySelector('input');
+  if (!node) throw new Error(`Missing field ${label}`);
+  return node;
+}
+
+describe('billing and orders', () => {
+  it('reads separate balances and exchanges the confirmed pack once, then refreshes wallet activity', async () => {
+    let resolveReceipt!: (value: Response) => void;
+    const receipt = new Promise<Response>(resolve => { resolveReceipt = resolve; });
+    requests(path => {
+      if (path === '/api/billing/exchange') return receipt;
+      if (path === '/api/billing/balance' && writes.length) return response({ ...wallet, api_calls: 250, balance_cents: 2350 });
+    });
+    await render(<BillingPage />);
+    expect(host.textContent).toContain('¥25.00');
+    expect(host.textContent).toContain('本月免费建箱剩余 3');
+    expect(host.textContent).toContain('自动兑换');
+    expect(host.textContent).toContain('Key #2');
+    expect(host.textContent).toContain('−¥1.50');
+    expect(host.textContent).toContain('+200');
+    await click(button('手动兑换'));
+    expect(writes).toEqual([]);
+    const confirm = button('确认兑换');
+    await act(async () => { confirm.click(); confirm.click(); });
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toEqual({ expected_calls: 200, expected_cents: 150, request_id: expect.stringMatching(/^[a-f0-9]{32}$/) });
+    resolveReceipt(response({ operation_id: 1, request_id: writes[0].body.request_id, amount_cents: 150, calls: 200 }));
+    await flush();
+    expect(host.textContent).toContain('¥23.50');
+    expect(host.textContent).toContain('250');
+  });
+
+  it('never displays a failed balance request as zero and keeps rejected orders visible', async () => {
+    requests(path => {
+      if (path === '/api/billing/balance') return failure(503);
+      if (path === '/api/billing/orders') return response(page([{ ...order, status: 'cancelled', rejection_reason: 'Reference mismatch' }]));
+    });
+    await render(<BillingPage />);
+    expect(host.textContent).toContain('余额暂时无法核实');
+    expect(host.textContent).not.toContain('¥0.00');
+    expect(host.textContent).toContain('Reference mismatch');
+    expect(host.textContent).not.toContain('手动兑换');
+  });
+
+  it('uses a fixed top-up, confirms its manual order, and submits the same payment reference', async () => {
+    const topup = { ...order, kind: 'topup', plan_id: 0, duration: '', amount_cents: 500 };
+    requests(path => {
+      if (path === '/api/billing/checkout') return response({ provider: 'manual', order: topup, instructions: 'Check the receipt' });
+      if (path === '/api/billing/orders') return response(page([topup]));
+      if (path === '/api/billing/manual-claim') return response({ ...topup, status: 'manual_review' });
+    });
+    await render(<BillingPage />);
+    await click(button('充值 ¥5.00'));
+    await click(button('站点支付'));
+    expect(writes[0].body).toEqual({ kind: 'topup', expected_cents: 500, request_id: expect.stringMatching(/^[a-f0-9]{32}$/) });
+    expect(document.body.textContent).toContain('Check the receipt');
+    await click(get('.modal-footer button:last-child'));
+    expect(get<HTMLInputElement>('.billing-claim-form input').value).toBe(topup.order_no);
+    const proof = get<HTMLInputElement>('.billing-claim-form .billing-field:nth-child(2) input');
+    input(proof, '尾'.repeat(167));
+    const submit = get<HTMLButtonElement>('.billing-claim-form [type=submit]');
+    expect(submit.disabled).toBe(true);
+    input(proof, ' Bank reference 42 ');
+    await click(submit);
+    expect(writes[1]).toEqual({ method: 'POST', path: '/api/billing/manual-claim', body: { order_no: topup.order_no, note: 'Bank reference 42' } });
+  });
+
+  it('locks all plan actions and the cycle, uses the quarterly quote and never replays a lost wallet response', async () => {
+    useAppStore.setState({ language: 'en-US' });
+    requests(path => {
+      if (path === '/api/billing/checkout') return failure(502);
+      if (path === '/api/billing/balance') return response({ ...wallet, balance_cents: 3000 });
+    });
+    await render(<PricingPage />);
+    await click(get('.pricing-cycle-btn:nth-child(2)'));
+    await click(get('.pricing-spec-mini-cta'));
+    const selectors = '.pricing-card-cta, .pricing-spec-mini-cta, .pricing-cycle-btn';
+    expect(Array.from(host.querySelectorAll<HTMLButtonElement>(selectors)).every(b => b.disabled)).toBe(true);
+    expect(document.body.textContent).toContain('¥26.87');
+    await click(button('Pay from wallet'));
+    expect(writes[0].body).toEqual({ plan_id: 3, duration: 'quarterly', provider: 'wallet', expected_cents: 2687, request_id: expect.any(String) });
+    expect(document.body.textContent).toContain('Payment is unconfirmed');
+    await click(button('Close', get('.modal-footer')));
+    expect(writes).toHaveLength(1);
+    expect(get<HTMLButtonElement>('.pricing-card-cta').disabled).toBe(false);
+  });
+
+  it('submits the displayed site price and requires a fresh confirmation after repricing', async () => {
+    requests(path => {
+      if (path === '/api/billing/checkout') {
+        return Response.json({ success: false, error: 'price or entitlement changed, request a new quote' }, { status: 409 });
+      }
+      if (path === '/api/plans' && writes.length) return response({ plans: [{ ...plan, price_monthly_cents: 1200 }] });
+    });
+    await render(<PricingPage />);
+    await click(get('.pricing-card-cta'));
+    expect(get('.modal-body').textContent).toContain('¥9.95');
+    await click(button('站点支付'));
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toEqual({ plan_id: 3, duration: 'monthly', expected_cents: 995, request_id: expect.stringMatching(/^[a-f0-9]{32}$/) });
+    expect(get('.modal-body [role="alert"]').textContent).toContain('价格或权益已变更');
+    await click(get('.modal-footer button:first-child'));
+    await click(get('.pricing-card-cta'));
+    expect(get('.modal-body').textContent).toContain('¥12.00');
+    expect(writes).toHaveLength(1);
+    await click(button('站点支付'));
+    expect(writes).toHaveLength(2);
+    expect(writes[1].body.expected_cents).toBe(1200);
+    expect(writes[1].body.request_id).not.toBe(writes[0].body.request_id);
+  });
+
+  it('does not present instructions for a checkout already superseded by another tab', async () => {
+    requests(path => {
+      if (path === '/api/billing/checkout') return response({ provider: 'manual', order, instructions: 'stale instructions' });
+      if (path === '/api/billing/orders') return response(page([{ ...order, status: 'cancelled' }]));
+    });
+    await render(<PricingPage />);
+    await click(get('.pricing-card-cta'));
+    await click(button('站点支付'));
+    expect(writes).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('stale instructions');
+    expect(document.body.textContent).toContain('结果待核对');
+  });
+
+  it('refreshes both records and the wallet after a paid plan without opening a manual claim', async () => {
+    let paid = false;
+    requests((path, body) => {
+      if (path === '/api/billing/checkout') {
+        paid = true;
+        return response({ provider: 'wallet', order: { ...order, status: 'paid', provider: body.provider } });
+      }
+      if (paid && path === '/api/billing/balance') return response({ ...wallet, balance_cents: 1505 });
+    });
+    client.setQueryData(queryKeys.billing.orders(1, 10), page([]));
+    await render(<PricingPage />);
+    await click(get('.pricing-card-cta'));
+    await click(button('余额支付'));
+    expect(writes).toHaveLength(1);
+    expect(client.getQueryState(queryKeys.billing.orders(1, 10))?.isInvalidated).toBe(true);
+    expect(client.getQueryData(queryKeys.billing.balance(1, 10))).toMatchObject({ balance_cents: 1505 });
+    expect(document.querySelector('#payment-title')).toBeNull();
+  });
+
+  it('keeps unavailable pricing free of sample tiers and offers retry', async () => {
+    requests(() => failure(503));
+    await render(<PricingPage variant="public" />);
+    expect(host.querySelector('.pricing-card')).toBeNull();
+    expect(host.textContent).toContain('暂时无法读取');
+    expect(writes).toHaveLength(0);
+  });
+});
+
+describe('admin billing', () => {
+  it('limits a delegated reviewer to manual orders and requires a UTF-8 bounded rejection reason', async () => {
+    client.setQueryData(queryKeys.me, { user: { ...user, is_root: false, admin_permissions: ['orders'] } });
+    const fetcher = requests(path => {
+      if (path === '/api/admin/orders') return response(page([{ ...order, status: 'manual_review' }]));
+      if (path.endsWith('/manual-reject')) return response({ ...order, status: 'cancelled' });
+    });
+    await render(<AdminOrdersPage />);
+    expect(host.textContent).not.toContain('支付配置');
+    expect(host.textContent).not.toContain('交付结算');
+    expect(fetcher.mock.calls.some(([url]) => url.includes('billing-settings'))).toBe(false);
+    await click(button('拒绝'));
+    const reason = get<HTMLTextAreaElement>('.modal-body textarea');
+    const submit = button('拒绝人工核销');
+    expect(submit.disabled).toBe(true);
+    input(reason, '字'.repeat(81));
+    expect(submit.disabled).toBe(true);
+    input(reason, ' 付款编号不符 ');
+    await click(submit);
+    expect(writes).toEqual([{ path: '/api/admin/orders/47/manual-reject', method: 'POST', body: { reason: '付款编号不符' } }]);
+  });
+
+  it('only settles after explicit verification and submits final due in cents, including zero', async () => {
+    requests(path => path.endsWith('/settle') ? response({ operation_id: 12, settled: true }) : undefined);
+    await render(<AdminOrdersPage />);
+    await click(button('交付结算'));
+    input(field('操作编号'), '12');
+    input(field('用户编号'), '7');
+    input(get<HTMLTextAreaElement>('textarea'), 'Confirmed no delivery');
+    expect(button('核对明细').disabled).toBe(true);
+    input(field('最终应收'), '0');
+    await click(button('核对明细'));
+    expect(writes).toHaveLength(0);
+    expect(get('[role=status]').textContent).toContain('¥0.00');
+    await click(button('核实交付并结算'));
+    expect(writes).toEqual([{ path: '/api/admin/wallet-operations/12/settle', method: 'POST',
+      body: { user_id: 7, due_cents: 0, reason: 'Confirmed no delivery' } }]);
+  });
+
+  it('preserves the saved key unless removal is explicitly selected', async () => {
+    requests((path, body) => path === '/api/admin/billing-settings' && body.epay_key === ''
+      ? response({ ...settings, epay_key_set: false }) : undefined);
+    await render(<AdminOrdersPage />);
+    await click(button('支付配置'));
+    await click(get('[aria-label="保存时移除现有易支付密钥"]'));
+    expect(get<HTMLInputElement>('input[type=password]').disabled).toBe(true);
+    await click(button('保存配置'));
+    expect(writes).toEqual([{ path: '/api/admin/billing-settings', method: 'PATCH', body: { epay_key: '' } }]);
+  });
+
+  it('requires paired prices, preserves a failed draft and sends only changed non-secret fields', async () => {
+    requests((path, body) => {
+      if (path === '/api/admin/billing-settings' && body.api_pack_cents) {
+        return writes.length === 1 ? failure(400) : response({ ...settings, ...body });
+      }
+    });
+    await render(<AdminOrdersPage />);
+    await click(button('支付配置'));
+    expect(get<HTMLInputElement>('input[type=password]').value).toBe('');
+    const price = field('每包兑换价格');
+    input(price, '0');
+    expect(button('保存配置').disabled).toBe(true);
+    input(price, '1.05');
+    await click(button('保存配置'));
+    expect(price.value).toBe('1.05');
+    expect(document.body.textContent).toContain('保存被拒绝');
+    await click(button('保存配置'));
+    expect(writes.map(w => w.body)).toEqual([{ api_pack_cents: 105 }, { api_pack_cents: 105 }]);
+    expect(document.querySelector('#billing-settings-title')).toBeNull();
+  });
+
+  it('keeps service credits separate from top-ups and requires a reviewed amount', async () => {
+    requests((path, body) => {
+      if (path === '/api/admin/orders') return response(page([{ ...order, status: 'paid' }, { ...order, id: 48, status: 'paid', kind: 'topup' }]));
+      if (path.endsWith('/compensate')) return response({ operation_id: 9, order_id: order.id, amount_cents: body.amount_cents });
+    });
+    await render(<AdminOrdersPage />);
+    expect(get('tbody tr:first-child').textContent).toContain('服务补偿');
+    expect(get('tbody tr:nth-child(2)').textContent).not.toContain('服务补偿');
+    await click(button('服务补偿'));
+    input(field('补偿金额'), '10');
+    input(get<HTMLTextAreaElement>('textarea'), 'Support case 5');
+    expect(button('核对明细').disabled).toBe(true);
+    input(field('补偿金额'), '2.05');
+    await click(button('核对明细'));
+    expect(writes).toHaveLength(0);
+    await click(button('发放服务补偿'));
+    expect(writes[0]).toEqual({ method: 'POST', path: '/api/admin/orders/47/compensate', body: {
+      amount_cents: 205, reason: 'Support case 5', request_id: expect.any(String)
+    } });
+  });
+
+  it('saves tier, monthly allowance and basis points and warns about lower benefits', async () => {
+    requests((path, body) => path.endsWith('/plans/4') ? response({ ...higher, ...body }) : undefined);
+    await render(<AdminPlansPage />);
+    await click(get('tbody tr:nth-child(2) button'));
+    expect(document.body.textContent).toContain('高档 pro');
+    input(field('会员等级'), '5');
+    input(field('公共域名每月免费建箱'), '20');
+    expect(field('今日域名开箱').value).toBe('50');
+    const draft = get<HTMLTextAreaElement>('textarea');
+    input(draft, '{');
+    expect(field('域名邮箱单批上限').disabled).toBe(true);
+    expect(draft.getAttribute('aria-invalid')).toBe('true');
+    input(draft, '{"public_mailbox_daily":3}');
+    expect(get<HTMLButtonElement>('.modal-footer button[type="submit"]').disabled).toBe(true);
+    input(draft, '{"domain_mailbox_daily":50,"domain_mailbox_batch":3}');
+    expect(field('域名邮箱单批上限').value).toBe('3');
+    expect(draft.hasAttribute('aria-invalid')).toBe(false);
+    input(field('域名邮箱单批上限'), '1.5');
+    expect(get<HTMLButtonElement>('.modal-footer button[type="submit"]').disabled).toBe(true);
+    input(field('域名邮箱单批上限'), '4');
+    input(field('高级邮箱单批租用上限'), '2');
+    input(field('高级邮箱租金减免'), '100');
+    expect(get<HTMLButtonElement>('.modal-footer button[type="submit"]').disabled).toBe(true);
+    input(field('高级邮箱租金减免'), '12.5');
+    await click(get('.modal-footer button[type="submit"]'));
+    expect(writes[0].body).toMatchObject({ tier: 5, domain_free_monthly: 20, rental_discount_bps: 1250 });
+    expect(JSON.parse(String(writes[0].body.quota_json))).toEqual({
+      domain_mailbox_daily: 50, domain_mailbox_batch: 4, advanced_lease_batch: 2
+    });
+  });
+});
+
+describe('key billing', () => {
+  beforeEach(() => {
+    client.setQueryData(apiKeysQueryKey, [apiKey]);
+    client.setQueryData(apiKeyMailboxStatsQueryKey, { domain_mailbox_today: 8, domain_mailbox_daily_limit: 10, domain_mailbox_remaining: 2 });
+  });
+  it('creates a key with all five policy fields explicitly off and no hidden allowance', async () => {
+    requests(path => path === '/api/api-keys' && writes.length === 1 ? failure(400) : undefined);
+    await render(<ApiKeysFeature user={user} />);
+    await click(get('[data-onboarding-target="create-api-key"]'));
+    const fields = document.querySelectorAll<HTMLInputElement>('.api-key-form .api-key-field input');
+    input(fields[0], 'nightly');
+    input(fields[1], '22');
+    input(fields[2], '95');
+    await click(get('.api-key-form [type=submit]'));
+    expect(writes).toEqual([{ method: 'POST', path: '/api/api-keys', body: {
+      name: 'nightly', daily_limit: 22, total_limit: 95, allow_api_wallet: false, allow_mailbox_spend: false,
+      scope: { operations: ['listMailboxes', 'listEmails', 'getEmail'], all_resources: true },
+      auto_exchange: false, exchange_daily_cents: 0, exchange_monthly_cents: 0
+    } }]);
+    expect(fields[0].value).toBe('nightly');
+    expect(document.body.textContent).toContain('创建被拒绝');
+  });
+
+  it('can authorize mailbox payment alone without turning on automatic exchange', async () => {
+    requests((path, body) => path.endsWith('/api-keys/2') ? response({ ...apiKey, ...body }) : undefined);
+    await render(<ApiKeysFeature user={user} />);
+    await click(get('tbody [data-key-id="2"] button'));
+    await click(get('[aria-label="允许余额购箱"]'));
+    await click(button('保存授权'));
+    expect(writes).toEqual([{ method: 'PATCH', path: '/api/api-keys/2', body: { allow_mailbox_spend: true } }]);
+  });
+
+  it('uses a shared domain limit and keeps mailbox spending independent from API exchange', async () => {
+    requests((path, body) => path.endsWith('/api-keys/2') ? response({ ...apiKey, ...body }) : undefined);
+    await render(<ApiKeysFeature user={user} />);
+    expect(host.textContent).toContain('8 / 10');
+    expect(host.textContent).toContain('剩余 2');
+    await click(get('tbody [data-key-id="2"] button'));
+    const auto = get<HTMLButtonElement>('[aria-label="允许用余额自动兑换次数"]');
+    const spending = get<HTMLButtonElement>('[aria-label="允许余额购箱"]');
+    expect(auto.disabled).toBe(true);
+    await click(get('[aria-label="允许使用账号 API 次数余额"]'));
+    expect(auto.getAttribute('aria-checked')).toBe('false');
+    await click(auto);
+    expect(button('保存授权').disabled).toBe(true);
+    input(field('日兑换预算'), '5.05');
+    input(field('月兑换预算'), '25');
+    expect(spending.getAttribute('aria-checked')).toBe('false');
+    await click(button('保存授权'));
+    expect(writes).toEqual([{ method: 'PATCH', path: '/api/api-keys/2', body: {
+      allow_api_wallet: true, auto_exchange: true, exchange_daily_cents: 505, exchange_monthly_cents: 2500
+    } }]);
+  });
+
+  it('labels task-only keys and never offers mailbox spending for them', async () => {
+    requests(() => undefined);
+    client.setQueryData(apiKeysQueryKey, [{ ...apiKey, batch_task_id: 19, allow_api_wallet: true, auto_exchange: true,
+      exchange_daily_cents: 200, exchange_monthly_cents: 2000, exchange_used_today_cents: 150, exchange_budget_low: true }]);
+    await render(<ApiKeysFeature user={user} />);
+    expect(host.textContent).toContain('任务 #19 专属');
+    expect(host.textContent).toContain('兑换预算不足');
+    await click(get('tbody [data-key-id="2"] button'));
+    expect(document.querySelector('[aria-label="允许余额购箱"]')).toBeNull();
+    expect(document.body.textContent).toContain('已用 ¥1.50');
+    await click(get('[aria-label="允许使用账号 API 次数余额"]'));
+    expect(get('[aria-label="允许用余额自动兑换次数"]').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('defaults every spending permission off and rejects non-integral prices and unsafe counts', () => {
+    expect(keyPolicy(keyDraft())).toEqual({ allow_api_wallet: false, auto_exchange: false, exchange_daily_cents: 0,
+      exchange_monthly_cents: 0, allow_mailbox_spend: false });
+    expect(keyPolicy({ ...keyDraft(), auto: true, daily: '1', monthly: '1' })).toBeNull();
+    expect(parseCents('1.005')).toBeNull();
+    expect(parseCents('1e3')).toBeNull();
+    expect(parseCents('10.01')).toBe(1001);
+    expect(yuan(1001)).toBe('10.01');
+    expect(wholeNumber('9007199254740993')).toBeNull();
+    expect(effectiveTier({ code: 'pro', tier: 0 })).toBe(2);
+    expect(reducedBenefits(higher, [plan])[0].fields).toEqual(['domain_free_monthly', 'rental_discount_bps']);
+    expect(reducedBenefits({ ...higher, quota_json: '{}' }, [plan])[0].fields).not.toContain('domain_mailbox_daily');
+  });
+});

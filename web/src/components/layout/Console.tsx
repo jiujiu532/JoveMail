@@ -7,6 +7,7 @@ import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import { useShallow } from 'zustand/react/shallow';
 import { getAdminPageElement } from '../../features/admin/sectionRegistry';
+import { canOpenAdminPage } from '../../features/admin/permissions';
 import { findHubByPage, isAdminConsolePage } from './navArchitecture';
 import { ConsoleHubHeader } from './ConsoleHubHeader';
 import { ConsoleHubContext } from './ConsoleHubContext';
@@ -17,6 +18,7 @@ import { LoadingState, PageTransition } from '../shared';
 import { ErrorBoundary } from '../shared/ErrorBoundary';
 const Dashboard = lazy(() => import('../../pages/Dashboard').then(m => ({ default: m.Dashboard })));
 const InboxPage = lazy(() => import('../../pages/InboxPage').then(m => ({ default: m.InboxPage })));
+const BatchReviewPage = lazy(() => import('../../pages/BatchReviewPage').then(m => ({ default: m.BatchReviewPage })));
 const ShareLinksPage = lazy(() => import('../../pages/ShareLinksPage').then(m => ({ default: m.ShareLinksPage })));
 const DomainManagementPage = lazy(() => import('../../pages/DomainManagementPage').then(m => ({ default: m.DomainManagementPage })));
 const ApiKeysFeature = lazy(() => import('../../features/api-keys').then(m => ({ default: m.ApiKeysFeature })));
@@ -27,7 +29,6 @@ const LoginSettingsPage = lazy(() => import('../../pages/LoginSettingsPage').the
 const AnnouncementsPage = lazy(() => import('../../pages/AnnouncementsPage').then(m => ({ default: m.AnnouncementsPage })));
 const ExtractorRulesPage = lazy(() => import('../../pages/ExtractorRulesPage').then(m => ({ default: m.ExtractorRulesPage })));
 const AdvancedMailboxesPage = lazy(() => import('../../pages/AdvancedMailboxesPage').then(m => ({ default: m.AdvancedMailboxesPage })));
-const PublicMailboxesPage = lazy(() => import('../../pages/PublicMailboxesPage').then(m => ({ default: m.PublicMailboxesPage })));
 const ExternalAccountsPage = lazy(() => import('../../pages/ExternalAccountsPage').then(m => ({ default: m.ExternalAccountsPage })));
 const FeedbackPage = lazy(() => import('../../pages/FeedbackPage').then(m => ({ default: m.FeedbackPage })));
 const RedeemPage = lazy(() => import('../../pages/RedeemPage').then(m => ({ default: m.RedeemPage })));
@@ -70,9 +71,17 @@ export function Console({ user }: { user: User }) {
   const [onboardingVisible, setOnboardingVisible] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const visiblePage = user.role !== 'admin' && isAdminConsolePage(page) ? 'dashboard' : page;
+  const visiblePage = isAdminConsolePage(page) && !canOpenAdminPage(user, page) ? 'dashboard' : page;
   const text = useText();
-  const hub = findHubByPage(visiblePage, text);
+  const hub = findHubByPage(visiblePage, text, user);
+  const [reviewSelection, setReviewSelection] = useState<{ userId: number; emails: string[] }>();
+  const reviewMailboxes = (emails: string[]) => {
+    setPage('batch-review');
+    if (useAppStore.getState().page === 'batch-review') setReviewSelection({ userId: user.id, emails });
+  };
+  useEffect(() => {
+    if (visiblePage !== 'batch-review' || reviewSelection?.userId !== user.id) setReviewSelection(undefined);
+  }, [visiblePage, user.id, reviewSelection]);
 
   const onboarding = useQuery({
     queryKey: [...queryKeys.userOnboarding, user.id],
@@ -160,9 +169,11 @@ export function Console({ user }: { user: User }) {
       <Suspense fallback={<div className="page-transition-wrapper"><LoadingState label={text.common.loading} /></div>}>
         <PageTransition className="page-transition-wrapper">
           {visiblePage === 'dashboard' && <Dashboard user={user} />}
-          {visiblePage === 'inbox' && <InboxPage />}
+          {visiblePage === 'inbox' && <InboxPage onReview={reviewMailboxes} />}
+          {visiblePage === 'batch-review' && (
+            <BatchReviewPage userId={user.id} initialEmails={reviewSelection?.userId === user.id ? reviewSelection.emails : undefined} />
+          )}
           {visiblePage === 'advanced-mailboxes' && <AdvancedMailboxesPage />}
-          {visiblePage === 'public-mailboxes' && <PublicMailboxesPage />}
           {visiblePage === 'share-links' && <ShareLinksPage />}
           {visiblePage === 'domain-management' && <DomainManagementPage user={user} />}
           {visiblePage === 'external-accounts' && <ExternalAccountsPage />}
@@ -208,7 +219,7 @@ export function Console({ user }: { user: User }) {
             <ConsoleHubHeader
               key={`hub:${hub.id}`}
               hub={hub}
-              activePage={visiblePage === 'admin-temp-mail-sources' ? 'admin-mail-planes' : visiblePage}
+              activePage={visiblePage}
             />
           )}
           {/* 切页时连同滚动容器和 Suspense 旧树一起卸载；同页更新不重置工作区。 */}
@@ -221,7 +232,7 @@ export function Console({ user }: { user: User }) {
                   role="tabpanel"
                   tabIndex={0}
                   id="console-hub-panel"
-                  aria-labelledby={`console-hub-tab-${visiblePage === 'admin-temp-mail-sources' ? 'admin-mail-planes' : visiblePage}`}
+                  aria-labelledby={`console-hub-tab-${visiblePage}`}
                 >
                   {content}
                 </div>

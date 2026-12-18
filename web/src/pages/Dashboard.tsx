@@ -17,14 +17,13 @@ import {
   ScanSearch,
   TrendingUp
 } from 'lucide-react';
-import { useMemo, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from 'react';
 import { toast } from 'sonner';
 import type {
   AppNotification,
   DomainAvailability,
   MessageSummary,
   PaginatedResponse,
-  PlanDTO,
   QuotaUsageItem,
   User
 } from '../api';
@@ -55,7 +54,7 @@ import '../styles/dashboard.css';
 const GRID_QUOTA_DIMENSIONS = [
   'api_call_daily',
   'mailboxes_total',
-  'public_mailbox_daily',
+  'domain_mailbox_daily',
   'domains',
   'api_keys',
   'remote_connections'
@@ -180,11 +179,10 @@ export function Dashboard({ user }: { user: User }) {
   });
   const domains = useAvailableDomains();
   const mailPlanes = useMailPlanes();
-  const { domainEnabled, advancedEnabled, publicEnabled } = mailPlaneNavFlags(mailPlanes.data);
+  const { domainEnabled, advancedEnabled } = mailPlaneNavFlags(mailPlanes.data);
   const isPageEnabled = (target: Page) => {
     if (target === 'inbox') return domainEnabled;
     if (target === 'external-accounts' || target === 'advanced-mailboxes') return advancedEnabled;
-    if (target === 'public-mailboxes') return publicEnabled;
     return true;
   };
   const counts = stats.isSuccess && stats.fetchStatus === 'idle' ? stats.data : undefined;
@@ -227,21 +225,28 @@ export function Dashboard({ user }: { user: User }) {
     retry: false,
   });
 
-  const plans = useQuery({
-    queryKey: queryKeys.plans,
-    queryFn: () => api<{ plans: PlanDTO[] }>('/api/plans'),
-    staleTime: 60_000,
-    retry: false,
-  });
-
   const quotaItems = new Map((quotaUsage.data || []).map((item) => [item.name, item]));
-  const currentPlan = user.plan_id == null
-    ? null
-    : (plans.data?.plans || []).find((plan) => plan.id === user.plan_id) || null;
-  const planLabel = user.plan_id == null
-    ? text.dashboard.quotaPlanFree
-    : (user.plan_name || (currentPlan ? (currentPlan.name || currentPlan.code) : `#${user.plan_id}`));
-  const planExpiry = planExpirySummary(user.plan_expires_at, text, mountNow);
+  const planLabel = user.effective_plan_name || (user.effective_plan_id == null
+    ? text.dashboard.metricUnavailable : `#${user.effective_plan_id}`);
+  const planExpiry = planExpirySummary(user.effective_plan_expires_at, text, mountNow);
+  // 到期时重新向服务端读取下一档及对应额度，低档可能仍然有效。
+  useEffect(() => {
+    if (!user.effective_plan_expires_at) return;
+    const expiry = Date.parse(user.effective_plan_expires_at);
+    if (!Number.isFinite(expiry)) return;
+    let timer: number;
+    const refreshAtExpiry = () => {
+      const delay = expiry - Date.now();
+      if (delay > 0) {
+        timer = window.setTimeout(refreshAtExpiry, Math.min(delay, 2_147_483_647));
+        return;
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
+    };
+    refreshAtExpiry();
+    return () => window.clearTimeout(timer);
+  }, [queryClient, user.effective_plan_expires_at]);
   const urgentNotifications = (notifications.data || []).filter(
     (item) => item.type === 'MX_FAILED' || item.type === 'DOMAIN_EXPIRING' || item.type === 'DOMAIN_EXPIRED',
   );
@@ -257,6 +262,7 @@ export function Dashboard({ user }: { user: User }) {
   const isRefreshing = stats.isFetching || recentEmails.isFetching || quotaUsage.isFetching || timeseries.isFetching;
 
   const handleRefreshAll = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.me });
     void queryClient.invalidateQueries({ queryKey: queryKeys.stats });
     void queryClient.invalidateQueries({ queryKey: ['dashboard-recent-emails'] });
     void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });

@@ -5,22 +5,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Domain, User } from '../api';
 import { queryKeys } from '../lib/queryKeys';
 import { DomainManagementPage } from './DomainManagementPage';
-import type { DonateMe } from '../features/donate/types';
+import drawOnly from '../../../internal/domainpool/testdata/draws-only.json';
+import { parseMachineJSON, type DonateMe } from '../features/donate/types';
 
 const donateDomain = vi.fn();
 const leavePoolDomain = vi.fn();
 const fetchDonateMe = vi.fn();
 const drawDonateReward = vi.fn();
+const previewDonation = vi.fn();
 
 vi.mock('../features/donate/api', () => ({
+  previewDonation: (...args: unknown[]) => previewDonation(...args),
   donateDomain: (...args: unknown[]) => donateDomain(...args),
   leavePoolDomain: (...args: unknown[]) => leavePoolDomain(...args),
   fetchDonateMe: (...args: unknown[]) => fetchDonateMe(...args),
-  drawDonateReward: (...args: unknown[]) => drawDonateReward(...args)
+  drawDonateReward: (...args: unknown[]) => drawDonateReward(...args),
 }));
 
 vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn() }
+  toast: { success: vi.fn(), error: vi.fn() },
 }));
 
 const USER: User = {
@@ -36,7 +39,7 @@ const USER: User = {
   public_mailbox_created: 0,
   public_mailbox_today: 0,
   private_mailbox_created: 0,
-  created_at: '2026-01-01T00:00:00Z'
+  created_at: '2026-01-01T00:00:00Z',
 };
 
 const DOMAIN: Domain = {
@@ -49,7 +52,7 @@ const DOMAIN: Domain = {
   mx_verified: true,
   wildcard_enabled: false,
   created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z'
+  updated_at: '2026-01-01T00:00:00Z',
 };
 
 const ME: DonateMe = {
@@ -59,7 +62,30 @@ const ME: DonateMe = {
   min_stay_days: 7,
   ledgers: [],
   history: [],
-  machine_json: '{}'
+  commitment_days: 30,
+  repair_days: 7,
+  violation_days: 90,
+  revision: 'abc',
+  violations: [],
+  dns: { mx: { priority: 10, value: 'mail.example.test.' } },
+  account: {
+    stage: 'basic',
+    factor_bps: 10000,
+    growth_days: 9,
+    bonus_days: 0,
+    growing: false,
+    draws_available: 2,
+  },
+  machine_json: JSON.stringify({
+    base_cents: 100,
+    base_api_calls: 200,
+    base_draws: 3,
+    levels: [{ name: 'basic', days: 0, factor_bps: 10000 }],
+    prizes: [
+      { id: 'api', kind: 'api_calls', weight: 1, api_calls: 200 },
+      { id: 'bal', kind: 'balance', weight: 3, cents: 500 },
+    ],
+  }),
 };
 
 describe('DomainManagementPage donate axis', () => {
@@ -70,12 +96,13 @@ describe('DomainManagementPage donate axis', () => {
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
     donateDomain.mockReset();
+    previewDonation.mockReset();
     leavePoolDomain.mockReset();
     fetchDonateMe.mockReset();
     drawDonateReward.mockReset();
@@ -90,6 +117,7 @@ describe('DomainManagementPage donate axis', () => {
     act(() => {
       root.unmount();
     });
+    vi.unstubAllGlobals();
     container.remove();
     client.clear();
   });
@@ -149,7 +177,7 @@ describe('DomainManagementPage donate axis', () => {
       ...DOMAIN,
       id: 100 + index,
       domain: `d${String(index + 1).padStart(2, '0')}.example.test`,
-      pool_membership: index < 8 ? 'in' : 'none'
+      pool_membership: index < 8 ? 'in' : 'none',
     }));
     const manyLedgers = Array.from({ length: 10 }, (_, index) => ({
       id: 200 + index,
@@ -157,40 +185,28 @@ describe('DomainManagementPage donate axis', () => {
       user_id: USER.id,
       status: 'active',
       domain: `d${String(index + 1).padStart(2, '0')}.example.test`,
-      stage: (index % 3 === 0 ? 'junior' : index % 3 === 1 ? 'middle' : 'senior') as 'junior' | 'middle' | 'senior',
-      growth_days: index * 7,
-      draws_available: index % 2,
+      stage: (index % 3 === 0 ? 'junior' : index % 3 === 1 ? 'middle' : 'senior') as
+        | 'junior'
+        | 'middle'
+        | 'senior',
+      reward_eligible: true,
+      reward_cents: 100,
+      reward_api_calls: 200,
+      reward_draws: 3,
+      factor_bps: 10000,
+      min_stay_days: 7,
+      commitment_days: 30,
+      repair_days: 7,
+      violation_days: 90,
       eligible_from: '2026-01-01T00:00:00Z',
-      created_at: '2026-01-01T00:00:00Z'
+      created_at: '2026-01-01T00:00:00Z',
     }));
     const meWithLedgers: DonateMe = {
       ...ME,
       donate_blocked: false,
       donate_exit_count: 0,
+      machine_json: JSON.stringify(drawOnly),
       ledgers: manyLedgers,
-      machine_json: JSON.stringify({
-        junior: {
-          style: { theme: 'bronze', label: '初级' },
-          promote_after_days: 14,
-          draw_every_days: 7,
-          prizes: [
-            { id: 'empty', kind: 'empty', weight: 50, label: '空奖' },
-            { id: 'bal', kind: 'balance', weight: 50, label: '余额 1.00' }
-          ]
-        },
-        middle: {
-          style: { theme: 'silver', label: '中级' },
-          promote_after_days: 30,
-          draw_every_days: 7,
-          prizes: [{ id: 'api', kind: 'quota_delta', weight: 100, label: '日调用 +200' }]
-        },
-        senior: {
-          style: { theme: 'gold', label: '高级' },
-          promote_after_days: 0,
-          draw_every_days: 7,
-          prizes: [{ id: 'boost', kind: 'growth_boost', weight: 100, label: '余额 5.00' }]
-        }
-      })
     };
     fetchDonateMe.mockResolvedValue(meWithLedgers);
     client.setQueryData(queryKeys.domains.all, manyDomains);
@@ -211,7 +227,8 @@ describe('DomainManagementPage donate axis', () => {
     // 默认每页 10 条域名 + 每页 8 条捐域成长
     expect(container.textContent).toContain('d01.example.test');
     expect(container.textContent).not.toContain('d11.example.test');
-    expect(container.querySelectorAll('.donate-slot').length).toBe(8);
+    expect(container.querySelectorAll('[data-donation-ledger]').length).toBe(8);
+    expect(container.querySelectorAll('.donate-slot').length).toBe(1);
 
     const paginations = container.querySelectorAll('nav.pagination');
     expect(paginations.length).toBe(2);
@@ -235,7 +252,8 @@ describe('DomainManagementPage donate axis', () => {
     await act(async () => {
       donatePage2!.click();
     });
-    expect(container.querySelectorAll('.donate-slot').length).toBe(2);
+    expect(container.querySelectorAll('[data-donation-ledger]').length).toBe(2);
+    expect(container.querySelectorAll('.donate-slot').length).toBe(1);
 
     // 卡片底部不再重复堆叠「奖池一览」，改为头部统一「奖池说明」入口
     expect(container.querySelectorAll('.donate-slot-prizes').length).toBe(0);
@@ -246,9 +264,213 @@ describe('DomainManagementPage donate axis', () => {
     await act(async () => {
       guideBtn!.click();
     });
-    expect(document.body.textContent).toContain('各档位奖池说明');
-    expect(document.body.textContent).toContain('稳满 14 天晋级');
-    expect(document.body.textContent).toContain('日调用 +200');
-    expect(document.body.textContent).toContain('余额 5.00');
+    expect(document.body.textContent).toContain('全站统一奖池');
+    expect(document.body.textContent).toContain('25%');
+    expect(document.body.textContent).toContain('75%');
+    expect(
+      document.querySelectorAll('.donate-guide-prize-list .donate-slot-prize-item')
+    ).toHaveLength(2);
+    expect(document.body.textContent).toContain('API +200 次');
+    expect(document.body.textContent).toContain('余额 ¥5.00');
+  });
+
+  it('defaults only omitted base awards to zero', () => {
+    expect(parseMachineJSON(JSON.stringify(drawOnly))).toMatchObject({
+      base_cents: 0,
+      base_api_calls: 0,
+      base_draws: 1,
+    });
+    for (const bad of [null, '0', false, 1.5, -1]) {
+      expect(parseMachineJSON(JSON.stringify({ ...drawOnly, base_cents: bad }))).toBeNull();
+    }
+  });
+
+  it.each(['table', 'panel'])(
+    'keeps the %s withdrawal bound to the displayed ledger',
+    async (source) => {
+      const ledger = {
+        id: 41,
+        domain_id: DOMAIN.id,
+        domain: DOMAIN.domain,
+        status: 'active',
+        stage: 'basic',
+        factor_bps: 10000,
+        reward_eligible: true,
+        reward_cents: 0,
+        reward_api_calls: 0,
+        reward_draws: 1,
+        min_stay_days: 7,
+        commitment_days: 30,
+        repair_days: 7,
+        violation_days: 90,
+        eligible_from: '2026-01-08T00:00:00Z',
+        created_at: '2026-01-01T00:00:00Z',
+      };
+      client.setQueryData(queryKeys.domains.all, [{ ...DOMAIN, pool_membership: 'in' }]);
+      client.setQueryData(queryKeys.donate.me, { ...ME, ledgers: [ledger] });
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <DomainManagementPage user={USER} />
+          </QueryClientProvider>
+        );
+      });
+      const open =
+        source === 'panel'
+          ? container.querySelector<HTMLButtonElement>('[data-donation-ledger] button')
+          : Array.from(container.querySelectorAll('button')).find(
+              (b) => b.textContent?.trim() === '仅自己用'
+            );
+      await act(async () => {
+        open!.click();
+      });
+      await act(async () => {
+        client.setQueryData(queryKeys.donate.me, { ...ME, ledgers: [{ ...ledger, id: 42 }] });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(container.querySelector('[data-donation-ledger="42"]')).toBeTruthy();
+      const confirm = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          '[role="dialog"] button, [role="alertdialog"] button'
+        )
+      ).find((b) => b.textContent?.includes('改回仅自己用'));
+      await act(async () => {
+        confirm!.click();
+      });
+      expect(leavePoolDomain).toHaveBeenCalledExactlyOnceWith(DOMAIN.id, ledger.id);
+    }
+  );
+
+  it('keeps the shared draw action available while blocked with no active donations', async () => {
+    drawDonateReward.mockResolvedValue({
+      prize: { id: 'empty', kind: 'empty', weight: 1 },
+      prize_kind: 'empty',
+      granted: false,
+      draws_available: 1,
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DomainManagementPage user={USER} />
+        </QueryClientProvider>
+      );
+    });
+    const button = container.querySelector<HTMLButtonElement>('.donate-slot-lever');
+    expect(button?.disabled).toBe(false);
+    await act(async () => {
+      button?.click();
+      button?.click();
+    });
+    expect(drawDonateReward).toHaveBeenCalledOnce();
+    expect(drawDonateReward).toHaveBeenCalledWith();
+  });
+
+  it('confirms only the previewed offer with both MX instructions visible', async () => {
+    const response = { ...ME, donate_blocked: false, donate_exit_count: 0 };
+    client.setQueryData(queryKeys.donate.me, response);
+    fetchDonateMe.mockResolvedValue(response);
+    const d = { ...DOMAIN, domain: 'example.com', wildcard_enabled: true };
+    client.setQueryData(queryKeys.domains.all, [d]);
+    const offer = {
+      stage: 'basic',
+      factor_bps: 10000,
+      reward_cents: 103,
+      reward_api_calls: 101,
+      reward_draws: 3,
+      reward_eligible: true,
+      min_stay_days: 7,
+      commitment_days: 30,
+      repair_days: 7,
+      violation_days: 90,
+      exit_limit: 3,
+    };
+    previewDonation.mockResolvedValue({ domain_id: d.id, domain: d.domain, offer });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DomainManagementPage user={USER} />
+        </QueryClientProvider>
+      );
+    });
+    expect(container.textContent).toContain('MX 10 mail.example.test.');
+    const choose = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('捐入站点池')
+    )!;
+    await act(async () => {
+      choose.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(previewDonation).toHaveBeenCalledWith(d.id);
+    expect(donateDomain).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('最低承诺 30 天');
+    expect(document.body.textContent).toContain('¥1.03');
+    const confirm = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] button, [role="alertdialog"] button'
+      )
+    ).find((b) => b.textContent?.includes('捐入站点池'))!;
+    await act(async () => {
+      confirm.click();
+    });
+    expect(donateDomain).toHaveBeenCalledWith(d.id, offer);
+  });
+
+  it('requests wildcard verification explicitly and never donates on a failed MX check', async () => {
+    const response = { ...ME, donate_blocked: false, donate_exit_count: 0 };
+    client.setQueryData(queryKeys.donate.me, response);
+    fetchDonateMe.mockResolvedValue(response);
+    const d = { ...DOMAIN, domain: 'example.com', wildcard_requested: false };
+    client.setQueryData(queryKeys.domains.all, [d]);
+    previewDonation.mockRejectedValue(new Error('both root and wildcard MX must be verified'));
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH' || init?.method === 'POST')
+          calls.push(`${init.method} ${url} ${init.body}`);
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: init?.method === 'POST' ? { mx_verified: true, wildcard_enabled: false } : [d],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      })
+    );
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DomainManagementPage user={USER} />
+        </QueryClientProvider>
+      );
+    });
+    const choose = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('捐入站点池')
+    )!;
+    await act(async () => {
+      choose.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('开启泛域检查')
+    );
+    expect(button).toBeTruthy();
+    expect(document.body.textContent).toContain('* MX 10 mail.example.test.');
+    expect(calls).toEqual([]);
+    await act(async () => {
+      button?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(calls).toEqual([
+      'PATCH /api/domains/11 {"wildcard_enabled":true}',
+      'POST /api/domains/check-mx {"domain":"example.com"}',
+    ]);
+    expect(donateDomain).not.toHaveBeenCalled();
   });
 });

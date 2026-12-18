@@ -2,8 +2,11 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import type { PlanDTO, QuotaDimensionLabelKey, User } from '../api';
+import type { PlanDTO, User } from '../api';
 import { api } from '../api';
+import { benefitLabel } from '../features/billing/planBenefits';
+import { QUOTA_DIMENSION_KEYS } from '../lib/quotaDimensions';
+import { useAppStore } from '../store';
 import { useText } from '../locales';
 import { DateTimePicker, DialogShell, IconButton, InfoTip, LoadingIndicator, SelectDropdown } from '../components/shared';
 import { Switch } from '../components/ui';
@@ -12,34 +15,12 @@ import {
   type QuotaOverrideFormRow,
   type UserForm,
   formFromUser,
-  validateEmail,
+  rfc3339ToLocalInput,
   validateOverrideRows
 } from './userFormHelpers';
 
-/** override 编辑行可选的白名单维度（internal/quota 同序）。 */
-const OVERRIDE_DIMENSIONS: QuotaDimensionLabelKey[] = [
-  'mailboxesTotal',
-  'publicMailboxDaily',
-  'domains',
-  'apiKeys',
-  'apiCallDaily',
-  'apiCallMonthly',
-  'webhooks',
-  'shareLinks',
-  'remoteConnections',
-  'mailboxRetentionDays',
-  'messageSizeMb',
-  'webhookDeliveriesDaily',
-  'storageBytes',
-  'domainMailboxDaily',
-  'domainRps',
-  'advancedLeaseTotal',
-  'advancedLeaseDaily',
-  'advancedRps',
-  'publicBoxTotal',
-  'publicBoxDaily',
-  'publicRps'
-];
+// 月抵扣是可单独覆盖的权益，不进入套餐配额 JSON。
+const OVERRIDE_DIMENSIONS = [...QUOTA_DIMENSION_KEYS, 'domain_free_monthly'] as const;
 
 export function EditUserDialog({
   currentUser,
@@ -56,7 +37,6 @@ export function EditUserDialog({
 }) {
   const text = useText();
   const [form, setForm] = useState<UserForm>(() => formFromUser(user));
-  const [emailError, setEmailError] = useState('');
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const submitButtonRef = useRef<HTMLButtonElement | null>(null);
   const isSelf = currentUser.id === user.id;
@@ -69,11 +49,13 @@ export function EditUserDialog({
   });
   const planOptions = (plans.data?.plans || []).filter((plan) => plan.is_active);
 
+  const assignmentOptions = planOptions.map((plan) => ({ value: String(plan.id), label: plan.name || plan.code }));
+  if (user.plan_id != null && !planOptions.some((plan) => plan.id === user.plan_id)) {
+    assignmentOptions.push({ value: String(user.plan_id), label: user.plan_name || `#${user.plan_id}` });
+  }
+
   const set = (key: keyof UserForm, value: string | boolean) => {
     setForm((current) => ({ ...current, [key]: value }));
-    if (key === 'email') {
-      setEmailError(validateEmail(value as string, text));
-    }
   };
 
   const setOverrideRow = (index: number, key: keyof QuotaOverrideFormRow, value: string) => {
@@ -99,7 +81,10 @@ export function EditUserDialog({
 
   const overrideError = validateOverrideRows(form.quota_overrides);
 
-  const dimensionLabel = (key: QuotaDimensionLabelKey) => text.pricing.dimension[key];
+  const en = useAppStore((state) => state.language === 'en-US');
+  const overrideOptions = OVERRIDE_DIMENSIONS.map((value) => ({
+    value, label: benefitLabel(value, text, en)
+  }));
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -127,30 +112,11 @@ export function EditUserDialog({
         <form className="user-form" onSubmit={submit}>
           <label className="user-form-field">
             <span>{text.users.email}</span>
-            <input ref={emailInputRef} className="input" value={form.email} onChange={(event) => set('email', event.target.value)} />
-            {emailError && <span className="field-error">{emailError}</span>}
+            <input ref={emailInputRef} className="input" value={form.email} readOnly />
           </label>
           <label className="user-form-field">
             <span>{text.users.nickname}</span>
             <input className="input" value={form.nickname} onChange={(event) => set('nickname', event.target.value)} placeholder={text.users.nicknamePlaceholder} autoComplete="nickname" />
-          </label>
-          <label className="user-form-field">
-            <span>{text.users.newPassword}</span>
-            <input className="input" value={form.password} onChange={(event) => set('password', event.target.value)} placeholder={text.users.passwordPlaceholderEdit} type="password" />
-          </label>
-          <label className="user-form-field">
-            <span>{text.users.role}</span>
-            <SelectDropdown
-              className="form-select-dropdown"
-              value={form.role}
-              ariaLabel={text.users.role}
-              disabled={isSelf}
-              onChange={(value) => set('role', value as User['role'])}
-              options={[
-                { value: 'user', label: text.role.user },
-                { value: 'admin', label: text.role.admin }
-              ]}
-            />
           </label>
           <div className="toggle-row">
             <span className="toggle-row-label">{text.users.enabled}</span>
@@ -177,6 +143,9 @@ export function EditUserDialog({
             <div className="user-plan-section-title">
               <span>{text.users.planSection}<InfoTip text={text.users.planSectionHint} /></span>
             </div>
+            <p className="user-form-note">
+              {text.dashboard.quotaPlanLabel} <strong>{user.effective_plan_name || text.users.planFreeBadge}</strong>
+            </p>
             <div className="user-limit-grid">
               <label className="user-form-field">
                 <span>{text.users.planAssign}</span>
@@ -184,10 +153,13 @@ export function EditUserDialog({
                   className="form-select-dropdown"
                   value={form.plan_id}
                   ariaLabel={text.users.planAssign}
-                  onChange={(value) => set('plan_id', value)}
+                  onChange={(value) => setForm((current) => current.plan_id === value ? current : {
+                    ...current, plan_id: value,
+                    plan_expires_at: value === String(user.plan_id) ? rfc3339ToLocalInput(user.plan_expires_at) : ''
+                  })}
                   options={[
-                    { value: '', label: text.users.planDefaultFree },
-                    ...planOptions.map((plan) => ({ value: String(plan.id), label: plan.name || plan.code }))
+                    { value: '', label: en ? 'No manual assignment' : '无人工指派' },
+                    ...assignmentOptions
                   ]}
                 />
               </label>
@@ -202,11 +174,11 @@ export function EditUserDialog({
               </label>
             </div>
             {form.plan_id && (
-              <p className="user-form-note">{text.users.planExpiresClearable}</p>
+              <p className="user-form-note">{en ? 'Leave blank for a permanent assignment. Other grants keep their own expiry dates.' : '留空表示永久指派。兑换和奖励的有效期独立计算。'}</p>
             )}
 
             <div className="user-override-header">
-              <span>{text.users.overrideSection}<InfoTip text={text.users.overrideSectionHint} /></span>
+              <span>{text.users.overrideSection}<InfoTip text={text.users.purchaseOverrideHint} /></span>
               <button type="button" className="btn-ghost" onClick={addOverrideRow}>
                 <Plus size={14} />
                 {text.users.overrideAdd}
@@ -222,13 +194,13 @@ export function EditUserDialog({
                       ariaLabel={text.users.overrideDimensionLabel}
                       placeholder={text.users.overrideDimensionPlaceholder}
                       onChange={(value) => setOverrideRow(index, 'dimension', value)}
-                      options={OVERRIDE_DIMENSIONS.map((key) => ({ value: DIMENSION_NAMES[key], label: dimensionLabel(key) }))}
+                      options={overrideOptions}
                     />
                     <input
                       className="input user-override-limit"
                       type="number"
                       min={0}
-                      aria-label={text.users.overrideLimitLabel}
+                      aria-label={row.dimension === 'domain_free_monthly' ? text.users.monthlyOverrideLimit : text.users.overrideLimitLabel}
                       value={row.limit}
                       onChange={(event) => setOverrideRow(index, 'limit', event.target.value)}
                     />
@@ -268,28 +240,3 @@ export function EditUserDialog({
     </DialogShell>
   );
 }
-
-/** 与 OVERRIDE_DIMENSIONS 对应的 quota.Dimension 字符串。 */
-const DIMENSION_NAMES: Record<QuotaDimensionLabelKey, string> = {
-  mailboxesTotal: 'mailboxes_total',
-  publicMailboxDaily: 'public_mailbox_daily',
-  domains: 'domains',
-  apiKeys: 'api_keys',
-  apiCallDaily: 'api_call_daily',
-  apiCallMonthly: 'api_call_monthly',
-  webhooks: 'webhooks',
-  shareLinks: 'share_links',
-  remoteConnections: 'remote_connections',
-  mailboxRetentionDays: 'mailbox_retention_days',
-  messageSizeMb: 'message_size_mb',
-  webhookDeliveriesDaily: 'webhook_deliveries_daily',
-  storageBytes: 'storage_bytes',
-  domainMailboxDaily: 'domain_mailbox_daily',
-  domainRps: 'domain_rps',
-  advancedLeaseTotal: 'advanced_lease_total',
-  advancedLeaseDaily: 'advanced_lease_daily',
-  advancedRps: 'advanced_rps',
-  publicBoxTotal: 'public_box_total',
-  publicBoxDaily: 'public_box_daily',
-  publicRps: 'public_rps'
-};

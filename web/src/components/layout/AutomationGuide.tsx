@@ -45,7 +45,7 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   const pinnedPage = useRef<Page | null>(null);
 
   const mailPlanes = useMailPlanes();
-  const { domainEnabled, advancedEnabled, publicEnabled } = mailPlaneNavFlags(mailPlanes.data);
+  const { domainEnabled, advancedEnabled } = mailPlaneNavFlags(mailPlanes.data);
 
   const steps = useMemo(
     () =>
@@ -54,7 +54,6 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
           // 过滤已关闭邮件平面对应的引导步骤，避免引导跳转到不可用页面。
           if (item.page === 'inbox' && !domainEnabled) return false;
           if (item.page === 'advanced-mailboxes' && !advancedEnabled) return false;
-          if (item.page === 'public-mailboxes' && !publicEnabled) return false;
           return true;
         })
         .map((item) => {
@@ -69,7 +68,7 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
               return { ...item, title: text.automationGuide.apiKeysTitle, body: text.automationGuide.apiKeysBody };
           }
         }),
-    [advancedEnabled, domainEnabled, publicEnabled, text]
+    [advancedEnabled, domainEnabled, text]
   );
   const safeStep = steps.length > 0 ? Math.min(step, steps.length - 1) : 0;
   const current = steps.length > 0 ? steps[safeStep] : undefined;

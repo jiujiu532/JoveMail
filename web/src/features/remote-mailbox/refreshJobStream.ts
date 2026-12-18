@@ -1,10 +1,21 @@
-import type { RemoteFamily, RemoteRefreshJob, RemoteRefreshLog, RemoteRefreshStreamEvent } from './types';
+import type {
+  RemoteFamily,
+  RemoteRefreshJob,
+  RemoteRefreshLog,
+  RemoteRefreshStreamEvent,
+} from './types';
 
 /**
  * Parse one text/event-stream frame (headers + data lines, without the trailing blank separator).
  * Backend stream uses named events: job | log | done.
  */
 export function parseRefreshJobSseFrame(frame: string): RemoteRefreshStreamEvent | null {
+  const result = decodeRefreshJobFrame(frame);
+  return result === 'invalid' ? null : result;
+}
+
+// 单帧解析仍允许返回空值，订阅则必须区分可忽略帧和损坏的业务帧。
+function decodeRefreshJobFrame(frame: string): RemoteRefreshStreamEvent | 'invalid' | null {
   const lines = frame.split(/\r?\n/);
   let eventName = 'message';
   const dataLines: string[] = [];
@@ -18,24 +29,29 @@ export function parseRefreshJobSseFrame(frame: string): RemoteRefreshStreamEvent
       dataLines.push(rawLine.slice(5).trimStart());
     }
   }
-  if (dataLines.length === 0) return null;
-  const raw = dataLines.join('\n');
+  const named = eventName === 'job' || eventName === 'log' || eventName === 'done';
+  if (!named && eventName !== 'message') return null;
+  const malformed = named ? 'invalid' : null;
+  if (!dataLines.length) return malformed;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(dataLines.join('\n'));
   } catch {
-    return null;
+    return malformed;
+  }
+  if (!parsed || typeof parsed !== 'object' || !('id' in parsed) || !isPositiveId(parsed.id)) {
+    return malformed;
   }
   if (eventName === 'log') {
+    if (!('job_id' in parsed) || !isPositiveId(parsed.job_id)) return 'invalid';
     return { event: 'log', data: parsed as RemoteRefreshLog };
   }
-  if (eventName === 'done') {
-    return { event: 'done', data: parsed as RemoteRefreshJob };
-  }
-  if (eventName === 'job' || eventName === 'message') {
-    return { event: 'job', data: parsed as RemoteRefreshJob };
-  }
-  return null;
+  if ('family' in parsed && typeof parsed.family !== 'string') return malformed;
+  return { event: eventName === 'done' ? 'done' : 'job', data: parsed as RemoteRefreshJob };
+}
+
+function isPositiveId(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 export type StreamRemoteRefreshJobHandlers = {
@@ -64,6 +80,11 @@ export function streamRemoteRefreshJob(
     }
   }
 
+  const stop = () => {
+    options?.signal?.removeEventListener('abort', onExternalAbort);
+    controller.abort();
+  };
+
   void (async () => {
     try {
       const params = new URLSearchParams({ family });
@@ -73,7 +94,7 @@ export function streamRemoteRefreshJob(
           method: 'GET',
           credentials: 'same-origin',
           signal: controller.signal,
-          headers: { Accept: 'text/event-stream' }
+          headers: { Accept: 'text/event-stream' },
         }
       );
       if (response.status === 401) {
@@ -92,34 +113,34 @@ export function streamRemoteRefreshJob(
       let buffer = '';
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) throw new Error('refresh stream ended before done');
+        if (controller.signal.aborted) return;
         buffer += decoder.decode(value, { stream: true });
         const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() || '';
         for (const frame of frames) {
-          const event = parseRefreshJobSseFrame(frame);
+          const event = decodeRefreshJobFrame(frame);
+          if (event === 'invalid') throw new Error('invalid refresh stream event');
           if (!event) continue;
+          if (event.event === 'log' ? event.data.job_id !== jobId : event.data.id !== jobId)
+            continue;
           // Drop events whose payload family does not match the active console.
           if (event.event === 'job' || event.event === 'done') {
             const jobFamily = (event.data.family || '').trim().toLowerCase();
             if (jobFamily && jobFamily !== family) continue;
           }
           handlers.onEvent(event);
-          if (event.event === 'done') {
-            controller.abort();
-            return;
-          }
+          if (event.event === 'done' || controller.signal.aborted) return;
         }
       }
     } catch (error) {
       if (controller.signal.aborted) return;
       const err = error instanceof Error ? error : new Error(String(error));
       handlers.onError?.(err);
+    } finally {
+      stop();
     }
   })();
 
-  return () => {
-    options?.signal?.removeEventListener('abort', onExternalAbort);
-    controller.abort();
-  };
+  return stop;
 }

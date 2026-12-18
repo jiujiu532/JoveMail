@@ -145,8 +145,8 @@ export function InboxComposer({
         available={canGenerate && !rulesIssue}
         compactPair
         pairField={(
-          <label className="public-inline-count" title={text.inbox.ttlHours}>
-            <span className="public-inline-count-tag">
+          <label className="inbox-inline-count" title={text.inbox.ttlHours}>
+            <span className="inbox-inline-count-tag">
               {language === 'zh-CN' ? '小时' : 'TTL'}
             </span>
             <Input

@@ -3,7 +3,9 @@ import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, Plus, RefreshCw, SquarePen, X } from 'lucide-react';
 import { toast } from 'sonner';
-import type { PlanDTO, PlanQuotaValues } from '../../../api';
+import type { PlanQuotaValues } from '../../../api';
+import { parseCents as yuanInputToCents, yuan as centsToYuanInput, wholeNumber as parseNonNegativeInt, type BillingPlan } from '../../billing/contracts';
+import { benefitLabel, effectiveTier, reducedBenefits } from '../../billing/planBenefits';
 import { api, patchJSON, postJSON } from '../../../api';
 import { planSaveErrorMessage } from '../../../lib/billingErrors';
 import { isQuotaDimensionKey } from '../../../lib/quotaDimensions';
@@ -29,10 +31,18 @@ type PlanFormState = {
   price_quarterly_cents: string;
   price_yearly_cents: string;
   duration_days: string;
+  tier: string;
+  domain_free_monthly: string;
+  discountPercent: string;
   quota_json: string;
 };
 
-type PlanFormErrors = Partial<Record<'code' | 'prices' | 'quota_json', string>>;
+type PlanFormErrors = Partial<Record<'code' | 'prices', string>>;
+
+const PURCHASE_QUOTA_KEYS = [
+  'mailboxes_total', 'domain_mailbox_daily', 'domain_mailbox_batch',
+  'advanced_lease_total', 'advanced_lease_daily', 'advanced_lease_batch'
+] as const;
 
 const emptyForm = (): PlanFormState => ({
   id: null,
@@ -47,19 +57,17 @@ const emptyForm = (): PlanFormState => ({
   price_quarterly_cents: '0',
   price_yearly_cents: '0',
   duration_days: '0',
+  tier: '0',
+  domain_free_monthly: '0',
+  discountPercent: '0',
   quota_json: '{\n  "mailboxes_total": 10,\n  "api_call_daily": 200\n}'
 });
 
-// 价格输入层使用元（UX-4：原「分」标签与表格 ¥ 显示打架）；换算集中在两个函数。
-const centsToYuanInput = (cents: number) => (cents / 100).toFixed(2);
-const yuanInputToCents = (value: string): number | null => {
-  const trimmed = value.trim();
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
-  return Math.round(Number(trimmed) * 100);
-};
-
-const formFromPlan = (plan: PlanDTO): PlanFormState => ({
+const formFromPlan = (plan: BillingPlan): PlanFormState => ({
   id: plan.id,
+  tier: String(plan.tier),
+  domain_free_monthly: String(plan.domain_free_monthly),
+  discountPercent: centsToYuanInput(plan.rental_discount_bps),
   code: plan.code,
   name: plan.name,
   tagline: plan.tagline || '',
@@ -74,44 +82,28 @@ const formFromPlan = (plan: PlanDTO): PlanFormState => ({
   quota_json: plan.quota_json
 });
 
-function parseNonNegativeInt(value: string): number | null {
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  return Number(trimmed);
-}
-
-function isKnownQuotaDimension(key: string): boolean {
-  return isQuotaDimensionKey(key);
-}
-
-// F10：键名必须落在 quota 白名单、值必须为非负整数（0=无限，负值拒绝）。
-function validatePlanQuotaJSON(raw: string): PlanQuotaValues | null {
+// 数量框与 JSON 共用一份草稿，保留输入中的空串和小数，保存时只接受非负整数。
+function parseQuotaDraft(raw: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    const entries = Object.entries(parsed as Record<string, unknown>);
-    const quota: PlanQuotaValues = {};
-    for (const [key, value] of entries) {
-      if (!isKnownQuotaDimension(key)) return null;
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return null;
-      quota[key] = value;
-    }
-    return quota;
+    return parsed as Record<string, unknown>;
   } catch {
     return null;
   }
 }
 
-function quotaSummaryLabel(plan: PlanDTO, text: ReturnType<typeof useText>) {
-  try {
-    const parsed = JSON.parse(plan.quota_json) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return text.admin.plans.quotaSummary.replace('{count}', String(Object.keys(parsed).length));
-    }
-  } catch {
-    // fall through
-  }
-  return '-';
+function validQuotaValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function validPlanQuota(draft: Record<string, unknown>): draft is PlanQuotaValues {
+  return Object.entries(draft).every(([key, value]) => isQuotaDimensionKey(key) && validQuotaValue(value));
+}
+
+function quotaSummaryLabel(plan: BillingPlan, text: ReturnType<typeof useText>) {
+  const draft = parseQuotaDraft(plan.quota_json);
+  return draft ? text.admin.plans.quotaSummary.replace('{count}', String(Object.keys(draft).length)) : '-';
 }
 
 function renderPriceCell(cents: number, key: string) {
@@ -144,6 +136,9 @@ function renderStatusPill(enabled: boolean, text: ReturnType<typeof useText>, ke
 function buildPlanPayload(form: PlanFormState, quota: PlanQuotaValues) {
   return {
     code: form.code.trim(),
+    tier: parseNonNegativeInt(form.tier) ?? 0,
+    domain_free_monthly: parseNonNegativeInt(form.domain_free_monthly) ?? 0,
+    rental_discount_bps: yuanInputToCents(form.discountPercent) ?? 0,
     name: form.name.trim(),
     tagline: form.tagline.trim(),
     sort_order: parseNonNegativeInt(form.sort_order) ?? 0,
@@ -169,24 +164,35 @@ export function AdminPlansPage() {
 
   const plans = useQuery({
     queryKey: queryKeys.admin.plansRoot,
-    queryFn: () => api<{ plans: PlanDTO[] }>('/api/admin/plans')
+    queryFn: () => api<{ plans: BillingPlan[] }>('/api/admin/plans')
   });
 
   const allPlans = useMemo(() => plans.data?.plans || [], [plans.data]);
+  const discount = form && yuanInputToCents(form.discountPercent);
+  const invalidBenefits = form && (parseNonNegativeInt(form.tier) == null || parseNonNegativeInt(form.domain_free_monthly) == null ||
+    discount == null || discount >= 10000);
+  const quotaDraft = form && parseQuotaDraft(form.quota_json);
+  const quotaValues = quotaDraft && validPlanQuota(quotaDraft) ? quotaDraft : null;
+  const warnings = form?.code.trim() && !invalidBenefits && quotaValues
+    ? reducedBenefits({ ...buildPlanPayload(form, quotaValues), id: form.id ?? 0 }, allPlans) : [];
   const totalPages = Math.max(1, Math.ceil(allPlans.length / pageSize));
   const pagedPlans = allPlans.slice((page - 1) * pageSize, page * pageSize);
 
+  const mutationKey = ['admin-plan-save'];
   const save = useMutation({
+    mutationKey,
     mutationFn: (payload: { form: PlanFormState; body: ReturnType<typeof buildPlanPayload> }) =>
       payload.form.id == null
-        ? postJSON<PlanDTO>('/api/admin/plans', payload.body)
-        : patchJSON<PlanDTO>(`/api/admin/plans/${payload.form.id}`, payload.body),
+        ? postJSON<BillingPlan>('/api/admin/plans', payload.body)
+        : patchJSON<BillingPlan>(`/api/admin/plans/${payload.form.id}`, payload.body),
     onSuccess: () => {
       toast.success(text.admin.plans.saveSuccess);
       setForm(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.admin.plansRoot });
       // 公开定价页与管理端共用同一份套餐目录。
       queryClient.invalidateQueries({ queryKey: queryKeys.plans });
+      queryClient.invalidateQueries({ queryKey: queryKeys.billing.balanceRoot });
+      queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
     },
     onError: (error) => toast.error(planSaveErrorMessage(error, text))
   });
@@ -196,14 +202,15 @@ export function AdminPlansPage() {
     setForm(emptyForm());
   };
 
-  const openEdit = (plan: PlanDTO) => {
+  const openEdit = (plan: BillingPlan) => {
     setFormErrors({});
     setForm(formFromPlan(plan));
   };
 
   const submitForm = (event: FormEvent) => {
     event.preventDefault();
-    if (!form || save.isPending) return;
+    if (queryClient.isMutating({ mutationKey })) return;
+    if (!form || save.isPending || invalidBenefits) return;
     const errors: PlanFormErrors = {};
     const code = form.code.trim();
     if (!code || code.length > 40) errors.code = text.admin.plans.codeRequired;
@@ -214,11 +221,9 @@ export function AdminPlansPage() {
     if (parseNonNegativeInt(form.sort_order) == null) {
       errors.prices = text.admin.plans.priceInvalid;
     }
-    const quota = validatePlanQuotaJSON(form.quota_json);
-    if (quota == null) errors.quota_json = text.admin.plans.quotaJsonInvalid;
     setFormErrors(errors);
-    if (Object.keys(errors).length > 0 || quota == null) return;
-    save.mutate({ form, body: buildPlanPayload(form, quota) });
+    if (Object.keys(errors).length > 0 || quotaValues == null) return;
+    save.mutate({ form, body: buildPlanPayload(form, quotaValues) });
   };
 
   const columns: DataTableColumn[] = [
@@ -344,7 +349,7 @@ export function AdminPlansPage() {
         as="form"
         titleId="admin-plan-form-title"
         descriptionId="admin-plan-form-desc"
-        onClose={() => setForm(null)}
+        onClose={() => { if (!save.isPending) setForm(null); }}
         onSubmit={submitForm}
       >
         {form && (
@@ -364,7 +369,7 @@ export function AdminPlansPage() {
                 <X size={16} aria-hidden="true" />
               </IconButton>
             </div>
-            <div className="modal-body text-sm">
+            <fieldset className="modal-body min-w-0 text-sm" disabled={save.isPending}>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1">
                   <span className="text-[var(--muted)]">{text.admin.plans.fieldCode} *</span>
@@ -423,7 +428,53 @@ export function AdminPlansPage() {
                   </div>
                 </div>
               </div>
+              <div className="my-3 grid gap-3 border-y border-[var(--border)] py-3 sm:grid-cols-2">
+                <label className="grid gap-1">
+                  <span>{isZh ? '会员等级' : 'Membership tier'}</span>
+                  <input className="input" inputMode="numeric" value={form.tier} disabled={form.code.trim() === 'free'}
+                    onChange={event => setForm({ ...form, tier: event.target.value })} />
+                </label>
+                <label className="grid gap-1">
+                  <span>{isZh ? '公共域名每月免费建箱' : 'Free public addresses / month'}</span>
+                  <input className="input" inputMode="numeric" value={form.domain_free_monthly}
+                    onChange={event => setForm({ ...form, domain_free_monthly: event.target.value })} />
+                </label>
+                <label className="grid gap-1">
+                  <span>{isZh ? '高级邮箱租金减免（%）' : 'Rental discount (%)'}</span>
+                  <input className="input" inputMode="decimal" value={form.discountPercent}
+                    onChange={event => setForm({ ...form, discountPercent: event.target.value })} />
+                </label>
+                <p className="self-center text-xs leading-5 text-[var(--muted)]">{isZh
+                  ? `等级 0 按套餐代码取默认值（当前 ${effectiveTier({ code: form.code.trim(), tier: 0 })}）。最高有效档整档生效。抵扣与减免的 0 表示不赠送。`
+                  : `Tier 0 uses the code default (currently ${effectiveTier({ code: form.code.trim(), tier: 0 })}). The highest active plan applies in full. Zero means no credits or discount.`}</p>
+              </div>
+              {invalidBenefits && <p className="field-error" role="alert">{isZh ? '等级与免费数量须为非负整数，租金减免范围为 0 至 99.99%。' : 'Use non-negative whole tiers and counts. Discount range is 0–99.99%.'}</p>}
+              {warnings.map(w => <p className="my-2 break-words text-xs leading-5 text-[var(--warn)]" role="status" key={`${w.higher}-${w.lower}`}>
+                {isZh ? `高档 ${w.higher} 的以下权益低于 ${w.lower}` : `${w.higher} has lower benefits than ${w.lower}`} · {w.fields.map(key => benefitLabel(key, text, !isZh)).join(isZh ? '、' : ', ')}
+              </p>)}
               {formErrors.prices && <span className="field-error" role="alert">{formErrors.prices}</span>}
+              <details className="my-3 border-y border-[var(--border)] py-3" open>
+                <summary className="cursor-pointer text-sm font-medium">
+                  {text.admin.plans.purchaseLimits}<InfoTip text={text.admin.plans.purchaseLimitsHint} />
+                </summary>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  {PURCHASE_QUOTA_KEYS.map(key => {
+                    const value = quotaDraft && Object.hasOwn(quotaDraft, key) ? quotaDraft[key] : 0;
+                    const valid = validQuotaValue(value);
+                    return <label className="grid min-w-0 gap-1" key={key}>
+                      <span className="text-[var(--muted)]">{benefitLabel(key, text, !isZh)}</span>
+                      <input className="input" inputMode="numeric" disabled={!quotaDraft}
+                        value={typeof value === 'number' || typeof value === 'string' ? String(value) : ''}
+                        aria-invalid={!valid || undefined}
+                        onChange={event => {
+                          const raw = event.target.value;
+                          const value = parseNonNegativeInt(raw);
+                          setForm({ ...form, quota_json: JSON.stringify({ ...quotaDraft, [key]: value ?? raw }, null, 2) });
+                        }} />
+                    </label>;
+                  })}
+                </div>
+              </details>
               <label className="grid gap-1">
                 <span className="text-[var(--muted)]">{text.admin.plans.fieldQuotaJson}</span>
                 <span className="text-xs leading-5 text-[var(--muted)]">{text.admin.plans.quotaJsonHint}</span>
@@ -432,12 +483,12 @@ export function AdminPlansPage() {
                   rows={8}
                   spellCheck={false}
                   value={form.quota_json}
-                  aria-invalid={formErrors.quota_json ? true : undefined}
+                  aria-invalid={quotaValues == null || undefined}
                   onChange={(event) => setForm({ ...form, quota_json: event.target.value })}
                 />
-                {formErrors.quota_json && <span className="field-error" role="alert">{formErrors.quota_json}</span>}
+                {quotaValues == null && <span className="field-error" role="alert">{text.admin.plans.quotaJsonInvalid}</span>}
               </label>
-            </div>
+            </fieldset>
             <div className="modal-footer">
               <Button variant="secondary" type="button" onClick={() => setForm(null)} disabled={save.isPending}>
                 {text.common.cancel}
@@ -448,13 +499,14 @@ export function AdminPlansPage() {
                 loading={save.isPending}
                 disabled={
                   save.isPending
+                  || Boolean(invalidBenefits)
                   || !form.code.trim()
                   || form.code.trim().length > 40
                   || yuanInputToCents(form.price_monthly_cents) == null
                   || yuanInputToCents(form.price_quarterly_cents) == null
                   || yuanInputToCents(form.price_yearly_cents) == null
                   || parseNonNegativeInt(form.sort_order) == null
-                  || validatePlanQuotaJSON(form.quota_json) == null
+                  || quotaValues == null
                 }
               >
                 {form.id == null ? text.admin.plans.create : text.admin.plans.save}

@@ -85,25 +85,24 @@ export function buildCreatePayload(form: UserForm) {
   const text = currentText();
   const payload = buildBasePayload(form);
   if (form.password.length < 8) throw new Error(text.users.passwordTooShort);
-  return { ...payload, password: form.password };
+  return { ...payload, role: 'user' as const, password: form.password };
 }
 
-export function buildUpdatePayload(form: UserForm) {
-  const text = currentText();
-  const payload = buildBasePayload(form) as Record<string, unknown>;
-  // 套餐字段仅编辑弹窗维护：显式提交，保证全量语义可控。
-  payload.plan_id = form.plan_id ? Number(form.plan_id) : 0;
-  payload.plan_expires_at = form.plan_expires_at ? localInputToRFC3339(form.plan_expires_at) : '';
+export function buildUpdatePayload(form: UserForm, original?: User) {
+  const { nickname, enabled, daily_limit, total_limit } = buildBasePayload(form);
+  const payload: Record<string, unknown> = { nickname, enabled, daily_limit, total_limit };
+  // 仅变更到期时间时不重发指派，避免重置日限或截断未编辑的秒数。
+  const changedPlan = form.plan_id !== String(original?.plan_id ?? '');
+  if (changedPlan) payload.plan_id = form.plan_id ? Number(form.plan_id) : 0;
+  if (form.plan_id && (changedPlan || form.plan_expires_at !== rfc3339ToLocalInput(original?.plan_expires_at))) {
+    payload.plan_expires_at = localInputToRFC3339(form.plan_expires_at);
+  }
   payload.quota_overrides = form.quota_overrides.map((row) => ({
     dimension: row.dimension,
     limit: Number(row.limit),
     expires_at: row.expires_at ? localInputToRFC3339(row.expires_at) : '',
     note: row.note.trim()
   }));
-  if (form.password.trim()) {
-    if (form.password.length < 8) throw new Error(text.users.passwordTooShort);
-    payload.password = form.password;
-  }
   return payload;
 }
 

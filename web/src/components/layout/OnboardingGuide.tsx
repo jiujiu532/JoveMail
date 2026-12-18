@@ -25,6 +25,8 @@ type OnboardingStep = {
 };
 
 const ACTIVE_TARGET_ATTR = 'data-onboarding-active';
+import { canOpenAdminPage } from '../../features/admin/permissions';
+
 const ADMIN_GUIDE_STORAGE_PREFIX = 'jovemail.admin-mail-guide.';
 
 type GuideMode = 'required' | 'replay' | 'admin' | null;
@@ -77,7 +79,7 @@ export function OnboardingGuide({
   const userComplete = Boolean(
     onboarding.data && (onboarding.data.completed || onboarding.data.skipped || !onboarding.data.required)
   );
-  const inAdminArea = isAdminConsolePage(page);
+  const inAdminArea = isAdminConsolePage(page) && canOpenAdminPage(user, 'admin-mail-planes') && canOpenAdminPage(user, 'admin-remote-pools');
   const isReplayMode = mode === 'replay';
   const isAdminMode = mode === 'admin';
   const visible = mode !== null && !(isAdminMode && !inAdminArea);

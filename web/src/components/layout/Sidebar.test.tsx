@@ -32,7 +32,7 @@ const user: User = {
 function AdminSidebar({ dirty = false }: { dirty?: boolean }) {
   const page = useAppStore((state) => state.page);
   useDirtyNavigationGuard(dirty && page === 'admin-dns', 'Discard draft?');
-  return <Sidebar user={{ ...user, role: 'admin' }} visiblePage={page} />;
+  return <Sidebar user={{ ...user, role: 'admin', is_root: true }} visiblePage={page} />;
 }
 
 describe('Sidebar', () => {
@@ -49,7 +49,6 @@ describe('Sidebar', () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
       advanced_enabled: true,
-      public_enabled: true,
     });
     window.history.replaceState(null, '', '#/dashboard');
     useAppStore.setState({
@@ -108,22 +107,41 @@ describe('Sidebar', () => {
     expect(buttons('[aria-current="page"]')[0].textContent).toBe('仪表盘');
   });
 
+  it('keeps the mobile drawer open when a draft blocks the FAQ link', () => {
+    window.history.replaceState(null, '', '/#/dashboard');
+    useAppStore.setState({ mobileSidebarOpen: true });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    function DraftSidebar() {
+      useDirtyNavigationGuard(true, 'Discard draft?');
+      return <Sidebar user={user} visiblePage="dashboard" />;
+    }
+    renderSidebar(<DraftSidebar />);
+    click('常见问题');
+    expect(window.location.hash).toBe('#/dashboard');
+    expect(useAppStore.getState().mobileSidebarOpen).toBe(true);
+    click('常见问题');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(window.location.pathname).toBe('/faq');
+    expect(useAppStore.getState().mobileSidebarOpen).toBe(false);
+  });
+
   it('hides closed mail planes, not external accounts or the billing hub', () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: false,
       advanced_enabled: false,
-      public_enabled: false,
     });
     renderSidebar(<Sidebar user={user} visiblePage="billing" />);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(9);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(10);
     expect(container.textContent).toContain('外部邮箱');
-    expect(container.textContent).not.toContain('收件工作区');
+    expect(container.textContent).not.toContain('域名邮箱');
+    expect(container.textContent).not.toContain('高级邮箱');
     expect(buttons('.sidebar-nav [aria-current="page"]')[0].textContent).toBe('套餐与账单');
     click('套餐与账单');
     expect(window.location.hash).toBe('#/pricing');
   });
 
-  it('switches between 11+2 and 8 flat entries, restores each mode and highlights the hub for deep links', () => {
+  it('switches between 12+2 and 8 flat entries, restores each mode and highlights the hub for deep links', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-option[aria-pressed="true"]')[0].textContent).toBe('工作台');
     expect(buttons('.nav-item')).toHaveLength(14);

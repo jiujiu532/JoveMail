@@ -324,7 +324,6 @@ export type WebhookDeliveryDTO = {
   last_attempt_at?: string;
   succeeded_at?: string;
   response_status?: number;
-  response_body?: string;
   error?: string;
   created_at: string;
   updated_at: string;
@@ -359,6 +358,8 @@ export type User = {
   avatar_url?: string;
   email_verified?: boolean;
   role: 'user' | 'admin';
+  is_root?: boolean;
+  admin_permissions?: string[];
   enabled: boolean;
   daily_limit: number;
   total_limit: number;
@@ -367,10 +368,15 @@ export type User = {
   public_mailbox_created: number;
   public_mailbox_today: number;
   public_mailbox_date?: string;
+  domain_mailbox_today?: number;
   private_mailbox_created: number;
   onboarding_required?: boolean;
   onboarding_completed_at?: string;
   onboarding_skipped_at?: string;
+  // 生效会员只读，plan_* 保留直接指派，供管理表单编辑。
+  effective_plan_id?: number;
+  effective_plan_name?: string;
+  effective_plan_expires_at?: string;
   plan_id?: number;
   plan_name?: string;
   plan_expires_at?: string;
@@ -459,8 +465,10 @@ export type MailboxInfo = {
 export type MailboxStats = {
   public_mailbox_created: number;
   public_mailbox_today: number;
-  public_mailbox_daily_limit: number;
-  api_key_public_mailbox_daily_limit: number;
+  domain_mailbox_today: number;
+  domain_mailbox_daily_limit: number;
+  domain_mailbox_remaining: number;
+  domain_mailbox_reset_at?: string | null;
   private_mailbox_created: number;
   has_public_domain: boolean;
   require_public_domain: boolean;
@@ -486,24 +494,25 @@ export type MailPlaneFamily = {
 export type MailPlanes = {
   domain_enabled: boolean;
   advanced_enabled: boolean;
-  public_enabled: boolean;
   families: MailPlaneFamily[];
   advanced_buy_min?: number;
   advanced_buy_max?: number;
-  public_buy_min?: number;
-  public_buy_max?: number;
-  public_ttl_min_hours?: number;
-  public_ttl_max_hours?: number;
   domain_buy_min?: number;
   domain_buy_max?: number;
   domain_ttl_min_hours?: number;
   domain_ttl_max_hours?: number;
+  domain_unit_cents?: number;
 };
 
 export type AdvancedCatalogItem = {
   family: string;
   sell_enabled: boolean;
   available: number;
+  unit_cents: number;
+  discount_bps: number;
+  /** 目录为折后单价，确认时按本次数量计算整单金额。 */
+  amount_cents: number;
+  lease_hours: number;
 };
 
 export type AdvancedCatalog = {
@@ -646,6 +655,7 @@ type ApiErrorOptions = {
   httpStatus?: number;
   kind?: ApiErrorKind;
   error?: unknown;
+  data?: unknown;
   quota?: QuotaExhaustedInfo;
 };
 
@@ -654,6 +664,11 @@ export class ApiError extends Error {
   httpStatus: number;
   kind: ApiErrorKind;
   error?: unknown;
+  // 错误回执仅供调用方判断部分成功，不随异常对象序列化。
+  readonly #data: unknown;
+  get data(): unknown {
+    return this.#data;
+  }
   quota?: QuotaExhaustedInfo;
 
   constructor(message: string, status: number, options: ApiErrorOptions = {}) {
@@ -663,6 +678,7 @@ export class ApiError extends Error {
     this.httpStatus = options.httpStatus ?? status;
     this.kind = options.kind ?? 'http';
     this.error = options.error;
+    this.#data = options.data;
     this.quota = options.quota;
   }
 }
@@ -768,6 +784,7 @@ async function runApiRequest<T>(
             httpStatus: response.status,
             kind: businessFailure ? 'business' : 'http',
             error: envelope.error,
+            data: envelope.data,
             quota: quotaInfo ?? undefined
           }
         );
@@ -842,7 +859,6 @@ export type QuotaDimensionLabelKey = keyof LocaleText['pricing']['dimension'];
 export function quotaDimensionLabelKey(name: string): QuotaDimensionLabelKey | null {
   switch (name) {
     case 'mailboxes_total': return 'mailboxesTotal';
-    case 'public_mailbox_daily': return 'publicMailboxDaily';
     case 'domains': return 'domains';
     case 'api_keys': return 'apiKeys';
     case 'api_call_daily': return 'apiCallDaily';
@@ -855,13 +871,12 @@ export function quotaDimensionLabelKey(name: string): QuotaDimensionLabelKey | n
     case 'webhook_deliveries_daily': return 'webhookDeliveriesDaily';
     case 'storage_bytes': return 'storageBytes';
     case 'domain_mailbox_daily': return 'domainMailboxDaily';
+    case 'domain_mailbox_batch': return 'domainMailboxBatch';
     case 'domain_rps': return 'domainRps';
     case 'advanced_lease_total': return 'advancedLeaseTotal';
     case 'advanced_lease_daily': return 'advancedLeaseDaily';
+    case 'advanced_lease_batch': return 'advancedLeaseBatch';
     case 'advanced_rps': return 'advancedRps';
-    case 'public_box_total': return 'publicBoxTotal';
-    case 'public_box_daily': return 'publicBoxDaily';
-    case 'public_rps': return 'publicRps';
     default: return null;
   }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { DomainAvailability, MailboxInfo, MailboxStats, MessageDetail, MessageSummary, PaginatedResponse, PublicDomainItem } from '../../api';
 import { api } from '../../api';
@@ -62,6 +62,11 @@ type InboxQueriesOptions = {
   selectedID: string;
 };
 
+function readEmailPage(email: string, apiKey: string, page: number, signal: AbortSignal) {
+  const params = new URLSearchParams({ email, page: String(page), per_page: String(EMAIL_PAGE_SIZE) });
+  return api<PaginatedResponse<MessageSummary>>(`/api/emails?${params}`, { apiKey, signal });
+}
+
 export function useInboxQueries({
   apiKey,
   domainsEnabled,
@@ -97,69 +102,82 @@ export function useInboxQueries({
     refetchInterval: mailboxesInterval
   });
 
-  // 第 1 页沿用单页查询键以完整保留 SSE 并发去重契约；滚动触底时按需追加后续页实现无分页纯滚轮浏览
+  // 保留首页的查询键与响应结构，供收信事件核对在途读取。
   const emails = useQuery({
     queryKey: ['emails', email, 1, apiKey],
-    queryFn: () => {
-      const params = new URLSearchParams({
-        email,
-        page: '1',
-        per_page: String(EMAIL_PAGE_SIZE)
-      });
-      return api<PaginatedResponse<MessageSummary>>(`/api/emails?${params.toString()}`, { apiKey });
-    },
+    queryFn: ({ signal }) => readEmailPage(email, apiKey, 1, signal),
     enabled: Boolean(email),
     staleTime: 10_000,
     refetchInterval: emailsInterval
   });
 
-  const [extraEmailItems, setExtraEmailItems] = useState<MessageSummary[]>([]);
-  const [loadedEmailPage, setLoadedEmailPage] = useState(1);
+  const [loaded, setLoaded] = useState<{
+    firstPage: PaginatedResponse<MessageSummary>;
+    items: MessageSummary[];
+  } | null>(null);
   const [isLoadingMoreEmails, setIsLoadingMoreEmails] = useState(false);
-  const loadMoreSeqRef = useRef(0);
+  const [loadMoreError, setLoadMoreError] = useState<Error | 'changed' | null>(null);
+  const pendingPage = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    loadMoreSeqRef.current += 1;
-    setExtraEmailItems([]);
-    setLoadedEmailPage(1);
+  // 偏移分页只对同一份首页快照有效。查询库会复用未变化的轮询结果。
+  useLayoutEffect(() => {
+    setLoaded(null);
     setIsLoadingMoreEmails(false);
-  }, [email, apiKey]);
+    setLoadMoreError(null);
+    return () => {
+      pendingPage.current?.abort();
+      pendingPage.current = null;
+    };
+  }, [email, apiKey, emails.data]);
 
-  const firstPageItems = useMemo(() => emails.data?.items || [], [emails.data?.items]);
-  const totalEmailPages = emails.data?.total_pages ?? 1;
-  const emailTotal = emails.data?.total ?? firstPageItems.length;
-  const hasMoreEmails = Boolean(
-    email &&
-    emails.data &&
-    (totalEmailPages > loadedEmailPage || (firstPageItems.length + extraEmailItems.length < emailTotal))
+  const emailItems = useMemo(
+    () => loaded && loaded.firstPage === emails.data ? loaded.items : emails.data?.items ?? [],
+    [loaded, emails.data]
   );
-
-  const loadMoreEmails = useCallback(() => {
-    if (!email || !hasMoreEmails || isLoadingMoreEmails) return;
-    const nextPage = loadedEmailPage + 1;
-    const seq = loadMoreSeqRef.current;
+  const emailTotal = emails.data?.total ?? emailItems.length;
+  const hasMoreEmails = Boolean(email && emails.data && emailItems.length < emailTotal);
+  const loadMoreEmails = useCallback(async () => {
+    if (!emails.data || !hasMoreEmails || emails.isFetching || emails.isError || pendingPage.current) return;
+    const page = Math.floor(emailItems.length / EMAIL_PAGE_SIZE) + 1;
+    const controller = new AbortController();
+    pendingPage.current = controller;
     setIsLoadingMoreEmails(true);
-    const params = new URLSearchParams({
-      email,
-      page: String(nextPage),
-      per_page: String(EMAIL_PAGE_SIZE)
-    });
-    void api<PaginatedResponse<MessageSummary>>(`/api/emails?${params.toString()}`, { apiKey })
-      .then((res) => {
-        if (loadMoreSeqRef.current !== seq) return;
-        const incoming = res.items || [];
-        setExtraEmailItems((prev) => [...prev, ...incoming]);
-        setLoadedEmailPage(nextPage);
-      })
-      .catch(() => {
-        // 静默结束加载态，用户再次滚底可重试
-      })
-      .finally(() => {
-        if (loadMoreSeqRef.current === seq) {
-          setIsLoadingMoreEmails(false);
-        }
-      });
-  }, [apiKey, email, hasMoreEmails, isLoadingMoreEmails, loadedEmailPage]);
+    setLoadMoreError(null);
+    try {
+      const result = await readEmailPage(email, apiKey, page, controller.signal);
+      if (controller.signal.aborted) return;
+      const incoming = result.items ?? [];
+      const ids = new Set(emailItems.map((item) => item.id));
+      for (const item of incoming) ids.add(item.id);
+      // 翻页期间有增删、页码被服务端回退或边界重复时，不把有缺口的结果当成已读完。
+      if (result.page !== page || result.total !== emailTotal ||
+          incoming.length !== Math.min(EMAIL_PAGE_SIZE, emailTotal - emailItems.length) ||
+          ids.size !== emailItems.length + incoming.length) {
+        setLoadMoreError('changed');
+        return;
+      }
+      setLoaded({ firstPage: emails.data, items: emailItems.concat(incoming) });
+    } catch (error) {
+      if (!controller.signal.aborted) setLoadMoreError(error instanceof Error ? error : new Error('Request failed'));
+    } finally {
+      if (!controller.signal.aborted) {
+        pendingPage.current = null;
+        setIsLoadingMoreEmails(false);
+      }
+    }
+  }, [apiKey, email, emailItems, emailTotal, emails.data, emails.isFetching, emails.isError, hasMoreEmails]);
+
+  const retryEmails = () => {
+    if (!emails.error && loadMoreError instanceof Error) {
+      void loadMoreEmails();
+      return;
+    }
+    if (loadMoreError === 'changed') {
+      setLoadMoreError(null);
+      setLoaded(null);
+    }
+    void emails.refetch();
+  };
 
   const detail = useQuery({
     queryKey: ['email-detail', selectedID, apiKey],
@@ -168,18 +186,6 @@ export function useInboxQueries({
   });
 
   const mailboxItems = mailboxes.data?.items || [];
-  const emailItems = useMemo(() => {
-    if (extraEmailItems.length === 0) return firstPageItems;
-    const seen = new Set<string>();
-    const out: MessageSummary[] = [];
-    for (const item of [...firstPageItems, ...extraEmailItems]) {
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      out.push(item);
-    }
-    return out;
-  }, [firstPageItems, extraEmailItems]);
-
   return {
     domains,
     mailboxes,
@@ -190,7 +196,9 @@ export function useInboxQueries({
     emailItems,
     hasMoreEmails,
     isLoadingMoreEmails,
+    loadMoreError,
     loadMoreEmails,
+    retryEmails,
     mailboxTotal: mailboxes.data?.total ?? mailboxItems.length,
     emailTotal
   };

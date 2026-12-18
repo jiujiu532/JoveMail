@@ -7,7 +7,7 @@ describe('validateQuotaForm', () => {
   it('accepts whole numbers including 0', () => {
     expect(
       validateQuotaForm(
-        { public_domain_mailbox_limit: '0', user_daily_public_mailbox_limit: '12' },
+        { public_domain_mailbox_limit: '0' },
         zhCN.admin.quotaSettings.invalid
       )
     ).toBe('');
@@ -16,13 +16,13 @@ describe('validateQuotaForm', () => {
   it('returns the locale message for empty or negative input', () => {
     expect(
       validateQuotaForm(
-        { public_domain_mailbox_limit: '', user_daily_public_mailbox_limit: '1' },
+        { public_domain_mailbox_limit: '' },
         zhCN.admin.quotaSettings.invalid
       )
     ).toBe(zhCN.admin.quotaSettings.invalid);
     expect(
       validateQuotaForm(
-        { public_domain_mailbox_limit: '-1', user_daily_public_mailbox_limit: '1' },
+        { public_domain_mailbox_limit: '-1' },
         enUS.admin.quotaSettings.invalid
       )
     ).toBe(enUS.admin.quotaSettings.invalid);

@@ -1,28 +1,27 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowUpRight,
   Check,
-  Copy,
   Infinity as InfinityIcon,
   Layers,
   Mail,
   SlidersHorizontal,
-  Webhook,
-  X
+  Webhook
 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { CheckoutResultDTO, PlanDTO, PlanQuotaValues } from '../api';
-import { api, postJSON, quotaDimensionLabelKey } from '../api';
-import { checkoutErrorMessage } from '../lib/billingErrors';
+import type { PlanQuotaValues } from '../api';
+import { api } from '../api';
+import { benefitLabel } from '../features/billing/planBenefits';
+import type { BillingPlan, Payment } from '../features/billing/contracts';
+import { PaymentDialog } from '../features/billing/PaymentDialog';
 import { QUOTA_DIMENSION_KEYS } from '../lib/quotaDimensions';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
 import { queryKeys } from '../lib/queryKeys';
 import { formatQuotaValue } from '../lib/pricingQuota';
 import { Button } from '../components/ui';
-import { DialogShell, IconButton } from '../components/shared';
 import '../styles/pricing.css';
 
 type BillingCycle = 'monthly' | 'quarterly' | 'yearly';
@@ -34,14 +33,23 @@ const CYCLE_MONTHS: Record<Exclude<BillingCycle, 'monthly'>, number> = {
   yearly: 12
 };
 
-const DIMENSION_KEYS = QUOTA_DIMENSION_KEYS;
+const DIMENSION_KEYS = [
+  ...QUOTA_DIMENSION_KEYS,
+  'domain_free_monthly', 'rental_discount_bps'
+] as const;
+
+// 免费建箱与租金减免为独立权益，零值表示没有赠送或减免。
+const isBenefit = (key: DimensionKey) => key === 'domain_free_monthly' || key === 'rental_discount_bps';
 
 type DimensionKey = (typeof DIMENSION_KEYS)[number];
 
-// 卡片内竖向勾选配额清单（核心 10 项配额，清晰直观对比各档差异）。
+// 卡片优先列出建箱、收信和自动化权益。
 const CARD_QUOTA_KEYS: readonly DimensionKey[] = [
   'domains',
   'mailboxes_total',
+  'domain_mailbox_daily',
+  'domain_mailbox_batch',
+  'domain_free_monthly',
   'api_keys',
   'api_call_daily',
   'api_call_monthly',
@@ -67,6 +75,8 @@ const MATRIX_GROUP_DEFS: ReadonlyArray<{
       'mailboxes_total',
       'domains',
       'domain_mailbox_daily',
+      'domain_mailbox_batch',
+      'domain_free_monthly',
       'domain_rps',
       'mailbox_retention_days',
       'message_size_mb',
@@ -89,55 +99,20 @@ const MATRIX_GROUP_DEFS: ReadonlyArray<{
   },
   {
     id: 'planes',
-    titleZh: '高级与公共平面',
-    titleEn: 'Advanced & Public Planes',
+    titleZh: '高级邮箱',
+    titleEn: 'Advanced Mail',
     keys: [
-      'public_mailbox_daily',
+      'rental_discount_bps',
       'advanced_lease_total',
       'advanced_lease_daily',
-      'advanced_rps',
-      'public_box_total',
-      'public_box_daily',
-      'public_rps'
+      'advanced_lease_batch',
+      'advanced_rps'
     ]
   }
 ];
 
-// /api/plans 不可用时的兜底价格表（design.md §9），保持页面在旧后端/迁移前可用。
-type FallbackTier = { code: 'free' | 'plus' | 'pro' | 'max'; priceMonthlyCents: number; highlight?: boolean };
-
-const FALLBACK_TIERS: FallbackTier[] = [
-  { code: 'free', priceMonthlyCents: 0 },
-  { code: 'plus', priceMonthlyCents: 990 },
-  { code: 'pro', priceMonthlyCents: 2990, highlight: true },
-  { code: 'max', priceMonthlyCents: 9990 }
-];
-
-const CYCLE_DISCOUNT: Record<Exclude<BillingCycle, 'monthly'>, number> = {
-  quarterly: 0.9,
-  yearly: 0.7
-};
-
-// design.md §9 档位数值（0 = 不限，与后端 QuotaJSON 语义同源），仅在
-// /api/plans 加载失败时兜底展示。
-const FALLBACK_QUOTA_MATRIX: Array<{ key: DimensionKey; values: Record<FallbackTier['code'], number> }> = [
-  { key: 'mailboxes_total', values: { free: 10, plus: 100, pro: 500, max: 0 } },
-  { key: 'public_mailbox_daily', values: { free: 15, plus: 100, pro: 500, max: 0 } },
-  { key: 'domains', values: { free: 1, plus: 3, pro: 10, max: 50 } },
-  { key: 'api_keys', values: { free: 2, plus: 10, pro: 30, max: 0 } },
-  { key: 'api_call_daily', values: { free: 200, plus: 5000, pro: 30000, max: 0 } },
-  { key: 'api_call_monthly', values: { free: 3000, plus: 100000, pro: 800000, max: 0 } },
-  { key: 'webhooks', values: { free: 1, plus: 5, pro: 20, max: 0 } },
-  { key: 'share_links', values: { free: 3, plus: 20, pro: 100, max: 0 } },
-  { key: 'remote_connections', values: { free: 1, plus: 5, pro: 30, max: 200 } },
-  { key: 'mailbox_retention_days', values: { free: 7, plus: 30, pro: 90, max: 365 } },
-  { key: 'message_size_mb', values: { free: 5, plus: 10, pro: 25, max: 50 } },
-  { key: 'webhook_deliveries_daily', values: { free: 100, plus: 2000, pro: 10000, max: 0 } },
-  { key: 'storage_bytes', values: { free: 0, plus: 0, pro: 0, max: 0 } }
-];
-
 type PricingTier = {
-  id: number | null;
+  id: number;
   code: string;
   name: string;
   tagline: string;
@@ -148,7 +123,7 @@ type PricingTier = {
   quota: PlanQuotaValues;
 };
 
-function parsePlanQuota(plan: PlanDTO): PlanQuotaValues {
+function parsePlanQuota(plan: BillingPlan): PlanQuotaValues {
   try {
     const parsed = JSON.parse(plan.quota_json) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -205,17 +180,17 @@ function analyzeRowMetrics(tiers: PricingTier[], key: DimensionKey) {
     const val = tier.quota[key];
     return val === undefined || val <= 0 ? 0 : val;
   });
-  const allUnlimited = rawValues.every((v) => v === 0);
+  const allUnlimited = !isBenefit(key) && rawValues.every((v) => v === 0);
   const uniqueCount = new Set(rawValues).size;
   const hasVariation = uniqueCount > 1;
   const finiteValues = rawValues.filter((v) => v > 0);
   const maxFinite = finiteValues.length > 0 ? Math.max(...finiteValues) : 0;
-  const hasUnlimited = rawValues.some((v) => v === 0);
+  const hasUnlimited = !isBenefit(key) && rawValues.some((v) => v === 0);
 
   // 对数映射确保跨度大的指标（如 10 → 100 → 500 → ∞）每一档都有清晰肉眼可读的梯度条。
   const barPercentFor = (raw: number): number => {
     if (!hasVariation) return 0;
-    if (raw === 0) return 100;
+    if (raw === 0) return isBenefit(key) ? 0 : 100;
     if (maxFinite <= 0) return 100;
     const upper = hasUnlimited ? Math.log10(maxFinite * 3.2 + 1) : Math.log10(maxFinite + 1);
     if (upper <= 0) return 100;
@@ -248,32 +223,17 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
   const [matrixFilter, setMatrixFilter] = useState<MatrixFilter>('all');
   const [onlyDifferences, setOnlyDifferences] = useState(false);
   const [hoveredTierCode, setHoveredTierCode] = useState<string | null>(null);
-  const [manualDialog, setManualDialog] = useState<CheckoutResultDTO | null>(null);
-  const [copiedOrderNo, setCopiedOrderNo] = useState(false);
+  const [payment, setPayment] = useState<Payment | null>(null);
+  const busy = useIsMutating({ mutationKey: ['billing-payment'] }) > 0 || payment !== null;
 
   const plansQuery = useQuery({
     queryKey: queryKeys.plans,
-    queryFn: () => api<{ plans: PlanDTO[] }>('/api/plans'),
+    queryFn: () => api<{ plans: BillingPlan[] }>('/api/plans'),
     staleTime: 60_000
   });
 
   const tiers: PricingTier[] = useMemo(() => {
-    // 仅在加载失败（而非加载中）时落兜底表，避免首屏闪现默认价。
-    if (plansQuery.isError) {
-      return FALLBACK_TIERS.map((tier) => ({
-        id: null,
-        code: tier.code,
-        name: text.pricing.plan[tier.code].name,
-        tagline: text.pricing.plan[tier.code].tagline,
-        highlight: Boolean(tier.highlight),
-        monthlyCents: tier.priceMonthlyCents,
-        quarterlyCents: 0,
-        yearlyCents: 0,
-        quota: Object.fromEntries(
-          FALLBACK_QUOTA_MATRIX.map((row) => [row.key, row.values[tier.code]])
-        ) as PlanQuotaValues
-      }));
-    }
+    if (plansQuery.isError) return [];
     const plans = plansQuery.data?.plans;
     if (plans && plans.length > 0) {
       const anyFeatured = plans.some((plan) => plan.featured);
@@ -286,47 +246,29 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
         monthlyCents: plan.price_monthly_cents,
         quarterlyCents: plan.price_quarterly_cents,
         yearlyCents: plan.price_yearly_cents,
-        quota: parsePlanQuota(plan)
+        quota: {
+          ...parsePlanQuota(plan),
+          domain_free_monthly: plan.domain_free_monthly,
+          rental_discount_bps: plan.rental_discount_bps
+        }
       }));
     }
     return [];
   }, [plansQuery.data, plansQuery.isError, text]);
 
-  const cycleTabs = useMemo(() => {
-    const plans = plansQuery.data?.plans;
-    const catalogLoaded = Boolean(plans && plans.length > 0);
-    const paidPlans = catalogLoaded ? plans!.filter((plan) => plan.price_monthly_cents > 0) : [];
-    const quarterlyAllExplicit = paidPlans.length > 0 && paidPlans.every((plan) => plan.price_quarterly_cents > 0);
-    const yearlyAllExplicit = paidPlans.length > 0 && paidPlans.every((plan) => plan.price_yearly_cents > 0);
+  const cycleTabs = [
+    { value: 'monthly', label: text.pricing.cycleMonthly },
+    { value: 'quarterly', label: text.pricing.cycleQuarterly },
+    { value: 'yearly', label: text.pricing.cycleYearly }
+  ] as const;
 
-    const hasQuarterlyDiscount = !quarterlyAllExplicit
-      || paidPlans.some((plan) => plan.price_quarterly_cents < plan.price_monthly_cents * CYCLE_MONTHS.quarterly);
-    const hasYearlyDiscount = !yearlyAllExplicit
-      || paidPlans.some((plan) => plan.price_yearly_cents < plan.price_monthly_cents * CYCLE_MONTHS.yearly);
-
-    return [
-      { value: 'monthly' as BillingCycle, label: text.pricing.cycleMonthly, badge: undefined },
-      {
-        value: 'quarterly' as BillingCycle,
-        label: text.pricing.cycleQuarterly,
-        badge: hasQuarterlyDiscount ? (isEn ? '-10%' : '9 折') : undefined
-      },
-      {
-        value: 'yearly' as BillingCycle,
-        label: text.pricing.cycleYearly,
-        badge: hasYearlyDiscount ? (isEn ? '-30%' : '7 折') : undefined
-      }
-    ];
-  }, [plansQuery.data, text.pricing, isEn]);
-
-  // 计算周期总价与折合月价：API 价为周期总价（季=月×2.7、年=月×8.4）；兜底表用月价×折扣。
+  // 明确设置的周期价优先，未设置时与服务端 Quote 按十分位整数舍入。
   const cycleTotalCentsFor = (tier: PricingTier, targetCycle: BillingCycle) => {
     if (tier.monthlyCents <= 0) return 0;
     if (targetCycle === 'monthly') return tier.monthlyCents;
-    if (targetCycle === 'quarterly') {
-      return tier.quarterlyCents || Math.round(tier.monthlyCents * CYCLE_MONTHS.quarterly * CYCLE_DISCOUNT.quarterly);
-    }
-    return tier.yearlyCents || Math.round(tier.monthlyCents * CYCLE_MONTHS.yearly * CYCLE_DISCOUNT.yearly);
+    const quarterly = targetCycle === 'quarterly';
+    const explicit = quarterly ? tier.quarterlyCents : tier.yearlyCents;
+    return explicit || Math.floor((tier.monthlyCents * (quarterly ? 27 : 84) + 5) / 10);
   };
 
   const perMonthCentsFor = (tier: PricingTier) => {
@@ -343,15 +285,9 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
     return Math.round(((fullTotal - discountedTotal) / fullTotal) * 100);
   };
 
-  const dimensionLabel = (key: DimensionKey) => {
-    const localeKey = quotaDimensionLabelKey(key);
-    return (
-      (localeKey && text.pricing.dimension[localeKey as keyof typeof text.pricing.dimension])
-      || key
-    );
-  };
+  const dimensionLabel = (key: DimensionKey) => benefitLabel(key, text, isEn);
 
-  // 构建完整配额矩阵分组，确保 QUOTA_DIMENSION_KEYS 全部 21 项无一遗漏。
+  // 构建完整配额矩阵分组，覆盖 QUOTA_DIMENSION_KEYS 中的全部配额。
   const matrixGroups = useMemo(() => {
     const validSet = new Set<DimensionKey>(DIMENSION_KEYS);
     const assigned = new Set<DimensionKey>();
@@ -416,29 +352,8 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
     setPage('billing');
   };
 
-  const checkout = useMutation({
-    mutationFn: (plan: PricingTier) =>
-      postJSON<CheckoutResultDTO>('/api/billing/checkout', { plan_id: plan.id, duration: cycle }),
-    onSuccess: (data) => {
-      if (data.pay_url) {
-        window.location.href = data.pay_url;
-        return;
-      }
-      setCopiedOrderNo(false);
-      setManualDialog(data);
-    },
-    onError: (error) => {
-      const status = (error as { httpStatus?: number }).httpStatus;
-      if (status === 401) {
-        toast.error(text.pricing.checkoutLoginRequired);
-        goToLoginForConsolePricing();
-        return;
-      }
-      toast.error(checkoutErrorMessage(error, text));
-    }
-  });
-
   const handleSubscribe = (tier: PricingTier) => {
+    if (busy) return;
     if (tier.monthlyCents <= 0) {
       toast.info(text.pricing.freeNoCheckout);
       return;
@@ -447,35 +362,23 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
       goToLoginForConsolePricing();
       return;
     }
-    if (tier.id == null) {
+    const cents = cycleTotalCentsFor(tier, cycle);
+    if (!tier.id || !Number.isSafeInteger(cents) || cents <= 0) {
       toast.error(text.pricing.checkoutUnavailable);
       return;
     }
-    checkout.mutate(tier);
+    setPayment({ kind: 'plan', id: tier.id, name: tier.name, duration: cycle, cents });
   };
 
-  // 后端语义 0 = 不限（与 QuotaJSON 同源），负值视同不限做容错。
-  const formatQuota = (value: number | undefined) => formatQuotaValue(value, language);
-
-  const copyOrderNo = async () => {
-    if (!manualDialog) return;
-    try {
-      await navigator.clipboard.writeText(manualDialog.order.order_no);
-      setCopiedOrderNo(true);
-    } catch {
-      setCopiedOrderNo(false);
-    }
+  const formatQuota = (key: DimensionKey, value: number | undefined) => {
+    if (!isBenefit(key)) return formatQuotaValue(value, language);
+    if (value == null || !Number.isSafeInteger(value)) return '—';
+    return key === 'rental_discount_bps' ? `${value / 100}%` : value.toLocaleString(language);
   };
 
-  const cycleHintText = useMemo(() => {
-    if (cycle === 'yearly') {
-      return isEn ? 'Yearly billing active · Save up to 30%' : '已切换年付计费 · 享 7 折最高立省 30%';
-    }
-    if (cycle === 'quarterly') {
-      return isEn ? 'Quarterly billing active · Save 10%' : '已切换季付计费 · 享 9 折优惠';
-    }
-    return isEn ? 'Switch cycles anytime · Save up to 30% on yearly' : '随时升级或切换周期 · 年付直降 30%';
-  }, [cycle, isEn]);
+  const cycleHintText = isEn
+    ? 'Same-plan renewals add time. The highest active tier applies while all terms keep running.'
+    : '同档续费累加时长，最高有效档整档生效，其他档位继续计时。';
 
   const specGridStyle = {
     '--spec-tiers': Math.max(tiers.length, 1)
@@ -508,6 +411,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                 role="tab"
                 aria-selected={active}
                 className={`pricing-cycle-btn ${active ? 'is-active' : ''}`}
+                disabled={busy}
                 onClick={() => setCycle(item.value)}
               >
                 {active ? (
@@ -523,9 +427,6 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                 ) : null}
                 <span className="pricing-cycle-btn-inner">
                   <span>{item.label}</span>
-                  {item.badge ? (
-                    <span className={`pricing-cycle-chip ${active ? 'is-active' : ''}`}>{item.badge}</span>
-                  ) : null}
                 </span>
               </button>
             );
@@ -536,24 +437,17 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
       {plansQuery.isPending ? (
         <div
           className={`pricing-deck ${isPublic ? 'is-public' : ''}`}
-          style={{ '--pricing-cols': FALLBACK_TIERS.length } as CSSProperties}
+          style={{ '--pricing-cols': 4 } as CSSProperties}
           aria-busy="true"
           aria-label={text.common.loading}
         >
-          {FALLBACK_TIERS.map((tier) => (
-            <section
-              className={`pricing-card ${tier.highlight ? 'is-featured' : ''}`}
-              key={`skeleton-${tier.code}`}
-            >
-              {tier.highlight ? (
-                <span className="pricing-popular-badge">{text.pricing.popular}</span>
-              ) : null}
-              <h2 className="pricing-card-name">{text.pricing.plan[tier.code].name}</h2>
+          {[0, 1, 2, 3].map((index) => (
+            <section className="pricing-card" key={index} aria-hidden="true">
+              <div className="pricing-skeleton-line pricing-skeleton-row-lbl" />
               <div className="pricing-price-stage">
                 <div className="pricing-skeleton-line pricing-skeleton-amount" />
                 <div className="pricing-price-meta" aria-hidden="true" />
               </div>
-              <p className="pricing-card-tagline">{text.pricing.plan[tier.code].tagline}</p>
               <ul className="pricing-quota-list" aria-hidden="true">
                 {CARD_QUOTA_KEYS.map((key) => (
                   <li className="pricing-quota-item" key={key}>
@@ -566,6 +460,13 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
             </section>
           ))}
         </div>
+      ) : plansQuery.isError ? (
+        <div className="flex flex-wrap items-center justify-center gap-3 py-6" role="alert">
+          {isEn ? 'Could not load current plans or prices.' : '暂时无法读取本站套餐与价格。'}
+          <Button variant="secondary" onClick={() => void plansQuery.refetch()} disabled={plansQuery.isFetching}>{text.common.retry}</Button>
+        </div>
+      ) : tiers.length === 0 ? (
+        <p className="pricing-footnote">{isEn ? 'No plans are currently listed.' : '当前没有在售套餐。'}</p>
       ) : (
         <div
           className={`pricing-deck ${isPublic ? 'is-public' : ''}`}
@@ -582,7 +483,6 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
             const cycleUnitLabel = cycle === 'quarterly'
               ? (isEn ? 'quarter' : '季')
               : (isEn ? 'year' : '年');
-            const isCheckoutBusy = checkout.isPending && checkout.variables?.id === tier.id;
 
             return (
               <section
@@ -644,7 +544,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                       </span>
                     ) : (
                       <span className="pricing-price-billed">
-                        {isEn ? 'Billed monthly · Cancel anytime' : '按月灵活计费 · 随时升降档'}
+                        {isEn ? 'One payment · 30 days' : '单次支付 · 30 天'}
                       </span>
                     )}
                   </div>
@@ -654,7 +554,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
 
                 <ul className="pricing-quota-list" aria-label={isEn ? 'Included quotas' : '核心配额'}>
                   {CARD_QUOTA_KEYS.map((key) => {
-                    const formatted = formatQuota(tier.quota[key]);
+                    const formatted = formatQuota(key, tier.quota[key]);
                     const unlimited = formatted === null;
                     return (
                       <li className="pricing-quota-item" key={key}>
@@ -673,15 +573,15 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                 <Button
                   variant={isFeatured ? 'primary' : 'secondary'}
                   className={`pricing-card-cta ${isFeatured ? 'is-featured' : 'is-standard'}`}
-                  disabled={isCheckoutBusy || (!isFree && tier.id == null)}
+                  disabled={busy}
                   onClick={() => handleSubscribe(tier)}
                 >
                   <span>
                     {isFree
                       ? text.pricing.startFree
-                      : (tier.id == null ? text.pricing.checkoutUnavailable : text.pricing.subscribe)}
+                      : text.pricing.subscribe}
                   </span>
-                  {!isFree && tier.id != null ? (
+                  {!isFree ? (
                     <ArrowUpRight size={14} className="pricing-cta-arrow" aria-hidden="true" />
                   ) : null}
                 </Button>
@@ -745,7 +645,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
           <div className="pricing-spec-board" style={specGridStyle}>
             <div className="pricing-spec-scroll">
               <div className="pricing-spec-inner">
-                {/* 顶部粘性档位头栏：滚动核对 21 项配额时可随时直达开通 */}
+                {/* 顶部粘性档位头栏：滚动核对配额时可随时直达开通 */}
                 <div className="pricing-spec-thead" role="row">
                   <div className="pricing-spec-th-metric" role="columnheader">
                     <span className="pricing-spec-th-label">
@@ -759,7 +659,6 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                     const isFeatured = tier.highlight;
                     const isFree = tier.monthlyCents <= 0;
                     const isHovered = hoveredTierCode === tier.code;
-                    const isBusy = checkout.isPending && checkout.variables?.id === tier.id;
                     return (
                       <div
                         key={tier.id ?? tier.code}
@@ -788,7 +687,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                           <button
                             type="button"
                             className={`pricing-spec-mini-cta ${isFeatured ? 'is-featured' : ''}`}
-                            disabled={isBusy || (!isFree && tier.id == null)}
+                            disabled={busy}
                             onClick={() => handleSubscribe(tier)}
                           >
                             {isFree
@@ -834,7 +733,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
                             const isFeatured = tier.highlight;
                             const isFree = tier.monthlyCents <= 0;
                             const raw = analysis.rawValues[idx] ?? 0;
-                            const formatted = formatQuota(tier.quota[key]);
+                            const formatted = formatQuota(key, tier.quota[key]);
                             const unlimited = formatted === null;
                             const barPct = analysis.barPercentFor(raw);
                             const isHovered = hoveredTierCode === tier.code;
@@ -890,53 +789,17 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
         </section>
       ) : null}
 
-      <p className="pricing-footnote">{plansQuery.isError ? text.pricing.loadFailedHint : text.pricing.footnote}</p>
-
-      <DialogShell
-        open={manualDialog != null}
-        titleId="pricing-manual-title"
-        descriptionId="pricing-manual-desc"
-        onClose={() => setManualDialog(null)}
-      >
-        <div className="modal-header">
-          <div>
-            <h2 id="pricing-manual-title">{text.pricing.manualTitle}</h2>
-            <p id="pricing-manual-desc">{manualDialog?.instructions || text.billing.claimDesc}</p>
-          </div>
-          <IconButton title={text.common.close} onClick={() => setManualDialog(null)}>
-            <X size={16} />
-          </IconButton>
-        </div>
-        {manualDialog && (
-          <div className="grid gap-3 p-4 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--soft)] px-3 py-2">
-              <span className="text-xs text-[var(--muted)]">{text.pricing.manualOrderNo}</span>
-              <span className="inline-flex items-center gap-1.5">
-                <code className="font-mono text-xs font-medium">{manualDialog.order.order_no}</code>
-                <IconButton title={text.common.copy} onClick={() => void copyOrderNo()}>
-                  <Copy size={14} />
-                </IconButton>
-                {copiedOrderNo && <span className="text-xs text-[var(--good)]">{text.common.copied}</span>}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--soft)] px-3 py-2">
-              <span className="text-xs text-[var(--muted)]">{text.billing.colAmount}</span>
-              <span className="font-semibold tabular-nums">¥{(manualDialog.order.amount_cents / 100).toFixed(2)}</span>
-            </div>
-            <Button
-              variant="primary"
-              type="button"
-              className="mt-1 w-full"
-              onClick={() => {
-                setManualDialog(null);
-                goToConsoleBilling();
-              }}
-            >
-              {text.pricing.manualGotoBilling}
-            </Button>
-          </div>
-        )}
-      </DialogShell>
+      {tiers.length > 0 && (
+        <p className="pricing-footnote">
+          {isEn
+            ? 'Public and private domains share holding, daily and batch limits. Private addresses are free. For public addresses, use plan credits, wallet funds, or credits first and funds for the rest. Credits reset each calendar month without rollover. Plan changes keep the amount already used. Existing mailboxes keep their expiry. Site limits apply to batch sizes, message sizes and retention. Advanced leases also depend on stock.'
+            : '公共与私有域名共用持有、每日新建和单批上限。私有域名免费，公共域名可选套餐抵扣、余额支付或先抵扣再用余额补差。每月 1 日重置抵扣量，不结转，换档沿用当月已用量。降档保留原箱期限，满额暂停新增。单批数量、单封大小和保留期还受站点上限约束，高级邮箱租用受实际库存限制。'}
+        </p>
+      )}
+      {payment && <PaymentDialog item={payment} onClose={() => setPayment(null)} onOrders={() => {
+        setPayment(null);
+        goToConsoleBilling();
+      }} />}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
+import { toast } from 'sonner';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { remoteMailboxKeys } from '../features/remote-mailbox/remoteMailboxApi';
@@ -7,7 +8,7 @@ import { queryKeys } from '../lib/queryKeys';
 import { useAppStore } from '../store';
 import { ExternalAccountsPage } from './ExternalAccountsPage';
 
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 describe('ExternalAccountsPage', () => {
   let client: QueryClient;
@@ -21,7 +22,6 @@ describe('ExternalAccountsPage', () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
       advanced_enabled: true,
-      public_enabled: true,
       families: [
         { family: 'outlook', sell_enabled: true, bind_enabled: true, reclaim_hours: 24 },
         { family: 'gmail', sell_enabled: false, bind_enabled: true, reclaim_hours: 0 },
@@ -66,6 +66,35 @@ describe('ExternalAccountsPage', () => {
     container.remove();
     client.clear();
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    { bulk: false, partial: false }, { bulk: true, partial: false },
+    { bulk: false, partial: true }, { bulk: true, partial: true }
+  ])('shows import progress without reporting success (bulk=$bulk, partial=$partial)', async ({ bulk, partial }) => {
+    vi.clearAllMocks();
+    const connections = client.getQueryData(remoteMailboxKeys.connections('outlook'));
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const ok = (data: unknown) => Response.json({ success: true, data });
+      if (path.includes('/bulk-sync?')) return ok({ results: [{ connection_id: 2, status: partial ? 'error' : 'storage_exhausted', imported: 7 }] });
+      if (partial && path.includes('/2/sync?')) return Response.json({
+        success: false, error: 'Sync interrupted', data: { complete: false, stopped_reason: 'incomplete', imported: 7 }
+      }, { status: 400 });
+      if (path.includes('/2/sync?')) return ok({ status: 'healthy', complete: false, stopped_reason: 'storage_exhausted', imported: 7 });
+      if (path.includes('/remote-connections?')) return ok(connections);
+      return ok([]);
+    }));
+    await act(async () => {
+      root.render(<QueryClientProvider client={client}><ExternalAccountsPage /></QueryClientProvider>);
+    });
+    if (bulk) act(() => container.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!.click());
+    const buttons = container.querySelectorAll<HTMLButtonElement>(bulk ? '.toolbar-selection-actions button' : 'tbody button');
+    const sync = Array.from(buttons).find((button) => button.textContent?.trim() === '同步');
+    expect(sync).toBeTruthy();
+    await act(async () => { sync!.click(); });
+    if (!partial) expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('空间'));
+    expect(partial && !bulk ? toast.error : toast.warning).toHaveBeenCalledWith(expect.stringContaining('7'));
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it('switches enabled provider tabs, isolates Outlook credential refresh, supports selection and pagination', async () => {
@@ -125,11 +154,91 @@ describe('ExternalAccountsPage', () => {
     expect(container.textContent).not.toContain('alpha@gmail.com');
   });
 
+  it('creates a first provider group and shared tag, edits self-bound labels, searches locally and confirms unlinking', async () => {
+    const key = remoteMailboxKeys.connections('outlook');
+    const account = { id: 4, access_mode: 'self_bound', provider_kind: 'microsoft_graph', address: 'box@example.test', status: 'healthy' };
+    const group = { id: 21, family: 'outlook', name: 'Orders' };
+    const tag = { id: 7, name: 'Returns' };
+    let grouped = false;
+    let tagged = false;
+    let assigned = false;
+    const connections = () => [{ ...account, group_id: assigned && grouped ? group.id : null, tags: assigned && tagged ? [tag] : [] }];
+    const writes: Array<[string, unknown]> = [];
+    client.setQueryData(key, []);
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
+      const verb = init.method ?? 'GET';
+      if (verb !== 'GET') writes.push([path, init.body ? JSON.parse(String(init.body)) : null]);
+      const ok = (data: unknown) => Response.json({ success: true, data });
+      if (path === '/api/remote-connection-groups?family=outlook') return ok(grouped ? [group, { ...group, id: 22, family: 'gmail', name: 'Other family' }] : []);
+      if (path === '/api/remote-connection-tags' && verb === 'GET') return ok(tagged ? [tag] : []);
+      if (path === '/api/remote-connection-groups' && verb === 'POST') { grouped = true; return ok(group); }
+      if (path === '/api/remote-connection-tags' && verb === 'POST') { tagged = true; return ok(tag); }
+      if (path === '/api/remote-connections/4?family=outlook' && verb === 'PATCH') { assigned = true; return ok(connections()[0]); }
+      if (path === '/api/remote-connection-groups/21' && verb === 'DELETE') { grouped = false; return ok({ ok: true }); }
+      if (path === '/api/remote-connection-tags/7' && verb === 'DELETE') { tagged = false; return ok({ ok: true }); }
+      if (path === '/api/remote-connections?family=outlook') return ok(connections());
+      if (path === '/api/remote-connections?family=gmail') return ok([]);
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+    async function click(label: string, scope: ParentNode = document) {
+      const item = [...scope.querySelectorAll<HTMLElement>('button,[role="option"]')].find((el) =>
+        el.title === label || el.getAttribute('aria-label') === label || el.textContent?.trim() === label);
+      expect(item, label).toBeTruthy();
+      await act(async () => item!.click());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    }
+    function type(selector: string, value: string) {
+      const input = document.querySelector<HTMLInputElement>(selector)!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    await act(async () => root.render(<QueryClientProvider client={client}><ExternalAccountsPage /></QueryClientProvider>));
+    await click('分组与标签');
+    type('[aria-label="新建分组"]', ' Orders ');
+    await click('添加分组');
+    expect(document.body.textContent).not.toContain('Other family');
+    type('[aria-label="新建标签"]', 'Returns');
+    await click('添加标签');
+    expect(writes).toEqual([
+      ['/api/remote-connection-groups', { family: 'outlook', name: 'Orders' }],
+      ['/api/remote-connection-tags', { name: 'Returns' }]
+    ]);
+    await click('关闭', document.querySelector('[role="dialog"]')!);
+    await act(async () => { client.setQueryData(key, connections()); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await click('备注与标签', container.querySelector('tbody')!);
+    await click('选择分组');
+    expect(document.body.textContent).not.toContain('Other family');
+    await click('Orders');
+    act(() => document.querySelector<HTMLInputElement>('.remote-tag-checklist input')!.click());
+    await click('保存', document.querySelector('.remote-meta-panel')!);
+    expect(writes[2]).toEqual(['/api/remote-connections/4?family=outlook', expect.objectContaining({ group_id: 21, tag_ids: [7] })]);
+    for (const name of ['orders', 'returns']) {
+      type('input[type="search"]', name);
+      expect(container.textContent).toContain(account.address);
+    }
+    type('input[type="search"]', '');
+    await click('分组与标签');
+    await click('删除分组 Orders');
+    expect(document.body.textContent).toContain('不会删除连接');
+    await click('取消', document.querySelector('[role="alertdialog"]')!);
+    expect(writes).toHaveLength(3);
+    await click('删除分组 Orders');
+    await click('删除', document.querySelector('[role="alertdialog"]')!);
+    await click('删除标签 Returns');
+    expect(document.body.textContent).toContain('影响所有服务商');
+    await click('删除', document.querySelector('[role="alertdialog"]')!);
+    expect(writes.slice(3)).toEqual([['/api/remote-connection-groups/21', null], ['/api/remote-connection-tags/7', null]]);
+    expect(container.textContent).toContain(account.address);
+    expect(container.textContent).not.toMatch(/Orders|Returns/);
+    expect(vi.mocked(fetch).mock.calls.some(([path]) => String(path).includes('q='))).toBe(false);
+  });
+
   it('hides provider tab when administrator disables bind_enabled', async () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
       advanced_enabled: true,
-      public_enabled: true,
       families: [
         { family: 'outlook', sell_enabled: true, bind_enabled: true, reclaim_hours: 24 },
         { family: 'gmail', sell_enabled: false, bind_enabled: false, reclaim_hours: 0 }
@@ -177,7 +286,6 @@ describe('ExternalAccountsPage', () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
       advanced_enabled: false,
-      public_enabled: true,
       families: [
         { family: 'outlook', sell_enabled: false, bind_enabled: true, reclaim_hours: 24 },
         { family: 'gmail', sell_enabled: false, bind_enabled: false, reclaim_hours: 0 }
@@ -196,7 +304,6 @@ describe('ExternalAccountsPage', () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
       advanced_enabled: true,
-      public_enabled: true,
       families: [
         { family: 'outlook', sell_enabled: false, bind_enabled: false, reclaim_hours: 24 },
         { family: 'gmail', sell_enabled: false, bind_enabled: false, reclaim_hours: 0 }

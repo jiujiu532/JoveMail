@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearPendingGetRequests } from '../../api';
+import { ApiError, clearPendingGetRequests } from '../../api';
+import { partialImportCount } from './syncOutcome';
 import {
+  createRemoteRefreshJob,
   deleteAdminRemoteInventoryMessage,
   getRemoteRefreshJob,
   listAdminRemoteInventory,
@@ -62,6 +64,15 @@ describe('remote refresh wrappers send family', () => {
     clearPendingGetRequests();
   });
 
+  it('preserves an explicitly empty selection so the server can reject it', async () => {
+    const request = vi.fn<Window['fetch']>().mockResolvedValueOnce(
+      jsonResponse({ success: false, error: 'invalid selection' }, { status: 400 })
+    );
+    vi.stubGlobal('fetch', request);
+    await expect(createRemoteRefreshJob({ family: 'gmail', connection_ids: [] })).rejects.toMatchObject({ status: 400 });
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({ family: 'gmail', connection_ids: [] });
+  });
+
   it('list/get/stop/logs query strings include family', async () => {
     const fetchMock = vi.fn<Window['fetch']>(async (input) => {
       const url = typeof input === 'string' ? input : String((input as Request).url ?? input);
@@ -105,7 +116,7 @@ describe('remote refresh wrappers send family', () => {
     await listRemoteRefreshJobs('gmail', 15);
     await getRemoteRefreshJob('gmail', 9);
     await stopRemoteRefreshJob('gmail', 9);
-    await listRemoteRefreshLogs('gmail', { jobId: 9, limit: 50 });
+    await listRemoteRefreshLogs('gmail', { jobId: 9, limit: 50, beforeId: 123 });
 
     const urls = fetchMock.mock.calls.map((call) => requestUrl(call));
     expect(urls.some((url) => url.includes('/api/remote-connections/refresh-jobs?') && url.includes('family=gmail'))).toBe(
@@ -127,7 +138,7 @@ describe('remote refresh wrappers send family', () => {
         (url) =>
           url.includes('/api/remote-connections/refresh-logs?') &&
           url.includes('family=gmail') &&
-          url.includes('job_id=9')
+          url.includes('job_id=9') && url.includes('before_id=123') && url.includes('limit=50')
       )
     ).toBe(true);
   });
@@ -212,26 +223,41 @@ describe('advanced purchase / pull-all / admin inventory', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await purchaseAdvancedCatalog({ family: 'outlook', count: 2 });
+    const order = { family: 'outlook' as const, count: 2, terms_version: 'inventory-v1',
+      request_id: crypto.randomUUID(), expected_cents: 246, expected_hours: 6 };
+    const extras = { pool_id: 1, address: 'old@example.test', assignment_id: 8 };
+    const result = await purchaseAdvancedCatalog({ ...order, ...extras });
     expect(result.items).toHaveLength(1);
     expect(JSON.stringify(result)).not.toMatch(/secret|refresh|cipher/i);
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(String(url)).toBe('/api/advanced-catalog/purchase');
     expect(init?.method).toBe('POST');
-    expect(String(init?.body)).toBe(JSON.stringify({ family: 'outlook', count: 2 }));
+    expect(JSON.parse(String(init?.body))).toEqual(order);
     expect(String(init?.body)).not.toMatch(/secret|refresh|cipher/i);
+  });
+
+  it('exposes only confirmed partial progress to the caller and excludes the payload from serialized errors', async () => {
+    const data = { imported: 4, complete: false, stopped_reason: 'incomplete' };
+    const err = new ApiError('Sync interrupted', 400, { data });
+    expect(partialImportCount(err)).toBe(4);
+    expect(JSON.stringify(err)).not.toContain('imported');
+    for (const invalid of [null, {}, { ...data, complete: true }, { ...data, imported: -1 }, { ...data, imported: '4' }]) {
+      expect(partialImportCount(new ApiError('Sync interrupted', 400, { data: invalid }))).toBeNull();
+    }
   });
 
   it('posts pull-all with family on the query string', async () => {
     const fetchMock = vi.fn<Window['fetch']>(async () =>
-      jsonResponse({ success: true, data: { imported: 3, stopped_reason: 'storage_limit' } })
+      jsonResponse({ success: true, data: { imported: 3, complete: false, folders: ['inbox', 'junk'], stopped_reason: 'storage_exhausted' } })
     );
     vi.stubGlobal('fetch', fetchMock);
 
     const result = await pullAllRemoteMessages('outlook', 12);
     expect(result.imported).toBe(3);
-    expect(result.stopped_reason).toBe('storage_limit');
+    expect(result.stopped_reason).toBe('storage_exhausted');
+    expect(result.complete).toBe(false);
+    expect(result.folders).toEqual(['inbox', 'junk']);
     expect(String(fetchMock.mock.calls[0][0])).toBe('/api/remote-connections/12/pull-all?family=outlook');
   });
 

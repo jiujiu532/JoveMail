@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Clock3, Gift, Globe2, Loader2, Plus, RefreshCw, Sprout, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Clock3, Globe2, Loader2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Domain, User, UserOnboardingStatus } from '../api';
-import { api, patchJSON, postJSON } from '../api';
+import { api, ApiError, patchJSON, postJSON } from '../api';
 import type { DomainCheckResult } from '../types';
 import { useText } from '../locales';
 import type { Language } from '../store';
@@ -13,11 +13,9 @@ import { queryKeys } from '../lib/queryKeys';
 import { boolBadge, domainModeLabel, formatDomainExpiry } from '../lib/display';
 import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip, PaginationControls, SegmentedTabs } from '../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../components/shared';
-import { donateDomain, drawDonateReward, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
-import { DonatePrizeGuideDialog } from '../features/donate/DonatePrizeGuideDialog';
-import { DonateSlotMachine } from '../features/donate/DonateSlotMachine';
-import type { DonateDrawResult } from '../features/donate/types';
-import { parseMachineJSON } from '../features/donate/types';
+import { donateDomain, previewDonation, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
+import { DonationPanel } from '../features/donate/DonationPanel';
+import { offerDescription, withdrawalDescription, type DonateLedger, type DonationOffer } from '../features/donate/types';
 import { AddDomainDialog } from './AddDomainDialog';
 import { formatRelativeTime, invalidateDomainQueries, isCheckReady, localizedCheckMessage, pendingDeleteAt } from './domainPageUtils';
 import type { InstallStatus } from '../api';
@@ -26,7 +24,6 @@ import '../styles/domains.css';
 import '../features/donate/donate.css';
 
 const DOMAIN_PAGE_SIZE_OPTIONS = [10, 20, 50];
-const DONATE_PAGE_SIZE_OPTIONS = [8, 16, 24];
 
 export function DomainManagementPage({ user }: { user: User }) {
   const queryClient = useQueryClient();
@@ -46,14 +43,10 @@ export function DomainManagementPage({ user }: { user: User }) {
   const [waitingPageSize, setWaitingPageSize] = useState(10);
   const [inactivePage, setInactivePage] = useState(1);
   const [inactivePageSize, setInactivePageSize] = useState(10);
-  const [donatePage, setDonatePage] = useState(1);
-  const [donatePageSize, setDonatePageSize] = useState(8);
   const [pendingModeDomainIds, setPendingModeDomainIds] = useState<number[]>([]);
   const [pendingPoolId, setPendingPoolId] = useState<number | null>(null);
   const [donateTarget, setDonateTarget] = useState<Domain | null>(null);
-  const [leaveTarget, setLeaveTarget] = useState<Domain | null>(null);
-  const [prizeGuideOpen, setPrizeGuideOpen] = useState(false);
-  const [lastDraw, setLastDraw] = useState<Record<number, DonateDrawResult>>({});
+  const [leaveTarget, setLeaveTarget] = useState<DonateLedger | null>(null);
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
   const domains = useQuery({ queryKey: queryKeys.domains.all, queryFn: () => api<Domain[]>('/api/domains'), retry: false, staleTime: 30_000 });
   const donateMe = useQuery({ queryKey: queryKeys.donate.me, queryFn: fetchDonateMe, retry: false, staleTime: 30_000 });
@@ -146,17 +139,43 @@ export function DomainManagementPage({ user }: { user: User }) {
     [sortedInactiveDomains, safeInactivePage, inactivePageSize]
   );
 
-  const donateLedgers = useMemo(() => donateMe.data?.ledgers || [], [donateMe.data?.ledgers]);
-  const donateTotalPages = Math.max(1, Math.ceil(donateLedgers.length / donatePageSize));
-  const safeDonatePage = Math.min(donatePage, donateTotalPages);
-  const pagedDonateLedgers = useMemo(
-    () => donateLedgers.slice((safeDonatePage - 1) * donatePageSize, safeDonatePage * donatePageSize),
-    [donateLedgers, safeDonatePage, donatePageSize]
-  );
-  const totalAvailableDraws = useMemo(
-    () => donateLedgers.reduce((sum, item) => sum + Math.max(0, item.draws_available || 0), 0),
-    [donateLedgers]
-  );
+  const zh = language === 'zh-CN';
+  const preview = useQuery({
+    queryKey: ['donation-preview', user.id, donateTarget?.id],
+    queryFn: () => {
+      if (!donateTarget) throw new Error('No donation target');
+      return previewDonation(donateTarget.id);
+    },
+    enabled: donateTarget !== null,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const checkDonation = useMutation({
+    mutationFn: async (target: Domain) => {
+      if (!target.wildcard_requested && !target.wildcard_enabled) {
+        await patchJSON(`/api/domains/${target.id}`, { wildcard_enabled: true });
+      }
+      return postJSON<DomainCheckResult>('/api/domains/check-mx', { domain: target.domain });
+    },
+    retry: false,
+    onSuccess: (_, target) => {
+      invalidateDomainQueries(queryClient);
+      if (donateTarget?.id === target.id) void preview.refetch();
+    },
+    onError: (error) => toast.error(error.message),
+  });
+  const offer = preview.data && preview.data.domain_id === donateTarget?.id &&
+    preview.data.domain === donateTarget.domain && !preview.isFetching && !preview.isError
+    ? preview.data.offer : undefined;
+  const needsMX = preview.error?.message === 'both root and wildcard MX must be verified';
+  const previewHint = needsMX
+    ? (zh ? '请先核对已有收信服务。两条 MX 均验证通过后才可捐赠。' : 'Check existing mail delivery before verifying both MX records.')
+    : preview.error?.message === 'only a registrable two-label domain can be donated'
+      ? (zh ? '仅可捐赠直接注册在顶级域下的两段式域名，如 example.com。' : 'Only registrable two-label domains such as example.com can be donated.')
+      : preview.error?.message === 'donation rewards are not configured'
+        ? (zh ? '站长尚未配置捐赠奖励。' : 'Donation rewards have not been configured.')
+        : (zh ? '暂时无法核对捐赠资格，请刷新后再试。' : 'Unable to verify donation eligibility. Refresh and retry.');
 
   const refreshAllDomains = useMutation({
     mutationFn: async () => {
@@ -211,7 +230,7 @@ export function DomainManagementPage({ user }: { user: User }) {
   });
   const updateDomainMode = async (domain: Domain, mode: Domain['mode'], origin: HTMLElement | null) => {
     if (pendingModeDomainIds.includes(domain.id)) return;
-    if (domain.pool_membership === 'in' && mode === 'private') {
+    if ((domain.pool_membership === 'in' || domain.pool_membership === 'suspended') && mode === 'private') {
       toast.error(text.donate.leaveBeforePrivate);
       return;
     }
@@ -226,7 +245,7 @@ export function DomainManagementPage({ user }: { user: User }) {
     }
   };
   const donateMutation = useMutation({
-    mutationFn: (id: number) => donateDomain(id),
+    mutationFn: ({ id, offer }: { id: number; offer: DonationOffer }) => donateDomain(id, offer),
     onSuccess: () => {
       invalidateDomainQueries(queryClient);
       notifySuccess(text.donate.donated, { origin: feedbackOriginRef.current });
@@ -234,12 +253,14 @@ export function DomainManagementPage({ user }: { user: User }) {
       feedbackOriginRef.current = null;
     },
     onError: (error) => {
+      void preview.refetch();
       feedbackOriginRef.current = null;
       toast.error(error instanceof Error ? error.message : String(error));
     }
   });
   const leaveMutation = useMutation({
-    mutationFn: (id: number) => leavePoolDomain(id),
+    mutationFn: ({ id, ledgerId }: { id: number; ledgerId: number }) => leavePoolDomain(id, ledgerId),
+    retry: false,
     onSuccess: () => {
       invalidateDomainQueries(queryClient);
       notifySuccess(text.donate.left, { origin: feedbackOriginRef.current });
@@ -248,20 +269,17 @@ export function DomainManagementPage({ user }: { user: User }) {
     },
     onError: (error) => {
       feedbackOriginRef.current = null;
+      if (error instanceof ApiError && error.httpStatus === 409) {
+        setLeaveTarget(null);
+        invalidateDomainQueries(queryClient);
+        toast.error(zh ? '捐赠记录已变更，请核对最新记录后再撤回。' : 'Donation changed. Review the latest entry before withdrawing.');
+        return;
+      }
       toast.error(error instanceof Error ? error.message : String(error));
     }
   });
-  const drawMutation = useMutation({
-    mutationFn: (ledgerId: number) => drawDonateReward(ledgerId),
-    onSuccess: (result, ledgerId) => {
-      setLastDraw((current) => ({ ...current, [ledgerId]: result }));
-      queryClient.invalidateQueries({ queryKey: queryKeys.donate.me });
-      notifySuccess(text.donate.drawOk.replace('{label}', result.label || result.prize_kind));
-    },
-    onError: (error) => toast.error(error instanceof Error ? error.message : String(error))
-  });
   const donateBlocked = Boolean(donateMe.data?.donate_blocked);
-  const machine = parseMachineJSON(donateMe.data?.machine_json || '');
+
   const checkWaitingMX = useMutation({
     mutationFn: (domain: string) => postJSON<DomainCheckResult>('/api/domains/check-mx', { domain }),
     onSuccess: (result) => {
@@ -361,8 +379,9 @@ export function DomainManagementPage({ user }: { user: User }) {
             rows={pagedManagedDomains.map((domain) => {
               const canEdit = domain.owner_id === user.id;
               const modeBusy = pendingModeDomainIds.includes(domain.id);
-              const inPool = domain.pool_membership === 'in';
+              const inPool = domain.pool_membership === 'in' || domain.pool_membership === 'suspended';
               const poolBusy = pendingPoolId === domain.id;
+              const ledger = inPool ? donateMe.data?.ledgers.find((l) => l.domain_id === domain.id) : undefined;
               return {
                 key: domain.id,
                 cells: [
@@ -392,18 +411,17 @@ export function DomainManagementPage({ user }: { user: User }) {
                     disabled={!canEdit || poolBusy}
                     busy={poolBusy}
                     items={[
-                      { value: 'out', label: text.donate.keepPrivate },
+                      { value: 'out', label: text.donate.keepPrivate, disabled: inPool && !ledger },
                       {
                         value: 'in',
-                        label: inPool ? text.donate.inPool : text.donate.donateIn,
+                        label: domain.pool_membership === 'suspended' ? (zh ? '暂停新建' : 'Paused') : inPool ? text.donate.inPool : text.donate.donateIn,
                         disabled: !inPool && donateBlocked,
-                        title: donateBlocked ? text.donate.blockedHint : undefined
+                        title: donateBlocked ? (zh ? '有效违规次数已达到上限' : 'Active violation limit reached') : undefined
                       }
                     ]}
                     onValueChange={(nextPool) => {
                       if (nextPool === 'out') {
-                        if (!inPool) return;
-                        setLeaveTarget(domain);
+                        if (ledger) setLeaveTarget(ledger);
                       } else {
                         if (inPool || donateBlocked) return;
                         setDonateTarget(domain);
@@ -617,127 +635,61 @@ export function DomainManagementPage({ user }: { user: User }) {
           />
         </section>
       )}
-      <section className="panel admin-table-panel donate-growth-panel">
-        <div className="donate-growth-header">
-          <div className="donate-growth-header-main">
-            <h2>{text.donate.growthTitle}</h2>
-            <p className="donate-growth-meta">
-              <span>{donateBlocked ? text.donate.blockedHint : text.donate.minStay.replace('{days}', String(donateMe.data?.min_stay_days ?? 7))}</span>
-              <span className="donate-meta-sep" aria-hidden="true" />
-              <span>
-                {text.donate.exitCount
-                  .replace('{count}', String(donateMe.data?.donate_exit_count ?? 0))
-                  .replace('{limit}', String(donateMe.data?.exit_limit ?? 3))}
-              </span>
-            </p>
-          </div>
-          <div className="donate-growth-header-right">
-            <button
-              type="button"
-              className="donate-guide-trigger"
-              onClick={() => setPrizeGuideOpen(true)}
-            >
-              <Gift size={13} aria-hidden="true" />
-              <span>{text.donate.prizeGuide}</span>
-            </button>
-            {donateLedgers.length > 0 ? (
-              <div className="donate-growth-summary" aria-label={text.donate.growthTitle}>
-                <span className="donate-summary-item">
-                  {donateLedgers.length} {text.domains.domain}
-                </span>
-                <span className="donate-meta-sep" aria-hidden="true" />
-                <span className={`donate-summary-item ${totalAvailableDraws > 0 ? 'is-active' : ''}`}>
-                  {text.donate.drawsLeft.replace('{count}', String(totalAvailableDraws))}
-                </span>
-              </div>
-            ) : null}
-          </div>
-        </div>
-        {donateLedgers.length === 0 ? (
-          <EmptyState
-            label={text.donate.growthEmpty}
-            icon={<Sprout size={18} strokeWidth={1.65} />}
-            compact
-          />
-        ) : (
-          <>
-            <div className="donate-growth">
-              {pagedDonateLedgers.map((ledger) => {
-                const stage = machine[ledger.stage];
-                return (
-                  <DonateSlotMachine
-                    key={ledger.id}
-                    stage={ledger.stage}
-                    theme={stage?.style?.theme}
-                    domain={ledger.domain}
-                    label={stage?.style?.label || stageLabel(ledger.stage, text)}
-                    growthDays={ledger.growth_days}
-                    promoteAfterDays={stage?.promote_after_days}
-                    drawEveryDays={stage?.draw_every_days}
-                    eligibleFrom={ledger.eligible_from}
-                    prizes={stage?.prizes}
-                    draws={ledger.draws_available}
-                    pending={drawMutation.isPending}
-                    last={lastDraw[ledger.id] || null}
-                    showPrizePool={false}
-                    onDraw={() => drawMutation.mutate(ledger.id)}
-                  />
-                );
-              })}
-            </div>
-            <PaginationControls
-              className="donate-growth-pagination"
-              page={safeDonatePage}
-              totalPages={donateTotalPages}
-              totalItems={donateLedgers.length}
-              onPageChange={setDonatePage}
-              rowsPerPage={donatePageSize}
-              rowsPerPageOptions={DONATE_PAGE_SIZE_OPTIONS}
-              onRowsPerPageChange={(nextSize) => {
-                setDonatePageSize(nextSize);
-                setDonatePage(1);
-              }}
-              rowsPerPageLabel={text.common.rowsPerPage}
-            />
-          </>
-        )}
-      </section>
+      {donateMe.data && (
+        <DonationPanel key={user.id} me={donateMe.data} onLeave={(ledger) => {
+          if (ledger.domain_id) setLeaveTarget(ledger);
+        }} />
+      )}
+      {donateMe.isError && (
+        <button type="button" className="btn-ghost" onClick={() => void donateMe.refetch()}>
+          {zh ? '捐赠记录加载失败，重新读取' : 'Retry loading donations'}
+        </button>
+      )}
       </div>
-      <DonatePrizeGuideDialog
-        open={prizeGuideOpen}
-        machine={machine}
-        minStayDays={donateMe.data?.min_stay_days ?? 7}
-        onClose={() => setPrizeGuideOpen(false)}
-      />
       <AddDomainDialog open={addOpen} initialMode={addDomainInitialMode} onClose={() => setAddOpen(false)} />
       <ConfirmModal
         open={donateTarget != null}
         title={text.donate.donateConfirmTitle}
-        description={text.donate.donateConfirmDesc}
+        description={offer && donateTarget
+          ? offerDescription(offer, donateTarget.domain, zh)
+          : preview.isError ? previewHint : (zh ? '正在核对本次奖励和期限…' : 'Checking donation terms…')}
+        confirmDisabled={!offer || checkDonation.isPending}
         confirmText={text.donate.donateIn}
         cancelText={text.common.cancel}
         confirmLoading={donateMutation.isPending}
         onConfirm={() => {
-          if (!donateTarget) return;
+          if (!donateTarget || !offer) return;
           setPendingPoolId(donateTarget.id);
-          donateMutation.mutate(donateTarget.id, {
+          donateMutation.mutate({ id: donateTarget.id, offer }, {
             onSettled: () => setPendingPoolId(null)
           });
         }}
         onCancel={() => setDonateTarget(null)}
-      />
+      >
+        {donateTarget && needsMX && donateMe.data && (
+          <div className="grid gap-2">
+            {['@', '*'].map((name) => (
+              <code key={name}>{name} MX {donateMe.data.dns.mx.priority} {donateMe.data.dns.mx.value}</code>
+            ))}
+            <button type="button" className="btn-ghost" disabled={checkDonation.isPending || preview.isFetching}
+              onClick={() => checkDonation.mutate(donateTarget)}>
+              {zh ? '开启泛域检查并验证两条 MX' : 'Enable wildcard checks and verify both MX records'}
+            </button>
+          </div>
+        )}
+      </ConfirmModal>
       <ConfirmModal
         open={leaveTarget != null}
-        title={text.donate.leaveConfirmTitle}
-        description={text.donate.leaveConfirmDesc}
+        title={leaveTarget ? `${text.donate.leaveConfirmTitle} #${leaveTarget.id}` : text.donate.leaveConfirmTitle}
+        description={withdrawalDescription(leaveTarget ?? undefined, leaveTarget?.domain ?? '', zh)}
         confirmText={text.donate.leavePool}
         cancelText={text.common.cancel}
         danger
         confirmLoading={leaveMutation.isPending}
         onConfirm={() => {
-          if (!leaveTarget) return;
-          setPendingPoolId(leaveTarget.id);
-          leaveMutation.mutate(leaveTarget.id, {
+          if (!leaveTarget?.domain_id || leaveMutation.isPending) return;
+          setPendingPoolId(leaveTarget.domain_id);
+          leaveMutation.mutate({ id: leaveTarget.domain_id, ledgerId: leaveTarget.id }, {
             onSettled: () => setPendingPoolId(null)
           });
         }}
@@ -745,12 +697,6 @@ export function DomainManagementPage({ user }: { user: User }) {
       />
     </>
   );
-}
-
-function stageLabel(stage: string, text: ReturnType<typeof useText>) {
-  if (stage === 'middle') return text.donate.stageMiddle;
-  if (stage === 'senior') return text.donate.stageSenior;
-  return text.donate.stageJunior;
 }
 
 function isReadyDomain(domain: Domain) {
@@ -762,7 +708,7 @@ function isWaitingDomain(domain: Domain) {
 }
 
 function canDeleteWaitingDomain(domain: Domain, user: User) {
-  return domain.owner_id === user.id;
+  return domain.owner_id === user.id && domain.pool_membership !== 'in' && domain.pool_membership !== 'suspended';
 }
 
 function formatAutoDeleteTime(domain: Domain, pastLabel: string) {

@@ -24,6 +24,7 @@ export type MailDetailReaderProps = {
   htmlContent?: string;
   textContent?: string;
   code?: string;
+  extractions?: ReactNode;
   /** 仅在非收件箱等需要区分的场景展示轻量文件夹标签，避免重复协议徽章 */
   folderBadge?: { label: string; tone: 'inbox' | 'junk' | 'muted' } | null;
   downloadEmlHref?: string;
@@ -60,7 +61,7 @@ function formatStamp(iso: string | undefined, language: string) {
 }
 
 /**
- * 全站三大收件工作区（域名邮箱 / 高级邮箱 / 公共邮箱）共用的唯一邮件详情阅读器，
+ * 域名邮箱和高级邮箱共用的邮件详情阅读器，
  * 保证头栏操作组、收件元信息、HTML/纯文本切换、验证码条、附件栏与正文版心完全一致。
  */
 export function MailDetailReader({
@@ -73,6 +74,7 @@ export function MailDetailReader({
   htmlContent,
   textContent,
   code,
+  extractions,
   folderBadge,
   downloadEmlHref,
   attachments,
@@ -217,6 +219,7 @@ export function MailDetailReader({
             <VerificationCodeCopyButton code={code} />
           </div>
         ) : null}
+        {extractions}
       </div>
 
       {showAttachmentsBar ? (

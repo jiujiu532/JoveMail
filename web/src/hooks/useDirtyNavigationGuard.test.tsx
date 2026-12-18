@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { handlePublicSpaClick, navigatePublic, PUBLIC_NAV_EVENT } from '../lib/publicNav';
 import { useAppStore } from '../store';
 import { useDirtyNavigationGuard } from './useDirtyNavigationGuard';
 
@@ -20,6 +21,7 @@ describe('useDirtyNavigationGuard', () => {
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     container = document.createElement('div');
     root = createRoot(container);
     window.history.replaceState(null, '', '/#/admin-dns?page=2');
@@ -59,6 +61,64 @@ describe('useDirtyNavigationGuard', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('vetoes a public link before pushState and accepts a retry exactly once', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const notify = vi.fn();
+    window.addEventListener(PUBLIC_NAV_EVENT, notify);
+    act(() => root.render(<RoutedDraft />));
+    const input = container.querySelector('input')!;
+    input.value = '草稿';
+    const original = useAppStore.getState();
+    const { href } = window.location;
+    const { length, state } = window.history;
+    const link = document.createElement('a');
+    link.href = '/faq';
+    const click = () => {
+      const event = new MouseEvent('click', { cancelable: true });
+      Object.defineProperty(event, 'target', { value: link });
+      expect(handlePublicSpaClick(event)).toBe(true);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    try {
+      act(click);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(notify).not.toHaveBeenCalled();
+      expect(window.history.length).toBe(length);
+      expect(window.history.state).toEqual(state);
+      expect(window.location.href).toBe(href);
+      expect(useAppStore.getState()).toBe(original);
+      expect(container.querySelector('input')?.value).toBe('草稿');
+      act(click);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(notify).toHaveBeenCalledOnce();
+      expect(window.location.pathname).toBe('/faq');
+    } finally {
+      window.removeEventListener(PUBLIC_NAV_EVENT, notify);
+    }
+  });
+
+  it('restores a draft after rejecting Back to a public entry, retaining both entries', async () => {
+    navigatePublic('/faq');
+    navigatePublic('/#/admin-dns');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    act(() => root.render(<Draft />));
+    const length = window.history.length;
+    window.history.back();
+    await vi.waitFor(() => {
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(window.location.hash).toBe('#/admin-dns');
+    });
+    expect(window.history.length).toBe(length);
+    expect(useAppStore.getState().page).toBe('admin-dns');
+    window.history.back();
+    await vi.waitFor(() => expect(window.location.pathname).toBe('/faq'));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    act(() => root.render(null));
+    window.history.forward();
+    await vi.waitFor(() => expect(window.location.hash).toBe('#/admin-dns'));
+    expect(useAppStore.getState().page).toBe('admin-dns');
   });
 
   it('asks only once even when the hook stays mounted through the hash events', () => {

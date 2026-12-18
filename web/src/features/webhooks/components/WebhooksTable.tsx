@@ -7,6 +7,7 @@ import { relativeTime } from '../../../lib/display';
 import { DataTable, DataTableViewOptions, IconButton, SegmentedTabs } from '../../../components/shared';
 import type { DataTableColumn, SegmentedTabItem } from '../../../components/shared';
 import { Button, Switch } from '../../../components/ui';
+import { isWebhookEnabled } from '../queries';
 
 type WebhookStatusFilter = 'all' | 'enabled' | 'disabled';
 
@@ -54,7 +55,7 @@ export function WebhooksTable({
   const statusCounts = useMemo(() => {
     let enabled = 0;
     for (const endpoint of endpoints) {
-      if (endpoint.enabled) enabled += 1;
+      if (isWebhookEnabled(endpoint)) enabled += 1;
     }
     return {
       all: endpoints.length,
@@ -66,8 +67,8 @@ export function WebhooksTable({
   const normalizedSearch = searchTerm.trim().toLowerCase();
   const filteredEndpoints = useMemo(() => (
     endpoints.filter((endpoint) => {
-      if (statusFilter === 'enabled' && !endpoint.enabled) return false;
-      if (statusFilter === 'disabled' && endpoint.enabled) return false;
+      if (statusFilter === 'enabled' && !isWebhookEnabled(endpoint)) return false;
+      if (statusFilter === 'disabled' && isWebhookEnabled(endpoint)) return false;
       if (!normalizedSearch) return true;
       return (
         endpoint.name.toLowerCase().includes(normalizedSearch) ||
@@ -91,6 +92,7 @@ export function WebhooksTable({
   const isActionPending = (endpoint: WebhookEndpointDTO, action: WebhookPendingAction) => (
     pendingTargets.some((target) => target.endpointId === endpoint.id && target.action === action)
   );
+  const testDisabledHint = isZh ? '请先启用此端点再测试' : 'Enable this endpoint before testing';
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const visibleSelectedCount = useMemo(
     () => filteredEndpoints.filter((endpoint) => selectedIdSet.has(endpoint.id)).length,
@@ -305,10 +307,11 @@ export function WebhooksTable({
               scopeLabel(endpoint, text),
               <Switch
                 size="sm"
-                checked={endpoint.enabled}
+                checked={isWebhookEnabled(endpoint)}
                 onCheckedChange={() => onToggleEnabled(endpoint)}
-                disabled={isActionPending(endpoint, 'toggle')}
-                aria-label={endpoint.enabled ? text.common.enabled : text.common.disabled}
+                disabled={isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkDeletePending}
+                pending={isActionPending(endpoint, 'toggle')}
+                aria-label={`${text.webhooks.enabled} · ${endpoint.name}`}
               />,
               endpoint.failure_count,
               endpoint.last_success_at ? relativeTime(endpoint.last_success_at) : '-',
@@ -316,12 +319,18 @@ export function WebhooksTable({
               relativeTime(endpoint.created_at),
               endpoint.secret_preview || '-',
               <div className="table-actions">
-                <IconButton title={text.webhooks.edit} onClick={() => onEdit(endpoint)}>
+                <IconButton title={text.webhooks.edit} onClick={() => onEdit(endpoint)} disabled={isActionPending(endpoint, 'toggle')}>
                   <Edit3 size={14} />
                 </IconButton>
-                <IconButton title={text.webhooks.test} onClick={() => onTest(endpoint)} disabled={isActionPending(endpoint, 'test')}>
-                  <Play size={14} />
-                </IconButton>
+                <span title={isWebhookEnabled(endpoint) ? undefined : testDisabledHint}>
+                  <IconButton
+                    title={isWebhookEnabled(endpoint) ? text.webhooks.test : testDisabledHint}
+                    onClick={() => onTest(endpoint)}
+                    disabled={!isWebhookEnabled(endpoint) || isActionPending(endpoint, 'test') || isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkDeletePending}
+                  >
+                    <Play size={14} />
+                  </IconButton>
+                </span>
                 <IconButton title={text.webhooks.deliveries} onClick={() => onShowDeliveries(endpoint)}>
                   <ListChecks size={14} />
                 </IconButton>

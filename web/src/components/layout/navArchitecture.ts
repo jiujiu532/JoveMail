@@ -4,9 +4,9 @@ import {
   Inbox,
   KeyRound,
   LayoutDashboard,
+  ListChecks,
   LogIn,
   Mail,
-  Mails,
   Megaphone,
   MessageSquare,
   Network,
@@ -33,6 +33,8 @@ import { pageTitle } from './navGroups';
 
 export { isAdminConsolePage, modeOfPage, type ConsoleMode } from '../../features/admin/pageIds';
 
+import { canOpenAdminPage } from '../../features/admin/permissions';
+
 export type NavItem = { page: Page; label: string; icon: LucideIcon };
 export type NavHub = { id: string; label: string; icon: LucideIcon; tabs: NavItem[] };
 export type BreadcrumbSegment = {
@@ -43,7 +45,6 @@ export type BreadcrumbSegment = {
 export type MailPlaneNavFlags = {
   domainEnabled?: boolean;
   advancedEnabled?: boolean;
-  publicEnabled?: boolean;
 };
 
 type LocaleText = typeof zhCN;
@@ -70,7 +71,7 @@ const workspaceGroups: {
     items: [
       { page: 'inbox', icon: Inbox, gate: 'domainEnabled' },
       { page: 'advanced-mailboxes', icon: Mail, gate: 'advancedEnabled' },
-      { page: 'public-mailboxes', icon: Mails, gate: 'publicEnabled' },
+      { page: 'batch-review', icon: ListChecks },
     ],
   },
   {
@@ -194,21 +195,22 @@ function navItem(entry: LeafDef | HubDef, text: LocaleText): NavItem {
   };
 }
 
-export function findHubByPage(page: Page, text: LocaleText): NavHub | null {
-  const lookupPage: Page = page === 'admin-temp-mail-sources' ? 'admin-mail-planes' : page;
-  const hub = hubByPage.get(lookupPage);
+export function findHubByPage(page: Page, text: LocaleText, user?: User): NavHub | null {
+  const hub = hubByPage.get(page);
   if (!hub) return null;
+  const tabs = user && modeOfPage(page) === 'admin' ? hub.tabs.filter((tab) => canOpenAdminPage(user, tab.page)) : hub.tabs;
+  if (!tabs.some((tab) => tab.page === page)) return null;
   return {
     id: hub.id,
     label: text.navHubs[hub.id],
     icon: hub.icon,
-    tabs: hub.tabs.map((tab) => navItem(tab, text)),
+    tabs: tabs.map((tab) => navItem(tab, text)),
   };
 }
 
-export function getPageBreadcrumb(page: Page, text: LocaleText): BreadcrumbSegment[] {
+export function getPageBreadcrumb(page: Page, text: LocaleText, user?: User): BreadcrumbSegment[] {
   const mode = modeOfPage(page);
-  const homePage: Page = mode === 'admin' ? 'admin-overview' : 'dashboard';
+  const homePage: Page = mode === 'admin' ? (user ? firstAdminPage(user) ?? 'dashboard' : 'admin-overview') : 'dashboard';
   const segments: BreadcrumbSegment[] = [
     {
       label: text.navMode[mode],
@@ -217,7 +219,7 @@ export function getPageBreadcrumb(page: Page, text: LocaleText): BreadcrumbSegme
     },
   ];
 
-  const hub = findHubByPage(page, text);
+  const hub = findHubByPage(page, text, user);
   if (hub) {
     segments.push({
       label: hub.label,
@@ -234,13 +236,23 @@ export function getPageBreadcrumb(page: Page, text: LocaleText): BreadcrumbSegme
     }
   }
 
-  const currentPage = page === 'admin-temp-mail-sources' ? 'admin-mail-planes' : page;
-
   segments.push({
-    label: pageTitle(currentPage, text),
+    label: pageTitle(page, text),
     kind: 'current',
   });
   return segments;
+}
+
+function adminLandingPage(user: User, item: LeafDef | HubDef) {
+  const pages = 'tabs' in item ? item.tabs : [item];
+  return pages.find((tab) => canOpenAdminPage(user, tab.page))?.page;
+}
+
+export function firstAdminPage(user: User) {
+  for (const item of adminItems) {
+    const page = adminLandingPage(user, item);
+    if (page) return page;
+  }
 }
 
 export function getConsoleNavSections(
@@ -251,7 +263,11 @@ export function getConsoleNavSections(
 ): NavSections {
   if (mode === 'admin') {
     if (user.role !== 'admin') return { mainGroups: [], footerItems: [] };
-    const items = adminItems.map((item) => navItem(item, text));
+    const items = adminItems.flatMap((item) => {
+      const page = adminLandingPage(user, item);
+      return page ? [{ ...navItem(item, text), page }] : [];
+    });
+    if (!items.length) return { mainGroups: [], footerItems: [] };
     return { mainGroups: [{ title: text.navMode.admin, items }], footerItems: [] };
   }
   const mainGroups = workspaceGroups
@@ -280,7 +296,7 @@ export function getCommandPaletteEntries(
   ];
   return groups.flatMap(({ title: groupTitle, items }) =>
     items.flatMap((item) => {
-      const hub = findHubByPage(item.page, text);
+      const hub = findHubByPage(item.page, text, user);
       if (!hub) return [{ ...item, groupTitle }];
       return hub.tabs.map((tab) => ({ ...tab, groupTitle, hubLabel: hub.label }));
     })

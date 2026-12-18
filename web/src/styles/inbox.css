@@ -284,7 +284,7 @@
   line-height: 1.55;
 }
 
-/* 三大收件工作区统一的「空态合并引导舞台」样式（无纯黑白） */
+/* 收件工作区共用的「空态合并引导舞台」样式（无纯黑白） */
 .inbox-empty-stage-pane {
   position: relative;
   display: flex;

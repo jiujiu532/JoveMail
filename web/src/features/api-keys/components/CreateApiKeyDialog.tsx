@@ -5,7 +5,7 @@ import { Copy, Gauge, KeyRound, ShieldAlert, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { QuotaUsageItem } from '../../../api';
 import { api } from '../../../api';
-import { DateTimePicker, DialogShell, IconButton, InfoTip, LoadingIndicator, QuotaBlockNotice, SegmentedTabs } from '../../../components/shared';
+import { DateTimePicker, DialogShell, IconButton, LoadingIndicator, QuotaBlockNotice, SegmentedTabs } from '../../../components/shared';
 import { Button, Input } from '../../../components/ui';
 import { copy } from '../../../lib/clipboard';
 import { cn } from '../../../lib/utils';
@@ -13,6 +13,12 @@ import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { apiKeysQueryKey, createApiKey } from '../queries';
 import { buildApiKeyCreatedNotices } from '../quotaMessages';
+import { KeyPolicyFields } from './KeyPolicyFields';
+import { KeyScopeFields } from './KeyScopeFields';
+import { defaultKeyScope, sameKeyScope, scopeError, scopeForRequest } from '../keyScope';
+import { keyDraft, keyPolicy } from '../keyPolicy';
+import { useAppStore } from '../../../store';
+import { rejected, wholeNumber } from '../../billing/contracts';
 import type { APIKey, CreateApiKeyPayload, MailboxStats } from '../types';
 
 export function CreateApiKeyDialog({
@@ -27,6 +33,10 @@ export function CreateApiKeyDialog({
   const text = useText();
   const queryClient = useQueryClient();
 
+  const en = useAppStore(s => s.language) === 'en-US';
+  const [draft, setDraft] = useState(() => keyDraft());
+  const [scope, setScope] = useState(defaultKeyScope);
+  const policy = keyPolicy(draft);
   const [closing, setClosing] = useState(false);
   const [name, setName] = useState('');
   const [dailyLimit, setDailyLimit] = useState('');
@@ -35,7 +45,8 @@ export function CreateApiKeyDialog({
   const [totalUnlimited, setTotalUnlimited] = useState(false);
   const [expiresNever, setExpiresNever] = useState(true);
   const [expiresAt, setExpiresAt] = useState('');
-  const [plainKey, setPlainKey] = useState('');
+  const [created, setCreated] = useState(false);
+  const plainInput = useRef<HTMLInputElement>(null);
   const [createdCopied, setCreatedCopied] = useState(false);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const createButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -44,8 +55,8 @@ export function CreateApiKeyDialog({
   const hasDailyLimit = dailyUnlimited || dailyLimit.trim() !== '';
   const hasTotalLimit = totalUnlimited || totalLimit.trim() !== '';
   const hasExpiry = expiresNever || expiresAt.trim() !== '';
-  const canCreate = name.trim() !== '' && hasDailyLimit && hasTotalLimit && hasExpiry;
-  const createdNotices = buildApiKeyCreatedNotices(text, mailboxStats);
+  const canCreate = policy != null && !scopeError(scope, en) && name.trim() !== '' && hasDailyLimit && hasTotalLimit && hasExpiry;
+  const createdNotices = buildApiKeyCreatedNotices(text, mailboxStats, en);
 
   // 弹窗内预拦截（YYDS 置顶弹窗模式）：达限即置灰按钮并给出出路，而非提交后报错。
   const quotaUsage = useQuery({
@@ -63,6 +74,8 @@ export function CreateApiKeyDialog({
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
       }
+      setDraft(keyDraft());
+      setScope(defaultKeyScope());
       setName('');
       setDailyLimit('');
       setTotalLimit('');
@@ -70,7 +83,8 @@ export function CreateApiKeyDialog({
       setTotalUnlimited(false);
       setExpiresNever(true);
       setExpiresAt('');
-      setPlainKey('');
+      setCreated(false);
+      if (plainInput.current) plainInput.current.value = '';
       setCreatedCopied(false);
       setClosing(false);
     }
@@ -86,7 +100,7 @@ export function CreateApiKeyDialog({
   }, []);
 
   const handleClose = () => {
-    if (closing) return;
+    if (closing || createKey.isPending) return;
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
     }
@@ -101,12 +115,15 @@ export function CreateApiKeyDialog({
     const trimmedName = name.trim();
     if (!trimmedName) throw new Error(text.apiKeys.nameRequired);
 
-    const daily = dailyUnlimited ? 0 : Number(dailyLimit);
-    const total = totalUnlimited ? 0 : Number(totalLimit);
-    if (!dailyUnlimited && (!Number.isInteger(daily) || daily < 1)) throw new Error(text.apiKeys.dailyRequired);
-    if (!totalUnlimited && (!Number.isInteger(total) || total < 1)) throw new Error(text.apiKeys.totalRequired);
+    const daily = dailyUnlimited ? 0 : wholeNumber(dailyLimit);
+    const total = totalUnlimited ? 0 : wholeNumber(totalLimit);
+    if (daily == null || (!dailyUnlimited && daily < 1)) throw new Error(text.apiKeys.dailyRequired);
+    if (total == null || (!totalUnlimited && total < 1)) throw new Error(text.apiKeys.totalRequired);
+    if (!policy) throw new Error(en ? 'Invalid exchange budget' : '兑换预算无效');
 
     const payload: CreateApiKeyPayload = {
+      ...policy,
+      scope: scopeForRequest(scope),
       name: trimmedName,
       daily_limit: daily,
       total_limit: total
@@ -119,11 +136,23 @@ export function CreateApiKeyDialog({
     return payload;
   };
 
+  const mutationKey = ['api-key-create'];
   const createKey = useMutation({
-    mutationFn: () => createApiKey(buildCreatePayload()),
-    onSuccess: (data) => {
-      setPlainKey(data.plain_key);
+    mutationKey,
+    retry: false,
+    mutationFn: async (payload: CreateApiKeyPayload) => {
+      const { api_key, plain_key } = await createApiKey(payload);
+      if (!api_key?.id || !plain_key || !sameKeyScope(payload.scope, api_key.scope)) throw new Error('Unconfirmed key');
+      // 明文仅进入本次回执，避免留在查询和变更缓存中。
+      if (plainInput.current) plainInput.current.value = plain_key;
+      return api_key;
+    },
+    onSuccess: (key) => {
+      if (!plainInput.current) return;
+      setCreated(true);
       setCreatedCopied(false);
+      setDraft(keyDraft());
+      setScope(defaultKeyScope());
       setName('');
       setDailyLimit('');
       setTotalLimit('');
@@ -133,23 +162,30 @@ export function CreateApiKeyDialog({
       setExpiresAt('');
       queryClient.setQueryData<APIKey[]>(apiKeysQueryKey, (current) => {
         const existing = current || [];
-        return [data.api_key, ...existing.filter((key) => key.id !== data.api_key.id)];
+        return [key, ...existing.filter(row => row.id !== key.id)];
       });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
       queryClient.invalidateQueries({ queryKey: ['user-onboarding'] });
-      void copy(data.plain_key, {
+      void copy(plainInput.current.value, {
         celebrate: true,
         origin: createButtonRef.current,
         label: text.apiKeys.copiedSecret,
         toastMessage: text.apiKeys.copiedSecret
       }).then(setCreatedCopied);
     },
-    onError: (error) => toast.error(error.message)
+    onError: () => void queryClient.invalidateQueries({ queryKey: apiKeysQueryKey })
   });
+  const unconfirmed = createKey.isError && !rejected(createKey.error);
 
   const submitCreate = (event: FormEvent) => {
     event.preventDefault();
-    if (!canCreate || createKey.isPending) return;
-    createKey.mutate();
+    if (queryClient.isMutating({ mutationKey })) return;
+    if (!canCreate || createKey.isPending || closing || apiKeyQuotaExhausted || unconfirmed || created) return;
+    try {
+      createKey.mutate(buildCreatePayload());
+    } catch (error) {
+      if (error instanceof Error) toast.error(error.message);
+    }
   };
 
   if (!open && !closing) return null;
@@ -173,7 +209,8 @@ export function CreateApiKeyDialog({
           <X size={16} />
         </IconButton>
       </div>
-      <form className="api-key-form" onSubmit={submitCreate}>
+      {!created && <form className="api-key-form min-w-0 grid-cols-1" onSubmit={submitCreate}>
+        <fieldset className="contents" disabled={createKey.isPending || unconfirmed}>
         <label className="api-key-field">
           <span>{text.apiKeys.name}</span>
           <Input
@@ -264,9 +301,12 @@ export function CreateApiKeyDialog({
             }}
           />
         </div>
-        <div className="flex items-center gap-1 mb-1">
-          <InfoTip text={text.apiKeys.quotaHint} />
-        </div>
+        <KeyPolicyFields draft={draft} change={setDraft} />
+        <KeyScopeFields scope={scope} change={setScope} />
+        </fieldset>
+        {createKey.isError && <p role="alert" className="field-error">{unconfirmed
+          ? (en ? 'Creation unconfirmed. Check your key list before creating another.' : '创建结果待核对，请先查看密钥列表，勿重复提交。')
+          : (en ? 'Creation declined. Check access, limits, expiry and budgets.' : '创建被拒绝，请核对权限范围、额度、有效期与预算。')}</p>}
         {apiKeyQuotaExhausted && (
           <QuotaBlockNotice
             message={text.apiKeys.createBlocked}
@@ -289,26 +329,27 @@ export function CreateApiKeyDialog({
             ref={createButtonRef}
             variant="primary"
             type="submit"
-            disabled={!canCreate || apiKeyQuotaExhausted}
+            disabled={!canCreate || apiKeyQuotaExhausted || unconfirmed || closing}
             loading={createKey.isPending}
             leadingIcon={createKey.isPending ? <LoadingIndicator /> : <KeyRound size={16} />}
           >
             {text.common.create}
           </Button>
         </div>
-      </form>
-      {plainKey && (
+      </form>}
+      <div hidden={!created}>
         <div className="created-key-copy">
           <span>
             <b>{createdCopied ? text.apiKeys.createdCopiedTitle : text.apiKeys.createdKeyTitle}</b>
-            <small>{text.apiKeys.createdKeyHint}</small>
+            <small>{en ? 'Copy and store this key now. It cannot be shown again after closing.' : '请立即复制并妥善保存，关闭后无法再次查看明文。'}</small>
           </span>
           <Button
             variant="secondary"
             type="button"
             leadingIcon={<Copy size={15} />}
             onClick={(event) => {
-              void copy(plainKey, {
+              if (!plainInput.current?.value) return;
+              void copy(plainInput.current.value, {
                 celebrate: true,
                 event,
                 label: text.apiKeys.copiedSecret,
@@ -320,7 +361,7 @@ export function CreateApiKeyDialog({
           </Button>
           <Input
             className="created-key-value"
-            value={plainKey}
+            ref={plainInput}
             readOnly
             autoComplete="off"
             spellCheck={false}
@@ -344,7 +385,7 @@ export function CreateApiKeyDialog({
             </div>
           )}
         </div>
-      )}
+      </div>
     </DialogShell>
   );
 }

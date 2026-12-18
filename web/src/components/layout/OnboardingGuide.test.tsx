@@ -27,7 +27,7 @@ const ADMIN: User = {
   id: 9,
   email: 'admin@example.test',
   nickname: 'admin',
-  role: 'admin',
+  role: 'admin', is_root: true,
   enabled: true,
   daily_limit: 0,
   total_limit: 0,

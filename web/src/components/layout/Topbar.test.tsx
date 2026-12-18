@@ -14,7 +14,7 @@ vi.mock('../../pages/UserProfileDialog', () => ({ UserProfileDialog: () => null 
 
 const adminUser: User = {
   id: 1,
-  role: 'admin',
+  role: 'admin', is_root: true,
   nickname: 'admin',
   email: 'admin@example.test',
   enabled: true,
@@ -41,6 +41,7 @@ describe('Topbar breadcrumb', () => {
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     vi.stubGlobal('matchMedia', vi.fn(() => ({
       matches: false,
       media: '',
@@ -113,6 +114,41 @@ describe('Topbar breadcrumb', () => {
 
     act(() => rootBtn.click());
     expect(useAppStore.getState().page).toBe('admin-overview');
+  });
+
+  it('asks before leaving a dirty page through the avatar menu', () => {
+    window.history.replaceState(null, '', '/#/admin-dns');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    renderTopbar('admin-dns', true);
+    act(() => container.querySelector<HTMLButtonElement>('.header-account-btn')!.click());
+    const home = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find(item => item.textContent === '首页')!;
+    act(() => home().click());
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(window.location.hash).toBe('#/admin-dns');
+    expect(useAppStore.getState().page).toBe('admin-dns');
+    act(() => home().click());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(window.location.pathname).toBe('/home');
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('checks the draft before logout and does not ask again after the session ends', async () => {
+    window.history.replaceState(null, '', '/#/admin-dns');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const fetcher = vi.fn(async (_url: string) => Response.json({ success: true, data: {} }));
+    const logoutRequests = () => fetcher.mock.calls.filter(([url]) => url === '/api/auth/logout');
+    vi.stubGlobal('fetch', fetcher);
+    renderTopbar('admin-dns', true);
+    act(() => container.querySelector<HTMLButtonElement>('.header-account-btn')!.click());
+    const logout = container.querySelector<HTMLButtonElement>('.header-account-logout')!;
+    act(() => logout.click());
+    expect(logoutRequests()).toHaveLength(0);
+    await act(async () => logout.click());
+    expect(logoutRequests()).toHaveLength(1);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(window.location.pathname).toBe('/home');
+    window.history.replaceState(null, '', '/');
   });
 
   it('renders the account popover header card as static non-interactive block without duplicating profile button', () => {

@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useReducedMotion } from 'framer-motion';
 import { FileText, LockKeyhole, Mail, MailOpen, Paperclip, Unlock } from 'lucide-react';
@@ -58,9 +58,14 @@ export function SharedMessagePage({ token }: { token: string }) {
   const [shareKey, setShareKey] = useState('');
   const [mailboxKey, setMailboxKey] = useState(() => shareKeyFromLocation());
   const keyFromURL = useRef(Boolean(mailboxKey));
+  // 按挂载和本次输入隔离缓存，拒绝后重试时不复用旧错误，也不把输入写进查询键。
+  const viewId = useId();
+  const [attempt, setAttempt] = useState(0);
+  const accessId = `${viewId}-${attempt}`;
 
   const shared = useQuery({
-    queryKey: ['shared-resource', token, mailboxKey],
+    queryKey: ['shared-resource', accessId],
+    gcTime: 0,
     queryFn: () => api<PublicSharedResource>(sharedResourcePath(token, mailboxKey)),
     retry: false
   });
@@ -82,18 +87,23 @@ export function SharedMessagePage({ token }: { token: string }) {
     keyFromURL.current = false;
   }, [unlockedInbox, mailboxKey]);
 
-  useEffect(() => {
-    if (!mailboxKey || !isInvalidShareKeyError(shared.error)) return;
+  const rejectAccess = useCallback(() => {
     stripShareKeyFromLocation();
     keyFromURL.current = false;
     setMailboxKey('');
+    setAttempt(current => current + 1);
     toast.error(text.shared.invalidKey);
-  }, [mailboxKey, shared.error, text.shared.invalidKey]);
+  }, [text.shared.invalidKey]);
+
+  useEffect(() => {
+    if (isClearingRejectedKey) rejectAccess();
+  }, [isClearingRejectedKey, rejectAccess]);
 
   const submitLockedShare = (event: FormEvent) => {
     event.preventDefault();
     const nextKey = shareKey.trim();
     if (!nextKey) return;
+    setAttempt(current => current + 1);
     setMailboxKey(nextKey);
     setShareKey('');
   };
@@ -126,7 +136,13 @@ export function SharedMessagePage({ token }: { token: string }) {
             onSubmit={submitLockedShare}
           />
         ) : unlockedInbox ? (
-          <SharedMailbox token={token} inbox={unlockedInbox} accessKey={mailboxKey} />
+          <SharedMailbox
+            token={token}
+            inbox={unlockedInbox}
+            accessKey={mailboxKey}
+            accessId={accessId}
+            onRejected={rejectAccess}
+          />
         ) : (
           <section className="panel shared-panel">
             <EmptyState tone="error" label={text.shared.notFound} />
@@ -191,7 +207,13 @@ function LockedShare({
   );
 }
 
-function SharedMailbox({ token, inbox, accessKey }: { token: string; inbox: SharedInboxView; accessKey: string }) {
+function SharedMailbox({ token, inbox, accessKey, accessId, onRejected }: {
+  token: string;
+  inbox: SharedInboxView;
+  accessKey: string;
+  accessId: string;
+  onRejected: () => void;
+}) {
   const text = useText();
   const isEn = useAppStore((s) => s.language) === 'en-US';
   const shouldReduceMotion = useReducedMotion();
@@ -205,7 +227,8 @@ function SharedMailbox({ token, inbox, accessKey }: { token: string; inbox: Shar
   const providerBadge = inbox.isRemote ? formatRemoteProviderLabel(inbox.providerKind, isEn) : '';
 
   const messages = useInfiniteQuery({
-    queryKey: ['shared-mailbox-messages', token, accessKey],
+    queryKey: ['shared-mailbox-messages', accessId],
+    gcTime: 0,
     initialPageParam: 1,
     queryFn: ({ pageParam }) =>
       api<PaginatedResponse<MessageSummary>>(sharedMailboxMessagesPath(token, accessKey, pageParam)),
@@ -214,11 +237,17 @@ function SharedMailbox({ token, inbox, accessKey }: { token: string; inbox: Shar
     retry: false
   });
   const detail = useQuery({
-    queryKey: ['shared-mailbox-message', token, accessKey, selectedID],
+    queryKey: ['shared-mailbox-message', accessId, selectedID],
+    gcTime: 0,
     queryFn: () => api<PublicSharedMailboxMessage>(sharedMailboxMessagePath(token, selectedID, accessKey)),
     enabled: Boolean(selectedID),
     retry: false
   });
+
+  const rejected = isInvalidShareKeyError(messages.error) || isInvalidShareKeyError(detail.error);
+  useEffect(() => {
+    if (rejected) onRejected();
+  }, [rejected, onRejected]);
 
   const items = useMemo(() => {
     const pages = messages.data?.pages || [];

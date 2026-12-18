@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, patchJSON, postJSON } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
-import type { APIKey, CreateApiKeyPayload, CreateApiKeyResponse, MailboxStats } from './types';
+import type { APIKey, CreateApiKeyPayload, CreateApiKeyResponse, KeyResource, MailboxStats, ResourceKind } from './types';
 
 export const apiKeysQueryKey = queryKeys.apiKeys.all;
 export const apiKeyMailboxStatsQueryKey = queryKeys.apiKeys.mailboxStats;
@@ -17,9 +17,18 @@ export type DeleteApiKeysResult = {
 export function useApiKeysQuery() {
   return useQuery({
     queryKey: apiKeysQueryKey,
-    queryFn: fetchApiKeys,
+    queryFn: ({ signal }) => fetchApiKeys(signal),
     retry: false,
     staleTime: 30_000
+  });
+}
+
+export function useKeyResources(kind: ResourceKind, q: string) {
+  return useQuery({
+    queryKey: [...apiKeysQueryKey, 'resources', kind, q],
+    queryFn: ({ signal }) => api<KeyResource[]>(`/api/api-keys/resources?${new URLSearchParams({ kind, q })}`, { signal }),
+    retry: false,
+    gcTime: 0
   });
 }
 
@@ -32,8 +41,8 @@ export function useApiKeyMailboxStatsQuery() {
   });
 }
 
-export function fetchApiKeys() {
-  return api<APIKey[]>('/api/api-keys');
+export function fetchApiKeys(signal?: AbortSignal) {
+  return api<APIKey[]>('/api/api-keys', { signal });
 }
 
 export function fetchApiKeyMailboxStats() {

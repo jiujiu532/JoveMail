@@ -22,7 +22,6 @@ export function useAdvancedCatalog(enabled = true) {
 export function mailPlaneNavFlags(planes?: MailPlanes) {
   return {
     domainEnabled: planes?.domain_enabled !== false,
-    advancedEnabled: planes?.advanced_enabled !== false,
-    publicEnabled: planes?.public_enabled !== false
+    advancedEnabled: planes?.advanced_enabled !== false
   };
 }

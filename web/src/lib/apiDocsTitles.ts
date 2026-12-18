@@ -86,43 +86,11 @@ const ENGLISH_ENDPOINT_COPY: Record<string, EndpointCopy> = {
   },
   'DELETE /api/emails/clear': {
     title: 'Clear inbox',
-    description: 'Delete all stored mail in a mailbox.'
+    description: 'Delete all messages but keep the mailbox. Use the confirmed mailbox ID, or 0 for private catch-all. A mismatch returns 409. Omitting the ID with an API key targets the current address.'
   },
   'GET /api/stats': {
     title: 'Stats',
     description: 'Read stats visible to the API Key owner.'
-  },
-  'GET /api/public-sources': {
-    title: 'Public mailbox sources',
-    description: 'Web session. Source catalog, credential mode, and purchase/TTL ranges. No secrets.'
-  },
-  'PUT /api/public-sources/:id/credential': {
-    title: 'Save public-source secret',
-    description: 'Web session. Store or clear the current user’s secret for a public source.'
-  },
-  'POST /api/public-catalog/purchase': {
-    title: 'Buy public mailboxes',
-    description: 'Open 1–limit empty public boxes for a source. Response has no secrets.'
-  },
-  'GET /api/public-mailboxes': {
-    title: 'Public mailbox list',
-    description: 'List public mailboxes opened for the current owner. No secrets.'
-  },
-  'DELETE /api/public-mailboxes/:id': {
-    title: 'Delete public mailbox',
-    description: 'Delete an owned public mailbox and its stored mail.'
-  },
-  'GET /api/public-mail': {
-    title: 'Public mailbox mail',
-    description: 'Fetch then list stored mail for a public mailbox.'
-  },
-  'GET /api/public-mail/next': {
-    title: 'Next unread public email',
-    description: 'Fetch then return the newest unread public message and mark it read.'
-  },
-  'GET /api/public-mail/messages/:id': {
-    title: 'Public mailbox email',
-    description: 'Read one owned public-mailbox message by ID.'
   },
   'GET /api/shared/:token': {
     title: 'Open shared mailbox',

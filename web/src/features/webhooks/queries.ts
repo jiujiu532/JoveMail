@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import type { UseMutationOptions } from '@tanstack/react-query';
 import { api, patchJSON, postJSON } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
+import { useVisibleRefetchInterval } from '../../hooks/useVisibleRefetchInterval';
 import type {
   AdminWebhookEndpointDTO,
   PaginatedResponse,
@@ -33,12 +34,20 @@ export type WebhookValidationMessages = Record<
   string
 >;
 
-export function fetchWebhooks(page: number, perPage = WEBHOOKS_PER_PAGE) {
-  return api<PaginatedResponse<WebhookEndpointDTO>>(`/api/webhooks?page=${page}&per_page=${perPage}`);
+export function isWebhookEnabled(endpoint: WebhookEndpointDTO) {
+  return endpoint.enabled && !endpoint.disabled_at;
 }
 
-export function fetchWebhookDeliveries(endpointId: number, page: number, perPage = WEBHOOK_DELIVERIES_PER_PAGE) {
-  return api<PaginatedResponse<WebhookDeliveryDTO>>(`/api/webhooks/${endpointId}/deliveries?page=${page}&per_page=${perPage}`);
+export function fetchWebhooks(page: number, perPage = WEBHOOKS_PER_PAGE, signal?: AbortSignal) {
+  return api<PaginatedResponse<WebhookEndpointDTO>>(`/api/webhooks?page=${page}&per_page=${perPage}`, { signal });
+}
+
+export async function fetchWebhookDeliveries(endpointId: number, page: number, perPage = WEBHOOK_DELIVERIES_PER_PAGE, signal?: AbortSignal) {
+  const result = await api<PaginatedResponse<WebhookDeliveryDTO>>(`/api/webhooks/${endpointId}/deliveries?page=${page}&per_page=${perPage}`, { signal });
+  if (!Array.isArray(result?.items) || result.items.some((row) => row?.endpoint_id !== endpointId)) {
+    throw new Error('invalid webhook deliveries');
+  }
+  return result;
 }
 
 export function fetchAdminWebhooks(query: string) {
@@ -55,16 +64,26 @@ export function saveWebhook(endpointId: number | undefined, payload: WebhookForm
     : postJSON<WebhookEndpointDTO>('/api/webhooks', payload);
 }
 
-export function toggleWebhookEnabled(endpoint: WebhookEndpointDTO) {
-  return patchJSON<WebhookEndpointDTO>(`/api/webhooks/${endpoint.id}`, { enabled: !endpoint.enabled });
+export async function toggleWebhookEnabled(endpoint: WebhookEndpointDTO) {
+  const enabled = !isWebhookEnabled(endpoint);
+  const updated = await patchJSON<WebhookEndpointDTO>(`/api/webhooks/${endpoint.id}`, { enabled });
+  if (updated?.id !== endpoint.id || updated.enabled !== enabled || isWebhookEnabled(updated) !== enabled) {
+    throw new Error('unconfirmed webhook state');
+  }
+  return updated;
 }
 
 export function rotateWebhookSecret(endpoint: WebhookEndpointDTO) {
   return postJSON<WebhookEndpointDTO>(`/api/webhooks/${endpoint.id}/rotate-secret`, {});
 }
 
-export function testWebhook(endpoint: WebhookEndpointDTO) {
-  return postJSON<WebhookDeliveryDTO>(`/api/webhooks/${endpoint.id}/test`, {});
+export async function testWebhook(endpoint: WebhookEndpointDTO) {
+  if (!isWebhookEnabled(endpoint)) throw new Error('endpoint disabled');
+  const delivery = await postJSON<WebhookDeliveryDTO>(`/api/webhooks/${endpoint.id}/test`, {});
+  if (!delivery?.id || delivery.endpoint_id !== endpoint.id || delivery.event_type !== 'endpoint.test' || delivery.status !== 'pending') {
+    throw new Error('unconfirmed webhook test');
+  }
+  return delivery;
 }
 
 export async function deleteWebhook(endpoint: WebhookEndpointDTO) {
@@ -82,16 +101,20 @@ export async function deleteAdminWebhook(endpoint: AdminWebhookEndpointDTO) {
 export function useWebhooksQuery(page: number, perPage = WEBHOOKS_PER_PAGE) {
   return useQuery({
     queryKey: webhookKeys.list(page, perPage),
-    queryFn: () => fetchWebhooks(page, perPage),
+    queryFn: ({ signal }) => fetchWebhooks(page, perPage, signal),
     retry: false
   });
 }
 
 export function useWebhookDeliveriesQuery(endpointId: number, page: number) {
+  const interval = useVisibleRefetchInterval(5000);
   return useQuery({
     queryKey: webhookKeys.deliveries(endpointId, page),
-    queryFn: () => fetchWebhookDeliveries(endpointId, page),
-    retry: false
+    queryFn: ({ signal }) => fetchWebhookDeliveries(endpointId, page, WEBHOOK_DELIVERIES_PER_PAGE, signal),
+    retry: false,
+    refetchInterval: ({ state }) => state.status === 'success' && state.data?.items.some((row) =>
+      row.status === 'pending' || row.status === 'retry' || row.status === 'delivering'
+    ) ? interval : false
   });
 }
 
@@ -165,7 +188,7 @@ export function formFromEndpoint(endpoint?: WebhookEndpointDTO): WebhookFormStat
   return {
     name: endpoint?.name || '',
     url: endpoint?.url || '',
-    enabled: endpoint?.enabled ?? true,
+    enabled: endpoint ? isWebhookEnabled(endpoint) : true,
     scope: normalizeWebhookScope(endpoint?.scope),
     domainId: endpoint?.domain_id ? String(endpoint.domain_id) : '',
     mailboxId: endpoint?.mailbox_id ? String(endpoint.mailbox_id) : '',

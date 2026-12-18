@@ -40,11 +40,13 @@ describe('Dashboard workspace resources', () => {
     client.setQueryData(['notifications-dashboard'], []);
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
-      advanced_enabled: true,
-      public_enabled: true
+      advanced_enabled: true
     });
     client.setQueryData(queryKeys.plans, { plans: [] });
-    client.setQueryData(queryKeys.quotaUsage, [{ name: 'mailboxes_total', used: 5, limit: 20, remaining: 15 }]);
+    client.setQueryData(queryKeys.quotaUsage, [
+      { name: 'mailboxes_total', used: 5, limit: 20, remaining: 15 },
+      { name: 'domain_mailbox_daily', used: 3, limit: 11, remaining: 8 }
+    ]);
     vi.spyOn(openApi, 'getStats').mockResolvedValue(stats);
     vi.spyOn(openApi, 'getAvailableDomains').mockResolvedValue(available);
     container = document.createElement('div');
@@ -66,6 +68,14 @@ describe('Dashboard workspace resources', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   }
 
+  it('shows the effective tier and ignores an expired assignment for permanent grants', async () => {
+    await render({ ...user, plan_id: 2, plan_name: 'Old assignment', plan_expires_at: '2020-01-01T00:00:00Z',
+      effective_plan_id: 3, effective_plan_name: 'Reward tier' });
+    expect(container.textContent).toContain('Reward tier');
+    expect(container.textContent).not.toContain('Old assignment');
+    expect(container.querySelector('.dashboard-welcome-expiry')).toBeNull();
+  });
+
   it.each(['user', 'admin'] as const)('separates own holdings, accessible public domains and quota use (%s)', async (role) => {
     client.setQueryData(['domains-available', 'ignored'], { domains: [] });
     await render({ ...user, role });
@@ -75,6 +85,7 @@ describe('Dashboard workspace resources', () => {
     expect(pool).toBe('我可用的公开域');
     expect(container.textContent).toContain('域名邮箱配额占用');
     expect(container.querySelector('.quota-badge-value')?.textContent).toBe('5/20');
+    expect(container.textContent).toContain('3/11');
     expect(openApi.getAvailableDomains).toHaveBeenCalledOnce();
     expect(vi.mocked(openApi.getAvailableDomains).mock.calls[0][0]?.apiKey).toBeFalsy();
     expect(client.getQueryData(sessionDomains)).toEqual(available);
@@ -151,8 +162,7 @@ describe('Dashboard workspace resources', () => {
     client.setQueryData(['notifications-dashboard'], []);
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
-      advanced_enabled: true,
-      public_enabled: true
+      advanced_enabled: true
     });
     client.setQueryData(queryKeys.plans, { plans: [] });
     client.setQueryData(queryKeys.quotaUsage, []);
@@ -234,8 +244,7 @@ describe('Dashboard workspace resources', () => {
   it('hides quick actions and inbox links for disabled mail planes', async () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: false,
-      advanced_enabled: false,
-      public_enabled: false
+      advanced_enabled: false
     });
     await render();
     const actionLabels = Array.from(container.querySelectorAll('.dashboard-action-tile')).map(

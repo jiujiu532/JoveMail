@@ -7,6 +7,7 @@ import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { remoteMailboxKeys } from '../../remote-mailbox/remoteMailboxApi';
 import { AdminMailPlanesPage } from './AdminMailPlanesPage';
+import { AdminMailSupplyPage } from './AdminMailSupplyPage';
 import { AdminRemotePoolsPage } from './AdminRemotePoolsPage';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -15,11 +16,11 @@ const outlook = { family: 'outlook', sell_enabled: true, reclaim_hours: 24 };
 const gmail = { family: 'gmail', sell_enabled: true, reclaim_hours: 12 };
 const preset = { family: 'icloud', sell_enabled: true, reclaim_hours: 0 };
 const settings = {
-  domain_enabled: true, advanced_enabled: true, public_enabled: false,
+  domain_enabled: true, advanced_enabled: true,
   domain_buy_min: 2, domain_buy_max: 10, domain_ttl_min_hours: 1, domain_ttl_max_hours: 48,
   families: [outlook, gmail, preset]
 };
-const stock = { family: 'outlook', sell_enabled: true, available: 8 };
+const stock = { family: 'outlook', sell_enabled: true, available: 8, lease_hours: 24, unit_cents: 150, discount_bps: 2000, amount_cents: 120 };
 const success = (data: unknown) => Response.json({ success: true, data });
 const failure = () => Response.json({ success: false, error: 'Unavailable' }, { status: 503 });
 
@@ -39,9 +40,10 @@ describe('Admin mail plane settings and pool supply', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     useAppStore.setState({ language: 'zh-CN' });
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(queryKeys.me, { user: { role: 'admin', enabled: true, is_root: true } });
     client.setQueryData(queryKeys.mailPlanes, settings);
     client.setQueryData(remoteMailboxKeys.adminInventory(), {
-      items: [1, 2].map((id) => ({ id, address: `pool${id}@example.test`, inventory_status: 'available' })),
+      items: [1, 2].map((id) => ({ id, pool_id: 1, access_mode: 'pool', address: `pool${id}@example.test`, inventory_status: 'available' })),
       page: 1, per_page: 20, total: 22, total_pages: 2
     });
     getPlanes.mockReset().mockImplementation(() => success(settings));
@@ -83,6 +85,22 @@ describe('Admin mail plane settings and pool supply', () => {
     await settle();
   }
 
+  it('separates inventory and supply controls when permissions change during a session', async () => {
+    const manager = (permission: string) => ({ user: { role: 'admin', enabled: true, admin_permissions: [permission] } });
+    client.setQueryData(queryKeys.me, manager('inventory'));
+    await render();
+    expect(container.textContent).toContain('pool1@example.test');
+    expect(container.querySelector('#supply-section-pools')).toBeNull();
+    expect(getCatalog).not.toHaveBeenCalled();
+    act(() => client.setQueryData(queryKeys.me, manager('supply')));
+    await settle();
+    expect(container.querySelector('#supply-section-pools')).not.toBeNull();
+    expect(container.textContent).not.toContain('pool1@example.test');
+    await act(async () => client.invalidateQueries({ queryKey: remoteMailboxKeys.adminInventory() }));
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/api/admin/remote-inventory'))).toBe(false);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
   it('distinguishes presets, self-binding and site supply even when unsupported sale switches are on', async () => {
     client.setQueryData(queryKeys.mailPlanes, { ...settings, families: [{ ...outlook, sell_enabled: false }, gmail, preset] });
     getCatalog.mockImplementationOnce(() => success({ items: [{ ...stock, family: 'gmail' }] }));
@@ -108,6 +126,21 @@ describe('Admin mail plane settings and pool supply', () => {
     await render();
     expect(container.textContent).toMatch(/高级邮箱入口已关闭.*功能开放/);
     expect(container.textContent).not.toMatch(/本站可用库存|升级/);
+  });
+
+  it('checks only Outlook for effective supply and displays the saved base price and lease', async () => {
+    getCatalog.mockImplementationOnce(() => success({ items: [{ family: 'gmail', sell_enabled: false, available: 0 }, stock] }));
+    await render();
+    expect(container.textContent).toContain('本站可用库存 8');
+    expect(container.textContent).toContain('¥1.50');
+    expect(container.textContent).toContain('24 小时');
+  });
+
+  it('explains why zero-price inventory stays off sale even if its switch is on', async () => {
+    getCatalog.mockImplementationOnce(() => success({ items: [{ ...stock, sell_enabled: false, available: 0, unit_cents: 0, amount_cents: 0 }] }));
+    await render();
+    expect(container.querySelector('.ops-supply-banner')?.textContent).toContain('租金');
+    expect(container.textContent).not.toMatch(/本站可用库存|Outlook 已开售/);
   });
 
   it('points zero stock at enabled pools and available inventory', async () => {
@@ -225,7 +258,10 @@ describe('Admin mail plane settings and pool supply', () => {
     const toggle = () => family('Outlook').querySelector<HTMLButtonElement>('[role="switch"]')!;
     act(() => toggle().click());
     const updated = { ...outlook, reclaim_hours: 48 };
-    act(() => client.setQueryData(queryKeys.mailPlanes, { ...settings, families: [gmail, updated, preset] }));
+    act(() => {
+      client.setQueryData(queryKeys.mailPlanes, { ...settings, families: [gmail, updated, preset] });
+      client.setQueryData(queryKeys.advancedCatalog, { items: [{ ...stock, lease_hours: 48 }] });
+    });
     await settle();
     expect(toggle().getAttribute('aria-checked')).toBe('false');
     expect(family('Outlook').querySelector('input')?.value).toBe('48');
@@ -254,6 +290,37 @@ describe('Admin mail plane settings and pool supply', () => {
     expect(container.textContent).not.toContain('草稿未保存');
   });
 
+  it('blocks invalid lease hours and quantity ranges and only saves corrected values', async () => {
+    client.setQueryData(queryKeys.mailPlanes, { ...settings, advanced_buy_min: 2, advanced_buy_max: 10 });
+    await render();
+    function change(field: HTMLInputElement, value: string) {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    const hours = family('Outlook').querySelector('input')!;
+    const minimum = Array.from(container.querySelectorAll('label')).find((label) => label.textContent === '最少')!.querySelector('input')!;
+    for (const value of ['0', '1.5', '2562048']) {
+      change(hours, value);
+      await click('保存');
+      expect(patch).not.toHaveBeenCalled();
+    }
+    change(hours, '48');
+    change(minimum, '11');
+    await click('保存');
+    expect(patch).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('最大数量不得小于最小数量');
+    expect(container.querySelector('.ops-supply-banner')?.textContent).toContain('24 小时');
+    change(minimum, '3');
+    const updated = { ...outlook, reclaim_hours: 48 };
+    patch.mockImplementationOnce(() => success({ ...settings, families: [updated, gmail, preset], advanced_buy_min: 3, advanced_buy_max: 10 }));
+    getCatalog.mockImplementationOnce(() => success({ items: [{ ...stock, lease_hours: 48 }] }));
+    await click('保存');
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ families: [updated], advanced_buy_min: 3 });
+    expect(container.querySelector('.ops-supply-banner')?.textContent).toContain('48 小时');
+  });
+
   it('keeps a zero-hour draft when the saved settings cannot be refreshed', async () => {
     await render();
     const hours = () => family('Gmail').querySelector('input')!;
@@ -271,6 +338,19 @@ describe('Admin mail plane settings and pool supply', () => {
     expect(family('Gmail').textContent).toContain('草稿未保存');
     expect(container.textContent).toContain('本站可用库存 8');
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('renders only the two mailbox switches and saves a single change from cached settings', async ({ onTestFinished }) => {
+    const { page } = useAppStore.getState();
+    onTestFinished(() => useAppStore.setState({ page }));
+    useAppStore.setState({ page: 'admin-mail-planes' });
+    await render(AdminMailSupplyPage);
+    const switches = container.querySelectorAll<HTMLButtonElement>('[role="switch"]');
+    expect(switches).toHaveLength(2);
+    expect(fetch).not.toHaveBeenCalled();
+    act(() => switches[0].click());
+    await click('保存');
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ domain_enabled: false });
   });
 
   it.each(['advanced_enabled', 'domain_ttl_max_hours'])('does not guess a missing Feature Access value: %s', async (key) => {
@@ -328,11 +408,14 @@ describe('Admin mail plane settings and pool supply', () => {
         { id: 2, address: 'b@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'assigned' },
         { id: 3, address: 'c@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'quarantine' },
         { id: 4, address: 'd@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'expired' },
-        { id: 5, address: 'e@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'retired' }
-      ],
+        { id: 5, address: 'e@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'retired' },
+        { id: 6, address: 'f@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'reading' },
+        { id: 7, address: 'g@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'handover' },
+        { id: 8, address: 'h@outlook.test', provider_kind: 'microsoft_graph', inventory_status: 'revoking' }
+      ].map((row) => ({ ...row, pool_id: 1, access_mode: 'pool', status: 'healthy' })),
       page: 1,
       per_page: 20,
-      total: 5,
+      total: 8,
       total_pages: 1
     });
     await render(AdminRemotePoolsPage);
@@ -342,6 +425,9 @@ describe('Admin mail plane settings and pool supply', () => {
     expect(body).toContain('隔离中');
     expect(body).toContain('已过期');
     expect(body).toContain('已下线');
-    expect(body).not.toMatch(/\b(available|assigned|quarantine|expired|retired)\b/);
+    expect(body).toContain('读取中');
+    expect(body).toContain('交接中');
+    expect(body).toContain('撤销中');
+    expect(body).not.toMatch(/\b(available|assigned|quarantine|expired|retired|reading|handover|revoking)\b/);
   });
 });

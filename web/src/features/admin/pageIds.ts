@@ -4,7 +4,6 @@ export const adminPageDefinitions = [
   { page: 'admin-remote-pools' },
   { page: 'admin-site-domains' },
   { page: 'admin-domain-rewards' },
-  { page: 'admin-temp-mail-sources' },
   { page: 'admin-cdk' },
   { page: 'admin-feedback' },
   { page: 'admin-dns', legacyTab: 'dns' },

@@ -2,6 +2,7 @@ import type { MessageDetail } from '../api';
 import { extractCode } from '../lib/display';
 import { useText } from '../locales';
 import { EmptyState } from '../components/shared';
+import { MessageExtractions } from './ExtractorRulesPage';
 import { MailDetailEmptyStage, MailDetailReader } from './mail/MailDetailReader';
 
 export function MessageDrawer({
@@ -53,6 +54,7 @@ export function MessageDrawer({
         htmlContent={message.html_content}
         textContent={message.text_content}
         code={code}
+        extractions={<MessageExtractions messageId={message.id} />}
         downloadEmlHref={`/api/email/${message.id}/raw`}
         attachments={attachments}
         onDelete={onDelete ? () => onDelete(message.id) : undefined}

@@ -13,6 +13,7 @@ import { DataTable, IconButton, InfoTip, PaginationControls } from '../../../com
 import { Button, Switch } from '../../../components/ui';
 import type { DomainCheckSettings } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
+import { DomainCheckRunDialog } from '../components/DomainCheckRunDialog';
 import { SeverityPill } from '../components/SeverityPill';
 import {
   domainCheckDuration,
@@ -67,6 +68,7 @@ export function AdminDnsPage() {
   const domainCheckRuns = useDomainCheckRunsQuery(dnsRunsUrlState.page, dnsRunsUrlState.pageSize);
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
   const runButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [detailRunId, setDetailRunId] = useState<number | null>(null);
   const [settingsForm, setSettingsForm] = useState<DomainCheckSettingsForm>(DEFAULT_SETTINGS_FORM);
   const settingsFormRef = useRef(settingsForm);
   const settingsBaselineRef = useRef('');
@@ -316,7 +318,14 @@ export function AdminDnsPage() {
               rows={runRows.map((run) => ({
                 key: run.id,
                 cells: [
-                  relativeTime(run.started_at),
+                  <button
+                    className="btn-ghost btn-sm"
+                    type="button"
+                    aria-label={`${isZh ? '查看巡检详情' : 'View check details'} #${run.id}`}
+                    onClick={() => setDetailRunId(run.id)}
+                  >
+                    {relativeTime(run.started_at)} · {isZh ? '详情' : 'Details'}
+                  </button>,
                   domainCheckTriggerLabel(run.trigger),
                   <SeverityPill severity={run.status === 'failed' ? 'critical' : run.status === 'running' ? 'warning' : 'ok'}>{domainCheckStatusLabel(run.status)}</SeverityPill>,
                   <span className="font-mono tabular-nums">{run.checked}/{run.total}</span>,
@@ -341,6 +350,9 @@ export function AdminDnsPage() {
           </div>
         </div>
       </section>
+      {detailRunId !== null && (
+        <DomainCheckRunDialog key={detailRunId} runId={detailRunId} onClose={() => setDetailRunId(null)} />
+      )}
     </AdminPageFrame>
   );
 }

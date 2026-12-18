@@ -1,69 +1,21 @@
 import { Gift, X } from 'lucide-react';
 import { DialogShell, IconButton } from '../../components/shared';
+import { useAppStore } from '../../store';
 import { useText } from '../../locales';
-import type { DonateStage } from './types';
-
-type MachineStageConfig = {
-  style?: { theme?: string; label?: string };
-  promote_after_days?: number;
-  draw_every_days?: number;
-  prizes?: Array<{ id: string; kind: string; weight: number; label?: string }>;
-};
-
-const STAGES: DonateStage[] = ['junior', 'middle', 'senior'];
-
-function defaultThemeForStage(stage: DonateStage) {
-  if (stage === 'senior') return 'gold';
-  if (stage === 'middle') return 'silver';
-  return 'bronze';
-}
+import { prizeOdds, type Machine } from './types';
 
 export function DonatePrizeGuideDialog({
   open,
   machine,
-  minStayDays,
-  onClose
+  onClose,
 }: {
   open: boolean;
-  machine: Record<string, MachineStageConfig>;
-  minStayDays: number;
+  machine: Machine | null;
   onClose: () => void;
 }) {
+  const zh = useAppStore((s) => s.language) === 'zh-CN';
   const text = useText();
-
-  const stageFallbackLabel = (stage: DonateStage) => {
-    if (stage === 'senior') return text.donate.stageSenior;
-    if (stage === 'middle') return text.donate.stageMiddle;
-    return text.donate.stageJunior;
-  };
-
-  const tierFallbackLabel = (theme: string) => {
-    if (theme === 'gold') return text.donate.tierGold;
-    if (theme === 'silver') return text.donate.tierSilver;
-    return text.donate.tierBronze;
-  };
-
-  const stageCards = STAGES.map((stage) => {
-    const cfg = machine[stage];
-    const theme = cfg?.style?.theme || defaultThemeForStage(stage);
-    const validPrizes = (cfg?.prizes ?? []).filter((item) => item && item.weight > 0);
-    const totalWeight = validPrizes.reduce((sum, item) => sum + item.weight, 0);
-    const items = validPrizes.map((item) => ({
-      id: item.id,
-      display: item.label || item.kind,
-      percent: totalWeight > 0 ? Math.round((item.weight / totalWeight) * 1000) / 10 : 0
-    }));
-    return {
-      stage,
-      theme,
-      title: cfg?.style?.label || stageFallbackLabel(stage),
-      tier: tierFallbackLabel(theme),
-      drawEveryDays: cfg?.draw_every_days,
-      promoteAfterDays: cfg?.promote_after_days,
-      items
-    };
-  });
-
+  const prizes = prizeOdds(machine?.prizes ?? [], zh);
   return (
     <DialogShell
       open={open}
@@ -76,59 +28,37 @@ export function DonatePrizeGuideDialog({
         <div>
           <h2 id="donate-prize-guide-title" className="donate-guide-title">
             <Gift size={16} aria-hidden="true" />
-            <span>{text.donate.prizeGuideTitle}</span>
+            {zh ? '全站统一奖池' : 'Site-wide prize pool'}
           </h2>
           <p id="donate-prize-guide-desc">
-            {text.donate.prizeGuideDesc.replace('{days}', String(minStayDays))}
+            {zh
+              ? '新旧次数均按抽奖时的规则使用。奖品按面值发放，满级后成长值仍累计，系数封顶。'
+              : 'All draws use the current rules. Prizes pay their face value. Growth continues after the multiplier reaches its cap.'}
           </p>
         </div>
         <IconButton className="modal-close-btn" title={text.common.close} onClick={onClose}>
           <X size={16} aria-hidden="true" />
         </IconButton>
       </div>
-
       <div className="donate-guide-body">
-        <div className="donate-guide-grid">
-          {stageCards.map((card) => (
-            <section key={card.stage} className={`donate-guide-tier donate-slot-${card.theme}`}>
-              <header className="donate-guide-tier-head">
-                <div className="donate-guide-tier-title">
-                  <span className="donate-slot-tier-dot" aria-hidden="true" />
-                  <strong>{card.title}</strong>
-                  <span className="donate-guide-tier-sub">{card.tier}</span>
-                </div>
-                <p className="donate-guide-tier-rule">
-                  {card.drawEveryDays
-                    ? text.donate.drawCadence.replace('{days}', String(card.drawEveryDays))
-                    : null}
-                  {card.drawEveryDays ? ' · ' : ''}
-                  {card.stage === 'senior'
-                    ? text.donate.maxTier
-                    : card.promoteAfterDays
-                      ? text.donate.prizeGuidePromote.replace('{days}', String(card.promoteAfterDays))
-                      : text.donate.prizeGuideOngoing}
-                </p>
-              </header>
-
-              {card.items.length === 0 ? (
-                <p className="donate-guide-empty">{text.donate.prizeGuideEmpty}</p>
-              ) : (
-                <div className="donate-slot-prize-list donate-guide-prize-list">
-                  {card.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="donate-slot-prize-item"
-                      style={{ '--prize-pct': `${Math.min(100, Math.max(4, item.percent))}%` } as React.CSSProperties}
-                    >
-                      <span className="donate-slot-prize-name">{item.display}</span>
-                      <span className="donate-slot-prize-pct">{item.percent}%</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          ))}
-        </div>
+        {prizes.length ? (
+          <div className="donate-slot-prize-list donate-guide-prize-list">
+            {prizes.map((p) => (
+              <div className="donate-slot-prize-item" key={p.id}>
+                <span>{p.label}</span>
+                <span>{p.odds}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p>{zh ? '奖池尚未配置' : 'Prize pool not configured'}</p>
+        )}
+        <h3>{zh ? '新捐域名的奖励系数' : 'Multipliers for new donations'}</h3>
+        {machine?.levels.map((l) => (
+          <p key={l.name}>
+            {l.name} · {l.days} {zh ? '天起' : 'days'} · ×{l.factor_bps / 10000}
+          </p>
+        ))}
       </div>
     </DialogShell>
   );

@@ -10,7 +10,10 @@ import { CenteredState, ErrorBoundary, PageTransition } from './components/share
 import { notifySuccess } from './lib/feedback';
 import { setMonitoringTag, setMonitoringUser } from './lib/monitoring';
 import { expireUserSession } from './lib/queryClient';
-import { PUBLIC_NAV_EVENT, bindPublicSpaClicks, navigatePublic } from './lib/publicNav';
+import {
+  PUBLIC_NAV_EVENT, authRouteFromLocation, bindPublicSpaClicks, legalRouteFromLocation, navigatePublic,
+  publicRouteFromLocation, sharedTokenFromLocation, type PublicRoute
+} from './lib/publicNav';
 import { syncThemeColorMeta } from './lib/theme';
 
 const InstallPage = lazy(() => import('./pages/InstallPage').then(m => ({ default: m.InstallPage })));
@@ -157,7 +160,7 @@ function AppContent() {
       <AnimatePresence mode="wait" initial={false}>
         {sharedToken ? (
           <PageTransition key="shared-content">
-            <SharedMessagePage token={sharedToken} />
+            <SharedMessagePage key={sharedToken} token={sharedToken} />
           </PageTransition>
         ) : isLegalRoute ? (
           <PageTransition key="legal-content">
@@ -227,33 +230,6 @@ function currentRouteKey() {
   return `${window.location.pathname}${window.location.search}${window.location.hash}`;
 }
 
-function sharedTokenFromLocation(routeKey: string) {
-  if (typeof window === 'undefined') return '';
-  const [pathAndSearch, hash = ''] = routeKey.split('#');
-  const pathOnly = pathAndSearch.split('?')[0];
-  const hashMatch = (`#${hash}`).match(/^#\/share\/([^?]+)/);
-  const pathMatch = pathOnly.match(/^\/share\/([^/?]+)/);
-  const raw = hashMatch?.[1] || pathMatch?.[1] || '';
-  if (!raw) return '';
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
-function authRouteFromLocation(routeKey: string): 'login' | 'register' | null {
-  if (typeof window === 'undefined') return null;
-  const [pathAndSearch, hash = ''] = routeKey.split('#');
-  const pathOnly = pathAndSearch.split('?')[0].replace(/\/+$/, '') || '/';
-  const hashPath = (`#${hash}`).split('?')[0];
-  if (pathOnly === '/login') return 'login';
-  if (pathOnly === '/register') return 'register';
-  if (hashPath === '#/login') return 'login';
-  if (hashPath === '#/register') return 'register';
-  return null;
-}
-
 function postLoginRedirectFromLocation(routeKey: string): string | null {
   if (typeof window === 'undefined') return null;
   const [, hash = ''] = routeKey.split('#');
@@ -320,50 +296,6 @@ function oauthProviderDisplayName(provider: string) {
   if (provider === 'github') return 'GitHub';
   if (provider === 'linuxdo') return 'Linux.do';
   return provider;
-}
-
-function legalRouteFromLocation(routeKey: string): 'terms' | 'privacy' | null {
-  if (typeof window === 'undefined') return null;
-  const [pathAndSearch, hash = ''] = routeKey.split('#');
-  const pathOnly = pathAndSearch.split('?')[0].replace(/\/+$/, '') || '/';
-  const hashPath = (`#${hash}`).split('?')[0];
-  if (pathOnly === '/terms' || hashPath === '#/terms') return 'terms';
-  if (pathOnly === '/privacy' || hashPath === '#/privacy') return 'privacy';
-  return null;
-}
-
-type PublicRoute = {
-  kind: 'home' | 'pricing' | 'docs' | 'faq' | 'blog' | 'blog-article' | 'stats';
-  slug?: string;
-};
-
-function publicRouteFromLocation(routeKey: string): PublicRoute | null {
-  if (typeof window === 'undefined') return null;
-  const [pathAndSearch, hash = ''] = routeKey.split('#');
-  const pathOnly = pathAndSearch.split('?')[0].replace(/\/+$/, '') || '/';
-  const hashPath = (`#${hash}`).split('?')[0].replace(/\/+$/, '') || '#';
-  // hash 别名只在站点根生效，避免 /login#/faq 盖过登录页。
-  const hashAlias = pathOnly === '/';
-
-  if (pathOnly === '/home' || (hashAlias && hashPath === '#/home')) return { kind: 'home' };
-  if (pathOnly === '/pricing' || (hashAlias && hashPath === '#/plans')) return { kind: 'pricing' };
-  if (pathOnly === '/docs' || (hashAlias && hashPath === '#/docs')) return { kind: 'docs' };
-  if (pathOnly === '/faq' || (hashAlias && hashPath === '#/faq')) return { kind: 'faq' };
-  if (pathOnly === '/stats' || (hashAlias && hashPath === '#/stats')) return { kind: 'stats' };
-
-  const pathBlog = pathOnly.match(/^\/blog\/([^/]+)$/);
-  const hashBlog = hashAlias ? hashPath.match(/^#\/blog\/([^/]+)$/) : null;
-  const rawSlug = pathBlog?.[1] || hashBlog?.[1];
-  if (rawSlug) {
-    try {
-      return { kind: 'blog-article', slug: decodeURIComponent(rawSlug) };
-    } catch {
-      return { kind: 'blog-article', slug: rawSlug };
-    }
-  }
-
-  if (pathOnly === '/blog' || (hashAlias && hashPath === '#/blog')) return { kind: 'blog' };
-  return null;
 }
 
 function publicPageTitle(route: PublicRoute, text: ReturnType<typeof useText>) {

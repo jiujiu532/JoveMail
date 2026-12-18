@@ -36,10 +36,22 @@ function userOf(role: User['role']): User {
 }
 
 const user = userOf('user');
-const admin = userOf('admin');
+const admin = { ...userOf('admin'), is_root: true };
+
+it('limits delegated navigation to granted leaves, including secondary tabs', () => {
+  const delegate = { ...userOf('admin'), admin_permissions: ['inventory', 'orders'] };
+  const sections = getConsoleNavSections(delegate, 'admin', zhCN);
+  const allowed = ['admin-remote-pools', 'admin-orders'];
+  expect(sections.mainGroups.flatMap((group) => group.items.map((item) => item.page))).toEqual(allowed);
+  expect(getCommandPaletteEntries(delegate, zhCN).filter((item) => isAdminConsolePage(item.page)).map((item) => item.page)).toEqual(allowed);
+  expect(findHubByPage('admin-orders', zhCN, delegate)?.tabs.map((tab) => tab.page)).toEqual(['admin-orders']);
+  expect(findHubByPage('admin-plans', zhCN, delegate)).toBeNull();
+  expect(getConsoleNavSections(userOf('admin'), 'admin', zhCN).mainGroups).toEqual([]);
+  expect(getConsoleNavSections({ ...user, is_root: true }, 'admin', zhCN).mainGroups).toEqual([]);
+});
 const workspaceGroups: Page[][] = [
   ['dashboard'],
-  ['inbox', 'advanced-mailboxes', 'public-mailboxes'],
+  ['inbox', 'advanced-mailboxes', 'batch-review'],
   ['domain-management', 'external-accounts', 'share-links', 'pricing'],
   ['api-keys', 'webhooks', 'extractor-rules', 'api-docs'],
 ];
@@ -47,7 +59,7 @@ const workspacePages: Page[] = [
   'dashboard',
   'inbox',
   'advanced-mailboxes',
-  'public-mailboxes',
+  'batch-review',
   'domain-management',
   'external-accounts',
   'share-links',
@@ -159,11 +171,10 @@ describe('console navigation', () => {
   });
 
   it('lists each of the 34 destinations once with matching localized titles and hub labels', () => {
-    const unifiedAdminPages = adminPages.filter((page) => page !== 'admin-temp-mail-sources');
     for (const text of [zhCN, enUS]) {
       const entries = getCommandPaletteEntries(admin, text);
       expect(entries).toHaveLength(34);
-      expect(new Set(pages(entries))).toEqual(new Set([...workspacePages, ...unifiedAdminPages]));
+      expect(new Set(pages(entries))).toEqual(new Set([...workspacePages, ...adminPages]));
       expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(20);
       for (const entry of entries) {
         const hub = findHubByPage(entry.page, text);
@@ -189,16 +200,10 @@ describe('console navigation', () => {
   });
 
   it('gates each mail plane in the sidebar and palette without hiding assets or admin pages', () => {
-    const unifiedAdminPages = adminPages.filter((page) => page !== 'admin-temp-mail-sources');
     const cases: [MailPlaneNavFlags, Page[]][] = [
       [{ domainEnabled: false }, ['inbox']],
       [{ advancedEnabled: false }, ['advanced-mailboxes']],
-      [{ publicEnabled: false }, ['public-mailboxes']],
-      [
-        { advancedEnabled: false, publicEnabled: false },
-        ['advanced-mailboxes', 'public-mailboxes'],
-      ],
-      [{ domainEnabled: false, advancedEnabled: false, publicEnabled: false }, workspaceGroups[1]],
+      [{ domainEnabled: false, advancedEnabled: false }, ['inbox', 'advanced-mailboxes']],
     ];
     for (const [planes, hidden] of cases) {
       const { mainGroups } = getConsoleNavSections(user, 'workspace', zhCN, planes);
@@ -208,7 +213,7 @@ describe('console navigation', () => {
       );
       const commands = getCommandPaletteEntries(admin, zhCN, planes);
       expect(new Set(pages(commands))).toEqual(
-        new Set([...workspacePages.filter((page) => !hidden.includes(page)), ...unifiedAdminPages])
+        new Set([...workspacePages.filter((page) => !hidden.includes(page)), ...adminPages])
       );
     }
   });
@@ -271,22 +276,20 @@ describe('console navigation', () => {
 });
 
 describe('mailPlaneNavFlags', () => {
-  it('defaults all three planes to open when settings have not loaded', () => {
+  it('defaults both planes to open when settings have not loaded', () => {
     expect(mailPlaneNavFlags(undefined)).toEqual({
       domainEnabled: true,
       advancedEnabled: true,
-      publicEnabled: true,
     });
   });
 
-  it('hides advanced and public when the API reports them closed', () => {
+  it('keeps the domain inbox available when advanced mail is closed', () => {
     expect(
       mailPlaneNavFlags({
         domain_enabled: true,
         advanced_enabled: false,
-        public_enabled: false,
         families: [],
       })
-    ).toEqual({ domainEnabled: true, advancedEnabled: false, publicEnabled: false });
+    ).toEqual({ domainEnabled: true, advancedEnabled: false });
   });
 });

@@ -18,6 +18,7 @@ import { UsersPage } from '../../pages/UsersPage';
 import { useAppStore, type Page } from '../../store';
 import { ConsoleHubContext } from './ConsoleHubContext';
 import { ConsoleHubHeader } from './ConsoleHubHeader';
+import { QUOTA_DIMENSION_KEYS } from '../../lib/quotaDimensions';
 import { findHubByPage } from './navArchitecture';
 
 let reduced = false;
@@ -206,7 +207,7 @@ describe('ConsoleHubHeader', () => {
 
   const admin: User = {
     id: 1,
-    role: 'admin',
+    role: 'admin', is_root: true,
     nickname: 'admin',
     email: 'admin@example.test',
     enabled: true,
@@ -243,7 +244,14 @@ describe('ConsoleHubHeader', () => {
     }
   );
 
-  it('leaves the public pricing heading outside the hub intact', () => {
+  it('keeps the public pricing heading and groups public-domain creation under domain mail', () => {
+    client.setQueryData(queryKeys.plans, {
+      plans: [{
+        id: 1, code: 'free', name: 'Free', price_monthly_cents: 0, price_quarterly_cents: 0,
+        price_yearly_cents: 0, quota_json: JSON.stringify({ domain_mailbox_daily: 5 }),
+        domain_free_monthly: 0, rental_discount_bps: 1250,
+      }]
+    });
     useAppStore.setState({ language: 'zh-CN' });
     act(() =>
       root.render(
@@ -253,16 +261,32 @@ describe('ConsoleHubHeader', () => {
       )
     );
     expect(container.querySelector('h1')?.textContent).toBe(text.pricing.title);
+    const groups = Array.from(container.querySelectorAll('.pricing-spec-group'));
+    const dimensions = (group: Element) =>
+      Array.from(group.querySelectorAll('.pricing-spec-dim-name'), (node) => node.textContent);
+    const labels = groups.flatMap(dimensions);
+    expect(labels).toHaveLength(QUOTA_DIMENSION_KEYS.length + 2);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(dimensions(groups[0])).toContain(text.pricing.dimension.domainMailboxDaily);
+    expect(dimensions(groups[0])).toContain(text.pricing.dimension.domainMailboxBatch);
+    expect(dimensions(groups[0])).toContain('公共域名每月免费建箱');
+    expect(dimensions(groups[2])).toEqual([
+      '高级邮箱租金减免',
+      text.pricing.dimension.advancedLeaseTotal,
+      text.pricing.dimension.advancedLeaseDaily,
+      text.pricing.dimension.advancedLeaseBatch,
+      text.pricing.dimension.advancedRps,
+    ]);
   });
 
   it.each(adminPageIds.filter((page) => findHubByPage(page, text)))(
     'keeps the shared heading and the expected action row on %s',
     async (page) => {
+      client.setQueryData(queryKeys.me, { user: admin });
       client.setQueryData(queryKeys.advancedCatalog, { items: [] });
       client.setQueryData(queryKeys.mailPlanes, {
         domain_enabled: true,
         advanced_enabled: true,
-        public_enabled: true,
         domain_buy_min: 1,
         domain_buy_max: 20,
         domain_ttl_min_hours: 0,

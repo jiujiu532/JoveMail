@@ -77,9 +77,9 @@ If no domain is available, ask an admin to open a public domain, or add your own
       {
         id: 'mailboxes-public-vs-private',
         question: 'How do public-domain mailboxes differ from private-domain ones?',
-        answer: `Public domains are shared by instance policy. Creating one counts against your **daily public-mailbox quota** (console and API keys both count).
+        answer: `Public and private domains share the same holding, daily creation and batch limits across the console and all API keys.
 
-A private domain is one you verified yourself. It is not limited by that daily quota, but it still follows plan caps such as total mailboxes.`
+Private domain creation is free. Public domain orders use plan coverage, balance, or plan first with the balance covering the rest. Coverage resets on the first of each month.`
       },
       {
         id: 'mailboxes-reuse',
@@ -142,7 +142,7 @@ An API key **can** fetch first-party mail, call \`generate-email\` (optionally w
       {
         id: 'api-keys-quota',
         question: 'How is API quota counted?',
-        answer: `Plans include daily / monthly API calls and key count. Responses may include \`usage\`. Creating a public-domain mailbox uses a separate per-account daily quota, not the key call counter.
+        answer: `Plans include daily / monthly API calls and key count. Responses may include \`usage\`. All keys share the account’s daily and monthly limits and call wallet. Each successful metered query or accepted request counts once, including empty and batch results. Console actions use no API calls.
 
 Over the limit: HTTP 429, \`code=QUOTA_EXHAUSTED\`.`
       }
@@ -187,12 +187,12 @@ Benefits are quota numbers or “Unlimited”. Exact figures come from the plans
       {
         id: 'billing-429',
         question: 'What should I do when quota is exhausted?',
-        answer: `The call returns 429 with \`code=QUOTA_EXHAUSTED\`, plus used / limit for that dimension and a reset time. Wait for the reset (public mailboxes use the **local calendar day**) or sign in and upgrade. The upgrade link points at \`#/pricing\`.`
+        answer: `The call returns 429 with \`code=QUOTA_EXHAUSTED\`, plus used / limit for that dimension and a reset time. Wait for the reset (domain mailbox creation follows the **local calendar day** of the site) or sign in and upgrade. The upgrade link points at \`#/pricing\`.`
       },
       {
         id: 'billing-public-mailbox-daily',
         question: 'Why can I still create on a private domain but not a public one?',
-        answer: `The daily public-mailbox quota only limits creates on public domains. Private domains skip that daily cap, but they still follow other dimensions such as total mailboxes.`
+        answer: `Private domain creation is free. Public supply may be paused or plan coverage exhausted. Paying from your balance still requires room under the holding and daily creation limits.`
       }
     ]
   },

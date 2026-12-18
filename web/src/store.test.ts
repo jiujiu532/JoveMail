@@ -32,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   destroyCurrentSync?.();
   destroyCurrentSync = undefined;
+  vi.restoreAllMocks();
 });
 
 describe('app store sidebar defaults', () => {
@@ -54,6 +55,48 @@ describe('app store sidebar defaults', () => {
     useAppStore.getState().applySidebarRoleDefault('user');
     expect(useAppStore.getState().sidebarCollapsed).toBe(!collapsed);
     expect(localStorage.getItem('jovemail.sidebarCollapsed')).toBe(String(!collapsed));
+  });
+});
+
+describe('public routes and console history', () => {
+  it.each([
+    '/#home-main', '/login#auth-panel', '/login#/faq', '/faq#getting-started', '/docs#authentication', '/blog/first#intro', '/share/sample#section',
+    '/#/share/sample', '/#/faq', '/#/plans', '/#/blog/first', '/#/privacy', '/#/register', '/login#/billing'
+  ])('preserves %s on cold start', async (location) => {
+    window.history.replaceState(null, '', location);
+    await importFreshStore();
+    expect(window.location.pathname + window.location.hash).toBe(location);
+    expect(toastInfo).not.toHaveBeenCalled();
+  });
+
+  it('keeps the billing target when a signed-in user opens the login redirect directly', async () => {
+    window.history.replaceState(null, '', '/login#/billing');
+    const { useAppStore } = await importFreshStore();
+    expect(useAppStore.getState().page).toBe('billing');
+  });
+
+  it('synchronizes public pushState, console aliases, billing return and actual history traversal', async () => {
+    window.history.replaceState(null, '', '/#/admin-dns');
+    const { useAppStore } = await importFreshStore();
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const { navigatePublic } = await import('./lib/publicNav');
+    const state = useAppStore.getState;
+    navigatePublic('/home');
+    expect(state().lastAdminPage).toBe('admin-dns');
+    navigatePublic('/#/api-keys');
+    expect(state().page).toBe('api-keys');
+    navigatePublic('/login#/billing');
+    navigatePublic('/#/billing');
+    expect(state().page).toBe('billing');
+    navigatePublic('/faq#getting-started');
+    navigatePublic('/#/orders');
+    expect(state().page).toBe('billing');
+    window.history.back();
+    await vi.waitFor(() => expect(window.location.pathname + window.location.hash).toBe('/faq#getting-started'));
+    window.history.forward();
+    await vi.waitFor(() => expect(window.location.hash).toBe('#/orders'));
+    expect(state().page).toBe('billing');
+    expect(toastInfo).not.toHaveBeenCalled();
   });
 });
 
@@ -159,9 +202,9 @@ describe('page hash routing for mailbox modules', () => {
     expect(toastInfo).not.toHaveBeenCalled();
   });
 
-  it('treats #/not-a-page as unknown dashboard', async () => {
+  it.each(['#/not-a-page', '#/public-mailboxes', '#/admin-temp-mail-sources'])('treats %s as an unknown page', async (hash) => {
     const { resolvePageFromHash } = await importFreshStore();
-    expect(resolvePageFromHash('#/not-a-page')).toEqual({ page: 'dashboard', unknown: true });
+    expect(resolvePageFromHash(hash)).toEqual({ page: 'dashboard', unknown: true });
   });
 
   it('rewrites an unknown hash to #/dashboard and toasts in zh-CN', async () => {

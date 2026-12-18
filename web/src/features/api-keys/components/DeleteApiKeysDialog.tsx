@@ -27,6 +27,12 @@ export function DeleteApiKeysDialog({ targets, onCancel, onConfirm }: DeleteApiK
       cancelText={text.common.cancel}
       onConfirm={onConfirm}
       onCancel={onCancel}
-    />
+    >
+      {targets.length > 1 && (
+        <ul className="mb-4 max-h-40 list-inside list-disc overflow-y-auto text-sm">
+          {targets.map(key => <li key={key.id} className="break-words">{key.name} (#{key.id})</li>)}
+        </ul>
+      )}
+    </ConfirmModal>
   );
 }

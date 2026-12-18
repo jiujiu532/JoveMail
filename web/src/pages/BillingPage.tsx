@@ -1,417 +1,222 @@
-import { useState } from 'react';
-import type { FormEvent } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  ArrowLeftRight,
-  FileCheck2,
-  Gift,
-  ReceiptText,
-  RefreshCw,
-  Sparkles,
-  Wallet
-} from 'lucide-react';
+import { ArrowLeftRight, FileCheck2, ReceiptText, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import type { BillingBalanceDTO, BillingOrderDTO, ManualClaimInput, PaginatedResponse, PlanDTO } from '../api';
-import { api, postJSON } from '../api';
-import { billingReasonLabel, claimErrorMessage } from '../lib/billingErrors';
+import { api, postJSON, type ManualClaimInput, type PaginatedResponse } from '../api';
 import { useText } from '../locales';
-import { useAppStore } from '../store';
 import { queryKeys } from '../lib/queryKeys';
+import { useAppStore } from '../store';
 import { relativeTime } from '../lib/display';
 import { Button, Input } from '../components/ui';
-import { DataTable, InfoTip, OrderStatusPill, PaginationControls } from '../components/shared';
-import type { DataTableColumn, DataTableRow } from '../components/shared';
+import { DataTable, OrderStatusPill, PaginationControls, type DataTableColumn, type DataTableRow } from '../components/shared';
+import { byteLength, money, providerLabel, reasonLabel, rejected, type Order } from '../features/billing/contracts';
+import { refreshBilling, refreshOrders, useWallet } from '../features/billing/queries';
+import { WalletSummary } from '../features/billing/WalletSummary';
 import '../styles/admin.css';
 
 const PAGE_SIZE = 10;
 
-function formatCents(cents: number) {
-  return `¥${(cents / 100).toFixed(2)}`;
+function delta(value: number, isMoney = false) {
+  if (!Number.isSafeInteger(value) || value === 0) return '—';
+  return (
+    <span className={`font-semibold tabular-nums ${value < 0 ? 'text-[var(--bad)]' : 'text-[var(--good)]'}`}>
+      {value < 0 ? '−' : '+'}{isMoney ? money(Math.abs(value)) : Math.abs(value).toLocaleString()}
+    </span>
+  );
 }
 
 export function BillingPage() {
   const text = useText();
-  const language = useAppStore((state) => state.language);
-  const setPage = useAppStore((state) => state.setPage);
-  const isEn = language === 'en-US';
-  const queryClient = useQueryClient();
+  const en = useAppStore(s => s.language) === 'en-US';
+  const client = useQueryClient();
   const [orderPage, setOrderPage] = useState(1);
   const [ledgerPage, setLedgerPage] = useState(1);
   const [claimOrderNo, setClaimOrderNo] = useState('');
   const [claimNote, setClaimNote] = useState('');
-
-  const plans = useQuery({
-    queryKey: queryKeys.plans,
-    queryFn: () => api<{ plans: PlanDTO[] }>('/api/plans'),
-    staleTime: 60_000
-  });
-
+  const noteInput = useRef<HTMLInputElement>(null);
   const orders = useQuery({
     queryKey: queryKeys.billing.orders(orderPage, PAGE_SIZE),
-    queryFn: () => api<PaginatedResponse<BillingOrderDTO>>(`/api/billing/orders?page=${orderPage}&per_page=${PAGE_SIZE}`)
+    queryFn: ({ signal }) => api<PaginatedResponse<Order>>(`/api/billing/orders?page=${orderPage}&per_page=${PAGE_SIZE}`, { signal }),
+    refetchOnMount: 'always'
   });
-
-  const balance = useQuery({
-    queryKey: queryKeys.billing.balance(ledgerPage, PAGE_SIZE),
-    queryFn: () => api<BillingBalanceDTO>(`/api/billing/balance?page=${ledgerPage}&per_page=${PAGE_SIZE}`)
-  });
-
-  const planNameById = new Map<number, string>(
-    (plans.data?.plans || []).map((plan) => [plan.id, plan.name || plan.code])
-  );
-
+  const balance = useWallet(ledgerPage);
+  const mutationKey = ['billing-manual-claim'];
   const claim = useMutation({
-    mutationFn: (input: ManualClaimInput) => postJSON<BillingOrderDTO>('/api/billing/manual-claim', input),
+    mutationKey,
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (input: ManualClaimInput) => {
+      const result = await postJSON<Order>('/api/billing/manual-claim', input);
+      if (result?.order_no !== input.order_no || result.status !== 'manual_review') throw new Error('Unconfirmed claim');
+    },
     onSuccess: () => {
       toast.success(text.billing.claimSuccess);
       setClaimOrderNo('');
       setClaimNote('');
-      queryClient.invalidateQueries({ queryKey: queryKeys.billing.ordersRoot });
     },
-    onError: (error) => toast.error(claimErrorMessage(error, text))
+    onSettled: () => refreshOrders(client)
   });
-
-  const submitClaim = (event: FormEvent) => {
-    event.preventDefault();
-    const orderNo = claimOrderNo.trim();
-    const note = claimNote.trim();
-    if (!orderNo || !note) {
-      toast.error(text.billing.claimRequired);
-      return;
-    }
-    claim.mutate({ order_no: orderNo, note });
+  const unknown = claim.isError && !rejected(claim.error);
+  const orderNo = claimOrderNo.trim();
+  const note = claimNote.trim();
+  const tooLong = byteLength(note) > 500;
+  const submitDisabled = !orderNo || !note || claim.isPending || tooLong || unknown;
+  const fillOrder = (no: string) => {
+    if (claim.isPending) return;
+    if (no !== orderNo) setClaimNote('');
+    claim.reset();
+    setClaimOrderNo(no);
+    noteInput.current?.focus();
   };
-
-  const ordersTotal = orders.data?.total ?? orders.data?.items.length ?? 0;
-  const ledgerTotal = balance.data?.entries.total ?? balance.data?.entries.items.length ?? 0;
-  const pendingOrdersCount = (orders.data?.items || []).filter(
-    (order) => order.status === 'pending' || order.status === 'manual_review'
-  ).length;
-
   const orderColumns: DataTableColumn[] = [
-    { key: 'order_no', header: text.billing.colOrderNo, minWidth: '12rem' },
-    { key: 'plan', header: text.billing.colPlan, width: '7rem' },
-    { key: 'duration', header: text.billing.colDuration, align: 'center', width: '5.5rem' },
-    { key: 'amount', header: text.billing.colAmount, align: 'right', width: '7rem' },
-    { key: 'status', header: text.billing.colStatus, align: 'center', width: '8rem' },
-    { key: 'created', header: text.billing.colTime, align: 'right', width: '8rem' }
+    { key: 'order', header: text.billing.colOrderNo, minWidth: '12rem', mobileTitle: true },
+    { key: 'item', header: en ? 'Item' : '项目', minWidth: '7rem', mobileSubtitle: true },
+    { key: 'amount', header: text.billing.colAmount, align: 'right', width: '7rem', mobilePriority: 1 },
+    { key: 'status', header: text.billing.colStatus, width: '8rem', mobileBadge: true },
+    { key: 'created', header: text.billing.colTime, align: 'right', width: '7rem', mobilePriority: 2 }
   ];
-
-  const orderRows: DataTableRow[] = (orders.data?.items || []).map((order) => ({
+  const orderRows: DataTableRow[] = (orders.data?.items || []).map(order => ({
     key: order.id,
     cells: [
-      <code key="no" className="billing-order-code">{order.order_no}</code>,
-      order.plan_name || planNameById.get(order.plan_id) || `#${order.plan_id}`,
-      <span key="duration">{text.billing.durationLabels[order.duration] || order.duration}</span>,
-      <span className="font-mono font-semibold tabular-nums" key="amount">{formatCents(order.amount_cents)}</span>,
+      <div className="grid gap-1" key="order">
+        <code className="billing-order-code">{order.order_no}</code>
+        {order.rejection_reason && <span className="whitespace-normal break-all text-xs text-[var(--bad)]">
+          {en ? 'Rejected · ' : '审核拒绝 · '}{order.rejection_reason}
+        </span>}
+        {order.provider === 'manual' && order.status === 'pending' && Date.parse(order.expire_at) > orders.dataUpdatedAt && (
+          <button type="button" disabled={claim.isPending || orders.isFetching || orders.isError} className="w-fit text-xs text-[var(--primary)]"
+            onClick={() => {
+              if (Date.parse(order.expire_at) <= Date.now()) {
+                toast.error(text.billing.notAwaitingPayment);
+                void orders.refetch();
+                return;
+              }
+              fillOrder(order.order_no);
+            }}>{en ? 'Use for payment proof' : '填入核销申请'}</button>
+        )}
+      </div>,
+      <div className="grid gap-1" key="item">
+        <span>{order.kind === 'topup' ? (en ? 'Wallet top-up' : '余额充值') : order.plan_name || `#${order.plan_id}`}</span>
+        <span className="text-xs text-[var(--muted)]">
+          {[text.billing.durationLabels[order.duration] || order.duration, providerLabel(order.provider, en)].filter(Boolean).join(' · ')}
+        </span>
+      </div>,
+      <span key="amount" className="font-semibold tabular-nums">{money(order.amount_cents)}</span>,
       <OrderStatusPill key="status" status={order.status} />,
       relativeTime(order.created_at)
     ]
   }));
-
   const ledgerColumns: DataTableColumn[] = [
-    { key: 'time', header: text.billing.ledgerColTime, width: '9rem' },
-    { key: 'reason', header: text.billing.ledgerColReason, width: '9rem' },
-    { key: 'ref', header: text.billing.ledgerColRef, minWidth: '11rem' },
-    { key: 'delta', header: text.billing.ledgerColDelta, align: 'right', width: '8rem' }
+    { key: 'reason', header: text.billing.ledgerColReason, width: '9rem', mobileTitle: true },
+    { key: 'ref', header: text.billing.ledgerColRef, minWidth: '10rem', mobileSubtitle: true },
+    { key: 'money', header: en ? 'Funds' : '金额变动', align: 'right', width: '7rem', mobilePriority: 1 },
+    { key: 'calls', header: en ? 'API calls' : '次数变动', align: 'right', width: '7rem', mobilePriority: 2 },
+    { key: 'time', header: text.billing.ledgerColTime, align: 'right', width: '7rem', mobilePriority: 3 }
   ];
-
-  const ledgerRows: DataTableRow[] = (balance.data?.entries.items || []).map((entry) => ({
+  const ledgerRows: DataTableRow[] = (balance.data?.entries.items || []).map(entry => ({
     key: entry.id,
     cells: [
-      relativeTime(entry.created_at),
-      billingReasonLabel(entry.reason, text),
-      entry.ref_id ? <code className="billing-order-code">{entry.ref_id}</code> : '-',
-      <span
-        className={`font-mono font-semibold tabular-nums ${
-          entry.delta_cents < 0 ? 'text-[var(--bad)]' : entry.delta_cents > 0 ? 'text-[var(--good)]' : ''
-        }`}
-        key="delta"
-      >
-        {entry.delta_cents > 0 ? '+' : ''}
-        {formatCents(entry.delta_cents)}
-      </span>
+      <div key="reason" className="grid gap-1">
+        <span>{reasonLabel(entry.reason, en)}</span>
+        {!!entry.api_key_id && <span className="text-xs text-[var(--muted)]">Key #{entry.api_key_id}</span>}
+      </div>,
+      <div key="ref" className="grid gap-1 whitespace-normal break-all text-xs">
+        {!!entry.order_id && <span>{en ? 'Order' : '订单'} #{entry.order_id}</span>}
+        {!!entry.operation_id && <span>{en ? 'Operation' : '操作'} #{entry.operation_id}</span>}
+        {entry.ref_id && <code>{entry.ref_id}</code>}
+        {entry.note && <span className="text-[var(--muted)]">{entry.note}</span>}
+      </div>,
+      delta(entry.delta_cents, true), delta(entry.delta_calls), relativeTime(entry.created_at)
     ]
   }));
 
-  const ordersEmptyNode = (
-    <div className="billing-empty-state">
-      <span className="billing-empty-badge" aria-hidden="true">
-        <ReceiptText size={20} />
-      </span>
-      <div className="billing-empty-copy">
-        <strong className="billing-empty-title">{text.billing.ordersEmpty}</strong>
-        <p className="billing-empty-desc">
-          {isEn
-            ? 'Subscription orders and payment records will appear here once you choose a plan.'
-            : '开通套餐后的支付与核销记录会汇总在此，待支付订单 30 分钟内有效。'}
-        </p>
-      </div>
-      <Button
-        size="sm"
-        variant="secondary"
-        leadingIcon={<Sparkles size={14} />}
-        onClick={() => setPage('pricing')}
-      >
-        {isEn ? 'Browse Plans' : '浏览套餐'}
-      </Button>
-    </div>
-  );
-
-  const ledgerEmptyNode = (
-    <div className="billing-empty-state">
-      <span className="billing-empty-badge billing-empty-badge-soft" aria-hidden="true">
-        <ArrowLeftRight size={20} />
-      </span>
-      <div className="billing-empty-copy">
-        <strong className="billing-empty-title">{text.billing.ledgerEmpty}</strong>
-        <p className="billing-empty-desc">
-          {isEn
-            ? 'Redeem a balance CDK or earn domain rewards to see account balance changes.'
-            : '兑换余额 CDK、完成订单入账或获得捐域奖励后，这里将记录每笔明细。'}
-        </p>
-      </div>
-      <div className="billing-empty-actions">
-        <Button
-          size="sm"
-          variant="secondary"
-          leadingIcon={<Gift size={14} />}
-          onClick={() => setPage('redeem')}
-        >
-          {isEn ? 'Redeem CDK' : '去兑换 CDK'}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setPage('pricing')}
-        >
-          {isEn ? 'Browse Plans' : '浏览套餐'}
-        </Button>
-      </div>
-    </div>
-  );
+  const sections = [
+    {
+      title: text.billing.ordersTitle, columns: orderColumns, rows: orderRows, query: orders, data: orders.data,
+      page: orderPage, changePage: setOrderPage, empty: text.billing.ordersEmpty, icon: <ReceiptText size={18} />,
+      error: en ? 'Unable to load orders.' : '无法读取订单，请重试。'
+    },
+    {
+      title: en ? 'Wallet activity' : '钱包流水', columns: ledgerColumns, rows: ledgerRows, query: balance, data: balance.data?.entries,
+      page: ledgerPage, changePage: setLedgerPage, empty: text.billing.ledgerEmpty, icon: <ArrowLeftRight size={18} />,
+      error: en ? 'Unable to load wallet activity.' : '无法读取钱包流水，请重试。'
+    }
+  ];
 
   return (
     <div className="dashboard-home billing-page" role="main">
-      {/* 顶部 3 列财务概览 KPI 条 */}
-      <section className="billing-kpi-grid" aria-label={isEn ? 'Financial overview' : '财务概览'}>
-        <article className="billing-kpi-card billing-kpi-card-primary">
-          <div className="billing-kpi-top">
-            <span className="billing-kpi-icon billing-kpi-icon-primary" aria-hidden="true">
-              <Wallet size={17} />
-            </span>
-            <span className="billing-kpi-label">{isEn ? 'Account Balance' : '账户余额'}</span>
-          </div>
-          <div className="billing-kpi-main-row">
-            <strong className="billing-kpi-value billing-kpi-value-accent">
-              {balance.isLoading ? '—' : formatCents(balance.data?.balance_cents ?? 0)}
-            </strong>
-            <div className="billing-kpi-actions">
-              <Button
-                size="sm"
-                variant="primary"
-                className="billing-primary-cta"
-                leadingIcon={<Gift size={14} />}
-                onClick={() => setPage('redeem')}
-              >
-                {isEn ? 'Redeem CDK' : '去兑换 CDK'}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                leadingIcon={<Sparkles size={14} />}
-                onClick={() => setPage('pricing')}
-              >
-                {isEn ? 'Upgrade Plan' : '升级套餐'}
-              </Button>
-            </div>
-          </div>
-          <p className="billing-kpi-meta">
-            {isEn
-              ? 'Available for plan purchases and instant quota upgrades.'
-              : '可用于开通套餐、续期或按需消费，CDK 兑换即时到账。'}
-          </p>
-        </article>
-
-        <article className="billing-kpi-card">
-          <div className="billing-kpi-top">
-            <span className="billing-kpi-icon" aria-hidden="true">
-              <ReceiptText size={17} />
-            </span>
-            <span className="billing-kpi-label">{isEn ? 'Total Orders' : '订单总数'}</span>
-          </div>
-          <strong className="billing-kpi-value">
-            {orders.isLoading ? '—' : ordersTotal}
-          </strong>
-          <p className="billing-kpi-meta">
-            {pendingOrdersCount > 0
-              ? (isEn ? `${pendingOrdersCount} awaiting payment or review` : `${pendingOrdersCount} 笔待支付或审核中`)
-              : (isEn ? 'All payment orders in sync' : '支持在线支付与人工核销')}
-          </p>
-        </article>
-
-        <article className="billing-kpi-card">
-          <div className="billing-kpi-top">
-            <span className="billing-kpi-icon" aria-hidden="true">
-              <ArrowLeftRight size={17} />
-            </span>
-            <span className="billing-kpi-label">{isEn ? 'Ledger Entries' : '流水笔数'}</span>
-          </div>
-          <strong className="billing-kpi-value">
-            {balance.isLoading ? '—' : ledgerTotal}
-          </strong>
-          <p className="billing-kpi-meta">
-            {isEn ? 'Balance credits, debits & rewards' : '入账、扣款与奖励全量可追溯'}
-          </p>
-        </article>
-      </section>
-
-      {/* 不对称 2 列布局：左列订单与流水，右列人工核销申请 */}
+      {balance.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--bad)]">
+        {en ? 'Wallet balance unavailable. Reload before making a payment.' : '余额暂时无法核实，请刷新后再操作。'}
+        <Button size="sm" variant="secondary" disabled={balance.isFetching} onClick={() => void balance.refetch()}>{text.common.retry}</Button>
+      </div>}
+      <WalletSummary wallet={balance.isSuccess ? balance.data : undefined} refreshing={balance.isFetching} onOrders={no => {
+        setOrderPage(1);
+        setLedgerPage(1);
+        if (no) fillOrder(no);
+        void refreshBilling(client, queryKeys.billing.balanceRoot, queryKeys.billing.ordersRoot);
+      }} />
       <div className="billing-workspace-grid">
         <div className="billing-records-col">
-          <section className="panel billing-section-panel">
-            <div className="panel-header billing-panel-header">
-              <div className="billing-panel-heading">
-                <h2>{text.billing.ordersTitle}</h2>
-                <span className="billing-count-pill">{ordersTotal}</span>
+          {sections.map(section => (
+            <section key={section.title} className="panel billing-section-panel">
+              <div className="panel-header billing-panel-header">
+                <div className="billing-panel-heading">
+                  <h2>{section.title}</h2>
+                  <span className="billing-count-pill">{section.query.isSuccess ? section.data?.total : '—'}</span>
+                </div>
+                <Button size="sm" variant="ghost" disabled={section.query.isFetching}
+                  leadingIcon={<RefreshCw size={14} className={section.query.isFetching ? 'animate-spin' : undefined} />}
+                  onClick={() => void section.query.refetch()}>{text.common.refresh}</Button>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                leadingIcon={<RefreshCw size={14} className={orders.isFetching ? 'animate-spin' : undefined} />}
-                onClick={() => void orders.refetch()}
-                disabled={orders.isFetching}
-              >
-                {text.common.refresh}
-              </Button>
-            </div>
-            <DataTable
-              ariaLabel={text.billing.ordersTitle}
-              density="compact"
-              emptyLabel={ordersEmptyNode}
-              loading={orders.isLoading}
-              loadingLabel={text.common.loading}
-              error={orders.isError}
-              errorLabel={text.billing.ordersEmpty}
-              retryLabel={text.common.retry}
-              onRetry={() => orders.refetch()}
-              retryPending={orders.isFetching}
-              columns={orderColumns}
-              rows={orderRows}
-            />
-            {(orders.data?.total_pages || 1) > 1 && (
-              <PaginationControls
-                page={orders.data?.page || orderPage}
-                totalPages={orders.data?.total_pages || 1}
-                totalItems={orders.data?.total}
-                onPageChange={setOrderPage}
-              />
-            )}
-          </section>
-
-          <section className="panel billing-section-panel">
-            <div className="panel-header billing-panel-header">
-              <div className="billing-panel-heading">
-                <h2 className="page-title-with-tip">
-                  <span>{text.billing.ledgerTitle}</span>
-                </h2>
-                <span className="billing-count-pill">{ledgerTotal}</span>
-              </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                leadingIcon={<RefreshCw size={14} className={balance.isFetching ? 'animate-spin' : undefined} />}
-                onClick={() => void balance.refetch()}
-                disabled={balance.isFetching}
-              >
-                {text.common.refresh}
-              </Button>
-            </div>
-            <DataTable
-              ariaLabel={text.billing.ledgerTitle}
-              density="compact"
-              emptyLabel={ledgerEmptyNode}
-              loading={balance.isLoading}
-              loadingLabel={text.common.loading}
-              error={balance.isError}
-              errorLabel={text.billing.ledgerEmpty}
-              retryLabel={text.common.retry}
-              onRetry={() => balance.refetch()}
-              retryPending={balance.isFetching}
-              columns={ledgerColumns}
-              rows={ledgerRows}
-            />
-            {(balance.data?.entries.total_pages || 1) > 1 && (
-              <PaginationControls
-                page={balance.data?.entries.page || ledgerPage}
-                totalPages={balance.data?.entries.total_pages || 1}
-                totalItems={balance.data?.entries.total}
-                onPageChange={setLedgerPage}
-              />
-            )}
-          </section>
+              <DataTable ariaLabel={section.title} density="compact" columns={section.columns} rows={section.rows}
+                emptyLabel={section.empty} emptyIcon={section.icon} loading={section.query.isLoading} loadingLabel={text.common.loading}
+                error={section.query.isError} errorLabel={section.error} retryLabel={text.common.retry}
+                onRetry={() => void section.query.refetch()} retryPending={section.query.isFetching} />
+              {(section.data?.total_pages || 1) > 1 && (
+                <PaginationControls page={section.data?.page || section.page} totalPages={section.data?.total_pages || 1}
+                  totalItems={section.data?.total} onPageChange={section.changePage} />
+              )}
+            </section>
+          ))}
         </div>
-
         <aside className="billing-claim-col">
           <section className="panel billing-claim-panel">
             <div className="billing-claim-head">
-              <span className="billing-claim-icon" aria-hidden="true">
-                <FileCheck2 size={18} />
-              </span>
+              <span className="billing-claim-icon" aria-hidden="true"><FileCheck2 size={18} /></span>
               <div className="billing-claim-head-copy">
-                <h2 className="page-title-with-tip">
-                  <span>{text.billing.claimTitle}</span>
-                  <InfoTip wide text={text.billing.claimDesc} />
-                </h2>
-                <p className="billing-claim-desc">{text.billing.claimDesc}</p>
+                <h2>{text.billing.claimTitle}</h2>
+                <p className="billing-claim-desc">{en
+                  ? 'After a manual transfer, select an unpaid order or enter its number and a payment reference. Approval activates the plan or credits the top-up.'
+                  : '人工转账后，从待支付订单填入单号或手动填写，并提交付款凭证备注。通过后开通套餐或充值到账。'}</p>
               </div>
             </div>
-
-            <form className="billing-claim-form" onSubmit={submitClaim}>
+            <form className="billing-claim-form" onSubmit={event => {
+              event.preventDefault();
+              if (client.isMutating({ mutationKey })) return;
+              if (!submitDisabled) claim.mutate({ order_no: orderNo, note });
+            }}>
               <label className="billing-field">
                 <span className="billing-field-label">{text.billing.claimOrderNo}</span>
-                <Input
-                  className="mono-input"
-                  value={claimOrderNo}
-                  placeholder={text.billing.claimOrderNoPlaceholder}
-                  onChange={(event) => setClaimOrderNo(event.target.value)}
-                  required
-                />
+                <Input className="mono-input" value={claimOrderNo} readOnly={claim.isPending}
+                  placeholder={text.billing.claimOrderNoPlaceholder} required onChange={event => {
+                    if (claimOrderNo.trim() !== event.target.value.trim()) setClaimNote('');
+                    setClaimOrderNo(event.target.value);
+                    claim.reset();
+                  }} />
               </label>
               <label className="billing-field">
                 <span className="billing-field-label">{text.billing.claimNote}</span>
-                <Input
-                  value={claimNote}
-                  placeholder={text.billing.claimNotePlaceholder}
-                  onChange={(event) => setClaimNote(event.target.value)}
-                  required
-                />
+                <Input ref={noteInput} value={claimNote} readOnly={claim.isPending || unknown} aria-invalid={tooLong}
+                  placeholder={text.billing.claimNotePlaceholder} required onChange={event => setClaimNote(event.target.value)} />
               </label>
-              <Button
-                variant="primary"
-                type="submit"
-                className="w-full billing-primary-cta"
-                loading={claim.isPending}
-                disabled={claim.isPending || !claimOrderNo.trim() || !claimNote.trim()}
-              >
+              {tooLong && <span className="field-error" role="alert">{en ? 'Use up to 500 UTF-8 bytes.' : '备注最多 500 个 UTF-8 字节。'}</span>}
+              {claim.isError && <p className="field-error" role="alert">{unknown
+                ? (en ? 'Submission unconfirmed. Check your orders before submitting again.' : '提交结果待核对，请先刷新订单确认状态。')
+                : (en ? 'Check the order number and proof. Only unpaid, unexpired manual orders are eligible.' : '请核对订单号与凭证，仅未过期的待支付人工订单可申请核销。')}</p>}
+              <Button variant="primary" type="submit" className="w-full billing-primary-cta" loading={claim.isPending} disabled={submitDisabled}>
                 {text.billing.claimSubmit}
               </Button>
             </form>
-
-            <ol className="billing-claim-steps">
-              <li>
-                <span className="billing-step-num">1</span>
-                <span>{isEn ? 'Copy the pending order number from your checkout dialog or table.' : '从下单弹窗或左侧订单表复制待支付订单号。'}</span>
-              </li>
-              <li>
-                <span className="billing-step-num">2</span>
-                <span>{isEn ? 'Include transfer tail digits or payer note for fast matching.' : '填写付款渠道与凭证尾号，方便管理员快速核对。'}</span>
-              </li>
-              <li>
-                <span className="billing-step-num">3</span>
-                <span>{isEn ? 'Plan quota activates automatically right after approval.' : '审核通过后套餐与配额即时生效，无需重复下单。'}</span>
-              </li>
-            </ol>
           </section>
         </aside>
       </div>

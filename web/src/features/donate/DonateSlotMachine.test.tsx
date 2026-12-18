@@ -34,7 +34,6 @@ describe('DonateSlotMachine', () => {
           domain="gift.example.test"
           growthDays={5}
           promoteAfterDays={15}
-          drawEveryDays={7}
           draws={2}
           prizes={[
             { id: 'bal', kind: 'balance', label: '余额 5 元', weight: 3 },

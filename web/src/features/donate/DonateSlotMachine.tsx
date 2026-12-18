@@ -25,7 +25,6 @@ type Props = {
   domain?: string;
   growthDays?: number;
   promoteAfterDays?: number;
-  drawEveryDays?: number;
   eligibleFrom?: string;
   prizes?: DonatePrizeOption[];
   draws: number;
@@ -49,7 +48,6 @@ export function DonateSlotMachine({
   domain,
   growthDays,
   promoteAfterDays,
-  drawEveryDays,
   eligibleFrom,
   prizes,
   draws,
@@ -114,13 +112,11 @@ export function DonateSlotMachine({
   }, []);
 
   const handleDraw = () => {
-    if (pending || spinning || draws < 1) return;
+    if (pending || spinning || timerRef.current != null || draws < 1) return;
     setSettled(false);
     setSpinning(true);
     setReelTick((tick) => tick + 1);
-    onDraw();
     if (intervalRef.current != null) window.clearInterval(intervalRef.current);
-    if (timerRef.current != null) window.clearTimeout(timerRef.current);
     if (settleRef.current != null) window.clearTimeout(settleRef.current);
     intervalRef.current = window.setInterval(() => {
       setReelTick((tick) => tick + 1);
@@ -130,17 +126,19 @@ export function DonateSlotMachine({
         window.clearInterval(intervalRef.current);
         intervalRef.current = null;
       }
+      timerRef.current = null;
       setSpinning(false);
       setSettled(true);
       settleRef.current = window.setTimeout(() => setSettled(false), 680);
     }, 720);
+    onDraw();
   };
 
   const days = typeof growthDays === 'number' ? growthDays : null;
   const targetDays = typeof promoteAfterDays === 'number' && promoteAfterDays > 0 ? promoteAfterDays : null;
   const remainingPromote = days != null && targetDays != null ? Math.max(0, targetDays - days) : null;
   const progressPct =
-    stage === 'senior'
+    targetDays == null
       ? 100
       : days != null && targetDays != null
         ? Math.min(100, Math.round((days / targetDays) * 100))
@@ -167,7 +165,7 @@ export function DonateSlotMachine({
             </strong>
             <span className="donate-slot-tier">
               <span className="donate-slot-tier-dot" aria-hidden="true" />
-              {label && domain ? label : `${stageName} · ${tierName}`}
+              {label ?? `${stageName} · ${tierName}`}
             </span>
           </div>
           <span className={`donate-slot-draws ${hasDraws ? 'is-ready' : ''}`}>
@@ -187,10 +185,9 @@ export function DonateSlotMachine({
             <div className="donate-slot-progress-meta">
               <span>
                 {text.donate.growthDays.replace('{days}', String(days))}
-                {drawEveryDays ? ` · ${text.donate.drawCadence.replace('{days}', String(drawEveryDays))}` : ''}
               </span>
               <span className="donate-slot-promote-hint">
-                {stage === 'senior'
+                {targetDays == null
                   ? text.donate.maxTier
                   : remainingPromote != null
                     ? text.donate.nextPromote.replace('{days}', String(remainingPromote))

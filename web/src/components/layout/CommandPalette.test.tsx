@@ -31,7 +31,7 @@ const regularUser: User = {
 const adminUser: User = {
   ...regularUser,
   id: 1,
-  role: 'admin',
+  role: 'admin', is_root: true,
   nickname: 'admin'
 };
 
@@ -54,8 +54,7 @@ describe('CommandPalette', () => {
     client = new QueryClient();
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
-      advanced_enabled: true,
-      public_enabled: true
+      advanced_enabled: true
     });
     useAppStore.setState({
       page: 'dashboard',
@@ -113,6 +112,7 @@ describe('CommandPalette', () => {
     const pages = (items: HTMLButtonElement[]) => items.filter((el) => el.id.startsWith('cmdk-item-page:'));
     expect(pages(options)).toHaveLength(15);
     expect(pages(adminOptions)).toHaveLength(34);
+    expect(document.getElementById('cmdk-item-page:batch-review')?.textContent).toContain('批量核对');
     expect(pages(options).some((el) => el.id.endsWith(':dns-providers'))).toBe(false);
   });
 

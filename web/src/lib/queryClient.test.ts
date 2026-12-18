@@ -1,5 +1,5 @@
 import { QueryObserver } from '@tanstack/react-query';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, clearPendingGetRequests } from '../api';
 import type { MeResponse } from '../types';
@@ -76,10 +76,51 @@ function expectPublicCachesKept(
   expect(queryClient.getQueryData(['public-stats'])).toEqual({ users: 1, domains: 0 });
 }
 
+beforeEach(() => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+});
+
 describe('createAppQueryClient', () => {
   afterEach(() => {
     clearPendingGetRequests();
     vi.restoreAllMocks();
+  });
+
+  it.each(['shared-resource', 'shared-mailbox-messages', 'shared-mailbox-message'])(
+    'keeps a rejected %s read local and allows a corrected request', async (root) => {
+      const client = createAppQueryClient();
+      seedUserAndPublicCaches(client);
+      window.history.replaceState(null, '', '/share/sample');
+      const queryKey = [root, 'sample'];
+      try {
+        await expect(client.fetchQuery({
+          queryKey, queryFn: async () => { throw new ApiError('invalid share input', 401); }
+        })).rejects.toMatchObject({ status: 401 });
+        expect(window.location.pathname).toBe('/share/sample');
+        expect(client.getQueryData(['api-keys'])).toEqual([{ id: 2 }]);
+        expect(client.getQueryData(['me'])).toMatchObject({ user: { id: 1 } });
+        await expect(client.fetchQuery({ queryKey, queryFn: async () => 'ok' })).resolves.toBe('ok');
+      } finally {
+        client.clear();
+        window.history.replaceState(null, '', '/');
+      }
+    }
+  );
+
+  it('still expires a private 401 while a public page is displayed', async () => {
+    const client = createAppQueryClient();
+    seedUserAndPublicCaches(client);
+    window.history.replaceState(null, '', '/faq');
+    try {
+      await expect(client.fetchQuery({
+        queryKey: ['emails', 'first'], queryFn: async () => { throw new ApiError('login required', 401); }
+      })).rejects.toMatchObject({ status: 401 });
+      expectUserCachesCleared(client);
+      expect(window.location.pathname).toBe('/login');
+    } finally {
+      client.clear();
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('stabilizes anonymous auth probes after a 401 response', async () => {

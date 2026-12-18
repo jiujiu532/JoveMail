@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import '../../styles/remote-refresh-jobs.css';
 import { Badge, Button } from '../../components/ui';
+import { useAppStore } from '../../store';
 import { useText } from '../../locales';
 import {
   createRemoteRefreshJob,
@@ -18,9 +19,11 @@ import {
   refreshLogStatusLabel,
   remoteMailboxKeys,
   stopRemoteRefreshJob,
-  subscribeRemoteRefreshJobStream
+  subscribeRemoteRefreshJobStream,
 } from './remoteMailboxApi';
 import type { RemoteFamily, RemoteRefreshJob, RemoteRefreshLog } from './types';
+
+const logPageSize = 100;
 
 type Props = {
   family: RemoteFamily;
@@ -42,13 +45,19 @@ function statusBadgeVariant(
   if (status === 'stopped') return 'secondary';
   if (status === 'success') return 'success';
   if (status === 'error' || status === 'reauthorization_required') return 'danger';
-  if (status === 'degraded') return 'warning';
+  if (status === 'degraded' || status === 'storage_exhausted') return 'warning';
   return 'muted';
 }
 
 export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate = true }: Props) {
   const text = useText();
   const rm = text.remoteMailbox;
+  const isZh = useAppStore((s) => s.language === 'zh-CN');
+  const [history, setHistory] = useState<{
+    family: RemoteFamily;
+    jobId: number;
+    before: number;
+  } | null>(null);
   const queryClient = useQueryClient();
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
   const [onlyFailed, setOnlyFailed] = useState(false);
@@ -63,10 +72,13 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
     refetchInterval: (query) => {
       const rows = query.state.data || [];
       return rows.some((job) => isRefreshJobActive(job.status)) ? 5000 : false;
-    }
+    },
   });
 
-  const jobs = useMemo(() => (Array.isArray(jobsQuery.data) ? jobsQuery.data : []), [jobsQuery.data]);
+  const jobs = useMemo(
+    () => (Array.isArray(jobsQuery.data) ? jobsQuery.data : []),
+    [jobsQuery.data]
+  );
 
   useEffect(() => {
     if (selectedJobId == null) {
@@ -92,18 +104,27 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
     queryKey: remoteMailboxKeys.refreshJob(family, selectedJobId || 0),
     queryFn: () => getRemoteRefreshJob(family, selectedJobId!),
     enabled: Boolean(selectedJobId),
-    refetchInterval: (query) => (isRefreshJobActive(query.state.data?.status) ? 4000 : false)
-  });
-
-  const logsQuery = useQuery({
-    queryKey: remoteMailboxKeys.refreshLogs(family, selectedJobId || 0),
-    queryFn: () => listRemoteRefreshLogs(family, { jobId: selectedJobId!, limit: 100 }),
-    enabled: Boolean(selectedJobId)
+    refetchInterval: (query) => (isRefreshJobActive(query.state.data?.status) ? 4000 : false),
   });
 
   const activeJob: RemoteRefreshJob | null = jobDetailQuery.data || selectedJobFromList;
   const activeStatus = activeJob?.status;
   const streamNeeded = Boolean(selectedJobId && isRefreshJobActive(activeStatus));
+
+  // 终态单独补读，避免轮询先于流结束时沿用旧缓存。历史翻页只保留当前页。
+  const before = history?.family === family && history.jobId === selectedJobId ? history.before : 0;
+  const logsQuery = useQuery({
+    queryKey: [...remoteMailboxKeys.refreshLogs(family, selectedJobId || 0), streamNeeded, before],
+    queryFn: ({ signal }) =>
+      listRemoteRefreshLogs(
+        family,
+        { jobId: selectedJobId!, limit: logPageSize + 1, beforeId: before || undefined },
+        signal
+      ),
+    enabled: Boolean(selectedJobId && activeJob),
+    gcTime: 0,
+    refetchInterval: streamNeeded && streamError ? 4000 : false,
+  });
 
   // Named event-stream for the selected active job; aborts on family/job/unmount.
   useEffect(() => {
@@ -119,36 +140,51 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
       jobId,
       {
         onEvent: (event) => {
+          if (controller.signal.aborted) return;
           if (event.event === 'job' || event.event === 'done') {
+            if (event.event === 'job' && !isRefreshJobActive(event.data.status)) return;
             const jobFamily = (event.data.family || family).trim().toLowerCase();
             if (jobFamily !== family) return;
             queryClient.setQueryData(remoteMailboxKeys.refreshJob(family, jobId), event.data);
-            queryClient.setQueryData<RemoteRefreshJob[]>(remoteMailboxKeys.refreshJobs(family), (prev) => {
-              const list = Array.isArray(prev) ? prev.slice() : [];
-              const idx = list.findIndex((row) => row.id === event.data.id);
-              if (idx >= 0) list[idx] = { ...list[idx], ...event.data };
-              else list.unshift(event.data);
-              return filterRefreshJobsByFamily(list, family);
-            });
+            queryClient.setQueryData<RemoteRefreshJob[]>(
+              remoteMailboxKeys.refreshJobs(family),
+              (prev) => {
+                const list = Array.isArray(prev) ? prev.slice() : [];
+                const idx = list.findIndex((row) => row.id === event.data.id);
+                if (idx >= 0) list[idx] = { ...list[idx], ...event.data };
+                else list.unshift(event.data);
+                return filterRefreshJobsByFamily(list, family);
+              }
+            );
             if (event.event === 'done') {
-              void queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.refreshJobs(family) });
-              void queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.refreshLogs(family, jobId) });
+              void queryClient.invalidateQueries({
+                queryKey: remoteMailboxKeys.refreshJobs(family),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: remoteMailboxKeys.refreshLogs(family, jobId),
+              });
               void queryClient.invalidateQueries({ queryKey: ['remote-connections', family] });
             }
           }
           if (event.event === 'log') {
+            if (event.data.job_id !== jobId) return;
             setLiveLogs((prev) => {
               if (prev.some((row) => row.id === event.data.id)) return prev;
-              return [event.data, ...prev].slice(0, 100);
+              return [event.data, ...prev].slice(0, logPageSize + 1);
             });
           }
         },
-        onError: (error) => {
-          setStreamError(error.message || rm.refreshStreamFallback);
-          void queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.refreshJob(family, jobId) });
+        onError: () => {
+          if (controller.signal.aborted) return;
+          setStreamError(rm.refreshStreamFallback);
+          void queryClient.invalidateQueries({
+            queryKey: remoteMailboxKeys.refreshJob(family, jobId),
+          });
           void queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.refreshJobs(family) });
-          void queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.refreshLogs(family, jobId) });
-        }
+          void queryClient.invalidateQueries({
+            queryKey: remoteMailboxKeys.refreshLogs(family, jobId),
+          });
+        },
       },
       { signal: controller.signal }
     );
@@ -163,41 +199,52 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
   useEffect(() => {
     setLiveLogs([]);
     setStreamError(null);
-  }, [selectedJobId]);
+    setHistory(null);
+  }, [family, selectedJobId]);
 
   const createJob = useMutation({
     mutationFn: () =>
       createRemoteRefreshJob({
         family,
         only_failed: onlyFailed,
-        connection_ids: selectedConnectionIds.length > 0 ? selectedConnectionIds : undefined
+        connection_ids: selectedConnectionIds.length > 0 ? selectedConnectionIds : undefined,
       }),
     onSuccess: async (job) => {
-      toast.success(rm.refreshCreated.replace('{id}', String(job.id)).replace('{total}', String(job.total)));
+      toast.success(
+        rm.refreshCreated.replace('{id}', String(job.id)).replace('{total}', String(job.total))
+      );
       setSelectedJobId(job.id);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.refreshJobs(family) });
       queryClient.setQueryData(remoteMailboxKeys.refreshJob(family, job.id), job);
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const stopJob = useMutation({
     mutationFn: (jobId: number) => stopRemoteRefreshJob(family, jobId),
     onSuccess: async (_, jobId) => {
       toast.success(rm.refreshStopRequestedToast);
-      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.refreshJob(family, jobId) });
+      await queryClient.invalidateQueries({
+        queryKey: remoteMailboxKeys.refreshJob(family, jobId),
+      });
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.refreshJobs(family) });
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: (err: Error) => toast.error(err.message),
   });
 
-  const restLogs = useMemo(() => (Array.isArray(logsQuery.data) ? logsQuery.data : []), [logsQuery.data]);
+  const restLogs = useMemo(
+    () => (Array.isArray(logsQuery.data) ? logsQuery.data : []),
+    [logsQuery.data]
+  );
   const mergedLogs = useMemo(() => {
     const byId = new Map<number, RemoteRefreshLog>();
-    for (const row of restLogs) byId.set(row.id, row);
-    for (const row of liveLogs) byId.set(row.id, row);
-    return Array.from(byId.values()).sort((a, b) => b.id - a.id).slice(0, 100);
-  }, [restLogs, liveLogs]);
+    for (const row of restLogs) if (row.job_id === selectedJobId) byId.set(row.id, row);
+    if (!before && streamNeeded) {
+      for (const row of liveLogs) if (row.job_id === selectedJobId) byId.set(row.id, row);
+    }
+    return Array.from(byId.values()).sort((a, b) => b.id - a.id);
+  }, [restLogs, liveLogs, before, streamNeeded, selectedJobId]);
+  const pageLogs = mergedLogs.slice(0, logPageSize);
 
   const progress = activeJob ? refreshJobProgress(activeJob) : null;
   const scopeHint =
@@ -209,7 +256,7 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
 
   const runningJob = jobs.find((job) => isRefreshJobActive(job.status)) || null;
   // 有任务在跑时强制展开，避免进度被折叠隐藏；其余情况尊重用户的手动开合。
-  const expanded = runningJob ? true : manualOpen ?? false;
+  const expanded = runningJob ? true : (manualOpen ?? false);
   const hasJobs = jobs.length > 0;
   const runningProgress = runningJob ? refreshJobProgress(runningJob) : null;
   const jobStatusLabels = rm.refreshJobStatus;
@@ -255,7 +302,9 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
             </span>
           </div>
         ) : (
-          <span className="remote-refresh-bar-scope">{rm.refreshScopePrefix.replace('{scope}', scopeHint)}</span>
+          <span className="remote-refresh-bar-scope">
+            {rm.refreshScopePrefix.replace('{scope}', scopeHint)}
+          </span>
         )}
 
         <div className="remote-refresh-bar-actions">
@@ -292,7 +341,11 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
             </p>
           ) : (
             <div className="remote-refresh-layout">
-              <div className="remote-refresh-job-list" role="tablist" aria-label={rm.refreshJobListAria}>
+              <div
+                className="remote-refresh-job-list"
+                role="tablist"
+                aria-label={rm.refreshJobListAria}
+              >
                 {jobs.map((job) => {
                   const p = refreshJobProgress(job);
                   const selected = job.id === selectedJobId;
@@ -320,14 +373,20 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
                           .replace('{fail}', String(job.failed))}
                       </div>
                       {job.stop_requested ? (
-                        <div className="remote-refresh-job-item-flag">{rm.refreshStopRequested}</div>
+                        <div className="remote-refresh-job-item-flag">
+                          {rm.refreshStopRequested}
+                        </div>
                       ) : null}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="remote-refresh-detail" role="tabpanel" aria-label={rm.refreshDetailAria}>
+              <div
+                className="remote-refresh-detail"
+                role="tabpanel"
+                aria-label={rm.refreshDetailAria}
+              >
                 {!activeJob ? (
                   <p className="remote-refresh-hint">{rm.refreshPickJob}</p>
                 ) : (
@@ -390,39 +449,92 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
                       </div>
                     ) : null}
 
-                    {streamError ? (
-                      <div className="remote-refresh-stream-warn" role="status">
-                        {rm.refreshStreamInterrupted.replace('{error}', streamError)}
+                    <div>
+                      {streamError && streamNeeded ? (
+                        <div className="remote-refresh-stream-warn" role="status">
+                          {rm.refreshStreamInterrupted.replace('{error}', streamError)}
+                        </div>
+                      ) : null}
+                      <div className="remote-refresh-log-header flex flex-wrap items-center gap-1">
+                        <span className="mr-auto">{rm.refreshLogsTitle}</span>
+                        {before ? (
+                          <Button size="sm" variant="ghost" onClick={() => setHistory(null)}>
+                            {isZh ? '回到最新' : 'Latest'}
+                          </Button>
+                        ) : null}
+                        {mergedLogs.length > logPageSize ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              setHistory({
+                                family,
+                                jobId: activeJob.id,
+                                before: pageLogs[logPageSize - 1].id,
+                              })
+                            }
+                          >
+                            {rm.nextPage}
+                          </Button>
+                        ) : null}
                       </div>
-                    ) : null}
-
-                    <div className="remote-refresh-log-header">{rm.refreshLogsTitle}</div>
-                    <div className="remote-refresh-log-list" role="log" aria-live="polite">
-                      {logsQuery.isLoading && mergedLogs.length === 0 ? (
+                    </div>
+                    <div
+                      key={before}
+                      className="remote-refresh-log-list"
+                      role="log"
+                      aria-live="polite"
+                    >
+                      {logsQuery.isError ? (
+                        <div role="alert">
+                          {text.common.loadFailed}{' '}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void logsQuery.refetch()}
+                          >
+                            {text.common.retry}
+                          </Button>
+                        </div>
+                      ) : logsQuery.isLoading && mergedLogs.length === 0 ? (
                         <p className="remote-refresh-hint">{rm.refreshLogsLoading}</p>
                       ) : mergedLogs.length === 0 ? (
                         <p className="remote-refresh-hint">
-                          {isRefreshJobActive(activeJob.status) ? rm.refreshWaitLog : rm.refreshNoLogs}
+                          {isRefreshJobActive(activeJob.status)
+                            ? rm.refreshWaitLog
+                            : rm.refreshNoLogs}
                         </p>
                       ) : (
-                        mergedLogs.map((row) => (
+                        pageLogs.map((row) => (
                           <div key={row.id} className="remote-refresh-log-row">
                             <div className="remote-refresh-log-row-top">
                               <span className="remote-refresh-log-address">
-                                {row.address || rm.refreshConnectionFallback.replace('{id}', String(row.connection_id))}
+                                {row.address ||
+                                  rm.refreshConnectionFallback.replace(
+                                    '{id}',
+                                    String(row.connection_id)
+                                  )}
                               </span>
                               <Badge size="sm" variant={statusBadgeVariant(row.status)}>
-                                {refreshLogStatusLabel(row.status, logStatusLabels)}
+                                {row.status === 'storage_exhausted'
+                                  ? isZh
+                                    ? '存储空间不足，未完成'
+                                    : 'Incomplete · storage full'
+                                  : refreshLogStatusLabel(row.status, logStatusLabels)}
                               </Badge>
                             </div>
                             <div className="remote-refresh-log-row-meta">
-                              {row.imported ? rm.refreshImported.replace('{count}', String(row.imported)) : null}
+                              {row.imported
+                                ? rm.refreshImported.replace('{count}', String(row.imported))
+                                : null}
                               {row.source ? `${row.imported ? ' · ' : ''}${row.source}` : null}
                               {row.created_at
                                 ? `${row.imported || row.source ? ' · ' : ''}${formatTime(row.created_at)}`
                                 : null}
                             </div>
-                            {row.error ? <div className="remote-refresh-log-error">{row.error}</div> : null}
+                            {row.error ? (
+                              <div className="remote-refresh-log-error">{row.error}</div>
+                            ) : null}
                           </div>
                         ))
                       )}

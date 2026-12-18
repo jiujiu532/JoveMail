@@ -2,7 +2,6 @@
 // 展示标签走 quotaDimensionLabelKey，本清单只保证键集合一致。
 export const QUOTA_DIMENSION_KEYS = [
   'mailboxes_total',
-  'public_mailbox_daily',
   'domains',
   'api_keys',
   'api_call_daily',
@@ -15,13 +14,12 @@ export const QUOTA_DIMENSION_KEYS = [
   'webhook_deliveries_daily',
   'storage_bytes',
   'domain_mailbox_daily',
+  'domain_mailbox_batch',
   'domain_rps',
   'advanced_lease_total',
   'advanced_lease_daily',
-  'advanced_rps',
-  'public_box_total',
-  'public_box_daily',
-  'public_rps'
+  'advanced_lease_batch',
+  'advanced_rps'
 ] as const;
 
 export type QuotaDimensionKey = (typeof QUOTA_DIMENSION_KEYS)[number];

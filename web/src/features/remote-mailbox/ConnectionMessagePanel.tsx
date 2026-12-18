@@ -16,7 +16,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { postJSON, type ShareLinkDTO } from '../../api';
 import { ConfirmModal, IconButton, SegmentedTabs, SelectDropdown, SenderBrandAvatar } from '../../components/shared';
@@ -28,8 +28,10 @@ import { VerificationCodeCopyButton } from '../../lib/VerificationCodeCopyButton
 import { useText } from '../../locales';
 import { MailDetailEmptyStage, MailDetailReader, type MailDetailAttachment } from '../../pages/mail/MailDetailReader';
 import { OneTimeLinkCard, shareErrorMessage } from '../../pages/ShareLinksPage';
+import { partialImportCount, storageStopCount } from './syncOutcome';
 import { useAppStore } from '../../store';
 import { useDebouncedValue } from './debounce';
+import { REMOTE_BATCH_MAX } from './parseImport';
 import { resolveLiveMessageBodyMode, resolveRemoteMessageBodyMode } from './messageBodyMode';
 import {
   bulkMarkRemoteMessagesRead,
@@ -124,42 +126,39 @@ export function ConnectionMessagePanel({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
-  const [shareLink, setShareLink] = useState<ShareLinkDTO | null>(null);
   const [sourceMode, setSourceMode] = useState<'imported' | 'live'>('imported');
   const [folder, setFolder] = useState<'all' | 'inbox' | 'junk'>('all');
   const [searchQ, setSearchQ] = useState('');
   const debouncedSearch = useDebouncedValue(searchQ);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
-  // 渲染期同步重置选中态与分享条，避免连接切换时残留旧 selectedId 闪现一帧并触发无效详情请求
-  const [prevConnId, setPrevConnId] = useState(connection.id);
-  if (prevConnId !== connection.id) {
-    setPrevConnId(connection.id);
-    if (selectedId !== null) setSelectedId(null);
-    if (checkedIds.size > 0) setCheckedIds(new Set());
-    if (shareLink !== null) setShareLink(null);
-    if (searchQ !== '') setSearchQ('');
+  // 渲染期同步重置选中态，避免连接切换时残留旧 selectedId 闪现一帧并触发无效详情请求
+  const connectionKey = `${family}:${connection.id}:${connection.access_mode}:${connection.expires_at ?? ''}`;
+  const [prevConnection, setPrevConnection] = useState(connectionKey);
+  if (prevConnection !== connectionKey) {
+    setPrevConnection(connectionKey);
+    setSearchQ('');
   }
 
-  const scopeKey = `${connection.id}:${sourceMode}:${folder}:${debouncedSearch}`;
+  const scopeKey = `${connectionKey}:${sourceMode}:${folder}:${debouncedSearch}`;
   const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
   if (prevScopeKey !== scopeKey) {
     setPrevScopeKey(scopeKey);
-    if (selectedId !== null) setSelectedId(null);
-    if (checkedIds.size > 0) setCheckedIds(new Set());
+    setSelectedId(null);
+    setCheckedIds(new Set());
+    setPendingDeleteIds(null);
   }
+
+  const listKey = [...remoteMailboxKeys.messages(connection.id), connectionKey, sourceMode] as const;
+  const detailKey = (id: string) => [...remoteMailboxKeys.message(connection.id, id), connectionKey] as const;
 
   // 纯滚轮无限加载，去掉底部分页器；增加 staleTime 避免切回已看过的账号时反复触发闪烁重刷
   const messages = useInfiniteQuery({
-    queryKey: [
-      ...remoteMailboxKeys.messages(connection.id),
-      sourceMode,
-      folder,
-      debouncedSearch
-    ] as const,
+    queryKey: [...listKey, folder, debouncedSearch] as const,
     staleTime: 15_000,
     initialPageParam: 1,
-    queryFn: async ({ pageParam }) => {
+    // 查询取消信号也会禁用按 URL 合并请求，避免同址换租复用上一租期的在途响应。
+    queryFn: async ({ pageParam, signal }) => {
       if (sourceMode === 'live') {
         const skip = (pageParam - 1) * LIVE_PAGE_SIZE;
         const live = await listRemoteLiveMessages(family, connection.id, {
@@ -167,7 +166,7 @@ export function ConnectionMessagePanel({
           q: debouncedSearch || undefined,
           skip,
           top: LIVE_PAGE_SIZE
-        });
+        }, signal);
         return {
           kind: 'live' as const,
           items: live.messages || [],
@@ -180,7 +179,7 @@ export function ConnectionMessagePanel({
         q: debouncedSearch || undefined,
         page: pageParam,
         perPage: IMPORTED_PER_PAGE
-      });
+      }, signal);
       if (Array.isArray(data)) {
         return {
           kind: 'imported' as const,
@@ -251,8 +250,8 @@ export function ConnectionMessagePanel({
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, list.length]);
 
   const detail = useQuery({
-    queryKey: remoteMailboxKeys.message(connection.id, selectedId || ''),
-    queryFn: () => getRemoteMessage(family, connection.id, selectedId || ''),
+    queryKey: detailKey(selectedId || ''),
+    queryFn: ({ signal }) => getRemoteMessage(family, connection.id, selectedId || '', signal),
     enabled: Boolean(selectedId) && sourceMode === 'imported'
   });
 
@@ -264,11 +263,13 @@ export function ConnectionMessagePanel({
   const liveSource = firstPage?.kind === 'live' ? firstPage.source : '';
   const liveIsImap = (liveSource || '').toLowerCase() === 'imap' || isImapProvider(connection.provider_kind);
 
+  const canMarkRead = sourceMode === 'imported' || (canManage && !liveIsImap && liveSource === 'graph');
+  const refreshOnly = sourceMode === 'live' || !canManage;
   const liveAttachmentsQuery = useQuery({
-    queryKey: ['remote-live-attachments', family, connection.id, selectedLive?.provider_message_id || ''] as const,
-    queryFn: async () => {
+    queryKey: ['remote-live-attachments', family, connection.id, selectedLive?.provider_message_id || '', connectionKey] as const,
+    queryFn: async ({ signal }) => {
       if (!selectedLive) return [] as RemoteLiveAttachment[];
-      const res = await listRemoteLiveAttachments(family, connection.id, selectedLive.provider_message_id);
+      const res = await listRemoteLiveAttachments(family, connection.id, selectedLive.provider_message_id, signal);
       if (Array.isArray(res)) return res;
       return res.attachments || res.items || [];
     },
@@ -280,101 +281,124 @@ export function ConnectionMessagePanel({
   });
 
   const markRead = useMutation({
+    mutationKey: ['remote-read', scopeKey],
     mutationFn: async (messageId: string): Promise<unknown> =>
       sourceMode === 'live'
         ? markRemoteLiveMessageRead(family, connection.id, messageId)
         : markRemoteMessageRead(family, connection.id, messageId),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
-      if (selectedId && sourceMode === 'imported') {
-        await queryClient.invalidateQueries({
-          queryKey: remoteMailboxKeys.message(connection.id, selectedId)
-        });
-      }
-    },
-    onError: (err: Error) => toast.error(err.message)
+    onSuccess: (_, id) => {
+      void queryClient.invalidateQueries({ queryKey: listKey });
+      if (sourceMode === 'imported') void queryClient.invalidateQueries({ queryKey: detailKey(id) });
+    }
   });
 
-  const bulkMarkRead = useMutation({
-    mutationFn: async (ids: string[]) => {
-      if (sourceMode === 'imported') {
-        return bulkMarkRemoteMessagesRead(family, connection.id, ids);
+  const batch = useMutation({
+    mutationKey: ['remote-message-batch', scopeKey],
+    mutationFn: async ({ action, ids }: { action: 'read' | 'delete'; ids: string[] }) => {
+      const done = new Set<string>();
+      if (action === 'read' && sourceMode === 'imported') {
+        const result = await bulkMarkRemoteMessagesRead(family, connection.id, ids);
+        for (const id of ids) {
+          if (result.updated_ids.includes(id) && !result.failed_ids.includes(id)) done.add(id);
+        }
+      } else {
+        // 删除保持串行。单项失败不打断其余已确认的操作，重试只提交未完成项。
+        for (const id of ids) {
+          try {
+            if (action === 'delete') await deleteRemoteMessage(family, connection.id, id);
+            else await markRemoteLiveMessageRead(family, connection.id, id);
+            done.add(id);
+          } catch {
+            continue;
+          }
+        }
       }
-      await Promise.all(ids.map((id) => markRemoteLiveMessageRead(family, connection.id, id)));
-      return { updated: ids.length };
+      return { done, failed: ids.filter((id) => !done.has(id)) };
     },
-    onSuccess: async (res) => {
-      toast.success(isZh ? `已将 ${res.updated} 封邮件标为已读` : `Marked ${res.updated} as read`);
-      setCheckedIds(new Set());
-      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
-    },
-    onError: (err: Error) => toast.error(err.message)
+    onSuccess: ({ done }, { action }) => {
+      if (done.size === 0) return;
+      void queryClient.invalidateQueries({ queryKey: listKey });
+      if (sourceMode !== 'imported') return;
+      for (const id of done) {
+        if (action === 'delete') queryClient.removeQueries({ queryKey: detailKey(id) });
+        else void queryClient.invalidateQueries({ queryKey: detailKey(id) });
+      }
+    }
   });
 
-  const removeMessages = useMutation({
-    mutationFn: async (ids: string[]) => {
-      for (const id of ids) {
-        await deleteRemoteMessage(family, connection.id, id);
-      }
-      return ids;
-    },
-    onSuccess: async (ids) => {
-      toast.success(
-        ids.length > 1
-          ? (isZh ? `已删除 ${ids.length} 封本地副本` : `Deleted ${ids.length} local copies`)
-          : text.placeholders.deleteLocalCopyDone
-      );
-      setPendingDeleteIds(null);
-      setCheckedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of ids) next.delete(id);
-        return next;
-      });
-      if (selectedId && ids.includes(selectedId)) {
-        setSelectedId(null);
-        onMobileStageChange('list');
-      }
-      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
-    },
-    onError: (err: Error) => toast.error(err.message)
-  });
+  // 切换视图时解除旧回执对当前选择、确认框和提示的订阅，原请求仍只刷新原缓存。
+  const { reset: resetBatch } = batch;
+  useLayoutEffect(() => { resetBatch(); }, [scopeKey, resetBatch]);
+
+  function submitBatch(action: 'read' | 'delete', ids: string[]) {
+    if (batch.isPending || !ids.length || ids.length > REMOTE_BATCH_MAX) return;
+    if (action === 'read' ? !canMarkRead : !canManage || sourceMode !== 'imported') return;
+    batch.mutate({ action, ids }, {
+      onSuccess: ({ done, failed }) => {
+        setCheckedIds((prev) => new Set([...prev].filter((id) => !done.has(id))));
+        if (action === 'delete') {
+          setPendingDeleteIds(failed.length ? failed : null);
+          if (selectedId && done.has(selectedId)) {
+            setSelectedId(null);
+            onMobileStageChange('list');
+          }
+        }
+        if (failed.length) {
+          toast.error(isZh
+            ? `已完成 ${done.size} 封，另有 ${failed.length} 封未完成，请重试`
+            : `${done.size} completed. Retry the ${failed.length} remaining messages.`);
+        } else if (action === 'delete') {
+          toast.success(done.size === 1 ? text.placeholders.deleteLocalCopyDone
+            : isZh ? `已删除 ${done.size} 封本地副本` : `Deleted ${done.size} local copies`);
+        } else {
+          toast.success(isZh ? `已将 ${done.size} 封邮件标为已读` : `Marked ${done.size} as read`);
+        }
+      },
+      onError: (err) => toast.error(err.message)
+    });
+  }
+
+  async function reportImportFailure(err: Error) {
+    const count = partialImportCount(err);
+    if (count === null) {
+      toast.error(err.message);
+      return;
+    }
+    toast.error(`${err.message} · ${text.placeholders.pullAllDone.replace('{count}', String(count))}`);
+    await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
+  }
 
   const syncNow = useMutation({
     mutationFn: () => syncRemoteConnection(family, connection.id),
-    onSuccess: async () => {
-      toast.success(text.placeholders.syncDone);
+    onSuccess: async (result) => {
+      const count = storageStopCount(result);
+      if (count !== null) toast.warning(text.placeholders.pullAllStopped.replace('{count}', String(count)));
+      else toast.success(text.placeholders.syncDone);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: reportImportFailure
   });
 
   const shareConnection = useMutation({
-    mutationFn: () =>
+    mutationFn: (connectionId: number) =>
       postJSON<ShareLinkDTO>('/api/share-links', {
         resource_type: 'remote_connection',
-        remote_connection_id: connection.id
+        remote_connection_id: connectionId
       }),
-    onSuccess: (link) => {
-      setShareLink(link);
-      void queryClient.invalidateQueries({ queryKey: ['share-links'] });
-      // 远程连接分享不复用第一方域名邮箱文案，避免混用双平面语义
-      toast.success(language === 'en-US' ? 'Remote connection share link created' : '远程邮箱分享链接已创建');
-    },
-    onError: (err) => toast.error(shareErrorMessage(err, text))
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['share-links'] }); }
   });
+  const { reset: resetShare } = shareConnection;
+  useLayoutEffect(() => { resetShare(); }, [family, connection.id, resetShare]);
 
   const pullAll = useMutation({
     mutationFn: () => pullAllRemoteMessages(family, connection.id),
     onSuccess: async (result) => {
       const count = String(result.imported);
-      toast.success(
-        result.stopped_reason
-          ? text.placeholders.pullAllStopped.replace('{count}', count)
-          : text.placeholders.pullAllDone.replace('{count}', count)
-      );
+      if (result.stopped_reason) toast.warning(text.placeholders.pullAllStopped.replace('{count}', count));
+      else toast.success(text.placeholders.pullAllDone.replace('{count}', count));
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(connection.id) });
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: reportImportFailure
   });
 
   const importedDetail = detail.data;
@@ -393,10 +417,9 @@ export function ConnectionMessagePanel({
     [list, sourceMode]
   );
 
-  const visibleCheckedCount = useMemo(
-    () => listIds.filter((id) => checkedIds.has(id)).length,
-    [listIds, checkedIds]
-  );
+  const visibleIds = useMemo(() => listIds.filter((id) => checkedIds.has(id)), [listIds, checkedIds]);
+  const visibleCheckedCount = visibleIds.length;
+  const overLimit = visibleCheckedCount > REMOTE_BATCH_MAX;
   const allChecked = listIds.length > 0 && visibleCheckedCount === listIds.length;
 
   const toggleChecked = (id: string) => {
@@ -503,8 +526,13 @@ export function ConnectionMessagePanel({
       id: att.id,
       name: att.filename || `${text.shared.attachment} ${att.sequence}`,
       sizeBytes: att.size_bytes,
-      href: att.download_url || (att.downloadable ? remoteMessageAttachmentUrl(family, connection.id, importedDetail.id, att.id) : '')
+      href: att.downloadable ? remoteMessageAttachmentUrl(family, connection.id, importedDetail.id, att.id) : ''
     }));
+    const coverage = importedDetail.body_coverage === 'preview'
+      ? (isZh ? '仅保存了正文预览' : 'Only a preview was saved')
+      : importedDetail.body_coverage === 'provider_body'
+        ? (isZh ? '已保存服务商返回的正文' : 'Body saved as returned by the provider')
+        : (isZh ? '正文保存范围未知' : 'Body coverage unknown');
 
     return (
       <MailDetailReader
@@ -517,16 +545,23 @@ export function ConnectionMessagePanel({
         htmlContent={selectedBodyMode === 'html' ? importedDetail.html_content : undefined}
         textContent={importedDetail.text_content}
         code={importedCode}
-        downloadEmlHref={remoteMessageRawUrl(family, connection.id, importedDetail.id)}
+        folderBadge={importedDetail.source_folder === 'inbox'
+          ? { label: isZh ? '收件箱' : 'Inbox', tone: 'inbox' }
+          : folderBadgeMeta(importedDetail.source_folder, isZh)}
+        extractions={<p className="text-sm text-[var(--muted)]">{coverage}</p>}
+        downloadEmlHref={importedDetail.raw_available ? remoteMessageRawUrl(family, connection.id, importedDetail.id) : undefined}
         attachments={attachments}
+        hasAttachmentsFallbackLabel={importedDetail.provider_has_attachments && !attachments.length
+          ? (isZh ? '服务商提示有附件，本地未保存附件' : 'Provider reports attachments. No local copies saved.')
+          : undefined}
         attachmentsZipHref={
-          attachments.length > 1
+          attachments.length > 1 && attachments.every((att) => att.href)
             ? remoteMessageAttachmentsZipUrl(family, connection.id, importedDetail.id)
             : undefined
         }
         onDelete={canManage ? () => setPendingDeleteIds([importedDetail.id]) : undefined}
         deleteTitle={text.placeholders.deleteLocalCopy}
-        deleteDisabled={removeMessages.isPending}
+        deleteDisabled={batch.isPending}
         emptyBodyLabel={rm.noBody}
       />
     );
@@ -575,17 +610,20 @@ export function ConnectionMessagePanel({
                   <IconButton
                     title={text.shareLinks.shareMailbox}
                     disabled={shareConnection.isPending}
-                    onClick={() => shareConnection.mutate()}
+                    onClick={() => shareConnection.mutate(connection.id, {
+                      onSuccess: () => toast.success(isZh ? '远程邮箱分享链接已创建' : 'Remote connection share link created'),
+                      onError: (error) => toast.error(shareErrorMessage(error, text))
+                    })}
                   >
                     <Share2 size={15} aria-hidden="true" />
                   </IconButton>
                 ) : null}
                 <IconButton
-                  title={text.placeholders.syncHint || text.placeholders.syncNew}
-                  disabled={syncNow.isPending || (sourceMode === 'live' && messages.isFetching)}
-                  className={syncNow.isPending || (sourceMode === 'live' && messages.isFetching) ? 'is-refetching' : ''}
+                  title={refreshOnly ? text.common.refresh : text.placeholders.syncHint || text.placeholders.syncNew}
+                  disabled={refreshOnly ? messages.isFetching : syncNow.isPending}
+                  className={(refreshOnly ? messages.isFetching : syncNow.isPending) ? 'is-refetching' : ''}
                   onClick={() => {
-                    if (sourceMode === 'live') void messages.refetch();
+                    if (refreshOnly) void messages.refetch();
                     else syncNow.mutate();
                   }}
                 >
@@ -603,7 +641,9 @@ export function ConnectionMessagePanel({
                 ) : null}
               </div>
             </div>
-            {shareLink ? <OneTimeLinkCard link={shareLink} onClose={() => setShareLink(null)} /> : null}
+            {shareConnection.data && shareConnection.variables === connection.id && canManage ? (
+              <OneTimeLinkCard link={shareConnection.data} onClose={resetShare} />
+            ) : null}
           </>
         ) : (
           <div className="remote-pane-header">
@@ -670,22 +710,25 @@ export function ConnectionMessagePanel({
         </div>
 
         {/* 复选框多选批量操作栏 */}
-        {visibleCheckedCount > 0 ? (
+        {canMarkRead && visibleCheckedCount > 0 ? (
           <div className="remote-mail-bulk-bar" role="region" aria-label={isZh ? '已选邮件操作' : 'Selected mail actions'}>
             <div className="remote-mail-bulk-left">
               <button
                 type="button"
                 className={`remote-mail-checkbox ${allChecked ? 'is-checked' : ''}`}
                 aria-label={allChecked ? (isZh ? '取消全选' : 'Unselect all') : rm.selectAll}
+                disabled={batch.isPending}
                 onClick={toggleSelectAll}
               >
                 {allChecked ? <Check size={11} strokeWidth={2.8} aria-hidden="true" /> : null}
               </button>
-              <span className="remote-mail-bulk-count">
+              <span className="remote-mail-bulk-count" aria-live="polite">
                 {isZh ? `已选 ${visibleCheckedCount} 封` : `${visibleCheckedCount} selected`}
+                {overLimit && (isZh ? `，每批最多 ${REMOTE_BATCH_MAX} 封` : ` (max ${REMOTE_BATCH_MAX})`)}
               </span>
               <button
                 type="button"
+                disabled={batch.isPending}
                 className="remote-mail-bulk-clear"
                 onClick={() => setCheckedIds(new Set())}
               >
@@ -693,23 +736,21 @@ export function ConnectionMessagePanel({
               </button>
             </div>
             <div className="remote-mail-bulk-actions">
-              {(!liveIsImap || sourceMode === 'imported') ? (
-                <button
-                  type="button"
-                  className="remote-mail-bulk-btn"
-                  disabled={bulkMarkRead.isPending}
-                  onClick={() => bulkMarkRead.mutate(listIds.filter((id) => checkedIds.has(id)))}
-                >
-                  <CheckCheck size={13} aria-hidden="true" />
-                  <span>{isZh ? '标为已读' : 'Mark read'}</span>
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="remote-mail-bulk-btn"
+                disabled={batch.isPending || overLimit}
+                onClick={() => submitBatch('read', visibleIds)}
+              >
+                <CheckCheck size={13} aria-hidden="true" />
+                <span>{isZh ? '标为已读' : 'Mark read'}</span>
+              </button>
               {canManage && sourceMode === 'imported' ? (
                 <button
                   type="button"
                   className="remote-mail-bulk-btn is-danger"
-                  disabled={removeMessages.isPending}
-                  onClick={() => setPendingDeleteIds(listIds.filter((id) => checkedIds.has(id)))}
+                  disabled={batch.isPending || overLimit}
+                  onClick={() => setPendingDeleteIds(visibleIds)}
                 >
                   <Trash2 size={13} aria-hidden="true" />
                   <span>{text.common.delete}</span>
@@ -761,18 +802,18 @@ export function ConnectionMessagePanel({
                     className={`mail-row mail-row-remote ${isActive ? 'mail-row-active' : ''} ${isChecked ? 'is-checked' : ''}`}
                     role="listitem"
                   >
-                    <button
-                      type="button"
-                      className={`remote-mail-checkbox ${isChecked ? 'is-checked' : ''}`}
-                      aria-label={isChecked ? (isZh ? '取消勾选' : 'Uncheck') : (isZh ? '勾选邮件' : 'Select message')}
-                      aria-pressed={isChecked}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleChecked(id);
-                      }}
-                    >
-                      {isChecked ? <Check size={11} strokeWidth={2.8} aria-hidden="true" /> : null}
-                    </button>
+                    {canMarkRead ? (
+                      <button
+                        type="button"
+                        className={`remote-mail-checkbox ${isChecked ? 'is-checked' : ''}`}
+                        aria-label={isChecked ? (isZh ? '取消勾选' : 'Uncheck') : (isZh ? '勾选邮件' : 'Select message')}
+                        aria-pressed={isChecked}
+                        disabled={batch.isPending}
+                        onClick={() => toggleChecked(id)}
+                      >
+                        {isChecked ? <Check size={11} strokeWidth={2.8} aria-hidden="true" /> : null}
+                      </button>
+                    ) : null}
 
                     <button
                       type="button"
@@ -781,8 +822,8 @@ export function ConnectionMessagePanel({
                       onClick={() => {
                         setSelectedId(id);
                         onMobileStageChange('detail');
-                        if (!seen) {
-                          if (!isLive || !liveIsImap) markRead.mutate(id);
+                        if (!seen && canMarkRead && !batch.isPending) {
+                          markRead.mutate(id, { onError: (err) => toast.error(err.message) });
                         }
                       }}
                     >
@@ -857,6 +898,7 @@ export function ConnectionMessagePanel({
       </div>
 
       <ConfirmModal
+        key={scopeKey}
         open={Boolean(pendingDeleteIds && pendingDeleteIds.length > 0)}
         title={
           pendingDeleteIds && pendingDeleteIds.length > 1
@@ -867,11 +909,11 @@ export function ConnectionMessagePanel({
         confirmText={text.common.delete}
         cancelText={text.common.cancel}
         danger
-        confirmLoading={removeMessages.isPending}
+        confirmLoading={batch.isPending}
         onCancel={() => setPendingDeleteIds(null)}
         onConfirm={() => {
           if (pendingDeleteIds && pendingDeleteIds.length > 0) {
-            removeMessages.mutate(pendingDeleteIds);
+            submitBatch('delete', pendingDeleteIds);
           }
         }}
       />

@@ -1,5 +1,6 @@
 import { useLayoutEffect } from 'react';
-import { browserNavigation, resolvePageFromHash, trackHistoryPosition } from '../store';
+import { PUBLIC_NAV_EVENT } from '../lib/publicNav';
+import { browserNavigation, consoleLocation, trackHistoryPosition } from '../store';
 
 type TraverseEvent = Event & {
   navigationType: string;
@@ -19,13 +20,15 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
       event.returnValue = '';
     };
 
-    const allow = (url: URL) => {
+    const allow = (url: URL, remember = true) => {
       // 与 Store 使用同一份别名、编码和参数解析，过滤条件改变不算离页。
-      const samePage = url.pathname === lastUrl.pathname &&
-        resolvePageFromHash(url.hash).page === resolvePageFromHash(lastUrl.hash).page;
+      const next = consoleLocation(url);
+      const samePage = url.href === lastUrl.href || (
+        next && url.pathname === lastUrl.pathname && next.page === consoleLocation(lastUrl)?.page
+      );
       if (!samePage && !window.confirm(message)) return false;
       // 同一次跳转的 popstate 和 hashchange 不再重复询问。
-      lastUrl = url;
+      if (remember) lastUrl = url;
       return true;
     };
 
@@ -36,17 +39,23 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
     };
 
     const handleNavigation = (event: Event) => {
-      const nextUrl = new URL(window.location.href);
-      const request = event.type === 'jovemail:before-page-change';
+      const target = event.type === 'jovemail:before-page-change' ? (event as CustomEvent<string>).detail : '';
+      const nextUrl = new URL(target || window.location.href, window.location.href);
+      const request = Boolean(target);
       if (restoring) {
         // 返回草稿页之前，拦住被拒目标随后到达的 hashchange 和并发切页请求。
         if (request) event.preventDefault();
-        if (nextUrl.href === lastUrl.href) restoring = false;
+        if (!request && nextUrl.href === lastUrl.href) restoring = false;
         event.stopImmediatePropagation();
         return;
       }
-      if (request) nextUrl.hash = (event as CustomEvent<string>).detail;
-      if (allow(nextUrl)) {
+      // 公开跳转和退出登录要等实际写入历史后再更新位置，失败时仍停留在原草稿。
+      if (event.type === PUBLIC_NAV_EVENT) {
+        lastUrl = nextUrl;
+        lastPosition = trackHistoryPosition();
+        return;
+      }
+      if (allow(nextUrl, !request || target.startsWith('#'))) {
         if (!request) lastPosition = trackHistoryPosition(event);
         return;
       }
@@ -70,7 +79,7 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
     };
 
     // 捕获阶段先于 Store、App 和表格的普通监听器执行。
-    const events = ['jovemail:before-page-change', 'popstate', 'hashchange', 'jovemail:hash-search-change'];
+    const events = ['jovemail:before-page-change', PUBLIC_NAV_EVENT, 'popstate', 'hashchange', 'jovemail:hash-search-change'];
     navigation?.addEventListener('navigate', handleTraverse);
     window.addEventListener('beforeunload', handleBeforeUnload);
     for (const type of events) window.addEventListener(type, handleNavigation, true);

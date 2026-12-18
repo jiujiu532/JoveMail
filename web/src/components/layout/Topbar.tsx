@@ -11,7 +11,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useBrowserNotification } from '../../hooks/useBrowserNotification';
 import { useVisibilityChange } from '../../hooks/useVisibilityChange';
 import { MOBILE_NAVIGATION_QUERY } from '../../lib/navigationBreakpoint';
-import { navigatePublic } from '../../lib/publicNav';
+import { navigatePublic, requestPageChange } from '../../lib/publicNav';
 import { clearUserSession } from '../../lib/queryClient';
 import { queryKeys } from '../../lib/queryKeys';
 import { sseStream } from '../../lib/sse';
@@ -65,7 +65,7 @@ export function Topbar({
   const userName = displayName(user);
   const userSubtitle = displaySubtitle(user) || roleText(user.role, text);
   const accountTitle = `${userName} · ${roleText(user.role, text)}`;
-  const breadcrumb = getPageBreadcrumb(page, text);
+  const breadcrumb = getPageBreadcrumb(page, text, user);
   const { notify } = useBrowserNotification();
   const awayMailRef = useRef(awayMailCount);
   const awayAnnRef = useRef(awayAnnouncementCount);
@@ -90,7 +90,7 @@ export function Topbar({
     },
     onSuccess: () => {
       clearUserSession(queryClient);
-      navigatePublic('/home');
+      navigatePublic('/home', { sessionEnded: true });
     }
   });
 
@@ -318,9 +318,9 @@ export function Topbar({
                   type="button"
                   role="menuitem"
                   onClick={() => {
+                    if (!navigatePublic('/home')) return;
                     setAccountOpen(false);
                     clearPendingGetRequests();
-                    navigatePublic('/home');
                   }}
                 >
                   <Home size={15} />
@@ -332,7 +332,9 @@ export function Topbar({
                   type="button"
                   role="menuitem"
                   disabled={logout.isPending}
-                  onClick={() => logout.mutate()}
+                  onClick={() => {
+                    if (requestPageChange('/home')) logout.mutate();
+                  }}
                 >
                   <LogOut size={15} />
                   <span>{text.settings.logout}</span>

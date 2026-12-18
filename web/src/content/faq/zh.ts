@@ -77,9 +77,9 @@ export const faqSectionsZh: FaqSection[] = [
       {
         id: 'mailboxes-public-vs-private',
         question: '公开域名邮箱和私有域名邮箱有何不同？',
-        answer: `公开域由实例策略共享，创建会计入账号的 **每日公开邮箱额度**（控制台和 API Key 都算）。
+        answer: `公共域和私有域共用账号的持有、每日新建和单批上限，网页与 API Key 共用额度。
 
-私有域是你自己验证的域，不受该日额影响，但仍受邮箱总数等套餐上限约束。`
+私有域建箱免费。公共域可选择仅套餐、仅余额或套餐优先再由余额补差。套餐抵扣每月 1 日重置。`
       },
       {
         id: 'mailboxes-reuse',
@@ -142,7 +142,7 @@ API Key 可以：第一方收信、\`generate-email\`（可带 \`share=true\`）
       {
         id: 'api-keys-quota',
         question: 'API 额度如何计算？',
-        answer: `套餐含 API 日 / 月调用、密钥数量等。响应里可能带 \`usage\`。公开域名邮箱创建另走账号日额，与 Key 调用次数分开。
+        answer: `套餐含 API 日 / 月调用、密钥数量等。响应里可能带 \`usage\`。所有 Key 共用账号日月额度和 API 次数钱包。计次接口成功查询或受理一次计 1 次，空结果和批量也一样。网页操作不计 API 次数。
 
 超限 HTTP 429，\`code=QUOTA_EXHAUSTED\`。`
       }
@@ -187,12 +187,12 @@ API Key 可以：第一方收信、\`generate-email\`（可带 \`share=true\`）
       {
         id: 'billing-429',
         question: '提示额度用完怎么办？',
-        answer: `操作返回 429，\`code=QUOTA_EXHAUSTED\`，带当前维度的 used / limit 和重置时间。可等待重置（公开邮箱等按 **本地自然日**），或登录后升级套餐。升级链接指向 \`#/pricing\`。`
+        answer: `操作返回 429，\`code=QUOTA_EXHAUSTED\`，带当前维度的 used / limit 和重置时间。可等待重置（域名邮箱新建量按 **站点本地自然日** 重置），或登录后升级套餐。升级链接指向 \`#/pricing\`。`
       },
       {
         id: 'billing-public-mailbox-daily',
         question: '为什么私有域还能建、公开域不能建？',
-        answer: `每日公开邮箱额度只约束公开域上的创建；私有域不走这项日额，但仍受邮箱总数等其它维度限制。`
+        answer: `私有域建箱免费。公共域可能因暂停供应或仅套餐模式下本月抵扣不足而无法购买。余额支付仍受持有和每日新建上限约束。`
       }
     ]
   },

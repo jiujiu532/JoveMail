@@ -10,6 +10,11 @@ import { navigatePublic } from './publicNav';
 const SESSION_EXPIRED_MESSAGE = 'Session expired. Please sign in again.';
 const DEFAULT_ERROR_MESSAGE = 'Request failed. Please try again.';
 const AUTH_PROBE_QUERY_KEY = ['me'] as const;
+const SHARE_QUERY_ROOTS = new Set([
+  'shared-resource',
+  'shared-mailbox-messages',
+  'shared-mailbox-message',
+]);
 
 /**
  * 登出/会话过期时默认清空全部 query cache，仅保留下列公共/匿名面。
@@ -21,9 +26,7 @@ const PUBLIC_QUERY_ROOTS = new Set([
   'login-settings',
   'register-captcha',
   'oauth-providers',
-  'shared-resource',
-  'shared-mailbox-messages',
-  'shared-mailbox-message',
+  ...SHARE_QUERY_ROOTS,
   'api-openapi-json',
   'api-docs-md',
   'public-stats'
@@ -61,6 +64,10 @@ export function createAppQueryClient() {
 }
 
 function handleQueryError(error: unknown, queryClient: QueryClient, queryKey: readonly unknown[]) {
+  // 公开分享的访问错误由分享页提示重新输入，不能终止控制台会话或上报输入内容。
+  const [root] = queryKey;
+  if (typeof root === 'string' && SHARE_QUERY_ROOTS.has(root) && error instanceof ApiError &&
+    (error.status === 401 || error.status === 403)) return;
   if (handleAuthProbeUnauthorized(error, queryClient, queryKey)) return;
   if (handleAuthError(error, queryClient)) return;
   // Non-auth query errors are reported globally. Noise is filtered in captureException.
@@ -95,7 +102,7 @@ export function expireUserSession(queryClient: QueryClient) {
 
   if (typeof window !== 'undefined' && !isAuthPathname(window.location.pathname)) {
     // 公共页用 pathname；#/login 写在 /faq 上会被公共短路吃掉，登录打不开。
-    navigatePublic('/login');
+    navigatePublic('/login', { sessionEnded: true });
   }
 }
 

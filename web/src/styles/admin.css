@@ -136,7 +136,7 @@
   font-size: 0.84rem;
 }
 
-/* 6 张 KPI 卡片默认 3×2 均衡工整，宽屏 ≥1540px 切 6 列，平板 2 列，窄屏 1 列 */
+/* 概览默认 3 列，宽屏 5 列，平板 2 列，窄屏 1 列 */
 .admin-dashboard-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -146,7 +146,7 @@
 
 @media (min-width: 1540px) {
   .admin-dashboard-metrics {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
@@ -1303,7 +1303,7 @@ button.admin-summary-metric {
   font-size: 0.82rem;
 }
 
-/* 紧凑型多列平台/平面开关卡片网格（响应式 1 / 2 / 3 列） */
+/* 域名和高级邮箱开关在窄屏单列显示 */
 .ops-toggle-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1481,91 +1481,6 @@ button.admin-summary-metric {
   font-size: 0.875rem;
 }
 
-/* 公共邮箱源紧凑配置清单：单容器细线分行，彻底告别 5 个臃肿大卡片 */
-.ops-source-table {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.ops-source-table-head {
-  display: none;
-}
-
-.ops-source-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.55rem 0.75rem;
-  align-items: center;
-  padding: 0.72rem 1.1rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  background: transparent;
-  transition: background-color 150ms ease;
-}
-
-.ops-source-row:first-of-type {
-  border-top: 0;
-}
-
-.ops-source-row:hover {
-  background: color-mix(in srgb, var(--soft) 32%, transparent);
-}
-
-.ops-source-row.is-dirty {
-  background: color-mix(in srgb, var(--warn) 6%, transparent);
-}
-
-.ops-source-identity {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  min-width: 0;
-}
-
-.ops-source-name-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.2rem;
-  min-width: 0;
-}
-
-.ops-source-title-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-}
-
-.ops-source-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--foreground);
-  line-height: 1.25;
-}
-
-.ops-source-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.ops-source-mobile-label {
-  font-size: 0.74rem;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.ops-source-save {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.4rem;
-  flex-shrink: 0;
-}
-
 .ops-json {
   width: 100%;
   min-height: 8.5rem;
@@ -1586,51 +1501,6 @@ button.admin-summary-metric {
 @media (min-width: 720px) {
   .ops-form-grid-2 {
     grid-template-columns: repeat(2, minmax(7rem, 11rem));
-  }
-
-  .ops-source-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ops-source-identity,
-  .ops-source-save {
-    grid-column: 1 / -1;
-  }
-}
-
-@media (min-width: 1080px) {
-  .ops-source-table-head {
-    display: grid;
-    grid-template-columns: minmax(11.5rem, 1.15fr) minmax(8.5rem, 0.9fr) minmax(11rem, 1.15fr) minmax(9.5rem, 1fr) minmax(5.25rem, auto);
-    gap: 0.75rem;
-    align-items: center;
-    padding: 0.52rem 1.1rem;
-    border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-    background: color-mix(in srgb, var(--soft) 28%, var(--panel));
-    color: var(--muted);
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-
-  .ops-source-row {
-    grid-template-columns: minmax(11.5rem, 1.15fr) minmax(8.5rem, 0.9fr) minmax(11rem, 1.15fr) minmax(9.5rem, 1fr) minmax(5.25rem, auto);
-    gap: 0.75rem;
-    padding: 0.62rem 1.1rem;
-  }
-
-  .ops-source-identity,
-  .ops-source-save {
-    grid-column: auto;
-  }
-
-  .ops-source-mobile-label {
-    display: none;
-  }
-}
-
-@media (min-width: 1040px) {
-  .ops-toggle-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -2254,7 +2124,7 @@ button.admin-summary-metric {
 }
 
 /* ============================================================================
-   统一「邮件供给」单页工作台（DawmUI 三分区清爽排布 + 渐进式披露预设厂商）
+   邮件供给工作台（渠道配置与号池库存）
    ============================================================================ */
 
 .supply-unified-stack {
@@ -2357,20 +2227,6 @@ button.admin-summary-metric {
   flex: 0 0 auto;
 }
 
-.supply-section-count {
-  display: inline-flex;
-  align-items: center;
-  height: 1.25rem;
-  padding: 0 0.45rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--soft) 85%, var(--panel));
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.69rem;
-  font-weight: 600;
-  line-height: 1;
-}
-
 .supply-section-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2382,11 +2238,6 @@ button.admin-summary-metric {
   display: grid;
   gap: 0.85rem;
   padding: 0.95rem 1.1rem 1.05rem;
-}
-
-.supply-section-body.is-flush {
-  gap: 0;
-  padding: 0;
 }
 
 /* 高级号池核心厂商：单容器细线紧凑行列表（Gmail / Outlook 合计仅 ~108px，无空旷大框） */

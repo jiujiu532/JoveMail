@@ -153,7 +153,7 @@
   padding-inline: 1.1rem;
 }
 
-/* 桌面端收件工作区与三段式锁高台账页（域名邮箱 / 高级邮箱 / 公共邮箱 / 远程工作区 / 外部邮箱 / 分享链接 / API 密钥 / Webhooks）锁死视口高度，仅中间数据区局部滚动 */
+/* 桌面端收件工作区与三段式锁高台账页（域名邮箱 / 高级邮箱 / 远程工作区 / 外部邮箱 / 分享链接 / API 密钥 / Webhooks）锁死视口高度，仅中间数据区局部滚动 */
 @media (min-width: 1024px) {
   .app-inset-content:has(.remote-workspace-page),
   .app-inset-content:has(.inbox-layout),

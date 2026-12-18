@@ -70,7 +70,7 @@ describe('Console page lifetime', () => {
   async function render(page: Page, role = user.role) {
     useAppStore.setState({ page, language: 'zh-CN' });
     await act(async () => {
-      root.render(<QueryClientProvider client={client}><Console user={{ ...user, role }} /></QueryClientProvider>);
+      root.render(<QueryClientProvider client={client}><Console user={{ ...user, role, is_root: role === 'admin' }} /></QueryClientProvider>);
     });
     await act(() => vi.dynamicImportSettled());
   }

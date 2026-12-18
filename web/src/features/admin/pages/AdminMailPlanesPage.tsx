@@ -19,7 +19,6 @@ export function AdminMailPlanesPage({ embedded = false }: { embedded?: boolean }
   const saved = {
     domain_enabled: planes.data?.domain_enabled,
     advanced_enabled: planes.data?.advanced_enabled,
-    public_enabled: planes.data?.public_enabled,
     domain_buy_min: planes.data?.domain_buy_min,
     domain_buy_max: planes.data?.domain_buy_max,
     domain_ttl_min_hours: planes.data?.domain_ttl_min_hours,
@@ -38,8 +37,7 @@ export function AdminMailPlanesPage({ embedded = false }: { embedded?: boolean }
 
   const switches = [
     ['domain_enabled', labels.domainPlane],
-    ['advanced_enabled', labels.advancedPlane],
-    ['public_enabled', labels.publicPlane]
+    ['advanced_enabled', labels.advancedPlane]
   ] as const;
   const limits = [
     ['domain_buy_min', labels.domainBuyMin, 1],
@@ -135,7 +133,6 @@ export function AdminMailPlanesPage({ embedded = false }: { embedded?: boolean }
                     </div>
                     <p className="ops-toggle-card-desc">
                       {key === 'domain_enabled' ? labels.domainPlaneDesc : null}
-                      {key === 'public_enabled' ? labels.publicPlaneDesc : null}
                       {key === 'advanced_enabled' && (
                         <>
                           {verified && (saved.advanced_enabled ? labels.advancedOpen : labels.advancedClosed)}{' '}

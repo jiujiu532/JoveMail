@@ -6,6 +6,7 @@ import type { PaginatedResponse } from '../../api';
 import type { WebhookEditorTarget, WebhookEndpointDTO, WebhookPendingAction, WebhookPendingTarget } from './types';
 import {
   deleteWebhook,
+  isWebhookEnabled,
   useDeleteWebhookMutation,
   useRotateWebhookSecretMutation,
   useTestWebhookMutation,
@@ -69,7 +70,7 @@ export function WebhooksFeature() {
     let scopeDomainCount = 0;
     let scopeMailboxCount = 0;
     for (const endpoint of endpoints) {
-      if (endpoint.enabled) enabledCount += 1;
+      if (isWebhookEnabled(endpoint)) enabledCount += 1;
       const failures = endpoint.failure_count || 0;
       totalFailures += failures;
       if (failures > 0) failedEndpoints += 1;
@@ -95,48 +96,16 @@ export function WebhooksFeature() {
     : false;
 
   const toggle = useToggleWebhookMutation({
-    onMutate: (endpoint) => {
-      const listKey = webhookKeys.list(page, rowsPerPage);
-      queryClient.setQueryData<PaginatedResponse<WebhookEndpointDTO>>(listKey, (current) =>
-        current
-          ? {
-              ...current,
-              items: current.items.map((item) =>
-                item.id === endpoint.id ? { ...item, enabled: !endpoint.enabled } : item
-              )
-            }
-          : current
-      );
-      void queryClient.cancelQueries({ queryKey: listKey });
-    },
-    onSuccess: (updated, endpoint) => {
-      const listKey = webhookKeys.list(page, rowsPerPage);
-      queryClient.setQueryData<PaginatedResponse<WebhookEndpointDTO>>(listKey, (current) =>
-        current
-          ? {
-              ...current,
-              items: current.items.map((item) =>
-                item.id === endpoint.id ? { ...item, ...(updated || {}) } : item
-              )
-            }
-          : current
+    onSuccess: async (updated) => {
+      await queryClient.cancelQueries({ queryKey: webhookKeys.all });
+      // 服务端启用时会省略 disabled_at，整行替换才能去掉旧值。
+      queryClient.setQueriesData<PaginatedResponse<WebhookEndpointDTO>>({ queryKey: webhookKeys.all }, (current) =>
+        current && { ...current, items: current.items.map((item) => item.id === updated.id ? updated : item) }
       );
       toast.success(text.webhooks.saved);
     },
-    onError: (error, endpoint) => {
-      const listKey = webhookKeys.list(page, rowsPerPage);
-      queryClient.setQueryData<PaginatedResponse<WebhookEndpointDTO>>(listKey, (current) =>
-        current
-          ? {
-              ...current,
-              items: current.items.map((item) =>
-                item.id === endpoint.id ? { ...item, enabled: endpoint.enabled } : item
-              )
-            }
-          : current
-      );
-      toast.error(error.message);
-    }
+    onError: () => toast.error(isZh ? '启停结果未确认，请刷新核对。' : 'State change not confirmed. Refresh to check.'),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: webhookKeys.all })
   });
   const rotate = useRotateWebhookSecretMutation({
     onSuccess: (data) => {
@@ -148,11 +117,27 @@ export function WebhooksFeature() {
     onError: (error) => toast.error(error.message)
   });
   const test = useTestWebhookMutation({
-    onSuccess: (_data, endpoint) => {
-      queryClient.invalidateQueries({ queryKey: webhookKeys.deliveriesRoot(endpoint.id) });
-      toast.success(text.webhooks.testQueued);
+    onSuccess: async (delivery, endpoint) => {
+      const queryKey = webhookKeys.deliveriesRoot(endpoint.id);
+      await queryClient.cancelQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey });
+      toast.message(text.webhooks.testQueued, {
+        description: `${endpoint.name} · ${delivery.id}`,
+        action: { label: text.webhooks.deliveries, onClick: () => setDeliveriesTarget(endpoint) }
+      });
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => {
+      void queryClient.invalidateQueries({ queryKey: webhookKeys.all });
+      if (error.message === 'webhooks disabled') {
+        toast.error(isZh ? '站点已停用 Webhook，测试未入队。' : 'Webhooks are disabled for this site. No test was queued.');
+      } else if (error.message === 'endpoint disabled') {
+        toast.error(isZh ? '请先启用此端点再测试' : 'Enable this endpoint before testing');
+      } else if ('httpStatus' in error && error.httpStatus === 429) {
+        toast.error(isZh ? '达到请求或投递上限，请稍后再试。' : 'Request or delivery limit reached. Try again later.');
+      } else {
+        toast.error(isZh ? '未确认测试是否入队，请先核对投递记录。' : 'Queue status unknown. Check deliveries before trying again.');
+      }
+    }
   });
   const remove = useDeleteWebhookMutation({
     onSuccess: () => {
@@ -233,7 +218,7 @@ export function WebhooksFeature() {
 
         <div className="console-list-body">
           {oneTimeSecret && <WebhookSecretCard endpoint={oneTimeSecret} onClose={() => setOneTimeSecret(null)} />}
-          <div className="table-summary-strip" aria-label={isZh ? 'Webhooks 指标概览' : 'Webhooks summary'}>
+          {webhooks.isSuccess && <div className="table-summary-strip" aria-label={isZh ? 'Webhooks 指标概览' : 'Webhooks summary'}>
             <div className="table-summary-card">
               <div className="table-summary-head">
                 <span className="table-summary-label">{isZh ? '端点总数' : 'Total Endpoints'}</span>
@@ -262,7 +247,7 @@ export function WebhooksFeature() {
             </div>
             <div className="table-summary-card">
               <div className="table-summary-head">
-                <span className="table-summary-label">{isZh ? '累计失败' : 'Total Failures'}</span>
+                <span className="table-summary-label">{isZh ? '连续失败' : 'Consecutive failures'}</span>
                 <span className="table-summary-icon" data-tone={summary.totalFailures > 0 ? 'bad' : 'good'} aria-hidden="true">
                   <AlertTriangle size={15} />
                 </span>
@@ -273,7 +258,7 @@ export function WebhooksFeature() {
               <div className="table-summary-meta">
                 {summary.failedEndpoints > 0
                   ? (isZh ? `${summary.failedEndpoints} 个端点异常` : `${summary.failedEndpoints} affected`)
-                  : (isZh ? '投递健康' : 'All healthy')}
+                  : (isZh ? '当前页无连续失败' : 'No current failures on this page')}
               </div>
             </div>
             <div className="table-summary-card">
@@ -292,11 +277,20 @@ export function WebhooksFeature() {
                   : `Dom ${summary.scopeDomainCount} · Box ${summary.scopeMailboxCount}`}
               </div>
             </div>
-          </div>
+          </div>}
 
           {webhooks.isError ? (
             <div className="console-list-table-box">
-              <EmptyState variant="table" tone="error" label={webhooks.error.message} />
+              <EmptyState
+                variant="table"
+                tone="error"
+                label={isZh ? '无法读取端点状态，请重试。' : 'Could not load endpoint status. Try again.'}
+                action={
+                  <Button size="sm" variant="secondary" onClick={() => void webhooks.refetch()} loading={webhooks.isFetching}>
+                    {text.common.retry}
+                  </Button>
+                }
+              />
             </div>
           ) : (
             <WebhooksTable
@@ -348,7 +342,16 @@ export function WebhooksFeature() {
           }}
         />
       )}
-      {deliveriesTarget && <WebhookDeliveriesDialog endpoint={deliveriesTarget} onClose={() => setDeliveriesTarget(null)} />}
+      {deliveriesTarget && (
+        <WebhookDeliveriesDialog
+          key={deliveriesTarget.id}
+          endpoint={deliveriesTarget}
+          onClose={() => {
+            setDeliveriesTarget(null);
+            void queryClient.invalidateQueries({ queryKey: webhookKeys.all });
+          }}
+        />
+      )}
       <ConfirmModal
         open={Boolean(rotateTarget)}
         title={text.webhooks.rotateSecret}

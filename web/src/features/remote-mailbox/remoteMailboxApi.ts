@@ -1,11 +1,12 @@
 import {
   api,
   postJSON,
+  type AdvancedCatalogItem,
   type AdvancedPurchaseResult,
-  type MessageDetail,
   type MessageSummary,
   type PaginatedResponse
 } from '../../api';
+import type { ApiSchema } from '../../lib/openapiClient';
 import { currentText } from '../../locales';
 import { streamRemoteRefreshJob, type StreamRemoteRefreshJobHandlers } from './refreshJobStream';
 import {
@@ -41,8 +42,9 @@ export const remoteMailboxKeys = {
   refreshLogs: (family: RemoteFamily, jobId: number) => ['remote-refresh-logs', family, jobId] as const,
   autoAuthJobs: (family: RemoteFamily) => ['remote-auto-auth-jobs', family] as const,
   autoAuthJob: (family: RemoteFamily, jobId: number) => ['remote-auto-auth-job', family, jobId] as const,
-  adminInventory: (filters?: { family?: string; page?: number; perPage?: number }) =>
-    ['admin-remote-inventory', filters?.family ?? '', filters?.page ?? 1, filters?.perPage ?? 20] as const,
+  adminPools: (family: RemoteFamily, page: number) => ['admin-remote-pools', family, page] as const,
+  adminInventory: (filters?: { family?: string; page?: number; perPage?: number; pool_id?: number }) =>
+    ['admin-remote-inventory', filters?.family ?? '', filters?.page ?? 1, filters?.perPage ?? 20, filters?.pool_id ?? null] as const,
   adminInventoryMessages: (connectionId: number, page?: number) =>
     ['admin-remote-inventory-messages', connectionId, page ?? 1] as const
 };
@@ -176,13 +178,14 @@ export function deleteRemoteConnection(family: RemoteFamily, id: number) {
 }
 
 export function syncRemoteConnection(family: RemoteFamily, id: number) {
-  return postJSON(`/api/remote-connections/${id}/sync?family=${encodeURIComponent(family)}`, {});
+  return postJSON<ApiSchema<'RemoteSyncResult'>>(`/api/remote-connections/${id}/sync?family=${encodeURIComponent(family)}`, {});
 }
 
 export function listRemoteMessages(
   family: RemoteFamily,
   connectionId: number,
-  filters?: { q?: string; from?: string; subject?: string; page?: number; perPage?: number }
+  filters?: { q?: string; from?: string; subject?: string; page?: number; perPage?: number },
+  signal?: AbortSignal
 ) {
   const params = new URLSearchParams({ family });
   if (filters?.q) params.set('q', filters.q);
@@ -191,7 +194,7 @@ export function listRemoteMessages(
   if (filters?.page) params.set('page', String(filters.page));
   if (filters?.perPage) params.set('per_page', String(filters.perPage));
   return api<MessageSummary[] | { items: MessageSummary[]; page: number; per_page: number; total: number; total_pages: number }>(
-    `/api/remote-connections/${connectionId}/messages?${params.toString()}`
+    `/api/remote-connections/${connectionId}/messages?${params.toString()}`, { signal }
   );
 }
 
@@ -214,7 +217,8 @@ export type LiveRemoteMessage = {
 export function listRemoteLiveMessages(
   family: RemoteFamily,
   connectionId: number,
-  filters?: { folder?: string; q?: string; from?: string; subject?: string; skip?: number; top?: number }
+  filters?: { folder?: string; q?: string; from?: string; subject?: string; skip?: number; top?: number },
+  signal?: AbortSignal
 ) {
   const params = new URLSearchParams({ family });
   if (filters?.folder) params.set('folder', filters.folder);
@@ -224,20 +228,20 @@ export function listRemoteLiveMessages(
   if (filters?.skip != null) params.set('skip', String(filters.skip));
   if (filters?.top != null) params.set('top', String(filters.top));
   return api<{ connection_id: number; folder: string; source: string; messages: LiveRemoteMessage[] }>(
-    `/api/remote-connections/${connectionId}/live-messages?${params.toString()}`
+    `/api/remote-connections/${connectionId}/live-messages?${params.toString()}`, { signal }
   );
 }
 
 export function bulkMarkRemoteMessagesRead(family: RemoteFamily, connectionId: number, messageIds: string[]) {
-  return postJSON<{ updated: number }>(
+  return postJSON<ApiSchema<'RemoteBulkReadResult'>>(
     `/api/remote-connections/${connectionId}/messages/bulk-read?family=${encodeURIComponent(family)}`,
     { message_ids: messageIds }
   );
 }
 
-export function getRemoteMessage(family: RemoteFamily, connectionId: number, messageId: string) {
-  return api<MessageDetail>(
-    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}?family=${encodeURIComponent(family)}`
+export function getRemoteMessage(family: RemoteFamily, connectionId: number, messageId: string, signal?: AbortSignal) {
+  return api<ApiSchema<'RemoteCopyDetail'>>(
+    `/api/remote-connections/${connectionId}/messages/${encodeURIComponent(messageId)}?family=${encodeURIComponent(family)}`, { signal }
   );
 }
 
@@ -265,9 +269,9 @@ export type RemoteLiveAttachment = {
   is_inline?: boolean;
 };
 
-export function listRemoteLiveAttachments(family: RemoteFamily, connectionId: number, providerMessageId: string) {
+export function listRemoteLiveAttachments(family: RemoteFamily, connectionId: number, providerMessageId: string, signal?: AbortSignal) {
   return api<{ attachments?: RemoteLiveAttachment[]; items?: RemoteLiveAttachment[] } | RemoteLiveAttachment[]>(
-    `/api/remote-connections/${connectionId}/live-messages/${encodeURIComponent(providerMessageId)}/attachments?family=${encodeURIComponent(family)}`
+    `/api/remote-connections/${connectionId}/live-messages/${encodeURIComponent(providerMessageId)}/attachments?family=${encodeURIComponent(family)}`, { signal }
   );
 }
 
@@ -308,20 +312,52 @@ export function deleteRemoteMessage(family: RemoteFamily, connectionId: number, 
   );
 }
 
-export function purchaseAdvancedCatalog(body: { family: 'outlook'; count: number }) {
-  return postJSON<AdvancedPurchaseResult>('/api/advanced-catalog/purchase', body);
+// 租金由服务端按会员计算，缺价、零价或缺少固定租期均不能确认。
+export function validRentalQuote(row: AdvancedCatalogItem) {
+  return [row.unit_cents, row.amount_cents, row.lease_hours].every((value) => Number.isSafeInteger(value) && value > 0) &&
+    Number.isSafeInteger(row.discount_bps) && row.discount_bps >= 0 && row.discount_bps < 10_000 &&
+    row.amount_cents <= row.unit_cents && (row.discount_bps > 0 || row.amount_cents === row.unit_cents);
 }
 
-export type PullAllRemoteMessagesResult = {
-  imported: number;
-  stopped_reason?: string;
+export type AdvancedPurchase = {
+  family: 'outlook';
+  count: number;
+  terms_version: string;
+  request_id: string;
+  expected_cents: number;
+  expected_hours: number;
 };
+
+export function purchaseAdvancedCatalog({ family, count, terms_version, request_id, expected_cents, expected_hours }: AdvancedPurchase) {
+  // 仅提交类型、数量和本次确认依据，不允许指定地址、号池或历史租约。
+  return postJSON<AdvancedPurchaseResult>('/api/advanced-catalog/purchase', {
+    family, count, terms_version, request_id, expected_cents, expected_hours
+  });
+}
+
+export type PullAllRemoteMessagesResult = ApiSchema<'RemotePullAllResult'>;
 
 export function pullAllRemoteMessages(family: RemoteFamily, connectionId: number) {
   return postJSON<PullAllRemoteMessagesResult>(
     `/api/remote-connections/${connectionId}/pull-all?family=${encodeURIComponent(family)}`,
     {}
   );
+}
+
+export type AdminRemotePool = {
+  id: number;
+  family: string;
+  name: string;
+  enabled: boolean;
+};
+
+export function listAdminRemotePools(family: RemoteFamily, page: number) {
+  const params = new URLSearchParams({ family, page: String(page), per_page: '20' });
+  return api<PaginatedResponse<AdminRemotePool>>(`/api/admin/remote-pools?${params}`);
+}
+
+export function createAdminRemotePool(family: 'outlook', name: string) {
+  return postJSON<AdminRemotePool>('/api/admin/remote-pools', { family, name, enabled: true });
 }
 
 export type AdminRemoteInventoryItem = {
@@ -342,6 +378,7 @@ export type AdminRemoteInventoryItem = {
   assignment_id?: number | null;
   assignment_status?: string;
   assigned_at?: string | null;
+  expires_at?: string | null;
   created_at?: string;
   updated_at?: string;
 };
@@ -365,6 +402,16 @@ export function listAdminRemoteInventory(filters?: {
   return api<PaginatedResponse<AdminRemoteInventoryItem>>(
     `/api/admin/remote-inventory${query ? `?${query}` : ''}`
   );
+}
+
+export type InventoryAction = 'return' | 'revoke' | 'release';
+
+export function updateAdminRemoteInventory(
+  row: Pick<AdminRemoteInventoryItem, 'id' | 'access_generation'>,
+  action: InventoryAction
+) {
+  const body = { access_generation: row.access_generation };
+  return postJSON<AdminRemoteInventoryItem>(`/api/admin/remote-inventory/${row.id}/${action}`, body);
 }
 
 export function listAdminRemoteInventoryMessages(
@@ -430,7 +477,8 @@ export function createRemoteRefreshJob(input: CreateRemoteRefreshJobInput) {
     only_failed: Boolean(input.only_failed),
     concurrency: input.concurrency
   };
-  if (input.connection_ids && input.connection_ids.length > 0) {
+  // 显式选择为空时也要交给服务端校验，不能改写为全量刷新。
+  if (input.connection_ids !== undefined) {
     body.connection_ids = input.connection_ids;
   }
   return postJSON<RemoteRefreshJob>('/api/remote-connections/refresh-jobs', body).then((job) => {
@@ -484,14 +532,16 @@ export function stopRemoteRefreshJob(family: RemoteFamily, jobId: number) {
 
 export function listRemoteRefreshLogs(
   family: RemoteFamily,
-  filters?: { jobId?: number; status?: string; limit?: number }
+  filters?: { jobId?: number; status?: string; limit?: number; beforeId?: number },
+  signal?: AbortSignal
 ) {
   const params = familyQuery(family, {
     job_id: filters?.jobId,
     status: filters?.status,
+    before_id: filters?.beforeId,
     limit: filters?.limit
   });
-  return api<RemoteRefreshLog[]>(`/api/remote-connections/refresh-logs?${params.toString()}`);
+  return api<RemoteRefreshLog[]>(`/api/remote-connections/refresh-logs?${params.toString()}`, { signal });
 }
 
 export function subscribeRemoteRefreshJobStream(

@@ -6,6 +6,7 @@ import { ConfirmModal, DataTable, IconButton, InfoTip, PaginationControls, Segme
 import type { DataTableColumn, DataTableRow } from '../../../components/shared';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
+import { useAppStore } from '../../../store';
 import { useText } from '../../../locales';
 import { kickAdminSiteDomain, listAdminSiteDomains } from '../../donate/api';
 import type { AdminSiteDomainItem } from '../../donate/types';
@@ -17,6 +18,10 @@ type OriginFilter = 'all' | 'site' | 'user';
 
 export function AdminSiteDomainsPage() {
   const text = useText();
+  const zh = useAppStore((s) => s.language) === 'zh-CN';
+  const supplyHint = zh
+    ? '移出仅停止公共建箱，保留登记和已有邮箱、邮件及已获奖励，不记违规。'
+    : 'Removal stops new public allocations. It preserves registration, existing mailboxes, mail and earned rewards without a violation.';
   const queryClient = useQueryClient();
   const [origin, setOrigin] = useState<OriginFilter>('all');
   const [q, setQ] = useState('');
@@ -36,7 +41,7 @@ export function AdminSiteDomainsPage() {
   const kick = useMutation({
     mutationFn: (id: number) => kickAdminSiteDomain(id),
     onSuccess: () => {
-      toast.success(text.adminSiteDomains.kicked);
+      toast.success(zh ? '已移出公共供应池' : 'Removed from public supply');
       setKicking(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.admin.siteDomainsRoot });
       queryClient.invalidateQueries({ queryKey: queryKeys.donate.me });
@@ -61,7 +66,7 @@ export function AdminSiteDomainsPage() {
     if (stage === 'junior') return <span className="mail-inline-chip">{text.donate.stageJunior}</span>;
     if (stage === 'middle') return <span className="mail-inline-chip">{text.donate.stageMiddle}</span>;
     if (stage === 'senior') return <span className="mail-inline-chip">{text.donate.stageSenior}</span>;
-    return <span className="text-xs text-[var(--muted)]">—</span>;
+    return <span className="text-xs text-[var(--muted)]">{stage || '—'}</span>;
   };
 
   const columns: DataTableColumn[] = [
@@ -89,7 +94,7 @@ export function AdminSiteDomainsPage() {
       <span key="mx" className={`status-pill ${row.mx_verified ? 'status-ok' : 'status-bad'}`}>
         {row.mx_verified ? text.common.yes : text.common.no}
       </span>,
-      <span key="health">{healthBadge(row.health)}</span>,
+      <span key="health">{row.pool_membership === 'suspended' ? (zh ? '暂停供应' : 'Supply paused') : healthBadge(row.health)}</span>,
       <span key="wildcard" className={`status-pill ${row.wildcard_enabled ? 'status-ok' : ''}`}>
         {row.wildcard_enabled ? text.common.yes : text.common.no}
       </span>,
@@ -98,7 +103,7 @@ export function AdminSiteDomainsPage() {
       row.donated_at ? relativeTime(row.donated_at) : '—',
       <span key="stage">{stageLabel(row.stage)}</span>,
       <button key="kick" className="btn-ghost" type="button" onClick={() => setKicking(row)}>
-        {text.adminSiteDomains.kick}
+        {zh ? '移出' : 'Remove'}
       </button>
     ]
   }));
@@ -109,7 +114,7 @@ export function AdminSiteDomainsPage() {
         <Globe2 size={18} />
       </span>
       <p className="external-empty-title">{text.adminSiteDomains.empty}</p>
-      <p className="external-empty-desc">{text.adminSiteDomains.desc}</p>
+      <p className="external-empty-desc">{supplyHint}</p>
     </div>
   );
 
@@ -163,7 +168,7 @@ export function AdminSiteDomainsPage() {
             </div>
             <div className="console-list-toolbar-right">
               <div className="console-list-toolbar-utils">
-                <InfoTip wide text={text.adminSiteDomains.desc} />
+                <InfoTip wide text={supplyHint} />
                 <IconButton
                   title={text.common.refresh}
                   onClick={() => list.refetch()}
@@ -206,9 +211,9 @@ export function AdminSiteDomainsPage() {
 
       <ConfirmModal
         open={kicking != null}
-        title={text.adminSiteDomains.kickTitle}
-        description={kicking ? text.adminSiteDomains.kickDesc.replace('{domain}', kicking.domain) : ''}
-        confirmText={text.adminSiteDomains.kick}
+        title={zh ? '从公共供应池移出域名？' : 'Remove domain from public supply?'}
+        description={kicking ? `${kicking.domain} · ${supplyHint}` : ''}
+        confirmText={zh ? '移出' : 'Remove'}
         cancelText={text.common.cancel}
         danger
         confirmLoading={kick.isPending}

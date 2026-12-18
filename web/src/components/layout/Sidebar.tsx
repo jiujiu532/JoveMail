@@ -16,6 +16,9 @@ import {
   type NavItem,
 } from './navArchitecture';
 
+import { canOpenAdminPage } from '../../features/admin/permissions';
+import { firstAdminPage } from './navArchitecture';
+
 const modes: ConsoleMode[] = ['workspace', 'admin'];
 
 export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }) {
@@ -45,8 +48,16 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
     text,
     mailPlaneNavFlags(mailPlanes.data)
   );
-  const activePage = findHubByPage(visiblePage, text)?.tabs[0]?.page ?? visiblePage;
-  const homePage: Page = mode === 'admin' ? 'admin-overview' : 'dashboard';
+  const activePage = findHubByPage(visiblePage, text, user)?.tabs[0]?.page ?? visiblePage;
+  const adminHome = firstAdminPage(user);
+  const homePage: Page = mode === 'admin' && adminHome ? adminHome : 'dashboard';
+  const changeMode = (next: ConsoleMode) => {
+    if (next === 'admin' && adminHome && !canOpenAdminPage(user, useAppStore.getState().lastAdminPage)) {
+      setPage(adminHome);
+      return;
+    }
+    switchConsoleMode(next);
+  };
   const visuallyCollapsed = sidebarCollapsed && !mobileSidebarOpen;
   const sidebarTitle = visuallyCollapsed ? text.nav.expandSidebar : text.nav.collapseSidebar;
   const pillTransition: Transition = useReducedMotion()
@@ -71,7 +82,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
           className="sidebar-mode-quick"
           title={title}
           aria-label={title}
-          onClick={() => switchConsoleMode(workspace ? 'admin' : 'workspace')}
+          onClick={() => changeMode(workspace ? 'admin' : 'workspace')}
         >
           <Icon size={17} aria-hidden="true" />
         </button>
@@ -87,7 +98,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
           className="sidebar-mode-option"
           aria-pressed={option === mode}
           onClick={() => {
-            if (option !== mode) switchConsoleMode(option);
+            if (option !== mode) changeMode(option);
             else if (mobileSidebarOpen) closeMobileSidebar();
           }}
         >
@@ -198,7 +209,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
               )}
             </div>
             <LayoutGroup id="console-sidebar-nav">
-              {user.role === 'admin' && (
+              {adminHome && (
                 <div className="sidebar-mode-switcher" data-mode={mode}>
                   {renderModeControl()}
                 </div>
@@ -227,9 +238,9 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
                       title={visuallyCollapsed ? text.publicNav.faq : undefined}
                       aria-label={visuallyCollapsed ? text.publicNav.faq : undefined}
                       onClick={() => {
+                        if (!navigatePublic('/faq')) return;
                         if (mobileSidebarOpen) closeMobileSidebar();
                         clearPendingGetRequests();
-                        navigatePublic('/faq');
                       }}
                     >
                       <CircleHelp className="nav-icon" size={16} aria-hidden="true" />

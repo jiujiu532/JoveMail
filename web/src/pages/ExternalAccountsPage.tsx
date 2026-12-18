@@ -35,6 +35,7 @@ import { ConnectionCreateDialog, gmailFamilyConfig, outlookFamilyConfig } from '
 import { AutoAuthJobsPanel } from '../features/remote-mailbox/AutoAuthJobsPanel';
 import { BatchImportDialog } from '../features/remote-mailbox/BatchImportDialog';
 import { ConnectionDetailDialog, type ConnectionDetailMode } from '../features/remote-mailbox/ConnectionDetailDialog';
+import { ConnectionLabelsDialog } from '../features/remote-mailbox/ConnectionLabelsDialog';
 import { ExportCredentialsDialog } from '../features/remote-mailbox/ExportCredentialsDialog';
 import { RefreshJobsPanel } from '../features/remote-mailbox/RefreshJobsPanel';
 import {
@@ -42,9 +43,11 @@ import {
   bulkSyncRemoteConnections,
   deleteRemoteConnection,
   listRemoteConnections,
+  listRemoteGroups,
   remoteMailboxKeys,
   syncRemoteConnection
 } from '../features/remote-mailbox/remoteMailboxApi';
+import { partialImportCount, storageStopCount } from '../features/remote-mailbox/syncOutcome';
 import {
   HEALTHY_STATUSES,
   REAUTH_STATUSES,
@@ -123,6 +126,7 @@ export function ExternalAccountsPage() {
   const [refreshModalOpen, setRefreshModalOpen] = useState(false);
   const [autoAuthModalOpen, setAutoAuthModalOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [labelsOpen, setLabelsOpen] = useState(false);
   const [detailTarget, setDetailTarget] = useState<{ connection: RemoteConnection; mode: ConnectionDetailMode } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<RemoteConnection | null>(null);
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
@@ -225,9 +229,20 @@ export function ExternalAccountsPage() {
   }, [activeFamily, gmailRows, outlookRows]);
 
   const activeQuery = activeFamily === 'gmail' ? gmailConnections : outlookConnections;
+  const groupFamily = activeFamily ?? selectedFamily;
+  const groups = useQuery({
+    queryKey: remoteMailboxKeys.groups(groupFamily),
+    queryFn: () => listRemoteGroups(groupFamily),
+    enabled: !!activeFamily && activeRows.some((row) => row.group_id != null)
+  });
+  const groupNames = useMemo(() => new Map((groups.data ?? [])
+    .filter((group) => group.family === activeFamily)
+    .map((group) => [group.id, group.name])), [activeFamily, groups.data]);
 
-  // 切换服务商 Tab 时清理当前页勾选并回到第 1 页
+  // 切换服务商时不沿用上个服务商的分组草稿或关联对象。
   useEffect(() => {
+    setLabelsOpen(false);
+    setDetailTarget(null);
     setSelectedIds([]);
     setCurrentPage(1);
     if (activeFamily !== 'outlook') {
@@ -244,11 +259,12 @@ export function ExternalAccountsPage() {
         row.address,
         row.display_name || '',
         row.note || '',
+        row.group_id ? groupNames.get(row.group_id) : '',
         ...(row.tags ?? []).map((tag) => tag.name)
       ].join(' ').toLowerCase();
       return haystack.includes(query);
     });
-  }, [activeRows, search, statusFilter]);
+  }, [activeRows, groupNames, search, statusFilter]);
 
   const sortedRows = useMemo(() => {
     if (!sortState) return filteredRows;
@@ -292,12 +308,23 @@ export function ExternalAccountsPage() {
 
   const syncOne = useMutation({
     mutationFn: (row: RemoteConnection) => syncRemoteConnection(familyOf(row), row.id),
-    onSuccess: async (_data, row) => {
-      toast.success(rm.synced);
+    onSuccess: async (result, row) => {
+      const count = storageStopCount(result);
+      if (count !== null) toast.warning(labels.pullAllStopped.replace('{count}', String(count)));
+      else toast.success(rm.synced);
       await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(row.id) });
       await invalidateActive();
     },
-    onError: (err: Error) => toast.error(err.message)
+    onError: async (err: Error, row) => {
+      const count = partialImportCount(err);
+      if (count === null) {
+        toast.error(err.message);
+        return;
+      }
+      toast.error(`${err.message} · ${labels.pullAllDone.replace('{count}', String(count))}`);
+      await queryClient.invalidateQueries({ queryKey: remoteMailboxKeys.messages(row.id) });
+      await queryClient.invalidateQueries({ queryKey: ['remote-connections', familyOf(row)] });
+    }
   });
 
   const removeOne = useMutation({
@@ -315,16 +342,21 @@ export function ExternalAccountsPage() {
 
   const bulkSync = useMutation({
     mutationFn: async () => {
-      if (!activeFamily || activeSelectedIds.length === 0) return { okTotal: 0, allTotal: 0 };
+      if (!activeFamily || activeSelectedIds.length === 0) return { okTotal: 0, allTotal: 0, stopped: false, imported: 0 };
       const result = await bulkSyncRemoteConnections(activeFamily, activeSelectedIds);
       const rows = result.results || [];
       return {
         okTotal: rows.filter((item) => item.status === 'healthy' || item.status === 'ok').length,
-        allTotal: rows.length
+        allTotal: activeSelectedIds.length,
+        stopped: rows.some((item) => item.status === 'storage_exhausted'),
+        imported: rows.reduce((total, item) => total + (item.imported ?? 0), 0)
       };
     },
-    onSuccess: async ({ okTotal, allTotal }) => {
-      toast.success(rm.bulkSynced.replace('{ok}', String(okTotal)).replace('{total}', String(allTotal)));
+    onSuccess: async ({ okTotal, allTotal, stopped, imported }) => {
+      const summary = rm.bulkSynced.replace('{ok}', String(okTotal)).replace('{total}', String(allTotal));
+      if (stopped) toast.warning(`${summary} · ${labels.pullAllStopped.replace('{count}', String(imported))}`);
+      else if (okTotal < allTotal) toast.warning(`${summary} · ${labels.pullAllDone.replace('{count}', String(imported))}`);
+      else toast.success(summary);
       await invalidateActive();
     },
     onError: (err: Error) => toast.error(err.message)
@@ -427,9 +459,10 @@ export function ExternalAccountsPage() {
     }
   ], [allOnPageSelected, pagedRows.length, toggleSelectPage, uiCopy.colAccount, uiCopy.colActions, uiCopy.colLastSync, uiCopy.colStatus, uiCopy.selectAll]);
 
-  const currentDetail = detailTarget
-    ? activeRows.find((row) => row.id === detailTarget.connection.id) ?? detailTarget.connection
+  const currentDetail = detailTarget && activeFamily === familyOf(detailTarget.connection)
+    ? activeRows.find((row) => row.id === detailTarget.connection.id) ?? null
     : null;
+  const searchLabel = isZh ? '搜索地址、名称、备注、分组或标签' : 'Search address, name, note, group or tag';
 
   const activeFamilyName = activeFamily ? remoteFamilyLabel(activeFamily, text) : '';
   const activeConfig = configOf(activeFamily ?? 'outlook');
@@ -551,8 +584,8 @@ export function ExternalAccountsPage() {
                           setSearch(event.target.value);
                           setCurrentPage(1);
                         }}
-                        placeholder={labels.externalSearch}
-                        aria-label={labels.externalSearch}
+                        placeholder={searchLabel}
+                        aria-label={searchLabel}
                       />
                       {search ? (
                         <button
@@ -606,6 +639,14 @@ export function ExternalAccountsPage() {
                         onClick={() => setRefreshModalOpen(true)}
                       >
                         {uiCopy.batchRefresh}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leadingIcon={<Tag size={14} />}
+                        onClick={() => setLabelsOpen(true)}
+                      >
+                        {isZh ? '分组与标签' : 'Groups and tags'}
                       </Button>
                       <Button
                         variant="secondary"
@@ -754,8 +795,13 @@ export function ExternalAccountsPage() {
                             {row.display_name && row.display_name !== row.address ? (
                               <span className="truncate text-xs text-[var(--muted)]">{row.display_name}</span>
                             ) : null}
+                            {row.group_id && groupNames.has(row.group_id) ? (
+                              <span className="mail-inline-chip max-w-40 truncate" title={groupNames.get(row.group_id)}>
+                                {rm.groups} · {groupNames.get(row.group_id)}
+                              </span>
+                            ) : null}
                             {(row.tags ?? []).map((tag) => (
-                              <span key={tag.id} className="mail-inline-chip">{tag.name}</span>
+                              <span key={tag.id} className="mail-inline-chip max-w-40 truncate" title={tag.name}>{tag.name}</span>
                             ))}
                           </div>
                           {row.note ? (
@@ -926,6 +972,8 @@ export function ExternalAccountsPage() {
         config={activeConfig}
         onClose={() => setDetailTarget(null)}
       />
+
+      {labelsOpen && activeFamily ? <ConnectionLabelsDialog family={activeFamily} onClose={() => setLabelsOpen(false)} /> : null}
 
       <ConfirmModal
         open={pendingDelete != null}

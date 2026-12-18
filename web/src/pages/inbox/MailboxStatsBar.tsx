@@ -12,25 +12,21 @@ type MailboxStatsBarProps = {
 export function MailboxStatsBar({ text, stats, variant = 'header' }: MailboxStatsBarProps) {
   if (!stats) return null;
 
-  const publicTip = stats.public_mailbox_daily_limit > 0
-    ? text.inbox.publicMailboxStats
-        .replace('{today}', String(stats.public_mailbox_today))
-        .replace('{dailyLimit}', String(stats.public_mailbox_daily_limit))
-        .replace('{total}', String(stats.public_mailbox_created))
-    : text.inbox.publicMailboxNoLimit
-        .replace('{today}', String(stats.public_mailbox_today))
-        .replace('{total}', String(stats.public_mailbox_created));
+  const domainTip = text.inbox.domainMailboxStats
+    .replace('{today}', String(stats.domain_mailbox_today))
+    .replace('{dailyLimit}', stats.domain_mailbox_daily_limit > 0 ? String(stats.domain_mailbox_daily_limit) : text.inbox.unlimited)
+    .replace('{remaining}', stats.domain_mailbox_remaining < 0 ? text.inbox.unlimited : String(stats.domain_mailbox_remaining));
   const privateTip = text.inbox.privateMailboxStats.replace('{total}', String(stats.private_mailbox_created));
 
   if (variant === 'header') {
-    const publicShort = stats.public_mailbox_daily_limit > 0
-      ? `${stats.public_mailbox_today}/${stats.public_mailbox_daily_limit}`
-      : String(stats.public_mailbox_created);
+    const domainShort = stats.domain_mailbox_daily_limit > 0
+      ? `${stats.domain_mailbox_today}/${stats.domain_mailbox_daily_limit}`
+      : text.inbox.unlimited;
     return (
-      <div className="mailbox-header-stats" aria-label={`${publicTip} · ${privateTip}`}>
-        <span className="mailbox-header-stat-pill" title={publicTip}>
-          <span className="mailbox-header-stat-label">{text.inbox.publicMailboxShortLabel}</span>
-          <strong className="mailbox-header-stat-val">{publicShort}</strong>
+      <div className="mailbox-header-stats" aria-label={`${domainTip} · ${privateTip}`}>
+        <span className="mailbox-header-stat-pill" title={domainTip}>
+          <span className="mailbox-header-stat-label">{text.inbox.domainMailboxShortLabel}</span>
+          <strong className="mailbox-header-stat-val">{domainShort}</strong>
         </span>
         <span className="mailbox-header-stat-pill" title={privateTip}>
           <span className="mailbox-header-stat-label">{text.inbox.privateMailboxShortLabel}</span>
@@ -43,7 +39,7 @@ export function MailboxStatsBar({ text, stats, variant = 'header' }: MailboxStat
   return (
     <div className="mailbox-stats-bar">
       <div className="mailbox-stats-row">
-        <span>{publicTip}</span>
+        <span>{domainTip}</span>
       </div>
       <div className="mailbox-stats-row">
         <span>{privateTip}</span>

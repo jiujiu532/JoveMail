@@ -12,6 +12,7 @@ import { ApiKeysTable } from './components/ApiKeysTable';
 import { CreateApiKeyDialog } from './components/CreateApiKeyDialog';
 import { DeleteApiKeysDialog } from './components/DeleteApiKeysDialog';
 import type { APIKey, User } from './types';
+import { AutomationPurchaseConsent } from '../../pages/mail/PurchaseTerms';
 import '../../styles/automation.css';
 
 export function ApiKeysFeature({ user: _user }: { user: User }) {
@@ -28,17 +29,10 @@ export function ApiKeysFeature({ user: _user }: { user: User }) {
   const mailboxStats = useApiKeyMailboxStatsQuery();
   const keyList = useMemo(() => keys.data ?? [], [keys.data]);
   const selectedKeys = keyList.filter((key) => selectedKeyIds.includes(key.id));
-  const publicMailboxToday = mailboxStats.data?.public_mailbox_today ?? 0;
-  const publicMailboxDailyLimit =
-    mailboxStats.data?.api_key_public_mailbox_daily_limit ??
-    mailboxStats.data?.public_mailbox_daily_limit ??
-    0;
-  const todayPublicQuotaText =
-    mailboxStats.data && publicMailboxDailyLimit > 0
-      ? text.apiKeys.publicMailboxQuotaUsageShort
-          .replace('{today}', String(publicMailboxToday))
-          .replace('{limit}', String(publicMailboxDailyLimit))
-      : null;
+  const today = mailboxStats.data?.domain_mailbox_today;
+  const limit = mailboxStats.data?.domain_mailbox_daily_limit;
+  const remaining = mailboxStats.data?.domain_mailbox_remaining;
+  const usageKnown = !mailboxStats.isError && today != null && limit != null && remaining != null;
 
   const summary = useMemo(() => {
     let enabledCount = 0;
@@ -57,12 +51,9 @@ export function ApiKeysFeature({ user: _user }: { user: User }) {
     };
   }, [keyList]);
 
-  const publicQuotaTone =
-    publicMailboxDailyLimit > 0 && publicMailboxToday >= publicMailboxDailyLimit
-      ? 'bad'
-      : publicMailboxDailyLimit > 0 && publicMailboxToday / publicMailboxDailyLimit >= 0.8
-        ? 'warn'
-        : undefined;
+  const quotaTone = usageKnown && limit > 0
+    ? (remaining === 0 ? 'bad' : remaining <= limit * 0.2 ? 'warn' : undefined)
+    : undefined;
 
   useEffect(() => {
     if (!keys.data) return;
@@ -192,23 +183,29 @@ export function ApiKeysFeature({ user: _user }: { user: User }) {
                 {isZh ? `累计 ${summary.totalCalls} 次` : `${summary.totalCalls} total`}
               </div>
             </div>
-            <div className="table-summary-card" title={todayPublicQuotaText || text.apiKeys.quotaScopeDesc}>
+            <div className="table-summary-card">
               <div className="table-summary-head">
-                <span className="table-summary-label">{isZh ? '公开域今日额度' : 'Public Domain Quota'}</span>
-                <span className="table-summary-icon" data-tone={publicQuotaTone || 'muted'} aria-hidden="true">
+                <span className="table-summary-label">{isZh ? '今日新建域名邮箱' : 'Domain mailboxes today'}</span>
+                <span className="table-summary-icon" data-tone={quotaTone || 'muted'} aria-hidden="true">
                   <Gauge size={15} />
                 </span>
               </div>
-              <div className="table-summary-value" data-tone={publicQuotaTone}>
-                {publicMailboxDailyLimit > 0
-                  ? `${publicMailboxToday} / ${publicMailboxDailyLimit}`
-                  : `${publicMailboxToday} / ${text.apiKeys.unlimitedShort}`}
+              <div className="table-summary-value" data-tone={quotaTone}>
+                {usageKnown ? `${today} / ${limit > 0 ? limit : text.apiKeys.unlimitedShort}` : '—'}
               </div>
               <div className="table-summary-meta">
-                {isZh ? '私有域不限' : 'Private unlimited'}
+                {isZh ? '公共与私有域名共用' : 'Public and private domains combined'}
+                {usageKnown && limit > 0 && (isZh ? ` · 剩余 ${remaining}` : ` · ${remaining} left`)}
               </div>
             </div>
           </div>
+
+          <p className="text-xs leading-5 text-[var(--muted)]">
+            {isZh
+              ? '每个正常完成或已受理的计次请求扣 1 次，含空查询和批量请求。网页操作和未受理的失败请求不扣次。所有密钥共享账号套餐和次数钱包，删除密钥保留余额。'
+              : 'Each completed or accepted metered request costs one call, including empty and batch queries. Web use and rejected requests cost none. All keys share plan quotas and the calls wallet. Deleting a key preserves the balance.'}
+          </p>
+          <AutomationPurchaseConsent key={_user.id} userId={_user.id} />
 
           {keys.isError ? (
             <div className="console-list-table-box">
@@ -226,7 +223,7 @@ export function ApiKeysFeature({ user: _user }: { user: User }) {
               selectedKeyIds={selectedKeyIds}
               onSelectedKeyIdsChange={setSelectedKeyIds}
               deletePending={deleteKeys.isPending}
-              deletingKeyIds={(deleteKeys.variables || []).map((key) => key.id)}
+              deletingKeyIds={deleteKeys.isPending ? deleteKeys.variables.map((key) => key.id) : []}
               deleteTriggerRef={deleteTriggerRef}
               onRequestDelete={requestDelete}
               onRequestBulkDelete={() => requestDelete(selectedKeys, null)}

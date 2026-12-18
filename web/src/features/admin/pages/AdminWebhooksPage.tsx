@@ -384,7 +384,7 @@ function AdminWebhookDeliveriesModal({ endpoint, onClose }: { endpoint: AdminWeb
               `${delivery.attempt_count}/${delivery.max_attempts}`,
               delivery.next_attempt_at ? relativeTime(delivery.next_attempt_at) : '-',
               delivery.response_status || '-',
-              { content: <span className="automation-muted-cell">{delivery.error || delivery.response_body || '-'}</span>, title: delivery.error || delivery.response_body || undefined }
+              { content: <span className="automation-muted-cell">{delivery.error || '-'}</span>, title: delivery.error || undefined }
             ]
           }))}
         />

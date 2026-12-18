@@ -28,7 +28,7 @@ export function PurchaseNotice({ issue }: { issue: PurchaseIssue }) {
   );
 }
 
-export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain, pairField, compactPair, inlineAction }: {
+export function PurchaseCountField({ quantity, inputRef, available = true, stock, mixedDomain, pairField, compactPair }: {
   quantity: Quantity;
   inputRef?: RefObject<HTMLInputElement | null>;
   available?: boolean;
@@ -37,8 +37,6 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
   pairField?: ReactNode;
   /** 紧凑双列模式：用内联短前缀替代独立标签行，节省垂直空间 */
   compactPair?: boolean;
-  /** 紧凑模式：数量输入框与主提交按钮并排同行，把左栏垂直空间让给下方邮箱列表 */
-  inlineAction?: ReactNode;
 }) {
   const text = useText();
   const labels = text.placeholders;
@@ -48,10 +46,10 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
   const legal = limits && limits.max >= limits.min;
   const invalid = legal && !quantity.valid;
   const conditional = mixedDomain && !!limits?.allowances.length;
-  const range = conditional ? labels.mixedDomainRange : labels.buyRange;
-  const single = conditional ? labels.mixedDomainSingle : labels.buySingle;
-  const remaining = { holding: labels.buyHolding, daily: labels.buyDaily, publicDaily: labels.buyPublicDaily };
-  const shortage = { holding: labels.buyHoldingLow, daily: labels.buyDailyLow, publicDaily: labels.buyPublicDailyLow };
+  const range = labels.buyRange;
+  const single = labels.buySingle;
+  const remaining = { holding: labels.buyHolding, daily: labels.buyDaily, batch: labels.buyBatch };
+  const shortage = { holding: labels.buyHoldingLow, daily: labels.buyDailyLow, batch: labels.buyBatchLow };
   const countInput = (
     <Input
       ref={inputRef}
@@ -74,18 +72,10 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
   );
   return (
     <div className="grid min-w-0 gap-1 text-sm">
-      {inlineAction ? (
-        <div className="public-inline-order-row">
-          <label className="public-inline-count" title={domain ? text.inbox.buyCount : labels.buyCount}>
-            <span className="public-inline-count-tag">{domain ? text.inbox.buyCount : labels.buyCount}</span>
-            {countInput}
-          </label>
-          {inlineAction}
-        </div>
-      ) : pairField && compactPair ? (
+      {pairField && compactPair ? (
         <div className="inbox-composer-metrics-row">
-          <label className="public-inline-count" title={domain ? text.inbox.buyCount : labels.buyCount}>
-            <span className="public-inline-count-tag">{domain ? text.inbox.buyCount : labels.buyCount}</span>
+          <label className="inbox-inline-count" title={domain ? text.inbox.buyCount : labels.buyCount}>
+            <span className="inbox-inline-count-tag">{domain ? text.inbox.buyCount : labels.buyCount}</span>
             {countInput}
           </label>
           {pairField}
@@ -116,7 +106,7 @@ export function PurchaseCountField({ quantity, inputRef, available = true, stock
                 {resetAt && ` ${labels.buyReset.replace('{time}', new Date(resetAt).toLocaleString())}`}
               </p>
             ))}
-            {conditional && <p>{labels.mixedDomain}</p>}
+            {conditional && <p>{labels.sharedDomainLimits}</p>}
             {invalid && <p className="text-[var(--bad)]">{domain ? text.inbox.generationCountInvalid : labels.countOutOfRange}</p>}
           </div>
         )}

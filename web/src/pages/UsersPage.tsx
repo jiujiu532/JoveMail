@@ -10,10 +10,13 @@ import { queryKeys } from '../lib/queryKeys';
 import { useAppStore } from '../store';
 import { boolBadge, formatAPIKeyExpiry, relativeTime } from '../lib/display';
 import { displayName, displaySubtitle } from '../lib/userDisplay';
-import { useTableUrlState } from '../hooks/useTableUrlState';
+import { useHashSearchState, useTableUrlState } from '../hooks/useTableUrlState';
+import { useDirtyNavigationGuard } from '../hooks/useDirtyNavigationGuard';
 import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, InfoTip, PaginationControls, QuotaThermometer, SelectDropdown } from '../components/shared';
 import type { DataTableColumn } from '../components/shared';
 import { Switch } from '../components/ui';
+import { AdminPermissionsDialog } from '../features/admin/components/AdminPermissionsDialog';
+import { isSiteRoot } from '../features/admin/permissions';
 import { CreateUserDialog } from './CreateUserDialog';
 import { EditUserDialog } from './EditUserDialog';
 import { type UserForm, buildCreatePayload, buildUpdatePayload } from './userFormHelpers';
@@ -25,20 +28,33 @@ const USER_API_KEY_PAGE_SIZE_OPTIONS = [5, 10, 20];
 const USER_ROLE_FILTER_OPTIONS = ['all', 'admin', 'user'] as const;
 const USER_STATUS_FILTER_OPTIONS = ['all', 'enabled', 'disabled'] as const;
 
+type QuotaSettingsWithWarnings = SystemQuotaSettings & {
+  storage_warn_percent: number;
+  storage_warn_message?: string;
+};
+
 type UserTableFilters = {
   role: 'all' | User['role'];
   status: 'all' | 'enabled' | 'disabled';
+  plan_id: string;
 };
 
 export function UsersPage({ currentUser }: { currentUser: User }) {
   const queryClient = useQueryClient();
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const root = isSiteRoot(currentUser);
+  const [grantTarget, setGrantTarget] = useState<User | null>(null);
   const publicDomainLimitId = useId();
-  const userDailyLimitId = useId();
+  const storageWarnPercentId = useId();
+  const storageWarnMessageId = useId();
   const requirePublicDomainSwitchId = useId();
   const enableOnboardingSwitchId = useId();
   const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const { params: hashParams } = useHashSearchState();
+  const requestedPlan = hashParams.get('plan_id') || '';
+  const planFilterValues = ['all', 'free', 'none'];
+  if (/^[1-9]\d*$/.test(requestedPlan)) planFilterValues.push(requestedPlan);
   const {
     page,
     setPage,
@@ -52,17 +68,19 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   } = useTableUrlState<UserTableFilters>({
     defaultPageSize: 20,
     defaultSearch: '',
-    defaultFilters: { role: 'all', status: 'all' },
+    defaultFilters: { role: 'all', status: 'all', plan_id: 'all' },
     filterOptions: {
       role: USER_ROLE_FILTER_OPTIONS,
-      status: USER_STATUS_FILTER_OPTIONS
+      status: USER_STATUS_FILTER_OPTIONS,
+      plan_id: planFilterValues
     },
     pageSizeOptions: USER_PAGE_SIZE_OPTIONS
   });
   const deferredSearch = useDeferredValue(search.trim());
   const roleFilter = filters.role;
   const statusFilter = filters.status;
-  const hasActiveUserFilters = roleFilter !== 'all' || statusFilter !== 'all';
+  const planFilter = filters.plan_id;
+  const hasActiveUserFilters = roleFilter !== 'all' || statusFilter !== 'all' || planFilter !== 'all';
   const hasActiveUserQuery = Boolean(search.trim()) || hasActiveUserFilters;
   const [pendingFilterReset, setPendingFilterReset] = useState(false);
 
@@ -70,7 +88,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   useEffect(() => {
     if (!pendingFilterReset) return;
     setPendingFilterReset(false);
-    setFilters({ role: 'all', status: 'all' }, 'replace');
+    setFilters({ role: 'all', status: 'all', plan_id: 'all' }, 'replace');
   }, [pendingFilterReset, setFilters]);
 
   const resetUserQuery = () => {
@@ -81,7 +99,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     } else if (hasSearch) {
       setSearch('', 'replace');
     } else if (hasActiveUserFilters) {
-      setFilters({ role: 'all', status: 'all' }, 'replace');
+      setFilters({ role: 'all', status: 'all', plan_id: 'all' }, 'replace');
     }
   };
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
@@ -95,7 +113,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   const userFeedbackOriginRef = useRef<HTMLElement | null>(null);
   const deleteInFlightRef = useRef(false);
   const users = useQuery({
-    queryKey: ['users', page, pageSize, deferredSearch, roleFilter, statusFilter],
+    queryKey: ['users', currentUser.id, root, page, pageSize, deferredSearch, roleFilter, statusFilter, planFilter],
     queryFn: () => {
       const params = new URLSearchParams({
         page: String(page),
@@ -105,25 +123,22 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
       if (term) params.set('search', term);
       if (roleFilter !== 'all') params.set('role', roleFilter);
       if (statusFilter !== 'all') params.set('status', statusFilter);
-      return api<PaginatedResponse<User>>(`/api/admin/users?${params.toString()}`);
+      if (planFilter !== 'all') params.set('plan_id', planFilter);
+      return api<PaginatedResponse<User> & { plan_options: Pick<PlanDTO, 'id' | 'code' | 'name'>[] }>(`/api/admin/users?${params.toString()}`);
     },
     retry: false,
     staleTime: 30_000
   });
-  const plans = useQuery({
-    queryKey: queryKeys.plans,
-    queryFn: () => api<{ plans: PlanDTO[] }>('/api/plans'),
-    staleTime: 60_000,
-    retry: false
-  });
-  const planNameById = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const plan of plans.data?.plans || []) {
-      map.set(plan.id, plan.name || plan.code);
-    }
-    return map;
-  }, [plans.data]);
   const userPage = users.data;
+  const planOptions = (userPage?.plan_options || []).map((plan) => ({
+    value: plan.code === 'free' ? 'free' : String(plan.id), label: plan.name || plan.code
+  }));
+  if (!planOptions.some(({ value }) => value === 'free')) {
+    planOptions.unshift({ value: 'free', label: text.users.planFreeBadge });
+  }
+  if (planFilter !== 'all' && planFilter !== 'none' && !planOptions.some(({ value }) => value === planFilter)) {
+    planOptions.push({ value: planFilter, label: `#${planFilter}` });
+  }
   const visibleUsers = userPage?.items || [];
   const userColumns = useMemo<DataTableColumn[]>(() => [
     { key: 'expand', header: <span className="sr-only">{text.users.apiKeysTitle}</span>, align: 'center', width: '3rem', hideable: false, mobileBadge: true },
@@ -165,37 +180,51 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   });
 
   const quotaSettings = useQuery({
+    enabled: root,
     queryKey: queryKeys.admin.quotaSettings,
-    queryFn: () => api<SystemQuotaSettings>('/api/admin/quota-settings'),
+    queryFn: () => api<QuotaSettingsWithWarnings>('/api/admin/quota-settings'),
     retry: false,
     staleTime: 30_000
   });
   const [quotaForm, setQuotaForm] = useState({
     public_domain_mailbox_limit: '0',
-    user_daily_public_mailbox_limit: '0',
     require_public_domain_for_quota: false,
-    enable_user_onboarding: false
+    enable_user_onboarding: false,
+    storage_warn_percent: '',
+    storage_warn_message: ''
   });
-  const quotaValidationError = validateQuotaForm(quotaForm, text.admin.quotaSettings.invalid);
+  const invalidStorageWarning = !isNonNegativeIntegerInput(quotaForm.storage_warn_percent) || Number(quotaForm.storage_warn_percent) > 100;
+  const quotaValidationError = invalidStorageWarning
+    ? (isZh ? '存储告警阈值须为 0 到 100 的整数。' : 'Enter a whole number from 0 to 100 for the storage alert.')
+    : validateQuotaForm(quotaForm, text.admin.quotaSettings.invalid);
   useEffect(() => {
     const qs = quotaSettings.data;
     if (!qs || quotaDirty) return;
     setQuotaForm({
       public_domain_mailbox_limit: String(qs.public_domain_mailbox_limit),
-      user_daily_public_mailbox_limit: String(qs.user_daily_public_mailbox_limit),
       require_public_domain_for_quota: qs.require_public_domain_for_quota,
-      enable_user_onboarding: qs.enable_user_onboarding
+      enable_user_onboarding: qs.enable_user_onboarding,
+      storage_warn_percent: String(qs.storage_warn_percent ?? ''),
+      storage_warn_message: qs.storage_warn_message ?? ''
     });
   }, [quotaDirty, quotaSettings.data]);
 
   const saveQuotaSettings = useMutation({
-    mutationFn: () => patchJSON<SystemQuotaSettings>('/api/admin/quota-settings', {
-      public_domain_mailbox_limit: parseNonNegativeInteger(quotaForm.public_domain_mailbox_limit, text.admin.quotaSettings.invalid),
-      user_daily_public_mailbox_limit: parseNonNegativeInteger(quotaForm.user_daily_public_mailbox_limit, text.admin.quotaSettings.invalid),
-      require_public_domain_for_quota: quotaForm.require_public_domain_for_quota,
-      enable_user_onboarding: quotaForm.enable_user_onboarding
-    }),
-    onSuccess: () => {
+    mutationFn: () => {
+      const current = quotaSettings.data;
+      if (!current || quotaValidationError) throw new Error(quotaValidationError || text.admin.quotaSettings.invalid);
+      const values = {
+        public_domain_mailbox_limit: parseNonNegativeInteger(quotaForm.public_domain_mailbox_limit, text.admin.quotaSettings.invalid),
+        require_public_domain_for_quota: quotaForm.require_public_domain_for_quota,
+        enable_user_onboarding: quotaForm.enable_user_onboarding,
+        storage_warn_percent: Number(quotaForm.storage_warn_percent),
+        storage_warn_message: quotaForm.storage_warn_message.trim()
+      };
+      const changed = Object.entries(values).filter(([key, value]) => value !== (current[key as keyof typeof values] ?? ''));
+      return patchJSON<QuotaSettingsWithWarnings>('/api/admin/quota-settings', Object.fromEntries(changed));
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(queryKeys.admin.quotaSettings, saved);
       setQuotaDirty(false);
       queryClient.invalidateQueries({ queryKey: queryKeys.admin.quotaSettings });
       notifySuccess(text.admin.quotaSettings.saved, { origin: quotaSaveButtonRef.current });
@@ -203,8 +232,10 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     onError: (error) => toast.error(error.message)
   });
 
+  useDirtyNavigationGuard(root && quotaDirty, text.oauth.unsaved_desc);
+
   const updateUser = useMutation({
-    mutationFn: ({ user, form }: { user: User; form: UserForm }) => patchJSON<User>(`/api/admin/users/${user.id}`, buildUpdatePayload(form)),
+    mutationFn: ({ user, form }: { user: User; form: UserForm }) => patchJSON<User>(`/api/admin/users/${user.id}`, buildUpdatePayload(form, user)),
     onSuccess: () => {
       invalidateUserViews();
       setEditingUser(null);
@@ -239,7 +270,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     <>
       <div className="admin-table-page users-admin-page">
       <div className="users-management-grid">
-        <section className="panel quota-settings-panel">
+        {root && <section className="panel quota-settings-panel">
           <div className="panel-header admin-panel-header quota-settings-header">
             <div>
               <h2>{text.admin.quotaSettings.title}<InfoTip text={text.admin.quotaSettings.desc} /></h2>
@@ -248,13 +279,23 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
               ref={quotaSaveButtonRef}
               className="btn-secondary"
               onClick={() => saveQuotaSettings.mutate()}
-              disabled={saveQuotaSettings.isPending || quotaSettings.isError || Boolean(quotaValidationError)}
+              aria-busy={saveQuotaSettings.isPending}
+              disabled={!quotaDirty || !quotaSettings.data || saveQuotaSettings.isPending || quotaSettings.isError || Boolean(quotaValidationError)}
             >
               <Save size={15} />
               {text.admin.quotaSettings.save}
             </button>
           </div>
-          <div className="quota-settings-grid">
+          {quotaSettings.isLoading && <p role="status">{text.common.loading}</p>}
+          {quotaSettings.isError && (
+            <div role="alert">
+              {isZh ? '无法读取额度设置。' : 'Could not load quota settings.'}
+              <button type="button" className="btn-ghost btn-sm" onClick={() => quotaSettings.refetch()} disabled={quotaSettings.isFetching}>
+                {text.common.retry}
+              </button>
+            </div>
+          )}
+          {quotaSettings.data && <fieldset className="quota-settings-grid m-0 min-w-0 border-0 p-0" disabled={saveQuotaSettings.isPending}>
             <div className="quota-setting-tile">
               <span className="quota-setting-tile-label">
                 <label htmlFor={publicDomainLimitId}>{text.admin.quotaSettings.publicDomainMailboxLimit}</label>
@@ -269,23 +310,6 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 onChange={(event) => {
                   setQuotaDirty(true);
                   setQuotaForm((current) => ({ ...current, public_domain_mailbox_limit: event.target.value }));
-                }}
-              />
-            </div>
-            <div className="quota-setting-tile">
-              <span className="quota-setting-tile-label">
-                <label htmlFor={userDailyLimitId}>{text.admin.quotaSettings.userDailyPublicMailboxLimit}</label>
-                <InfoTip text={text.admin.quotaSettings.userDailyPublicMailboxLimitHint} />
-              </span>
-              <input
-                id={userDailyLimitId}
-                className="input quota-setting-number"
-                type="number"
-                min="0"
-                value={quotaForm.user_daily_public_mailbox_limit}
-                onChange={(event) => {
-                  setQuotaDirty(true);
-                  setQuotaForm((current) => ({ ...current, user_daily_public_mailbox_limit: event.target.value }));
                 }}
               />
             </div>
@@ -321,11 +345,48 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 }}
               />
             </div>
+            <div className="quota-setting-tile">
+              <span className="quota-setting-tile-label">
+                <label htmlFor={storageWarnPercentId}>{isZh ? '存储告警阈值（%）' : 'Storage alert (%)'}</label>
+                <InfoTip text={isZh ? '使用量达到阈值时通知用户，每 24 小时最多一次。填 0 关闭。' : 'Notify users at this level, at most once every 24 hours. Set to 0 to turn off.'} />
+              </span>
+              <input
+                id={storageWarnPercentId}
+                className="input quota-setting-number"
+                type="number"
+                min="0"
+                max="100"
+                aria-invalid={invalidStorageWarning}
+                value={quotaForm.storage_warn_percent}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setQuotaDirty(true);
+                  setQuotaForm((current) => ({ ...current, storage_warn_percent: value }));
+                }}
+              />
+            </div>
+            <div className="quota-setting-tile flex-wrap min-[1280px]:col-span-3">
+              <span className="quota-setting-tile-label">
+                <label htmlFor={storageWarnMessageId}>{isZh ? '存储告警文案' : 'Storage alert message'}</label>
+                <InfoTip text={isZh ? '用 {percent} 插入阈值，留空使用默认文案。' : 'Use {percent} for the threshold. Leave blank for the default message.'} />
+              </span>
+              <input
+                id={storageWarnMessageId}
+                className="input min-w-0 flex-1 basis-44"
+                placeholder={isZh ? '存储已超过 {percent}%' : 'Storage usage reached {percent}%'}
+                value={quotaForm.storage_warn_message}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setQuotaDirty(true);
+                  setQuotaForm((current) => ({ ...current, storage_warn_message: value }));
+                }}
+              />
+            </div>
             {quotaValidationError && (
               <p className="field-error quota-settings-error" role="alert">{quotaValidationError}</p>
             )}
-          </div>
-        </section>
+          </fieldset>}
+        </section>}
 
         <section className="panel admin-table-panel users-table-panel">
           <DataTableToolbar
@@ -360,6 +421,17 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                     { value: 'disabled', label: text.common.disabled }
                   ]}
                 />
+                <SelectDropdown
+                  size="sm"
+                  value={planFilter}
+                  ariaLabel={isZh ? '全部套餐' : 'All plans'}
+                  onChange={(value) => setFilter('plan_id', value)}
+                  options={[
+                    { value: 'all', label: isZh ? '全部套餐' : 'All plans' },
+                    ...planOptions,
+                    { value: 'none', label: isZh ? '无人工指派' : 'No manual assignment' }
+                  ]}
+                />
               </div>
             )}
             state={`${visibleUsers.length}/${userPage?.total ?? 0} ${text.users.count}`}
@@ -374,7 +446,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 emptyLabel={text.common.noToggleColumns}
               />
             )}
-            actions={(
+            actions={root && (
               <button className="btn-primary admin-table-page-primary" onClick={() => setShowCreateDialog(true)}>
                 <UserCog size={15} />
                 {text.users.createTitle}
@@ -411,7 +483,8 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
             onRetry={() => { void users.refetch(); }}
             columns={userColumns}
             rows={visibleUsers.flatMap((user) => {
-              const expanded = expandedUserIds.includes(user.id);
+              const expanded = root && expandedUserIds.includes(user.id);
+              const protectedAccount = user.id === currentUser.id || user.is_root || (!root && user.role === 'admin');
               const toggleLabel = expanded ? text.users.collapseApiKeys : text.users.expandApiKeys;
               const userName = displayName(user);
               const userSubtitle = displaySubtitle(user);
@@ -420,7 +493,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 selected: expanded,
                 className: expanded ? 'users-row-expanded' : undefined,
                 cells: [
-                  <button
+                  root && <button
                     type="button"
                     className="icon-btn users-expand-button"
                     title={`${toggleLabel}: ${user.email}`}
@@ -435,31 +508,33 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                     {userSubtitle && <span>{userSubtitle}</span>}
                     {user.id === currentUser.id && <small>{text.users.currentUser}</small>}
                   </div>,
-                  roleText(user.role, text),
+                  user.is_root ? (isZh ? '站长 Root' : 'Root') : roleText(user.role, text),
                   <div className="users-plan-cell" key="plan">
-                    <span className="badge">{user.plan_id != null ? (user.plan_name || planNameById.get(user.plan_id) || `#${user.plan_id}`) : text.users.planFreeBadge}</span>
-                    {user.plan_expires_at && <small>{planExpiryLabel(user.plan_expires_at, text)}</small>}
+                    <span className="badge">{user.effective_plan_name || (user.effective_plan_id == null ? text.users.planFreeBadge : `#${user.effective_plan_id}`)}</span>
+                    {user.effective_plan_expires_at && <small>{planExpiryLabel(user.effective_plan_expires_at, text)}</small>}
                   </div>,
                   boolBadge(user.enabled),
-                  user.daily_limit
-                    ? <><b>{user.public_mailbox_today}</b><span className="usage-muted">/{user.daily_limit}</span></>
-                    : <><b>{user.public_mailbox_today}</b><span className="usage-muted">/{text.users.unlimited}</span></>,
+                  <b>{user.domain_mailbox_today ?? '—'}</b>,
                   user.total_limit
                     ? <><b>{user.total_used}</b><span className="usage-muted">/{user.total_limit}</span></>
                     : <><b>{user.total_used}</b><span className="usage-muted">/{text.users.unlimited}</span></>,
                   user.last_used_at ? relativeTime(user.last_used_at) : '-',
                   <div className="table-actions">
-                    <button className="btn-ghost" onClick={() => setEditingUser(user)}>
-                      <Pencil size={14} />
-                      {text.users.edit}
-                    </button>
+                    {root && !protectedAccount && <>
+                      <button className="btn-ghost" onClick={() => setGrantTarget(user)}>
+                        <UserCog size={14} />{isZh ? '管理权限' : 'Permissions'}
+                      </button>
+                      <button className="btn-ghost" onClick={() => setEditingUser(user)}>
+                        <Pencil size={14} />{text.users.edit}
+                      </button>
+                    </>}
                     {user.enabled ? (
-                      <button className="btn-ghost" disabled={user.id === currentUser.id || toggleUser.isPending} onClick={() => setDisableTarget(user)}>
+                      <button className="btn-ghost" disabled={protectedAccount || toggleUser.isPending} onClick={() => setDisableTarget(user)}>
                         <Ban size={14} />
                         {text.common.disabled}
                       </button>
                     ) : (
-                      <button className="btn-ghost" disabled={toggleUser.isPending} onClick={(event) => {
+                      <button className="btn-ghost" disabled={protectedAccount || toggleUser.isPending} onClick={(event) => {
                         userFeedbackOriginRef.current = event.currentTarget;
                         toggleUser.mutate({ user, enabled: true });
                       }}>
@@ -467,13 +542,13 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                         {text.common.enabled}
                       </button>
                     )}
-                    <button className="btn-ghost" disabled={user.id === currentUser.id || deleteUser.isPending} onClick={(e) => {
+                    {root && !protectedAccount && user.role === 'user' && <button className="btn-ghost" disabled={deleteUser.isPending} onClick={(e) => {
                       setDissolveTarget((e.currentTarget as HTMLElement).closest('tr, .data-table-mobile-card') as HTMLElement | null);
                       setDeleteTarget(user);
                     }}>
                       <Trash2 size={14} />
                       {text.common.delete}
-                    </button>
+                    </button>}
                   </div>
                 ]
               };
@@ -508,7 +583,13 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
       </div>
       </div>
 
-      {showCreateDialog && (
+      {root && grantTarget && (
+        <AdminPermissionsDialog key={`${currentUser.id}-${grantTarget.id}`} actor={currentUser} target={grantTarget}
+          onClose={() => setGrantTarget(null)}
+          onSaved={() => { invalidateUserViews(); setGrantTarget(null); notifySuccess(text.toast.userUpdated); }} />
+      )}
+
+      {root && showCreateDialog && (
         <CreateUserDialog
           isPending={create.isPending}
           onClose={() => setShowCreateDialog(false)}
@@ -519,7 +600,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
         />
       )}
 
-      {editingUser && (
+      {root && editingUser && (
         <EditUserDialog
           currentUser={currentUser}
           user={editingUser}
@@ -553,11 +634,11 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
         />
       )}
 
-      {deleteTarget && (
+      {root && deleteTarget && (
         <ConfirmModal
           open
           title={text.users.deleteTitle}
-          description={`${text.users.deleteDesc}\n\n${deleteTarget.email}`}
+          description={`${isZh ? '已有个人邮箱或邮件的账号无法删除，可改为停用。' : 'Accounts with personal mail cannot be deleted. You can suspend them instead.'}\n\n${deleteTarget.email}`}
           danger
           confirmText={text.users.confirmDelete}
           cancelText={text.common.cancel}
@@ -723,12 +804,10 @@ function UserApiKeysPanel({ user }: { user: User }) {
 export function validateQuotaForm(
   form: {
     public_domain_mailbox_limit: string;
-    user_daily_public_mailbox_limit: string;
   },
   invalidMessage: string
 ) {
-  return isNonNegativeIntegerInput(form.public_domain_mailbox_limit) &&
-    isNonNegativeIntegerInput(form.user_daily_public_mailbox_limit)
+  return isNonNegativeIntegerInput(form.public_domain_mailbox_limit)
     ? ''
     : invalidMessage;
 }

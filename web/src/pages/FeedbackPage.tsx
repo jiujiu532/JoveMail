@@ -1,17 +1,23 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, MessageSquare, MessageSquarePlus, MessagesSquare, RefreshCw, SearchX, Send } from 'lucide-react';
-import { EmptyState, SegmentedTabs } from '../components/shared';
+import { EmptyState, PaginationControls, SegmentedTabs } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { createFeedbackTicket, getFeedbackTicket, listFeedbackTickets, replyFeedbackTicket } from '../features/feedback/feedbackApi';
 import type { FeedbackTicket } from '../features/feedback/types';
 import { useMutationFeedback } from '../hooks/useMutationFeedback';
+import { useHashSearchState } from '../hooks/useTableUrlState';
 import { relativeTime } from '../lib/display';
 import { queryKeys } from '../lib/queryKeys';
 import { useText } from '../locales';
 import '../styles/automation.css';
 
 type TicketFilter = 'all' | 'open' | 'closed';
+
+function positiveNumber(value: string | null) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
 
 export function feedbackErrorMessage(error: unknown, text: ReturnType<typeof useText>) {
   const message = error instanceof Error ? error.message : '';
@@ -27,13 +33,26 @@ export function FeedbackPage() {
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<TicketFilter>('all');
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [reply, setReply] = useState('');
+  const { params, setParams } = useHashSearchState();
+  const status = params.get('status');
+  const statusFilter: TicketFilter = status === 'open' || status === 'closed' ? status : 'all';
+  const page = positiveNumber(params.get('page')) ?? 1;
+  const selectedId = positiveNumber(params.get('ticket'));
+  const [draft, setDraft] = useState<{ id: number; body: string } | null>(null);
+  const reply = draft && draft.id === selectedId ? draft.body : '';
+
+  function filterTickets(next: TicketFilter) {
+    setParams((search) => {
+      if (next === 'all') search.delete('status');
+      else search.set('status', next);
+      search.delete('page');
+      search.delete('ticket');
+    });
+  }
 
   const tickets = useQuery({
-    queryKey: queryKeys.feedback.tickets,
-    queryFn: () => listFeedbackTickets({ page: 1, per_page: 50 }),
+    queryKey: [...queryKeys.feedback.tickets, statusFilter, page],
+    queryFn: () => listFeedbackTickets({ page, per_page: 50, status: statusFilter }),
     retry: false
   });
   const detail = useQuery({
@@ -51,9 +70,12 @@ export function FeedbackPage() {
       setSubject('');
       setBody('');
       setComposerOpen(false);
-      setStatusFilter('all');
-      setSelectedId(ticket.id);
-      setReply('');
+      if (window.location.hash.split('?')[0] !== '#/feedback') return;
+      setParams((search) => {
+        search.delete('status');
+        search.delete('page');
+        search.set('ticket', String(ticket.id));
+      });
     }
   });
   const sendReply = useMutationFeedback({
@@ -61,19 +83,12 @@ export function FeedbackPage() {
     successMessage: text.feedback.replied,
     mapError: (error) => feedbackErrorMessage(error, text),
     invalidateQueries: [queryKeys.feedback.tickets, queryKeys.feedback.ticket(selectedId ?? 0)],
-    onSuccess: () => setReply('')
+    onSuccess: (_, sent) => setDraft(current => current?.id === sent.id && current.body.trim() === sent.body ? null : current)
   });
 
-  const list = useMemo(() => tickets.data?.items ?? [], [tickets.data?.items]);
-  const openCount = useMemo(() => list.filter((item) => item.status === 'open').length, [list]);
-  const closedCount = list.length - openCount;
-  const filteredList = useMemo(() => {
-    if (statusFilter === 'all') return list;
-    return list.filter((item) => item.status === statusFilter);
-  }, [list, statusFilter]);
-
-  const showComposer = composerOpen || (!tickets.isLoading && list.length === 0);
-  const thread = detail.data;
+  const list = tickets.data?.items ?? [];
+  const showComposer = composerOpen || (tickets.isSuccess && statusFilter === 'all' && tickets.data.total === 0);
+  const thread = detail.isError ? undefined : detail.data;
 
   return (
     <div className="automation-page">
@@ -174,18 +189,25 @@ export function FeedbackPage() {
               value={statusFilter}
               ariaLabel={text.feedback.myTickets}
               items={[
-                { value: 'all', label: `${text.feedback.filterAll} (${list.length})` },
-                { value: 'open', label: `${text.feedback.open} (${openCount})` },
-                { value: 'closed', label: `${text.feedback.closed} (${closedCount})` }
+                { value: 'all', label: text.feedback.filterAll },
+                { value: 'open', label: text.feedback.open },
+                { value: 'closed', label: text.feedback.closed }
               ]}
-              onValueChange={(value) => setStatusFilter(value as TicketFilter)}
+              onValueChange={filterTickets}
             />
           </div>
 
           {tickets.isLoading ? (
             <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
-          ) : filteredList.length === 0 ? (
-            statusFilter !== 'all' && list.length > 0 ? (
+          ) : tickets.isError ? (
+            <EmptyState
+              variant="box"
+              tone="error"
+              label={tickets.error.message}
+              action={<Button type="button" size="sm" onClick={() => tickets.refetch()}>{text.common.retry}</Button>}
+            />
+          ) : list.length === 0 ? (
+            statusFilter !== 'all' ? (
               <EmptyState
                 variant="box"
                 compact
@@ -193,7 +215,7 @@ export function FeedbackPage() {
                 icon={<SearchX size={18} strokeWidth={1.65} />}
                 label={text.feedback.empty}
                 action={(
-                  <Button type="button" size="sm" variant="secondary" onClick={() => setStatusFilter('all')}>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => filterTickets('all')}>
                     {text.feedback.filterAll}
                   </Button>
                 )}
@@ -208,15 +230,12 @@ export function FeedbackPage() {
             )
           ) : (
             <ul className="feedback-ticket-list">
-              {filteredList.map((ticket) => (
+              {list.map((ticket) => (
                 <li key={ticket.id}>
                   <button
                     type="button"
                     className={`feedback-ticket-btn ${selectedId === ticket.id ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setSelectedId(ticket.id);
-                      setReply('');
-                    }}
+                    onClick={() => setParams(search => search.set('ticket', String(ticket.id)))}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <b className="min-w-0 flex-1 truncate text-sm font-semibold">{ticket.subject}</b>
@@ -236,6 +255,18 @@ export function FeedbackPage() {
               ))}
             </ul>
           )}
+          {tickets.data && (
+            <PaginationControls
+              page={tickets.data.page}
+              totalPages={tickets.data.total_pages}
+              totalItems={tickets.data.total}
+              totalLabel={statusFilter === 'all' ? text.feedback.filterAll : text.feedback[statusFilter]}
+              onPageChange={(next) => setParams(search => {
+                search.set('page', String(next));
+                search.delete('ticket');
+              })}
+            />
+          )}
         </Panel>
 
         <Panel className="automation-panel feedback-detail-panel">
@@ -251,7 +282,7 @@ export function FeedbackPage() {
               <button
                 type="button"
                 className="btn-ghost feedback-mobile-back"
-                onClick={() => setSelectedId(null)}
+                onClick={() => setParams(search => search.delete('ticket'))}
               >
                 <ArrowLeft size={14} aria-hidden="true" />
                 {text.feedback.backToTickets}
@@ -275,6 +306,8 @@ export function FeedbackPage() {
 
               {detail.isLoading ? (
                 <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
+              ) : detail.isError ? (
+                <EmptyState variant="quiet" tone="error" label={detail.error.message} />
               ) : thread ? (
                 <FeedbackThread
                   ticket={thread}
@@ -310,7 +343,7 @@ export function FeedbackPage() {
                     <textarea
                       className="ui-input ui-input-md min-h-20"
                       value={reply}
-                      onChange={(event) => setReply(event.target.value)}
+                      onChange={(event) => setDraft({ id: thread.id, body: event.target.value })}
                       placeholder={text.feedback.replyPlaceholder}
                       maxLength={5000}
                     />

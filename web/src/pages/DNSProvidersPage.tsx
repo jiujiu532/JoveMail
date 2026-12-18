@@ -20,6 +20,7 @@ import { Button, PageHeader } from '../components/ui';
 import type { HelpBlock } from '../lib/automationHelp';
 import { dnsErrorMessage } from '../lib/dnsErrors';
 import { useText } from '../locales';
+import { useAppStore } from '../store';
 import '../styles/automation.css';
 
 type DNSProvider = {
@@ -128,6 +129,13 @@ export function DNSProvidersPage() {
   const activeStep = !selectedProviderId ? 1 : !(zoneId || zoneName) ? 2 : lastChanges.length || lastSummary ? 4 : 3;
 
   const dns = text.dns;
+  const zh = useAppStore((state) => state.language) === 'zh-CN';
+  const cloudflare = selected?.provider === 'cloudflare';
+  const ttlLabel = (ttl?: number) => {
+    if (ttl === 1 && cloudflare) return zh ? '自动' : 'Auto';
+    return ttl ? `${ttl} s` : '—';
+  };
+  const invalidTTL = desired.some(({ ttl }) => ttl !== undefined && (!Number.isSafeInteger(ttl) || ttl < 1 || (ttl === 1 && !cloudflare)));
   const defaultCloudflareName = dns.defaultCloudflareName;
   const defaultSpaceshipName = dns.defaultSpaceshipName;
 
@@ -187,7 +195,7 @@ export function DNSProvidersPage() {
           type: r.type.trim().toUpperCase(),
           name: r.name.trim() || '@',
           content: r.content.trim(),
-          ttl: Number(r.ttl) || 300,
+          ttl: r.ttl,
           priority: Number(r.priority) || 0
         }))
         .filter((r) => r.type && r.content);
@@ -565,7 +573,7 @@ export function DNSProvidersPage() {
                               </td>
                               <td className="dns-mono">{r.name}</td>
                               <td className="dns-muted">{r.content}</td>
-                              <td>{r.ttl || '—'}</td>
+                              <td>{ttlLabel(r.ttl)}</td>
                               <td>{r.priority || '—'}</td>
                             </tr>
                           ))}
@@ -649,14 +657,15 @@ export function DNSProvidersPage() {
                             <td>
                               <input
                                 className="input dns-compact-input"
-                                value={String(row.ttl ?? 300)}
-                                onChange={(e) =>
-                                  setDesired((rows) =>
-                                    rows.map((r, i) =>
-                                      i === index ? { ...r, ttl: Number(e.target.value) || 300 } : r
-                                    )
-                                  )
-                                }
+                                type="number"
+                                min={cloudflare ? 1 : 2}
+                                aria-label={`TTL ${index + 1}`}
+                                placeholder={zh ? '保留' : 'Keep'}
+                                value={row.ttl ?? ''}
+                                onChange={(event) => {
+                                  const ttl = event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber;
+                                  setDesired((rows) => rows.map((r, i) => i === index ? { ...r, ttl } : r));
+                                }}
                               />
                             </td>
                             <td>
@@ -686,6 +695,12 @@ export function DNSProvidersPage() {
                       </tbody>
                     </table>
                   </div>
+                  <p className={invalidTTL ? 'dns-inline-error' : 'dns-section-desc'} role={invalidTTL ? 'alert' : undefined}>
+                    {cloudflare
+                      ? (zh ? 'TTL 填整数秒，1 表示自动。代理记录只支持自动。' : 'Enter TTL in whole seconds. Use 1 for Auto. Proxied records require Auto.')
+                      : (zh ? 'TTL 填整数秒，此服务商不支持自动 TTL（1）。' : 'Enter TTL in whole seconds. This provider does not support Auto (1).')}
+                    {' '}{zh ? '留空保留现有值，新记录默认 300 秒。' : 'Leave blank to keep the current value. New records default to 300 seconds.'}
+                  </p>
                   <label className="dns-check">
                     <input type="checkbox" checked={replaceMX} onChange={(e) => setReplaceMX(e.target.checked)} />
                     <span>{dns.replaceMx}</span>
@@ -704,7 +719,7 @@ export function DNSProvidersPage() {
               <div className="dns-preview-bar">
                 <Button
                   variant="primary"
-                  disabled={createChangeSet.isPending || !zoneName.trim()}
+                  disabled={createChangeSet.isPending || !zoneName.trim() || invalidTTL}
                   onClick={() => createChangeSet.mutate()}
                 >
                   {dns.previewDiff}
@@ -732,9 +747,14 @@ export function DNSProvidersPage() {
                               → <code>{ch.after.content}</code>
                             </span>
                           ) : null}
-                          {ch.before && ch.operation === 'update' ? (
+                          {ch.before && ch.operation === 'update' && ch.before.content !== ch.after?.content ? (
                             <span className="dns-muted">{dns.liveBefore.replace('{content}', ch.before.content)}</span>
                           ) : null}
+                          {ch.after && ch.after.ttl !== ch.before?.ttl && (
+                            <span className="tabular-nums">
+                              TTL {ch.before ? `${ttlLabel(ch.before.ttl)} → ` : ''}{ttlLabel(ch.after.ttl)}
+                            </span>
+                          )}
                         </li>
                       ))}
                     </ul>

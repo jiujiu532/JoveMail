@@ -26,8 +26,7 @@ describe('AutomationGuide', () => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
-      advanced_enabled: true,
-      public_enabled: true
+      advanced_enabled: true
     });
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -182,8 +181,7 @@ describe('AutomationGuide', () => {
   it('skips steps pointing to disabled mail planes', async () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: true,
-      advanced_enabled: false,
-      public_enabled: false
+      advanced_enabled: false
     });
     const { AutomationGuide, useAppStore } = await importFresh();
     useAppStore.setState({ page: 'dashboard' });

@@ -8,6 +8,8 @@ import type { ApiSchema } from '../../lib/openapiClient';
 import { queryKeys } from '../../lib/queryKeys';
 import { validRange } from '../../lib/walletPurchase';
 import { invalidatePurchaseQuery, usePurchaseCount, usePurchaseQueryIssue } from '../mail/usePurchaseCount';
+import { termsVersions } from '../../features/billing/contracts';
+import type { Payment } from './DomainPurchaseDialog';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import type { MeResponse } from '../../types';
@@ -28,21 +30,22 @@ type MailboxGenerationOptions = {
 export type MailboxAddressType = 'root' | 'subdomain';
 
 type GenerateEmailRequest = {
+  terms_version: string;
   prefix: string;
   domain: string;
   address_type: MailboxAddressType;
   subdomain: string;
-};
+} & Partial<Payment>;
 
 type GenerationRequest = {
   payload: GenerateEmailRequest;
   count: number;
   ttlHours: number;
+  quoteRequired: boolean;
   controller: AbortController;
 };
 
-// 无期限时批量接口实际返回 null，生成的可选时间字段只声明了 string。
-type PurchaseItem = Pick<ApiSchema<'DomainPurchaseItem'>, 'id' | 'email'> & { expires_at?: string | null };
+type PurchaseItem = ApiSchema<'DomainPurchaseItem'>;
 export type MailboxReceipt = { kind: 'batch'; items: PurchaseItem[] } | { kind: 'unconfirmed' };
 type GenerationResult = MailboxReceipt | { kind: 'single'; email: string; reuse?: boolean };
 
@@ -81,7 +84,7 @@ async function requestMailboxes(request: GenerationRequest, apiKey: string): Pro
   const unconfirmed = { kind: 'unconfirmed' } as const;
   if (signal.aborted) return unconfirmed;
   try {
-    if (count === 1 && ttlHours === 0) {
+    if (count === 1 && ttlHours === 0 && !payload.payment_mode) {
       const result = await postJSON<ApiSchema<'GenerateEmailData'>>('/api/generate-email', payload, { apiKey, signal });
       if (!isMailboxAddress(result?.email)) return unconfirmed;
       return { kind: 'single', email: result.email, reuse: result.reuse };
@@ -115,6 +118,7 @@ export function useMailboxGeneration({
   const [subdomain, setSubdomain] = useState('');
   const [enteredTtl, setTtlHours] = useState<number>();
   const [receipt, setReceipt] = useState<MailboxReceipt | null>(null);
+  const [proposal, setProposal] = useState<GenerationRequest | null>(null);
   const pending = useRef<GenerationRequest | null>(null);
   const generateButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -130,10 +134,10 @@ export function useMailboxGeneration({
     return new Set(pool.filter((item) => !domainName || item.domain === domainName).map((item) => item.mode));
   }, [addressType, domainName, options]);
   const mixedDomain = modes.has('public') && modes.has('private');
-  const publicDomain = !mixedDomain && modes.has('public');
   const rules = planes.data;
+  const quoteRequired = (rules?.domain_unit_cents ?? 0) > 0 && modes.has('public');
   const quantity = usePurchaseCount({
-    plane: 'domain', min: rules?.domain_buy_min, max: rules?.domain_buy_max, publicDomain
+    plane: 'domain', min: rules?.domain_buy_min, max: rules?.domain_buy_max
   }, rules?.domain_enabled === true);
   const ttlMin = rules?.domain_ttl_min_hours ?? 0;
   const ttlMax = rules?.domain_ttl_max_hours ?? 0;
@@ -141,8 +145,8 @@ export function useMailboxGeneration({
   const rulesIssue = usePurchaseQueryIssue(text.placeholders, [
     {
       query: planes, failure: text.placeholders.buyRulesFailed,
-      incomplete: rules?.domain_enabled !== true || quantity.missing === 'rules'
-        || !validRange(rules?.domain_ttl_min_hours, rules?.domain_ttl_max_hours, 0)
+      incomplete: rules?.domain_enabled !== false && (rules?.domain_enabled !== true || quantity.missing === 'rules'
+        || !validRange(rules?.domain_ttl_min_hours, rules?.domain_ttl_max_hours, 0))
     },
     {
       query: domainsQuery, failure: text.inbox.domainLoadFailed, manual: !!apiKey,
@@ -157,7 +161,7 @@ export function useMailboxGeneration({
     mutationFn: (request: GenerationRequest) => requestMailboxes(request, apiKey),
     retry: (failureCount, error) => {
       const request = pending.current;
-      if (!request || request.count !== 1 || request.ttlHours !== 0 ||
+      if (!request || request.payload.payment_mode || request.count !== 1 || request.ttlHours !== 0 ||
         failureCount >= MAX_GENERATE_EMAIL_CONFLICT_RETRIES || !isConflictError(error)) return false;
       const previous = request.payload.prefix;
       request.payload = { ...request.payload, prefix: '' };
@@ -186,6 +190,12 @@ export function useMailboxGeneration({
         void invalidatePurchaseQuery(queryClient, queryKeys.quotaUsage);
         return;
       }
+      if (error instanceof ApiError && error.status === 409 &&
+        (error.message === 'price or entitlement changed, request a new quote' || error.message === 'monthly free mailbox allowance exhausted')) {
+        void invalidatePurchaseQuery(queryClient, queryKeys.mailPlanes);
+        toast.error(text.inbox.generationPriceChanged);
+        return;
+      }
       toast.error(rejectionMessage(error, text));
     }
   });
@@ -198,6 +208,7 @@ export function useMailboxGeneration({
 
   useLayoutEffect(() => {
     const cancel = () => {
+      setProposal(null);
       pending.current?.controller.abort();
       pending.current = null;
     };
@@ -225,14 +236,29 @@ export function useMailboxGeneration({
   const ttlInvalid = !Number.isInteger(ttlHours) || ttlHours < ttlMin || ttlHours > ttlMax;
   const validationMessage = !rulesIssue && ttlInvalid ? text.inbox.generationTtlInvalid : '';
 
+  useLayoutEffect(() => {
+    if (rules?.domain_enabled === false) setProposal(null);
+  }, [rules?.domain_enabled]);
   const generate = () => {
-    if (pending.current || rulesIssue || !quantity.valid || validationMessage) return;
+    if (rules?.domain_enabled !== true || pending.current || proposal || rulesIssue || !quantity.valid || validationMessage) return;
     const request: GenerationRequest = {
-      payload: { prefix, domain: domainName, address_type: addressType, subdomain: addressType === 'subdomain' ? subdomain : '' },
+      payload: { terms_version: termsVersions.domain, prefix, domain: domainName, address_type: addressType, subdomain: addressType === 'subdomain' ? subdomain : '' },
       count: quantity.count,
       ttlHours,
+      quoteRequired,
       controller: new AbortController()
     };
+    setProposal(request);
+  };
+
+  const cannotConfirm = rules?.domain_enabled !== true || proposal?.quoteRequired !== quoteRequired || !!rulesIssue || !quantity.valid || !!validationMessage || quantity.count !== proposal?.count ||
+    ttlHours !== proposal?.ttlHours || domainName !== proposal?.payload.domain || addressType !== proposal?.payload.address_type ||
+    prefix !== proposal?.payload.prefix || (addressType === 'subdomain' && subdomain !== proposal?.payload.subdomain);
+  const confirmGeneration = (payment?: Payment) => {
+    if (!proposal || pending.current || cannotConfirm || proposal.quoteRequired !== quoteRequired || (!!payment !== quoteRequired)) return;
+    // 免费也要明确确认单价；实付为零并不能排除套餐全额抵扣。
+    const request = { ...proposal, payload: { ...proposal.payload, ...(payment ?? { expected_unit_cents: 0 }) } };
+    setProposal(null);
     pending.current = request;
     setReceipt(null);
     mutate(request, {
@@ -256,6 +282,10 @@ export function useMailboxGeneration({
     ttlMin,
     ttlMax,
     generate,
+    proposal,
+    cannotConfirm,
+    confirmGeneration,
+    cancelGeneration: () => setProposal(null),
     isGenerating: isPending,
     validationMessage,
     receipt,

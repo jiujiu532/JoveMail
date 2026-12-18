@@ -1,15 +1,18 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Receipt, RefreshCw, SearchX } from 'lucide-react';
-import { toast } from 'sonner';
-import type { BillingOrderDTO, PaginatedResponse, PlanDTO } from '../../../api';
-import { api, postJSON } from '../../../api';
-import { billingProviderLabel, orderApproveErrorMessage } from '../../../lib/billingErrors';
+import { useQuery } from '@tanstack/react-query';
+import { CheckCircle2, CircleX, Receipt, RefreshCw, SearchX, Settings2 } from 'lucide-react';
+import { api, type PaginatedResponse } from '../../../api';
+import type { MeResponse } from '../../../types';
+import { Button } from '../../../components/ui';
+import { money, providerLabel, type Order } from '../../billing/contracts';
+import { isSiteRoot } from '../permissions';
+import { BillingSettingsPanel } from '../components/BillingSettingsPanel';
+import { OrderActionDialog, type OrderAction } from '../components/OrderActionDialog';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
 import { queryKeys } from '../../../lib/queryKeys';
 import { relativeTime } from '../../../lib/display';
-import { DataTable, ConfirmModal, IconButton, InfoTip, OrderStatusPill, PaginationControls, SegmentedTabs } from '../../../components/shared';
+import { DataTable, IconButton, InfoTip, OrderStatusPill, PaginationControls, SegmentedTabs } from '../../../components/shared';
 import type { DataTableColumn, DataTableRow } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import '../../../styles/automation.css';
@@ -23,43 +26,22 @@ const STATUS_FILTERS: StatusFilter[] = ['all', 'manual_review', 'pending', 'paid
 export function AdminOrdersPage() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
-  const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [page, setPage] = useState(1);
-  const [approving, setApproving] = useState<BillingOrderDTO | null>(null);
+  const [action, setAction] = useState<OrderAction | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // 复用控制台身份，只在已确认的 Root 会话里挂载管理配置和补偿入口。
+  const me = useQuery<MeResponse>({ queryKey: queryKeys.me, enabled: false });
+  const root = me.data?.user && isSiteRoot(me.data.user);
 
   const orders = useQuery({
     queryKey: queryKeys.admin.orders(statusFilter, page, PAGE_SIZE),
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ page: String(page), per_page: String(PAGE_SIZE) });
       if (statusFilter !== 'all') params.set('status', statusFilter);
-      return api<PaginatedResponse<BillingOrderDTO>>(`/api/admin/orders?${params.toString()}`);
+      return api<PaginatedResponse<Order>>(`/api/admin/orders?${params.toString()}`, { signal });
     }
   });
-
-  const plans = useQuery({
-    queryKey: queryKeys.plans,
-    queryFn: () => api<{ plans: PlanDTO[] }>('/api/plans'),
-    staleTime: 60_000
-  });
-
-  const approve = useMutation({
-    mutationFn: (order: BillingOrderDTO) =>
-      postJSON<BillingOrderDTO>(`/api/admin/orders/${order.id}/manual-approve`, {}),
-    onSuccess: () => {
-      toast.success(text.admin.orders.approveSuccess);
-      setApproving(null);
-      queryClient.invalidateQueries({ queryKey: queryKeys.admin.ordersRoot });
-      // 审批开通会改变用户套餐/配额，失效会话与配额缓存避免仪表盘展示旧档
-      queryClient.invalidateQueries({ queryKey: queryKeys.me });
-      queryClient.invalidateQueries({ queryKey: queryKeys.quotaUsage });
-    },
-    onError: (error) => toast.error(orderApproveErrorMessage(error, text))
-  });
-
-  const planNameById = new Map<number, string>(
-    (plans.data?.plans || []).map((plan) => [plan.id, plan.name || plan.code])
-  );
 
   const statusTabs = STATUS_FILTERS.map((status) => ({
     value: status,
@@ -69,35 +51,38 @@ export function AdminOrdersPage() {
   const columns: DataTableColumn[] = [
     { key: 'order_no', header: text.billing.colOrderNo, minWidth: '11rem' },
     { key: 'user', header: text.admin.orders.colUser, minWidth: '10.5rem' },
-    { key: 'plan', header: text.billing.colPlan, width: '7rem' },
+    { key: 'plan', header: isZh ? '项目' : 'Item', width: '7rem' },
     { key: 'amount', header: text.billing.colAmount, align: 'right', width: '7rem' },
     { key: 'status', header: text.billing.colStatus, align: 'center', width: '7.5rem' },
     { key: 'provider', header: text.billing.colProvider, align: 'center', width: '7.5rem' },
     { key: 'created', header: text.billing.colTime, align: 'right', width: '7.5rem' },
-    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '7rem' }
+    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', minWidth: '10rem' }
   ];
 
   const rows: DataTableRow[] = (orders.data?.items || []).map((order) => ({
     key: order.id,
     cells: [
-      <code key="no">{order.order_no}</code>,
+      <div key="no" className="grid gap-1">
+        <code>{order.order_no}</code>
+        {order.rejection_reason && <span className="whitespace-normal break-all text-xs text-[var(--bad)]">{order.rejection_reason}</span>}
+      </div>,
       <span key="user" className="font-medium">{order.user_email || `#${order.user_id}`}</span>,
-      order.plan_name || planNameById.get(order.plan_id) || `#${order.plan_id}`,
-      <span className="tabular-nums" key="amount">¥{(order.amount_cents / 100).toFixed(2)}</span>,
+      order.kind === 'topup' ? (isZh ? '余额充值' : 'Wallet top-up') : order.plan_name || `#${order.plan_id}`,
+      <span className="tabular-nums" key="amount">{money(order.amount_cents)}</span>,
       <OrderStatusPill key="status" status={order.status} />,
-      billingProviderLabel(order.provider, text),
+      providerLabel(order.provider, !isZh),
       relativeTime(order.created_at),
-      order.status === 'manual_review' ? (
-        <button
-          key="approve"
-          className="btn-ghost"
-          type="button"
-          onClick={() => setApproving(order)}
-          aria-label={text.admin.orders.approve}
-        >
-          <CheckCircle2 size={15} aria-hidden="true" />
-          {text.admin.orders.approve}
-        </button>
+      order.status === 'manual_review' && order.provider === 'manual' ? (
+        <div key="actions" className="table-actions">
+          <Button size="sm" variant="ghost" disabled={orders.isFetching || !!action} onClick={() => setAction({ kind: 'approve', order })}
+            leadingIcon={<CheckCircle2 size={14} />}>{isZh ? '核准' : 'Approve'}</Button>
+          <Button size="sm" variant="ghost" disabled={orders.isFetching || !!action} onClick={() => setAction({ kind: 'reject', order })}
+            leadingIcon={<CircleX size={14} />}>{isZh ? '拒绝' : 'Reject'}</Button>
+        </div>
+      ) : root && order.status === 'paid' && order.kind === 'plan' ? (
+        <Button size="sm" variant="ghost" disabled={orders.isFetching || !!action} onClick={() => setAction({ kind: 'compensate', order })}>
+          {isZh ? '服务补偿' : 'Service credit'}
+        </Button>
       ) : (
         <span key="no-action" className="text-xs text-[var(--muted)]">—</span>
       )
@@ -128,6 +113,12 @@ export function AdminOrdersPage() {
               />
             </div>
             <div className="console-list-toolbar-right">
+              {root && <>
+                <Button size="sm" variant="secondary" onClick={() => setAction({ kind: 'settle' })}>{isZh ? '交付结算' : 'Settle delivery'}</Button>
+                <Button size="sm" variant="secondary" leadingIcon={<Settings2 size={14} />} onClick={() => setSettingsOpen(true)}>
+                  {isZh ? '支付配置' : 'Payment settings'}
+                </Button>
+              </>}
               <div className="console-list-toolbar-utils">
                 <span className="admin-toolbar-stat-chip">
                   <span>{isZh ? `共 ${orders.data?.total ?? 0} 笔订单` : `${orders.data?.total ?? 0} orders`}</span>
@@ -168,7 +159,7 @@ export function AdminOrdersPage() {
             loading={orders.isLoading}
             loadingLabel={text.common.loading}
             error={orders.isError}
-            errorLabel={text.admin.orders.empty}
+            errorLabel={isZh ? '订单读取失败' : 'Unable to load orders'}
             retryLabel={text.common.retry}
             onRetry={() => orders.refetch()}
             retryPending={orders.isFetching}
@@ -187,25 +178,10 @@ export function AdminOrdersPage() {
         </div>
       </div>
 
-      <ConfirmModal
-        open={approving != null}
-        title={text.admin.orders.approveConfirmTitle}
-        description={approving ? text.admin.orders.approveConfirmDesc.replace('{order_no}', approving.order_no) : ''}
-        confirmText={text.admin.orders.approve}
-        cancelText={text.common.cancel}
-        confirmLoading={approve.isPending}
-        onConfirm={() => {
-          if (approving) approve.mutate(approving);
-        }}
-        onCancel={() => setApproving(null)}
-      >
-        {approving?.claim_note ? (
-          <div className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--soft)] p-3 text-sm">
-            <p className="mb-1 text-xs font-medium text-[var(--muted)]">{text.admin.orders.claimNoteLabel}</p>
-            <p className="whitespace-pre-wrap break-words text-[var(--foreground)]">{approving.claim_note}</p>
-          </div>
-        ) : null}
-      </ConfirmModal>
+      {root && settingsOpen && <BillingSettingsPanel close={() => setSettingsOpen(false)} />}
+      {action && (root || action.kind === 'approve' || action.kind === 'reject') && (
+        <OrderActionDialog action={action} close={() => setAction(null)} />
+      )}
     </AdminPageFrame>
   );
 }

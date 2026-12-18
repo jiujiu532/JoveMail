@@ -47,26 +47,31 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
 }, ref) {
   const showInitialSkeleton = Boolean(email && !error && isLoading && items.length === 0);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const canLoadMore = hasMore && !error && !isFetching && !isLoadingMore;
 
   // 纯滚轮连续加载：滚近底部哨兵自动拉取后续邮件，无页码分页条
   useEffect(() => {
-    if (!hasMore || isLoadingMore || !onLoadMore) return undefined;
+    if (!canLoadMore || !onLoadMore) return undefined;
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return undefined;
+    let active = true;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+        if (active && entries.some((entry) => entry.isIntersecting)) {
           onLoadMore();
         }
       },
       { rootMargin: '120px' }
     );
     observer.observe(node);
-    return () => observer.disconnect();
-  }, [hasMore, isLoadingMore, onLoadMore, items.length]);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [canLoadMore, onLoadMore, items.length]);
 
   const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
-    if (!hasMore || isLoadingMore || !onLoadMore) return;
+    if (!canLoadMore || !onLoadMore) return;
     const el = event.currentTarget;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
       onLoadMore();
@@ -96,7 +101,13 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
             onSelect={() => onSelectMessage(selectedID === message.id ? '' : message.id)}
           />
         ))}
-        {email && Boolean(error) && <InboxListError label={readErrorMessage(error)} actionLabel={text.common.refresh} onRetry={onRetry} />}
+        {email && Boolean(error) && (
+          <InboxListError
+            label={error === 'changed' ? text.common.loadFailed : readErrorMessage(error)}
+            actionLabel={items.length && error !== 'changed' ? text.common.retry : text.common.refresh}
+            onRetry={onRetry}
+          />
+        )}
         {showInitialSkeleton && <MessageListSkeleton label={text.common.loading} />}
         {email && !error && !isLoading && items.length === 0 && (
           <EmptyState
@@ -114,7 +125,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
             label={text.inbox.start}
           />
         )}
-        {email && hasMore && (
+        {email && hasMore && !error && (
           <div ref={sentinelRef} className="mail-scroll-sentinel" aria-live="polite">
             {isLoadingMore ? <span>{text.common.loading}</span> : null}
           </div>

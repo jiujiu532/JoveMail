@@ -14,11 +14,20 @@ vi.mock('../features/remote-mailbox/ConnectionMessagePanel', () => ({
   ConnectionMessagePanel: ({ connection }: { connection: { id: number } }) => <div>Reading {connection.id}</div>
 }));
 
-const planes = { advanced_enabled: true, advanced_buy_min: 3, advanced_buy_max: 10 };
-const catalog = { items: [{ family: 'outlook', sell_enabled: true, available: 8 }] };
-const usage = (daily: number) => [
+const planes = { families: [{ family: 'outlook', sell_enabled: true, reclaim_hours: 6 }], advanced_enabled: true, advanced_buy_min: 3, advanced_buy_max: 10 };
+const catalog = { items: [{ family: 'outlook', sell_enabled: true, available: 8, unit_cents: 150, discount_bps: 2000, amount_cents: 120, lease_hours: 6 }] };
+const leased = (id: number) => ({
+  id, address: `site-${id}@example.test`, provider_kind: 'microsoft_graph', family: 'outlook',
+  expires_at: new Date(Date.now() + 6 * 3_600_000).toISOString()
+});
+const expectedOrder = (count: number) => ({
+  family: 'outlook', count, terms_version: 'inventory-v1', expected_cents: 120 * count, expected_hours: 6,
+  request_id: expect.stringMatching(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i)
+});
+const usage = (daily: number, batch = 0) => [
   { name: 'advanced_lease_total', limit: 10, used: 0, remaining: 10 },
-  { name: 'advanced_lease_daily', limit: 10, used: 10 - daily, remaining: daily }
+  { name: 'advanced_lease_daily', limit: 10, used: 10 - daily, remaining: daily },
+  { name: 'advanced_lease_batch', limit: batch, used: 0, remaining: batch || -1 }
 ];
 const success = (data: unknown) => Response.json({ success: true, data });
 
@@ -90,6 +99,15 @@ describe('AdvancedMailboxesPage availability', () => {
     });
   }
 
+  async function acceptLease() {
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain('站内高级邮箱租用协议');
+    expect(dialog.textContent).toContain('6 小时');
+    expect(post).not.toHaveBeenCalled();
+    const accept = Array.from(dialog.querySelectorAll('button')).find((item) => item.textContent === '同意并申请')!;
+    await act(async () => accept.click());
+  }
+
   async function renderPage(site = true) {
     await act(async () => root.render(<QueryClientProvider client={client}><AdvancedMailboxesPage /></QueryClientProvider>));
     if (site) await act(async () => button(zhCN.placeholders.siteAdvanced).click());
@@ -116,13 +134,88 @@ describe('AdvancedMailboxesPage availability', () => {
     }
   });
 
+  it.each([
+    { unit_cents: 0 }, { amount_cents: 0 }, { amount_cents: 119 }, { discount_bps: 10000 },
+    { lease_hours: 0 }, { lease_hours: 5 }, { lease_hours: 1.5 }
+  ])('rejects an invalid or inconsistent quote (%j)', async (fields) => {
+    client.setQueryData(queryKeys.advancedCatalog, { items: [{ ...catalog.items[0], ...fields }] });
+    await renderPage();
+    expect(button('抽取').disabled).toBe(true);
+    expect(container.textContent).not.toContain('本站库存 8');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { unit_cents: 5, discount_bps: 5000, amount_cents: 3 },
+    { unit_cents: 1, discount_bps: 9999, amount_cents: 1 }
+  ])('rounds each mailbox before multiplying and never grants a free lease (%j)', async (price) => {
+    client.setQueryData(queryKeys.advancedCatalog, { items: [{ ...catalog.items[0], ...price }] });
+    await renderPage();
+    post.mockImplementationOnce(() => success({ items: [1, 2, 3].map(leased) }));
+    await act(async () => button('抽取 3 只').click());
+    await acceptLease();
+    await settle();
+    expect(post).toHaveBeenCalledExactlyOnceWith({ ...expectedOrder(3), expected_cents: price.amount_cents * 3 });
+  });
+
+  it('never offers a cached catalog after the saved family was switched off', async () => {
+    client.setQueryData(queryKeys.mailPlanes, { ...planes, families: [{ ...planes.families[0], sell_enabled: false }] });
+    await renderPage(false);
+    expect(button(zhCN.placeholders.siteAdvanced).disabled).toBe(true);
+    expect(container.textContent).not.toContain('本站库存 8');
+  });
+
+  it.each(['price', 'term'])('keeps a proposal immutable after a %s change and allows cancellation', async (field) => {
+    await renderPage();
+    await act(async () => button('抽取 3 只').click());
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain('随机分配');
+    expect(dialog.textContent).toContain('会员减免 20%');
+    expect(dialog.textContent).toContain('¥1.20 × 3 = ¥3.60');
+    const accept = Array.from(dialog.querySelectorAll('button')).find((item) => item.textContent === '同意并申请')!;
+    expect(accept.disabled).toBe(false);
+    act(() => {
+      const next = field === 'price' ? { unit_cents: 200, amount_cents: 160 } : { lease_hours: 8 };
+      client.setQueryData(queryKeys.advancedCatalog, { items: [{ ...catalog.items[0], ...next }] });
+      if (field === 'term') client.setQueryData(queryKeys.mailPlanes, { ...planes, families: [{ ...planes.families[0], reclaim_hours: 8 }] });
+    });
+    await settle();
+    expect(dialog.textContent).toContain('6 小时');
+    expect(dialog.textContent).toContain('¥3.60');
+    expect(accept.disabled).toBe(true);
+    const cancel = Array.from(dialog.querySelectorAll('button')).find((item) => item.textContent === zhCN.common.cancel)!;
+    act(() => { accept.click(); cancel.click(); });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('ends access on expiry and drops earlier mail when the same address returns on a new lease', async () => {
+    vi.useFakeTimers();
+    const key = remoteMailboxKeys.connections('outlook');
+    const previous = { ...leased(3), access_mode: 'pool', expires_at: new Date(Date.now() + 1000).toISOString() };
+    client.setQueryData(key, [previous]);
+    await renderPage();
+    act(() => button(previous.address).click());
+    expect(container.textContent).toContain('Reading 3');
+    const mailKeys = [[...remoteMailboxKeys.messages(3), 'live'], remoteMailboxKeys.message(3, 'm'), ['remote-live-attachments', 'outlook', 3, 'm']];
+    for (const cacheKey of mailKeys) client.setQueryData(cacheKey, ['prior lease']);
+    await advance(1000);
+    expect(container.textContent).not.toContain('Reading 3');
+    expect(container.textContent).not.toContain(previous.address);
+    act(() => client.setQueryData(key, [{ ...previous, expires_at: leased(3).expires_at }]));
+    await settle();
+    expect(container.textContent).not.toContain('Reading 3');
+    act(() => button(previous.address).click());
+    for (const cacheKey of mailKeys) expect(client.getQueryData(cacheKey)).toBeUndefined();
+    expect(container.textContent).toContain('Reading 3');
+  });
+
   it('shows an actual reset time only when the server supplies one', async () => {
     client.setQueryData(queryKeys.quotaUsage, usage(0));
     await renderPage();
     expect(container.textContent).not.toMatch(/\d{1,2}:\d{2}/);
     const reset = '2099-11-12T08:00:00Z';
-    const [holding, daily] = usage(0);
-    act(() => client.setQueryData(queryKeys.quotaUsage, [holding, { ...daily, reset_at: reset }]));
+    const [holding, daily, batch] = usage(0);
+    act(() => client.setQueryData(queryKeys.quotaUsage, [holding, { ...daily, reset_at: reset }, batch]));
     await settle();
     expect(container.textContent).toContain(new Date(reset).toLocaleString());
     expect(button('抽取').disabled).toBe(true);
@@ -141,6 +234,15 @@ describe('AdvancedMailboxesPage availability', () => {
     expect(button('Draw').disabled).toBe(true);
   });
 
+  it('blocks an order below the site minimum when the per-order cap is lower, even with stock available', async () => {
+    client.setQueryData(queryKeys.quotaUsage, usage(5, 2));
+    await renderPage();
+    expect(button('抽取').disabled).toBe(true);
+    expect(container.textContent).toContain(zhCN.placeholders.buyBatchLow);
+    expect(container.textContent).not.toContain(zhCN.placeholders.buyDailyLow);
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('keeps an entered quantity after the quota drops and only sends the corrected amount once', async () => {
     client.setQueryData(queryKeys.mailPlanes, { ...planes, advanced_buy_min: 1 });
     await renderPage();
@@ -156,8 +258,9 @@ describe('AdvancedMailboxesPage availability', () => {
     changeCount('2');
     post.mockImplementationOnce(() => Response.json({ success: false, error: 'not enough available inventory' }, { status: 409 }));
     await act(async () => button('抽取').click());
+    await acceptLease();
     await settle();
-    expect(post).toHaveBeenCalledExactlyOnceWith({ family: 'outlook', count: 2 });
+    expect(post).toHaveBeenCalledExactlyOnceWith(expectedOrder(2));
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith(zhCN.placeholders.buyWholeOrderFailed);
     expect(count().value).toBe('2');
@@ -237,8 +340,9 @@ describe('AdvancedMailboxesPage availability', () => {
     getUsage.mockReturnValueOnce(new Promise((resolve) => { oldUsage = resolve; }))
       .mockImplementationOnce(() => success(usage(2)));
     await act(async () => button('抽取 3 只').click());
+    await acceptLease();
     await advance(1_100);
-    await act(async () => purchased(success({ items: [{ id: 1 }, { id: 2 }, { id: 3 }] })));
+    await act(async () => purchased(success({ items: [1, 2, 3].map(leased) })));
     await settle();
     expect(getCatalog).toHaveBeenCalledOnce();
     expect(getUsage).toHaveBeenCalledOnce();
@@ -258,8 +362,8 @@ describe('AdvancedMailboxesPage availability', () => {
 
   it('rechecks an early quota reset once and requires manual recovery if the server still returns the old period', async () => {
     vi.useFakeTimers();
-    const [holding, daily] = usage(5);
-    const snapshot = [holding, { ...daily, reset_at: new Date(Date.now() + 4_000).toISOString() }];
+    const [holding, daily, batch] = usage(5);
+    const snapshot = [holding, { ...daily, reset_at: new Date(Date.now() + 4_000).toISOString() }, batch];
     client.setQueryData(queryKeys.quotaUsage, snapshot);
     getUsage.mockImplementationOnce(() => success(snapshot));
     await renderPage();
@@ -279,9 +383,9 @@ describe('AdvancedMailboxesPage availability', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('only renews the switch while closed, then resumes catalog reads without waking exempt quota', async () => {
+  it('only renews the switch while closed, then resumes catalog reads without fetching Root quota', async () => {
     vi.useFakeTimers();
-    client.setQueryData(queryKeys.me, { user: { role: 'admin' } });
+    client.setQueryData(queryKeys.me, { user: { role: 'admin', is_root: true, enabled: true } });
     client.setQueryData(queryKeys.mailPlanes, { ...planes, advanced_enabled: false });
     await renderPage(false);
     await advance(20_000);
@@ -305,10 +409,11 @@ describe('AdvancedMailboxesPage availability', () => {
     await renderPage();
     post.mockImplementationOnce(() => success({ items }));
     await act(async () => button('抽取 3 只').click());
+    await acceptLease();
     await settle();
     expect(toast.error).toHaveBeenCalledWith(zhCN.placeholders.buyUnconfirmed);
     expect(toast.success).not.toHaveBeenCalled();
-    expect(post).toHaveBeenCalledExactlyOnceWith({ family: 'outlook', count: 3 });
+    expect(post).toHaveBeenCalledExactlyOnceWith(expectedOrder(3));
   });
 
   it.each(['unreadable body', 'server error'])('rechecks the result without exposing or replaying an order after %s', async (cause) => {
@@ -317,6 +422,7 @@ describe('AdvancedMailboxesPage availability', () => {
       ? Response.json({ success: false, error: 'failed to reload assigned rows' }, { status: 500 })
       : new Response('unexpected response fragment'));
     await act(async () => button('抽取 3 只').click());
+    await acceptLease();
     await settle();
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(zhCN.placeholders.buyUnconfirmed);
     expect(toast.success).not.toHaveBeenCalled();
@@ -325,8 +431,24 @@ describe('AdvancedMailboxesPage availability', () => {
     expect(vi.mocked(fetch).mock.calls.filter(([path]) => path === '/api/remote-connections?family=outlook')).toHaveLength(1);
   });
 
-  it('exempts admins from personal limits but not stock or minimums', async () => {
-    client.setQueryData(queryKeys.me, { user: { role: 'admin' } });
+  it.each([
+    { role: 'admin', enabled: true, admin_permissions: ['inventory'] },
+    { role: 'admin', enabled: true, is_root: false },
+    { role: 'admin', enabled: false, is_root: true },
+    { role: 'user', enabled: true, is_root: true }
+  ])('keeps personal limits unless the account is an enabled Root (%j)', async (user) => {
+    client.setQueryData(queryKeys.me, { user });
+    client.removeQueries({ queryKey: queryKeys.quotaUsage });
+    getUsage.mockImplementationOnce(() => success(usage(0)));
+    await renderPage();
+    expect(getUsage).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('今日创建额度不足');
+    expect(button('抽取').disabled).toBe(true);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('exempts Root from personal limits but not stock or minimums', async () => {
+    client.setQueryData(queryKeys.me, { user: { role: 'admin', is_root: true, enabled: true } });
     client.setQueryData(queryKeys.quotaUsage, usage(0));
     await renderPage();
     expect(container.textContent).toContain('本次可申请 3–8');
@@ -335,10 +457,30 @@ describe('AdvancedMailboxesPage availability', () => {
     expect(button('抽取').disabled).toBe(true);
   });
 
+  it('loads existing personal and leased accounts when supply is closed without offering purchases', async () => {
+    client.setQueryData(queryKeys.mailPlanes, { ...planes, advanced_enabled: false });
+    client.removeQueries({ queryKey: remoteMailboxKeys.connections('outlook') });
+    vi.mocked(fetch).mockResolvedValueOnce(success([
+      { id: 1, address: 'mine@example.test', access_mode: 'self_bound', provider_kind: 'outlook_graph' },
+      { ...leased(2), address: 'rented@example.test', access_mode: 'pool' }
+    ]));
+    await renderPage(false);
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/remote-connections?family=outlook');
+    expect(container.textContent).toContain(zhCN.placeholders.planeClosed);
+    act(() => button('mine@example.test').click());
+    expect(container.textContent).toContain('Reading 1');
+    act(() => button(zhCN.placeholders.siteAdvanced).click());
+    act(() => button('rented@example.test').click());
+    expect(container.textContent).toContain('Reading 2');
+    expect(count()).toBeNull();
+    expect(getCatalog).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('keeps both kinds of existing accounts readable through a failed catalog refresh and retries only the read', async () => {
     client.setQueryData(remoteMailboxKeys.connections('outlook'), [
       { id: 1, address: 'mine@example.test', access_mode: 'self_bound', provider_kind: 'outlook_graph' },
-      { id: 2, address: 'rented@example.test', access_mode: 'pool', provider_kind: 'outlook_graph' }
+      { ...leased(2), address: 'rented@example.test', access_mode: 'pool' }
     ]);
     await renderPage(false);
     act(() => button('mine@example.test').click());
@@ -389,7 +531,7 @@ describe('AdvancedMailboxesPage availability', () => {
 
   it('keeps rented site mailboxes readable when off-sale while hiding purchase controls', async () => {
     client.setQueryData(remoteMailboxKeys.connections('outlook'), [
-      { id: 2, address: 'rented@example.test', access_mode: 'pool', provider_kind: 'outlook_graph' }
+      { ...leased(2), address: 'rented@example.test', access_mode: 'pool' }
     ]);
     await renderPage();
     act(() => client.setQueryData(queryKeys.advancedCatalog, { items: [] }));

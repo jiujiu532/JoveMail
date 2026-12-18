@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import type { AppNotification, Announcement } from '../../api';
 import { api, patchJSON, postJSON } from '../../api';
 import { useText } from '../../locales';
+import { queryKeys } from '../../lib/queryKeys';
 import { relativeTime } from '../../lib/display';
 import { sseStream } from '../../lib/sse';
 import { useAppStore, type MailNotification } from '../../store';
@@ -261,6 +262,16 @@ export function NotificationBell() {
   };
 
   const handleReadSystem = (notification: AppNotification) => {
+    if (['FEEDBACK_NEW', 'FEEDBACK_REPLY', 'FEEDBACK_CLOSED'].includes(notification.type)) {
+      // 通知没有工单 ID，标题可重复且可能被截断。只打开对应的工单列表。
+      const target = notification.user_id == null ? 'admin-feedback' : 'feedback';
+      setPage(target);
+      if (useAppStore.getState().page !== target) return;
+      void queryClient.invalidateQueries({
+        queryKey: target === 'feedback' ? queryKeys.feedback.tickets : queryKeys.admin.feedbackTicketsRoot
+      });
+      setOpen(false);
+    }
     if (!notification.read) {
       markNotifRead.mutate(notification.id);
     }
@@ -702,6 +713,10 @@ function NotificationSectionError({
 
 function notificationLabel(type: string, text: ReturnType<typeof useText>) {
   switch (type) {
+    case 'FEEDBACK_NEW':
+    case 'FEEDBACK_REPLY':
+    case 'FEEDBACK_CLOSED':
+      return text.page.feedback;
     case 'MX_FAILED':
       return text.notifications.types.mxFailed;
     case 'MX_RECOVERED':

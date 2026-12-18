@@ -1,6 +1,6 @@
 /* 拓展功能统一控制台样式（遵循 DESIGN.md：高密度操作台、细分割线、内嵌工作区与语义克制） */
 
-/* ========== 1. 公共邮箱 & 高级邮箱共享增强 ========== */
+/* ========== 1. 高级邮箱与收件工作区 ========== */
 .mail-source-switcher {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -192,71 +192,8 @@
   white-space: nowrap;
 }
 
-/* 公共邮箱左栏：极简紧凑下拉选源 + 单行并排下单，把空间留给下方「已买的箱」 */
-.public-source-section {
-  display: grid;
-  min-width: 0;
-  gap: 0.38rem;
-}
-
-.public-source-section > .inbox-section-heading {
-  margin-bottom: 0;
-}
-
-.public-source-select {
-  width: 100%;
-}
-
-.public-source-select .select-dropdown-trigger {
-  height: 2.05rem;
-  width: 100%;
-  background: color-mix(in srgb, var(--background) 55%, var(--panel));
-}
-
-.public-source-option-row {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.public-source-option-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.public-source-option-mode {
-  flex: 0 0 auto;
-  padding: 0.08rem 0.38rem;
-  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
-  color: var(--muted);
-  font-size: 0.66rem;
-  font-weight: 500;
-  line-height: 1.2;
-}
-
-.public-order-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.38rem;
-}
-
-.public-inline-order-row {
-  display: grid;
-  grid-template-columns: 6.4rem minmax(0, 1fr);
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.public-inline-count {
+/* 域名建箱的数量和有效期输入框 */
+.inbox-inline-count {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -269,19 +206,19 @@
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.public-inline-count:focus-within {
+.inbox-inline-count:focus-within {
   border-color: color-mix(in srgb, var(--focus) 52%, var(--border));
   box-shadow: 0 0 0 3px var(--focus-soft);
 }
 
-.public-inline-count-tag {
+.inbox-inline-count-tag {
   color: var(--muted);
   font-size: 0.72rem;
   font-weight: 600;
   white-space: nowrap;
 }
 
-.public-inline-count input {
+.inbox-inline-count input {
   width: 100%;
   min-width: 0;
   height: 100%;
@@ -294,178 +231,6 @@
   font-family: var(--font-mono);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
-}
-
-.public-inline-submit {
-  width: 100%;
-  height: 2rem !important;
-}
-
-.public-cred-panel {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.public-cred-mode-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.2rem;
-  padding: 0.18rem;
-  border: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
-  border-radius: 0.52rem;
-  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
-}
-
-.public-cred-mode-tab {
-  height: 1.75rem;
-  border: 0;
-  border-radius: 0.38rem;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.74rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
-
-.public-cred-mode-tab:hover:not(:disabled) {
-  color: var(--foreground);
-}
-
-.public-cred-mode-tab.is-active {
-  background: var(--panel);
-  color: var(--foreground);
-  box-shadow: var(--shadow-sm);
-}
-
-.public-cred-status-text {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.4;
-}
-
-.public-cred-configured-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.38rem 0.55rem;
-  border: 1px solid color-mix(in srgb, var(--good) 24%, var(--border));
-  border-radius: 0.5rem;
-  background: color-mix(in srgb, var(--good) 7%, var(--panel));
-}
-
-.public-cred-configured-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  color: var(--foreground);
-  font-size: 0.74rem;
-  font-weight: 500;
-}
-
-.public-cred-edit-link {
-  border: 0;
-  background: transparent;
-  padding: 0.1rem 0.25rem;
-  border-radius: 0.35rem;
-  color: var(--focus);
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-
-.public-cred-edit-link:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--focus) 10%, transparent);
-}
-
-.public-cred-edit-link:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.public-cred-inline-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.public-boxes-section {
-  display: grid;
-  min-width: 0;
-  gap: 0.4rem;
-  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  padding-top: 0.55rem;
-}
-
-.public-boxes-section > .inbox-section-heading {
-  margin-bottom: 0;
-}
-
-.public-box-row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  padding-right: 0.35rem;
-}
-
-.public-box-row-actions .icon-btn {
-  width: 1.75rem;
-  height: 1.75rem;
-}
-
-.public-msg-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 0.55rem;
-  width: 100%;
-  text-align: left;
-}
-
-.public-msg-top {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.public-msg-time {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 0.7rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.public-msg-from {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 0.75rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.public-msg-snippet {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 0.74rem;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.public-detail-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.7rem;
 }
 
 /* ========== 2. 外部邮箱控制台增强 ========== */
@@ -1319,13 +1084,6 @@
   min-width: 0;
 }
 
-.ops-source-badges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-}
-
 .ops-cdk-progress {
   display: inline-flex;
   align-items: center;
@@ -1405,10 +1163,6 @@
 
 @media (max-width: 640px) {
   .billing-kpi-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .public-source-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

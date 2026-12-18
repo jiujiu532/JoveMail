@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Inbox, Layers, Mail, MousePointerClick } from 'lucide-react';
 import { toast } from 'sonner';
@@ -7,16 +7,22 @@ import { patchJSON } from '../../../api';
 import { ConfirmModal, DataTable, EmptyState, InfoTip, PaginationControls } from '../../../components/shared';
 import { Button, Input, Switch } from '../../../components/ui';
 import { useAdvancedCatalog, useMailPlanes } from '../../../hooks/useMailPlanes';
+import { useSessionUser } from '../../../hooks/useSessionUser';
+import { hasAdminPermission, isSiteRoot } from '../permissions';
+import { AdminRemotePoolsManager, InventoryActions, InventoryConfirmation, InventoryStatus, type InventoryChange } from '../components/AdminRemotePoolsManager';
 import { queryKeys } from '../../../lib/queryKeys';
 import { isHostedRemoteFamily, PURCHASABLE_FAMILY, remoteFamilyLabel } from '../../../lib/remoteFamilies';
 import { useText } from '../../../locales';
+import { matchesRentalQuote, validLeaseHours } from '../../../pages/AdvancedMailboxesPage.quote';
+import { money } from '../../billing/contracts';
 import { useAppStore } from '../../../store';
 import {
   deleteAdminRemoteInventoryMessage,
   listAdminRemoteInventory,
   listAdminRemoteInventoryMessages,
   remoteMailboxKeys,
-  type AdminRemoteInventoryItem
+  type AdminRemoteInventoryItem,
+  type AdminRemotePool
 } from '../../remote-mailbox/remoteMailboxApi';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { queryErrorMessage } from '../utils/adminFormatting';
@@ -68,7 +74,8 @@ function supplyStatus(
   enabled: boolean | undefined,
   saved: MailPlaneFamily | undefined,
   catalog: ReturnType<typeof useAdvancedCatalog>,
-  labels: PoolLabels
+  labels: PoolLabels,
+  zh: boolean
 ) {
   if (enabled === undefined) return labels.settingsUnverified;
   if (!enabled) return labels.checkAccess;
@@ -76,23 +83,36 @@ function supplyStatus(
   if (catalog.isFetching) return labels.checkingSupply;
   if (!catalog.isSuccess || catalog.isStale || !Array.isArray(catalog.data?.items)) return labels.supplyUnverified;
 
-  // 目录只列已开售类型。设置和汇总必须一致，不能从下方库存分页推算。
-  if (catalog.data.items.some((item) => !item?.family || item.sell_enabled !== true)) return labels.supplyUnverified;
+  // 其他厂商即使保存了开售开关，也可能只返回不可售的占位行。
+  if (catalog.data.items.some((item) => !item?.family)) return labels.supplyUnverified;
   const listed = catalog.data.items.filter((item) => item.family === PURCHASABLE_FAMILY);
   if (!saved.sell_enabled) return listed.length === 0 ? labels.checkSale : labels.supplyUnverified;
   if (listed.length !== 1) return labels.supplyUnverified;
-  const { available } = listed[0];
-  if (!Number.isSafeInteger(available) || available < 0) return labels.supplyUnverified;
-  return available === 0 ? labels.checkStock : labels.siteStock.replace('{count}', String(available));
+  const item = listed[0];
+  if (!validLeaseHours(saved.reclaim_hours)) return zh ? '请设置有效的固定租期并保存。' : 'Set and save a valid fixed lease duration.';
+  if (!item.sell_enabled && item.unit_cents === 0 && item.amount_cents === 0) {
+    return zh ? '租金未设置，暂停售卖。请站长在订单管理中设置正数租金。' : 'Sales paused. The site owner must set a positive rental price in Orders.';
+  }
+  if (!matchesRentalQuote(item, saved)) return labels.supplyUnverified;
+  const stock = item.available === 0 ? labels.checkStock : labels.siteStock.replace('{count}', String(item.available));
+  return zh ? `${stock} · 原价 ${money(item.unit_cents)} / 只 · 固定租期 ${item.lease_hours} 小时`
+    : `${stock} · List price ${money(item.unit_cents)} each · Fixed ${item.lease_hours} h lease`;
 }
 
 export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean }) {
+  const user = useSessionUser();
+  return <RemotePoolsWorkspace key={user?.id} user={user} embedded={embedded} />;
+}
+
+function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useSessionUser>; embedded: boolean }) {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const labels = text.adminPlaceholders;
   const queryClient = useQueryClient();
+  const canSupply = hasAdminPermission(user, 'supply');
+  const canInventory = hasAdminPermission(user, 'inventory');
   const planes = useMailPlanes();
-  const catalog = useAdvancedCatalog();
+  const catalog = useAdvancedCatalog(canSupply);
   const [drafts, setDrafts] = useState<Record<string, FamilyDraft>>({});
   const [presetsExpanded, setPresetsExpanded] = useState(false);
   const savedFamilies = completeFamilies(planes.data?.families, drafts);
@@ -101,6 +121,10 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
     typeof planes.data?.advanced_enabled === 'boolean' ? planes.data.advanced_enabled : undefined;
   const families = savedFamilies.map((saved) => ({ ...saved, ...drafts[saved.family] }));
   const [inventoryPage, setInventoryPage] = useState(1);
+  const [managerOpen, setManagerOpen] = useState(false);
+  const [pool, setPool] = useState<AdminRemotePool | null>(null);
+  const [pendingAction, setPendingAction] = useState<InventoryChange | null>(null);
+  const [range, setRange] = useState<Partial<Record<'advanced_buy_min' | 'advanced_buy_max', string>>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [messagePage, setMessagePage] = useState(1);
   const [pendingDelete, setPendingDelete] = useState<{
@@ -123,24 +147,59 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
     (isHostedRemoteFamily(row.family) &&
       (row.bind_enabled !== false) !== (savedFamilies[index].bind_enabled !== false));
 
-  const hasChanges = families.some(changed);
+  const outlook = families.find((row) => row.family === PURCHASABLE_FAMILY);
+  const invalidLease = outlook?.sell_enabled && !validLeaseHours(outlook.reclaim_hours);
+  const min = planes.data?.advanced_buy_min;
+  const max = planes.data?.advanced_buy_max;
+  const hasRange = min != null && max != null && Number.isSafeInteger(min) && Number.isSafeInteger(max) && min > 0 && max >= min;
+  const draftMin = range.advanced_buy_min ?? String(min ?? '');
+  const draftMax = range.advanced_buy_max ?? String(max ?? '');
+  const invalidRange = !hasRange ? Object.keys(range).length > 0 :
+    !/^\d+$/.test(draftMin) || !/^\d+$/.test(draftMax) || Number(draftMin) < 1 ||
+    Number(draftMin) > Number(draftMax) || !Number.isSafeInteger(Number(draftMax));
+  const edited = families.filter(changed);
+  const patch = {
+    ...(edited.length ? { families: edited } : {}),
+    ...(hasRange && Number(draftMin) !== min ? { advanced_buy_min: Number(draftMin) } : {}),
+    ...(hasRange && Number(draftMax) !== max ? { advanced_buy_max: Number(draftMax) } : {})
+  };
+  const hasChanges = Object.keys(patch).length > 0 || invalidRange;
 
   const save = useMutation({
-    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', { families: families.filter(changed) }),
+    retry: false,
+    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', patch),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.mailPlanes, data);
       setDrafts({});
+      setRange({});
       queryClient.invalidateQueries({ queryKey: queryKeys.advancedCatalog });
       toast.success(labels.poolsSaved);
     },
-    onError: (error: Error) => toast.error(error.message)
+    onError: (error: Error) => toast.error(queryErrorMessage(error, isZh
+      ? '设置保存结果未确认，草稿已保留，请刷新状态后核对。' : 'Save unconfirmed. Your draft is retained. Refresh to verify.'))
   });
 
+  function selectPool(next: AdminRemotePool | null) {
+    setPool(next);
+    setManagerOpen(false);
+    setInventoryPage(1);
+    setSelectedId(null);
+    setPendingAction(null);
+    setPendingDelete(null);
+  }
+
+  useEffect(() => {
+    if (!canInventory) selectPool(null);
+  }, [canInventory]);
+
+  const filters = { page: inventoryPage, perPage: INVENTORY_PAGE_SIZE, pool_id: pool?.id };
   const inventory = useQuery({
-    queryKey: remoteMailboxKeys.adminInventory({ page: inventoryPage, perPage: INVENTORY_PAGE_SIZE }),
-    queryFn: () => listAdminRemoteInventory({ page: inventoryPage, perPage: INVENTORY_PAGE_SIZE })
+    queryKey: remoteMailboxKeys.adminInventory(filters),
+    queryFn: () => listAdminRemoteInventory(filters),
+    enabled: canInventory
   });
-  const inventoryItems = inventory.data?.items ?? [];
+  const inventoryItems = canInventory && Array.isArray(inventory.data?.items) ? inventory.data.items.filter((row) =>
+    row?.access_mode === 'pool' && (!pool || row.pool_id === pool.id)) : [];
   const selected = inventoryItems.find((row) => row.id === selectedId) ?? null;
 
   useEffect(() => {
@@ -150,7 +209,7 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
   const messages = useQuery({
     queryKey: remoteMailboxKeys.adminInventoryMessages(selectedId ?? 0, messagePage),
     queryFn: () => listAdminRemoteInventoryMessages(selectedId ?? 0, { page: messagePage, perPage: MESSAGE_PAGE_SIZE }),
-    enabled: Boolean(selectedId)
+    enabled: canInventory && Boolean(selected)
   });
   const messagePageData = normalizeAdminMessages(messages.data);
 
@@ -168,15 +227,12 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
         });
       }
     },
-    onError: (error: Error) => toast.error(error.message)
+    onError: (error: Error) => toast.error(queryErrorMessage(error, isZh
+      ? '邮件删除结果未确认，请刷新列表后核对。' : 'Deletion unconfirmed. Refresh the message list to verify.'))
   });
 
-  const confirmDescription = useMemo(() => {
-    if (!pendingDelete || !selected) return '';
-    if (!pendingDelete.deleteProvider) return text.adminPlaceholders.deleteCopyConfirm;
-    if (isLeased(selected)) return text.adminPlaceholders.deleteProviderLeasedConfirm;
-    return text.adminPlaceholders.deleteProviderConfirm;
-  }, [pendingDelete, selected, text.adminPlaceholders]);
+  const confirmDescription = !pendingDelete?.deleteProvider ? labels.deleteCopyConfirm
+    : selected && isLeased(selected) ? labels.deleteProviderLeasedConfirm : labels.deleteProviderConfirm;
 
   // 超过 4 个厂商时（生产环境 11 个），主视图聚焦真正可用的核心厂商（Outlook / Gmail），其余占位预设渐进式收纳。
   const indexedFamilies = families.map((row, index) => ({ row, saved: savedFamilies[index], index }));
@@ -233,13 +289,15 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
             />
           </label>
           <label className="supply-family-metric">
-            <span className="supply-family-metric-label">{isZh ? '回收' : labels.reclaimHours}</span>
+            <span className="supply-family-metric-label">{isZh ? '固定租期' : 'Lease'}</span>
             <Input
               aria-label={`${name} ${labels.reclaimHours}`}
               className="supply-family-number"
               controlSize="sm"
               type="number"
-              min={0}
+              min={row.family === PURCHASABLE_FAMILY && row.sell_enabled ? 1 : 0}
+              step={1}
+              invalid={row.family === PURCHASABLE_FAMILY && invalidLease}
               disabled={save.isPending}
               value={String(row.reclaim_hours)}
               onChange={(event) => {
@@ -266,10 +324,10 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
     );
   };
 
-  const saveAction = (
+  const saveAction = canSupply && (
     <div className="flex flex-wrap items-center gap-2">
       {hasChanges ? (
-        <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setDrafts({})}>
+        <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => { setDrafts({}); setRange({}); }}>
           {labels.discardDraft}
         </Button>
       ) : null}
@@ -277,7 +335,7 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
         variant={hasChanges ? 'primary' : 'secondary'}
         size={embedded ? 'sm' : 'md'}
         loading={save.isPending}
-        disabled={enabled === undefined || catalog.isFetching || !hasChanges}
+        disabled={!canSupply || enabled === undefined || catalog.isFetching || !hasChanges || !families.length || invalidLease || invalidRange || edited.some((row) => !Number.isSafeInteger(row.reclaim_hours))}
         onClick={() => save.mutate()}
       >
         {labels.savePools}
@@ -285,8 +343,7 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
     </div>
   );
 
-  const sections = (
-    <>
+  const supplySection = canSupply && (
       <section className="panel supply-section-card" id="supply-section-pools">
         {embedded ? (
           <div className="supply-section-head">
@@ -304,7 +361,7 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
           <div className="ops-supply-banner" data-onboarding-target="admin-remote-pools">
             <div className="ops-switch-copy" role="status">
               {enabled !== undefined && <strong>{enabled ? labels.advancedOpen : labels.advancedClosed}</strong>}
-              <span>{planes.isFetching ? labels.checkingSupply : supplyStatus(enabled, savedOutlook, catalog, labels)}</span>
+              <span>{planes.isFetching ? labels.checkingSupply : supplyStatus(enabled, savedOutlook, catalog, labels, isZh)}</span>
             </div>
             <Button
               variant="secondary"
@@ -327,6 +384,38 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
               <div className="supply-family-list">
                 {activeFamilies.map((entry) => renderFamilyRow(entry, 'core'))}
               </div>
+
+              {invalidLease && <p role="alert" className="field-error">
+                {isZh ? 'Outlook 固定租期须为 1 至 2,562,047 之间的整数小时。' : 'Set an Outlook lease of 1 to 2,562,047 whole hours.'}
+              </p>}
+              {outlook && hasRange && (
+                <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border)] py-3 text-sm">
+                  <strong>{isZh ? '每次租用数量' : 'Per lease request'}</strong>
+                  {(['advanced_buy_min', 'advanced_buy_max'] as const).map((key) => (
+                    <label key={key} className="inline-flex items-center gap-2">
+                      {key === 'advanced_buy_min' ? (isZh ? '最少' : 'Minimum') : (isZh ? '最多' : 'Maximum')}
+                      <Input className="supply-family-number" type="number" controlSize="sm" min={1} step={1}
+                        disabled={save.isPending} invalid={invalidRange}
+                        value={key === 'advanced_buy_min' ? draftMin : draftMax}
+                        onChange={(event) => setRange({ ...range, [key]: event.target.value })} />
+                    </label>
+                  ))}
+                  <Button size="sm" variant="ghost" disabled={save.isPending}
+                    onClick={() => setRange({ advanced_buy_min: '1', advanced_buy_max: '1' })}>
+                    {isZh ? '填入单只租用' : 'Fill single-mailbox limits'}
+                  </Button>
+                  {(patch.advanced_buy_min != null || patch.advanced_buy_max != null) && <span className="ops-draft-badge">{labels.draftUnsaved}</span>}
+                  {invalidRange && <span role="alert" className="field-error">
+                    {isZh ? '请填写正整数，最大数量不得小于最小数量。' : 'Enter whole numbers with 1 ≤ minimum ≤ maximum.'}
+                  </span>}
+                </div>
+              )}
+              {outlook && <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                <span>{isZh ? '按类型随机分配，到期自动收回，不续租。单次租金由站长在订单管理中设置。'
+                  : 'Random assignment by type. Leases end without renewal. The site owner sets prices in Orders.'}</span>
+                {user && isSiteRoot(user) && <Button variant="ghost" size="sm" disabled={save.isPending || hasChanges}
+                  onClick={() => useAppStore.getState().setPage('admin-orders')}>{isZh ? '前往订单管理' : 'Go to orders'}</Button>}
+              </div>}
 
               {presetFamilies.length > 0 ? (
                 <div className="supply-presets-drawer">
@@ -365,7 +454,17 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
           )}
         </div>
       </section>
+  );
 
+  const inventorySection = canInventory && (
+    <>
+      {managerOpen && <AdminRemotePoolsManager onPick={selectPool} onClose={() => setManagerOpen(false)} />}
+      {pendingAction && (
+        <InventoryConfirmation change={pendingAction} onClose={() => setPendingAction(null)} readCurrent={async () => {
+          const latest = await inventory.refetch({ cancelRefetch: false });
+          return latest.isSuccess ? latest.data?.items?.find((item) => item.id === pendingAction.row.id) : undefined;
+        }} />
+      )}
       <section className="panel admin-table-panel">
         <div className="panel-header admin-panel-header">
           <div>
@@ -373,6 +472,17 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
               <span>{text.adminPlaceholders.inventory}</span>
               <InfoTip wide text={text.adminPlaceholders.inventoryHint} />
             </h2>
+            {pool && <p className="max-w-64 truncate" title={pool.name}>#{pool.id} · {pool.name}</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {pool && <Button size="sm" variant="ghost" onClick={() => selectPool(null)}>{isZh ? '全部库存' : 'All inventory'}</Button>}
+            <Button size="sm" variant="secondary" onClick={() => setManagerOpen(true)} leadingIcon={<Layers size={14} />}>
+              {isZh ? '管理号池' : 'Manage pools'}
+            </Button>
+            <Button size="sm" variant="ghost" loading={inventory.isFetching} onClick={() => {
+              void inventory.refetch();
+              if (canSupply) void catalog.refetch({ cancelRefetch: false });
+            }}>{isZh ? '刷新库存' : 'Refresh inventory'}</Button>
           </div>
         </div>
         <DataTable
@@ -392,7 +502,8 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
             { key: 'provider', header: text.adminPlaceholders.colProvider, width: '8rem' },
             { key: 'status', header: text.adminPlaceholders.colInventoryStatus, width: '8rem' },
             { key: 'assignee', header: text.adminPlaceholders.colAssignee, width: '8rem' },
-            { key: 'assigned', header: text.adminPlaceholders.colAssignedAt, width: '10rem' }
+            { key: 'assigned', header: isZh ? '租用时间' : 'Lease window', width: '11rem' },
+            { key: 'actions', role: 'actions', header: isZh ? '库存操作' : 'Inventory actions', align: 'right', minWidth: '12rem' }
           ]}
           rows={inventoryItems.map((row) => ({
             key: row.id,
@@ -405,40 +516,23 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
                     className="min-w-0 text-left"
                     onClick={() => setSelectedId(row.id)}
                   >
-                    <b className="block truncate">{row.display_name || row.address}</b>
-                    <small className="block truncate text-[var(--muted)]">{row.address}</small>
+                    <b className="block truncate">{row.address}</b>
+                    <small className="block truncate text-[var(--muted)]">
+                      {isZh ? '号池' : 'Pool'} #{row.pool_id}{row.display_name ? ` · ${row.display_name}` : ''}
+                    </small>
                   </button>
                 )
               },
               canDeleteProvider(row.provider_kind)
                 ? text.adminPlaceholders.providerGraph
                 : text.adminPlaceholders.providerImap,
-              <span
-                key="status"
-                className={`status-pill ${
-                  row.inventory_status === 'available'
-                    ? 'status-ok'
-                    : row.inventory_status === 'assigned' || row.inventory_status === 'quarantine'
-                      ? 'status-warn'
-                      : row.inventory_status === 'expired' || row.inventory_status === 'retired'
-                        ? 'status-bad'
-                        : ''
-                }`}
-              >
-                {row.inventory_status === 'available'
-                  ? labels.inventoryAvailable
-                  : row.inventory_status === 'assigned'
-                    ? labels.inventoryAssigned
-                    : row.inventory_status === 'quarantine'
-                      ? labels.inventoryQuarantine
-                      : row.inventory_status === 'expired'
-                        ? labels.inventoryExpired
-                        : row.inventory_status === 'retired'
-                          ? labels.inventoryRetired
-                          : row.inventory_status}
-              </span>,
+              <InventoryStatus key="status" row={row} />,
               isLeased(row) ? `${text.adminPlaceholders.leased} #${row.assignee_user_id}` : '—',
-              row.assigned_at ? new Date(row.assigned_at).toLocaleString() : '—'
+              row.assigned_at ? <div className="text-xs tabular-nums">
+                <div>{new Date(row.assigned_at).toLocaleString()}</div>
+                {row.expires_at && <div>{isZh ? '至' : 'Until'} {new Date(row.expires_at).toLocaleString()}</div>}
+              </div> : '—',
+              <InventoryActions row={row} disabled={inventory.isFetching || !!pendingAction} onChange={setPendingAction} />
             ]
           }))}
         />
@@ -446,7 +540,7 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
           page={inventory.data?.page || inventoryPage}
           totalPages={inventory.data?.total_pages || 1}
           totalItems={inventory.data?.total}
-          onPageChange={setInventoryPage}
+          onPageChange={(next) => { setInventoryPage(next); setSelectedId(null); setPendingDelete(null); }}
         />
       </section>
 
@@ -558,6 +652,7 @@ export function AdminRemotePoolsPage({ embedded = false }: { embedded?: boolean 
     </>
   );
 
+  const sections = <>{supplySection}{inventorySection}</>;
   if (embedded) return sections;
 
   return (

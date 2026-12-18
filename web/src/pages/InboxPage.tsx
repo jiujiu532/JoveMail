@@ -1,16 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useReducedMotion } from 'framer-motion';
-import { Check, Copy, Share2 } from 'lucide-react';
+import { Check, Copy, ListChecks, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { MailboxInfo, ShareLinkDTO } from '../api';
-import { api, postJSON } from '../api';
+import type { MailboxInfo, PaginatedResponse, ShareLinkDTO } from '../api';
+import { api, ApiError, postJSON } from '../api';
+import { useSessionUser } from '../hooks/useSessionUser';
+import { queryKeys } from '../lib/queryKeys';
+import type { MeResponse } from '../types';
 import { useText } from '../locales';
 import { useAppStore } from '../store';
 import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
 import { notifySuccess, runDeleteContainerEffect, runDeleteEffect } from '../lib/feedback';
 import { ConfirmModal, IconButton } from '../components/shared';
+import { Button } from '../components/ui';
+import { DomainPurchaseDialog } from './inbox/DomainPurchaseDialog';
 import { InboxActions } from './inbox/InboxActions';
 import { InboxComposer } from './inbox/InboxComposer';
 import { MailboxGenerationReceipt } from './inbox/MailboxGenerationReceipt';
@@ -26,14 +31,16 @@ import { domainAvailabilityGroups, formatCount } from './inbox/utils';
 import { useMailPlanes } from '../hooks/useMailPlanes';
 import { OneTimeLinkCard, shareErrorMessage } from './ShareLinksPage';
 import { MailPlaneLayout } from './mail/MailPlaneLayout';
-import { PurchasePlaneStatus } from './mail/PurchaseCountField';
+import { PurchaseNotice } from './mail/PurchaseCountField';
 import '../styles/inbox.css';
+
+type ClearTarget = { email: string; mailboxId: number; userId: number };
 
 function isNarrowInbox() {
   return window.matchMedia('(max-width: 1279px)').matches;
 }
 
-export function InboxPage() {
+export function InboxPage({ onReview }: { onReview?: (emails: string[]) => void }) {
   const queryClient = useQueryClient();
   const email = useAppStore((s) => s.email);
   const setEmail = useAppStore((s) => s.setEmail);
@@ -47,10 +54,11 @@ export function InboxPage() {
   const detailBackRef = useRef<HTMLButtonElement>(null);
   const mailboxSearchRef = useRef<HTMLInputElement>(null);
   const countInputRef = useRef<HTMLInputElement>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
+  const userId = useSessionUser()?.id;
+  const [confirmation, setConfirmation] = useState<ClearTarget | null>(null);
   const [pendingDeleteMessageId, setPendingDeleteMessageId] = useState<string | null>(null);
   const [emailCopied, markEmailCopied] = useCopyState();
-  const [mailboxShareLink, setMailboxShareLink] = useState<ShareLinkDTO | null>(null);
+  const clearTarget = useRef<ClearTarget | null>(null);
   const [mobileStep, setMobileStep] = useState<'mailboxes' | 'messages' | 'detail'>('mailboxes');
   const previousStep = useRef(mobileStep);
 
@@ -97,16 +105,62 @@ export function InboxPage() {
     [email, inbox.mailboxItems]
   );
 
+  // 分页、搜索或批量回执选中的地址可能不在当前页，不能直接推断为私域泛收。
+  const lookup = useQuery({
+    queryKey: ['mailboxes', apiKey, 'clear-target', userId, email],
+    enabled: Boolean(userId && email && inbox.emailTotal && !activeMailbox && inbox.mailboxes.isSuccess),
+    queryFn: ({ signal }) => api<PaginatedResponse<MailboxInfo>>(
+      `/api/mailboxes?scope=own&page=1&per_page=50&q=${encodeURIComponent(email)}`, { apiKey, signal }
+    ),
+    retry: false
+  });
+  const mailboxId = activeMailbox?.id ?? (lookup.isSuccess && !lookup.isFetching
+    ? lookup.data.items.find((item) => item.email === email)?.id ?? (lookup.data.items.length === lookup.data.total ? 0 : undefined)
+    : undefined);
+  const confirmClear = confirmation !== null && confirmation.email === email && confirmation.mailboxId === mailboxId &&
+    confirmation.userId === userId;
+  const isCurrentClear = (target: ClearTarget) => clearTarget.current === target &&
+    queryClient.getQueryData<MeResponse>(queryKeys.me)?.user?.id === target.userId;
   const clear = useMutation({
-    mutationFn: () => api(`/api/emails/clear?email=${encodeURIComponent(email)}`, { method: 'DELETE', apiKey }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['emails'] });
-      queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
-      queryClient.invalidateQueries({ queryKey: ['mailbox-stats'] });
+    mutationFn: async (target: ClearTarget) => {
+      if (!isCurrentClear(target)) return false;
+      const list = mailListRef.current;
+      if (list && inbox.emailItems.length > 0 && !shouldReduceMotion) {
+        try {
+          await runDeleteContainerEffect(list, { duration: 700, blockSize: 6 });
+        } finally {
+          // 动画会隐藏整个列表，不能在请求失败后让旧信一直不可见。
+          list.style.visibility = '';
+        }
+      }
+      if (!isCurrentClear(target)) return false;
+      await api(`/api/emails/clear?email=${encodeURIComponent(target.email)}&mailbox_id=${target.mailboxId}`, {
+        method: 'DELETE', apiKey
+      });
+      return true;
+    },
+    onSuccess: (cleared, target) => {
+      if (!cleared) return;
+      void queryClient.invalidateQueries({ queryKey: ['emails', target.email] });
+      void queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
+      void queryClient.invalidateQueries({ queryKey: ['mailbox-stats'] });
+      if (!isCurrentClear(target)) return;
       setSelectedID('');
       notifySuccess(text.toast.inboxCleared, { burst: false });
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error, target) => {
+      if (!isCurrentClear(target)) return;
+      if (error instanceof ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: ['mailboxes'] });
+        void queryClient.invalidateQueries({ queryKey: ['emails', target.email] });
+        toast.error(language === 'zh-CN' ? '邮箱已变更，请刷新后重新确认。' : 'Mailbox changed. Refresh and confirm again.');
+        return;
+      }
+      toast.error(error.message);
+    },
+    onSettled: (_data, _error, target) => {
+      if (clearTarget.current === target) clearTarget.current = null;
+    }
   });
 
   const deleteEmail = useMutation({
@@ -145,13 +199,9 @@ export function InboxPage() {
       resource_type: 'mailbox',
       mailbox_id: mailbox.id
     }),
-    onSuccess: (link) => {
-      setMailboxShareLink(link);
-      queryClient.invalidateQueries({ queryKey: ['share-links'] });
-      toast.success(text.shareLinks.mailboxCreatedFromInbox);
-    },
-    onError: (error) => toast.error(shareErrorMessage(error, text))
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['share-links'] }); }
   });
+  const { reset: resetShare } = shareMailbox;
 
   useActiveMailboxStream({
     email,
@@ -168,9 +218,18 @@ export function InboxPage() {
     return trackMessageItems(inbox.emails.data ? inbox.emailItems : undefined);
   }, [inbox.emails.data, inbox.emailItems, trackMessageItems]);
 
+  useLayoutEffect(() => {
+    setConfirmation(null);
+    // 切箱时解除对旧分享的观察；已发出的创建请求仍会使分享列表失效。
+    resetShare();
+    return () => { clearTarget.current = null; };
+  }, [email, mailboxId, userId, apiKey, resetShare]);
+
   useEffect(() => {
-    setMailboxShareLink(null);
-  }, [email]);
+    if (!confirmClear) return;
+    const timer = window.setTimeout(() => setConfirmation(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [confirmClear, confirmation]);
 
   useEffect(() => {
     const previous = previousStep.current;
@@ -197,17 +256,16 @@ export function InboxPage() {
     }
   }, [mobileStep, generation.receipt?.kind]);
 
-  const handleClear = async () => {
-    if (confirmClear) {
-      if (mailListRef.current && inbox.emailItems.length > 0) {
-        await runDeleteContainerEffect(mailListRef.current, { duration: 700, blockSize: 6 });
-      }
-      clear.mutate();
-      setConfirmClear(false);
-    } else {
-      setConfirmClear(true);
-      setTimeout(() => setConfirmClear(false), 3000);
+  const handleClear = () => {
+    if (!email || !userId || mailboxId === undefined || clearTarget.current || clear.isPending) return;
+    if (!confirmClear) {
+      setConfirmation({ email, mailboxId, userId });
+      return;
     }
+    // 在下一次渲染和动画开始前就锁定本次确认的邮箱，挡住同一帧内的重复点击。
+    clearTarget.current = confirmation;
+    setConfirmation(null);
+    clear.mutate(confirmation);
   };
 
   const handleDeleteMailbox = (mailbox: MailboxInfo, row: HTMLElement | null) => {
@@ -231,9 +289,7 @@ export function InboxPage() {
     setMobileStep(nextID ? 'detail' : 'messages');
   };
 
-  if (planes.data?.domain_enabled === false) {
-    return <PurchasePlaneStatus planes={planes} title={text.page.inbox} description={text.placeholders.domainDesc} />;
-  }
+  const paused = planes.data?.domain_enabled === false;
 
   // 只有开关明确开启且域名列表读取成功，才能判断是否有可用域名。
   const planeError = planes.isError || (planes.isSuccess && planes.data?.domain_enabled !== true);
@@ -256,7 +312,9 @@ export function InboxPage() {
         </div>
 
         <div className="inbox-pane-scroll">
-        <InboxComposer
+        {paused ? (
+          <PurchaseNotice issue={{ message: `${text.placeholders.planeClosed} ${language === 'zh-CN' ? '已暂停新建。已有邮箱可按原期限查看，新信可能受影响。' : 'New mailboxes are paused. Existing mail remains available until expiry. Delivery may be interrupted.'}` }} />
+        ) : <InboxComposer
           text={text}
           language={language}
           prefix={generation.prefix}
@@ -283,8 +341,11 @@ export function InboxPage() {
           onSubdomainChange={generation.setSubdomain}
           onTtlHoursChange={generation.setTtlHours}
           onGenerate={generation.generate}
-        />
+        />}
 
+        {generation.proposal && (
+          <DomainPurchaseDialog generation={generation} />
+        )}
         {generation.receipt && (
           <MailboxGenerationReceipt
             text={text}
@@ -307,6 +368,14 @@ export function InboxPage() {
             }}
             refreshing={inbox.mailboxes.isFetching}
           />
+        )}
+
+        {onReview && generation.receipt?.kind === 'batch' && (
+          <Button variant="secondary" size="sm" leadingIcon={<ListChecks size={15} />} onClick={() => {
+            if (generation.receipt?.kind === 'batch') onReview(generation.receipt.items.map(item => item.email));
+          }}>
+            {language === 'zh-CN' ? '核对本批邮箱' : 'Review this batch'}
+          </Button>
         )}
 
         <MailboxStatsAlert text={text} stats={inbox.mailboxStats.data} />
@@ -358,25 +427,43 @@ export function InboxPage() {
                 {emailCopied ? <Check size={16} /> : <Copy size={16} />}
               </IconButton>
             )}
+            {activeMailbox && onReview && (
+              <IconButton title={text.page['batch-review']} onClick={() => onReview([activeMailbox.email])}>
+                <ListChecks size={16} />
+              </IconButton>
+            )}
             {activeMailbox && (
-              <IconButton title={text.shareLinks.shareMailbox} onClick={() => shareMailbox.mutate(activeMailbox)} disabled={shareMailbox.isPending}>
+              <IconButton
+                title={text.shareLinks.shareMailbox}
+                onClick={() => shareMailbox.mutate(activeMailbox, {
+                  onSuccess: () => toast.success(text.shareLinks.mailboxCreatedFromInbox),
+                  onError: (error) => toast.error(shareErrorMessage(error, text))
+                })}
+                disabled={shareMailbox.isPending}
+              >
                 <Share2 size={16} />
               </IconButton>
             )}
             <InboxActions
               text={text}
               confirmClear={confirmClear}
-              clearDisabled={!email || inbox.emailTotal === 0}
+              clearDisabled={!email || !userId || mailboxId === undefined || inbox.emailTotal === 0 || clear.isPending}
               isRefetching={inbox.emails.isRefetching}
-              onRefresh={() => inbox.emails.refetch()}
+              onRefresh={() => {
+                if (lookup.isError && !activeMailbox) void lookup.refetch();
+                void inbox.emails.refetch();
+              }}
               onClear={handleClear}
             />
           </div>
         </div>
 
-        {mailboxShareLink && <OneTimeLinkCard link={mailboxShareLink} onClose={() => setMailboxShareLink(null)} />}
+        {shareMailbox.data && shareMailbox.variables.id === activeMailbox?.id && (
+          <OneTimeLinkCard link={shareMailbox.data} onClose={resetShare} />
+        )}
 
         <MessageList
+          key={email}
           ref={mailListRef}
           text={text}
           email={email}
@@ -389,8 +476,8 @@ export function InboxPage() {
           hasMore={inbox.hasMoreEmails}
           isLoadingMore={inbox.isLoadingMoreEmails}
           emptyLabel={inbox.emailTotal === 0 ? text.inbox.waitingForMail : text.inbox.empty}
-          error={inbox.emails.error}
-          onRetry={() => inbox.emails.refetch()}
+          error={inbox.emails.error ?? inbox.loadMoreError}
+          onRetry={inbox.retryEmails}
           shouldReduceMotion={Boolean(shouldReduceMotion)}
           onSelectMessage={selectMessage}
           onLoadMore={inbox.loadMoreEmails}
