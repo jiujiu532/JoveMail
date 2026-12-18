@@ -35,7 +35,9 @@ func TestPurchaseAdvancedCatalogOverLeaseRemainingDoesNotAssign(t *testing.T) {
 	enableFamilySale(t, db, models.RemoteFamilyOutlook, 24)
 	handler, engine := purchaseTestHandler(t, db)
 	headers := purchaseSessionHeaders(t, handler, user)
+	setRentalPrice(t, db, 50)
 	over := perform(engine, http.MethodPost, "/api/advanced-catalog/purchase", map[string]any{
+		"terms_version": inventoryTermsVersion, "request_id": "lease-quota", "expected_cents": 100, "expected_hours": 24,
 		"family": "outlook", "count": 2,
 	}, headers)
 	assertQuotaExhausted(t, over, "advanced_lease_total")

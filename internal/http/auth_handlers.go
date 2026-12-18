@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"jovemail/internal/auth"
@@ -62,9 +63,9 @@ func (h *Handler) installStatus(c *gin.Context) {
 		"public_base_url": h.Config.PublicBaseURL,
 	}
 
-	// 仅在未安装阶段或管理员会话下暴露内部部署与数据库配置详情。
+	// 仅在未安装阶段或站长会话下暴露内部部署与数据库配置详情。
 	user := currentUser(c)
-	if !installed || (user != nil && user.Role == models.UserRoleAdmin) {
+	if !installed || user.IsSiteRoot() {
 		resp["config"].(gin.H)["http_addr"] = h.Config.HTTPAddr
 		resp["config"].(gin.H)["smtp_addr"] = h.Config.SMTPAddr
 		resp["config"].(gin.H)["database_driver"] = h.Config.DatabaseDriver
@@ -83,7 +84,13 @@ func (h *Handler) installStatus(c *gin.Context) {
 	ok(c, resp)
 }
 
+// 安装还会写同一个配置文件，并发请求必须先串行核验。换库成功后旧连接仍指向空库，重启前关闭安装入口。
+var installMu sync.Mutex
+var awaitingInstallRestart sync.Map
+
 func (h *Handler) install(c *gin.Context) {
+	installMu.Lock()
+	defer installMu.Unlock()
 	if h.isInstalled() {
 		fail(c, http.StatusConflict, "already installed")
 		return
@@ -123,35 +130,44 @@ func (h *Handler) install(c *gin.Context) {
 		targetDB = db
 	}
 
-	envContent := buildEnvFileContent(input)
-	if err := writeEnvFile(h.Config.EnvPath, envContent); err != nil {
-		fail(c, http.StatusInternalServerError, "write env file: "+err.Error())
-		return
-	}
-
 	hash, err := auth.HashSecret(input.AdminPassword)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "could not initialize site owner")
 		return
 	}
-	var existing int64
-	targetDB.Model(&models.User{}).Where("role = ? AND enabled = ?", models.UserRoleAdmin, true).Count(&existing)
-	if existing == 0 {
-		adminEmail := strings.ToLower(strings.TrimSpace(input.AdminEmail))
-		admin := models.User{
-			Email:         adminEmail,
-			Nickname:      oauthNickname("", adminEmail),
-			EmailVerified: true,
-			Role:          models.UserRoleAdmin,
-			Enabled:       true,
-			DailyLimit:    0,
-			TotalLimit:    0,
+	adminEmail := strings.ToLower(strings.TrimSpace(input.AdminEmail))
+	root := models.User{
+		Email: adminEmail, Nickname: oauthNickname("", adminEmail), PasswordHash: hash,
+		EmailVerified: true, Role: models.UserRoleAdmin, Enabled: true, IsRoot: true,
+	}
+	err = targetDB.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&models.User{}).Count(&count).Error; err != nil {
+			return err
 		}
-		admin.PasswordHash = hash
-		if err := targetDB.Create(&admin).Error; err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
-			return
+		if count != 0 {
+			return httpStatusError{Status: http.StatusConflict, Message: "installation requires an empty user table"}
 		}
+		// 唯一部分索引裁定跨进程竞争，写配置失败则回滚首个账号。
+		if err := tx.Create(&root).Error; err != nil {
+			if isUniqueConstraintError(err) {
+				return httpStatusError{Status: http.StatusConflict, Message: "already installed"}
+			}
+			return err
+		}
+		return writeEnvFile(h.Config.EnvPath, buildEnvFileContent(input))
+	})
+	if err != nil {
+		var problem httpStatusError
+		if errors.As(err, &problem) {
+			fail(c, problem.Status, problem.Message)
+		} else {
+			fail(c, http.StatusInternalServerError, "could not initialize site owner and configuration")
+		}
+		return
+	}
+	if restartRequired {
+		awaitingInstallRestart.Store(h, true)
 	}
 	if !restartRequired {
 		h.Config = targetCfg
@@ -160,6 +176,9 @@ func (h *Handler) install(c *gin.Context) {
 			if ciph, err := secret.New(targetCfg.SecretEncryptionKey); err == nil {
 				ciph.SetRejectLegacyPlaintext(!targetCfg.DevMode)
 				h.Secrets = ciph
+				if h.BillingOpener != nil {
+					h.BillingOpener.Set(ciph)
+				}
 			}
 		}
 	}
@@ -275,8 +294,7 @@ func (h *Handler) login(c *gin.Context) {
 		return
 	}
 	setSessionCookie(c, token, 7*24*time.Hour)
-	h.attachPlanName(&user)
-	ok(c, userDTO(user))
+	ok(c, h.userWithMembership(user))
 }
 
 func (h *Handler) registrationCaptcha(c *gin.Context) {
@@ -517,7 +535,7 @@ func (h *Handler) verifyRegistration(c *gin.Context) {
 		var existing models.User
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("email = ?", locked.Email).First(&existing).Error
 		if err == nil {
-			if existing.EmailVerified {
+			if existing.EmailVerified || existing.IsRoot || existing.Role == models.UserRoleAdmin {
 				return httpStatusError{Status: http.StatusConflict, Message: "email already registered"}
 			}
 			existing.PasswordHash = locked.PasswordHash
@@ -579,8 +597,7 @@ func (h *Handler) verifyRegistration(c *gin.Context) {
 		return
 	}
 	setSessionCookie(c, token, 7*24*time.Hour)
-	h.attachPlanName(&user)
-	ok(c, userDTO(user))
+	ok(c, h.userWithMembership(user))
 }
 
 func (h *Handler) verifyRegistrationCaptcha(captchaID, answer string) error {
@@ -747,8 +764,7 @@ func (h *Handler) me(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "login required")
 		return
 	}
-	h.attachPlanName(user)
-	ok(c, gin.H{"installed": true, "user": userDTO(*user)})
+	ok(c, gin.H{"installed": true, "user": h.userWithMembership(*user)})
 }
 
 func (h *Handler) loginSettings(c *gin.Context) {
@@ -789,11 +805,13 @@ func (h *Handler) loginSettings(c *gin.Context) {
 }
 
 func (h *Handler) isInstalled() bool {
-	var count int64
-	if err := h.DB.Model(&models.User{}).Where("role = ? AND enabled = ?", models.UserRoleAdmin, true).Count(&count).Error; err != nil {
-		return false
+	// 任一既有账号或查询失败均不得重新开放匿名安装，也不能自动提升旧管理员。
+	if _, pending := awaitingInstallRestart.Load(h); pending {
+		return true
 	}
-	return count > 0
+	var first models.User
+	err := h.DB.Select("id").Take(&first).Error
+	return !errors.Is(err, gorm.ErrRecordNotFound)
 }
 
 func setSessionCookie(c *gin.Context, value string, ttl time.Duration) {
@@ -811,21 +829,21 @@ func clearSessionCookie(c *gin.Context) {
 }
 
 type installInput struct {
-	HTTPAddr         string `json:"http_addr"`
-	SMTPAddr         string `json:"smtp_addr"`
-	PublicBaseURL    string `json:"public_base_url"`
-	PublicIndexing   string `json:"public_indexing"`
-	MailHostname     string `json:"mail_hostname"`
-	ExpectedMX       string `json:"expected_mx"`
-	DatabaseDriver   string `json:"database_driver"`
-	DatabaseURL      string `json:"database_url"`
-	DatabaseHost     string `json:"database_host"`
-	DatabasePort     string `json:"database_port"`
-	DatabaseName     string `json:"database_name"`
-	DatabaseUser     string `json:"database_user"`
-	DatabasePassword string `json:"database_password"`
-	DatabaseSSLMode  string `json:"database_sslmode"`
-	FrontendDist     string `json:"frontend_dist"`
+	HTTPAddr            string `json:"http_addr"`
+	SMTPAddr            string `json:"smtp_addr"`
+	PublicBaseURL       string `json:"public_base_url"`
+	PublicIndexing      string `json:"public_indexing"`
+	MailHostname        string `json:"mail_hostname"`
+	ExpectedMX          string `json:"expected_mx"`
+	DatabaseDriver      string `json:"database_driver"`
+	DatabaseURL         string `json:"database_url"`
+	DatabaseHost        string `json:"database_host"`
+	DatabasePort        string `json:"database_port"`
+	DatabaseName        string `json:"database_name"`
+	DatabaseUser        string `json:"database_user"`
+	DatabasePassword    string `json:"database_password"`
+	DatabaseSSLMode     string `json:"database_sslmode"`
+	FrontendDist        string `json:"frontend_dist"`
 	AdminEmail          string `json:"admin_email"`
 	AdminPassword       string `json:"admin_password"`
 	InboxTokenSecret    string `json:"inbox_token_secret"`

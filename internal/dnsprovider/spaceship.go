@@ -187,12 +187,12 @@ func (c *SpaceshipClient) ApplyChanges(ctx context.Context, zoneName string, cha
 			if change.After == nil {
 				continue
 			}
-			saveItems = append(saveItems, spaceshipPayload(zoneName, *change.After))
+			saveItems = append(saveItems, spaceshipPayload(zoneName, *change.After, change.Before))
 		case "delete":
 			if change.Before == nil {
 				continue
 			}
-			deleteItems = append(deleteItems, spaceshipPayload(zoneName, *change.Before))
+			deleteItems = append(deleteItems, spaceshipPayload(zoneName, *change.Before, nil))
 		}
 	}
 	if len(saveItems) > 0 {
@@ -228,7 +228,7 @@ func (c *SpaceshipClient) ApplyMXRecord(ctx context.Context, zone, recordName, m
 	return c.ApplyChanges(ctx, zone, []Change{{Operation: "create", After: &rec}})
 }
 
-func spaceshipPayload(zoneName string, record Record) map[string]any {
+func spaceshipPayload(zoneName string, record Record, before *Record) map[string]any {
 	payload := map[string]any{
 		"type": strings.ToUpper(record.Type),
 		"name": spaceshipNameToRelative(zoneName, record.Name),
@@ -245,11 +245,7 @@ func spaceshipPayload(zoneName string, record Record) map[string]any {
 		payload["cname"] = record.Content
 	case "MX":
 		payload["exchange"] = record.Content
-		p := record.Priority
-		if p <= 0 {
-			p = 10
-		}
-		payload["preference"] = p
+		payload["preference"] = mxWritePriority(record, before)
 	default:
 		payload["value"] = record.Content
 	}

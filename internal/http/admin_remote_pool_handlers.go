@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -38,6 +40,7 @@ type adminRemoteInventoryItem struct {
 	InventoryStatus  string     `json:"inventory_status"`
 	AccessMode       string     `json:"access_mode"`
 	AccessGeneration uint       `json:"access_generation"`
+	ReadRevision     string     `json:"read_revision,omitempty"`
 	HasSecret        bool       `json:"has_secret"`
 	LastSyncAt       *time.Time `json:"last_sync_at,omitempty"`
 	LastError        string     `json:"last_error,omitempty"`
@@ -45,6 +48,7 @@ type adminRemoteInventoryItem struct {
 	AssignmentID     *uint      `json:"assignment_id,omitempty"`
 	AssignmentStatus string     `json:"assignment_status,omitempty"`
 	AssignedAt       *time.Time `json:"assigned_at,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 }
@@ -73,8 +77,9 @@ type adminRemoteInventoryAssignRequest struct {
 	UserID uint `json:"user_id"`
 }
 
-type adminRemoteInventoryRevokeRequest struct {
-	Reason string `json:"reason"`
+type adminRemoteInventoryEndLeaseRequest struct {
+	AccessGeneration uint   `json:"access_generation"`
+	Reason           string `json:"reason"`
 }
 
 func toAdminRemotePoolDTO(row models.RemotePool) adminRemotePoolDTO {
@@ -99,6 +104,7 @@ func toAdminRemoteInventoryItem(row models.RemoteConnection, assignment *models.
 		InventoryStatus:  row.InventoryStatus,
 		AccessMode:       row.NormalizedAccessMode(),
 		AccessGeneration: row.AccessGeneration,
+		ReadRevision:     remotepool.ReadRevision(row),
 		HasSecret:        strings.TrimSpace(row.SecretCipher) != "",
 		LastSyncAt:       row.LastSyncAt,
 		LastError:        remotesync.PublicErrorTextOf(row.LastError),
@@ -121,6 +127,7 @@ func toAdminRemoteInventoryItem(row models.RemoteConnection, assignment *models.
 		item.AssignmentID = &assignmentID
 		item.AssignmentStatus = assignment.Status
 		item.AssignedAt = &assignedAt
+		item.ExpiresAt = assignment.ExpiresAt
 	}
 	return item
 }
@@ -145,7 +152,7 @@ func (h *Handler) listAdminRemotePools(c *gin.Context) {
 	perPage := parseLimit(c.Query("per_page"), 20, 100)
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
 	totalPages := pageCount(total, perPage)
@@ -154,7 +161,7 @@ func (h *Handler) listAdminRemotePools(c *gin.Context) {
 	}
 	var rows []models.RemotePool
 	if err := query.Order("id desc").Offset((page - 1) * perPage).Limit(perPage).Find(&rows).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
 	items := make([]adminRemotePoolDTO, 0, len(rows))
@@ -200,7 +207,7 @@ func (h *Handler) createAdminRemotePool(c *gin.Context) {
 		Note:    models.ClampRemoteNote(req.Note),
 	}
 	if err := h.DB.Create(&row).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
 	h.audit("remote_pool.create", actor(c), fmt.Sprintf("%d", row.ID), family)
@@ -243,18 +250,13 @@ func (h *Handler) listAdminRemoteInventory(c *gin.Context) {
 			fail(c, http.StatusBadRequest, "invalid user_id")
 			return
 		}
-		query = query.Where(`EXISTS (
-			SELECT 1 FROM remote_pool_assignments
-			WHERE remote_pool_assignments.remote_connection_id = remote_connections.id
-			  AND remote_pool_assignments.user_id = ?
-			  AND remote_pool_assignments.status = ?
-		)`, userID, models.RemoteAssignmentStatusActive)
+		query = query.Where("id IN (?)", models.ScopeActivePoolAssignments(h.DB, time.Now()).Select("remote_connection_id").Where("user_id = ?", userID))
 	}
 	page := parsePage(c.Query("page"))
 	perPage := parseLimit(c.Query("per_page"), 20, 100)
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
 	totalPages := pageCount(total, perPage)
@@ -263,7 +265,7 @@ func (h *Handler) listAdminRemoteInventory(c *gin.Context) {
 	}
 	var rows []models.RemoteConnection
 	if err := query.Order("id desc").Offset((page - 1) * perPage).Limit(perPage).Find(&rows).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
 	assignments := loadActiveAssignmentsByConnection(h.DB, rows)
@@ -300,7 +302,7 @@ func (h *Handler) importAdminRemoteInventory(c *gin.Context) {
 			fail(c, http.StatusNotFound, "not_found")
 			return
 		}
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
 	kind := strings.TrimSpace(req.ProviderKind)
@@ -373,7 +375,7 @@ func (h *Handler) importAdminRemoteInventory(c *gin.Context) {
 			fail(c, http.StatusBadRequest, "connection address already exists")
 			return
 		}
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
 	row.Pool = &pool
@@ -404,14 +406,24 @@ func (h *Handler) assignAdminRemoteInventory(c *gin.Context) {
 			fail(c, http.StatusNotFound, "user not found")
 			return
 		}
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
 	if conn.PoolID == nil {
 		fail(c, http.StatusNotFound, "not_found")
 		return
 	}
-	assignment, err := h.poolService().Assign(*conn.PoolID, conn.ID, user.ID)
+	_, families, err := h.loadMailPlaneSettings()
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "failed to load lease settings")
+		return
+	}
+	lease := poolLeaseDuration(families, models.RemoteProviderFamily(conn.ProviderKind))
+	if lease <= 0 {
+		fail(c, http.StatusConflict, "fixed lease duration is not configured")
+		return
+	}
+	assignment, err := h.poolService().Assign(*conn.PoolID, conn.ID, user.ID, lease)
 	if err != nil {
 		failAdminPoolError(c, err)
 		return
@@ -421,27 +433,14 @@ func (h *Handler) assignAdminRemoteInventory(c *gin.Context) {
 }
 
 func (h *Handler) returnAdminRemoteInventory(c *gin.Context) {
-	if _, ok := h.requireAdminSession(c); !ok {
-		return
-	}
-	conn, okConn := h.loadAdminPoolConnection(c)
-	if !okConn {
-		return
-	}
-	assignment, err := models.LoadActivePoolAssignment(h.DB, conn.ID)
-	if err != nil {
-		failAdminPoolError(c, err)
-		return
-	}
-	if err := h.poolService().Return(assignment.ID); err != nil {
-		failAdminPoolError(c, err)
-		return
-	}
-	h.audit("remote_inventory.return", actor(c), fmt.Sprintf("%d", conn.ID), fmt.Sprintf("assignment_id=%d", assignment.ID))
-	ok(c, toAdminRemoteInventoryItem(*reloadAdminPoolConnection(h.DB, conn.ID), nil))
+	h.endAdminRemoteInventoryLease(c, models.RemoteAssignmentStatusReturned)
 }
 
 func (h *Handler) revokeAdminRemoteInventory(c *gin.Context) {
+	h.endAdminRemoteInventoryLease(c, models.RemoteAssignmentStatusRevoked)
+}
+
+func (h *Handler) endAdminRemoteInventoryLease(c *gin.Context, status string) {
 	if _, ok := h.requireAdminSession(c); !ok {
 		return
 	}
@@ -449,18 +448,23 @@ func (h *Handler) revokeAdminRemoteInventory(c *gin.Context) {
 	if !okConn {
 		return
 	}
-	var req adminRemoteInventoryRevokeRequest
-	_ = c.ShouldBindJSON(&req)
-	assignment, err := models.LoadActivePoolAssignment(h.DB, conn.ID)
+	var req adminRemoteInventoryEndLeaseRequest
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF || req.AccessGeneration == 0 {
+		fail(c, http.StatusBadRequest, "a positive access_generation is required")
+		return
+	}
+	assignmentID, err := h.poolService().EndLease(conn.ID, req.AccessGeneration, status, req.Reason)
 	if err != nil {
 		failAdminPoolError(c, err)
 		return
 	}
-	if err := h.poolService().Revoke(assignment.ID, req.Reason); err != nil {
-		failAdminPoolError(c, err)
-		return
+	event := "remote_inventory.return"
+	if status == models.RemoteAssignmentStatusRevoked {
+		event = "remote_inventory.revoke"
 	}
-	h.audit("remote_inventory.revoke", actor(c), fmt.Sprintf("%d", conn.ID), fmt.Sprintf("assignment_id=%d", assignment.ID))
+	h.audit(event, actor(c), fmt.Sprintf("%d", conn.ID), fmt.Sprintf("assignment_id=%d", assignmentID))
 	ok(c, toAdminRemoteInventoryItem(*reloadAdminPoolConnection(h.DB, conn.ID), nil))
 }
 
@@ -472,11 +476,41 @@ func (h *Handler) releaseAdminRemoteInventory(c *gin.Context) {
 	if !okConn {
 		return
 	}
-	if err := h.poolService().ReleaseQuarantine(conn.ID); err != nil {
+	// 普通放行与核实中断分开。原恢复请求重放时，绝不能顺便放行刚隔离的库存。
+	var request struct {
+		Generation       *uint           `json:"access_generation"`
+		ReadRevision     json.RawMessage `json:"read_revision"`
+		ConfirmedStopped json.RawMessage `json:"confirmed_stopped"`
+	}
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF || request.Generation == nil {
+		fail(c, http.StatusBadRequest, "a non-negative access_generation is required")
+		return
+	}
+	generation := *request.Generation
+	// 只要出现恢复字段（即使为 null 或 false），就不能按普通放行处理。
+	if request.ReadRevision != nil || request.ConfirmedStopped != nil {
+		var revision string
+		if generation == 0 || string(request.ConfirmedStopped) != "true" || json.Unmarshal(request.ReadRevision, &revision) != nil || revision == "" {
+			fail(c, http.StatusBadRequest, "confirm stopped read and specify its revision and generation")
+			return
+		}
+		if err := h.poolService().RecoverInterruptedRead(conn.ID, generation, revision); err != nil {
+			failAdminPoolError(c, err)
+			return
+		}
+		h.audit("remote_inventory.recover_read", actor(c), fmt.Sprintf("%d", conn.ID), fmt.Sprintf("generation=%d", generation))
+		row := reloadAdminPoolConnection(h.DB, conn.ID)
+		active := loadActiveAssignmentsByConnection(h.DB, []models.RemoteConnection{*row})
+		ok(c, toAdminRemoteInventoryItem(*row, active[row.ID]))
+		return
+	}
+	if err := h.poolService().ReleaseQuarantine(conn.ID, generation); err != nil {
 		failAdminPoolError(c, err)
 		return
 	}
-	h.audit("remote_inventory.release", actor(c), fmt.Sprintf("%d", conn.ID), "")
+	h.audit("remote_inventory.release", actor(c), fmt.Sprintf("%d", conn.ID), fmt.Sprintf("generation=%d", generation))
 	ok(c, toAdminRemoteInventoryItem(*reloadAdminPoolConnection(h.DB, conn.ID), nil))
 }
 
@@ -492,7 +526,7 @@ func (h *Handler) loadAdminPoolConnection(c *gin.Context) (*models.RemoteConnect
 			fail(c, http.StatusNotFound, "not_found")
 			return nil, false
 		}
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return nil, false
 	}
 	return &conn, true
@@ -516,7 +550,7 @@ func loadActiveAssignmentsByConnection(db *gorm.DB, rows []models.RemoteConnecti
 		ids = append(ids, row.ID)
 	}
 	var assignments []models.RemotePoolAssignment
-	if err := db.Where("remote_connection_id IN ? AND status = ?", ids, models.RemoteAssignmentStatusActive).
+	if err := models.ScopeActivePoolAssignments(db, time.Now()).Where("remote_connection_id IN ?", ids).
 		Find(&assignments).Error; err != nil {
 		return out
 	}
@@ -533,6 +567,8 @@ func failAdminPoolError(c *gin.Context, err error) {
 		fail(c, http.StatusNotFound, "not_found")
 	case errors.Is(err, remotepool.ErrInvalidAssignment):
 		fail(c, http.StatusBadRequest, "invalid pool assignment")
+	case errors.Is(err, remotepool.ErrGenerationChanged):
+		fail(c, http.StatusConflict, "lease generation changed")
 	case errors.Is(err, remotepool.ErrPoolUnavailable):
 		fail(c, http.StatusConflict, "pool is unavailable")
 	case errors.Is(err, remotepool.ErrConnectionBusy):
@@ -540,8 +576,7 @@ func failAdminPoolError(c *gin.Context, err error) {
 	case errors.Is(err, remotepool.ErrQuarantineNotClean):
 		fail(c, http.StatusConflict, "quarantine cannot be released until leftover messages, attachments, and live claims are cleaned")
 	default:
-		// 原始 err 只进服务端日志；fail() 对 5xx 的脱敏不作为唯一防线。
-		slog.Error("admin pool operation failed", "error", err, "request_id", requestID(c))
+		slog.Error("admin pool operation failed", "error", remotesync.PublicErrorMessage(err), "request_id", requestID(c))
 		fail(c, http.StatusInternalServerError, "internal server error")
 	}
 }

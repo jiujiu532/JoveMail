@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"log/slog"
 	"strings"
 	"time"
 
@@ -18,10 +19,18 @@ type BlobReader interface {
 	Read(key string) ([]byte, error)
 }
 
-// RunOccupiedBytesBackfill 给 occupied_bytes_ready=false 的旧信补占用字节。
-// 有 EML 且可读则只计文件长度；读失败本行跳过、不标 ready。无 EML 按正文+附件公式。
-// 不删信、不闸。batch<=0 时按 200。
+type backfillCursor struct {
+	createdAt time.Time
+	id        string
+}
+
+// RunOccupiedBytesBackfill 最多补齐 batch 封旧信。原信不可读时继续向后查找，
+// 不用正文替代原件，也不把本条标为已完成。无原件时按正文和附件计算。
 func RunOccupiedBytesBackfill(db *gorm.DB, store BlobStore, now time.Time, batch int) (int, error) {
+	return backfillOccupiedBytes(db, store, batch, nil)
+}
+
+func backfillOccupiedBytes(db *gorm.DB, store BlobStore, batch int, resume *backfillCursor) (int, error) {
 	if db == nil || !db.Migrator().HasTable(&models.Message{}) {
 		return 0, nil
 	}
@@ -29,34 +38,61 @@ func RunOccupiedBytesBackfill(db *gorm.DB, store BlobStore, now time.Time, batch
 		batch = occupiedBytesBackfillBatch
 	}
 
-	var messages []models.Message
-	if err := db.Where("occupied_bytes_ready = ?", false).
-		Order("created_at asc").
-		Limit(batch).
-		Find(&messages).Error; err != nil {
-		return 0, err
-	}
-
 	reader, hasReader := blobReaderOf(store)
-	updated := 0
-	for i := range messages {
-		msg := messages[i]
-		occupied, ok, err := occupiedBytesForBackfill(db, reader, hasReader, msg)
-		if err != nil {
+	updated, skipped := 0, 0
+	// 调度器每轮最多读两页，下一轮接着查，扫完再重试前面跳过的原件。
+	// 单次调用没有跨轮状态，按页查到补齐上限或扫完为止。
+	cursor := resume
+	if cursor == nil {
+		cursor = &backfillCursor{}
+	}
+	defer func() {
+		if skipped > 0 {
+			slog.Warn("storage accounting pending", "unreadable", skipped, "updated", updated)
+		}
+	}()
+
+	for page := 0; resume == nil || page < 2; page++ {
+		query := db.Select("id", "created_at", "raw_storage_key", "text_content", "html_content").
+			Where("occupied_bytes_ready = ?", false).
+			Order("created_at asc, id asc").
+			Limit(batch)
+		if cursor.id != "" {
+			query = query.Where("created_at > ? OR (created_at = ? AND id > ?)", cursor.createdAt, cursor.createdAt, cursor.id)
+		}
+		var messages []models.Message
+		if err := query.Find(&messages).Error; err != nil {
 			return updated, err
 		}
-		if !ok {
-			continue
+		for i := range messages {
+			msg := messages[i]
+			*cursor = backfillCursor{createdAt: msg.CreatedAt, id: msg.ID}
+			occupied, ok, err := occupiedBytesForBackfill(db, reader, hasReader, msg)
+			if err != nil {
+				return updated, err
+			}
+			if !ok {
+				skipped++
+				continue
+			}
+			result := db.Model(&models.Message{}).
+				Where("id = ? AND occupied_bytes_ready = ?", msg.ID, false).
+				Updates(map[string]any{
+					"occupied_bytes":       occupied,
+					"occupied_bytes_ready": true,
+				})
+			if result.Error != nil {
+				return updated, result.Error
+			}
+			updated += int(result.RowsAffected)
+			if updated == batch {
+				return updated, nil
+			}
 		}
-		if err := db.Model(&models.Message{}).
-			Where("id = ?", msg.ID).
-			Updates(map[string]any{
-				"occupied_bytes":       occupied,
-				"occupied_bytes_ready": true,
-			}).Error; err != nil {
-			return updated, err
+		if len(messages) < batch {
+			*cursor = backfillCursor{}
+			break
 		}
-		updated++
 	}
 	return updated, nil
 }

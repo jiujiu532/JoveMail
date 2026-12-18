@@ -2,6 +2,8 @@ package jobs
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -28,8 +30,8 @@ const inboundSpoolCleanupBatchSize = 500
 // BlobStore is the mailstore surface used by retention/orphan cleanup.
 type BlobStore interface {
 	Delete(key string) error
+	// 正式文件和写入残片共用同一份完整引用集，不能再单独按后缀清理。
 	DeleteOrphans(now time.Time, minAge time.Duration, referenced map[string]struct{}) (int, error)
-	PruneStaleTempFiles(now time.Time, minAge time.Duration) (int, error)
 }
 
 func StartCleanup(ctx context.Context, db *gorm.DB, cfg config.Config) {
@@ -37,8 +39,27 @@ func StartCleanup(ctx context.Context, db *gorm.DB, cfg config.Config) {
 }
 
 func StartCleanupWithStore(ctx context.Context, db *gorm.DB, cfg config.Config, store BlobStore) {
-	go scheduler.Every(ctx, "cleanup", cleanupInterval, false, func(context.Context) {
-		_ = RunCleanupWithConfigAndStore(db, time.Now(), cfg, store)
+	// 此入口在站点巡检调度和 HTTP 启动前同步执行。恢复失败时下次维护再试。
+	recoverChecks := func() bool {
+		count, err := recoverInterruptedDomainChecks(db, domainHealthProcessStart)
+		if err != nil {
+			slog.Warn("domain check recovery failed", "error_type", fmt.Sprintf("%T", err))
+			return false
+		}
+		if count > 0 {
+			slog.Info("interrupted domain checks closed", "count", count)
+		}
+		return true
+	}
+	recovered := recoverChecks()
+	var cursor backfillCursor
+	go scheduler.Every(ctx, "cleanup", cleanupInterval, false, func(taskCtx context.Context) {
+		if !recovered {
+			recovered = recoverChecks()
+		}
+		if err := runCleanup(db.WithContext(taskCtx), time.Now(), cfg, store, &cursor); err != nil {
+			slog.Warn("maintenance finished with failed steps")
+		}
 	})
 }
 
@@ -51,54 +72,65 @@ func RunCleanupWithConfig(db *gorm.DB, now time.Time, cfg config.Config) error {
 }
 
 func RunCleanupWithConfigAndStore(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore) error {
-	if err := RunPendingDomainCleanupWithDataProtection(db, now, !cfg.DisablePendingDomainDataProtection); err != nil {
-		return err
-	}
-	if err := RunExpiredRegistrationCleanup(db, now); err != nil {
-		return err
-	}
-	if err := RunExpiredMessageCleanupWithStore(db, now, store); err != nil {
-		return err
-	}
-	if err := RunEmailDeliveryCleanup(db, now); err != nil {
-		return err
-	}
-	if err := RunAuditLogCleanup(db, now, auditRetentionDays(cfg.AuditLogRetentionDays, defaultAuditLogRetentionDays), auditRetentionDays(cfg.AuditActivityRetentionDays, defaultAuditActivityRetentionDays)); err != nil {
-		return err
-	}
-	if err := RunInboundSpoolCleanup(db, now, auditRetentionDays(cfg.InboundSpoolRetentionDays, defaultInboundSpoolRetentionDays)); err != nil {
-		return err
-	}
-	if err := RunExpiredRemoteLiveMailClaimCleanup(db, now); err != nil {
-		return err
-	}
-	if err := RunExpiredPoolLeaseReclaim(db, now); err != nil {
-		return err
-	}
-	if err := RunExpiredPublicMailboxCleanup(db, now, store); err != nil {
-		return err
-	}
-	if err := RunExpiredMailboxCleanup(db, now, store); err != nil {
-		return err
-	}
-	if err := RunDonateGrowth(db, now); err != nil {
-		slog.Warn("donate growth accounting failed", "error", err)
-	}
-	if _, err := RunOccupiedBytesBackfill(db, store, now, 0); err != nil {
-		slog.Warn("occupied bytes backfill failed", "error", err)
-	}
-	if err := RunStorageWarnNotifications(db, now); err != nil {
-		slog.Warn("storage warn notifications failed", "error", err)
-	}
-	if store != nil {
-		if _, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge); err != nil {
-			slog.Warn("orphan blob cleanup failed", "error", err)
-		}
-		if _, err := store.PruneStaleTempFiles(now, defaultOrphanBlobMinAge); err != nil {
-			slog.Warn("stale tmp file cleanup failed", "error", err)
+	return runCleanup(db, now, cfg, store, nil)
+}
+
+// 各步骤独立提交，保留原有执行顺序。单步出错不阻塞其余维护工作。
+func runCleanup(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore, cursor *backfillCursor) error {
+	var stepErrors []error
+	run := func(name string, fn func() error) {
+		if err := runMaintenanceStep(name, fn); err != nil {
+			stepErrors = append(stepErrors, fmt.Errorf("maintenance %s: %w", name, err))
 		}
 	}
-	return nil
+
+	run("pending_domains", func() error {
+		return RunPendingDomainCleanupWithDataProtection(db, now, !cfg.DisablePendingDomainDataProtection)
+	})
+	run("registrations", func() error { return RunExpiredRegistrationCleanup(db, now) })
+	run("messages", func() error { return RunExpiredMessageCleanupWithStore(db, now, store) })
+	run("email_delivery", func() error { return RunEmailDeliveryCleanup(db, now) })
+	run("audit_logs", func() error {
+		return RunAuditLogCleanup(db, now, auditRetentionDays(cfg.AuditLogRetentionDays, defaultAuditLogRetentionDays), auditRetentionDays(cfg.AuditActivityRetentionDays, defaultAuditActivityRetentionDays))
+	})
+	run("inbound_spool", func() error {
+		return RunInboundSpoolCleanup(db, now, auditRetentionDays(cfg.InboundSpoolRetentionDays, defaultInboundSpoolRetentionDays))
+	})
+	run("delivery_evidence", func() error {
+		if !db.Migrator().HasTable(&models.DeliveryEvidence{}) {
+			return nil
+		}
+		return db.Where("accepted_at < ?", now.UTC().Add(-models.DeliveryEvidenceRetention)).Delete(&models.DeliveryEvidence{}).Error
+	})
+	run("live_claims", func() error { return RunExpiredRemoteLiveMailClaimCleanup(db, now) })
+	run("pool_leases", func() error { return RunExpiredPoolLeaseReclaim(db, now) })
+	run("mailboxes", func() error { return RunExpiredMailboxCleanup(db, now, store) })
+	run("donate_growth", func() error { return RunDonateGrowth(db, now) })
+	run("occupied_bytes", func() error {
+		_, err := backfillOccupiedBytes(db, store, occupiedBytesBackfillBatch, cursor)
+		return err
+	})
+	run("storage_warnings", func() error { return RunStorageWarnNotifications(db, now) })
+	// 孤儿清理仍是尽力补偿。引用查询失败时只记录告警，不能改走按后缀清理。
+	runMaintenanceStep("orphan_blobs", func() error {
+		_, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge)
+		return err
+	})
+	return errors.Join(stepErrors...)
+}
+
+func runMaintenanceStep(name string, fn func() error) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("maintenance step panicked")
+		}
+		if err != nil {
+			slog.Warn("maintenance step failed", "step", name, "error_type", fmt.Sprintf("%T", err))
+		} else {
+			slog.Debug("maintenance step completed", "step", name)
+		}
+	}()
+	return fn()
 }
 
 func RunEmailDeliveryCleanup(db *gorm.DB, now time.Time) error {
@@ -144,7 +176,14 @@ func RunExpiredMessageCleanup(db *gorm.DB, now time.Time) error {
 func RunExpiredMessageCleanupWithStore(db *gorm.DB, now time.Time, store BlobStore) error {
 	var blobKeys []string
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		expiredMessages := tx.Model(&models.Message{}).Where("expires_at < ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", now)
+		// 原信的保留期限可能来自站点本地时区或邮箱的 UTC 到期时间。
+		expiredMessages := tx.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL")
+		if tx.Dialector.Name() == "sqlite" {
+			expiredMessages = expiredMessages.Where("julianday(expires_at) < julianday(?)", now.UTC())
+		} else {
+			expiredMessages = expiredMessages.Where("expires_at < ?", now.UTC())
+		}
+		expiredMessages = expiredMessages.Session(&gorm.Session{})
 		if store != nil {
 			keys, err := collectExpiredMessageStorageKeys(tx, expiredMessages)
 			if err != nil {
@@ -168,7 +207,7 @@ func RunExpiredMessageCleanupWithStore(db *gorm.DB, now time.Time, store BlobSto
 		if err := tx.Where("message_id IN (?)", expiredMessages.Select("id")).Delete(&models.MessageAttachment{}).Error; err != nil {
 			return err
 		}
-		return tx.Unscoped().Where("expires_at < ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", now).Delete(&models.Message{}).Error
+		return expiredMessages.Delete(&models.Message{}).Error
 	}); err != nil {
 		return err
 	}
@@ -242,45 +281,28 @@ func RunOrphanBlobCleanup(db *gorm.DB, store BlobStore, now time.Time, minAge ti
 }
 
 func loadReferencedBlobKeys(db *gorm.DB) (map[string]struct{}, error) {
+	if db == nil {
+		return nil, gorm.ErrInvalidDB
+	}
+	// 三张表都必须可读。软删除的邮件和任意状态的入站记录仍可能持有原件。
 	referenced := make(map[string]struct{})
-	add := func(keys []string) {
+	for _, source := range []struct {
+		model  any
+		column string
+	}{
+		{&models.Message{}, "raw_storage_key"},
+		{&models.MessageAttachment{}, "storage_key"},
+		{&models.InboundSpoolItem{}, "raw_storage_key"},
+	} {
+		var keys []string
+		if err := db.Unscoped().Model(source.model).Where(source.column+" <> ''").Pluck(source.column, &keys).Error; err != nil {
+			return nil, err
+		}
 		for _, key := range keys {
-			key = strings.TrimSpace(key)
-			if key == "" {
-				continue
+			if key = strings.TrimSpace(key); key != "" {
+				referenced[key] = struct{}{}
 			}
-			referenced[key] = struct{}{}
 		}
-	}
-	if db.Migrator().HasTable(&models.Message{}) {
-		var keys []string
-		if err := db.Model(&models.Message{}).
-			Where("raw_storage_key IS NOT NULL AND raw_storage_key <> ''").
-			Pluck("raw_storage_key", &keys).Error; err != nil {
-			return nil, err
-		}
-		add(keys)
-	}
-	if db.Migrator().HasTable(&models.MessageAttachment{}) {
-		var keys []string
-		if err := db.Model(&models.MessageAttachment{}).
-			Where("storage_key IS NOT NULL AND storage_key <> ''").
-			Pluck("storage_key", &keys).Error; err != nil {
-			return nil, err
-		}
-		add(keys)
-	}
-	// Protect every spool-held raw EML, including failed rows that still reference
-	// storage. Completed rows usually share keys with Message; including them is
-	// still correct and matches the PRD "any InboundSpoolItem ref" rule.
-	if db.Migrator().HasTable(&models.InboundSpoolItem{}) {
-		var keys []string
-		if err := db.Model(&models.InboundSpoolItem{}).
-			Where("raw_storage_key IS NOT NULL AND raw_storage_key <> ''").
-			Pluck("raw_storage_key", &keys).Error; err != nil {
-			return nil, err
-		}
-		add(keys)
 	}
 	return referenced, nil
 }

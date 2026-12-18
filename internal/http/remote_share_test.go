@@ -24,9 +24,9 @@ func TestRemoteConnectionShareEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := models.User{
-		Email:         "remote-share-admin@example.test",
-		PasswordHash:  adminHash,
-		Role:          models.UserRoleAdmin,
+		Email:        "remote-share-admin@example.test",
+		PasswordHash: adminHash,
+		Role:         models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminShares},
 		Enabled:       true,
 		EmailVerified: true,
 		DailyLimit:    1000,
@@ -102,6 +102,7 @@ func TestRemoteConnectionShareEndToEnd(t *testing.T) {
 		MessageID:   msg.ID,
 		Sequence:    1,
 		Filename:    "receipt.pdf",
+		StorageKey:  "remote/receipt.pdf",
 		ContentType: "application/pdf",
 		SizeBytes:   128,
 		SHA256:      strings.Repeat("b", 64),
@@ -234,6 +235,10 @@ func TestRemoteConnectionShareEndToEnd(t *testing.T) {
 		t.Fatalf("shared remote message detail missing attachment metadata: %s", detailBody)
 	}
 
+	if strings.Contains(detailBody, `"download_url"`) || strings.Contains(detailBody, `"downloadable":true`) {
+		t.Error("public remote share advertised an authenticated download")
+	}
+
 	otherDetailRes := perform(router, http.MethodGet, "/api/shared/"+created.Token+"/messages/"+otherMsg.ID+"?key="+url.QueryEscape(created.AccessKey), nil, nil)
 	if otherDetailRes.Code != http.StatusNotFound {
 		t.Fatalf("other connection message should be 404, got %d: %s", otherDetailRes.Code, otherDetailRes.Body.String())
@@ -262,5 +267,16 @@ func TestRemoteConnectionShareEndToEnd(t *testing.T) {
 	}
 	if adminList.Items[0].RemoteConnection == nil || adminList.Items[0].RemoteConnection.Address != conn.Address || adminList.Items[0].RemoteConnection.DisplayName != conn.DisplayName {
 		t.Fatalf("admin list missing remote_connection summary: %+v", adminList.Items)
+	}
+
+	// 切换为库存后，旧分享即使携带正确的访问码也不能再读取任何信息。
+	if err := db.Model(&conn).Update("access_mode", models.RemoteAccessModePool).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", "/messages", "/messages/" + msg.ID} {
+		res := perform(router, http.MethodGet, "/api/shared/"+created.Token+path+"?key="+url.QueryEscape(created.AccessKey), nil, nil)
+		if res.Code != http.StatusNotFound || strings.Contains(res.Body.String(), conn.Address) {
+			t.Errorf("old share path=%q status=%d", path, res.Code)
+		}
 	}
 }

@@ -72,6 +72,60 @@ func envelopeSchema(data any) Schema {
 	})
 }
 
+func attachmentMetadataSchema(remoteCopy bool) Schema {
+	props := map[string]any{
+		"id":                stringSchema(""),
+		"message_id":        stringSchema(""),
+		"sequence":          integerSchema("int32"),
+		"filename":          stringSchema(""),
+		"content_type":      stringSchema(""),
+		"disposition":       stringSchema(""),
+		"content_id":        stringSchema(""),
+		"transfer_encoding": stringSchema(""),
+		"size_bytes":        integerSchema("int64"),
+		"sha256":            stringSchema(""),
+		"inline":            boolSchema(),
+		"downloadable":      boolSchema(),
+		"created_at":        stringSchema("date-time"),
+	}
+	if !remoteCopy {
+		props["download_url"] = stringSchema("")
+	}
+	return objectSchema([]string{"id", "sequence", "size_bytes", "inline", "downloadable", "created_at"}, props)
+}
+
+// 两种详情均禁止额外字段，分别构造完整对象，避免 allOf 与封闭的普通详情冲突。
+func messageDetailSchema(remoteCopy bool) Schema {
+	required := []string{"id", "recipient", "from_address", "subject", "seen", "attachment_count", "attachments", "created_at", "expires_at"}
+	props := map[string]any{
+		"id":                stringSchema(""),
+		"recipient":         stringSchema("email"),
+		"from_address":      stringSchema("email"),
+		"from_name":         stringSchema(""),
+		"subject":           stringSchema(""),
+		"verification_code": stringSchema(""),
+		"seen":              boolSchema(),
+		"text_content":      stringSchema(""),
+		"html_content":      stringSchema(""),
+		"headers_json":      stringSchema(""),
+		"attachment_count":  integerSchema("int64"),
+		"attachments":       arraySchema(schemaRef("AttachmentMetadata")),
+		"created_at":        stringSchema("date-time"),
+		"expires_at":        stringSchema("date-time"),
+	}
+	if remoteCopy {
+		required = append(required, "raw_available", "body_coverage")
+		props["attachments"] = arraySchema(schemaRef("RemoteCopyAttachmentMetadata"))
+		props["raw_available"] = Schema{"type": "boolean", "description": "本站是否有可供下载的原文引用。"}
+		props["body_coverage"] = Schema{"type": "string", "enum": []string{"unknown", "preview", "provider_body"}, "description": "正文来源未知、仅预览或服务商提供的正文，不代表完整归档。"}
+		props["source_folder"] = Schema{"type": "string", "enum": []string{"inbox", "junk"}}
+		props["provider_has_attachments"] = Schema{"type": "boolean", "description": "服务商提示有附件，本地可下载性以 attachments 各项的 downloadable 为准。"}
+	}
+	return objectSchema(required, props)
+}
+
+const remoteBulkReadMaxItems = 50
+
 func Schemas() map[string]Schema {
 	return map[string]Schema{
 		"Usage": objectSchema(nil, map[string]any{
@@ -86,9 +140,10 @@ func Schemas() map[string]Schema {
 		}),
 		"ErrorEnvelope":   envelopeSchema(Schema{"nullable": true}),
 		"SuccessEnvelope": envelopeSchema(Schema{"type": "object", "additionalProperties": true}),
-		"HealthData": objectSchema([]string{"status", "time"}, map[string]any{
-			"status": stringSchema(""),
-			"time":   stringSchema("date-time"),
+		"HealthData": objectSchema([]string{"status", "time", "smtp_ready"}, map[string]any{
+			"smtp_ready": Schema{"type": "boolean", "description": "SMTP 监听是否就绪，独立于 HTTP 存活状态。"},
+			"status":     stringSchema(""),
+			"time":       stringSchema("date-time"),
 		}),
 		"VersionData": objectSchema([]string{"version", "commit", "buildTime"}, map[string]any{
 			"version":   stringSchema(""),
@@ -128,11 +183,13 @@ func Schemas() map[string]Schema {
 			"public_unavailable_reason": stringSchema(""),
 		}),
 		"GenerateEmailRequest": objectSchema(nil, map[string]any{
-			"prefix":       stringSchema(""),
-			"domain":       stringSchema(""),
-			"address_type": stringSchema(""),
-			"subdomain":    stringSchema(""),
-			"share":        Schema{"oneOf": []any{boolSchema(), schemaRef("GenerateEmailShareOptions")}},
+			"terms_version":       stringSchema(""),
+			"expected_unit_cents": integerSchema("int64"),
+			"prefix":              stringSchema(""),
+			"domain":              stringSchema(""),
+			"address_type":        stringSchema(""),
+			"subdomain":           stringSchema(""),
+			"share":               Schema{"oneOf": []any{boolSchema(), schemaRef("GenerateEmailShareOptions")}},
 		}),
 		"GenerateEmailShareOptions": objectSchema(nil, map[string]any{
 			"enabled":    boolSchema(),
@@ -178,19 +235,8 @@ func Schemas() map[string]Schema {
 			"deleted":          boolSchema(),
 			"messages_deleted": integerSchema("int64"),
 		}),
-		"AttachmentMetadata": objectSchema([]string{"id", "sequence", "size_bytes"}, map[string]any{
-			"id":                stringSchema(""),
-			"sequence":          integerSchema("int32"),
-			"filename":          stringSchema(""),
-			"content_type":      stringSchema(""),
-			"disposition":       stringSchema(""),
-			"content_id":        stringSchema(""),
-			"transfer_encoding": stringSchema(""),
-			"size_bytes":        integerSchema("int64"),
-			"sha256":            stringSchema(""),
-			"inline":            boolSchema(),
-			"created_at":        stringSchema("date-time"),
-		}),
+		"AttachmentMetadata":           attachmentMetadataSchema(false),
+		"RemoteCopyAttachmentMetadata": attachmentMetadataSchema(true),
 		"MessageSummary": objectSchema([]string{"id", "recipient", "from_address", "subject", "seen", "preview", "attachment_count", "created_at", "expires_at"}, map[string]any{
 			"id":               stringSchema(""),
 			"recipient":        stringSchema("email"),
@@ -203,22 +249,9 @@ func Schemas() map[string]Schema {
 			"created_at":       stringSchema("date-time"),
 			"expires_at":       stringSchema("date-time"),
 		}),
-		"MessageDetail": objectSchema([]string{"id", "recipient", "from_address", "subject", "seen", "attachment_count", "attachments", "created_at", "expires_at"}, map[string]any{
-			"id":               stringSchema(""),
-			"recipient":        stringSchema("email"),
-			"from_address":     stringSchema("email"),
-			"from_name":        stringSchema(""),
-			"subject":          stringSchema(""),
-			"seen":             boolSchema(),
-			"text_content":     stringSchema(""),
-			"html_content":     stringSchema(""),
-			"headers_json":     stringSchema(""),
-			"attachment_count": integerSchema("int64"),
-			"attachments":      arraySchema(schemaRef("AttachmentMetadata")),
-			"created_at":       stringSchema("date-time"),
-			"expires_at":       stringSchema("date-time"),
-		}),
-		"MessagePage": pageSchema(schemaRef("MessageSummary")),
+		"MessageDetail":    messageDetailSchema(false),
+		"RemoteCopyDetail": messageDetailSchema(true),
+		"MessagePage":      pageSchema(schemaRef("MessageSummary")),
 		"NextEmailData": objectSchema([]string{"has_email", "message"}, map[string]any{
 			"has_email": boolSchema(),
 			"message":   nullable(schemaRef("MessageDetail")),
@@ -432,7 +465,6 @@ func Schemas() map[string]Schema {
 			"last_attempt_at": stringSchema("date-time"),
 			"succeeded_at":    stringSchema("date-time"),
 			"response_status": integerSchema("int32"),
-			"response_body":   stringSchema(""),
 			"error":           stringSchema(""),
 			"created_at":      stringSchema("date-time"),
 			"updated_at":      stringSchema("date-time"),
@@ -451,7 +483,7 @@ func Schemas() map[string]Schema {
 		},
 		"RemoteRefreshJobCreateRequest": objectSchema([]string{"family"}, map[string]any{
 			"family":         schemaRef("RemoteFamily"),
-			"connection_ids": arraySchema(integerSchema("uint64")),
+			"connection_ids": Schema{"type": "array", "minItems": 1, "items": Schema{"type": "integer", "format": "uint64", "minimum": 1}},
 			"only_failed":    boolSchema(),
 			"concurrency":    integerSchema("int"),
 		}),
@@ -638,9 +670,10 @@ func Schemas() map[string]Schema {
 		"RemoteBulkReadRequest": objectSchema([]string{"message_ids"}, map[string]any{
 			"message_ids": Schema{
 				"type":        "array",
-				"maxItems":    50,
+				"minItems":    1,
+				"maxItems":    remoteBulkReadMaxItems,
 				"items":       stringSchema(""),
-				"description": "显式导入邮件 ID 列表，最多 50。",
+				"description": "先检查列表长度，再去除首尾空白、空项和重复 ID。至少需要一个非空 ID。",
 			},
 		}),
 		"RemoteBulkItemResult": objectSchema([]string{"connection_id", "status"}, map[string]any{
@@ -652,7 +685,12 @@ func Schemas() map[string]Schema {
 		"RemoteBulkResultsData": objectSchema([]string{"results"}, map[string]any{
 			"results": arraySchema(schemaRef("RemoteBulkItemResult")),
 		}),
-		"RemoteSyncResult": objectSchema([]string{"connection_id", "status", "imported", "message"}, map[string]any{
+		"RemoteRefreshLog": objectSchema([]string{"id", "job_id", "owner_id", "connection_id", "address", "status", "imported", "created_at"}, map[string]any{
+			"id": integerSchema("uint64"), "job_id": integerSchema("uint64"), "owner_id": integerSchema("uint64"), "connection_id": integerSchema("uint64"),
+			"address": stringSchema(""), "status": stringSchema(""), "imported": integerSchema("int32"), "error": stringSchema(""), "source": stringSchema(""), "created_at": stringSchema("date-time"),
+		}),
+		"RemoteSyncResult": objectSchema([]string{"connection_id", "status", "imported", "message", "complete"}, map[string]any{
+			"complete": boolSchema(), "stopped_reason": stringSchema(""),
 			"connection_id": integerSchema("uint64"),
 			"status":        stringSchema(""),
 			"imported":      integerSchema("int32"),
@@ -675,8 +713,10 @@ func Schemas() map[string]Schema {
 			"source":        stringSchema(""),
 			"messages":      arraySchema(schemaRef("RemoteLiveMessage")),
 		}),
-		"RemoteBulkReadResult": objectSchema([]string{"updated"}, map[string]any{
-			"updated": integerSchema("int64"),
+		"RemoteBulkReadResult": objectSchema([]string{"updated", "updated_ids", "failed_ids"}, map[string]any{
+			"updated":     Schema{"type": "integer", "format": "int64", "minimum": 0, "maximum": remoteBulkReadMaxItems},
+			"updated_ids": Schema{"type": "array", "items": stringSchema(""), "maxItems": remoteBulkReadMaxItems},
+			"failed_ids":  Schema{"type": "array", "items": stringSchema(""), "maxItems": remoteBulkReadMaxItems},
 		}),
 		"RemoteMailListData": objectSchema([]string{"connection_id", "address", "provider_kind", "folder", "source", "messages"}, map[string]any{
 			"connection_id": integerSchema("uint64"),
@@ -782,6 +822,7 @@ func Schemas() map[string]Schema {
 			},
 		}),
 		"Plan": objectSchema([]string{"id", "code", "name", "sort_order", "is_active", "featured", "listed", "price_monthly_cents", "price_quarterly_cents", "price_yearly_cents", "quota_json", "duration_days"}, map[string]any{
+			"tier": integerSchema("int32"), "domain_free_monthly": integerSchema("int64"), "rental_discount_bps": integerSchema("int64"),
 			"id":   integerSchema("uint64"),
 			"code": stringSchema(""),
 			"name": stringSchema(""),
@@ -859,7 +900,8 @@ func Schemas() map[string]Schema {
 			},
 		}),
 		"BillingOrderPage": pageSchema(schemaRef("BillingOrder")),
-		"CheckoutRequest": objectSchema([]string{"plan_id", "duration"}, map[string]any{
+		"CheckoutRequest": objectSchema([]string{"expected_cents"}, map[string]any{
+			"kind": Schema{"type": "string", "enum": []string{"plan", "topup"}}, "request_id": stringSchema(""), "expected_cents": integerSchema("int64"),
 			"plan_id": integerSchema("uint64"),
 			"duration": Schema{
 				"type":        "string",
@@ -867,7 +909,7 @@ func Schemas() map[string]Schema {
 			},
 			"provider": Schema{
 				"type":        "string",
-				"description": "可选 epay / manual；留空由服务端按可用通道选择。",
+				"description": "套餐可使用 epay、manual 或 wallet，充值仅可使用外部通道。金额由服务端核算。",
 			},
 		}),
 		"CheckoutData": objectSchema([]string{"order", "provider"}, map[string]any{
@@ -893,12 +935,16 @@ func Schemas() map[string]Schema {
 		"LedgerEntry": objectSchema([]string{"id", "delta_cents", "reason", "ref_id", "created_at"}, map[string]any{
 			"id":          integerSchema("uint64"),
 			"delta_cents": integerSchema("int64"),
-			"reason":      stringSchema(""),
-			"ref_id":      stringSchema(""),
-			"created_at":  stringSchema("date-time"),
+			"delta_calls": integerSchema("int64"), "note": stringSchema(""), "api_key_id": nullable(integerSchema("int64")), "operation_id": nullable(integerSchema("int64")),
+			"reason":     stringSchema(""),
+			"ref_id":     stringSchema(""),
+			"created_at": stringSchema("date-time"),
 		}),
 		"LedgerEntryPage": pageSchema(schemaRef("LedgerEntry")),
-		"BalanceData": objectSchema([]string{"balance_cents", "entries"}, map[string]any{
+		"BalanceData": objectSchema([]string{"balance_cents", "entries", "api_calls", "api_pack_calls", "api_pack_cents", "topup_cents", "domain_unit_cents"}, map[string]any{
+			"api_calls": integerSchema("int64"), "api_pack_calls": integerSchema("int64"), "api_pack_cents": integerSchema("int64"),
+			"topup_cents": integerSchema("int64"), "domain_unit_cents": integerSchema("int64"),
+			"effective_plan": nullable(schemaRef("Plan")), "plan_expires_at": nullable(stringSchema("date-time")),
 			"balance_cents": Schema{
 				"type":        "integer",
 				"format":      "int64",
@@ -912,19 +958,20 @@ func Schemas() map[string]Schema {
 			"bind_enabled":  boolSchema(),
 			"reclaim_hours": integerSchema("int32"),
 		}),
-		"MailPlanesData": objectSchema([]string{"domain_enabled", "advanced_enabled", "public_enabled", "advanced_buy_min", "advanced_buy_max", "public_buy_min", "public_buy_max", "public_ttl_min_hours", "public_ttl_max_hours", "families"}, map[string]any{
+		"MailPlanesData": objectSchema([]string{"domain_enabled", "domain_unit_cents", "advanced_enabled", "advanced_buy_min", "advanced_buy_max", "domain_buy_min", "domain_buy_max", "domain_ttl_min_hours", "domain_ttl_max_hours", "families"}, map[string]any{
 			"domain_enabled":       boolSchema(),
 			"advanced_enabled":     boolSchema(),
-			"public_enabled":       boolSchema(),
 			"advanced_buy_min":     integerSchema("int32"),
 			"advanced_buy_max":     integerSchema("int32"),
-			"public_buy_min":       integerSchema("int32"),
-			"public_buy_max":       integerSchema("int32"),
-			"public_ttl_min_hours": integerSchema("int32"),
-			"public_ttl_max_hours": integerSchema("int32"),
+			"domain_buy_min":       integerSchema("int32"),
+			"domain_buy_max":       integerSchema("int32"),
+			"domain_ttl_min_hours": integerSchema("int32"),
+			"domain_ttl_max_hours": integerSchema("int32"),
+			"domain_unit_cents":    integerSchema("int64"),
 			"families":             arraySchema(schemaRef("MailPlaneFamily")),
 		}),
-		"AdvancedCatalogItem": objectSchema([]string{"family", "sell_enabled", "available"}, map[string]any{
+		"AdvancedCatalogItem": objectSchema([]string{"family", "sell_enabled", "available", "unit_cents", "discount_bps", "amount_cents", "lease_hours"}, map[string]any{
+			"unit_cents": integerSchema("int64"), "discount_bps": integerSchema("int64"), "amount_cents": integerSchema("int64"), "lease_hours": integerSchema("int32"),
 			"family":       stringSchema(""),
 			"sell_enabled": boolSchema(),
 			"available":    integerSchema("int64"),
@@ -932,11 +979,13 @@ func Schemas() map[string]Schema {
 		"AdvancedCatalogData": objectSchema([]string{"items"}, map[string]any{
 			"items": arraySchema(schemaRef("AdvancedCatalogItem")),
 		}),
-		"AdvancedPurchaseRequest": objectSchema([]string{"family", "count"}, map[string]any{
-			"family": stringSchema(""),
-			"count":  integerSchema("int32"),
+		"AdvancedPurchaseRequest": objectSchema([]string{"family", "count", "terms_version", "request_id", "expected_cents", "expected_hours"}, map[string]any{
+			"request_id": stringSchema(""), "expected_cents": integerSchema("int64"), "expected_hours": integerSchema("int32"),
+			"terms_version": stringSchema(""),
+			"family":        stringSchema(""),
+			"count":         integerSchema("int32"),
 		}),
-		"AdvancedPurchaseItem": objectSchema([]string{"id", "address", "family", "provider_kind"}, map[string]any{
+		"AdvancedPurchaseItem": objectSchema([]string{"id", "address", "family", "provider_kind", "expires_at"}, map[string]any{
 			"id":            integerSchema("uint64"),
 			"address":       stringSchema(""),
 			"family":        stringSchema(""),
@@ -946,67 +995,11 @@ func Schemas() map[string]Schema {
 		"AdvancedPurchaseData": objectSchema([]string{"items"}, map[string]any{
 			"items": arraySchema(schemaRef("AdvancedPurchaseItem")),
 		}),
-		"RemotePullAllResult": objectSchema([]string{"imported"}, map[string]any{
+		"RemotePullAllResult": objectSchema([]string{"imported", "complete", "folders"}, map[string]any{
 			"imported":       integerSchema("int32"),
-			"stopped_reason": stringSchema(""),
-		}),
-		"PublicSourceID": Schema{
-			"type":        "string",
-			"enum":        []any{"gptmail", "yyds", "mailtm", "guerrilla", "tempmaillol"},
-			"description": "公共邮箱来源。不含 cloudflare 或 duckmail。",
-		},
-		"PublicCredentialMode": Schema{
-			"type":        "string",
-			"enum":        []any{"none", "site_or_user", "user_only"},
-			"description": "凭证模式。空站点密钥不下发密文，只靠 site_configured 布尔表达；不得把 site_or_user 伪装成 user_only。",
-		},
-		"PublicCredentialOrigin": Schema{
-			"type": "string",
-			"enum": []any{"none", "site", "user"},
-		},
-		"PublicSourceItem": objectSchema([]string{"source_id", "enabled", "credential_mode", "user_configured", "site_configured"}, map[string]any{
-			"source_id":       schemaRef("PublicSourceID"),
-			"enabled":         boolSchema(),
-			"credential_mode": schemaRef("PublicCredentialMode"),
-			"user_configured": boolSchema(),
-			"site_configured": boolSchema(),
-		}),
-		"PublicSourcesData": objectSchema([]string{"items", "buy_min", "buy_max", "ttl_min_hours", "ttl_max_hours"}, map[string]any{
-			"items":         arraySchema(schemaRef("PublicSourceItem")),
-			"buy_min":       integerSchema("int32"),
-			"buy_max":       integerSchema("int32"),
-			"ttl_min_hours": integerSchema("int32"),
-			"ttl_max_hours": integerSchema("int32"),
-		}),
-		"PublicSourceCredentialRequest": objectSchema(nil, map[string]any{
-			"secret": writeOnlyStringSchema(""),
-		}),
-		"PublicCredentialStatus": objectSchema([]string{"configured"}, map[string]any{
-			"configured": boolSchema(),
-		}),
-		"PublicMailboxItem": objectSchema([]string{"id", "source_id", "address", "credential_origin", "created_at"}, map[string]any{
-			"id":                integerSchema("uint64"),
-			"source_id":         schemaRef("PublicSourceID"),
-			"address":           stringSchema("email"),
-			"credential_origin": schemaRef("PublicCredentialOrigin"),
-			"expires_at":        stringSchema("date-time"),
-			"last_error":        stringSchema(""),
-			"created_at":        stringSchema("date-time"),
-		}),
-		"PublicPurchaseRequest": objectSchema([]string{"source_id", "count"}, map[string]any{
-			"source_id":  schemaRef("PublicSourceID"),
-			"count":      integerSchema("int32"),
-			"ttl_hours":  integerSchema("int32"),
-			"credential": stringSchema(""),
-		}),
-		"PublicPurchaseData": objectSchema([]string{"items"}, map[string]any{
-			"items": arraySchema(schemaRef("PublicMailboxItem")),
-		}),
-		"PublicMailboxListData": objectSchema([]string{"items"}, map[string]any{
-			"items": arraySchema(schemaRef("PublicMailboxItem")),
-		}),
-		"PublicMailListData": objectSchema([]string{"items"}, map[string]any{
-			"items": arraySchema(schemaRef("MessageSummary")),
+			"complete":       boolSchema(),
+			"folders":        arraySchema(stringSchema("")),
+			"stopped_reason": Schema{"type": "string", "enum": []string{"storage_exhausted"}},
 		}),
 		"CDKRedeemRequest": objectSchema([]string{"code"}, map[string]any{
 			"code": stringSchema(""),
@@ -1043,29 +1036,38 @@ func Schemas() map[string]Schema {
 			"messages":         arraySchema(schemaRef("FeedbackMessage")),
 		}),
 		"FeedbackTicketPage": pageSchema(schemaRef("FeedbackTicket")),
-		"DonateDrawRequest": objectSchema([]string{"ledger_id"}, map[string]any{
-			"ledger_id": integerSchema("uint64"),
+		"LeavePoolRequest":   objectSchema([]string{"ledger_id"}, map[string]any{"ledger_id": Schema{"type": "integer", "format": "int64", "minimum": 1}}),
+		"DonationAccount": objectSchema([]string{"stage", "factor_bps", "growth_days", "bonus_days", "draws_available", "growing"}, map[string]any{
+			"stage": stringSchema(""), "factor_bps": integerSchema("int64"), "growth_days": integerSchema("int64"),
+			"bonus_days": integerSchema("int64"), "draws_available": integerSchema("int64"), "growing": boolSchema(),
 		}),
 		"DonateRewardsMeData": objectSchema([]string{"donate_blocked", "donate_exit_count", "exit_limit", "min_stay_days"}, map[string]any{
+			"account":         schemaRef("DonationAccount"),
+			"commitment_days": integerSchema("int32"), "repair_days": integerSchema("int32"), "violation_days": integerSchema("int32"),
+			"revision": stringSchema(""), "violations": arraySchema(objectSchema([]string{"id", "ledger_id", "reason", "expires_at", "created_at"}, map[string]any{"id": integerSchema("int64"), "ledger_id": integerSchema("int64"), "reason": stringSchema(""), "created_at": stringSchema("date-time"), "expires_at": stringSchema("date-time")})),
+			"dns": Schema{"type": "object", "additionalProperties": true}, "last_draw": Schema{"type": "object", "additionalProperties": true},
 			"donate_blocked":    boolSchema(),
 			"donate_exit_count": integerSchema("int32"),
 			"exit_limit":        integerSchema("int32"),
 			"min_stay_days":     integerSchema("int32"),
-			"ledgers":           arraySchema(Schema{"type": "object", "additionalProperties": true}),
+			"ledgers":           arraySchema(Schema{"type": "object", "required": []string{"id", "domain_id"}, "properties": map[string]any{"id": integerSchema("uint64"), "domain_id": integerSchema("uint64")}, "additionalProperties": true}),
 			"history":           arraySchema(Schema{"type": "object", "additionalProperties": true}),
-			"machine_json":      stringSchema(""),
+			"machine_json":      Schema{"type": "string", "description": "奖池配置，缺省的 base_cents、base_api_calls 和 base_draws 按 0 计算。"},
 		}),
 		"DonateDrawData": objectSchema([]string{"prize_id", "prize_kind", "granted", "draws_available", "stage", "growth_days", "draw_id"}, map[string]any{
 			"prize_id":        stringSchema(""),
 			"prize_kind":      stringSchema(""),
-			"label":           stringSchema(""),
+			"prize":           Schema{"type": "object", "additionalProperties": true},
 			"granted":         boolSchema(),
 			"draws_available": integerSchema("int32"),
 			"stage":           stringSchema(""),
 			"growth_days":     integerSchema("int32"),
 			"draw_id":         integerSchema("uint64"),
 		}),
-		"DomainPurchaseRequest": objectSchema([]string{"count"}, map[string]any{
+		"DomainPurchaseRequest": objectSchema([]string{"count", "ttl_hours"}, map[string]any{
+			"payment_mode":  Schema{"type": "string", "enum": []string{"plan", "balance", "combined"}},
+			"terms_version": stringSchema(""), "request_id": stringSchema(""), "expected_cents": integerSchema("int64"),
+			"expected_covered": integerSchema("int64"), "expected_unit_cents": integerSchema("int64"),
 			"prefix":       stringSchema(""),
 			"domain":       stringSchema(""),
 			"address_type": stringSchema(""),
@@ -1076,7 +1078,7 @@ func Schemas() map[string]Schema {
 		"DomainPurchaseItem": objectSchema([]string{"id", "email"}, map[string]any{
 			"id":         integerSchema("uint64"),
 			"email":      stringSchema("email"),
-			"expires_at": stringSchema("date-time"),
+			"expires_at": nullable(stringSchema("date-time")),
 		}),
 		"DomainPurchaseData": objectSchema([]string{"items"}, map[string]any{
 			"items": arraySchema(schemaRef("DomainPurchaseItem")),
@@ -1116,6 +1118,7 @@ func EnvelopeSchemas() map[string]Schema {
 		"EnvelopeRemoteBulkResults":   "RemoteBulkResultsData",
 		"EnvelopeRemoteLiveResult":    "RemoteLiveResult",
 		"EnvelopeRemoteBulkRead":      "RemoteBulkReadResult",
+		"EnvelopeRemoteCopyDetail":    "RemoteCopyDetail",
 		"EnvelopeRemoteMailList":      "RemoteMailListData",
 		"EnvelopeRemoteMailNext":      "RemoteMailNextData",
 		"EnvelopeRemoteGroup":         "RemoteConnectionGroup",
@@ -1134,6 +1137,8 @@ func EnvelopeSchemas() map[string]Schema {
 	for envelopeName, dataName := range dataSchemas {
 		out[envelopeName] = envelopeSchema(schemaRef(dataName))
 	}
+	out["EnvelopeDomain"] = envelopeSchema(schemaRef("Domain"))
+	out["EnvelopeRemoteRefreshLogs"] = envelopeSchema(arraySchema(schemaRef("RemoteRefreshLog")))
 	out["EnvelopeRemoteConnections"] = envelopeSchema(arraySchema(schemaRef("RemoteConnection")))
 	out["EnvelopeRemoteMessages"] = envelopeSchema(arraySchema(schemaRef("MessageSummary")))
 	out["EnvelopeRemoteAliases"] = envelopeSchema(arraySchema(schemaRef("RemoteAlias")))
@@ -1143,12 +1148,12 @@ func EnvelopeSchemas() map[string]Schema {
 	out["EnvelopeMailPlanes"] = envelopeSchema(schemaRef("MailPlanesData"))
 	out["EnvelopeAdvancedCatalog"] = envelopeSchema(schemaRef("AdvancedCatalogData"))
 	out["EnvelopeAdvancedPurchase"] = envelopeSchema(schemaRef("AdvancedPurchaseData"))
-	out["EnvelopePublicSources"] = envelopeSchema(schemaRef("PublicSourcesData"))
-	out["EnvelopePublicCredential"] = envelopeSchema(schemaRef("PublicCredentialStatus"))
-	out["EnvelopePublicPurchase"] = envelopeSchema(schemaRef("PublicPurchaseData"))
-	out["EnvelopePublicMailboxes"] = envelopeSchema(schemaRef("PublicMailboxListData"))
-	out["EnvelopePublicMailList"] = envelopeSchema(schemaRef("PublicMailListData"))
 	out["EnvelopeRemotePullAll"] = envelopeSchema(schemaRef("RemotePullAllResult"))
+	out["RemoteImportError"] = envelopeSchema(nullable(objectSchema([]string{"imported", "complete", "stopped_reason"}, map[string]any{
+		"imported":       Schema{"type": "integer", "minimum": 1},
+		"complete":       Schema{"type": "boolean", "enum": []bool{false}},
+		"stopped_reason": Schema{"type": "string", "enum": []string{"incomplete"}},
+	})))
 	out["EnvelopePlanList"] = envelopeSchema(schemaRef("PlanListData"))
 	out["EnvelopeCheckout"] = envelopeSchema(schemaRef("CheckoutData"))
 	out["EnvelopeBillingOrder"] = envelopeSchema(schemaRef("BillingOrder"))
@@ -1166,6 +1171,18 @@ func EnvelopeSchemas() map[string]Schema {
 
 func AllSchemas() map[string]Schema {
 	out := Schemas()
+	out["ExtractorPreviewRequest"] = objectSchema([]string{"pattern", "sample"}, map[string]any{
+		"name": stringSchema(""), "label": stringSchema(""), "enabled": boolSchema(),
+		"pattern": stringSchema(""), "flags": stringSchema(""), "result_mode": stringSchema(""),
+		"capture_group_index": integerSchema("int32"), "target_fields": arraySchema(stringSchema("")),
+		"sender_contains": stringSchema(""), "subject_contains": stringSchema(""), "sort_order": integerSchema("int32"),
+		"sample": objectSchema(nil, map[string]any{"from": stringSchema(""), "subject": stringSchema(""), "text": stringSchema(""), "html": stringSchema("")}),
+	})
+	out["EnvelopeExtractorPreview"] = envelopeSchema(objectSchema([]string{"matches"}, map[string]any{
+		"matches": arraySchema(objectSchema([]string{"source_field", "value"}, map[string]any{"source_field": stringSchema(""), "value": stringSchema("")})),
+	}))
+	addBatchSchemas(out)
+	addPurchaseSchemas(out)
 	for name, schema := range EnvelopeSchemas() {
 		out[name] = schema
 	}

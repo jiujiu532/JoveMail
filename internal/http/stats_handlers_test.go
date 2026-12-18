@@ -200,7 +200,7 @@ func TestAdminStatsSplitFirstPartyAndRemotePlanes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "admin-planes@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin-planes@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	other := models.User{Email: "other-planes@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -309,8 +309,12 @@ func TestAdminStatsSplitFirstPartyAndRemotePlanes(t *testing.T) {
 		"remote_connections_reauthorization_required": 1,
 		"remote_connections_initial":                  1,
 		"mailboxes":                                   2,
+		"public_mailboxes":                            2,
 		"users":                                       2,
 	})
+	if strings.Contains(globalStats.Body.String(), `"public_messages"`) {
+		t.Fatal("admin statistics still include third-party messages")
+	}
 
 	globalSeries := perform(router, http.MethodGet, "/api/admin/stats/timeseries?days=2", nil, headers)
 	if globalSeries.Code != http.StatusOK {
@@ -339,85 +343,6 @@ func TestAdminStatsSplitFirstPartyAndRemotePlanes(t *testing.T) {
 	if userAdmin.Code != http.StatusNotFound {
 		t.Fatalf("regular user admin stats = %d, want 404: %s", userAdmin.Code, userAdmin.Body.String())
 	}
-}
-
-func TestAdminStatsSeparatesPublicMailboxMessages(t *testing.T) {
-	db := httpTestDB(t)
-	hash, err := auth.HashSecret("password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin := models.User{Email: "admin-public-plane@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
-	if err := db.Create(&admin).Error; err != nil {
-		t.Fatal(err)
-	}
-	owner := models.User{Email: "owner-public-plane@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
-	if err := db.Create(&owner).Error; err != nil {
-		t.Fatal(err)
-	}
-	domain := models.Domain{Domain: "admin-public-plane.test", Mode: models.DomainModePublic, OwnerID: &owner.ID, Active: true, MXVerified: true}
-	if err := db.Create(&domain).Error; err != nil {
-		t.Fatal(err)
-	}
-	mailbox := models.Mailbox{OwnerID: owner.ID, Email: "box@admin-public-plane.test", LocalPart: "box", Host: "admin-public-plane.test", DomainID: domain.ID}
-	if err := db.Create(&mailbox).Error; err != nil {
-		t.Fatal(err)
-	}
-	firstParty := models.Message{
-		ID: "admin-public-first-party", OwnerID: &owner.ID, MailboxID: &mailbox.ID, DomainID: &domain.ID,
-		Recipient: mailbox.Email, RecipientLocal: mailbox.LocalPart, RecipientDomain: mailbox.Host, RootDomain: mailbox.Host,
-		FromAddress: "sender@example.com", Subject: "first party",
-	}
-	if err := db.Create(&firstParty).Error; err != nil {
-		t.Fatal(err)
-	}
-	connection := models.RemoteConnection{OwnerID: owner.ID, ProviderKind: "gmail_imap", Address: "remote@gmail.com", Status: "healthy"}
-	if err := db.Create(&connection).Error; err != nil {
-		t.Fatal(err)
-	}
-	remote := models.Message{
-		ID: "admin-public-remote", OwnerID: &owner.ID, RemoteConnectionID: &connection.ID,
-		Recipient: connection.Address, RecipientLocal: "remote", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
-		FromAddress: "noreply@gmail.com", Subject: "remote import", ProviderMessageKey: "gmail:admin-public-1",
-	}
-	if err := db.Create(&remote).Error; err != nil {
-		t.Fatal(err)
-	}
-	publicBox := models.PublicMailbox{
-		OwnerID: owner.ID, SourceID: models.PublicSourceGuerrilla, Address: "temp@guerrillamail.com",
-		CredentialOrigin: models.PublicCredentialOriginNone,
-	}
-	if err := db.Create(&publicBox).Error; err != nil {
-		t.Fatal(err)
-	}
-	publicMsg := models.Message{
-		ID: "admin-public-plane", OwnerID: &owner.ID, PublicMailboxID: &publicBox.ID,
-		Recipient: publicBox.Address, RecipientLocal: "temp", RecipientDomain: "guerrillamail.com", RootDomain: "guerrillamail.com",
-		FromAddress: "noreply@example.com", Subject: "public fetch",
-	}
-	if err := db.Create(&publicMsg).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	router := testRouter(t, db)
-	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
-		"email":    admin.Email,
-		"password": "password123",
-	}, nil)
-	if login.Code != http.StatusOK {
-		t.Fatalf("admin login = %d: %s", login.Code, login.Body.String())
-	}
-	headers := sessionHeaders(login)
-	globalStats := perform(router, http.MethodGet, "/api/admin/stats", nil, headers)
-	if globalStats.Code != http.StatusOK {
-		t.Fatalf("admin global stats = %d: %s", globalStats.Code, globalStats.Body.String())
-	}
-	assertStatsCounts(t, globalStats.Body.Bytes(), map[string]int64{
-		"messages":             1,
-		"first_party_messages": 1,
-		"remote_messages":      1,
-		"public_messages":      1,
-	})
 }
 
 func TestStatsTimeseriesDateRangeAndValidation(t *testing.T) {
@@ -601,7 +526,7 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	dayB := today.AddDate(0, 0, -4)
 	dayC := today.AddDate(0, 0, -3)
 
-	admin := models.User{Email: "admin-ts@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, CreatedAt: dayA.Add(time.Hour)}
+	admin := models.User{Email: "admin-ts@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true, CreatedAt: dayA.Add(time.Hour)}
 	member := models.User{Email: "member-ts@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, CreatedAt: dayC.Add(time.Hour)}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -627,16 +552,9 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 构造远程连接与公共代取邮箱邮件，验证按天分平面统计且不污染首方邮件计数
+	// 按天单独统计远程邮件，不能混入域名邮箱的来信数。
 	remoteConn := models.RemoteConnection{OwnerID: member.ID, ProviderKind: "gmail_imap", Address: "range-remote@gmail.com", Status: "healthy"}
 	if err := db.Create(&remoteConn).Error; err != nil {
-		t.Fatal(err)
-	}
-	publicBox := models.PublicMailbox{
-		OwnerID: member.ID, SourceID: models.PublicSourceGuerrilla, Address: "range-public@guerrillamail.com",
-		CredentialOrigin: models.PublicCredentialOriginNone,
-	}
-	if err := db.Create(&publicBox).Error; err != nil {
 		t.Fatal(err)
 	}
 	dayBeforeWindow := dayA.AddDate(0, 0, -1)
@@ -666,18 +584,6 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 			FromAddress: "noreply@gmail.com", Subject: "remote dayC-2", ProviderMessageKey: "gmail:ts-c2",
 			CreatedAt: dayC.Add(6 * time.Hour),
 		},
-		{
-			ID: "admin-ts-public-b1", OwnerID: &member.ID, PublicMailboxID: &publicBox.ID,
-			Recipient: publicBox.Address, RecipientLocal: "range-public", RecipientDomain: "guerrillamail.com", RootDomain: "guerrillamail.com",
-			FromAddress: "noreply@example.com", Subject: "public dayB",
-			CreatedAt: dayB.Add(5 * time.Hour),
-		},
-		{
-			ID: "admin-ts-public-c1", OwnerID: &member.ID, PublicMailboxID: &publicBox.ID,
-			Recipient: publicBox.Address, RecipientLocal: "range-public", RecipientDomain: "guerrillamail.com", RootDomain: "guerrillamail.com",
-			FromAddress: "noreply@example.com", Subject: "public dayC",
-			CreatedAt: dayC.Add(7 * time.Hour),
-		},
 	}
 	for _, extra := range extraMessages {
 		if err := db.Create(&extra).Error; err != nil {
@@ -700,7 +606,6 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 			Days              []string `json:"days"`
 			NewMessages       []int64  `json:"new_messages"`
 			NewRemoteMessages []int64  `json:"new_remote_messages"`
-			NewPublicMessages []int64  `json:"new_public_messages"`
 			NewMailboxes      []int64  `json:"new_mailboxes"`
 			NewDomains        []int64  `json:"new_domains"`
 			NewUsers          []int64  `json:"new_users"`
@@ -735,8 +640,8 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	if len(parsed.Data.NewRemoteMessages) != 3 || parsed.Data.NewRemoteMessages[0] != 1 || parsed.Data.NewRemoteMessages[1] != 0 || parsed.Data.NewRemoteMessages[2] != 2 {
 		t.Fatalf("new_remote_messages = %v, want [1 0 2]", parsed.Data.NewRemoteMessages)
 	}
-	if len(parsed.Data.NewPublicMessages) != 3 || parsed.Data.NewPublicMessages[0] != 0 || parsed.Data.NewPublicMessages[1] != 1 || parsed.Data.NewPublicMessages[2] != 1 {
-		t.Fatalf("new_public_messages = %v, want [0 1 1]", parsed.Data.NewPublicMessages)
+	if strings.Contains(resp.Body.String(), `"new_public_messages"`) {
+		t.Fatal("admin timeseries still include third-party messages")
 	}
 
 	// 单日区间
@@ -749,8 +654,7 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(singleParsed.Data.Days) != 1 || singleParsed.Data.NewMessages[0] != 1 ||
-		len(singleParsed.Data.NewRemoteMessages) != 1 || singleParsed.Data.NewRemoteMessages[0] != 2 ||
-		len(singleParsed.Data.NewPublicMessages) != 1 || singleParsed.Data.NewPublicMessages[0] != 1 {
+		len(singleParsed.Data.NewRemoteMessages) != 1 || singleParsed.Data.NewRemoteMessages[0] != 2 {
 		t.Fatalf("admin single day = %+v", singleParsed.Data)
 	}
 
@@ -776,9 +680,9 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	if err := json.Unmarshal(legacy.Body.Bytes(), &legacyParsed); err != nil {
 		t.Fatal(err)
 	}
-	if len(legacyParsed.Data.Days) != 7 || len(legacyParsed.Data.NewRemoteMessages) != 7 || len(legacyParsed.Data.NewPublicMessages) != 7 {
-		t.Fatalf("admin legacy lens = days:%d remote:%d public:%d, want 7",
-			len(legacyParsed.Data.Days), len(legacyParsed.Data.NewRemoteMessages), len(legacyParsed.Data.NewPublicMessages))
+	if len(legacyParsed.Data.Days) != 7 || len(legacyParsed.Data.NewRemoteMessages) != 7 {
+		t.Fatalf("admin legacy lens = days:%d remote:%d, want 7",
+			len(legacyParsed.Data.Days), len(legacyParsed.Data.NewRemoteMessages))
 	}
 }
 
@@ -803,14 +707,12 @@ func TestListRecentEmailsFirstPartyScope(t *testing.T) {
 	ownerID := owner.ID
 	otherID := other.ID
 	remoteConnID := uint(99)
-	publicBoxID := uint(88)
 	now := time.Now().UTC()
 
 	fixtures := []models.Message{
 		{ID: "rec-1", OwnerID: &ownerID, Recipient: "a@own.test", FromAddress: "noreply@github.com", Subject: "Older first-party", TextContent: "Your code is 111222", CreatedAt: now.Add(-10 * time.Minute)},
 		{ID: "rec-2", OwnerID: &ownerID, Recipient: "b@own.test", FromAddress: "security@linear.app", Subject: "Newest first-party", TextContent: "Verification code: 654321", CreatedAt: now.Add(-1 * time.Minute)},
 		{ID: "rec-remote", OwnerID: &ownerID, RemoteConnectionID: &remoteConnID, Recipient: "me@outlook.com", FromAddress: "x@outlook.com", Subject: "Remote must be excluded", CreatedAt: now},
-		{ID: "rec-public", OwnerID: &ownerID, PublicMailboxID: &publicBoxID, Recipient: "tmp@guerrilla.test", FromAddress: "x@guerrilla.test", Subject: "Public must be excluded", CreatedAt: now},
 		{ID: "rec-other", OwnerID: &otherID, Recipient: "x@other.test", FromAddress: "x@other.test", Subject: "Other user excluded", CreatedAt: now},
 	}
 	for _, msg := range fixtures {

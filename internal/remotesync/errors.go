@@ -9,6 +9,11 @@ import (
 	"strings"
 )
 
+var (
+	ErrLivePageLimit  = errors.New("live mail pagination limit reached")
+	ErrIncompletePage = errors.New("remote mail results are incomplete")
+)
+
 // ErrUnsupportedProvider is returned when a registered or unknown provider has no runtime client.
 var ErrUnsupportedProvider = errors.New("provider is not supported")
 
@@ -58,6 +63,12 @@ func PublicErrorTextOf(text string) string {
 func ClassifyRemoteError(err error) (public string, status string) {
 	if err == nil {
 		return "", ""
+	}
+	if errors.Is(err, ErrLivePageLimit) {
+		return ErrLivePageLimit.Error(), "error"
+	}
+	if errors.Is(err, ErrIncompletePage) {
+		return ErrIncompletePage.Error(), "degraded"
 	}
 	if errors.Is(err, ErrUnsupportedProvider) {
 		return "provider is not supported", "error"
@@ -130,10 +141,10 @@ func isTransientNetworkError(err error) bool {
 	return false
 }
 
-// LogRemoteError writes the full error for operators without returning it to clients.
+// 远端错误可能混有凭据、请求地址或正文，日志也只保留公开分类。
 func LogRemoteError(op string, connectionID uint, err error) {
 	if err == nil {
 		return
 	}
-	slog.Warn("remote operation failed", "op", op, "connection_id", connectionID, "error", err)
+	slog.Warn("remote operation failed", "op", op, "connection_id", connectionID, "error", PublicErrorMessage(err))
 }

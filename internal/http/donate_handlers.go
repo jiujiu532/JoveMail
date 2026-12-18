@@ -4,7 +4,9 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
+	"jovemail/internal/domain"
 	"jovemail/internal/domainpool"
 	"jovemail/internal/models"
 
@@ -13,177 +15,212 @@ import (
 )
 
 func (h *Handler) donateDomain(c *gin.Context) {
-	user, loggedIn := h.requireLogin(c)
-	if !loggedIn {
+	u, allowed := h.requireLogin(c)
+	if !allowed {
 		return
 	}
-	d, okDomain := h.ownedDomainByParam(c, user)
-	if !okDomain {
+	d, owned := h.ownedDomainByParam(c, u)
+	if !owned {
 		return
 	}
-	fresh, err := h.reloadUser(user.ID)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	var input struct {
+		Offer *domainpool.Offer `json:"offer"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || input.Offer == nil {
+		fail(c, http.StatusBadRequest, "donation preview required")
 		return
 	}
 	var ledger models.DonateDomainLedger
-	err = h.DB.Transaction(func(tx *gorm.DB) error {
-		var txErr error
-		ledger, txErr = domainpool.DonateDomain(tx, fresh, d)
-		return txErr
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		ledger, err = domainpool.DonateAt(tx, u.ID, d.ID, input.Offer, time.Time{})
+		if err != nil {
+			return err
+		}
+		return tx.First(&d, d.ID).Error
 	})
 	if err != nil {
 		writeDonateError(c, err)
 		return
 	}
 	h.audit("domain.donate", actor(c), d.Domain, "")
-	ok(c, gin.H{"domain": domainWithCount(h.DB, mustReloadDomain(h.DB, d.ID)), "ledger": ledger})
+	ok(c, gin.H{"domain": domainWithCount(h.DB, d), "ledger": ledgerDTO(ledger)})
 }
 
 func (h *Handler) leavePoolDomain(c *gin.Context) {
-	user, loggedIn := h.requireLogin(c)
-	if !loggedIn {
+	u, allowed := h.requireLogin(c)
+	if !allowed {
 		return
 	}
-	d, okDomain := h.ownedDomainByParam(c, user)
-	if !okDomain {
-		return
-	}
-	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		return domainpool.LeavePool(tx, d)
-	})
-	if err != nil {
-		writeDonateError(c, err)
-		return
-	}
-	h.audit("domain.leave_pool", actor(c), d.Domain, "")
-	ok(c, domainWithCount(h.DB, mustReloadDomain(h.DB, d.ID)))
-}
-
-func (h *Handler) donateRewardsMe(c *gin.Context) {
-	user, loggedIn := h.requireLogin(c)
-	if !loggedIn {
-		return
-	}
-	fresh, err := h.reloadUser(user.ID)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	var active []models.DonateDomainLedger
-	if err := h.DB.Where("user_id = ? AND status = ?", fresh.ID, models.DonateLedgerActive).
-		Order("id asc").Find(&active).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	var history []models.DonateDomainLedger
-	if err := h.DB.Where("user_id = ? AND status <> ?", fresh.ID, models.DonateLedgerActive).
-		Order("exited_at desc, id desc").Limit(20).Find(&history).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	settings, err := domainpool.LoadSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	ok(c, gin.H{
-		"donate_blocked":    fresh.DonateBlocked,
-		"donate_exit_count": fresh.DonateExitCount,
-		"exit_limit":        settings.ExitLimit,
-		"min_stay_days":     settings.MinStayDays,
-		"ledgers":           active,
-		"history":           history,
-		"machine_json":      settings.MachineJSON,
-	})
-}
-
-func (h *Handler) donateRewardDraw(c *gin.Context) {
-	user, loggedIn := h.requireLogin(c)
-	if !loggedIn {
+	d, owned := h.ownedDomainByParam(c, u)
+	if !owned {
 		return
 	}
 	var input struct {
 		LedgerID uint `json:"ledger_id"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil || input.LedgerID == 0 {
-		fail(c, http.StatusBadRequest, "ledger_id required")
+		fail(c, http.StatusBadRequest, "positive ledger_id required")
 		return
 	}
-	var result domainpool.DrawResult
+	var updated models.Domain
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		var txErr error
-		result, txErr = domainpool.DrawOnce(tx, user.ID, input.LedgerID)
-		return txErr
+		if err := domainpool.LeavePool(tx, d, input.LedgerID); err != nil {
+			return err
+		}
+		return tx.First(&updated, d.ID).Error
 	})
 	if err != nil {
 		writeDonateError(c, err)
 		return
 	}
-	ok(c, gin.H{
-		"prize_id":         result.Prize.ID,
-		"prize_kind":       result.Prize.Kind,
-		"label":            result.Prize.Label,
-		"granted":          result.Granted,
-		"draws_available":  result.Ledger.DrawsAvailable,
-		"stage":            result.Ledger.Stage,
-		"growth_days":      result.Ledger.GrowthDays,
-		"draw_id":          result.Draw.ID,
-	})
+	h.audit("domain.leave_pool", actor(c), d.Domain, "")
+	ok(c, domainWithCount(h.DB, updated))
 }
 
-func (h *Handler) ownedDomainByParam(c *gin.Context, user *models.User) (models.Domain, bool) {
+func ledgerDTO(l models.DonateDomainLedger) gin.H {
+	return gin.H{
+		"id": l.ID, "domain": l.Domain, "domain_id": l.DomainID, "status": l.Status,
+		"stage": l.Stage, "factor_bps": l.FactorBPS,
+		"reward_eligible": l.RewardEligible, "reward_cents": l.RewardCents, "reward_api_calls": l.RewardAPICalls, "reward_draws": l.RewardDraws,
+		"eligible_from": l.EligibleFrom, "commit_until": l.CommitUntil, "qualified_at": l.QualifiedAt, "granted_at": l.GrantedAt,
+		"suspended_at": l.SuspendedAt, "paused_at": l.PausedAt, "repair_until": l.RepairUntil,
+		"exited_at": l.ExitedAt, "created_at": l.CreatedAt,
+		"min_stay_days": l.MinStayDays, "commitment_days": l.CommitmentDays, "repair_days": l.RepairDays, "violation_days": l.ViolationDays,
+	}
+}
+
+func (h *Handler) donateRewardsMe(c *gin.Context) {
+	u, allowed := h.requireLogin(c)
+	if !allowed {
+		return
+	}
+	now := h.DB.NowFunc()
+	if raw, has := c.GetQuery("domain_id"); has {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 {
+			donateNotFound(c)
+			return
+		}
+		var d models.Domain
+		if err := h.DB.Where("id = ? AND owner_id = ?", id, u.ID).First(&d).Error; err != nil {
+			writeDonateError(c, err)
+			return
+		}
+		offer, err := domainpool.Preview(h.DB, d, u.ID, now)
+		if err != nil {
+			writeDonateError(c, err)
+			return
+		}
+		ok(c, gin.H{"domain_id": id, "domain": d.Domain, "offer": offer})
+		return
+	}
+	s, err := domainpool.LoadSettings(h.DB)
+	if err != nil {
+		writeDonateError(c, err)
+		return
+	}
+	machine, err := domainpool.ParseMachine(s.MachineJSON)
+	if err != nil {
+		writeDonateError(c, err)
+		return
+	}
+	summary, err := domainpool.ReadSummary(h.DB, u.ID, machine, now)
+	if err != nil {
+		writeDonateError(c, err)
+		return
+	}
+	var violations []models.DonateViolation
+	if err := domainpool.ActiveViolations(h.DB, u.ID, now).Order("expires_at, id").Find(&violations).Error; err != nil {
+		writeDonateError(c, err)
+		return
+	}
+	strikes := make([]gin.H, 0, len(violations))
+	for _, v := range violations {
+		strikes = append(strikes, gin.H{"id": v.ID, "ledger_id": v.LedgerID, "reason": v.Reason, "created_at": v.CreatedAt, "expires_at": v.ExpiresAt})
+	}
+	var active, history []models.DonateDomainLedger
+	if err := h.DB.Where("user_id = ? AND status = ?", u.ID, models.DonateLedgerActive).Order("id").Find(&active).Error; err != nil {
+		writeDonateError(c, err)
+		return
+	}
+	if err := h.DB.Where("user_id = ? AND status <> ?", u.ID, models.DonateLedgerActive).Order("exited_at desc, id desc").Limit(20).Find(&history).Error; err != nil {
+		writeDonateError(c, err)
+		return
+	}
+	rows := func(ledgers []models.DonateDomainLedger) []gin.H {
+		items := make([]gin.H, 0, len(ledgers))
+		for _, l := range ledgers {
+			items = append(items, ledgerDTO(l))
+		}
+		return items
+	}
+	var latest models.DonateDomainDraw
+	if err := h.DB.Where("user_id = ?", u.ID).Order("id desc").Limit(1).Find(&latest).Error; err != nil {
+		writeDonateError(c, err)
+		return
+	}
+	s.MachineJSON = machine.JSON()
+	data := donateSettingsDTO(s)
+	data["account"] = summary
+	data["donate_blocked"] = len(strikes) >= s.ExitLimit
+	data["donate_exit_count"] = len(strikes)
+	data["violations"] = strikes
+	data["ledgers"] = rows(active)
+	data["history"] = rows(history)
+	data["dns"] = domain.Instructions("", h.Config.ExpectedMX)
+	if latest.ID != 0 {
+		data["last_draw"] = gin.H{"draw_id": latest.ID, "prize_id": latest.PrizeID, "prize_kind": latest.PrizeKind, "granted": latest.Granted, "payload_json": latest.PayloadJSON, "created_at": latest.CreatedAt}
+	}
+	ok(c, data)
+}
+
+func (h *Handler) donateRewardDraw(c *gin.Context) {
+	u, allowed := h.requireLogin(c)
+	if !allowed {
+		return
+	}
+	var result domainpool.DrawResult
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		result, err = domainpool.DrawOnce(tx, u.ID, tx.NowFunc())
+		return err
+	})
+	if err != nil {
+		writeDonateError(c, err)
+		return
+	}
+	ok(c, gin.H{"prize_id": result.Prize.ID, "prize_kind": result.Prize.Kind, "prize": result.Prize, "granted": result.Granted, "draws_available": result.DrawsAvailable, "stage": result.Stage, "growth_days": result.GrowthDays, "draw_id": result.DrawID})
+}
+
+func (h *Handler) ownedDomainByParam(c *gin.Context, u *models.User) (models.Domain, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		notFoundPublic(c)
+		donateNotFound(c)
 		return models.Domain{}, false
 	}
 	var d models.Domain
-	if err := h.DB.First(&d, "id = ?", id).Error; err != nil {
-		notFoundPublic(c)
-		return models.Domain{}, false
-	}
-	if d.OwnerID == nil || *d.OwnerID != user.ID {
-		notFoundPublic(c)
-		return models.Domain{}, false
+	if err := h.DB.Where("id = ? AND owner_id = ?", id, u.ID).First(&d).Error; err != nil {
+		writeDonateError(c, err)
+		return d, false
 	}
 	return d, true
 }
 
-func (h *Handler) reloadUser(id uint) (models.User, error) {
-	var user models.User
-	err := h.DB.First(&user, id).Error
-	return user, err
-}
-
-func mustReloadDomain(db *gorm.DB, id uint) models.Domain {
-	var d models.Domain
-	if db != nil {
-		_ = db.First(&d, id).Error
-	}
-	return d
-}
-
+func donateNotFound(c *gin.Context) { fail(c, http.StatusNotFound, "not_found") }
 func writeDonateError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, domainpool.ErrDonateBlocked):
-		fail(c, http.StatusConflict, "donate blocked")
-	case errors.Is(err, domainpool.ErrAlreadyInPool):
-		fail(c, http.StatusConflict, "domain already in pool")
-	case errors.Is(err, domainpool.ErrActiveLedger):
-		fail(c, http.StatusConflict, "domain already in pool")
-	case errors.Is(err, domainpool.ErrDomainUnready):
-		fail(c, http.StatusBadRequest, "domain is not verified")
-	case errors.Is(err, domainpool.ErrDrawUnavailable):
-		fail(c, http.StatusConflict, "no draws available")
-	case errors.Is(err, domainpool.ErrLedgerInactive):
-		fail(c, http.StatusConflict, "ledger is not active")
-	case errors.Is(err, domainpool.ErrLedgerNotFound), errors.Is(err, domainpool.ErrLedgerNotOwned), errors.Is(err, domainpool.ErrDomainGone):
-		notFoundPublic(c)
-	case errors.Is(err, domainpool.ErrEmptyPrizePool), errors.Is(err, domainpool.ErrIllegalPrizeKind), errors.Is(err, domainpool.ErrIllegalPrize):
+	case errors.Is(err, domainpool.ErrDonateBlocked), errors.Is(err, domainpool.ErrAlreadyInPool), errors.Is(err, domainpool.ErrOfferChanged), errors.Is(err, domainpool.ErrDrawUnavailable), errors.Is(err, domainpool.ErrUnconfigured):
+		fail(c, http.StatusConflict, err.Error())
+	case errors.Is(err, domainpool.ErrDomainGone), errors.Is(err, domainpool.ErrNotInPool), errors.Is(err, gorm.ErrRecordNotFound):
+		donateNotFound(c)
+	case errors.Is(err, domainpool.ErrDomainUnready), errors.Is(err, domainpool.ErrDomainName), errors.Is(err, domainpool.ErrEmptyPrizePool), errors.Is(err, domainpool.ErrIllegalPrizeKind), errors.Is(err, domainpool.ErrIllegalPrize):
 		fail(c, http.StatusBadRequest, err.Error())
 	default:
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "donation operation failed")
 	}
 }
 
+func donateSettingsDTO(s models.DonateRewardSettings) gin.H {
+	return gin.H{"min_stay_days": s.MinStayDays, "commitment_days": s.CommitmentDays, "repair_days": s.RepairDays, "violation_days": s.ViolationDays, "exit_limit": s.ExitLimit, "machine_json": s.MachineJSON, "revision": strconv.FormatInt(s.Revision, 10)}
+}

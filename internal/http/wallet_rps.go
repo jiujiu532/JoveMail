@@ -3,7 +3,6 @@ package httpapi
 import (
 	"fmt"
 
-	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
@@ -13,18 +12,7 @@ import (
 const (
 	walletRPSPlaneDomain   = "domain"
 	walletRPSPlaneAdvanced = "advanced"
-	walletRPSPlanePublic   = "public"
 )
-
-func (h *Handler) walletActorUserID(c *gin.Context) (uint, bool) {
-	if user := currentUser(c); user != nil {
-		return user.ID, true
-	}
-	if user := currentAPIKeyUser(c); user != nil {
-		return user.ID, true
-	}
-	return 0, false
-}
 
 func walletRPSDimension(plane string) quota.Dimension {
 	switch plane {
@@ -32,20 +20,19 @@ func walletRPSDimension(plane string) quota.Dimension {
 		return quota.DimDomainRPS
 	case walletRPSPlaneAdvanced:
 		return quota.DimAdvancedRPS
-	case walletRPSPlanePublic:
-		return quota.DimPublicRPS
 	default:
 		return quota.DimDomainRPS
 	}
 }
 
-// allowWalletRPS 按平面套餐维限速；limit=0 跳过。管理员会话豁免。
+// allowWalletRPS 按平面套餐维限速；limit=0 跳过。仅 Root 会话豁免。
 // 429 走 failQuota（*_rps），与路由桶「rate limit exceeded」分开。
 func (h *Handler) allowWalletRPS(c *gin.Context, plane string) bool {
-	if user := currentUser(c); user != nil && user.Role == models.UserRoleAdmin {
+	actor := h.currentActor(c)
+	if actor.quotaExemptSession() {
 		return true
 	}
-	userID, ok := h.walletActorUserID(c)
+	userID, ok := actor.ownerID()
 	if !ok || userID == 0 {
 		return true
 	}

@@ -37,15 +37,14 @@ func TestProcessOneMaterializesMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := uint(1)
 	item := models.InboundSpoolItem{
 		MessageID:     deliveryID,
 		Recipient:     "demo@example.test",
-		OwnerID:       &owner,
 		RawStorageKey: key,
 		Status:        models.SpoolStatusPending,
 		MaxAttempts:   8,
 	}
+	seedRecipient(t, db, &item)
 	if err := db.Create(&item).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +88,11 @@ func TestProcessOneUsesDomainRootDomainForSubdomainRecipient(t *testing.T) {
 	if err := db.AutoMigrate(&models.Domain{}, &models.InboundSpoolItem{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.ExtractorRule{}, &models.ExtractionResult{}); err != nil {
 		t.Fatal(err)
 	}
-	domain := models.Domain{Domain: "example.test", Mode: models.DomainModePrivate, Active: true, MXVerified: true}
+	owner := models.User{Email: "owner@example.test", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := models.Domain{Domain: "example.test", OwnerID: &owner.ID, Mode: models.DomainModePrivate, Active: true, MXVerified: true, WildcardEnabled: true}
 	if err := db.Create(&domain).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +109,7 @@ func TestProcessOneUsesDomainRootDomainForSubdomainRecipient(t *testing.T) {
 	item := models.InboundSpoolItem{
 		MessageID:     deliveryID,
 		Recipient:     "demo@sub.example.test",
+		OwnerID:       &owner.ID,
 		DomainID:      &domain.ID,
 		RawStorageKey: key,
 		Status:        models.SpoolStatusPending,
@@ -156,6 +160,7 @@ func TestProcessOneConcurrentClaimMaterializesOnce(t *testing.T) {
 		Status:        models.SpoolStatusPending,
 		MaxAttempts:   8,
 	}
+	seedRecipient(t, db, &item)
 	if err := db.Create(&item).Error; err != nil {
 		t.Fatal(err)
 	}

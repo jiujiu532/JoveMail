@@ -2,7 +2,9 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -603,7 +605,8 @@ func TestRunInboundSpoolCleanupDoesNotOrphanReferencedBlob(t *testing.T) {
 	}
 }
 
-func TestRunCleanupWithConfigAndStoreTriggersSpoolAndTmpPruning(t *testing.T) {
+func openBlobCleanupDB(t *testing.T) *gorm.DB {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -625,6 +628,124 @@ func TestRunCleanupWithConfigAndStoreTriggersSpoolAndTmpPruning(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func TestRunCleanupKeepsAllBlobReferences(t *testing.T) {
+	db := openBlobCleanupDB(t)
+	store, err := mailstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(2 * time.Hour)
+	// 模拟已落盘的旧键，不能靠新写入器改名来绕过保护检查。
+	keep := []string{"eml/live.eml.tmp", "eml/soft-deleted.eml"}
+	for i, id := range []string{"live", "soft-deleted"} {
+		msg := models.Message{ID: id, Recipient: "a@example.test", RawStorageKey: keep[i], ExpiresAt: now.Add(time.Hour), OccupiedBytesReady: true}
+		if i == 1 {
+			msg.DeletedAt = gorm.DeletedAt{Time: now, Valid: true}
+		}
+		if err := db.Create(&msg).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, name := range []string{"report.tmp", "report.tmp.tmp", "report.txt", "report.tmp"} {
+		key := "attachments/live/00" + strconv.Itoa(i+1) + "-" + name
+		att := models.MessageAttachment{ID: strconv.Itoa(i + 1), MessageID: "live", Sequence: i + 1, Filename: name, StorageKey: key}
+		if err := db.Create(&att).Error; err != nil {
+			t.Fatal(err)
+		}
+		keep = append(keep, key)
+	}
+	for _, status := range []string{models.SpoolStatusPending, models.SpoolStatusProcessing, models.SpoolStatusCompleted, models.SpoolStatusFailed} {
+		key := "eml/" + status + ".eml.tmp"
+		item := models.InboundSpoolItem{MessageID: status, Recipient: "a@example.test", RawStorageKey: key, Status: status}
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+		keep = append(keep, key)
+	}
+	orphan := "attachments/live/005-report.tmp.tmp"
+	for _, key := range append(keep, orphan) {
+		path := filepath.Join(store.Root, key)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(key), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RunCleanupWithConfigAndStore(db, now, config.Config{}, store); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range keep {
+		if data, err := store.Read(key); err != nil || string(data) != key {
+			t.Errorf("referenced object missing or changed: %s", key)
+		}
+	}
+	if _, err := store.Read(orphan); !os.IsNotExist(err) {
+		t.Errorf("old unreferenced artifact survived cleanup: %v", err)
+	}
+}
+
+func TestRunOrphanBlobCleanupRequiresAllReferenceTables(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.Message{}, &models.MessageAttachment{}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := mailstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.StoreEML("unknown", []byte("protected"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := RunOrphanBlobCleanup(db, store, time.Now().Add(2*time.Hour), time.Hour)
+	if err == nil || n != 0 {
+		t.Errorf("missing spool table: deleted = %d, err = %v", n, err)
+	}
+	if data, err := store.Read(key); err != nil || string(data) != "protected" {
+		t.Errorf("deleted object with unknown references: %v", err)
+	}
+}
+
+func TestRunCleanupStopsOnIncompleteBlobReferences(t *testing.T) {
+	db := openBlobCleanupDB(t)
+	store, err := mailstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.StoreAttachment("unknown", 1, "invoice.tmp", []byte("protected"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 最后一张表读失败，前两张表的查询结果不能当作完整引用集。
+	failed := false
+	if err := db.Callback().Query().Before("gorm:query").Register("test:fail_spool_keys", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]string); ok && tx.Statement.Table == "inbound_spool_items" {
+			failed = true
+			tx.AddError(errors.New("spool read failed"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunCleanupWithConfigAndStore(db, time.Now().Add(2*time.Hour), config.Config{}, store); err != nil {
+		t.Fatal(err)
+	}
+	if !failed {
+		t.Fatal("reference read failure was not exercised")
+	}
+	if data, err := store.Read(key); err != nil || string(data) != "protected" {
+		t.Errorf("pruned ambiguous tmp after failed reference read: %v", err)
+	}
+}
+
+func TestRunCleanupWithConfigAndStoreTriggersSpoolAndTmpPruning(t *testing.T) {
+	db := openBlobCleanupDB(t)
 	store, err := mailstore.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -1071,46 +1192,4 @@ func (l *sqlQueryLog) Reset() {
 
 func (l *sqlQueryLog) Statements() []string {
 	return append([]string(nil), l.statements...)
-}
-
-func TestRunExpiredMessageCleanupSkipsPublicMailboxMessages(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&models.User{}, &models.PublicMailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.ExtractionResult{}, &models.ShareLink{}, &models.ShareLinkAccessLog{}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	owner := models.User{Email: "public-ttl-skip@example.test", PasswordHash: "hash", Role: models.UserRoleUser, Enabled: true}
-	if err := db.Create(&owner).Error; err != nil {
-		t.Fatal(err)
-	}
-	box := models.PublicMailbox{
-		OwnerID: owner.ID, SourceID: models.PublicSourceGuerrilla, Address: "temp@guerrillamail.com",
-		CredentialOrigin: models.PublicCredentialOriginNone,
-	}
-	if err := db.Create(&box).Error; err != nil {
-		t.Fatal(err)
-	}
-	firstParty := models.Message{ID: "expired-first-party", Recipient: "demo@example.test", ExpiresAt: now.Add(-time.Hour)}
-	if err := db.Create(&firstParty).Error; err != nil {
-		t.Fatal(err)
-	}
-	publicExpired := models.Message{
-		ID: "expired-public", Recipient: box.Address, OwnerID: &owner.ID, PublicMailboxID: &box.ID,
-		ExpiresAt: now.Add(-time.Hour),
-	}
-	if err := db.Create(&publicExpired).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := RunExpiredMessageCleanupWithStore(db, now, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.First(&models.Message{}, "id = ?", firstParty.ID).Error; err == nil {
-		t.Fatal("expired first-party message should be deleted")
-	}
-	if err := db.First(&models.Message{}, "id = ?", publicExpired.ID).Error; err != nil {
-		t.Fatalf("expired public mailbox message must remain for public TTL job: %v", err)
-	}
 }

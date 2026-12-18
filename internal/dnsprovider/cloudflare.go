@@ -201,7 +201,7 @@ func (c *CloudflareClient) ApplyChanges(ctx context.Context, zoneID string, chan
 			if change.After == nil {
 				continue
 			}
-			if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/zones/%s/dns_records", url.PathEscape(zoneID)), cloudflarePayload(*change.After), nil); err != nil {
+			if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/zones/%s/dns_records", url.PathEscape(zoneID)), cloudflarePayload(*change.After, change.Before), nil); err != nil {
 				return err
 			}
 		case "update":
@@ -216,13 +216,13 @@ func (c *CloudflareClient) ApplyChanges(ctx context.Context, zoneID string, chan
 				id = change.After.ID
 			}
 			if id == "" {
-				if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/zones/%s/dns_records", url.PathEscape(zoneID)), cloudflarePayload(*change.After), nil); err != nil {
+				if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/zones/%s/dns_records", url.PathEscape(zoneID)), cloudflarePayload(*change.After, change.Before), nil); err != nil {
 					return err
 				}
 				continue
 			}
 			path := fmt.Sprintf("/zones/%s/dns_records/%s", url.PathEscape(zoneID), url.PathEscape(id))
-			if err := c.doJSON(ctx, http.MethodPut, path, cloudflarePayload(*change.After), nil); err != nil {
+			if err := c.doJSON(ctx, http.MethodPut, path, cloudflarePayload(*change.After, change.Before), nil); err != nil {
 				return err
 			}
 		case "delete":
@@ -261,7 +261,7 @@ func (c *CloudflareClient) ApplyMXRecord(ctx context.Context, zoneID, recordName
 	return c.ApplyChanges(ctx, zoneID, []Change{{Operation: "create", After: &desired}})
 }
 
-func cloudflarePayload(r Record) map[string]any {
+func cloudflarePayload(r Record, before *Record) map[string]any {
 	ttl := r.TTL
 	if ttl <= 0 {
 		ttl = 300
@@ -273,11 +273,7 @@ func cloudflarePayload(r Record) map[string]any {
 		"ttl":     ttl,
 	}
 	if strings.EqualFold(r.Type, "MX") {
-		p := r.Priority
-		if p <= 0 {
-			p = 10
-		}
-		payload["priority"] = p
+		payload["priority"] = mxWritePriority(r, before)
 	}
 	if r.Proxied {
 		payload["proxied"] = true

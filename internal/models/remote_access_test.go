@@ -74,9 +74,10 @@ func TestScopeAccessibleRemoteConnectionsExcludesUnassignedPoolAndWrongUser(t *t
 		t.Fatal(err)
 	}
 	now := time.Now()
+	expires := now.Add(time.Hour)
 	if err := db.Create(&RemotePoolAssignment{
 		PoolID: pool.ID, RemoteConnectionID: assigned.ID, UserID: ownerB, Status: RemoteAssignmentStatusActive,
-		Generation: 2, AssignedAt: now,
+		Generation: 2, AssignedAt: now, ExpiresAt: &expires,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -116,24 +117,35 @@ func TestScopeAccessibleRemoteConnectionsExcludesUnassignedPoolAndWrongUser(t *t
 func TestPoolMessageVisibleUsesAssignmentGeneration(t *testing.T) {
 	connID := uint(9)
 	assignmentID := uint(21)
+	poolID := uint(1)
+	start := time.Now().Add(-time.Minute)
+	end := start.Add(time.Hour)
 	ctx := RemoteAccessContext{
 		ActorID:      4,
-		Connection:   &RemoteConnection{ID: connID, AccessMode: RemoteAccessModePool, AccessGeneration: 3},
+		Connection:   &RemoteConnection{ID: connID, AccessMode: RemoteAccessModePool, AccessGeneration: 3, PoolID: &poolID, InventoryStatus: RemotePoolInventoryAssigned},
+		Assignment:   &RemotePoolAssignment{ID: assignmentID, Generation: 3, UserID: 4, PoolID: poolID, RemoteConnectionID: connID, Status: RemoteAssignmentStatusActive, AssignedAt: start, ExpiresAt: &end},
 		AccessMode:   RemoteAccessModePool,
 		AssignmentID: &assignmentID,
 		Generation:   3,
 	}
 	visibleID := assignmentID
-	okMsg := Message{RemoteConnectionID: &connID, RemoteAssignmentID: &visibleID, AccessGeneration: 3}
+	okMsg := Message{RemoteConnectionID: &connID, RemoteAssignmentID: &visibleID, AccessGeneration: 3, HeadersJSON: `{"x-jovemail-received-at":["` + start.UTC().Format(RemoteReceiptFormat) + `"]}`}
 	if !ctx.MessageVisible(okMsg) {
 		t.Fatal("current assignment message should be visible")
 	}
-	oldGen := Message{RemoteConnectionID: &connID, RemoteAssignmentID: &visibleID, AccessGeneration: 2}
+	missing := okMsg
+	missing.HeadersJSON = ""
+	if ctx.MessageVisible(missing) {
+		t.Fatal("missing receipt must be hidden")
+	}
+	oldGen := okMsg
+	oldGen.AccessGeneration = 2
 	if ctx.MessageVisible(oldGen) {
 		t.Fatal("old generation must be hidden")
 	}
 	otherAssign := uint(99)
-	otherMsg := Message{RemoteConnectionID: &connID, RemoteAssignmentID: &otherAssign, AccessGeneration: 3}
+	otherMsg := okMsg
+	otherMsg.RemoteAssignmentID = &otherAssign
 	if ctx.MessageVisible(otherMsg) {
 		t.Fatal("other assignment must be hidden")
 	}

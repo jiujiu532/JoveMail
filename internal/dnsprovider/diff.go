@@ -98,13 +98,9 @@ func DiffRecordsWithOptions(current []Record, desired []Record, zoneName string,
 			if recordsEqual(before, after) {
 				continue
 			}
-			// Preserve provider ID for updates.
-			after.ID = before.ID
-			bf := before
-			af := after
-			changes = append(changes, Change{Operation: "update", Before: &bf, After: &af})
+			changes = append(changes, updateRecord(before, after))
 		default:
-			// 多值桶（a>1 或 b>1，且两侧均 >=1）：二级匹配三段流程。
+			// 同名多值按内容和 TTL 分步匹配。
 			changes = append(changes, matchBucket(curList, desList, opts.AllowDeletes)...)
 		}
 	}
@@ -112,13 +108,8 @@ func DiffRecordsWithOptions(current []Record, desired []Record, zoneName string,
 }
 
 // matchBucket 对同一个 bucketKey 桶内的多条 current/desired 记录做二级匹配。
-// 分三段:
-//  1. 精确匹配消费——复用 recordsEqual（已含 MX priority 0→10 折叠）,内容完全相同
-//     的一对 current/desired 直接判为无变化,双方都标记为已消费,不产出 Change；
-//  2. 剩余记录按 (Content 小写字典序, Priority, ID) 显式排序,得到确定性顺序——
-//     绝不能依赖 map 遍历顺序（随机化）,否则同样的输入会产出不可复现的 Change 顺序；
-//  3. 按排序后的下标位置配对产出 update；current 一侧多出的记录产出受 AllowDeletes
-//     门控的 delete；desired 一侧多出的记录产出 create。
+// 先匹配完全相同的记录，再原位更新仅 TTL 不同的记录。剩余项按确定顺序配对，
+// 多出的现有记录仅在显式允许时删除，缺少的目标记录按原策略创建。
 func matchBucket(curList []Record, desList []Record, allowDeletes bool) []Change {
 	curConsumed := make([]bool, len(curList))
 	desConsumed := make([]bool, len(desList))
@@ -140,7 +131,25 @@ func matchBucket(curList []Record, desList []Record, allowDeletes bool) []Change
 		}
 	}
 
-	// 第 2 步:剩余记录显式排序（Content 小写字典序 → Priority → ID),保证确定性。
+	// 第 2 步:同内容记录优先配对。TTL 是记录属性，不应让一条只改 TTL
+	// 的记录与同名的另一条 MX 交叉配对。
+	changes := make([]Change, 0)
+	for i, c := range curList {
+		if curConsumed[i] {
+			continue
+		}
+		for j, d := range desList {
+			if desConsumed[j] || !recordsSameIdentity(c, d) {
+				continue
+			}
+			curConsumed[i] = true
+			desConsumed[j] = true
+			changes = append(changes, updateRecord(c, d))
+			break
+		}
+	}
+
+	// 第 3 步:剩余记录显式排序（Content 小写字典序 → Priority → ID),保证确定性。
 	var leftoverCur, leftoverDes []Record
 	for i, c := range curList {
 		if !curConsumed[i] {
@@ -155,18 +164,13 @@ func matchBucket(curList []Record, desList []Record, allowDeletes bool) []Change
 	sortRecordsForMatching(leftoverCur)
 	sortRecordsForMatching(leftoverDes)
 
-	// 第 3 步:按排序后的下标位置配对。
-	changes := make([]Change, 0)
+	// 第 4 步:按排序后的下标位置配对。
 	n := len(leftoverCur)
 	if len(leftoverDes) < n {
 		n = len(leftoverDes)
 	}
 	for i := 0; i < n; i++ {
-		before, after := leftoverCur[i], leftoverDes[i]
-		after.ID = before.ID
-		bf := before
-		af := after
-		changes = append(changes, Change{Operation: "update", Before: &bf, After: &af})
+		changes = append(changes, updateRecord(leftoverCur[i], leftoverDes[i]))
 	}
 	if allowDeletes {
 		for i := n; i < len(leftoverCur); i++ {
@@ -263,18 +267,14 @@ func normalizeName(name string) string {
 	return n
 }
 
-func recordsEqual(a, b Record) bool {
-	if strings.ToUpper(a.Type) != strings.ToUpper(b.Type) {
-		return false
-	}
-	if normalizeName(a.Name) != normalizeName(b.Name) {
+func recordsSameIdentity(a, b Record) bool {
+	if strings.ToUpper(a.Type) != strings.ToUpper(b.Type) || normalizeName(a.Name) != normalizeName(b.Name) {
 		return false
 	}
 	if !strings.EqualFold(strings.TrimSuffix(a.Content, "."), strings.TrimSuffix(b.Content, ".")) {
 		return false
 	}
-	if a.Type == "MX" && a.Priority != b.Priority {
-		// Treat 0 as default 10 for comparison only when both zero-ish.
+	if strings.EqualFold(a.Type, "MX") {
 		ap, bp := a.Priority, b.Priority
 		if ap <= 0 {
 			ap = 10
@@ -282,11 +282,42 @@ func recordsEqual(a, b Record) bool {
 		if bp <= 0 {
 			bp = 10
 		}
-		if ap != bp {
-			return false
-		}
+		return ap == bp
 	}
 	return true
+}
+
+func recordsEqual(a, b Record) bool {
+	if !recordsSameIdentity(a, b) {
+		return false
+	}
+	// 省略 TTL 时不触发更新。正值包含 Cloudflare 的自动 TTL（1）。
+	return b.TTL <= 0 || a.TTL == b.TTL
+}
+
+func updateRecord(before, after Record) Change {
+	after.ID = before.ID
+	if after.TTL <= 0 {
+		after.TTL = before.TTL
+	}
+	// 仅改 TTL 时保留服务商返回的其他属性，特别是代理状态和原始记录内容。
+	if recordsSameIdentity(before, after) {
+		ttl := after.TTL
+		after = before
+		after.TTL = ttl
+	}
+	return Change{Operation: "update", Before: &before, After: &after}
+}
+
+// 服务商返回的 MX 优先级 0 是有效值。仅改 TTL 时原样写回，新记录仍默认 10。
+func mxWritePriority(r Record, before *Record) int {
+	if r.Priority > 0 {
+		return r.Priority
+	}
+	if before != nil && r.Priority == 0 && before.Priority == 0 && r.TTL != before.TTL && recordsSameIdentity(*before, r) {
+		return 0
+	}
+	return 10
 }
 
 // JoveMailMXDesired builds default MX desired set for a zone.

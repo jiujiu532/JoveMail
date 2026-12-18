@@ -56,13 +56,22 @@ func NormalizeDomain(value string) string {
 }
 
 func (r Resolver) ResolveDomain(recipient string) (*models.Domain, error) {
+	return r.resolveDomain(recipient, true)
+}
+
+// ResolveStoredDomain 只供已有邮件归属校验，保留独立子域优先级，不授予收信或建箱能力。
+func (r Resolver) ResolveStoredDomain(recipient string) (*models.Domain, error) {
+	return r.resolveDomain(recipient, false)
+}
+
+func (r Resolver) resolveDomain(recipient string, requireReady bool) (*models.Domain, error) {
 	parts, err := NormalizeRecipient(recipient)
 	if err != nil {
 		return nil, err
 	}
 	var exact models.Domain
 	if err := r.DB.Where("domain = ?", parts.Host).First(&exact).Error; err == nil {
-		if exact.IsRootMailboxReady() {
+		if !requireReady || exact.IsRootMailboxReady() {
 			return &exact, nil
 		}
 		return nil, ErrDomainNotFound
@@ -74,7 +83,7 @@ func (r Resolver) ResolveDomain(recipient string) (*models.Domain, error) {
 		var d models.Domain
 		err := r.DB.Where("domain = ?", candidate).First(&d).Error
 		if err == nil {
-			if d.IsWildcardReady() {
+			if !requireReady || d.IsWildcardReady() {
 				return &d, nil
 			}
 			return nil, ErrDomainNotFound

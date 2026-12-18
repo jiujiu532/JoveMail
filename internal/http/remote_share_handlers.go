@@ -40,7 +40,7 @@ func (h *Handler) createRemoteConnectionShareLink(c *gin.Context, user *models.U
 	}
 	link, token, accessKey, err := h.createRemoteConnectionShare(conn, expiresAt)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to create remote share")
 		return
 	}
 	link.RemoteConnection = &conn
@@ -78,7 +78,7 @@ func (h *Handler) handleSharedRemoteConnectionMetadata(c *gin.Context, link *mod
 		return
 	}
 	var conn models.RemoteConnection
-	if err := h.DB.First(&conn, "id = ?", *link.RemoteConnectionID).Error; err != nil {
+	if err := h.DB.First(&conn, "id = ?", *link.RemoteConnectionID).Error; err != nil || !conn.IsSelfBoundAccess() || conn.OwnerID != link.OwnerID {
 		fail(c, http.StatusNotFound, "remote connection not found")
 		return
 	}
@@ -89,14 +89,14 @@ func (h *Handler) handleSharedRemoteConnectionMetadata(c *gin.Context, link *mod
 	}
 	if !auth.VerifySecret(link.AccessKeyHash, key) {
 		if err := h.recordShareAccess(c, link, false, "invalid_key"); err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
+			fail(c, http.StatusInternalServerError, "failed to read remote share")
 			return
 		}
 		fail(c, http.StatusUnauthorized, "invalid share key")
 		return
 	}
 	if err := h.recordShareAccess(c, link, true, ""); err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to read remote share")
 		return
 	}
 	h.writeSharedRemoteConnectionMetadata(c, link, &conn, true)
@@ -122,7 +122,7 @@ func (h *Handler) writeSharedRemoteConnectionMetadata(c *gin.Context, link *mode
 		return
 	}
 	var count int64
-	_ = h.DB.Model(&models.Message{}).Where("remote_connection_id = ? AND owner_id = ?", conn.ID, conn.OwnerID).Count(&count)
+	_ = h.DB.Model(&models.Message{}).Where("remote_connection_id = ? AND owner_id = ? AND remote_assignment_id IS NULL AND access_generation = 0", conn.ID, conn.OwnerID).Count(&count)
 	connPayload := gin.H{
 		"id":            conn.ID,
 		"address":       conn.Address,
@@ -156,7 +156,7 @@ func (h *Handler) resolveRemoteShareWithKey(c *gin.Context) (*models.ShareLink, 
 		return nil, nil, false
 	}
 	var conn models.RemoteConnection
-	if err := h.DB.First(&conn, "id = ?", *link.RemoteConnectionID).Error; err != nil {
+	if err := h.DB.First(&conn, "id = ?", *link.RemoteConnectionID).Error; err != nil || !conn.IsSelfBoundAccess() || conn.OwnerID != link.OwnerID {
 		fail(c, http.StatusNotFound, "remote connection not found")
 		return nil, nil, false
 	}
@@ -167,7 +167,7 @@ func (h *Handler) resolveRemoteShareWithKey(c *gin.Context) (*models.ShareLink, 
 	}
 	if !auth.VerifySecret(link.AccessKeyHash, key) {
 		if err := h.recordShareAccess(c, link, false, "invalid_key"); err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
+			fail(c, http.StatusInternalServerError, "failed to read remote share")
 			return nil, nil, false
 		}
 		fail(c, http.StatusUnauthorized, "invalid share key")
@@ -184,11 +184,11 @@ func (h *Handler) listSharedRemoteMessages(c *gin.Context) {
 	limit := parseLimit(c.Query("limit"), 50, 200)
 	page := parsePage(c.Query("page"))
 	perPage := parseLimit(c.Query("per_page"), 20, 100)
-	query := h.DB.Model(&models.Message{}).Where("remote_connection_id = ? AND owner_id = ?", conn.ID, conn.OwnerID)
+	query := h.DB.Model(&models.Message{}).Where("remote_connection_id = ? AND owner_id = ? AND remote_assignment_id IS NULL AND access_generation = 0", conn.ID, conn.OwnerID)
 	if c.Query("page") != "" || c.Query("per_page") != "" {
 		var total int64
 		if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
+			fail(c, http.StatusInternalServerError, "failed to read remote share")
 			return
 		}
 		totalPages := pageCount(total, perPage)
@@ -196,17 +196,17 @@ func (h *Handler) listSharedRemoteMessages(c *gin.Context) {
 			page = totalPages
 		}
 		var messages []models.Message
-		if err := query.Session(&gorm.Session{}).Order("created_at desc").Limit(perPage).Offset((page - 1) * perPage).Find(&messages).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
+		if err := query.Session(&gorm.Session{}).Order("created_at desc, id desc").Limit(perPage).Offset((page - 1) * perPage).Find(&messages).Error; err != nil {
+			fail(c, http.StatusInternalServerError, "failed to read remote share")
 			return
 		}
 		summaries, err := h.messageSummariesWithAttachmentCounts(messages)
 		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
+			fail(c, http.StatusInternalServerError, "failed to read remote share")
 			return
 		}
 		if err := h.recordShareAccess(c, link, true, ""); err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
+			fail(c, http.StatusInternalServerError, "failed to read remote share")
 			return
 		}
 		publicOK(c, paginatedResponse[messageSummary]{
@@ -215,17 +215,17 @@ func (h *Handler) listSharedRemoteMessages(c *gin.Context) {
 		return
 	}
 	var messages []models.Message
-	if err := query.Order("created_at desc").Limit(limit).Find(&messages).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	if err := query.Order("created_at desc, id desc").Limit(limit).Find(&messages).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "failed to read remote share")
 		return
 	}
 	summaries, err := h.messageSummariesWithAttachmentCounts(messages)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to read remote share")
 		return
 	}
 	if err := h.recordShareAccess(c, link, true, ""); err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to read remote share")
 		return
 	}
 	publicOK(c, summaries)
@@ -237,19 +237,20 @@ func (h *Handler) getSharedRemoteMessage(c *gin.Context) {
 		return
 	}
 	var msg models.Message
-	if err := h.DB.Where("id = ? AND remote_connection_id = ? AND owner_id = ?", c.Param("message_id"), conn.ID, conn.OwnerID).First(&msg).Error; err != nil {
+	if err := h.DB.Where("id = ? AND remote_connection_id = ? AND owner_id = ? AND remote_assignment_id IS NULL AND access_generation = 0", c.Param("message_id"), conn.ID, conn.OwnerID).First(&msg).Error; err != nil {
 		fail(c, http.StatusNotFound, "message not found")
 		return
 	}
 	attachments, err := h.attachmentMetadataForMessage(msg.ID)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to read remote share")
 		return
 	}
 	if err := h.recordShareAccess(c, link, true, ""); err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to read remote share")
 		return
 	}
+	restrictRemoteAttachments(attachments, false)
 	publicOK(c, publicSharedMailboxMessageDTO(msg, attachments))
 }
 

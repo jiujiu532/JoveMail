@@ -2,7 +2,6 @@ package remotesync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,10 +12,8 @@ import (
 	"time"
 
 	"jovemail/internal/models"
-	"jovemail/internal/quota"
 	"jovemail/internal/secret"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -26,8 +23,7 @@ type Runner struct {
 	Secrets      *secret.Cipher
 	Graph        *GraphClient
 	RefreshLocks *RefreshCoordinator
-	IMAPDialTLS  func(network, addr string) (interface { /* set via IMAPFetch.DialTLS */
-	}, error)
+	IMAPDialTLS  func(network, addr string) (net.Conn, error)
 	// For tests
 	IMAPFetchFunc     func(host, user, pass string, limit int) ([]IMAPMessage, error)
 	GraphListFunc     func(ctx context.Context, accessToken string, top int) ([]graphMessage, error)
@@ -38,7 +34,7 @@ type Runner struct {
 	LiveListFunc func(ctx context.Context, conn *models.RemoteConnection, query LiveQuery) ([]LiveMessage, error)
 	// PersistUpdateFunc 若设置则替代 DB Update 写 secret_cipher（测试注入失败）。
 	PersistUpdateFunc func(ctx context.Context, conn *models.RemoteConnection, ciphertext string) error
-	// StorageGate 在拉取全部写入本站副本前询问总存储闸口。nil 或返回 nil = 允许。
+	// StorageGate 在同步或全量拉取自绑邮件时于写事务内复核。
 	StorageGate StorageGate
 
 	// pendingRotated 存已 Seal 的轮换 RT 密文：DB 持久化重试仍失败时兜底，
@@ -48,10 +44,12 @@ type Runner struct {
 }
 
 type Result struct {
-	ConnectionID uint   `json:"connection_id"`
-	Status       string `json:"status"`
-	Imported     int    `json:"imported"`
-	Message      string `json:"message"`
+	ConnectionID  uint   `json:"connection_id"`
+	Status        string `json:"status"`
+	Imported      int    `json:"imported"`
+	Message       string `json:"message"`
+	Complete      bool   `json:"complete"`
+	StoppedReason string `json:"stopped_reason,omitempty"`
 }
 
 type extraConfig struct {
@@ -66,8 +64,13 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	if err != nil {
 		return Result{}, err
 	}
+	return withProviderRead(ctx, r, access, func() (Result, error) { return r.syncWithAccess(ctx, access) })
+}
+
+func (r *Runner) syncWithAccess(ctx context.Context, access *models.RemoteAccessContext) (Result, error) {
 	conn := *access.Connection
 	access.Connection = &conn
+	var err error
 
 	// 与密文无关的前置校验（provider_kind/scope）不涉及并发轮换,维持在加锁之前执行。
 	if conn.ProviderKind == "microsoft_imap" {
@@ -75,24 +78,17 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 			_ = r.mark(ctx, &conn, "reauthorization_required", "imap requires oauth_refresh")
 			return Result{ConnectionID: conn.ID, Status: "reauthorization_required"}, fmt.Errorf("invalid secret kind for microsoft_imap")
 		}
-		if conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") && !strings.Contains(strings.ToLower(conn.ScopesJSON), "imap") {
+		if graphOnlyIMAPScopes(&conn, connectionConfig(&conn)) {
 			_ = r.mark(ctx, &conn, "reauthorization_required", "graph-only scopes cannot fallback to imap")
 			return Result{ConnectionID: conn.ID, Status: "reauthorization_required"}, fmt.Errorf("graph-only scopes")
 		}
 	}
 
-	var extra extraConfig
-	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
-		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
-	}
-	if extra.ClientID == "" {
-		extra.ClientID = conn.ClientID
-	}
-
+	extra := connectionConfig(&conn)
 	capability, known := models.RemoteProviderCapabilityByKind(conn.ProviderKind)
 	if !known || !capability.SyncImplemented {
 		err := UnsupportedProviderError(conn.ProviderKind)
-		return r.syncFailure(ctx, &conn, err)
+		return r.syncFailure(ctx, &conn, 0, err)
 	}
 
 	// Microsoft 系连接会做 refresh token 轮换,必须在持锁状态下重新读取最新
@@ -100,10 +96,6 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 	// 旧 token（见 decryptLatestSecret 注释）。gmail_imap/generic_imap 不做轮换,
 	// 维持原有的锁外解密,不新增查询、不加锁。
 	isMicrosoft := conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap"
-	if isMicrosoft && r.RefreshLocks != nil {
-		release := r.RefreshLocks.Lock(conn.ID)
-		defer release()
-	}
 
 	var plain string
 	if isMicrosoft {
@@ -116,36 +108,28 @@ func (r *Runner) SyncConnection(ctx context.Context, connectionID uint, ownerID 
 		return Result{ConnectionID: conn.ID, Status: "reauthorization_required", Message: "secret missing"}, fmt.Errorf("secret unavailable")
 	}
 
-	imported := 0
-	source := conn.ProviderKind
+	var imported int
+	source := "imap"
 	switch conn.ProviderKind {
 	case "microsoft_graph":
-		n, err := r.syncGraph(ctx, access, plain, extra)
-		if err != nil {
-			return r.syncFailure(ctx, &conn, err)
-		}
-		imported = n
+		imported, err = r.syncGraph(ctx, access, plain, extra)
 		source = "graph"
 	case "microsoft_imap":
-		n, err := r.syncMicrosoftIMAP(ctx, access, plain, extra)
-		if err != nil {
-			return r.syncFailure(ctx, &conn, err)
-		}
-		imported = n
-		source = "imap"
+		imported, err = r.syncMicrosoftIMAP(ctx, access, plain, extra)
 	case "gmail_imap", "generic_imap":
-		n, err := r.syncIMAP(ctx, access, plain, extra)
-		if err != nil {
-			return r.syncFailure(ctx, &conn, err)
-		}
-		imported = n
-		source = "imap"
+		imported, err = r.syncIMAP(ctx, access, plain, extra)
 	default:
-		err := UnsupportedProviderError(conn.ProviderKind)
-		return r.syncFailure(ctx, &conn, err)
+		return r.syncFailure(ctx, &conn, 0, UnsupportedProviderError(conn.ProviderKind))
+	}
+	// 本站停写不是厂商故障，保留上次连接状态、错误和完整同步时间。
+	if errors.Is(err, ErrStorageExhausted) {
+		return Result{ConnectionID: conn.ID, Status: conn.Status, Imported: imported, StoppedReason: pullAllStoppedStorage, Message: "local storage exhausted"}, nil
+	}
+	if err != nil {
+		return r.syncFailure(ctx, &conn, imported, err)
 	}
 	_ = r.mark(ctx, &conn, "healthy", "")
-	return Result{ConnectionID: conn.ID, Status: "healthy", Imported: imported, Message: fmt.Sprintf("imported %d messages via %s", imported, source)}, nil
+	return Result{ConnectionID: conn.ID, Status: "healthy", Complete: true, Imported: imported, Message: fmt.Sprintf("imported %d messages via %s", imported, source)}, nil
 }
 
 func remoteMessageGrant(access *models.RemoteAccessContext) (ownerID uint, assignmentID *uint, generation uint) {
@@ -173,103 +157,30 @@ func (r *Runner) accessContext(ctx context.Context, connectionID, actorID uint) 
 
 func (r *Runner) syncGraph(ctx context.Context, access *models.RemoteAccessContext, refreshToken string, extra extraConfig) (int, error) {
 	conn := access.Connection
-	client, err := r.graphClientFor(conn)
+	client, token, err := r.graphAccess(ctx, conn, refreshToken, extra)
 	if err != nil {
-		return 0, err
-	}
-	scope := extra.GraphScope
-	if scope == "" && conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
-		scope = conn.ScopesJSON
-	}
-	if strings.TrimSpace(scope) == "" {
-		scope = DefaultGraphScope
-	}
-	var token TokenRefreshResult
-	if r.GraphTokenFunc != nil {
-		token, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
-	} else {
-		token, err = client.RefreshAccessToken(ctx, extra.ClientID, refreshToken, scope)
-	}
-	if err != nil {
-		return 0, err
-	}
-	if err := r.persistRotatedRefreshToken(ctx, conn, token.RefreshToken); err != nil {
 		return 0, err
 	}
 	var list []graphMessage
 	if r.GraphListFunc != nil {
-		list, err = r.GraphListFunc(ctx, token.AccessToken, 25)
+		list, err = r.GraphListFunc(ctx, token, 25)
 	} else {
-		list, err = client.ListMessages(ctx, token.AccessToken, 25)
+		list, err = client.ListMessages(ctx, token, 25)
 	}
 	if err != nil {
 		return 0, err
 	}
 	imported := 0
+	mode := remoteImportMode{}
 	for _, gm := range list {
-		providerMsgID := fmt.Sprintf("graph:%d:%s", conn.ID, gm.ID)
-		if r.shouldSkipRemoteImport(ctx, access, providerMsgID, remoteImportMode{}) {
-			continue
+		n, stopped, err := r.importGraphMessage(ctx, access, gm, mode)
+		imported += n
+		if stopped == pullAllStoppedStorage {
+			return imported, ErrStorageExhausted
 		}
-		if conn.IsSelfBoundAccess() {
-			stopped, err := r.checkStorageGate(conn.ID, remoteImportMode{ApplyStorageGate: true})
-			if err != nil {
-				return imported, err
-			}
-			if stopped != "" {
-				return imported, nil
-			}
-		}
-		var count int64
-		_, _, generation := remoteMessageGrant(access)
-		// Legacy headers_json compatibility for rows imported before provider_message_key.
-		if err := r.DB.WithContext(ctx).Model(&models.Message{}).Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ? AND access_generation = ?",
-			conn.Address, gm.Subject, graphFrom(gm), "%"+gm.ID+"%", generation).Count(&count).Error; err == nil && count > 0 {
-			continue
-		}
-		fromAddr, fromName := graphFrom(gm), graphFromName(gm)
-		bodyText, bodyHTML := "", ""
-		if gm.Body != nil {
-			if strings.EqualFold(gm.Body.ContentType, "html") {
-				bodyHTML = gm.Body.Content
-			} else {
-				bodyText = gm.Body.Content
-			}
-		}
-		if bodyText == "" {
-			bodyText = gm.BodyPreview
-		}
-		now := time.Now()
-		ownerID, assignmentID, generation := remoteMessageGrant(access)
-		msg := models.Message{
-			ID:                 uuid.NewString(),
-			Recipient:          conn.Address,
-			RecipientLocal:     localPart(conn.Address),
-			RecipientDomain:    domainPart(conn.Address),
-			RootDomain:         domainPart(conn.Address),
-			OwnerID:            &ownerID,
-			RemoteConnectionID: &conn.ID,
-			RemoteAssignmentID: assignmentID,
-			AccessGeneration:   generation,
-			ProviderMessageKey: providerMsgID,
-			FromAddress:        fromAddr,
-			FromName:           fromName,
-			Subject:            gm.Subject,
-			TextContent:        bodyText,
-			HTMLContent:        bodyHTML,
-			HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":["microsoft_graph"]}`, providerMsgID),
-			Seen:               gm.IsRead,
-			OccupiedBytes:      quota.OccupiedOf("", 0, bodyText, bodyHTML, 0),
-			OccupiedBytesReady: true,
-			ExpiresAt:          now.Add(72 * time.Hour),
-		}
-		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
-			if isUniqueViolation(err) {
-				continue
-			}
+		if err != nil {
 			return imported, err
 		}
-		imported++
 	}
 	return imported, nil
 }
@@ -372,7 +283,7 @@ func (r *Runner) persistRotatedRefreshToken(ctx context.Context, conn *models.Re
 				lastErr = ctx.Err()
 				r.storePendingRotated(conn.ID, ciphertext)
 				slog.Error("critical: failed to persist rotated refresh token after retries",
-					"connection_id", conn.ID, "error", lastErr, "attempts", i)
+					"connection_id", conn.ID, "error", PublicErrorMessage(lastErr), "attempts", i)
 				return lastErr
 			case <-timer.C:
 			}
@@ -380,7 +291,15 @@ func (r *Runner) persistRotatedRefreshToken(ctx context.Context, conn *models.Re
 		if r.PersistUpdateFunc != nil {
 			lastErr = r.PersistUpdateFunc(ctx, conn, ciphertext)
 		} else {
-			lastErr = r.DB.WithContext(ctx).Model(conn).Update("secret_cipher", ciphertext).Error
+			q := r.DB.WithContext(ctx).Model(conn)
+			if conn.IsPoolAccess() {
+				q = q.Where("access_mode = ? AND access_generation = ? AND COALESCE(cursor, '') = ?", models.RemoteAccessModePool, conn.AccessGeneration, conn.Cursor)
+			}
+			result := q.Update("secret_cipher", ciphertext)
+			lastErr = result.Error
+			if lastErr == nil && result.RowsAffected != 1 {
+				return gorm.ErrRecordNotFound
+			}
 		}
 		if lastErr == nil {
 			conn.SecretCipher = ciphertext
@@ -391,7 +310,7 @@ func (r *Runner) persistRotatedRefreshToken(ctx context.Context, conn *models.Re
 	// 进程内兜底：已 Seal 密文，供下次 decryptLatestSecret 优先使用。
 	r.storePendingRotated(conn.ID, ciphertext)
 	slog.Error("critical: failed to persist rotated refresh token after retries",
-		"connection_id", conn.ID, "error", lastErr, "attempts", len(backoffs))
+		"connection_id", conn.ID, "error", PublicErrorMessage(lastErr), "attempts", len(backoffs))
 	return lastErr
 }
 
@@ -425,11 +344,18 @@ func (r *Runner) getPendingRotated(connectionID uint) string {
 	return r.pendingRotated[connectionID]
 }
 
-func (r *Runner) syncFailure(ctx context.Context, conn *models.RemoteConnection, err error) (Result, error) {
+func (r *Runner) syncFailure(ctx context.Context, conn *models.RemoteConnection, imported int, err error) (Result, error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Result{}, err
+	}
 	public, status := ClassifyRemoteError(err)
 	LogRemoteError("sync", conn.ID, err)
 	_ = r.mark(ctx, conn, status, public)
-	return Result{ConnectionID: conn.ID, Status: status, Message: public}, err
+	result := Result{ConnectionID: conn.ID, Status: status, Message: public, Imported: imported}
+	if imported > 0 {
+		result.StoppedReason = "incomplete"
+	}
+	return result, err
 }
 
 func isReauthorizationError(err error) bool {
@@ -469,61 +395,11 @@ func isReauthorizationError(err error) bool {
 }
 
 func (r *Runner) importIMAPMessages(ctx context.Context, access *models.RemoteAccessContext, list []IMAPMessage) (int, error) {
-	conn := access.Connection
-	imported := 0
-	for _, im := range list {
-		providerMsgID := fmt.Sprintf("imap:%d:%s:%s", conn.ID, im.Date, im.Subject)
-		if r.shouldSkipRemoteImport(ctx, access, providerMsgID, remoteImportMode{}) {
-			continue
-		}
-		if conn.IsSelfBoundAccess() {
-			stopped, err := r.checkStorageGate(conn.ID, remoteImportMode{ApplyStorageGate: true})
-			if err != nil {
-				return imported, err
-			}
-			if stopped != "" {
-				return imported, nil
-			}
-		}
-		var count int64
-		_, _, generation := remoteMessageGrant(access)
-		// Legacy headers_json compatibility for rows imported before provider_message_key.
-		_ = r.DB.WithContext(ctx).Model(&models.Message{}).
-			Where("recipient = ? AND subject = ? AND from_address = ? AND headers_json LIKE ? AND access_generation = ?", conn.Address, im.Subject, normalizeFrom(im.From), "%"+providerMsgID+"%", generation).
-			Count(&count)
-		if count > 0 {
-			continue
-		}
-		now := time.Now()
-		ownerID, assignmentID, generation := remoteMessageGrant(access)
-		msg := models.Message{
-			ID:                 uuid.NewString(),
-			Recipient:          conn.Address,
-			RecipientLocal:     localPart(conn.Address),
-			RecipientDomain:    domainPart(conn.Address),
-			RootDomain:         domainPart(conn.Address),
-			OwnerID:            &ownerID,
-			RemoteConnectionID: &conn.ID,
-			RemoteAssignmentID: assignmentID,
-			AccessGeneration:   generation,
-			ProviderMessageKey: providerMsgID,
-			FromAddress:        normalizeFrom(im.From),
-			Subject:            im.Subject,
-			TextContent:        im.Body,
-			HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":[%q],"date":[%q]}`, providerMsgID, conn.ProviderKind, im.Date),
-			OccupiedBytes:      quota.OccupiedOf("", 0, im.Body, "", 0),
-			OccupiedBytesReady: true,
-			ExpiresAt:          now.Add(72 * time.Hour),
-		}
-		if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
-			if isUniqueViolation(err) {
-				continue
-			}
-			return imported, err
-		}
-		imported++
+	n, stopped, err := r.importIMAPMessagesPull(ctx, access, list, remoteImportMode{})
+	if stopped == pullAllStoppedStorage {
+		return n, ErrStorageExhausted
 	}
-	return imported, nil
+	return n, err
 }
 
 func isUniqueViolation(err error) bool {
@@ -571,7 +447,11 @@ func (r *Runner) mark(ctx context.Context, conn *models.RemoteConnection, status
 	conn.Status = status
 	conn.LastError = lastErr
 	conn.LastSyncAt = &now
-	return r.DB.WithContext(ctx).Save(conn).Error
+	query := r.DB.WithContext(ctx).Model(&models.RemoteConnection{}).Where("id = ?", conn.ID)
+	if conn.IsPoolAccess() {
+		query = query.Where("access_mode = ? AND access_generation = ? AND inventory_status = ? AND cursor = ?", models.RemoteAccessModePool, conn.AccessGeneration, models.RemotePoolInventoryReading, conn.Cursor)
+	}
+	return query.Updates(map[string]any{"status": status, "last_error": lastErr, "last_sync_at": now}).Error
 }
 
 func openSecret(c *secret.Cipher, payload string) (string, error) {
@@ -652,6 +532,9 @@ func (r *Runner) httpClientForConnection(conn *models.RemoteConnection) (*http.C
 }
 
 func (r *Runner) imapDialTLSFor(conn *models.RemoteConnection) (func(network, addr string) (net.Conn, error), error) {
+	if r.IMAPDialTLS != nil {
+		return r.IMAPDialTLS, nil
+	}
 	expanded, err := r.expandedProxyURL(conn)
 	if err != nil {
 		return nil, err

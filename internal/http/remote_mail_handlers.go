@@ -19,11 +19,8 @@ import (
 // requireRemoteActor accepts either a web session user or an API-key owner user.
 // Global API keys (no owner) are rejected for remote mail.
 func (h *Handler) requireRemoteActor(c *gin.Context) (*models.User, bool) {
-	if user := currentUser(c); user != nil {
-		return user, true
-	}
-	if user := currentAPIKeyUser(c); user != nil {
-		return user, true
+	if actor := h.currentActor(c); actor != nil && actor.User != nil {
+		return actor.User, true
 	}
 	fail(c, http.StatusUnauthorized, "login or api key required")
 	return nil, false
@@ -41,7 +38,11 @@ func (h *Handler) resolveRemoteConnectionForActor(c *gin.Context, user *models.U
 			fail(c, http.StatusNotFound, "remote connection not found for email/alias")
 			return nil, nil, false
 		}
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		failRemoteRead(c, err)
+		return nil, nil, false
+	}
+	if key := currentAPIKey(c); key != nil && !key.Scope.AllowsRemote(*result.Connection, access.Assignment) {
+		fail(c, http.StatusNotFound, "remote connection not found for email/alias")
 		return nil, nil, false
 	}
 	c.Set("remote_access_ctx", access)
@@ -71,9 +72,6 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 	if !okAuth {
 		return
 	}
-	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
-		return
-	}
 	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
 		return
 	}
@@ -99,7 +97,10 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 		Top:     top,
 	})
 	if err != nil {
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		failRemoteRead(c, err)
+		return
+	}
+	if !h.remoteGrantCurrent(c) {
 		return
 	}
 	ok(c, gin.H{
@@ -120,9 +121,6 @@ func (h *Handler) listRemoteMail(c *gin.Context) {
 func (h *Handler) nextRemoteMail(c *gin.Context) {
 	user, okAuth := h.requireRemoteActor(c)
 	if !okAuth {
-		return
-	}
-	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
 	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
@@ -147,7 +145,7 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		var imported models.Message
 		err := models.ScopeAccessibleRemoteMessages(h.DB, remoteAccessFromContext(c)).
 			Where("seen = ?", false).
-			Order("created_at desc").First(&imported).Error
+			Order("created_at desc, id desc").First(&imported).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			break
 		}
@@ -155,7 +153,11 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 			fail(c, http.StatusInternalServerError, "failed to load imported message")
 			return
 		}
-		result := h.DB.Model(&models.Message{}).
+		if !remoteAccessFromContext(c).MessageVisible(imported) {
+			fail(c, http.StatusNotFound, "remote message not found")
+			return
+		}
+		result := models.ScopeAccessibleRemoteMessages(h.DB, remoteAccessFromContext(c)).
 			Where("id = ? AND seen = ?", imported.ID, false).
 			Update("seen", true)
 		if result.Error != nil {
@@ -170,6 +172,9 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		meta["has_email"] = true
 		meta["source"] = "imported"
 		meta["message"] = webMessageDetail(imported)
+		if !h.remoteGrantCurrent(c) {
+			return
+		}
 		ok(c, meta)
 		return
 	}
@@ -180,7 +185,7 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		Top:    10,
 	})
 	if err != nil {
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		failRemoteRead(c, err)
 		return
 	}
 	// live 分支：对每条未读尝试本地 claim（唯一插入 CAS）；冲突/未过期则试下一封。
@@ -211,11 +216,17 @@ func (h *Handler) nextRemoteMail(c *gin.Context) {
 		meta["has_email"] = true
 		meta["source"] = "live"
 		meta["message"] = msg
+		if !h.remoteGrantCurrent(c) {
+			return
+		}
 		ok(c, meta)
 		return
 	}
 	meta["has_email"] = false
 	meta["message"] = nil
+	if !h.remoteGrantCurrent(c) {
+		return
+	}
 	ok(c, meta)
 }
 
@@ -297,9 +308,6 @@ func (h *Handler) getRemoteMailMessage(c *gin.Context) {
 	if !okAuth {
 		return
 	}
-	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
-		return
-	}
 	if !h.allowWalletRPS(c, walletRPSPlaneAdvanced) {
 		return
 	}
@@ -319,8 +327,13 @@ func (h *Handler) getRemoteMailMessage(c *gin.Context) {
 		return
 	}
 	access, err := models.AccessContextForConnection(h.DB, user.ID, &conn)
-	if err != nil || !access.MessageVisible(message) {
+	key := currentAPIKey(c)
+	if err != nil || !access.MessageVisible(message) || key != nil && !key.Scope.AllowsRemote(conn, access.Assignment) {
 		fail(c, http.StatusNotFound, "remote message not found")
+		return
+	}
+	c.Set("remote_access_ctx", access)
+	if !h.remoteGrantCurrent(c) {
 		return
 	}
 	ok(c, webMessageDetail(message))
@@ -331,9 +344,6 @@ func (h *Handler) getRemoteMailMessage(c *gin.Context) {
 func (h *Handler) listRemoteMailAccounts(c *gin.Context) {
 	user, okAuth := h.requireRemoteActor(c)
 	if !okAuth {
-		return
-	}
-	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
 	query := models.ScopeAllAccessibleRemoteConnections(h.DB, user.ID).Preload("Tags")
@@ -347,14 +357,10 @@ func (h *Handler) listRemoteMailAccounts(c *gin.Context) {
 	}
 	var rows []models.RemoteConnection
 	if err := query.Order("id desc").Find(&rows).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to list remote accounts")
 		return
 	}
-	assignments := loadActiveAssignmentsByConnection(h.DB, rows)
-	out := make([]remoteConnectionDTO, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, h.toRemoteConnectionDTOWithLease(row, assignments[row.ID]))
-	}
+	out := h.accessibleRemoteConnectionDTOs(rows, user.ID, currentAPIKey(c))
 	ok(c, gin.H{"accounts": out, "total": len(out)})
 }
 
@@ -376,7 +382,10 @@ func (h *Handler) listRemoteLiveAttachments(c *gin.Context) {
 	}
 	items, err := h.newRemoteSyncRunner().ListLiveAttachments(c.Request.Context(), connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id"))
 	if err != nil {
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		failRemoteRead(c, err)
+		return
+	}
+	if !h.remoteGrantCurrent(c) {
 		return
 	}
 	ok(c, items)
@@ -391,7 +400,7 @@ func (h *Handler) downloadRemoteLiveAttachment(c *gin.Context) {
 		c.Request.Context(), connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id"), c.Param("attachment_id"),
 	)
 	if err != nil {
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		failRemoteRead(c, err)
 		return
 	}
 	if contentType == "" {
@@ -399,6 +408,9 @@ func (h *Handler) downloadRemoteLiveAttachment(c *gin.Context) {
 	}
 	if filename == "" {
 		filename = "attachment.bin"
+	}
+	if !h.remoteGrantCurrent(c) {
+		return
 	}
 	setContentDispositionAttachment(c, filename)
 	c.Data(http.StatusOK, contentType, data)
@@ -411,7 +423,10 @@ func (h *Handler) downloadRemoteLiveMIME(c *gin.Context) {
 	}
 	data, err := h.newRemoteSyncRunner().DownloadLiveMIME(c.Request.Context(), connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id"))
 	if err != nil {
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		failRemoteRead(c, err)
+		return
+	}
+	if !h.remoteGrantCurrent(c) {
 		return
 	}
 	setContentDispositionAttachment(c, sanitizeDownloadFilename(c.Param("provider_message_id"))+".eml")
@@ -428,7 +443,7 @@ func (h *Handler) markRemoteLiveMessageRead(c *gin.Context) {
 		return
 	}
 	if err := h.newRemoteSyncRunner().MarkLiveMessageRead(c.Request.Context(), access.Connection.ID, h.currentRemoteActorID(c), c.Param("provider_message_id")); err != nil {
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		failRemoteRead(c, err)
 		return
 	}
 	ok(c, gin.H{"provider_message_id": c.Param("provider_message_id"), "seen": true})
@@ -445,7 +460,7 @@ func (h *Handler) downloadRemoteMessageAttachmentsZip(c *gin.Context) {
 	}
 	var atts []models.MessageAttachment
 	if err := h.DB.Where("message_id = ?", message.ID).Order("sequence asc").Find(&atts).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to load attachment metadata")
 		return
 	}
 	if len(atts) == 0 {
@@ -477,11 +492,14 @@ func (h *Handler) downloadRemoteMessageAttachmentsZip(c *gin.Context) {
 		added++
 	}
 	if err := zw.Close(); err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to prepare attachment archive")
 		return
 	}
 	if added == 0 {
 		fail(c, http.StatusNotFound, "attachment content not stored")
+		return
+	}
+	if !h.remoteGrantCurrent(c) {
 		return
 	}
 	setContentDispositionAttachment(c, message.ID+"-attachments.zip")

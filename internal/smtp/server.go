@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"jovemail/internal/config"
@@ -22,33 +23,47 @@ type Service struct {
 	DB        *gorm.DB
 	Resolver  domain.Resolver
 	Hub       *events.Hub
+	Ready     *atomic.Bool // 只表示本进程的 SMTP 监听状态。
 	MailStore interface {
 		StoreEML(messageID string, raw []byte) (string, error)
 	}
 }
 
 func Start(ctx context.Context, service Service) *gosmtp.Server {
+	var cfg net.ListenConfig
+	return startSMTP(ctx, service, cfg.Listen, ratelimit.New())
+}
+
+type listenFunc func(context.Context, string, string) (net.Listener, error)
+
+func startSMTP(ctx context.Context, service Service, listen listenFunc, limiter *ratelimit.Limiter) *gosmtp.Server {
+	if service.Ready == nil {
+		service.Ready = new(atomic.Bool)
+	}
+	service.Ready.Store(false)
 	server := gosmtp.NewServer(&Backend{Service: service})
 	server.Addr = service.Config.SMTPAddr
 	server.Domain = service.Config.MailHostname
 	server.MaxMessageBytes = service.Config.MaxMessageBytes
 	server.MaxRecipients = 100
 
+	network, addr := smtpListenAddress(server)
+	listenCtx, cancel := context.WithCancel(ctx)
+	listener := &recoveringListener{
+		ctx: listenCtx, cancel: cancel, listen: listen, network: network, addr: addr,
+		ready: service.Ready, started: make(chan struct{}),
+	}
+	throttled := newThrottledListener(listener, limiter, defaultSMTPThrottleConfig())
 	go func() {
-		network, addr := smtpListenAddress(server)
-		slog.Info("smtp listening", "addr", addr)
-		listener, err := net.Listen(network, addr)
-		if err != nil {
-			if ctx.Err() == nil {
-				slog.Error("smtp listen failed", "addr", addr, "error", err)
-			}
-			return
-		}
-		throttled := newThrottledListener(listener, ratelimit.New(), defaultSMTPThrottleConfig())
-		if err := server.Serve(throttled); err != nil && ctx.Err() == nil {
+		stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
+		defer stop()
+		defer listener.Close()
+		if err := server.Serve(throttled); err != nil && listenCtx.Err() == nil {
 			slog.Error("smtp server stopped", "error", err)
 		}
 	}()
+	// 等 Serve 注册监听器，保证 Start 返回后立即 Shutdown 也能停止重试。
+	<-listener.started
 	return server
 }
 

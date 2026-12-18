@@ -13,6 +13,35 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestDomainCheckRejectsRetiredProbeSetting(t *testing.T) {
+	db := httpTestDB(t)
+	if err := db.AutoMigrate(&models.DomainCheckSettings{}, &models.DomainCheckRun{}); err != nil {
+		t.Fatal(err)
+	}
+	createInstalledAdmin(t, db)
+	router := testRouter(t, db)
+	headers := adminLoginHeaders(t, router)
+	const path = "/api/admin/domain-check-settings"
+	patch := perform(router, http.MethodPatch, path, map[string]any{"failure_threshold": 3}, headers)
+	if patch.Code != http.StatusOK {
+		t.Fatalf("save threshold: %d %s", patch.Code, patch.Body.String())
+	}
+	for _, value := range []any{true, false, nil} {
+		got := perform(router, http.MethodPatch, path, map[string]any{"global_probe_enabled": value, "failure_threshold": 5}, headers)
+		if got.Code != http.StatusBadRequest {
+			t.Errorf("retired setting %v: status %d, want 400", value, got.Code)
+		}
+	}
+	get := perform(router, http.MethodGet, path, nil, headers)
+	if get.Code != http.StatusOK {
+		t.Fatalf("load settings: %d", get.Code)
+	}
+	data := decodeEnvelope(t, get.Body.Bytes())
+	if _, present := data["global_probe_enabled"]; present || data["failure_threshold"] != float64(3) {
+		t.Errorf("retired setting present=%t, saved threshold=%v", present, data["failure_threshold"])
+	}
+}
+
 func decodeQuotaAlertEnvelope(t *testing.T, body []byte) struct {
 	Items      []adminQuotaAlert `json:"items"`
 	Total      int64             `json:"total"`
@@ -38,13 +67,14 @@ func decodeQuotaAlertEnvelope(t *testing.T, body []byte) struct {
 // 否则响应 page 字段与实际返回的 items 不一致，靠空数组终止的客户端会无限循环。
 func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 	db := httpTestDB(t)
-	admin := models.User{Email: "admin@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&models.SystemQuotaSettings{UserDailyPublicMailboxLimit: 5}).Error; err != nil {
 		t.Fatal(err)
 	}
+	quotaSeedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":5}`)
 	today := time.Now().Local().Format("2006-01-02")
 	for i := 0; i < 2; i++ {
 		user := models.User{
@@ -53,8 +83,8 @@ func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 			Role:               models.UserRoleUser,
 			Enabled:            true,
 			DailyLimit:         0,
-			PublicMailboxToday: 5,
-			PublicMailboxDate:  today,
+			DomainMailboxToday: 5,
+			DomainMailboxDate:  today,
 		}
 		if err := db.Create(&user).Error; err != nil {
 			t.Fatal(err)
@@ -85,15 +115,16 @@ func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 	}
 }
 
-func TestAdminQuotaAlertsUserUsesPublicMailboxLedgerNotAPIDaily(t *testing.T) {
+func TestAdminQuotaAlertsUserUsesDomainMailboxLedgerNotAPIDaily(t *testing.T) {
 	db := httpTestDB(t)
-	admin := models.User{Email: "admin-ledger@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin-ledger@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&models.SystemQuotaSettings{UserDailyPublicMailboxLimit: 5}).Error; err != nil {
 		t.Fatal(err)
 	}
+	quotaSeedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":5}`)
 	today := time.Now().Local().Format("2006-01-02")
 	exhausted := models.User{
 		Email:              "public-full@example.test",
@@ -101,8 +132,8 @@ func TestAdminQuotaAlertsUserUsesPublicMailboxLedgerNotAPIDaily(t *testing.T) {
 		Role:               models.UserRoleUser,
 		Enabled:            true,
 		DailyLimit:         0,
-		PublicMailboxToday: 5,
-		PublicMailboxDate:  today,
+		DomainMailboxToday: 5,
+		DomainMailboxDate:  today,
 	}
 	falsePositive := models.User{
 		Email:              "api-small@example.test",
@@ -110,8 +141,8 @@ func TestAdminQuotaAlertsUserUsesPublicMailboxLedgerNotAPIDaily(t *testing.T) {
 		Role:               models.UserRoleUser,
 		Enabled:            true,
 		DailyLimit:         1,
-		PublicMailboxToday: 0,
-		PublicMailboxDate:  today,
+		DomainMailboxToday: 0,
+		DomainMailboxDate:  today,
 	}
 	if err := db.Create(&exhausted).Error; err != nil {
 		t.Fatal(err)
@@ -151,7 +182,7 @@ func TestAdminQuotaAlertsUserUsesPublicMailboxLedgerNotAPIDaily(t *testing.T) {
 		}
 	}
 	if !sawPublicFull {
-		t.Fatalf("missing public-mailbox exhausted alert in %#v", data.Items)
+		t.Fatalf("missing domain-mailbox exhausted alert in %#v", data.Items)
 	}
 	if sawAPIFalsePositive {
 		t.Fatalf("API DailyLimit must not invent a public-mailbox alert: %#v", data.Items)

@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"jovemail/internal/billing"
 	"jovemail/internal/config"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 )
@@ -85,7 +87,7 @@ func TestEnsureBillingSchemaSeedsFreePlanIdempotently(t *testing.T) {
 	}
 	want := map[string]int64{
 		"mailboxes_total":          10,
-		"public_mailbox_daily":     15,
+		"domain_mailbox_daily":     15,
 		"domains":                  1,
 		"api_keys":                 2,
 		"api_call_daily":           200,
@@ -97,6 +99,12 @@ func TestEnsureBillingSchemaSeedsFreePlanIdempotently(t *testing.T) {
 		"message_size_mb":          5,
 		"webhook_deliveries_daily": 100,
 		"storage_bytes":            0,
+		"domain_mailbox_batch":     0,
+		"domain_rps":               0,
+		"advanced_lease_total":     0,
+		"advanced_lease_daily":     0,
+		"advanced_lease_batch":     0,
+		"advanced_rps":             0,
 	}
 	if len(quota) != len(want) {
 		t.Fatalf("free plan quota dimensions = %d (%v), want %d", len(quota), quota, len(want))
@@ -116,7 +124,7 @@ func TestEnsureBillingSchemaInsertsPaidPlansWithoutTouchingFree(t *testing.T) {
 	if err := database.Where("code <> ?", models.PlanCodeFree).Delete(&models.Plan{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	customFreeQuota := `{"mailboxes_total":11,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100,"storage_bytes":0}`
+	customFreeQuota := `{"mailboxes_total":11,"domain_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100,"storage_bytes":0}`
 	if err := database.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Update("quota_json", customFreeQuota).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +225,64 @@ func assertSeededPaidPlan(t *testing.T, database *gorm.DB, code, name string, so
 	}
 }
 
+func TestPurchaseOverridesExpireAtSameInstantAcrossTimeZones(t *testing.T) {
+	db := openBillingTestDB(t)
+	if err := AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{Email: "override-expiry@example.test", Role: models.UserRoleUser, Enabled: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Updates(map[string]any{
+		"quota_json":          `{"domain_mailbox_batch":5,"advanced_lease_batch":5}`,
+		"domain_free_monthly": 10,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	for _, dim := range []string{"domain_mailbox_batch", "advanced_lease_batch", "domain_free_monthly"} {
+		if err := db.Create(&models.UserQuotaOverride{UserID: user.ID, Dimension: dim, Limit: 1, ExpiresAt: &expires}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := expires.Add(-time.Second).In(time.FixedZone("east", 8*3600))
+	at := expires.In(time.FixedZone("west", -5*3600))
+	for _, plane := range []string{quota.PlaneDomain, quota.PlaneAdvancedSite} {
+		if _, err := quota.CheckPurchase(db, &user, plane, 2, before); !quota.IsQuotaExhausted(err) {
+			t.Errorf("%s: expected override before expiry, got %v", plane, err)
+		}
+		if _, err := quota.CheckPurchase(db, &user, plane, 2, at); err != nil {
+			t.Errorf("%s: expected plan at expiry, got %v", plane, err)
+		}
+	}
+	for instant, want := range map[time.Time]int64{before: 1, at: 10} {
+		if got, _, err := billing.DomainAllowance(db, &user, instant); err != nil || got != want {
+			t.Errorf("monthly allowance at %v = %d, want %d: %v", instant, got, want, err)
+		}
+	}
+}
+
+func TestSeededPlansLeaveBatchCapsToSiteByDefault(t *testing.T) {
+	for code, raw := range map[string]string{
+		models.PlanCodeFree: FreePlanQuotaJSON, models.PlanCodePlus: PlusPlanQuotaJSON,
+		models.PlanCodePro: ProPlanQuotaJSON, models.PlanCodeMax: MaxPlanQuotaJSON,
+	} {
+		var values map[string]int64
+		if err := json.Unmarshal([]byte(raw), &values); err != nil {
+			t.Fatal(err)
+		}
+		for _, dim := range []string{"domain_mailbox_batch", "advanced_lease_batch"} {
+			if limit, ok := values[dim]; !ok || limit != 0 {
+				t.Errorf("%s: expected explicit zero for %s", code, dim)
+			}
+		}
+		if _, ok := values["public_mailbox_daily"]; ok {
+			t.Errorf("%s: retired public daily cap", code)
+		}
+	}
+}
+
 // TestFreePlanQuotaFloorsCoverLegacyUsage 断言 Free 档各维度不低于存量基线
 // （design §9）：任何低于该下限的调整都会让存量用户在套餐生效后立即超限，
 // 属于 Batch 3 迁移序明令禁止的回退。
@@ -229,7 +295,7 @@ func TestFreePlanQuotaFloorsCoverLegacyUsage(t *testing.T) {
 	// Free JSON 只保证存量基线维，不要求覆盖 AllDimensions。
 	floors := map[string]int64{
 		"mailboxes_total":          10,
-		"public_mailbox_daily":     15,
+		"domain_mailbox_daily":     15,
 		"domains":                  1,
 		"api_keys":                 2,
 		"api_call_daily":           200,
@@ -241,6 +307,12 @@ func TestFreePlanQuotaFloorsCoverLegacyUsage(t *testing.T) {
 		"message_size_mb":          5,
 		"webhook_deliveries_daily": 100,
 		"storage_bytes":            0,
+		"domain_mailbox_batch":     0,
+		"domain_rps":               0,
+		"advanced_lease_total":     0,
+		"advanced_lease_daily":     0,
+		"advanced_lease_batch":     0,
+		"advanced_rps":             0,
 	}
 	if len(quotaMap) != len(floors) {
 		t.Fatalf("FreePlanQuotaJSON has %d dimensions (%v), want %d", len(quotaMap), quotaMap, len(floors))

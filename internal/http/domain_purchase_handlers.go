@@ -6,20 +6,26 @@ import (
 	"net/http"
 	"time"
 
+	"jovemail/internal/billing"
 	"jovemail/internal/models"
-	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 type domainPurchaseRequest struct {
-	Prefix      string `json:"prefix"`
-	Domain      string `json:"domain"`
-	AddressType string `json:"address_type"`
-	Subdomain   string `json:"subdomain"`
-	Count       int    `json:"count"`
-	TTLHours    int    `json:"ttl_hours"`
+	TermsVersion      string `json:"terms_version"`
+	PaymentMode       string `json:"payment_mode"`
+	RequestID         string `json:"request_id"`
+	ExpectedCents     *int64 `json:"expected_cents"`
+	ExpectedCovered   *int64 `json:"expected_covered"`
+	ExpectedUnitCents *int64 `json:"expected_unit_cents"`
+	Prefix            string `json:"prefix"`
+	Domain            string `json:"domain"`
+	AddressType       string `json:"address_type"`
+	Subdomain         string `json:"subdomain"`
+	Count             int    `json:"count"`
+	TTLHours          int    `json:"ttl_hours"`
 }
 
 type domainPurchaseItemDTO struct {
@@ -32,12 +38,75 @@ type domainPurchaseDTO struct {
 	Items []domainPurchaseItemDTO `json:"items"`
 }
 
+func domainBuyRange(settings *models.SystemMailPlaneSettings) (int, int) {
+	if settings == nil {
+		return 1, 20
+	}
+	buyMin := settings.DomainBuyMin
+	buyMax := settings.DomainBuyMax
+	if buyMin < 1 {
+		buyMin = 1
+	}
+	if buyMax < buyMin {
+		buyMax = 20
+	}
+	return buyMin, min(buyMax, maxMailboxBuyCount)
+}
+
+func domainTTLRange(settings *models.SystemMailPlaneSettings) (int, int) {
+	if settings == nil {
+		return 0, 72
+	}
+	ttlMin := settings.DomainTTLMinHours
+	ttlMax := settings.DomainTTLMaxHours
+	if ttlMin < 0 {
+		ttlMin = 0
+	}
+	if ttlMax < ttlMin {
+		ttlMax = 72
+	}
+	// 到期时间按整小时换算为 time.Duration，报价与成交都不能超过其上限。
+	return ttlMin, min(ttlMax, maxMailboxHours)
+}
+
+func (h *Handler) checkDomainPurchase(count, ttlHours int, quick bool) error {
+	settings, _, err := h.loadMailPlaneSettings()
+	if err != nil {
+		return err
+	}
+	if !settings.DomainEnabled {
+		return httpStatusError{Status: http.StatusConflict, Message: "domain plane is disabled"}
+	}
+	buyMin, buyMax := domainBuyRange(settings)
+	if count < buyMin || count > buyMax {
+		return httpStatusError{Status: http.StatusConflict, Message: "count is outside the allowed range"}
+	}
+	ttlMin, ttlMax := domainTTLRange(settings)
+	if ttlHours < ttlMin || ttlHours > ttlMax {
+		if quick {
+			return httpStatusError{Status: http.StatusConflict, Message: "a mailbox expiry is required; specify ttl_hours via /api/domain-catalog/purchase"}
+		}
+		return httpStatusError{Status: http.StatusConflict, Message: "ttl is outside the allowed range"}
+	}
+	return nil
+}
+
+func (in domainPurchaseRequest) confirmedPublicCharge() bool {
+	return in.ExpectedUnitCents != nil && *in.ExpectedUnitCents > 0 ||
+		in.ExpectedCovered != nil && *in.ExpectedCovered > 0 ||
+		in.ExpectedCents != nil && *in.ExpectedCents > 0
+}
+
+func (in domainPurchaseRequest) confirmedFreeDomain() bool {
+	// 仅确认实付为零时，仍有可能是全额套餐抵扣。
+	return in.ExpectedUnitCents != nil && *in.ExpectedUnitCents == 0 ||
+		in.ExpectedCents != nil && *in.ExpectedCents == 0 &&
+			(in.PaymentMode == billing.PaymentBalance || in.ExpectedCovered != nil && *in.ExpectedCovered == 0)
+}
+
 func (h *Handler) purchaseDomainCatalog(c *gin.Context) {
 	actor, allowed := h.requireActor(c)
 	if !allowed {
-		return
-	}
-	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
 	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
@@ -48,115 +117,92 @@ func (h *Handler) purchaseDomainCatalog(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	settings, _, err := h.loadMailPlaneSettings()
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !settings.DomainEnabled {
-		fail(c, http.StatusConflict, "domain plane is disabled")
-		return
-	}
-	buyMin, buyMax := domainBuyRange(settings)
-	if input.Count < buyMin || input.Count > buyMax {
-		fail(c, http.StatusConflict, "count is outside the allowed range")
-		return
-	}
-	ttlMin, ttlMax := domainTTLRange(settings)
-	if input.TTLHours < ttlMin || input.TTLHours > ttlMax {
-		fail(c, http.StatusConflict, "ttl is outside the allowed range")
-		return
-	}
-	target, err := h.generateEmailTarget(generateEmailRequest{
-		Prefix:      input.Prefix,
-		Domain:      input.Domain,
-		AddressType: input.AddressType,
-		Subdomain:   input.Subdomain,
-	}, actor)
-	if err != nil {
-		var httpErr httpStatusError
-		if errors.As(err, &httpErr) {
-			fail(c, httpErr.Status, httpErr.Message)
-			return
-		}
-		fail(c, http.StatusBadRequest, err.Error())
-		return
-	}
 	ownerID, err := h.mailboxOwnerID(actor)
 	if err != nil {
 		fail(c, http.StatusForbidden, err.Error())
 		return
 	}
-	n := int64(input.Count)
-	if !actor.isAdmin() {
-		if err := quota.CanBuy(h.DB, ownerID, quota.PlaneDomain, n); err != nil {
-			var exhausted *quota.ErrQuotaExhausted
-			if errors.As(err, &exhausted) {
-				failQuota(c, exhausted)
-				return
-			}
-			var disabled *quota.ErrUserDisabled
-			if errors.As(err, &disabled) {
-				fail(c, http.StatusForbidden, "user disabled")
-				return
-			}
-			fail(c, http.StatusInternalServerError, err.Error())
+	var keyID uint
+	if actor.APIKey != nil {
+		keyID = actor.APIKey.ID
+	}
+	// 无请求号的网页新单若尚未确认协议，仍优先提示范围错误。可重放请求不预查供给。
+	if input.RequestID == "" && actor.APIKey == nil && input.TermsVersion != domainTermsVersion {
+		if err := h.checkDomainPurchase(input.Count, input.TTLHours, false); err != nil {
+			walletFailure(c, err)
 			return
-		}
-		if target.Domain != nil && target.Domain.Mode == models.DomainModePublic {
-			if err := h.checkQuotaRemaining(ownerID, quota.DimPublicMailboxDaily, n); err != nil {
-				var exhausted *quota.ErrQuotaExhausted
-				if errors.As(err, &exhausted) {
-					failQuota(c, exhausted)
-					return
-				}
-				fail(c, http.StatusInternalServerError, err.Error())
-				return
-			}
 		}
 	}
-
-	var expiresAt *time.Time
-	if input.TTLHours > 0 {
-		t := time.Now().Add(time.Duration(input.TTLHours) * time.Hour)
-		expiresAt = &t
-	}
-
-	items := make([]domainPurchaseItemDTO, 0, input.Count)
-	txErr := h.DB.Transaction(func(tx *gorm.DB) error {
-		if !actor.isAdmin() {
-			if err := quota.Consume(tx, ownerID, quota.DimDomainMailboxDaily, n); err != nil {
-				return err
-			}
-		}
-		for i := 0; i < input.Count; i++ {
-			mailbox, err := h.createDomainCatalogMailbox(tx, ownerID, target, input.Prefix, actor, expiresAt)
-			if err != nil {
-				return err
-			}
-			items = append(items, domainPurchaseItemDTO{
-				ID:        mailbox.ID,
-				Email:     mailbox.Email,
-				ExpiresAt: mailbox.ExpiresAt,
-			})
-		}
-		return nil
-	})
-	if txErr != nil {
-		var httpErr httpStatusError
-		if errors.As(txErr, &httpErr) {
-			fail(c, httpErr.Status, httpErr.Message)
-			return
-		}
-		var exhausted *quota.ErrQuotaExhausted
-		if errors.As(txErr, &exhausted) {
-			failQuota(c, exhausted)
-			return
-		}
-		fail(c, http.StatusInternalServerError, txErr.Error())
+	if !h.requirePurchaseConsent(c, "domain", input.TermsVersion) {
 		return
 	}
-	h.audit("mailbox.batch_create", actor.name(), target.Host, "")
+	order := input.order(ownerID, keyID, 0)
+	var target generateEmailTarget
+	order.SelectDomain = func(tx *gorm.DB) (uint, error) {
+		selector := Handler{DB: tx}
+		if err := selector.checkDomainPurchase(input.Count, input.TTLHours, false); err != nil {
+			return 0, err
+		}
+		selected, err := selector.domainPurchaseTarget(input, actor, false)
+		if err != nil {
+			var status httpStatusError
+			if errors.As(err, &status) || errors.Is(err, billing.ErrPriceChanged) {
+				return 0, err
+			}
+			return 0, httpStatusError{Status: http.StatusBadRequest, Message: err.Error()}
+		}
+		target = selected
+		return target.Domain.ID, nil
+	}
+	var items []domainPurchaseItemDTO
+	txErr := h.DB.Transaction(func(tx *gorm.DB) error {
+		ids, err := billing.BuyDomain(tx, order, func() ([]uint, error) {
+			// 新单通过站点与账号限制后才换算期限、按实际交付量扩容。
+			var expiresAt *time.Time
+			if input.TTLHours > 0 {
+				t := time.Now().UTC().Add(time.Duration(input.TTLHours) * time.Hour)
+				expiresAt = &t
+			}
+			var ids []uint
+			prefix := input.Prefix
+			for i := 0; i < input.Count; i++ {
+				mailbox, err := h.createDomainCatalogMailbox(tx, ownerID, target, prefix, actor, expiresAt)
+				if err != nil {
+					return nil, err
+				}
+				prefix = "" // 指定前缀只供首箱尝试一次。
+				ids = append(ids, mailbox.ID)
+				items = append(items, domainPurchaseItemDTO{ID: mailbox.ID, Email: mailbox.Email, ExpiresAt: mailbox.ExpiresAt})
+			}
+			return ids, nil
+		})
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			var rows []models.Mailbox
+			if err := tx.Scopes(activeMailboxScope).Where("owner_id = ? AND id IN ?", ownerID, ids).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			if len(rows) != input.Count {
+				return billing.ErrUnconfirmed
+			}
+			for _, row := range rows {
+				if actor.APIKey != nil && !actor.APIKey.Scope.AllowsMailbox(nil, row.DomainID) {
+					return gorm.ErrRecordNotFound
+				}
+				items = append(items, domainPurchaseItemDTO{ID: row.ID, Email: row.Email, ExpiresAt: row.ExpiresAt})
+			}
+		}
+		return settleAcceptedCall(tx, c)
+	})
+	if txErr != nil {
+		walletFailure(c, txErr)
+		return
+	}
+	if target.Domain != nil {
+		h.audit("mailbox.batch_create", actor.name(), target.Host, "")
+	}
 	created(c, domainPurchaseDTO{Items: items})
 }
 
@@ -171,22 +217,13 @@ func (h *Handler) createDomainCatalogMailbox(tx *gorm.DB, ownerID uint, target g
 		}
 		email := local + "@" + target.Host
 		mailbox, _, err := h.insertMailboxWithAccounting(tx, ownerID, d, email, local, target.Host, target.RequireWildcard, actor, nil, expiresAt)
+		if errors.Is(err, errMailboxEmailTaken) {
+			continue
+		}
 		if err != nil {
-			if isUniqueConstraintError(err) {
-				localHint = ""
-				continue
-			}
 			return models.Mailbox{}, err
 		}
 		return mailbox, nil
 	}
 	return models.Mailbox{}, httpStatusError{Status: http.StatusConflict, Message: "email address already in use; change the prefix or generate a random address"}
-}
-
-func (h *Handler) checkQuotaRemaining(userID uint, dim quota.Dimension, n int64) error {
-	eff, err := quota.ResolveDimension(h.DB, userID, dim)
-	if err != nil {
-		return err
-	}
-	return quota.CheckRemaining(dim, eff.Limit, eff.Used, n, eff.ResetAt)
 }

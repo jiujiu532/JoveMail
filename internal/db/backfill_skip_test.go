@@ -95,10 +95,10 @@ func TestBackfillMessageDailyStatsRunsWhenEmpty(t *testing.T) {
 	}
 }
 
-func TestBackfillMessageDailyStatsExcludesRemoteAndPublicMessages(t *testing.T) {
+func TestBackfillMessageDailyStatsExcludesRemoteMessages(t *testing.T) {
 	database, err := Open(config.Config{
 		DatabaseDriver: "sqlite",
-		DatabaseURL:    filepath.Join(t.TempDir(), "backfill-isolation.db"),
+		DatabaseURL:    "file::memory:?cache=private",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -132,15 +132,6 @@ func TestBackfillMessageDailyStatsExcludesRemoteAndPublicMessages(t *testing.T) 
 	if err := database.Create(&remoteConn).Error; err != nil {
 		t.Fatal(err)
 	}
-	publicBox := models.PublicMailbox{
-		OwnerID:          owner.ID,
-		SourceID:         "mailtm",
-		Address:          "p@public.test",
-		CredentialOrigin: "none",
-	}
-	if err := database.Create(&publicBox).Error; err != nil {
-		t.Fatal(err)
-	}
 	rows := []models.Message{
 		{
 			ID: "firstparty-only-1", Recipient: "a@domain.test", RecipientDomain: "domain.test", RootDomain: "domain.test",
@@ -149,11 +140,6 @@ func TestBackfillMessageDailyStatsExcludesRemoteAndPublicMessages(t *testing.T) 
 		{
 			ID: "remote-msg-1", Recipient: "r@outlook.com", RecipientDomain: "outlook.com", RootDomain: "outlook.com",
 			FromAddress: "x@y.z", Subject: "remote", RemoteConnectionID: &remoteConn.ID,
-			ExpiresAt: now.Add(time.Hour), CreatedAt: now,
-		},
-		{
-			ID: "public-msg-1", Recipient: "p@public.test", RecipientDomain: "public.test", RootDomain: "public.test",
-			FromAddress: "x@y.z", Subject: "public", PublicMailboxID: &publicBox.ID,
 			ExpiresAt: now.Add(time.Hour), CreatedAt: now,
 		},
 	}

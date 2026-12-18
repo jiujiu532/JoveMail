@@ -2,6 +2,7 @@ package db
 
 import (
 	"testing"
+	"time"
 
 	"jovemail/internal/domainpool"
 	"jovemail/internal/models"
@@ -71,5 +72,44 @@ func TestBackfillPoolMembershipAndOrigin(t *testing.T) {
 	}
 	if settings.MinStayDays != 7 || settings.ExitLimit != 3 || settings.MachineJSON == "" {
 		t.Fatalf("settings = %+v", settings)
+	}
+}
+
+func TestDonateIndexesReserveEachNameOnceAcrossRebinding(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&models.Domain{}, &models.User{}, &models.DonateDomainLedger{}, &models.DonateRewardSettings{}, &models.DonateAccount{}, &models.DonateViolation{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureDonatePoolSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a := models.DonateDomainLedger{UserID: 1, Domain: "example.com", Status: models.DonateLedgerExitedUser, RewardEligible: true, QualifiedAt: &now}
+	if err := db.Create(&a).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureDonatePoolSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	b := models.DonateDomainLedger{UserID: 2, Domain: a.Domain, Status: models.DonateLedgerActive, RewardEligible: true, QualifiedAt: &now}
+	if err := db.Create(&b).Error; err == nil {
+		t.Fatal("second qualification accepted")
+	}
+	b.RewardEligible = false
+	if err := db.Create(&b).Error; err != nil {
+		t.Fatalf("growth-only entry rejected: %v", err)
+	}
+	c := models.DonateDomainLedger{UserID: 3, Domain: a.Domain, Status: models.DonateLedgerActive}
+	if err := db.Create(&c).Error; err == nil {
+		t.Fatal("overlapping active donation accepted")
 	}
 }

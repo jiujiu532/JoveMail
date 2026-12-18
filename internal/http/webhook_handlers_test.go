@@ -88,6 +88,25 @@ func TestWebhookManagementIsSessionOnlyAndSecretOneTime(t *testing.T) {
 	}
 }
 
+func TestWebhookTestRejectsDisabledSite(t *testing.T) {
+	db := httpTestDB(t)
+	owner := createShareTestUser(t, db, "disabled-site@example.test")
+	endpoint := models.WebhookEndpoint{OwnerID: owner.ID, Enabled: true, URL: "https://example.test/hook", Name: "site"}
+	if err := db.Create(&endpoint).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouterWithConfig(t, db, func(cfg *config.Config) { cfg.WebhooksEnabled = false })
+	headers := cookieHeaders(loginShareTestUser(t, router, owner.Email).Result().Cookies())
+	response := perform(router, http.MethodPost, "/api/webhooks/"+uintPath(endpoint.ID)+"/test", nil, headers)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "webhooks disabled") {
+		t.Fatalf("disabled site = %d: %s", response.Code, response.Body.String())
+	}
+	var count int64
+	if err := db.Model(&models.WebhookDelivery{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("queued %d deliveries: %v", count, err)
+	}
+}
+
 func TestWebhookScopeConfigurationRequiresOwnership(t *testing.T) {
 	db := httpTestDB(t)
 	owner := createShareTestUser(t, db, "scope-owner@example.test")
@@ -334,7 +353,7 @@ func TestAdminWebhookGlobalManagement(t *testing.T) {
 	if deliveryPage.Total != 1 || len(deliveryPage.Items) != 1 || deliveryPage.Items[0].EndpointID != ownerWebhook.ID {
 		t.Fatalf("admin global deliveries should show owner webhook delivery: %+v", deliveryPage)
 	}
-	if deliveryPage.Items[0].ResponseBody != "" || deliveryPage.Items[0].Error != "" {
+	if strings.Contains(deliveries.Body.String(), `"response_body"`) || deliveryPage.Items[0].Error != "" {
 		t.Fatalf("admin global deliveries should redact response details: %+v", deliveryPage.Items[0])
 	}
 

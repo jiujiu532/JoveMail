@@ -2,13 +2,177 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+
+	"gorm.io/gorm"
 )
+
+func TestRemovedMailboxRoutesDoNotConsumeQuota(t *testing.T) {
+	db := httpTestDB(t)
+	owner := createShareTestUser(t, db, "removed-routes@example.test")
+	service := auth.APIKeyService{DB: db}
+	key, plain, err := service.CreateFor(&owner.ID, "route-test", 20, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(&Handler{DB: db, APIKeys: service})
+	for _, route := range router.Routes() {
+		for _, prefix := range []string{"/api/public-sources", "/api/admin/public-sources", "/api/public-catalog", "/api/public-mail"} {
+			if strings.HasPrefix(route.Path, prefix) {
+				t.Errorf("unexpected route %s %s", route.Method, route.Path)
+			}
+		}
+	}
+	for _, req := range []struct{ method, path string }{
+		{http.MethodGet, "/api/public-sources"},
+		{http.MethodPut, "/api/public-sources/test/credential"},
+		{http.MethodPatch, "/api/admin/public-sources/test"},
+		{http.MethodPost, "/api/public-catalog/purchase"},
+		{http.MethodGet, "/api/public-mailboxes"},
+		{http.MethodDelete, "/api/public-mailboxes/1"},
+		{http.MethodGet, "/api/public-mail"},
+		{http.MethodGet, "/api/public-mail/next"},
+		{http.MethodGet, "/api/public-mail/messages/test"},
+	} {
+		resp := perform(router, req.method, req.path, nil, map[string]string{"X-API-Key": plain})
+		if resp.Code != http.StatusNotFound {
+			t.Errorf("%s %s = %d, want 404", req.method, req.path, resp.Code)
+		}
+	}
+	if n := countFirstPartyMailboxes(t, db); n != 0 {
+		t.Errorf("removed routes created %d domain mailboxes", n)
+	}
+	if err := db.First(key, key.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&owner, owner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if key.TotalUsed != 0 || key.UsedToday != 0 || owner.MonthUsed != 0 || owner.UsedToday != 0 {
+		t.Errorf("removed routes consumed quota: key=%d/%d owner=%d/%d", key.TotalUsed, key.UsedToday, owner.MonthUsed, owner.UsedToday)
+	}
+	var logs int64
+	if err := db.Model(&models.APIUsageLog{}).Where("api_key_id = ?", key.ID).Count(&logs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if logs != 0 {
+		t.Errorf("removed routes wrote %d usage logs", logs)
+	}
+}
+
+func mailPlaneAdminSession(t *testing.T, db *gorm.DB) (http.Handler, map[string]string) {
+	t.Helper()
+	admin := models.User{Email: "supply@example.test", Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminSupply}, Enabled: true, EmailVerified: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	h, _ := domainPurchaseTestHandler(t, db)
+	headers := purchaseSessionHeaders(t, h, admin)
+	headers["Sec-Fetch-Site"] = "same-origin"
+	return NewRouter(h), headers
+}
+
+func TestMailPlanesRejectUnrepresentableRanges(t *testing.T) {
+	db := httpTestDB(t)
+	router, headers := mailPlaneAdminSession(t, db)
+	const maxCount, maxHours = 2147483647, 2562047
+	read := func() mailPlaneSettingsDTO {
+		t.Helper()
+		res := perform(router, http.MethodGet, "/api/mail-planes", nil, headers)
+		var out testEnvelope[mailPlaneSettingsDTO]
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &out) != nil {
+			t.Fatalf("get settings = %d", res.Code)
+		}
+		return out.Data
+	}
+	before := read()
+	for _, body := range []map[string]any{
+		{"domain_ttl_min_hours": maxHours + 1, "domain_ttl_max_hours": maxHours + 1},
+		{"domain_buy_min": int64(maxCount + 1), "domain_buy_max": int64(maxCount + 1)},
+		{"advanced_buy_max": int64(maxCount + 1)},
+		{"families": []mailPlaneFamilyDTO{{Family: "outlook", ReclaimHours: maxHours + 1}}},
+	} {
+		body["domain_enabled"] = false
+		res := perform(router, http.MethodPatch, "/api/admin/mail-planes", body, headers)
+		if res.Code != 400 || !reflect.DeepEqual(read(), before) {
+			t.Errorf("invalid range %v: status=%d, want 400 with no changes", body, res.Code)
+		}
+	}
+	valid := map[string]any{"domain_buy_max": maxCount, "advanced_buy_max": maxCount, "domain_ttl_max_hours": maxHours,
+		"families": []mailPlaneFamilyDTO{{Family: "outlook", ReclaimHours: maxHours}}}
+	res := perform(router, http.MethodPatch, "/api/admin/mail-planes", valid, headers)
+	got := read()
+	if res.Code != 200 || got.DomainBuyMax != maxCount || got.AdvancedBuyMax != maxCount || got.DomainTTLMaxHours != maxHours {
+		t.Fatalf("legal upper bounds: status=%d settings=%+v", res.Code, got)
+	}
+	for _, row := range got.Families {
+		if row.Family == "outlook" && row.ReclaimHours == maxHours {
+			return
+		}
+	}
+	t.Fatal("legal lease duration not saved")
+}
+
+func TestMailPlanesPatchReturnsDomainPrice(t *testing.T) {
+	db := httpTestDB(t)
+	router, headers := mailPlaneAdminSession(t, db)
+	request := func(method, path string, body any) mailPlaneSettingsDTO {
+		t.Helper()
+		resp := perform(router, method, path, body, headers)
+		var result testEnvelope[mailPlaneSettingsDTO]
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &result) != nil || !result.Success {
+			t.Fatalf("%s %s = %d %s", method, path, resp.Code, resp.Body.String())
+		}
+		return result.Data
+	}
+	check := func(buyMax int, cents int64) {
+		t.Helper()
+		patched := request(http.MethodPatch, "/api/admin/mail-planes", map[string]any{"domain_buy_max": buyMax, "domain_unit_cents": 99})
+		got := request(http.MethodGet, "/api/mail-planes", nil)
+		if patched.DomainUnitCents != cents || got.DomainUnitCents != cents {
+			t.Fatalf("domain_unit_cents: PATCH=%d GET=%d, want %d", patched.DomainUnitCents, got.DomainUnitCents, cents)
+		}
+		if got.DomainBuyMax != buyMax || !reflect.DeepEqual(patched, got) {
+			t.Fatalf("want matching settings with domain_buy_max=%d, PATCH=%+v GET=%+v", buyMax, patched, got)
+		}
+	}
+	check(8, 0)
+	if err := db.Create(&models.SystemBillingSettings{ID: 1, DomainUnitCents: 37}).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(9, 37)
+}
+
+func TestMailPlanesPricingFailureDoesNotSave(t *testing.T) {
+	db := httpTestDB(t)
+	router, headers := mailPlaneAdminSession(t, db)
+	if err := db.Callback().Query().Before("gorm:query").Register("test:pricing_failure", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*models.SystemBillingSettings); ok {
+			tx.AddError(errors.New("pricing read failed"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	get := perform(router, http.MethodGet, "/api/mail-planes", nil, headers)
+	patch := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{"domain_enabled": false}, headers)
+	if get.Code != http.StatusInternalServerError || patch.Code != http.StatusInternalServerError {
+		t.Errorf("pricing failure: GET=%d PATCH=%d, want 500 for both", get.Code, patch.Code)
+	}
+	var saved models.SystemMailPlaneSettings
+	if err := db.First(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !saved.DomainEnabled {
+		t.Error("PATCH disabled the domain plane despite pricing failure")
+	}
+}
 
 func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	db := httpTestDB(t)
@@ -16,7 +180,7 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "planes-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "planes-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminSupply}, Enabled: true, EmailVerified: true}
 	user := models.User{Email: "planes-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -99,8 +263,13 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	if err := json.Unmarshal(status.Body.Bytes(), &planes); err != nil {
 		t.Fatal(err)
 	}
-	if !planes.Data.DomainEnabled || !planes.Data.AdvancedEnabled || !planes.Data.PublicEnabled {
+	if !planes.Data.DomainEnabled || !planes.Data.AdvancedEnabled {
 		t.Fatalf("default planes = %+v, want all enabled", planes.Data)
+	}
+	for _, field := range []string{"public_enabled", "public_buy_", "public_ttl_"} {
+		if strings.Contains(status.Body.String(), field) {
+			t.Errorf("mail-planes still returns %q", field)
+		}
 	}
 	if planes.Data.AdvancedBuyMin != 1 || planes.Data.AdvancedBuyMax != 20 {
 		t.Fatalf("default buy range = %d-%d, want 1-20", planes.Data.AdvancedBuyMin, planes.Data.AdvancedBuyMax)
@@ -150,6 +319,11 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 		t.Fatalf("admin patch mail-planes = %d: %s", patched.Code, patched.Body.String())
 	}
 
+	noRate := perform(router, http.MethodGet, "/api/advanced-catalog", nil, userHeaders)
+	if err := json.Unmarshal(noRate.Body.Bytes(), &catalog); err != nil || len(catalog.Data.Items) != 1 || catalog.Data.Items[0].SellEnabled || catalog.Data.Items[0].Available != 0 {
+		t.Fatalf("unpriced rental offered: %s", noRate.Body.String())
+	}
+	setRentalPrice(t, db, 50)
 	sold := perform(router, http.MethodGet, "/api/advanced-catalog", nil, userHeaders)
 	if sold.Code != http.StatusOK {
 		t.Fatalf("sold catalog = %d: %s", sold.Code, sold.Body.String())
@@ -222,7 +396,7 @@ func TestGenerateEmailRejectedWhenDomainPlaneDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "domplane-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "domplane-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminSupply}, Enabled: true, EmailVerified: true}
 	user := models.User{Email: "domplane-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -248,7 +422,7 @@ func TestGenerateEmailRejectedWhenDomainPlaneDisabled(t *testing.T) {
 	userHeaders := sessionHeaders(userLogin)
 
 	// 默认 domain_enabled = true 时正常生成。
-	first := perform(router, http.MethodPost, "/api/generate-email", map[string]any{"domain": "plane-guard.test"}, userHeaders)
+	first := perform(router, http.MethodPost, "/api/generate-email", map[string]any{"terms_version": domainTermsVersion, "domain": "plane-guard.test"}, userHeaders)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("enabled generate-email = %d: %s", first.Code, first.Body.String())
 	}
@@ -258,7 +432,7 @@ func TestGenerateEmailRejectedWhenDomainPlaneDisabled(t *testing.T) {
 	if disable.Code != http.StatusOK {
 		t.Fatalf("disable domain plane = %d: %s", disable.Code, disable.Body.String())
 	}
-	blocked := perform(router, http.MethodPost, "/api/generate-email", map[string]any{"domain": "plane-guard.test"}, userHeaders)
+	blocked := perform(router, http.MethodPost, "/api/generate-email", map[string]any{"terms_version": domainTermsVersion, "domain": "plane-guard.test"}, userHeaders)
 	if blocked.Code != http.StatusConflict {
 		t.Fatalf("disabled generate-email = %d: %s, want 409", blocked.Code, blocked.Body.String())
 	}

@@ -382,6 +382,42 @@ func TestEnsureRemoteSafetySchemaKeepsDifferentAccessGenerations(t *testing.T) {
 	assertIndex(t, database, "messages", "idx_messages_remote_provider_key")
 }
 
+func TestAutoMigrateMailPlanes(t *testing.T) {
+	db, err := Open(config.Config{DatabaseDriver: "sqlite", DatabaseURL: "file::memory:?cache=private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeGormDB(t, db)
+	for pass := 1; pass <= 2; pass++ {
+		if err := AutoMigrate(db); err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range []string{"public_mailboxes", "public_source_settings", "public_user_credentials"} {
+			if db.Migrator().HasTable(table) {
+				t.Errorf("migration %d created %s", pass, table)
+			}
+		}
+		for table, columns := range map[string][]string{
+			"messages":                   {"public_mailbox_id"},
+			"users":                      {"public_box_today", "public_box_date"},
+			"system_mail_plane_settings": {"public_enabled", "public_buy_min", "public_buy_max", "public_ttl_min_hours", "public_ttl_max_hours"},
+		} {
+			for _, column := range columns {
+				if db.Migrator().HasColumn(table, column) {
+					t.Errorf("migration %d created %s.%s", pass, table, column)
+				}
+			}
+		}
+		settings, err := EnsureSystemMailPlaneSettings(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !settings.DomainEnabled || !settings.AdvancedEnabled || !db.Migrator().HasColumn("users", "public_mailbox_today") {
+			t.Fatalf("migration %d lost mail settings or public domain counters", pass)
+		}
+	}
+}
+
 func TestAutoMigrateCreatesIntegrityConstraints(t *testing.T) {
 	database, err := Open(config.Config{
 		DatabaseDriver: "sqlite",

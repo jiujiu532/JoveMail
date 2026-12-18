@@ -2,7 +2,6 @@ package quota
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -12,16 +11,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// resolutionContext 是一次上限解析的载荷：user 行 + plan/override 折算后的
-// 配额表 + 全局公开邮箱日额度帽。enforcement 路径复用它避免重复查询。
+// resolutionContext 保存同一账号的整档与覆盖结果。
 type resolutionContext struct {
-	user        *models.User
-	quotaMap    map[Dimension]int64
-	settingsCap int64 // SystemQuotaSettings.UserDailyPublicMailboxLimit；0=不限
+	user     *models.User
+	quotaMap map[Dimension]int64
 }
 
 // Resolve 计算用户全部维度的有效配额视图（含 Used 统计）。
-// 角色豁免不在包内收敛：调用方维持既有 admin 分支，行为与现状等价。
+// Root 豁免由调用方判断，普通管理员依照有效额度执行。
 func Resolve(db *gorm.DB, userID uint) ([]Effective, error) {
 	ctx, err := loadResolutionContext(db, userID, time.Now())
 	if err != nil {
@@ -59,40 +56,27 @@ func loadResolutionContext(db *gorm.DB, userID uint, now time.Time) (*resolution
 	if err != nil {
 		return nil, err
 	}
-	settingsCap, err := loadPublicMailboxSettingsCap(db)
-	if err != nil {
-		return nil, err
-	}
-	return &resolutionContext{user: &user, quotaMap: quotaMap, settingsCap: settingsCap}, nil
+	return &resolutionContext{user: &user, quotaMap: quotaMap}, nil
 }
 
 // effectiveQuotaMap 折算有效上限（handler 禁止直读 plans / grants / overrides）。
 //
-// 顺序：付费来源每维 max（支付单槽 + CDK plan grant + 捐域 plan grant，不把 free
-// 混进 max；全空才回落 free）→ 非 storage CDK addon 相加 → 捐域 quota_delta 相加
-// → override 盖维。storage extra 故意留在 dimensionLimit 之后。
+// 先选最高有效整档，再叠加有限维度的赠额与单人覆盖。存储加油包保留原有后置逻辑。
 func effectiveQuotaMap(db *gorm.DB, user *models.User, now time.Time) (map[Dimension]int64, error) {
-	paid, err := loadPaidPlanQuotaMaps(db, user, now)
+	plan, _, err := MembershipAt(db, user, now)
 	if err != nil {
 		return nil, err
 	}
-	base := map[Dimension]int64{}
-	if len(paid) > 0 {
-		base = maxPaidQuotaMaps(paid)
-	} else {
-		plan, err := effectivePlan(db, user, now)
-		if err != nil {
-			return nil, err
-		}
-		if plan != nil {
-			parsed, err := parsePlanQuotaMap(plan)
-			if err != nil {
-				return nil, err
-			}
-			base = parsed
-		}
+	base, err := parsePlanQuotaMap(plan)
+	if err != nil {
+		return nil, err
 	}
 
+	if user.Enabled && user.Role == models.UserRoleAdmin && !IsRoot(user) {
+		if err := applyAdminFloor(db, base); err != nil {
+			return nil, err
+		}
+	}
 	if err := applyUnexpiredAddonGrants(db, user.ID, now, base); err != nil {
 		return nil, err
 	}
@@ -101,104 +85,45 @@ func effectiveQuotaMap(db *gorm.DB, user *models.User, now time.Time) (map[Dimen
 	}
 
 	var overrides []models.UserQuotaOverride
-	if err := db.Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", user.ID, now).Find(&overrides).Error; err != nil {
+	if err := db.Where("user_id = ?", user.ID).Find(&overrides).Error; err != nil {
 		return nil, fmt.Errorf("quota: load overrides for user %d: %w", user.ID, err)
 	}
 	for _, override := range overrides {
 		dim := Dimension(override.Dimension)
-		if IsValid(dim) {
+		if IsValid(dim) && OverrideActiveAt(override, now) {
 			base[dim] = override.Limit
 		}
 	}
 	return base, nil
 }
 
-func loadPaidPlanQuotaMaps(db *gorm.DB, user *models.User, now time.Time) ([]map[Dimension]int64, error) {
-	var maps []map[Dimension]int64
-	appendPaid := func(plan *models.Plan) error {
-		if plan == nil || plan.Code == models.PlanCodeFree {
-			return nil
-		}
-		parsed, err := parsePlanQuotaMap(plan)
-		if err != nil {
-			return err
-		}
-		maps = append(maps, parsed)
-		return nil
-	}
-
-	if user.PlanID != nil && (user.PlanExpiresAt == nil || user.PlanExpiresAt.After(now)) {
-		plan, err := loadPlanByID(db, *user.PlanID)
-		if err != nil {
-			return nil, err
-		}
-		if err := appendPaid(plan); err != nil {
-			return nil, err
-		}
-	}
-
-	if db.Migrator().HasTable(&models.UserPlanGrant{}) {
-		var grants []models.UserPlanGrant
-		if err := db.Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", user.ID, now).Find(&grants).Error; err != nil {
-			return nil, fmt.Errorf("quota: load plan grants for user %d: %w", user.ID, err)
-		}
-		for _, grant := range grants {
-			plan, err := loadPlanByID(db, grant.PlanID)
-			if err != nil {
-				return nil, err
-			}
-			if err := appendPaid(plan); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	if db.Migrator().HasTable(&models.DonateRewardGrant{}) {
-		var grants []models.DonateRewardGrant
-		if err := db.Where("user_id = ? AND kind = ? AND (expires_at IS NULL OR expires_at > ?)", user.ID, models.DonateRewardKindPlan, now).Find(&grants).Error; err != nil {
-			return nil, fmt.Errorf("quota: load donate plan grants for user %d: %w", user.ID, err)
-		}
-		for _, grant := range grants {
-			if grant.PlanID == nil {
-				continue
-			}
-			plan, err := loadPlanByID(db, *grant.PlanID)
-			if err != nil {
-				return nil, err
-			}
-			if err := appendPaid(plan); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return maps, nil
+// OverrideActiveAt 按绝对时刻判断个人覆盖，避免 SQLite 对不同时区的时间文本按字典序比较。
+func OverrideActiveAt(override models.UserQuotaOverride, now time.Time) bool {
+	return override.ExpiresAt == nil || override.ExpiresAt.After(now)
 }
 
-func maxPaidQuotaMaps(maps []map[Dimension]int64) map[Dimension]int64 {
-	out := map[Dimension]int64{}
-	if len(maps) == 0 {
-		return out
+// 管理员保底仅借用本站 Plus 的基础数量和调用配额，不授予该套餐或消费权限。
+// 只提高已有有限数量，缺键、无限和更高的个人权益保持原值。个人覆盖在保底后生效。
+func applyAdminFloor(db *gorm.DB, base map[Dimension]int64) error {
+	var plus models.Plan
+	res := db.Select("id", "quota_json").Where("code = ? AND is_active = ?", models.PlanCodePlus, true).Limit(1).Find(&plus)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return res.Error
 	}
-	for _, dim := range AllDimensions() {
-		unlimited := false
-		best := int64(0)
-		seen := false
-		for _, item := range maps {
-			value := item[dim]
-			if value <= 0 {
-				unlimited = true
-				break
-			}
-			if !seen || value > best {
-				best = value
-				seen = true
-			}
-		}
-		if !unlimited && seen {
-			out[dim] = best
+	floor, err := parsePlanQuotaMap(&plus)
+	if err != nil {
+		return err
+	}
+	for _, dim := range []Dimension{
+		DimMailboxesTotal, DimDomainMailboxDaily, DimDomainMailboxBatch, DimDomains, DimRemoteConnections,
+		DimAdvancedLeaseTotal, DimAdvancedLeaseDaily, DimAdvancedLeaseBatch, DimAPIKeys, DimAPICallDaily, DimAPICallMonthly,
+		DimWebhooks, DimWebhookDeliveriesDaily, DimShareLinks,
+	} {
+		if base[dim] > 0 && floor[dim] > base[dim] {
+			base[dim] = floor[dim]
 		}
 	}
-	return out
+	return nil
 }
 
 func applyUnexpiredAddonGrants(db *gorm.DB, userID uint, now time.Time, base map[Dimension]int64) error {
@@ -237,18 +162,6 @@ func applyUnexpiredDonateQuotaDeltas(db *gorm.DB, userID uint, now time.Time, ba
 	return nil
 }
 
-func loadPlanByID(db *gorm.DB, id uint) (*models.Plan, error) {
-	var plan models.Plan
-	err := db.First(&plan, "id = ?", id).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("quota: load plan %d: %w", id, err)
-	}
-	return &plan, nil
-}
-
 func parsePlanQuotaMap(plan *models.Plan) (map[Dimension]int64, error) {
 	out := map[Dimension]int64{}
 	if plan == nil {
@@ -267,57 +180,10 @@ func parsePlanQuotaMap(plan *models.Plan) (map[Dimension]int64, error) {
 	return out, nil
 }
 
-// effectivePlan 解析用户当前生效 plan：指派且未过期 → 该 plan；
-// 否则回落 free；free 行缺失返回 nil（配额全 0=无限）。
-// 指派套餐已下架（is_active=false）时继续生效：下架语义是「停售不停权」，
-// 付费用户在有效期内的配额不随 admin 下架静默缩水（qa P0：付费后回落 Free）。
-// 套餐行被删除才视为指派失效回落 free。
-func effectivePlan(db *gorm.DB, user *models.User, now time.Time) (*models.Plan, error) {
-	if user.PlanID != nil && (user.PlanExpiresAt == nil || user.PlanExpiresAt.After(now)) {
-		var plan models.Plan
-		err := db.First(&plan, "id = ?", *user.PlanID).Error
-		if err == nil {
-			return &plan, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("quota: load plan %d: %w", *user.PlanID, err)
-		}
-	}
-	var free models.Plan
-	err := db.First(&free, "code = ?", models.PlanCodeFree).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("quota: load free plan: %w", err)
-	}
-	return &free, nil
-}
-
-// loadPublicMailboxSettingsCap 只读取全局公开邮箱日额度帽（SystemQuotaSettings
-// 单例行）；行缺失视为 0（不限），不做写放大。
-func loadPublicMailboxSettingsCap(db *gorm.DB) (int64, error) {
-	var settings models.SystemQuotaSettings
-	err := db.First(&settings).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("quota: load system quota settings: %w", err)
-	}
-	return settings.UserDailyPublicMailboxLimit, nil
-}
-
-// dimensionLimit 折算单个维度的最终上限，叠加两类遗留帽：
-//   - public_mailbox_daily = min(plan/override, SystemQuotaSettings 帽)
-//     （gap-matrix §4.2：SystemQuotaSettings × plan 取 min，保留现语义）
-//   - api_call_daily = min(plan/override, 遗留 user.DailyLimit>0)
-//     （admin 手工设置的 per-user 日额度继续生效）
+// 源域名不再有独立日限。既有个人 API 日限仍是额外上限。
 func dimensionLimit(ctx *resolutionContext, dim Dimension) int64 {
 	limit := ctx.quotaMap[dim]
 	switch dim {
-	case DimPublicMailboxDaily:
-		return minPositive(limit, ctx.settingsCap)
 	case DimAPICallDaily:
 		return minPositive(limit, ctx.user.DailyLimit)
 	default:
@@ -347,11 +213,6 @@ func effectiveFor(db *gorm.DB, ctx *resolutionContext, dim Dimension) (Effective
 func usedFor(db *gorm.DB, ctx *resolutionContext, dim Dimension, now time.Time) (int64, error) {
 	user := ctx.user
 	switch dim {
-	case DimPublicMailboxDaily:
-		if user.PublicMailboxDate != now.Local().Format("2006-01-02") {
-			return 0, nil
-		}
-		return user.PublicMailboxToday, nil
 	case DimAPICallDaily:
 		if user.LastUsedAt == nil || !localday.Same(*user.LastUsedAt, now) {
 			return 0, nil
@@ -383,19 +244,10 @@ func usedFor(db *gorm.DB, ctx *resolutionContext, dim Dimension, now time.Time) 
 		return CountActiveUnexpiredLeases(db, user.ID, now)
 	case DimAdvancedLeaseDaily:
 		return UsedAdvancedLeaseDaily(user, now), nil
-	case DimPublicBoxTotal:
-		if !db.Migrator().HasTable(&models.PublicMailbox{}) {
-			return 0, nil
-		}
-		return CountUnexpiredPublicBoxes(db, user.ID, now)
-	case DimPublicBoxDaily:
-		return UsedPublicBoxDaily(user, now), nil
 	case DimDomainRPS:
 		return UsedDomainRPS(user, now), nil
 	case DimAdvancedRPS:
 		return UsedAdvancedRPS(user, now), nil
-	case DimPublicRPS:
-		return UsedPublicRPS(user, now), nil
 	case DimAPIKeys:
 		return countOwner(db, &models.APIKey{}, user.ID)
 	case DimWebhooks:

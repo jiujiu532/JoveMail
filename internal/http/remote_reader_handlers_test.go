@@ -29,6 +29,15 @@ func newRemoteHandlerTest(t *testing.T) (*Handler, *models.User, *models.User) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := db.AutoMigrate(
 		&models.User{},
 		&models.RemotePool{},
@@ -99,7 +108,9 @@ func seedAssignedPoolConnection(t *testing.T, h *Handler, inventoryOwner, assign
 	if err := h.DB.Create(&conn).Error; err != nil {
 		t.Fatal(err)
 	}
+	end := time.Now().Add(time.Hour)
 	assignment := models.RemotePoolAssignment{
+		ExpiresAt:          &end,
 		PoolID:             pool.ID,
 		RemoteConnectionID: conn.ID,
 		UserID:             assignee.ID,
@@ -154,6 +165,67 @@ func TestPoolAssigneeConnectionListIncludesLeaseExpiry(t *testing.T) {
 	}
 	if item.ExpiresAt.Unix() != expires.Unix() {
 		t.Fatalf("expires_at=%v want %v", item.ExpiresAt, expires)
+	}
+}
+
+func TestPoolConnectionListRechecksLeaseAfterLookup(t *testing.T) {
+	for _, scenario := range []string{"returned", "other user", "new generation"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, owner, user := newRemoteHandlerTest(t)
+			_, original := seedAssignedPoolConnection(t, h, owner, user, models.RemoteConnection{
+				ProviderKind: "microsoft_graph", Address: "rented@example.test",
+			}, 1)
+			mine := models.RemoteConnection{OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "own@example.test"}
+			if err := h.DB.Create(&mine).Error; err != nil {
+				t.Fatal(err)
+			}
+			// 模拟读取连接与补取租约之间发生归还或交接。
+			read := false
+			if err := h.DB.Callback().Query().After("gorm:query").Register("test:lease_change", func(tx *gorm.DB) {
+				rows, ok := tx.Statement.Dest.(*[]models.RemotePoolAssignment)
+				if !ok || len(*rows) != 1 {
+					return
+				}
+				read = true
+				switch scenario {
+				case "returned":
+					*rows = nil
+				case "other user":
+					(*rows)[0].UserID = owner.ID
+				case "new generation":
+					(*rows)[0].Generation++
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, recorder := remoteContext(http.MethodGet, "/?family=outlook", nil, user)
+			h.listRemoteConnections(ctx)
+			var result testEnvelope[[]remoteConnectionDTO]
+			if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil || recorder.Code != http.StatusOK || !read {
+				t.Fatalf("list connections: status=%d read=%v err=%v", recorder.Code, read, err)
+			}
+			if len(result.Data) != 1 || result.Data[0].ID != mine.ID || result.Data[0].ExpiresAt != nil {
+				t.Errorf("only self-bound connection should remain, got %d rows", len(result.Data))
+			}
+
+			read = false
+			ctx, recorder = remoteContext(http.MethodGet, "/api/remote-mail/accounts?family=outlook", nil, nil)
+			ctx.Set(apiKeyUserContext, user)
+			ctx.Set(apiKeyContext, &models.APIKey{OwnerID: &user.ID, Scope: models.APIKeyScope{
+				ConnectionIDs: []uint{mine.ID}, AssignmentIDs: []uint{original.ID},
+			}})
+			h.listRemoteMailAccounts(ctx)
+			var accounts testEnvelope[struct {
+				Accounts []remoteConnectionDTO `json:"accounts"`
+				Total    int                   `json:"total"`
+			}]
+			if err := json.Unmarshal(recorder.Body.Bytes(), &accounts); err != nil || recorder.Code != http.StatusOK || !read {
+				t.Fatalf("list delegated accounts: status=%d read=%v err=%v", recorder.Code, read, err)
+			}
+			if accounts.Data.Total != 1 || len(accounts.Data.Accounts) != 1 || accounts.Data.Accounts[0].ID != mine.ID {
+				t.Errorf("unexpected delegated accounts: total=%d rows=%d", accounts.Data.Total, len(accounts.Data.Accounts))
+			}
+		})
 	}
 }
 

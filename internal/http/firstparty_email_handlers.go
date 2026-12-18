@@ -6,23 +6,28 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"jovemail/internal/mailhtml"
+	"jovemail/internal/messagekit"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type generateEmailRequest struct {
-	Prefix      string          `json:"prefix"`
-	Domain      string          `json:"domain"`
-	AddressType string          `json:"address_type"`
-	Subdomain   string          `json:"subdomain"`
-	Share       json.RawMessage `json:"share"`
+	TermsVersion      string          `json:"terms_version"`
+	ExpectedUnitCents *int64          `json:"expected_unit_cents"`
+	Prefix            string          `json:"prefix"`
+	Domain            string          `json:"domain"`
+	AddressType       string          `json:"address_type"`
+	Subdomain         string          `json:"subdomain"`
+	Share             json.RawMessage `json:"share"`
 }
 
 type generateEmailShareOptions struct {
@@ -59,21 +64,6 @@ func (h *Handler) generateEmail(c *gin.Context) {
 	if !allowed {
 		return
 	}
-	// 域名邮箱平面关闭时拒绝生成新地址（无表时跳过，兼容精简单测库）。
-	if h.DB != nil && h.DB.Migrator().HasTable(&models.SystemMailPlaneSettings{}) {
-		settings, _, err := h.loadMailPlaneSettings()
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if !settings.DomainEnabled {
-			fail(c, http.StatusConflict, "domain plane is disabled")
-			return
-		}
-	}
-	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
-		return
-	}
 	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
 		return
 	}
@@ -85,6 +75,10 @@ func (h *Handler) generateEmail(c *gin.Context) {
 	shareOptions, err := parseGenerateEmailShareOptions(input.Share)
 	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if shareOptions.Enabled && actor.APIKey != nil && !actor.APIKey.Scope.Allows("generateShare") {
+		fail(c, http.StatusForbidden, "mailbox sharing not delegated")
 		return
 	}
 	target, err := h.generateEmailTarget(input, actor)
@@ -114,12 +108,14 @@ func (h *Handler) generateEmail(c *gin.Context) {
 			local = randomLocal()
 		}
 		email := local + "@" + target.Host
-		host := target.Host
 		var existing models.Mailbox
 		err := h.DB.Where("email = ?", email).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if !h.requirePurchaseConsent(c, "domain", input.TermsVersion) {
+				return
+			}
 			// share 额度耗尽只降级为「生成邮箱但不创建分享」，不阻断邮箱本身。
-			if shareOptions.Enabled && !actor.isAdmin() && !h.quotaDimensionAllowedQuiet(ownerID, quota.DimShareLinks) {
+			if shareOptions.Enabled && !actor.quotaExemptSession() && !h.quotaDimensionAllowedQuiet(ownerID, quota.DimShareLinks) {
 				shareOptions = generateEmailShareOptions{}
 			}
 			shareDraft, err := newPendingMailboxShare(shareOptions)
@@ -127,7 +123,7 @@ func (h *Handler) generateEmail(c *gin.Context) {
 				fail(c, http.StatusInternalServerError, err.Error())
 				return
 			}
-			mailbox, link, err := h.createMailboxWithAccounting(ownerID, d, email, local, host, target.RequireWildcard, actor, shareDraft)
+			mailbox, link, err := h.createMailboxWithAccounting(c, ownerID, target, email, local, input.ExpectedUnitCents, actor, shareDraft)
 			if err != nil {
 				if isUniqueConstraintError(err) {
 					attempt++
@@ -138,17 +134,7 @@ func (h *Handler) generateEmail(c *gin.Context) {
 					local = ""
 					continue
 				}
-				var httpErr httpStatusError
-				if errors.As(err, &httpErr) {
-					fail(c, httpErr.Status, httpErr.Message)
-					return
-				}
-				var exhausted *quota.ErrQuotaExhausted
-				if errors.As(err, &exhausted) {
-					failQuota(c, exhausted)
-					return
-				}
-				fail(c, http.StatusInternalServerError, err.Error())
+				walletFailure(c, err)
 				return
 			}
 			h.audit("mailbox.create", actor.name(), email, "")
@@ -159,13 +145,13 @@ func (h *Handler) generateEmail(c *gin.Context) {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if existing.OwnerID == ownerID && existing.DomainID == d.ID {
+		if existing.OwnerID == ownerID && existing.DomainID == d.ID && !existing.ExpiredAt(time.Now()) {
 			var link *models.ShareLink
 			var token string
 			var accessKey string
 			if shareOptions.Enabled {
 				// 与新建路径同款降级：分享额度耗尽时照常返回既有邮箱，仅不带分享。
-				if !actor.isAdmin() && !h.quotaDimensionAllowedQuiet(ownerID, quota.DimShareLinks) {
+				if !actor.quotaExemptSession() && !h.quotaDimensionAllowedQuiet(ownerID, quota.DimShareLinks) {
 					shareOptions = generateEmailShareOptions{}
 				} else {
 					createdLink, createdToken, createdAccessKey, err := h.createMailboxShare(existing, shareOptions.ExpiresAt)
@@ -223,13 +209,13 @@ func (h *Handler) generateEmailTarget(input generateEmailRequest, actor *request
 		}, nil
 	}
 
-	d, err := h.selectWildcardDomainForActor(input.Domain, actor)
-	if err != nil {
-		return generateEmailTarget{}, err
-	}
 	subdomain := sanitizeSubdomainLabel(input.Subdomain)
 	if strings.TrimSpace(input.Subdomain) != "" && subdomain == "" {
 		return generateEmailTarget{}, fmt.Errorf("valid subdomain label required")
+	}
+	d, err := h.selectWildcardDomainForActor(input.Domain, subdomain, actor)
+	if err != nil {
+		return generateEmailTarget{}, err
 	}
 	if subdomain == "" {
 		subdomain = randomLocal()
@@ -371,7 +357,7 @@ func (h *Handler) listRecentEmails(c *gin.Context) {
 	}
 	var messages []models.Message
 	if err := baseQuery.Session(&gorm.Session{}).
-		Order("created_at desc").
+		Order("created_at desc, id desc").
 		Limit(limit).
 		Find(&messages).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -394,9 +380,6 @@ func (h *Handler) listRecentEmails(c *gin.Context) {
 func (h *Handler) listEmails(c *gin.Context) {
 	parts, d, allowed := h.authorizeInbox(c, c.Query("email"))
 	if !allowed {
-		return
-	}
-	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
 		return
 	}
 	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
@@ -422,7 +405,7 @@ func (h *Handler) listEmails(c *gin.Context) {
 		}
 		var messages []models.Message
 		if err := messageQuery.Session(&gorm.Session{}).
-			Order("created_at desc").
+			Order("created_at desc, id desc").
 			Limit(perPage).
 			Offset((page - 1) * perPage).
 			Find(&messages).Error; err != nil {
@@ -446,7 +429,7 @@ func (h *Handler) listEmails(c *gin.Context) {
 	limit := parseLimit(c.Query("limit"), 50, 200)
 	var messages []models.Message
 	if err := messageQuery.
-		Order("created_at desc").
+		Order("created_at desc, id desc").
 		Limit(limit).
 		Find(&messages).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -465,9 +448,6 @@ func (h *Handler) nextEmail(c *gin.Context) {
 	if !allowed {
 		return
 	}
-	if currentAPIKey(c) == nil && !h.consumeUserQuota(c) {
-		return
-	}
 	if !h.allowWalletRPS(c, walletRPSPlaneDomain) {
 		return
 	}
@@ -476,11 +456,11 @@ func (h *Handler) nextEmail(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	for attempt := 0; attempt < 5; attempt++ {
+	unread := messageQuery.Where("seen = ?", false).Session(&gorm.Session{})
+	const maxClaimRetries = 5
+	for attempt := 0; attempt <= maxClaimRetries; attempt++ {
 		var msg models.Message
-		err := messageQuery.Session(&gorm.Session{}).Where("seen = ?", false).
-			Order("created_at desc").
-			First(&msg).Error
+		err := unread.Order("created_at desc, id desc").First(&msg).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			ok(c, gin.H{"has_email": false, "message": nil})
 			return
@@ -489,9 +469,13 @@ func (h *Handler) nextEmail(c *gin.Context) {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		result := h.DB.Model(&models.Message{}).
-			Where("id = ? AND seen = ?", msg.ID, false).
-			Update("seen", true)
+		// 先备齐附件元数据，读取失败时保留未读状态；并发领取仍由条件更新裁决。
+		attachments, err := h.attachmentMetadataForMessage(msg.ID)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		result := unread.Where("id = ?", msg.ID).Update("seen", true)
 		if result.Error != nil {
 			fail(c, http.StatusInternalServerError, result.Error.Error())
 			return
@@ -501,16 +485,21 @@ func (h *Handler) nextEmail(c *gin.Context) {
 		}
 		msg.Seen = true
 		msg.HTMLContent = mailhtml.Sanitize(msg.HTMLContent)
-		attachments, err := h.attachmentMetadataForMessage(msg.ID)
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
 		// 白名单 DTO，禁止回显 raw_storage_key / owner_id 等内部字段。
 		ok(c, gin.H{"has_email": true, "message": webMessageDetail(msg, attachments)})
 		return
 	}
-	ok(c, gin.H{"has_email": false, "message": nil})
+	// 争抢失败不能证明已无未读。只复查授权范围内的 ID，不再尝试领取。
+	var remaining models.Message
+	err = unread.Select("id").Take(&remaining).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		ok(c, gin.H{"has_email": false, "message": nil})
+	case err != nil:
+		fail(c, http.StatusInternalServerError, err.Error())
+	default:
+		fail(c, http.StatusConflict, "email claim conflict, please retry")
+	}
 }
 
 func (h *Handler) getEmail(c *gin.Context) {
@@ -615,12 +604,45 @@ func (h *Handler) clearEmails(c *gin.Context) {
 	if !allowed {
 		return
 	}
+	actor := h.currentActor(c)
+	ids, supplied := c.GetQueryArray("mailbox_id")
+	var expected uint64
+	if supplied {
+		id, err := strconv.ParseUint(ids[0], 10, 63)
+		if len(ids) != 1 || err != nil {
+			fail(c, http.StatusBadRequest, "invalid mailbox_id")
+			return
+		}
+		expected = id
+	}
+	changed := errors.New("mailbox changed; refresh and confirm again")
 	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
-		messageQuery, err := h.scopeInboxMessages(tx.Model(&models.Message{}), h.currentActor(c), parts.Recipient, d)
+		// 建箱先锁域名；泛收没有可锁的邮箱行，也必须防止确认后转为实体。
+		var domain models.Domain
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&domain, d.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return changed
+			}
+			return err
+		}
+		owner, exists, err := messagekit.OwnerForRecipient(tx.Clauses(clause.Locking{Strength: "UPDATE"}), parts.Recipient, &domain)
 		if err != nil {
 			return err
 		}
+		ownerID, ok := actor.ownerID()
+		if !exists || !ok || owner.OwnerID != ownerID || !actor.allowsInbox(owner, &domain) {
+			return changed
+		}
+		// 只有未传编号的 API Key 沿用按地址操作；零值只匹配私域泛收。
+		var actual uint64
+		if owner.MailboxID != nil {
+			actual = uint64(*owner.MailboxID)
+		}
+		if (supplied || actor.APIKey == nil) && expected != actual {
+			return changed
+		}
+		messageQuery := h.scopeInboxMessagesForOwner(tx.Model(&models.Message{}), parts.Recipient, owner)
 		keys, err := collectMessageStorageKeys(tx, messageQuery)
 		if err != nil {
 			return err
@@ -631,6 +653,10 @@ func (h *Handler) clearEmails(c *gin.Context) {
 		}
 		return messageQuery.Unscoped().Delete(&models.Message{}).Error
 	}); err != nil {
+		if errors.Is(err, changed) {
+			fail(c, http.StatusConflict, changed.Error())
+			return
+		}
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -646,12 +672,17 @@ func (h *Handler) inboxStream(c *gin.Context) {
 	if !h.requireSameOriginSessionRead(c) {
 		return
 	}
-	parts, _, allowed := h.authorizeInboxForUser(c, c.Query("email"), user)
+	parts, d, allowed := h.authorizeInboxForUser(c, c.Query("email"), user)
 	if !allowed {
 		return
 	}
 	if h.Hub == nil {
 		fail(c, http.StatusServiceUnavailable, "inbox stream unavailable")
+		return
+	}
+	owner, found, err := h.messageOwnerForRecipient(parts.Recipient, d)
+	if err != nil || !found || owner.OwnerID != user.ID {
+		fail(c, http.StatusForbidden, "mailbox access denied")
 		return
 	}
 	ch, cancel := h.Hub.Subscribe(parts.Recipient)
@@ -676,7 +707,11 @@ func (h *Handler) inboxStream(c *gin.Context) {
 		case <-ticker.C:
 			fmt.Fprint(c.Writer, ": heartbeat\n\n")
 			flusher.Flush()
-		case event := <-ch:
+		case event, open := <-ch:
+			// 地址可以重新分配；已建立的流也必须仍然对应原邮箱。
+			if !open || !h.sameInboxSubscription(parts.Recipient, owner) {
+				return
+			}
 			c.SSEvent("message", event)
 			flusher.Flush()
 		}

@@ -250,20 +250,28 @@ func TestAPISkillMarkdownEndpoint(t *testing.T) {
 
 func TestAPIQuotaMiddleware(t *testing.T) {
 	db := httpTestDB(t)
+	owner := quotaEnforcementUser(t, db, "metered@example.test", nil, models.UserRoleUser)
 	router := testRouter(t, db)
-	service := auth.APIKeyService{DB: db}
-	_, plain, err := service.Create("one-shot", 1, 0)
+	key, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "one-shot", 1, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	headers := map[string]string{"X-API-Key": plain}
-	first := perform(router, http.MethodGet, "/api/health", nil, headers)
-	if first.Code != http.StatusOK {
-		t.Fatalf("first response = %d: %s", first.Code, first.Body.String())
+	for _, path := range []string{"/api/health", "/api/health", "/api/version"} {
+		if got := perform(router, http.MethodGet, path, nil, headers); got.Code != http.StatusOK {
+			t.Fatalf("public %s: %d", path, got.Code)
+		}
 	}
-	second := perform(router, http.MethodGet, "/api/health", nil, headers)
-	if second.Code != http.StatusTooManyRequests {
-		t.Fatalf("second response = %d: %s", second.Code, second.Body.String())
+	for _, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		if got := perform(router, http.MethodGet, "/api/mailboxes", nil, headers); got.Code != want {
+			t.Fatalf("mailboxes %d, want %d", got.Code, want)
+		}
+	}
+	if err := db.First(key, key.ID).Error; err != nil || key.TotalUsed != 1 {
+		t.Fatalf("key usage %d err %v", key.TotalUsed, err)
+	}
+	if err := db.First(&owner, owner.ID).Error; err != nil || owner.MonthUsed != 1 || owner.UsedToday != 1 {
+		t.Fatalf("owner usage %d/%d err %v", owner.MonthUsed, owner.UsedToday, err)
 	}
 }
 
@@ -291,7 +299,8 @@ func TestAPIKeyQueryParamCanBeEnabledForMigration(t *testing.T) {
 		cfg.AllowAPIKeyQueryParam = true
 	})
 	service := auth.APIKeyService{DB: db}
-	_, plain, err := service.Create("query-param", 20, 0)
+	owner := quotaEnforcementUser(t, db, "query@example.test", nil, models.UserRoleUser)
+	_, plain, err := service.CreateFor(&owner.ID, "query-param", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,13 +457,13 @@ func TestAdminAPIKeyManagementScopesToOwnKeys(t *testing.T) {
 	}
 }
 
-func TestAdminUserAPIKeysEndpointListsSearchesAndReveals(t *testing.T) {
+func TestAdminUserAPIKeysEndpointListsSearchesAndRejectsReveal(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	owner := models.User{Email: "owner@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -561,16 +570,13 @@ func TestAdminUserAPIKeysEndpointListsSearchesAndReveals(t *testing.T) {
 		t.Fatalf("expected non-recoverable reveal error: %s", hashOnlyReveal.Body.String())
 	}
 
-	// Legacy rows with stored plaintext remain revealable for migration window.
+	// 即使旧记录含有历史字段，也不允许后台代取。
 	if err := db.Model(&models.APIKey{}).Where("id = ?", deployKey.ID).Update("key_value", deployPlain).Error; err != nil {
 		t.Fatal(err)
 	}
 	reveal := perform(router, http.MethodPost, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys/"+strconv.Itoa(int(deployKey.ID))+"/reveal", map[string]any{}, headers)
-	if reveal.Code != http.StatusOK {
-		t.Fatalf("admin reveal user api key = %d: %s", reveal.Code, reveal.Body.String())
-	}
-	if !strings.Contains(reveal.Body.String(), deployPlain) {
-		t.Fatalf("admin reveal response did not include requested key: %s", reveal.Body.String())
+	if reveal.Code != http.StatusConflict || strings.Contains(reveal.Body.String(), deployPlain) {
+		t.Fatalf("administrative reveal must be rejected, got %d", reveal.Code)
 	}
 	wrongOwnerReveal := perform(router, http.MethodPost, "/api/admin/users/"+strconv.Itoa(int(owner.ID))+"/api-keys/"+strconv.Itoa(int(adminKey.ID))+"/reveal", map[string]any{}, headers)
 	if wrongOwnerReveal.Code != http.StatusNotFound {
@@ -626,6 +632,7 @@ func TestAPIKeyCanGenerateAndReadOwnedMailbox(t *testing.T) {
 	}
 	router := testRouter(t, db)
 	service := auth.APIKeyService{DB: db}
+	seedDomainConsent(t, db, owner.ID)
 	_, ownerPlain, err := service.CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -705,7 +712,7 @@ func TestAdminRegularStatsAreOwnerScopedAndAdminStatsStayGlobal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	other := models.User{Email: "other@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -974,7 +981,7 @@ func TestAdminAPIKeyRegularStatsAreOwnerScoped(t *testing.T) {
 		"api_keys":        1,
 		"mailboxes":       1,
 		"public_domains":  0,
-		"api_calls_today": 1,
+		"api_calls_today": 0, // 统计快照只包含此前完成的请求，本次在响应时结算。
 	})
 	var refreshed models.APIKey
 	if err := db.First(&refreshed, adminKey.ID).Error; err != nil {
@@ -1073,6 +1080,7 @@ func TestDeleteMailboxRemovesStoredMessagesBeforeAddressReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := auth.APIKeyService{DB: db}
+	seedDomainConsent(t, db, other.ID)
 	_, ownerPlain, err := service.CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1201,6 +1209,7 @@ func TestRecreatedMailboxDoesNotSeeLegacyUnownedMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := auth.APIKeyService{DB: db}
+	seedDomainConsent(t, db, owner.ID)
 	_, plain, err := service.CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1271,6 +1280,7 @@ func TestGenerateEmailUsesRootReadyForExplicitDomain(t *testing.T) {
 	}
 	router := testRouter(t, db)
 	service := auth.APIKeyService{DB: db}
+	seedDomainConsent(t, db, owner.ID)
 	_, ownerPlain, err := service.CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1341,6 +1351,7 @@ func TestGenerateEmailCreatesSubdomainMailbox(t *testing.T) {
 	}
 	router := testRouter(t, db)
 	service := auth.APIKeyService{DB: db}
+	seedDomainConsent(t, db, owner.ID)
 	_, plain, err := service.CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1418,6 +1429,7 @@ func TestGenerateEmailWildcardDomainInputAndRandomParent(t *testing.T) {
 	}
 	router := testRouter(t, db)
 	service := auth.APIKeyService{DB: db}
+	seedDomainConsent(t, db, owner.ID)
 	_, plain, err := service.CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1604,7 +1616,7 @@ func TestGenerateEmailWithoutDomainKeepsPublicOnlyDefault(t *testing.T) {
 	}
 }
 
-func TestPublicMailboxDailyQuotaDoesNotAffectPrivateDomain(t *testing.T) {
+func TestPublicDomainLegacyLimitDoesNotBlockEitherSource(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
@@ -1658,6 +1670,7 @@ func TestPublicMailboxDailyQuotaDoesNotAffectPrivateDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := testRouter(t, db)
+	seedDomainConsent(t, db, owner.ID)
 	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1675,7 +1688,7 @@ func TestPublicMailboxDailyQuotaDoesNotAffectPrivateDomain(t *testing.T) {
 		"prefix": "two",
 		"domain": "public-quota.test",
 	}, headers)
-	if secondPublic.Code != http.StatusTooManyRequests {
+	if secondPublic.Code != http.StatusCreated {
 		t.Fatalf("second public generate = %d: %s", secondPublic.Code, secondPublic.Body.String())
 	}
 	private := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
@@ -1689,12 +1702,12 @@ func TestPublicMailboxDailyQuotaDoesNotAffectPrivateDomain(t *testing.T) {
 	if err := db.First(&refreshed, owner.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if refreshed.PublicMailboxCreated != 1 || refreshed.PublicMailboxToday != 1 || refreshed.PrivateMailboxCreated != 1 {
-		t.Fatalf("mailbox counters public/today/private = %d/%d/%d, want 1/1/1", refreshed.PublicMailboxCreated, refreshed.PublicMailboxToday, refreshed.PrivateMailboxCreated)
+	if refreshed.PublicMailboxCreated != 2 || refreshed.PublicMailboxToday != 2 || refreshed.PrivateMailboxCreated != 1 || refreshed.DomainMailboxToday != 3 {
+		t.Fatalf("mailbox counters public/today/private = %d/%d/%d, want 2/2/1", refreshed.PublicMailboxCreated, refreshed.PublicMailboxToday, refreshed.PrivateMailboxCreated)
 	}
 }
 
-func TestUserDailyLimitAppliesOnlyToPublicMailboxCreation(t *testing.T) {
+func TestSessionDailyLimitIsSharedAcrossDomainSources(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
@@ -1709,7 +1722,8 @@ func TestUserDailyLimitAppliesOnlyToPublicMailboxCreation(t *testing.T) {
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
-	// DailyLimit 仍用于公开邮箱创建；session API 日额度也复用该字段。
+	// 两类来源共享建箱日限，会话不扣 API 调用。
+	quotaSeedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":2}`)
 	// 这里用较高 API 额度 + 公开邮箱日额度=1，验证公开邮箱限制不阻断私域创建。
 	owner := models.User{
 		Email:        "owner@example.com",
@@ -1763,35 +1777,39 @@ func TestUserDailyLimitAppliesOnlyToPublicMailboxCreation(t *testing.T) {
 	headers := map[string]string{"Cookie": strings.Join(cookies, "; "), "Sec-Fetch-Site": "same-origin"}
 
 	firstPublic := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "one",
-		"domain": "user-public-quota.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "one",
+		"domain":        "user-public-quota.test",
 	}, headers)
 	if firstPublic.Code != http.StatusCreated {
 		t.Fatalf("first public generate = %d: %s", firstPublic.Code, firstPublic.Body.String())
 	}
 	secondPublic := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "two",
-		"domain": "user-public-quota.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "two",
+		"domain":        "user-public-quota.test",
 	}, headers)
-	if secondPublic.Code != http.StatusTooManyRequests {
+	if secondPublic.Code != http.StatusCreated {
 		t.Fatalf("second public generate = %d: %s", secondPublic.Code, secondPublic.Body.String())
 	}
 	private := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "mine",
-		"domain": "user-private-quota.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "mine",
+		"domain":        "user-private-quota.test",
 	}, headers)
-	if private.Code != http.StatusCreated {
-		t.Fatalf("private generate after user public quota = %d: %s", private.Code, private.Body.String())
+	if private.Code != http.StatusTooManyRequests {
+		t.Fatalf("private generate after shared daily limit = %d: %s", private.Code, private.Body.String())
 	}
 }
 
-func TestAdminSessionBypassesPublicMailboxDailyQuota(t *testing.T) {
+func TestRootSessionBypassesDomainDailyQuota(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{
+	quotaSeedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":1}`)
+	admin := models.User{IsRoot: true,
 		Email:        "admin@example.com",
 		PasswordHash: hash,
 		Role:         models.UserRoleAdmin,
@@ -1842,14 +1860,15 @@ func TestAdminSessionBypassesPublicMailboxDailyQuota(t *testing.T) {
 	if err := json.Unmarshal(stats.Body.Bytes(), &statsPayload); err != nil {
 		t.Fatal(err)
 	}
-	if statsPayload.Data.PublicMailboxDailyLimit != 0 || statsPayload.Data.APIKeyPublicMailboxDailyLimit != 1 {
-		t.Fatalf("admin stats limits session/api-key = %d/%d, want 0/1", statsPayload.Data.PublicMailboxDailyLimit, statsPayload.Data.APIKeyPublicMailboxDailyLimit)
+	if statsPayload.Data.PublicMailboxDailyLimit != 0 || statsPayload.Data.APIKeyPublicMailboxDailyLimit != 0 {
+		t.Fatalf("admin stats limits session/api-key = %d/%d, want 0/0", statsPayload.Data.PublicMailboxDailyLimit, statsPayload.Data.APIKeyPublicMailboxDailyLimit)
 	}
 
 	for _, prefix := range []string{"one", "two"} {
 		resp := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-			"prefix": prefix,
-			"domain": "admin-public-quota.test",
+			"terms_version": domainTermsVersion,
+			"prefix":        prefix,
+			"domain":        "admin-public-quota.test",
 		}, headers)
 		if resp.Code != http.StatusCreated {
 			t.Fatalf("admin session public generate %q = %d: %s", prefix, resp.Code, resp.Body.String())
@@ -1864,12 +1883,13 @@ func TestAdminSessionBypassesPublicMailboxDailyQuota(t *testing.T) {
 	}
 }
 
-func TestAdminAPIKeyUsesPublicMailboxDailyQuota(t *testing.T) {
+func TestAdminAPIKeyUsesDomainDailyQuota(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
 		t.Fatal(err)
 	}
+	quotaSeedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":1}`)
 	admin := models.User{
 		Email:        "admin@example.com",
 		PasswordHash: hash,
@@ -1899,6 +1919,7 @@ func TestAdminAPIKeyUsesPublicMailboxDailyQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := testRouter(t, db)
+	seedDomainConsent(t, db, admin.ID)
 	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&admin.ID, "admin-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1954,6 +1975,7 @@ func TestPublicDomainMailboxLimitFiltersAndEnforces(t *testing.T) {
 	}
 	router := testRouter(t, db)
 	service := auth.APIKeyService{DB: db}
+	seedDomainConsent(t, db, users[0].ID, users[1].ID)
 	_, firstPlain, err := service.CreateFor(&users[0].ID, "first-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -2021,6 +2043,7 @@ func TestRequirePublicDomainQuotaUsesRootReadyForListAndCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := testRouter(t, db)
+	seedDomainConsent(t, db, owner.ID)
 	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -2406,7 +2429,7 @@ func TestAdminDomainHealthPaginatesAndAggregatesCurrentPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	owner := models.User{Email: "owner@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -2505,7 +2528,7 @@ func TestAdminDomainHealthFiltersAcrossOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	users := []models.User{
-		{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true},
+		{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true},
 		{Email: "alice@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true},
 		{Email: "bob@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true},
 	}
@@ -2603,6 +2626,7 @@ func TestAvailableDomainsRequiresActorAndSeparatesModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := testRouter(t, db)
+	seedDomainConsent(t, db, admin.ID)
 	_, ownerPlain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "owner-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -2663,8 +2687,9 @@ func TestAvailableDomainsRequiresActorAndSeparatesModes(t *testing.T) {
 		t.Fatalf("admin api key private domain visibility mismatch: %v", adminPrivateNames)
 	}
 	adminPrivateCreate := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "blocked",
-		"domain": "owner-ready.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "blocked",
+		"domain":        "owner-ready.test",
 	}, map[string]string{"X-API-Key": adminPlain})
 	if adminPrivateCreate.Code != http.StatusBadRequest {
 		t.Fatalf("admin api key using another user's private domain = %d: %s", adminPrivateCreate.Code, adminPrivateCreate.Body.String())
@@ -2685,15 +2710,17 @@ func TestAvailableDomainsRequiresActorAndSeparatesModes(t *testing.T) {
 		t.Fatalf("admin session private domain visibility mismatch: %v", adminSessionPrivateNames)
 	}
 	adminSessionBlocked := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "blocked-session",
-		"domain": "owner-ready.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "blocked-session",
+		"domain":        "owner-ready.test",
 	}, sessionHeaders(adminLogin))
 	if adminSessionBlocked.Code != http.StatusBadRequest {
 		t.Fatalf("admin session using another user's private domain = %d: %s", adminSessionBlocked.Code, adminSessionBlocked.Body.String())
 	}
 	adminSessionOwn := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "allowed-session",
-		"domain": "admin-ready.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "allowed-session",
+		"domain":        "admin-ready.test",
 	}, sessionHeaders(adminLogin))
 	if adminSessionOwn.Code != http.StatusCreated {
 		t.Fatalf("admin session using own private domain = %d: %s", adminSessionOwn.Code, adminSessionOwn.Body.String())
@@ -3290,7 +3317,7 @@ func TestDeleteEmailRemovesExtractionResults(t *testing.T) {
 	}
 }
 
-func TestSessionUserDailyQuotaIsEnforced(t *testing.T) {
+func TestSessionDoesNotConsumeOrRequireAPIQuota(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
@@ -3343,7 +3370,15 @@ func TestSessionUserDailyQuotaIsEnforced(t *testing.T) {
 	if login.Code != http.StatusOK {
 		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
 	}
-	denied := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota.test", nil, sessionHeaders(login))
+	allowed := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota.test", nil, sessionHeaders(login))
+	if allowed.Code != http.StatusOK {
+		t.Fatalf("session quota-free read = %d", allowed.Code)
+	}
+	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "metered", 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota.test", nil, map[string]string{"X-API-Key": plain})
 	if denied.Code != http.StatusTooManyRequests {
 		t.Fatalf("daily quota response = %d: %s", denied.Code, denied.Body.String())
 	}
@@ -3371,10 +3406,10 @@ func httpFakeLocalOffsetForTargetClock(base time.Time, targetSeconds int) int {
 	return (offset / 60) * 60
 }
 
-// TestSessionUserDailyQuotaResetsAcrossLocalMidnight 复现 PRD 场景：last_used_at 落在
+// TestAPIKeyOwnerDailyQuotaResetsAcrossLocalMidnight 复现 PRD 场景：last_used_at 落在
 // 本地 D 日 23:xx,请求发生时(consumeUserQuota 内部调用 time.Now())落在本地 D+1 日
 // 00:xx(跨本地日、未必跨 UTC 日),断言请求放行且额度已重置。
-func TestSessionUserDailyQuotaResetsAcrossLocalMidnight(t *testing.T) {
+func TestAPIKeyOwnerDailyQuotaResetsAcrossLocalMidnight(t *testing.T) {
 	orig := time.Local
 	defer func() { time.Local = orig }()
 
@@ -3433,13 +3468,11 @@ func TestSessionUserDailyQuotaResetsAcrossLocalMidnight(t *testing.T) {
 	}
 
 	router := testRouter(t, db)
-	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
-		"email": "quota-cross-user@example.com", "password": "password123",
-	}, nil)
-	if login.Code != http.StatusOK {
-		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
+	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "metered", 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	allowed := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota-cross.test", nil, sessionHeaders(login))
+	allowed := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota-cross.test", nil, map[string]string{"X-API-Key": plain})
 	if allowed.Code != http.StatusOK {
 		t.Fatalf("expected quota reset across local midnight to allow request, got %d: %s", allowed.Code, allowed.Body.String())
 	}
@@ -3452,10 +3485,10 @@ func TestSessionUserDailyQuotaResetsAcrossLocalMidnight(t *testing.T) {
 	}
 }
 
-// TestSessionUserDailyQuotaDoesNotResetEarlyUnderNegativeOffset 负偏移场景(UTC-5 风格):
+// TestAPIKeyOwnerDailyQuotaDoesNotResetEarlyUnderNegativeOffset 负偏移场景(UTC-5 风格):
 // 构造 last_used_at 恰好在最近一次 UTC 零点之前(与请求发生时的 UTC 日历日不同),但选取
 // 足够大的负偏移量使两者折算出的本地日历日相同,断言不会提前重置额度、请求仍被拒绝。
-func TestSessionUserDailyQuotaDoesNotResetEarlyUnderNegativeOffset(t *testing.T) {
+func TestAPIKeyOwnerDailyQuotaDoesNotResetEarlyUnderNegativeOffset(t *testing.T) {
 	orig := time.Local
 	defer func() { time.Local = orig }()
 
@@ -3520,13 +3553,11 @@ func TestSessionUserDailyQuotaDoesNotResetEarlyUnderNegativeOffset(t *testing.T)
 	}
 
 	router := testRouter(t, db)
-	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
-		"email": "quota-negative-user@example.com", "password": "password123",
-	}, nil)
-	if login.Code != http.StatusOK {
-		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
+	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "metered", 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	denied := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota-negative.test", nil, sessionHeaders(login))
+	denied := perform(router, http.MethodGet, "/api/emails/next?email=demo@quota-negative.test", nil, map[string]string{"X-API-Key": plain})
 	if denied.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected daily quota still enforced under negative offset, got %d: %s", denied.Code, denied.Body.String())
 	}
@@ -3651,7 +3682,7 @@ func TestAdminOrdinaryDomainRoutesAreOwnerScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := models.User{Email: "owner@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
-	admin := models.User{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	if err := db.Create(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -3709,8 +3740,8 @@ func TestPatchDomainAppliesVerificationLifecycle(t *testing.T) {
 	admin := models.User{
 		Email:        "admin@example.com",
 		PasswordHash: hash,
-		Role:         models.UserRoleAdmin,
-		Enabled:      true,
+		Role:         models.UserRoleAdmin, IsRoot: true,
+		Enabled: true,
 	}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -3779,8 +3810,8 @@ func TestDeleteDomainAllowsOwnerWaitingAndAdminAll(t *testing.T) {
 		{
 			Email:        "admin@example.com",
 			PasswordHash: hash,
-			Role:         models.UserRoleAdmin,
-			Enabled:      true,
+			Role:         models.UserRoleAdmin, IsRoot: true,
+			Enabled: true,
 		},
 	}
 	if err := db.Create(&users).Error; err != nil {
@@ -3895,7 +3926,7 @@ func TestDeleteDomainAllowsOwnerWaitingAndAdminAll(t *testing.T) {
 	}
 }
 
-func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
+func TestDeleteUserPreservesPersonalResources(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
@@ -3904,8 +3935,8 @@ func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
 	admin := models.User{
 		Email:        "admin@example.com",
 		PasswordHash: hash,
-		Role:         models.UserRoleAdmin,
-		Enabled:      true,
+		Role:         models.UserRoleAdmin, IsRoot: true,
+		Enabled: true,
 	}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -4059,7 +4090,7 @@ func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
+	if response.Code != http.StatusConflict {
 		t.Fatalf("delete user = %d: %s", response.Code, response.Body.String())
 	}
 	var userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount int64
@@ -4089,11 +4120,11 @@ func TestDeleteUserHardDeletesOwnedResources(t *testing.T) {
 	db.Model(&models.DNSProviderAccount{}).Where("owner_id = ?", victim.ID).Count(&dnsCount)
 	db.Model(&models.DNSChangeSet{}).Where("provider_account_id = ?", dnsAccount.ID).Count(&changeSetCount)
 	db.Model(&models.DNSChangeOperation{}).Where("change_set_id = ?", changeSet.ID).Count(&opCount)
-	if userCount != 0 || keyCount != 0 || mailboxCount != 0 || notificationCount != 0 || domainCount != 0 || messageCount != 0 || attachmentCount != 0 || extractionCount != 0 || shareCount != 0 || shareLogCount != 0 || endpointCount != 0 || deliveryCount != 0 {
-		t.Fatalf("expected owned records to be deleted, got users=%d keys=%d mailboxes=%d notifications=%d domains=%d messages=%d attachments=%d extractions=%d shares=%d share_logs=%d endpoints=%d deliveries=%d", userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount)
+	if userCount != 1 || keyCount != 1 || mailboxCount != 1 || notificationCount != 1 || domainCount != 1 || messageCount != 1 || attachmentCount != 1 || extractionCount != 1 || shareCount != 2 || shareLogCount != 2 || endpointCount != 1 || deliveryCount != 1 {
+		t.Fatalf("expected owned records to survive, got users=%d keys=%d mailboxes=%d notifications=%d domains=%d messages=%d attachments=%d extractions=%d shares=%d share_logs=%d endpoints=%d deliveries=%d", userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount)
 	}
-	if remoteConnCount != 0 || remoteMsgCount != 0 || aliasCount != 0 || tagCount != 0 || groupCount != 0 || refreshJobCount != 0 || refreshLogCount != 0 || autoJobCount != 0 || autoItemCount != 0 || ruleCount != 0 || dnsCount != 0 || changeSetCount != 0 || opCount != 0 {
-		t.Fatalf("expected remote/DNS owned records deleted, got conn=%d remoteMsg=%d alias=%d tag=%d group=%d refreshJob=%d refreshLog=%d autoJob=%d autoItem=%d rule=%d dns=%d changeSet=%d op=%d", remoteConnCount, remoteMsgCount, aliasCount, tagCount, groupCount, refreshJobCount, refreshLogCount, autoJobCount, autoItemCount, ruleCount, dnsCount, changeSetCount, opCount)
+	if remoteConnCount != 1 || remoteMsgCount != 1 || aliasCount != 1 || tagCount != 1 || groupCount != 1 || refreshJobCount != 1 || refreshLogCount != 1 || autoJobCount != 1 || autoItemCount != 1 || ruleCount != 1 || dnsCount != 1 || changeSetCount != 1 || opCount != 1 {
+		t.Fatalf("expected remote/DNS owned records to survive, got conn=%d remoteMsg=%d alias=%d tag=%d group=%d refreshJob=%d refreshLog=%d autoJob=%d autoItem=%d rule=%d dns=%d changeSet=%d op=%d", remoteConnCount, remoteMsgCount, aliasCount, tagCount, groupCount, refreshJobCount, refreshLogCount, autoJobCount, autoItemCount, ruleCount, dnsCount, changeSetCount, opCount)
 	}
 }
 
@@ -4103,7 +4134,7 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "admin-public@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin-public@example.com", PasswordHash: hash, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	victim := models.User{Email: "public-owner@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
 	other := models.User{Email: "other-public@example.com", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true}
 	for _, user := range []*models.User{&admin, &victim, &other} {
@@ -4189,7 +4220,7 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
 	}
 	deleteResp := perform(router, http.MethodDelete, "/api/admin/users/"+strconv.Itoa(int(victim.ID)), nil, sessionHeaders(login))
-	if deleteResp.Code != http.StatusOK {
+	if deleteResp.Code != http.StatusConflict {
 		t.Fatalf("delete user = %d: %s", deleteResp.Code, deleteResp.Body.String())
 	}
 
@@ -4197,8 +4228,8 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 	if err := db.First(&domain, "id = ?", publicDomain.ID).Error; err != nil {
 		t.Fatalf("public domain should remain: %v", err)
 	}
-	if domain.OwnerID != nil {
-		t.Fatalf("public domain owner should be cleared, got %v", *domain.OwnerID)
+	if domain.OwnerID == nil || *domain.OwnerID != victim.ID {
+		t.Fatalf("public domain owner should remain, got %v", domain.OwnerID)
 	}
 	var otherMailboxCount, otherMessageCount, otherExtractionCount, victimMailboxCount, victimMessageCount int64
 	var remoteConnCount, remoteMessageCount, aliasCount, dnsCount, autoJobCount, autoItemCount, otherRemoteCount int64
@@ -4217,11 +4248,11 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 	if otherMailboxCount != 1 || otherMessageCount != 1 || otherExtractionCount != 1 || otherRemoteCount != 1 {
 		t.Fatalf("other owner's data was affected: mailbox=%d message=%d extraction=%d remote=%d", otherMailboxCount, otherMessageCount, otherExtractionCount, otherRemoteCount)
 	}
-	if victimMailboxCount != 0 || victimMessageCount != 0 {
-		t.Fatalf("victim first-party data not cleaned: mailbox=%d message=%d", victimMailboxCount, victimMessageCount)
+	if victimMailboxCount != 1 || victimMessageCount != 1 {
+		t.Fatalf("personal first-party data changed: mailbox=%d message=%d", victimMailboxCount, victimMessageCount)
 	}
-	if remoteConnCount != 0 || remoteMessageCount != 0 || aliasCount != 0 || dnsCount != 0 || autoJobCount != 0 || autoItemCount != 0 {
-		t.Fatalf("victim remote/DNS/autoauth should be fully cleaned, got conn=%d msg=%d alias=%d dns=%d autoJob=%d autoItem=%d", remoteConnCount, remoteMessageCount, aliasCount, dnsCount, autoJobCount, autoItemCount)
+	if remoteConnCount != 1 || remoteMessageCount != 1 || aliasCount != 1 || dnsCount != 1 || autoJobCount != 1 || autoItemCount != 1 {
+		t.Fatalf("personal remote/DNS/autoauth data changed, got conn=%d msg=%d alias=%d dns=%d autoJob=%d autoItem=%d", remoteConnCount, remoteMessageCount, aliasCount, dnsCount, autoJobCount, autoItemCount)
 	}
 }
 
@@ -4338,8 +4369,8 @@ func TestInstallStatusRedactsInstalledAnonymousInternalResponse(t *testing.T) {
 	admin := models.User{
 		Email:        "admin@example.com",
 		PasswordHash: hash,
-		Role:         models.UserRoleAdmin,
-		Enabled:      true,
+		Role:         models.UserRoleAdmin, IsRoot: true,
+		Enabled: true,
 	}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -4792,6 +4823,7 @@ func testRouterWithConfigAndMailer(t *testing.T, db *gorm.DB, configure func(*co
 		InboxTokenSecret:      "test-secret",
 		SessionSecret:         "test-session",
 		APIKeyDefaultDailyCap: 200000,
+		WebhooksEnabled:       true,
 		FrontendDist:          t.TempDir(),
 		DatabaseDriver:        "sqlite",
 		DatabaseURL:           ":memory:",
@@ -4837,9 +4869,8 @@ func httpTestDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	if err := db.AutoMigrate(
-		&models.User{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{},
+		&models.User{}, &models.PurchaseConsent{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{},
 		&models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{},
-		&models.PublicSourceSetting{}, &models.PublicUserCredential{}, &models.PublicMailbox{},
 		&models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{},
 		&models.ExtractorRule{}, &models.ExtractionResult{},
 		&models.ShareLink{}, &models.ShareLinkAccessLog{},
@@ -4856,7 +4887,9 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.RemoteAutoAuthJob{}, &models.RemoteAutoAuthItem{},
 		&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
 		&models.Plan{}, &models.UserQuotaOverride{}, &models.Order{}, &models.CreditLedger{},
-		&models.InboundSpoolItem{},
+		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.SystemBillingSettings{},
+		&models.InboundSpoolItem{}, &models.DeliveryEvidence{},
+		&models.BatchTask{}, &models.BatchRound{}, &models.BatchTarget{}, &models.BatchCorrection{},
 		&models.DonateDomainLedger{}, &models.DonateDomainDraw{}, &models.DonateRewardGrant{}, &models.DonateRewardSettings{},
 	); err != nil {
 		t.Fatal(err)

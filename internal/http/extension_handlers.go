@@ -5,18 +5,21 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"jovemail/internal/extractor"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type extractorRuleRequest struct {
 	Name              string   `json:"name"`
 	Label             string   `json:"label"`
-	Enabled           *bool    `json:"enabled"`
+	Enabled           bool     `json:"enabled"`
 	Pattern           string   `json:"pattern"`
 	Flags             string   `json:"flags"`
 	ResultMode        string   `json:"result_mode"`
@@ -27,6 +30,122 @@ type extractorRuleRequest struct {
 	SortOrder         int      `json:"sort_order"`
 }
 
+type extractorRuleDTO struct {
+	extractorRuleRequest
+	ID        uint      `json:"id"`
+	OwnerID   *uint     `json:"owner_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func extractorDTO(rule models.ExtractorRule) extractorRuleDTO {
+	fields := []string{}
+	if rule.TargetFieldsJSON != "" {
+		fields = strings.Split(rule.TargetFieldsJSON, ",")
+	}
+	return extractorRuleDTO{
+		ID: rule.ID, OwnerID: rule.OwnerID, CreatedAt: rule.CreatedAt, UpdatedAt: rule.UpdatedAt,
+		extractorRuleRequest: extractorRuleRequest{
+			Name: rule.Name, Label: rule.Label, Enabled: rule.Enabled, Pattern: rule.Pattern,
+			Flags: rule.Flags, ResultMode: rule.ResultMode, CaptureGroupIndex: rule.CaptureGroupIndex,
+			TargetFields: fields, SenderContains: rule.SenderContains, SubjectContains: rule.SubjectContains,
+			SortOrder: rule.SortOrder,
+		},
+	}
+}
+
+// PATCH 从现有规则开始解码，省略字段保留，显式空字符串或空数组可清除筛选。
+func (req *extractorRuleRequest) normalize() extractor.RuleInput {
+	req.Name = strings.TrimSpace(req.Name)
+	req.Label = strings.TrimSpace(req.Label)
+	req.Pattern = strings.TrimSpace(req.Pattern)
+	req.Flags = strings.TrimSpace(req.Flags)
+	req.SenderContains = strings.TrimSpace(req.SenderContains)
+	req.SubjectContains = strings.TrimSpace(req.SubjectContains)
+	req.ResultMode = strings.TrimSpace(req.ResultMode)
+	if req.ResultMode == "" {
+		req.ResultMode = string(extractor.ResultFirst)
+	}
+	if req.SortOrder <= 0 {
+		req.SortOrder = 100
+	}
+	fields := make([]extractor.TargetField, len(req.TargetFields))
+	for i, field := range req.TargetFields {
+		req.TargetFields[i] = strings.TrimSpace(field)
+		fields[i] = extractor.TargetField(req.TargetFields[i])
+	}
+	return extractor.RuleInput{
+		Name: req.Name, Label: req.Label, Pattern: req.Pattern, Enabled: req.Enabled,
+		Flags: req.Flags, ResultMode: extractor.ResultMode(req.ResultMode), CaptureGroupIndex: req.CaptureGroupIndex,
+		TargetFields: fields, SenderContains: req.SenderContains, SubjectContains: req.SubjectContains,
+	}
+}
+
+func bindExtractorRule(c *gin.Context, rule *models.ExtractorRule) bool {
+	req := extractorDTO(*rule).extractorRuleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return false
+	}
+	input := req.normalize()
+	if input.Name == "" || input.Pattern == "" {
+		fail(c, http.StatusBadRequest, "name and pattern are required")
+		return false
+	}
+	if err := extractor.Validate(input); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return false
+	}
+	rule.Name, rule.Label, rule.Enabled = req.Name, req.Label, req.Enabled
+	rule.Pattern, rule.Flags, rule.ResultMode = req.Pattern, req.Flags, req.ResultMode
+	rule.CaptureGroupIndex, rule.SortOrder = req.CaptureGroupIndex, req.SortOrder
+	rule.SenderContains, rule.SubjectContains = req.SenderContains, req.SubjectContains
+	rule.TargetFieldsJSON = strings.Join(req.TargetFields, ",")
+	return true
+}
+
+// previewExtractorRule 只处理本次提交的样例，不访问邮箱，不保存草稿或命中值。
+func (h *Handler) previewExtractorRule(c *gin.Context) {
+	if _, loggedIn := h.requireLogin(c); !loggedIn {
+		return
+	}
+	var req struct {
+		extractorRuleRequest
+		Sample *struct {
+			Subject string `json:"subject"`
+			From    string `json:"from"`
+			Text    string `json:"text"`
+			HTML    string `json:"html"`
+		} `json:"sample"`
+	}
+	req.Enabled = true
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	if err := c.ShouldBindJSON(&req); err != nil || req.Sample == nil {
+		fail(c, http.StatusBadRequest, "invalid extractor sample")
+		return
+	}
+	input := req.normalize()
+	if !input.Enabled {
+		if err := extractor.Validate(input); err != nil {
+			fail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	matches, err := extractor.Evaluate(input, extractor.MessageContent{
+		Subject: req.Sample.Subject, From: req.Sample.From, Text: req.Sample.Text, HTML: req.Sample.HTML,
+	})
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	items := make([]gin.H, 0, len(matches))
+	for _, match := range matches {
+		items = append(items, gin.H{"source_field": match.SourceField, "value": match.Value})
+	}
+	c.Header("Cache-Control", "no-store")
+	webOK(c, gin.H{"matches": items})
+}
+
 func (h *Handler) listExtractorRules(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
@@ -34,10 +153,14 @@ func (h *Handler) listExtractorRules(c *gin.Context) {
 	}
 	var rules []models.ExtractorRule
 	if err := h.DB.Where("owner_id = ? OR owner_id IS NULL", user.ID).Order("sort_order asc, id asc").Find(&rules).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to list extractor rules")
 		return
 	}
-	webOK(c, rules)
+	out := make([]extractorRuleDTO, 0, len(rules))
+	for _, rule := range rules {
+		out = append(out, extractorDTO(rule))
+	}
+	webOK(c, out)
 }
 
 func (h *Handler) createExtractorRule(c *gin.Context) {
@@ -45,49 +168,26 @@ func (h *Handler) createExtractorRule(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
-	var req extractorRuleRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+	rule := models.ExtractorRule{OwnerID: &user.ID, Enabled: true}
+	if !bindExtractorRule(c, &rule) {
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	pattern := strings.TrimSpace(req.Pattern)
-	if name == "" || pattern == "" {
-		fail(c, http.StatusBadRequest, "name and pattern are required")
+	// GORM 创建时会给 false 填充 default:true，在同一事务内落实用户选择。
+	enabled := rule.Enabled
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&rule).Error; err != nil {
+			return err
+		}
+		if !enabled {
+			return tx.Model(&rule).Update("enabled", false).Error
+		}
+		return nil
+	})
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "failed to create extractor rule")
 		return
 	}
-	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
-	mode := strings.TrimSpace(req.ResultMode)
-	if mode == "" {
-		mode = "first_match"
-	}
-	sortOrder := req.SortOrder
-	if sortOrder <= 0 {
-		sortOrder = 100
-	}
-	ownerID := user.ID
-	rule := models.ExtractorRule{
-		OwnerID:           &ownerID,
-		Name:              name,
-		Label:             strings.TrimSpace(req.Label),
-		Enabled:           enabled,
-		Pattern:           pattern,
-		Flags:             strings.TrimSpace(req.Flags),
-		ResultMode:        mode,
-		CaptureGroupIndex: req.CaptureGroupIndex,
-		TargetFieldsJSON:  strings.Join(req.TargetFields, ","),
-		SenderContains:    strings.TrimSpace(req.SenderContains),
-		SubjectContains:   strings.TrimSpace(req.SubjectContains),
-		SortOrder:         sortOrder,
-	}
-	if err := h.DB.Create(&rule).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	created(c, rule)
+	created(c, extractorDTO(rule))
 }
 
 func (h *Handler) patchExtractorRule(c *gin.Context) {
@@ -105,43 +205,22 @@ func (h *Handler) patchExtractorRule(c *gin.Context) {
 		fail(c, http.StatusNotFound, "rule not found")
 		return
 	}
-	var req extractorRuleRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+	if !bindExtractorRule(c, &rule) {
 		return
 	}
-	if name := strings.TrimSpace(req.Name); name != "" {
-		rule.Name = name
-	}
-	if req.Label != "" {
-		rule.Label = strings.TrimSpace(req.Label)
-	}
-	if req.Enabled != nil {
-		rule.Enabled = *req.Enabled
-	}
-	if pattern := strings.TrimSpace(req.Pattern); pattern != "" {
-		rule.Pattern = pattern
-	}
-	if req.Flags != "" {
-		rule.Flags = strings.TrimSpace(req.Flags)
-	}
-	if req.ResultMode != "" {
-		rule.ResultMode = strings.TrimSpace(req.ResultMode)
-	}
-	rule.CaptureGroupIndex = req.CaptureGroupIndex
-	if len(req.TargetFields) > 0 {
-		rule.TargetFieldsJSON = strings.Join(req.TargetFields, ",")
-	}
-	rule.SenderContains = strings.TrimSpace(req.SenderContains)
-	rule.SubjectContains = strings.TrimSpace(req.SubjectContains)
-	if req.SortOrder > 0 {
-		rule.SortOrder = req.SortOrder
-	}
-	if err := h.DB.Save(&rule).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	// 只更新刚才校验过的版本，避免并发删除后被 Save 重新插入。
+	result := h.DB.Model(&rule).Where("owner_id = ? AND updated_at = ?", user.ID, rule.UpdatedAt).
+		Select("name", "label", "enabled", "pattern", "flags", "result_mode", "capture_group_index",
+			"target_fields_json", "sender_contains", "subject_contains", "sort_order", "updated_at").Updates(&rule)
+	if result.Error != nil {
+		fail(c, http.StatusInternalServerError, "failed to update extractor rule")
 		return
 	}
-	ok(c, rule)
+	if result.RowsAffected != 1 {
+		fail(c, http.StatusConflict, "extractor rule changed")
+		return
+	}
+	webOK(c, extractorDTO(rule))
 }
 
 func (h *Handler) deleteExtractorRule(c *gin.Context) {
@@ -173,22 +252,26 @@ func (h *Handler) listMessageExtractions(c *gin.Context) {
 	}
 	messageID := strings.TrimSpace(c.Param("id"))
 	var msg models.Message
-	if err := h.DB.Where("id = ?", messageID).First(&msg).Error; err != nil {
+	if err := h.scopeOwnedMessages(h.DB.Model(&models.Message{}), user.ID).Where("id = ?", messageID).First(&msg).Error; err != nil {
 		fail(c, http.StatusNotFound, "message not found")
 		return
 	}
-	if msg.OwnerID == nil || *msg.OwnerID != user.ID {
-		if user.Role != models.UserRoleAdmin {
-			fail(c, http.StatusForbidden, "not message owner")
-			return
-		}
+	var rows []struct {
+		ID          uint      `json:"id"`
+		MessageID   string    `json:"message_id"`
+		RuleID      uint      `json:"rule_id"`
+		RuleName    string    `json:"rule_name"`
+		Label       string    `json:"label"`
+		SourceField string    `json:"source_field"`
+		Value       string    `json:"value"`
+		CreatedAt   time.Time `json:"created_at"`
 	}
-	var rows []models.ExtractionResult
-	if err := h.DB.Where("message_id = ?", messageID).Order("id asc").Find(&rows).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	if err := h.DB.Model(&models.ExtractionResult{}).Where("message_id = ?", messageID).Order("id asc").Find(&rows).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "failed to list message extractions")
 		return
 	}
-	ok(c, rows)
+	c.Header("Cache-Control", "no-store")
+	webOK(c, rows)
 }
 
 type remoteConnectionRequest struct {
@@ -244,12 +327,7 @@ func (h *Handler) listRemoteConnections(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	assignments := loadActiveAssignmentsByConnection(h.DB, rows)
-	out := make([]remoteConnectionDTO, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, h.toRemoteConnectionDTOWithLease(row, assignments[row.ID]))
-	}
-	ok(c, out)
+	ok(c, h.accessibleRemoteConnectionDTOs(rows, user.ID, nil))
 }
 
 func (h *Handler) createRemoteConnection(c *gin.Context) {
@@ -328,7 +406,14 @@ func (h *Handler) syncRemoteConnection(c *gin.Context) {
 	runner := h.newRemoteSyncRunner()
 	result, err := runner.SyncConnection(c.Request.Context(), access.Connection.ID, user.ID)
 	if err != nil {
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		public := remotesync.PublicErrorMessage(err)
+		if result.Imported > 0 {
+			c.JSON(http.StatusBadRequest, envelope{Success: false, Error: public, Data: gin.H{
+				"imported": result.Imported, "complete": false, "stopped_reason": result.StoppedReason,
+			}})
+			return
+		}
+		fail(c, http.StatusBadRequest, public)
 		return
 	}
 	ok(c, result)

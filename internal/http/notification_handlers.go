@@ -94,7 +94,7 @@ func (h *Handler) notificationStream(c *gin.Context) {
 		return
 	}
 	keys := []string{notificationUserKey(user.ID)}
-	if user.Role == models.UserRoleAdmin {
+	if user.IsSiteRoot() {
 		keys = append(keys, notificationGlobalKey)
 	}
 	ch, cancel := h.Hub.SubscribeNotifications(keys)
@@ -130,7 +130,7 @@ func (h *Handler) notificationUser(c *gin.Context) (*models.User, bool) {
 
 func (h *Handler) notificationScope(user *models.User) *gorm.DB {
 	query := h.DB.Model(&models.Notification{})
-	if user != nil && user.Role == models.UserRoleAdmin {
+	if user.IsSiteRoot() {
 		return query.Where("user_id = ? OR user_id IS NULL", user.ID)
 	}
 	if user == nil {

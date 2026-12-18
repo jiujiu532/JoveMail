@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"jovemail/internal/auth"
+	"jovemail/internal/billing"
 	"jovemail/internal/config"
 	"jovemail/internal/domain"
 	"jovemail/internal/emaildelivery"
@@ -72,6 +73,7 @@ type Handler struct {
 		Seal(plain string) (string, error)
 		Open(payload string) (string, error)
 	}
+	BillingOpener      *billing.RuntimeOpener
 	RemoteRefreshLocks *remotesync.RefreshCoordinator
 
 	rateLimiterOnce sync.Once
@@ -140,6 +142,8 @@ func NewRouter(h *Handler) *gin.Engine {
 	// 仅约束已登录写请求，因此无需移出本段即可服务服务器间回调。
 	api.GET("/callbacks/payments/epay", h.perIPRateLimit(2, 10), h.epayPaymentCallback)
 
+	h.registerBatchRoutes(api)
+	h.registerIdentityRoutes(api)
 	authAPI := api.Group("", h.perAPIRateLimit(2, 10))
 	authAPI.POST("/auth/logout", h.logout)
 	authAPI.GET("/auth/me", h.me)
@@ -159,8 +163,6 @@ func NewRouter(h *Handler) *gin.Engine {
 	authAPI.GET("/mail-planes", h.getMailPlanes)
 	authAPI.GET("/advanced-catalog", h.getAdvancedCatalog)
 	authAPI.POST("/advanced-catalog/purchase", h.purchaseAdvancedCatalog)
-	authAPI.GET("/public-sources", h.listPublicSources)
-	authAPI.PUT("/public-sources/:id/credential", h.putPublicSourceCredential)
 	authAPI.POST("/cdk/redeem", h.redeemCDK)
 	authAPI.GET("/cdk/redemptions", h.listCDKRedemptions)
 	authAPI.GET("/feedback/tickets", h.listFeedbackTickets)
@@ -184,13 +186,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	mailGroup.GET("/remote-mail/next", h.nextRemoteMail)
 	mailGroup.GET("/remote-mail/accounts", h.listRemoteMailAccounts)
 	mailGroup.GET("/remote-mail/messages/:message_id", h.getRemoteMailMessage)
-	mailGroup.POST("/public-catalog/purchase", h.purchasePublicCatalog)
 	mailGroup.POST("/domain-catalog/purchase", h.purchaseDomainCatalog)
-	mailGroup.GET("/public-mailboxes", h.listPublicMailboxes)
-	mailGroup.DELETE("/public-mailboxes/:id", h.deletePublicMailbox)
-	mailGroup.GET("/public-mail", h.listPublicMail)
-	mailGroup.GET("/public-mail/next", h.nextPublicMail)
-	mailGroup.GET("/public-mail/messages/:id", h.getPublicMailMessage)
 	mailGroup.GET("/mailboxes", h.listMailboxes)
 	mailGroup.GET("/mailboxes/stats", h.mailboxStats)
 	mailGroup.DELETE("/mailboxes/:id", h.deleteMailbox)
@@ -213,6 +209,7 @@ func NewRouter(h *Handler) *gin.Engine {
 
 	apiKeyGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
 	apiKeyGroup.GET("/api-keys", h.listAPIKeys)
+	apiKeyGroup.GET("/api-keys/resources", h.listAPIKeyResources)
 	apiKeyGroup.POST("/api-keys", h.createAPIKey)
 	apiKeyGroup.PATCH("/api-keys/:id", h.patchAPIKey)
 	apiKeyGroup.DELETE("/api-keys/:id", h.deleteAPIKey)
@@ -241,6 +238,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	extGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
 	extGroup.GET("/extractor-rules", h.listExtractorRules)
 	extGroup.POST("/extractor-rules", h.createExtractorRule)
+	extGroup.POST("/extractor-rules/preview", h.previewExtractorRule)
 	extGroup.PATCH("/extractor-rules/:id", h.patchExtractorRule)
 	extGroup.DELETE("/extractor-rules/:id", h.deleteExtractorRule)
 	extGroup.GET("/messages/:id/extractions", h.listMessageExtractions)
@@ -318,6 +316,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	billingGroup.POST("/billing/manual-claim", h.createManualClaim)
 
 	adminGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminSessionMiddleware())
+	h.registerWalletRoutes(billingGroup, adminGroup)
 	adminGroup.GET("/admin/stats", h.adminStats)
 	adminGroup.GET("/admin/stats/timeseries", h.adminStatsTimeseries)
 	adminGroup.GET("/admin/users", h.listUsers)
@@ -344,7 +343,6 @@ func NewRouter(h *Handler) *gin.Engine {
 	adminGroup.GET("/admin/quota-settings", h.adminQuotaSettings)
 	adminGroup.PATCH("/admin/quota-settings", h.patchAdminQuotaSettings)
 	adminGroup.PATCH("/admin/mail-planes", h.patchAdminMailPlanes)
-	adminGroup.PATCH("/admin/public-sources/:id", h.patchAdminPublicSource)
 	adminGroup.GET("/admin/plans", h.adminListPlans)
 	adminGroup.POST("/admin/plans", h.adminCreatePlan)
 	adminGroup.PATCH("/admin/plans/:id", h.adminPatchPlan)

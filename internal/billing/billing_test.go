@@ -39,6 +39,7 @@ func openTestDB(t *testing.T) *gorm.DB {
 	})
 	if err := database.AutoMigrate(
 		&models.User{}, &models.Plan{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
+		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +86,9 @@ func seedOrder(t *testing.T, database *gorm.DB, userID, planID uint, status stri
 		Status:      status,
 		Provider:    models.PaymentProviderEpay,
 		ExpireAt:    time.Now().Add(30 * time.Minute),
+	}
+	if status == models.OrderStatusManualReview {
+		order.Provider = models.PaymentProviderManual
 	}
 	if err := database.Create(&order).Error; err != nil {
 		t.Fatal(err)
@@ -547,6 +551,13 @@ func TestEpayVerifyCallback(t *testing.T) {
 		t.Fatalf("callback result = %+v", result)
 	}
 
+	other := cloneParams(params)
+	other["pid"] = "other"
+	other["sign"] = SignParams(other, provider.Key)
+	if _, err := provider.VerifyCallback(other); err == nil {
+		t.Fatal("accepted callback for another merchant")
+	}
+
 	// 篡改金额（未重签）→ 验签失败。
 	tampered := cloneParams(params)
 	tampered["money"] = "0.01"
@@ -633,6 +644,8 @@ func TestParseMoneyToCents(t *testing.T) {
 		{"0.5", 50, false},
 		{"12", 1200, false},
 		{"0", 0, false},
+		{"92233720368547758.07", 9223372036854775807, false},
+		{"92233720368547758.08", 0, true},
 		{"9.999", 0, true},
 		{"-1.00", 0, true},
 		{"", 0, true},

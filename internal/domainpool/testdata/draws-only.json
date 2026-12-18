@@ -1,0 +1,9 @@
+{
+  "base_draws": 1,
+  "levels": [{ "name": "basic", "days": 0, "factor_bps": 10000 }],
+  "prizes": [
+    { "id": "api", "kind": "api_calls", "weight": 1, "api_calls": 200 },
+    { "id": "bal", "kind": "balance", "weight": 3, "cents": 500 },
+    { "id": "inactive", "kind": "empty", "weight": 6, "disabled": true }
+  ]
+}

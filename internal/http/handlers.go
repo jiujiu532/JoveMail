@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -62,6 +63,14 @@ func (a *requestActor) name() string {
 	return "system"
 }
 
+type smtpReadyKey struct{}
+
+// WithSMTPReadiness 将本实例的监听状态传给存活探针，无需每次请求都探测端口。
+func WithSMTPReadiness(ctx context.Context, ready func() bool) context.Context {
+	return context.WithValue(ctx, smtpReadyKey{}, ready)
+}
+
 func (h *Handler) health(c *gin.Context) {
-	ok(c, gin.H{"status": "ok", "time": time.Now().Format(time.RFC3339)})
+	ready, _ := c.Request.Context().Value(smtpReadyKey{}).(func() bool)
+	ok(c, gin.H{"status": "ok", "time": time.Now().Format(time.RFC3339), "smtp_ready": ready != nil && ready()})
 }

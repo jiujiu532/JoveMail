@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -40,12 +39,15 @@ type DomainHealthJob struct {
 	Checker   domain.DNSChecker
 	Hub       *events.Hub
 	MailStore domainpool.BlobStore
+
+	// 手动和定时入口共用此实例。只串行化任务登记和下次调度时间更新。
+	runMu sync.Mutex
 }
 
 type domainCheckOutcome struct {
 	domain models.Domain
 	record models.DomainCheckResultRecord
-	result domain.CheckResult
+	result healthProbe
 	passed bool
 	err    error
 }
@@ -132,7 +134,17 @@ func DomainCheckResolvers(settings models.DomainCheckSettings) []string {
 	return out
 }
 
+func domainCheckOptions(settings models.DomainCheckSettings) domain.CheckOptions {
+	return domain.CheckOptions{
+		Resolvers:     DomainCheckResolvers(settings),
+		Timeout:       time.Duration(settings.TimeoutMS) * time.Millisecond,
+		MaxConcurrent: settings.MaxConcurrency,
+	}
+}
+
 func (j *DomainHealthJob) RunDue(ctx context.Context) error {
+	j.runMu.Lock()
+	defer j.runMu.Unlock()
 	settings, err := EnsureDomainCheckSettings(j.DB)
 	if err != nil {
 		return err
@@ -143,11 +155,21 @@ func (j *DomainHealthJob) RunDue(ctx context.Context) error {
 	if settings.LastRunAt != nil && settings.NextRunAt != nil && settings.NextRunAt.After(time.Now()) {
 		return nil
 	}
-	_, err = j.StartRun(ctx, DomainCheckTriggerSchedule)
+	_, err = j.startRunLocked(ctx, DomainCheckTriggerSchedule, settings)
 	return err
 }
 
 func (j *DomainHealthJob) StartRun(ctx context.Context, trigger string) (models.DomainCheckRun, error) {
+	j.runMu.Lock()
+	defer j.runMu.Unlock()
+	settings, err := EnsureDomainCheckSettings(j.DB)
+	if err != nil {
+		return models.DomainCheckRun{}, err
+	}
+	return j.startRunLocked(ctx, trigger, settings)
+}
+
+func (j *DomainHealthJob) startRunLocked(ctx context.Context, trigger string, settings models.DomainCheckSettings) (models.DomainCheckRun, error) {
 	var existing models.DomainCheckRun
 	err := j.DB.Where("status = ?", DomainCheckStatusRunning).Order("started_at desc").First(&existing).Error
 	if err == nil {
@@ -157,10 +179,6 @@ func (j *DomainHealthJob) StartRun(ctx context.Context, trigger string) (models.
 		return models.DomainCheckRun{}, err
 	}
 
-	settings, err := EnsureDomainCheckSettings(j.DB)
-	if err != nil {
-		return models.DomainCheckRun{}, err
-	}
 	run := models.DomainCheckRun{
 		Trigger:   trigger,
 		Status:    DomainCheckStatusRunning,
@@ -179,49 +197,77 @@ func (j *DomainHealthJob) executeRun(ctx context.Context, runID uint, settings m
 		return
 	}
 
-	var domains []models.Domain
-	query := j.DB.Order("domain asc")
+	query := j.DB.Model(&models.Domain{})
 	if !settings.CheckInactive {
 		query = query.Where("active = ?", true)
 	}
-	if err := query.Find(&domains).Error; err != nil {
+	var total int64
+	var lastID uint
+	if err := query.Session(&gorm.Session{}).Select("COALESCE(MAX(id),0)").Scan(&lastID).Error; err != nil {
 		j.finishRun(runID, DomainCheckStatusFailed, err.Error())
 		return
 	}
-	if err := j.DB.Model(&models.DomainCheckRun{}).Where("id = ?", runID).Update("total", len(domains)).Error; err != nil {
+	query = query.Where("id <= ?", lastID)
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		j.finishRun(runID, DomainCheckStatusFailed, err.Error())
+		return
+	}
+	if err := j.DB.Model(&models.DomainCheckRun{}).Where("id = ?", runID).Update("total", total).Error; err != nil {
 		j.finishRun(runID, DomainCheckStatusFailed, err.Error())
 		return
 	}
 
-	options := domain.CheckOptions{
-		Resolvers:     DomainCheckResolvers(settings),
-		Timeout:       time.Duration(settings.TimeoutMS) * time.Millisecond,
-		MaxConcurrent: settings.MaxConcurrency,
-	}
-	outcomes := j.checkDomains(ctx, domains, runID, options)
+	options := domainCheckOptions(settings)
+	saveFailed := false
 	checked, passed, failed := 0, 0, 0
-	for outcome := range outcomes {
-		checked++
-		if outcome.passed {
-			passed++
-		} else {
-			failed++
+	var cursor uint
+	// 固定本轮最大 ID，分批读取域名；结果通道仅按并发数缓冲。
+	for ctx.Err() == nil && cursor < lastID {
+		var domains []models.Domain
+		if err := query.Session(&gorm.Session{}).Where("id > ?", cursor).Order("id").Limit(100).Find(&domains).Error; err != nil {
+			j.finishRun(runID, DomainCheckStatusFailed, err.Error())
+			return
 		}
-		if err := j.DB.Create(&outcome.record).Error; err != nil {
-			slog.Warn("failed to save domain check result", "domain", outcome.domain.Domain, "error", err)
+		if len(domains) == 0 {
+			break
 		}
-		if outcome.err == nil {
-			j.applyHealthResult(outcome.domain, outcome.result, outcome.passed, runID, settings)
+		cursor = domains[len(domains)-1].ID
+		for outcome := range j.checkDomains(ctx, domains, runID, options) {
+			checked++
+			if outcome.passed {
+				passed++
+			} else if outcome.err == nil {
+				// 无法判断的探测只记已检查及错误明细，不计明确失败。
+				failed++
+			}
+			if err := j.DB.Create(&outcome.record).Error; err != nil {
+				saveFailed = true
+				slog.Warn("failed to save domain check result", "domain", outcome.domain.Domain, "error", err)
+			}
+			if outcome.err == nil {
+				if err := j.applyHealthResult(outcome.domain, outcome.result, outcome.passed, runID, settings); err != nil {
+					saveFailed = true
+					slog.Warn("failed to apply domain check", "domain_id", outcome.domain.ID, "error", err)
+				}
+			}
+			if err := j.DB.Model(&models.DomainCheckRun{}).Where("id = ?", runID).Updates(map[string]interface{}{
+				"checked": checked, "passed": passed, "failed": failed,
+			}).Error; err != nil {
+				saveFailed = true
+			}
 		}
-		_ = j.DB.Model(&models.DomainCheckRun{}).Where("id = ?", runID).Updates(map[string]interface{}{
-			"checked": checked,
-			"passed":  passed,
-			"failed":  failed,
-		}).Error
-	}
 
+	}
+	if checked != int(total) && ctx.Err() == nil {
+		j.finishRun(runID, DomainCheckStatusFailed, "domain set changed during health check")
+		return
+	}
 	if ctx.Err() != nil {
 		j.finishRun(runID, DomainCheckStatusCanceled, ctx.Err().Error())
+		return
+	}
+	if saveFailed {
+		j.finishRun(runID, DomainCheckStatusFailed, "could not persist domain health results")
 		return
 	}
 	j.finishRun(runID, DomainCheckStatusSuccess, "")
@@ -236,7 +282,7 @@ func (j *DomainHealthJob) checkDomains(ctx context.Context, domains []models.Dom
 		workerCount = len(domains)
 	}
 	work := make(chan models.Domain)
-	outcomes := make(chan domainCheckOutcome, len(domains))
+	outcomes := make(chan domainCheckOutcome, workerCount)
 	var wg sync.WaitGroup
 	for i := 0; i < workerCount; i++ {
 		wg.Add(1)
@@ -266,8 +312,14 @@ func (j *DomainHealthJob) checkDomains(ctx context.Context, domains []models.Dom
 
 func (j *DomainHealthJob) checkOne(ctx context.Context, d models.Domain, runID uint, options domain.CheckOptions) domainCheckOutcome {
 	start := time.Now()
-	result, err := j.Checker.CheckDomain(ctx, d, options)
-	passed := err == nil && (result.MXVerified || result.WildcardEnabled)
+	result, passed, err := probeHealth(ctx, j.Checker, d, options)
+	// 生产巡检保留原有到期信息。替身探针不触发额外的外部查询。
+	switch j.Checker.ProbeRunner.(type) {
+	case nil, domain.MiekgDNSProbeRunner, *domain.MiekgDNSProbeRunner:
+		if expires, lookupErr := domain.LookupDomainExpiry(ctx, d.Domain); lookupErr == nil {
+			result.DomainExpiresAt = expires
+		}
+	}
 	status := DomainHealthStatusUnhealthy
 	if passed {
 		status = DomainHealthStatusHealthy
@@ -298,89 +350,9 @@ func (j *DomainHealthJob) checkOne(ctx context.Context, d models.Domain, runID u
 	return domainCheckOutcome{domain: d, record: record, result: result, passed: passed, err: err}
 }
 
-func (j *DomainHealthJob) applyHealthResult(d models.Domain, result domain.CheckResult, passed bool, runID uint, settings models.DomainCheckSettings) {
-	now := time.Now()
-	updates := map[string]interface{}{
-		"last_health_run_id": runID,
-	}
-	if passed {
-		recoveryCount := d.HealthRecoveryCount + 1
-		updates["health_failure_count"] = 0
-		updates["health_recovery_count"] = recoveryCount
-		updates["last_health_status"] = DomainHealthStatusHealthy
-		updates["last_healthy_at"] = now
-		if err := j.DB.Model(&models.Domain{}).Where("id = ?", d.ID).Updates(updates).Error; err != nil {
-			slog.Warn("failed to update healthy domain state", "domain", d.Domain, "error", err)
-			return
-		}
-		if d.LastHealthStatus == DomainHealthStatusUnhealthy && recoveryCount >= settings.RecoveryThreshold {
-			message := fmt.Sprintf("Domain %s MX records have recovered and now point to %s", d.Domain, strings.Join(result.MXRecords, ", "))
-			j.notifyDomain(d, d.OwnerID, "MX_RECOVERED", message)
-		}
-		return
-	}
-
-	failureCount := d.HealthFailureCount + 1
-	updates["health_failure_count"] = failureCount
-	updates["health_recovery_count"] = 0
-	updates["last_health_status"] = DomainHealthStatusUnhealthy
-	updates["last_unhealthy_at"] = now
-	if err := j.DB.Model(&models.Domain{}).Where("id = ?", d.ID).Updates(updates).Error; err != nil {
-		slog.Warn("failed to update unhealthy domain state", "domain", d.Domain, "error", err)
-		return
-	}
-	wasUsable := d.HasMailboxCapability()
-	if wasUsable && failureCount >= settings.FailureThreshold {
-		current := strings.Join(result.MXRecords, ", ")
-		if current == "" {
-			current = "none"
-		}
-		message := fmt.Sprintf("Domain %s MX checks failed %d times. Current MX: %s. Expected: %s", d.Domain, failureCount, current, j.Checker.Config.ExpectedMX)
-		j.notifyDomain(d, d.OwnerID, "MX_FAILED", message)
-		j.notifyDomain(d, nil, "MX_FAILED", message)
-		if d.PoolMembership == models.PoolMembershipIn && d.PoolOrigin == models.PoolOriginUser {
-			if _, err := domainpool.ExecuteWipe(j.DB, j.MailStore, d, models.DonateWipeReasonMX); err != nil && !errors.Is(err, domainpool.ErrDomainGone) && !errors.Is(err, domainpool.ErrNotInPool) {
-				slog.Warn("donate mx wipe failed", "domain", d.Domain, "error", err)
-			}
-		}
-	}
-}
-
-func (j *DomainHealthJob) notifyDomain(d models.Domain, userID *uint, ntype string, message string) {
-	query := j.DB.Where("domain_id = ? AND type = ? AND created_at > ?", d.ID, ntype, time.Now().Add(-24*time.Hour))
-	if userID == nil {
-		query = query.Where("user_id IS NULL")
-	} else {
-		query = query.Where("user_id = ?", *userID)
-	}
-	var existing models.Notification
-	if err := query.First(&existing).Error; err == nil {
-		return
-	}
-	notification := models.Notification{
-		UserID:    userID,
-		DomainID:  &d.ID,
-		Type:      ntype,
-		Message:   message,
-		CreatedAt: time.Now(),
-	}
-	if err := j.DB.Create(&notification).Error; err != nil {
-		slog.Warn("failed to create domain health notification", "domain", d.Domain, "type", ntype, "error", err)
-		return
-	}
-	if j.Hub != nil {
-		j.Hub.PublishNotification(notificationKeys(notification.UserID), events.NotificationEvent{
-			ID:        notification.ID,
-			Type:      notification.Type,
-			Message:   notification.Message,
-			DomainID:  notification.DomainID,
-			Read:      notification.Read,
-			CreatedAt: notification.CreatedAt.Format(time.RFC3339),
-		})
-	}
-}
-
 func (j *DomainHealthJob) finishRun(runID uint, status string, message string) {
+	j.runMu.Lock()
+	defer j.runMu.Unlock()
 	now := time.Now()
 	updates := map[string]interface{}{
 		"status":      status,

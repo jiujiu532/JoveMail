@@ -16,9 +16,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// StorageGate is consulted before writing a local copy during PullAll.
-// nil runner field or a nil error from the func allows the write.
-type StorageGate func(connectionID uint) error
+// StorageGate 在自绑副本写事务内按实际字节检查账号总占用。
+type StorageGate func(tx *gorm.DB, ownerID uint, occupied int64) error
 
 // ErrStorageExhausted stops PullAll without rolling back already imported rows.
 var ErrStorageExhausted = errors.New("storage exhausted")
@@ -27,8 +26,8 @@ const pullAllStoppedStorage = "storage_exhausted"
 const pullAllPageSize = 50
 
 type remoteImportMode struct {
-	IgnoreTombstone  bool
-	ApplyStorageGate bool
+	Folder          string
+	IgnoreTombstone bool
 }
 
 // PullAllResult is the local-import outcome of a full mailbox pull.
@@ -55,14 +54,10 @@ func (r *Runner) PullAll(ctx context.Context, connectionID, actorID uint) (PullA
 		return PullAllResult{}, UnsupportedProviderError(conn.ProviderKind)
 	}
 
-	var extra extraConfig
-	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
-		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
+	extra := connectionConfig(&conn)
+	if conn.ProviderKind == "microsoft_imap" && (conn.SecretKind != "oauth_refresh" || graphOnlyIMAPScopes(&conn, extra)) {
+		return PullAllResult{}, ErrUnsupportedProvider
 	}
-	if extra.ClientID == "" {
-		extra.ClientID = conn.ClientID
-	}
-
 	isMicrosoft := conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap"
 	if isMicrosoft && r.RefreshLocks != nil {
 		release := r.RefreshLocks.Lock(conn.ID)
@@ -78,7 +73,7 @@ func (r *Runner) PullAll(ctx context.Context, connectionID, actorID uint) (PullA
 		return PullAllResult{}, fmt.Errorf("secret unavailable")
 	}
 
-	mode := remoteImportMode{IgnoreTombstone: true, ApplyStorageGate: true}
+	mode := remoteImportMode{IgnoreTombstone: true}
 	switch conn.ProviderKind {
 	case "microsoft_graph":
 		return r.pullAllGraph(ctx, access, plain, extra, mode)
@@ -95,87 +90,44 @@ func (r *Runner) PullAll(ctx context.Context, connectionID, actorID uint) (PullA
 
 func (r *Runner) pullAllGraph(ctx context.Context, access *models.RemoteAccessContext, refreshToken string, extra extraConfig, mode remoteImportMode) (PullAllResult, error) {
 	conn := access.Connection
-	client, err := r.graphClientFor(conn)
+	client, token, err := r.graphAccess(ctx, conn, refreshToken, extra)
 	if err != nil {
 		return PullAllResult{}, err
 	}
-	scope := extra.GraphScope
-	if scope == "" && conn.ScopesJSON != "" && !strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
-		scope = conn.ScopesJSON
-	}
-	if strings.TrimSpace(scope) == "" {
-		scope = DefaultGraphScope
-	}
-	var token TokenRefreshResult
-	if r.GraphTokenFunc != nil {
-		token, err = r.GraphTokenFunc(ctx, extra.ClientID, refreshToken, scope)
-	} else {
-		token, err = client.RefreshAccessToken(ctx, extra.ClientID, refreshToken, scope)
-	}
-	if err != nil {
-		return PullAllResult{}, err
-	}
-	if err := r.persistRotatedRefreshToken(ctx, conn, token.RefreshToken); err != nil {
-		return PullAllResult{}, err
-	}
-
-	imported := 0
-	skip := 0
-	for {
-		var list []graphMessage
-		if r.GraphListFunc != nil {
-			list, err = r.GraphListFunc(ctx, token.AccessToken, pullAllPageSize)
-			if skip > 0 {
-				list = nil
+	var result PullAllResult
+	visit := func(rows []graphMessage) (bool, error) {
+		for _, gm := range rows {
+			if err := ctx.Err(); err != nil {
+				return true, err
 			}
-		} else {
-			list, err = client.ListMessagesQuery(ctx, token.AccessToken, GraphListQuery{Top: pullAllPageSize, Skip: skip, Folder: "inbox"})
-		}
-		if err != nil {
-			return PullAllResult{Imported: imported}, err
-		}
-		if len(list) == 0 {
-			break
-		}
-		for _, gm := range list {
 			n, stopped, err := r.importGraphMessage(ctx, access, gm, mode)
-			imported += n
-			if err != nil {
-				return PullAllResult{Imported: imported}, err
-			}
-			if stopped != "" {
-				return PullAllResult{Imported: imported, StoppedReason: stopped}, nil
+			result.Imported += n
+			if err != nil || stopped != "" {
+				result.StoppedReason = stopped
+				return true, err
 			}
 		}
-		if r.GraphListFunc != nil || len(list) < pullAllPageSize {
-			break
-		}
-		skip += len(list)
+		return false, nil
 	}
-	return PullAllResult{Imported: imported}, nil
+	if r.GraphListFunc != nil {
+		list, err := r.GraphListFunc(ctx, token, pullAllPageSize)
+		if err == nil {
+			_, err = visit(list)
+		}
+		return result, err
+	}
+	for _, folder := range []string{"inbox", "junk"} {
+		mode.Folder = folder
+		err := client.walkMessages(ctx, token, GraphListQuery{Folder: folder, Top: pullAllPageSize}, visit)
+		if err != nil || result.StoppedReason != "" {
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 func (r *Runner) pullAllIMAP(ctx context.Context, access *models.RemoteAccessContext, password string, extra extraConfig, mode remoteImportMode) (int, string, error) {
-	conn := access.Connection
-	host, err := resolveIMAPHost(conn.ProviderKind, conn.Address, extra.IMAPHost)
-	if err != nil {
-		return 0, "", err
-	}
-	var list []IMAPMessage
-	if r.IMAPFetchFunc != nil {
-		list, err = r.IMAPFetchFunc(host, conn.Address, password, pullAllPageSize)
-	} else {
-		dialTLS, dialErr := r.imapDialTLSFor(conn)
-		if dialErr != nil {
-			return 0, "", dialErr
-		}
-		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, Pass: password, DialTLS: dialTLS}
-		list, err = fetcher.FetchRecent(ctx, pullAllPageSize)
-	}
-	if err != nil {
-		return 0, "", err
-	}
-	return r.importIMAPMessagesPull(ctx, access, reverseIMAP(list), mode)
+	return r.pullIMAPFolders(ctx, access, password, "", extra, mode)
 }
 
 func (r *Runner) pullAllMicrosoftIMAP(ctx context.Context, access *models.RemoteAccessContext, refreshToken string, extra extraConfig, mode remoteImportMode) (int, string, error) {
@@ -202,25 +154,53 @@ func (r *Runner) pullAllMicrosoftIMAP(ctx context.Context, access *models.Remote
 	if err := r.persistRotatedRefreshToken(ctx, conn, token.RefreshToken); err != nil {
 		return 0, "", err
 	}
-	host, hostErr := resolveIMAPHost(conn.ProviderKind, conn.Address, extra.IMAPHost)
-	if hostErr != nil {
-		return 0, "", hostErr
-	}
-	var list []IMAPMessage
-	if r.IMAPFetchFunc != nil {
-		list, err = r.IMAPFetchFunc(host, conn.Address, token.AccessToken, pullAllPageSize)
-	} else {
-		dialTLS, dialErr := r.imapDialTLSFor(conn)
-		if dialErr != nil {
-			return 0, "", dialErr
-		}
-		fetcher := &IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, AccessToken: token.AccessToken, DialTLS: dialTLS}
-		list, err = fetcher.FetchRecent(ctx, pullAllPageSize)
-	}
+	return r.pullIMAPFolders(ctx, access, "", token.AccessToken, extra, mode)
+}
+
+func (r *Runner) pullIMAPFolders(ctx context.Context, access *models.RemoteAccessContext, password, token string, extra extraConfig, mode remoteImportMode) (int, string, error) {
+	conn := access.Connection
+	host, err := resolveIMAPHost(conn.ProviderKind, conn.Address, extra.IMAPHost)
 	if err != nil {
 		return 0, "", err
 	}
-	return r.importIMAPMessagesPull(ctx, access, reverseIMAP(list), mode)
+	if r.IMAPFetchFunc != nil {
+		if token != "" {
+			password = token
+		}
+		list, err := r.IMAPFetchFunc(host, conn.Address, password, pullAllPageSize)
+		if err != nil {
+			return 0, "", err
+		}
+		return r.importIMAPMessagesPull(ctx, access, reverseIMAP(list), mode)
+	}
+	dial, err := r.imapDialTLSFor(conn)
+	if err != nil {
+		return 0, "", err
+	}
+	imported := 0
+	var stopped string
+	for _, folder := range []string{"inbox", "junk"} {
+		mode.Folder = folder
+		for _, name := range imapFolderCandidates(folder) {
+			fetcher := IMAPFetch{Host: host, Port: extra.IMAPPort, User: conn.Address, Pass: password, AccessToken: token, DialTLS: dial, Folder: name}
+			err = fetcher.walk(ctx, 0, func(rows []IMAPMessage) (bool, error) {
+				n, reason, err := r.importIMAPMessagesPull(ctx, access, rows, mode)
+				imported += n
+				stopped = reason
+				return reason != "" || err != nil, err
+			})
+			if err == nil || !isIgnorableIMAPFolderError(err) {
+				break
+			}
+		}
+		if folder == "junk" && isIgnorableIMAPFolderError(err) {
+			return imported, "", nil
+		}
+		if err != nil || stopped != "" {
+			return imported, stopped, err
+		}
+	}
+	return imported, "", nil
 }
 
 func reverseIMAP(list []IMAPMessage) []IMAPMessage {
@@ -248,12 +228,16 @@ func (r *Runner) importIMAPMessagesPull(ctx context.Context, access *models.Remo
 
 func (r *Runner) importGraphMessage(ctx context.Context, access *models.RemoteAccessContext, gm graphMessage, mode remoteImportMode) (int, string, error) {
 	conn := access.Connection
-	providerMsgID := fmt.Sprintf("graph:%d:%s", conn.ID, gm.ID)
-	if r.shouldSkipRemoteImport(ctx, access, providerMsgID, mode) {
+	received, _ := time.Parse(time.RFC3339Nano, gm.ReceivedDateTime)
+	if conn.IsPoolAccess() && (!access.CanRead() || !access.Assignment.ContainsReceipt(received)) {
 		return 0, "", nil
 	}
-	if stopped, err := r.checkStorageGate(conn.ID, mode); err != nil || stopped != "" {
-		return 0, stopped, err
+	if strings.TrimSpace(gm.ID) == "" {
+		return 0, "", ErrIncompletePage
+	}
+	providerMsgID := fmt.Sprintf("graph:%d:%s", conn.ID, gm.ID)
+	if skip, err := r.shouldSkipRemoteImport(ctx, access, providerMsgID, mode); skip || err != nil {
+		return 0, "", err
 	}
 	fromAddr, fromName := graphFrom(gm), graphFromName(gm)
 	bodyText, bodyHTML := "", ""
@@ -285,13 +269,16 @@ func (r *Runner) importGraphMessage(ctx context.Context, access *models.RemoteAc
 		Subject:            gm.Subject,
 		TextContent:        bodyText,
 		HTMLContent:        bodyHTML,
-		HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":["microsoft_graph"]}`, providerMsgID),
+		HeadersJSON:        remoteImportHeaders(conn, mode.folder(), providerMsgID, received, "", gm.HasAttachments, gm.Body == nil),
 		Seen:               gm.IsRead,
 		OccupiedBytes:      quota.OccupiedOf("", 0, bodyText, bodyHTML, 0),
 		OccupiedBytesReady: true,
 		ExpiresAt:          now.Add(72 * time.Hour),
 	}
-	if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
+	if err := r.saveImportedMessage(ctx, access, &msg); err != nil {
+		if errors.Is(err, ErrStorageExhausted) || quota.IsQuotaExhausted(err) {
+			return 0, pullAllStoppedStorage, nil
+		}
 		if isUniqueViolation(err) {
 			return 0, "", nil
 		}
@@ -305,12 +292,15 @@ func (r *Runner) importGraphMessage(ctx context.Context, access *models.RemoteAc
 
 func (r *Runner) importIMAPMessage(ctx context.Context, access *models.RemoteAccessContext, im IMAPMessage, mode remoteImportMode) (int, string, error) {
 	conn := access.Connection
-	providerMsgID := fmt.Sprintf("imap:%d:%s:%s", conn.ID, im.Date, im.Subject)
-	if r.shouldSkipRemoteImport(ctx, access, providerMsgID, mode) {
+	if conn.IsPoolAccess() && (!access.CanRead() || !access.Assignment.ContainsReceipt(im.InternalDate)) {
 		return 0, "", nil
 	}
-	if stopped, err := r.checkStorageGate(conn.ID, mode); err != nil || stopped != "" {
-		return 0, stopped, err
+	if im.UID == 0 || im.UIDValidity == 0 {
+		return 0, "", ErrIncompletePage
+	}
+	providerMsgID := fmt.Sprintf("imap:%d:%s:%d:%d", conn.ID, mode.folder(), im.UIDValidity, im.UID)
+	if skip, err := r.shouldSkipRemoteImport(ctx, access, providerMsgID, mode); skip || err != nil {
+		return 0, "", err
 	}
 	now := time.Now()
 	ownerID, assignmentID, generation := remoteMessageGrant(access)
@@ -328,12 +318,15 @@ func (r *Runner) importIMAPMessage(ctx context.Context, access *models.RemoteAcc
 		FromAddress:        normalizeFrom(im.From),
 		Subject:            im.Subject,
 		TextContent:        im.Body,
-		HeadersJSON:        fmt.Sprintf(`{"x-jovemail-provider-id":[%q],"x-jovemail-provider":[%q],"date":[%q]}`, providerMsgID, conn.ProviderKind, im.Date),
+		HeadersJSON:        remoteImportHeaders(conn, mode.folder(), providerMsgID, im.InternalDate, im.Date, false, true),
 		OccupiedBytes:      quota.OccupiedOf("", 0, im.Body, "", 0),
 		OccupiedBytesReady: true,
 		ExpiresAt:          now.Add(72 * time.Hour),
 	}
-	if err := r.DB.WithContext(ctx).Create(&msg).Error; err != nil {
+	if err := r.saveImportedMessage(ctx, access, &msg); err != nil {
+		if errors.Is(err, ErrStorageExhausted) || quota.IsQuotaExhausted(err) {
+			return 0, pullAllStoppedStorage, nil
+		}
 		if isUniqueViolation(err) {
 			return 0, "", nil
 		}
@@ -345,47 +338,35 @@ func (r *Runner) importIMAPMessage(ctx context.Context, access *models.RemoteAcc
 	return 1, "", nil
 }
 
-func (r *Runner) checkStorageGate(connectionID uint, mode remoteImportMode) (string, error) {
-	if !mode.ApplyStorageGate || r == nil || r.StorageGate == nil {
-		return "", nil
-	}
-	err := r.StorageGate(connectionID)
-	if err == nil {
-		return "", nil
-	}
-	// GateForConnection 直接返回 *quota.ErrQuotaExhausted；HTTP 包装层也会转成
-	// ErrStorageExhausted。两种都是停写，不得走 syncFailure / LastError。
-	if errors.Is(err, ErrStorageExhausted) || quota.IsQuotaExhausted(err) {
-		return pullAllStoppedStorage, nil
-	}
-	return "", err
-}
-
-func (r *Runner) shouldSkipRemoteImport(ctx context.Context, access *models.RemoteAccessContext, providerMsgID string, mode remoteImportMode) bool {
+func (r *Runner) shouldSkipRemoteImport(ctx context.Context, access *models.RemoteAccessContext, providerMsgID string, mode remoteImportMode) (bool, error) {
 	if r == nil || r.DB == nil || access == nil || access.Connection == nil {
-		return true
+		return true, nil
 	}
 	conn := access.Connection
 	_, _, generation := remoteMessageGrant(access)
 	var count int64
 	if err := r.DB.WithContext(ctx).Model(&models.Message{}).
 		Where("remote_connection_id = ? AND provider_message_key = ? AND access_generation = ?", conn.ID, providerMsgID, generation).
-		Count(&count).Error; err == nil && count > 0 {
-		return true
+		Count(&count).Error; err != nil {
+		return false, err
+	} else if count > 0 {
+		return true, nil
 	}
 	if mode.IgnoreTombstone {
-		return false
+		return false, nil
 	}
 	if !conn.IsSelfBoundAccess() {
-		return false
+		return false, nil
 	}
 	var tombs int64
 	if err := r.DB.WithContext(ctx).Model(&models.RemoteMessageTombstone{}).
 		Where("remote_connection_id = ? AND provider_message_key = ?", conn.ID, providerMsgID).
-		Count(&tombs).Error; err == nil && tombs > 0 {
-		return true
+		Count(&tombs).Error; err != nil {
+		return false, err
+	} else if tombs > 0 {
+		return true, nil
 	}
-	return false
+	return false, nil
 }
 
 func (r *Runner) clearTombstone(ctx context.Context, connectionID uint, providerMsgID string) error {
@@ -424,6 +405,9 @@ func (r *Runner) DeleteProviderMessageAsOperator(ctx context.Context, connection
 	if err := r.DB.WithContext(ctx).First(&conn, "id = ?", connectionID).Error; err != nil {
 		return err
 	}
+	if !conn.IsPoolAccess() {
+		return gorm.ErrRecordNotFound
+	}
 	if conn.ProviderKind != "microsoft_graph" {
 		return fmt.Errorf("provider-side delete is not supported for %s", conn.ProviderKind)
 	}
@@ -454,4 +438,32 @@ func (r *Runner) DeleteProviderMessageAsOperator(ctx context.Context, connection
 		return r.GraphDeleteFunc(ctx, accessToken, graphID)
 	}
 	return client.DeleteMessage(ctx, accessToken, graphID)
+}
+
+func (m remoteImportMode) folder() string {
+	if m.Folder == "" {
+		return "inbox"
+	}
+	return m.Folder
+}
+
+// 仅保存远程副本事实，不能把本地入库时间或发件人的 Date 当成租期依据。
+func remoteImportHeaders(conn *models.RemoteConnection, folder, id string, received time.Time, date string, attachments, preview bool) string {
+	h := map[string][]string{"x-jovemail-provider-id": {id}, "x-jovemail-provider": {conn.ProviderKind}, "x-jovemail-folder": {folder}}
+	if !received.IsZero() {
+		h[models.RemoteReceiptHeader] = []string{received.UTC().Format(models.RemoteReceiptFormat)}
+	}
+	if date != "" {
+		h["date"] = []string{date}
+	}
+	if preview {
+		h["x-jovemail-body"] = []string{"preview"}
+	} else {
+		h["x-jovemail-body"] = []string{"provider_body"}
+	}
+	if attachments {
+		h["x-jovemail-has-attachments"] = []string{"true"}
+	}
+	raw, _ := json.Marshal(h)
+	return string(raw)
 }

@@ -125,12 +125,38 @@ func (h *Handler) toRemoteConnectionDTO(row models.RemoteConnection) remoteConne
 	return dto
 }
 
+// 购箱回执和列表按同一字符串选箱。仅在输出时统一时区和数据库可保留的微秒精度。
+func remoteLeaseExpiry(expiresAt *time.Time) *time.Time {
+	if expiresAt == nil {
+		return nil
+	}
+	expires := expiresAt.UTC().Truncate(time.Microsecond)
+	return &expires
+}
+
 func (h *Handler) toRemoteConnectionDTOWithLease(row models.RemoteConnection, assignment *models.RemotePoolAssignment) remoteConnectionDTO {
 	dto := h.toRemoteConnectionDTO(row)
 	if assignment != nil && row.IsPoolAccess() {
-		dto.ExpiresAt = assignment.ExpiresAt
+		dto.ExpiresAt = remoteLeaseExpiry(assignment.ExpiresAt)
 	}
 	return dto
+}
+
+// 连接查询和租约回读之间可能发生交接，两个列表入口都要复核当前承租人及代际。
+func (h *Handler) accessibleRemoteConnectionDTOs(rows []models.RemoteConnection, userID uint, key *models.APIKey) []remoteConnectionDTO {
+	assignments := loadActiveAssignmentsByConnection(h.DB, rows)
+	out := make([]remoteConnectionDTO, 0, len(rows))
+	for _, row := range rows {
+		a := assignments[row.ID]
+		if row.IsPoolAccess() && (a == nil || a.UserID != userID || !a.Matches(row) || !a.IsActive()) {
+			continue
+		}
+		if key != nil && !key.Scope.AllowsRemote(row, a) {
+			continue
+		}
+		out = append(out, h.toRemoteConnectionDTOWithLease(row, a))
+	}
+	return out
 }
 
 func requireRemoteFamilyQuery(c *gin.Context) (string, bool) {
@@ -406,7 +432,7 @@ func (h *Handler) batchImportRemoteConnections(c *gin.Context) {
 	seenAddresses := make(map[string]int, len(req.Connections))
 	// 批量内额度口径：预解析一次剩余量，随本批次新建递减。
 	connLimit, connRemaining := int64(0), int64(-1)
-	if user.Role != models.UserRoleAdmin {
+	if !quota.IsRoot(user) {
 		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimRemoteConnections)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
@@ -495,17 +521,16 @@ func (h *Handler) bulkSyncRemoteConnections(c *gin.Context) {
 				return
 			}
 			syncResult, err := runner.SyncConnection(c.Request.Context(), access.Connection.ID, user.ID)
+			item.Status = syncResult.Status
+			item.Imported = syncResult.Imported
 			if err != nil {
-				item.Status = syncResult.Status
 				if item.Status == "" {
 					item.Status = "error"
 				}
 				item.Error = remotesync.PublicErrorMessage(err)
-				results[index] = item
-				return
+			} else if !syncResult.Complete {
+				item.Status = syncResult.StoppedReason
 			}
-			item.Status = syncResult.Status
-			item.Imported = syncResult.Imported
 			results[index] = item
 		}(i, id)
 	}
@@ -790,16 +815,7 @@ func (h *Handler) newRemoteSyncRunner() *remotesync.Runner {
 			runner.Secrets = ciph
 		}
 	}
-	if runner.StorageGate == nil {
-		db := h.DB
-		runner.StorageGate = func(connectionID uint) error {
-			err := quota.GateForConnection(db, connectionID)
-			if quota.IsQuotaExhausted(err) {
-				return remotesync.ErrStorageExhausted
-			}
-			return err
-		}
-	}
+	runner.StorageGate = quota.CheckStorageWrite
 	if h.remoteSyncRunnerHook != nil {
 		h.remoteSyncRunnerHook(runner)
 	}

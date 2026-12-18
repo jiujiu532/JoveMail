@@ -155,7 +155,11 @@ func (w *Worker) claimDueDeliveries(ctx context.Context) ([]models.WebhookDelive
 			continue
 		}
 		var delivery models.WebhookDelivery
-		if err := w.DB.WithContext(ctx).Preload("Endpoint").First(&delivery, "id = ?", candidate.ID).Error; err != nil {
+		if err := w.DB.WithContext(ctx).First(&delivery, "id = ? AND status = ? AND locked_by = ? AND locked_at = ?",
+			candidate.ID, models.WebhookDeliveryStatusDelivering, w.lockedBy(), now).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
 			return nil, err
 		}
 		claimed = append(claimed, delivery)
@@ -163,13 +167,22 @@ func (w *Worker) claimDueDeliveries(ctx context.Context) ([]models.WebhookDelive
 	return claimed, nil
 }
 
+// 同一进程也可能重新领取超时任务，旧回执不得覆盖新的领取结果。
+func claimedDelivery(db *gorm.DB, delivery *models.WebhookDelivery) *gorm.DB {
+	return db.Model(&models.WebhookDelivery{}).Where("id = ? AND status = ? AND locked_by = ? AND locked_at = ?",
+		delivery.ID, models.WebhookDeliveryStatusDelivering, delivery.LockedBy, delivery.LockedAt)
+}
+
+func (w *Worker) cancelDisabled(ctx context.Context, delivery *models.WebhookDelivery) error {
+	// 没有发出请求，不增加尝试次数或端点失败数。重新启用后不重放这条记录。
+	return claimedDelivery(w.DB.WithContext(ctx), delivery).Updates(map[string]any{
+		"status": models.WebhookDeliveryStatusFailed, "error": ErrEndpointDisabled.Error(),
+		"locked_at": nil, "locked_by": "", "next_attempt_at": nil, "response_body": "", "response_status": nil,
+	}).Error
+}
+
 func (w *Worker) deliver(ctx context.Context, delivery *models.WebhookDelivery) error {
 	now := w.now()
-	if delivery.Endpoint.ID == 0 {
-		if err := w.DB.WithContext(ctx).Preload("Endpoint").First(delivery, "id = ?", delivery.ID).Error; err != nil {
-			return err
-		}
-	}
 	deliverable, err := w.messageStillDeliverable(ctx, delivery, now)
 	if err != nil {
 		return err
@@ -177,15 +190,22 @@ func (w *Worker) deliver(ctx context.Context, delivery *models.WebhookDelivery) 
 	if !deliverable {
 		return nil
 	}
-	if !delivery.Endpoint.Enabled || delivery.Endpoint.DisabledAt != nil || delivery.Endpoint.DeletedAt.Valid {
-		return w.finishFailure(ctx, delivery, now, "endpoint disabled", nil, "", false)
+	// 逐条读取，避免使用批量领取时的端点状态。解析域名期间也可能发生停用。
+	active := w.DB.WithContext(ctx).Model(&models.WebhookEndpoint{}).
+		Where("id = ? AND owner_id = ? AND enabled = ? AND disabled_at IS NULL", delivery.EndpointID, delivery.OwnerID, true)
+	var endpoint models.WebhookEndpoint
+	if err := active.Session(&gorm.Session{}).First(&endpoint).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return w.cancelDisabled(ctx, delivery)
+		}
+		return err
 	}
-	if err := ValidateDeliveryURL(ctx, delivery.Endpoint.URL, w.Resolve); err != nil {
-		return w.finishFailure(ctx, delivery, now, err.Error(), nil, "", false)
+	if err := ValidateDeliveryURL(ctx, endpoint.URL, w.Resolve); err != nil {
+		return w.finishFailure(ctx, delivery, now, publicDeliveryError(err), nil, "", isRetryableError(err))
 	}
 	attempt := delivery.AttemptCount + 1
-	result := w.DB.WithContext(ctx).Model(&models.WebhookDelivery{}).
-		Where("id = ? AND status = ?", delivery.ID, models.WebhookDeliveryStatusDelivering).
+	result := claimedDelivery(w.DB.WithContext(ctx), delivery).
+		Where("EXISTS (?)", active.Select("id")).
 		Updates(map[string]any{
 			"attempt_count":   attempt,
 			"last_attempt_at": now,
@@ -197,7 +217,7 @@ func (w *Worker) deliver(ctx context.Context, delivery *models.WebhookDelivery) 
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return nil
+		return w.cancelDisabled(ctx, delivery)
 	}
 	claimed, err := w.deliveryStillClaimed(ctx, delivery)
 	if err != nil {
@@ -208,22 +228,22 @@ func (w *Worker) deliver(ctx context.Context, delivery *models.WebhookDelivery) 
 	}
 	timestamp := now.UTC().Format(time.RFC3339)
 	rawPayload := []byte(delivery.PayloadJSON)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, delivery.Endpoint.URL, bytes.NewReader(rawPayload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader(rawPayload))
 	if err != nil {
-		return w.finishFailure(ctx, delivery, now, err.Error(), nil, "", false)
+		return w.finishFailure(ctx, delivery, now, "invalid webhook request", nil, "", false)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "jovemail-webhook/1")
 	req.Header.Set("X-Jovemail-Event", delivery.EventType)
 	req.Header.Set("X-Jovemail-Delivery", delivery.ID)
 	req.Header.Set("X-Jovemail-Timestamp", timestamp)
-	req.Header.Set("X-Jovemail-Signature", "v1="+Sign(delivery.Endpoint.Secret, timestamp, delivery.ID, rawPayload))
+	req.Header.Set("X-Jovemail-Signature", "v1="+Sign(endpoint.Secret, timestamp, delivery.ID, rawPayload))
 	req.Header.Set("X-Jovemail-Attempt", fmt.Sprintf("%d", attempt))
 
 	client := w.httpClient()
 	resp, err := client.Do(req)
 	if err != nil {
-		return w.finishFailure(ctx, delivery, now, err.Error(), nil, "", isRetryableError(err))
+		return w.finishFailure(ctx, delivery, now, publicDeliveryError(err), nil, "", isRetryableError(err))
 	}
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, w.responseBodyLimit()+1))
@@ -232,7 +252,7 @@ func (w *Worker) deliver(ctx context.Context, delivery *models.WebhookDelivery) 
 		responseBody = string(body[:w.responseBodyLimit()]) + "...(truncated)"
 	}
 	if readErr != nil {
-		return w.finishFailure(ctx, delivery, now, readErr.Error(), &resp.StatusCode, responseBody, true)
+		return w.finishFailure(ctx, delivery, now, "webhook response read failed", &resp.StatusCode, "", true)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return w.finishSuccess(ctx, delivery, now, resp.StatusCode, responseBody)
@@ -261,7 +281,7 @@ func (w *Worker) messageStillDeliverable(ctx context.Context, delivery *models.W
 
 func (w *Worker) deliveryStillClaimed(ctx context.Context, delivery *models.WebhookDelivery) (bool, error) {
 	var current models.WebhookDelivery
-	if err := w.DB.WithContext(ctx).Select("status", "payload_json").First(&current, "id = ?", delivery.ID).Error; err != nil {
+	if err := claimedDelivery(w.DB.WithContext(ctx), delivery).Select("status", "payload_json").First(&current).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, nil
 		}
@@ -273,13 +293,13 @@ func (w *Worker) deliveryStillClaimed(ctx context.Context, delivery *models.Webh
 func (w *Worker) finishSuccess(ctx context.Context, delivery *models.WebhookDelivery, now time.Time, status int, body string) error {
 	applied := false
 	err := w.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&models.WebhookDelivery{}).
-			Where("id = ? AND status = ?", delivery.ID, models.WebhookDeliveryStatusDelivering).
+		result := claimedDelivery(tx, delivery).
 			Updates(map[string]any{
 				"status":          models.WebhookDeliveryStatusSucceeded,
 				"locked_at":       nil,
 				"locked_by":       "",
 				"succeeded_at":    now,
+				"next_attempt_at": nil,
 				"response_status": status,
 				"response_body":   body,
 				"error":           "",
@@ -325,8 +345,7 @@ func (w *Worker) finishFailure(ctx context.Context, delivery *models.WebhookDeli
 			"response_body":   body,
 			"error":           message,
 		}
-		result := tx.Model(&models.WebhookDelivery{}).
-			Where("id = ? AND status = ?", delivery.ID, models.WebhookDeliveryStatusDelivering).
+		result := claimedDelivery(tx, delivery).
 			Updates(updates)
 		if result.Error != nil {
 			return result.Error
@@ -387,14 +406,29 @@ func defaultJitter(delay time.Duration) time.Duration {
 	return time.Duration(n.Int64())
 }
 
-func isRetryableError(err error) bool {
+func publicDeliveryError(err error) string {
 	if err == nil {
-		return false
+		return "webhook delivery failed"
 	}
-	if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-		return true
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "webhook host address is not allowed"):
+		return "webhook host address is not allowed"
+	case strings.Contains(message, "webhook host is not allowed"):
+		return "webhook host is not allowed"
+	case isRetryableError(err):
+		return "webhook request timed out"
+	case strings.Contains(message, "resolve webhook host"), strings.Contains(message, "webhook host resolved to no addresses"):
+		return "webhook host lookup failed"
+	default:
+		return "webhook delivery failed"
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "timeout") || strings.Contains(strings.ToLower(err.Error()), "deadline exceeded")
+}
+
+func isRetryableError(err error) bool {
+	// 请求错误的文本包含端点 URL，超时只按错误链判定。
+	var netErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
 }
 
 func (w *Worker) httpClient() *http.Client {

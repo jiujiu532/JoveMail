@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"jovemail/internal/billing"
 	"jovemail/internal/db"
 	domaindb "jovemail/internal/domain"
 	"jovemail/internal/localday"
@@ -239,7 +240,7 @@ func (h *Handler) authorizeInbox(c *gin.Context, email string) (domaindb.Recipie
 	if !allowed {
 		return parts, nil, false
 	}
-	d, err := h.Resolver.ResolveDomain(parts.Recipient)
+	d, err := h.inboxDomainForRead(parts.Recipient)
 	if err != nil {
 		fail(c, http.StatusNotFound, "domain not found or not verified")
 		return parts, nil, false
@@ -266,7 +267,7 @@ func (h *Handler) authorizeInboxForUser(c *gin.Context, email string, user *mode
 		fail(c, http.StatusUnauthorized, "login required")
 		return parts, nil, false
 	}
-	d, err := h.Resolver.ResolveDomain(parts.Recipient)
+	d, err := h.inboxDomainForRead(parts.Recipient)
 	if err != nil {
 		fail(c, http.StatusNotFound, "domain not found or not verified")
 		return parts, nil, false
@@ -303,7 +304,7 @@ func (h *Handler) selectDomainForActor(input string, actor *requestActor) (*mode
 	domainName := domaindb.NormalizeDomain(input)
 	if domainName != "" {
 		var d models.Domain
-		err := h.DB.Where("domain = ?", domainName).First(&d).Error
+		err := actor.delegatedDomains(h.DB).Where("domain = ?", domainName).First(&d).Error
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, fmt.Errorf("域名不存在或当前 API key 无权使用该域名")
@@ -327,26 +328,14 @@ func (h *Handler) selectDomainForActor(input string, actor *requestActor) (*mode
 		}
 		return &d, nil
 	}
-	var domains []models.Domain
-	if err := publicReadyDomainQuery(h.DB.Order("domain asc")).Find(&domains).Error; err != nil {
-		return nil, err
-	}
-	domains, _, err := h.filterAvailablePublicDomains(domains, actor)
-	if err != nil {
-		return nil, err
-	}
-	if len(domains) == 0 {
-		return nil, fmt.Errorf("暂无可随机选择的公有域名；如需使用私有域名，请传入 domain")
-	}
-	index := randomIndex(len(domains))
-	return &domains[index], nil
+	return h.randomMailboxDomain(actor, false, "", 1, nil)
 }
 
-func (h *Handler) selectWildcardDomainForActor(input string, actor *requestActor) (*models.Domain, error) {
+func (h *Handler) selectWildcardDomainForActor(input, label string, actor *requestActor) (*models.Domain, error) {
 	domainName := domaindb.NormalizeDomain(input)
 	if domainName != "" {
 		var d models.Domain
-		err := h.DB.Where("domain = ?", domainName).First(&d).Error
+		err := actor.delegatedDomains(h.DB).Where("domain = ?", domainName).First(&d).Error
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, fmt.Errorf("domain does not exist or current API key cannot use it")
@@ -371,52 +360,137 @@ func (h *Handler) selectWildcardDomainForActor(input string, actor *requestActor
 		return &d, nil
 	}
 
+	return h.randomMailboxDomain(actor, true, label, 1, nil)
+}
+
+var (
+	errNoPublicDomain   = errors.New("暂无可随机选择的公有域名；如需使用私有域名，请传入 domain")
+	errNoWildcardDomain = errors.New("no wildcard-enabled parent domain is available; pass a domain with wildcard MX enabled or add one in the web console")
+)
+
+// 报价和新购共用整单选域，快捷入口则须允许先复用已有邮箱。
+func (h *Handler) domainPurchaseTarget(in domainPurchaseRequest, actor *requestActor, preview bool) (generateEmailTarget, error) {
+	input := generateEmailRequest{Prefix: in.Prefix, Domain: in.Domain, AddressType: in.AddressType, Subdomain: in.Subdomain}
+	random := domaindb.NormalizeDomain(in.Domain) == ""
+	if random {
+		kind := strings.ToLower(strings.TrimSpace(in.AddressType))
+		star := domainWantsWildcard(in.Domain)
+		wildcard := star || kind == generateEmailAddressTypeSubdomain || kind == "wildcard" || strings.TrimSpace(in.Subdomain) != ""
+		var confirmed *domainPurchaseRequest
+		if !preview {
+			confirmed = &in
+		}
+		d, err := h.randomMailboxDomain(actor, wildcard, sanitizeSubdomainLabel(in.Subdomain), int64(in.Count), confirmed)
+		if err != nil {
+			if preview && (errors.Is(err, errNoPublicDomain) || errors.Is(err, errNoWildcardDomain)) {
+				return generateEmailTarget{}, httpStatusError{Status: http.StatusConflict, Message: "domain purchase unavailable"}
+			}
+			return generateEmailTarget{}, err
+		}
+		// 固定本次选择，复用原有地址类型、子域标签和独立登记边界的校验。
+		input.Domain = d.Domain
+		if star {
+			input.Domain = "*." + input.Domain
+		}
+	}
+	target, err := h.generateEmailTarget(input, actor)
+	if err != nil || random || target.Domain.Mode != models.DomainModePublic || target.Domain.PoolMembership != models.PoolMembershipIn {
+		return target, err
+	}
+	available, _, err := h.availablePublicDomainsForCount([]models.Domain{*target.Domain}, actor, int64(in.Count))
+	if err != nil {
+		return generateEmailTarget{}, err
+	}
+	if len(available) == 0 {
+		if preview {
+			return generateEmailTarget{}, httpStatusError{Status: http.StatusConflict, Message: "domain purchase unavailable"}
+		}
+		return generateEmailTarget{}, httpStatusError{Status: http.StatusForbidden, Message: "domain purchase unavailable"}
+	}
+	return target, nil
+}
+
+// 普通地址只从公共池抽取。泛域额外包含自己的私有域和未入池的自留公开域。
+func (h *Handler) randomMailboxDomain(actor *requestActor, wildcard bool, label string, count int64, confirmed *domainPurchaseRequest) (*models.Domain, error) {
+	parents := func() *gorm.DB {
+		query := actor.delegatedDomains(h.DB).Order("domain asc")
+		if wildcard && label != "" {
+			// 标签只含一级。独立登记的子域即使已停用或不在委托范围内，仍占用该主机名。
+			query = query.Where("NOT EXISTS (SELECT 1 FROM domains AS child WHERE child.domain = ? || domains.domain)", label+".")
+		}
+		return query
+	}
 	var candidates []models.Domain
-	if ownerID, ok := actor.ownerID(); ok {
+	if ownerID, ok := actor.ownerID(); wildcard && ok {
 		var privateDomains []models.Domain
-		if err := privateWildcardReadyDomainQuery(h.DB.Order("domain asc")).Where("owner_id = ?", ownerID).Find(&privateDomains).Error; err != nil {
+		if err := privateWildcardReadyDomainQuery(parents()).Where("owner_id = ?", ownerID).Find(&privateDomains).Error; err != nil {
 			return nil, err
 		}
 		candidates = append(candidates, privateDomains...)
 		var keepPrivate []models.Domain
-		if err := ownerKeepPrivatePublicDomainQuery(h.DB.Order("domain asc"), ownerID).Where("wildcard_enabled = ?", true).Find(&keepPrivate).Error; err != nil {
+		if err := ownerKeepPrivatePublicDomainQuery(parents(), ownerID).Where("wildcard_enabled = ?", true).Find(&keepPrivate).Error; err != nil {
 			return nil, err
 		}
 		candidates = append(candidates, keepPrivate...)
 	}
 
+	ready := publicReadyDomainQuery
+	if wildcard {
+		ready = publicWildcardReadyDomainQuery
+	}
 	var publicDomains []models.Domain
-	if err := publicWildcardReadyDomainQuery(h.DB.Order("domain asc")).Find(&publicDomains).Error; err != nil {
+	if err := ready(parents()).Find(&publicDomains).Error; err != nil {
 		return nil, err
 	}
-	filteredPublicDomains, _, err := h.filterAvailablePublicDomains(publicDomains, actor)
+	publicDomains, _, err := h.availablePublicDomainsForCount(publicDomains, actor, count)
 	if err != nil {
 		return nil, err
 	}
-	candidates = append(candidates, filteredPublicDomains...)
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("no wildcard-enabled parent domain is available; pass a domain with wildcard MX enabled or add one in the web console")
+	if wildcard && confirmed != nil {
+		// 只按已确认的计费类别缩小随机池。实际单价、抵扣及金额仍由 BuyDomain 复算。
+		switch {
+		case confirmed.confirmedPublicCharge():
+			if len(publicDomains) == 0 {
+				return nil, billing.ErrPriceChanged
+			}
+			candidates = nil
+		case confirmed.confirmedFreeDomain() && len(publicDomains) > 0:
+			price, err := billing.Pricing(h.DB)
+			if err != nil {
+				return nil, httpStatusError{Status: http.StatusInternalServerError, Message: "billing operation failed"}
+			}
+			// 公共池单价为零时，两类都不收费，继续按原规则混抽。
+			if price.DomainUnitCents != 0 {
+				if len(candidates) == 0 {
+					return nil, billing.ErrPriceChanged
+				}
+				publicDomains = nil
+			}
+		}
 	}
-	index := randomIndex(len(candidates))
-	return &candidates[index], nil
+	candidates = append(candidates, publicDomains...)
+	if len(candidates) == 0 {
+		if wildcard && label != "" {
+			return nil, httpStatusError{Status: http.StatusConflict, Message: "no available parent for the requested subdomain"}
+		}
+		if wildcard {
+			return nil, errNoWildcardDomain
+		}
+		return nil, errNoPublicDomain
+	}
+	return &candidates[randomIndex(len(candidates))], nil
 }
 
 func (h *Handler) actorMayUseSpecifiedPublicDomain(d models.Domain, actor *requestActor) bool {
 	if d.PoolMembership == models.PoolMembershipIn {
 		return true
 	}
-	return h.canViewDomain(actor, d)
+	return d.PoolMembership == models.PoolMembershipNone && h.canViewDomain(actor, d)
 }
 
 func (h *Handler) mailboxOwnerID(actor *requestActor) (uint, error) {
 	if ownerID, ok := actor.ownerID(); ok {
 		return ownerID, nil
-	}
-	if actor != nil && actor.Global {
-		var admin models.User
-		if err := h.DB.Where("role = ? AND enabled = ?", models.UserRoleAdmin, true).Order("id asc").First(&admin).Error; err == nil {
-			return admin.ID, nil
-		}
 	}
 	return 0, fmt.Errorf("api key must be bound to an active user to create mailboxes")
 }
@@ -516,8 +590,8 @@ func messageCountsByDomain(db *gorm.DB, domains []models.Domain) map[string]int6
 	var counts []countResult
 	db.Model(&models.Message{}).
 		Select("root_domain, COUNT(*) as count").
-		// 域名计数只统计第一方消息；remote 导入与公共代取信走各自平面。
-		Where("root_domain IN ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", domainNames(domains)).
+		// 域名计数只统计第一方消息，排除远程导入。
+		Where("root_domain IN ? AND remote_connection_id IS NULL", domainNames(domains)).
 		Group("root_domain").
 		Scan(&counts)
 	countMap := make(map[string]int64, len(counts))
@@ -639,7 +713,7 @@ func domainsWithCountsOrEmpty(db *gorm.DB, domains []models.Domain) []domainDTO 
 
 func domainWithCount(db *gorm.DB, d models.Domain) domainDTO {
 	var count int64
-	db.Model(&models.Message{}).Where("root_domain = ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", d.Domain).Count(&count)
+	db.Model(&models.Message{}).Where("root_domain = ? AND remote_connection_id IS NULL", d.Domain).Count(&count)
 	dto := domainDTO{Domain: d, MessageCount: count}
 	return dto
 }
@@ -769,11 +843,15 @@ func hasRootReadyPublicDomain(tx *gorm.DB, userID uint) (bool, error) {
 }
 
 func (h *Handler) filterAvailablePublicDomains(domains []models.Domain, actor *requestActor) ([]models.Domain, string, error) {
+	return h.availablePublicDomainsForCount(domains, actor, 1)
+}
+
+func (h *Handler) availablePublicDomainsForCount(domains []models.Domain, actor *requestActor, count int64) ([]models.Domain, string, error) {
 	settings, err := db.EnsureSystemQuotaSettings(h.DB)
 	if err != nil {
 		return nil, "", err
 	}
-	if actor != nil && !actor.isAdmin() && settings.RequirePublicDomainForQuota {
+	if actor != nil && !actor.quotaExemptSession() && settings.RequirePublicDomainForQuota {
 		ownerID, ok := actor.ownerID()
 		if !ok {
 			return []models.Domain{}, "public mailbox creation requires an owned active public domain with MX or wildcard MX verified", nil
@@ -789,16 +867,10 @@ func (h *Handler) filterAvailablePublicDomains(domains []models.Domain, actor *r
 	if settings.PublicDomainMailboxLimit <= 0 {
 		return domains, "", nil
 	}
-	var ownerID uint
-	if actor != nil {
-		if id, ok := actor.ownerID(); ok {
-			ownerID = id
-		}
-	}
 	out := make([]models.Domain, 0, len(domains))
 	for _, d := range domains {
-		isOwner := d.OwnerID != nil && *d.OwnerID == ownerID
-		if actor != nil && (actor.isAdmin() || isOwner) || d.MailboxCreatedCount < settings.PublicDomainMailboxLimit {
+		// 整单建在同一个父域，减去申请量再比较，避免累计量加法溢出。
+		if actor.quotaExemptSession() || h.canViewDomain(actor, d) || d.MailboxCreatedCount <= settings.PublicDomainMailboxLimit-count {
 			out = append(out, d)
 		}
 	}

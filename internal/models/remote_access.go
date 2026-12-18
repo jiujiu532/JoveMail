@@ -1,7 +1,9 @@
 package models
 
 import (
+	"encoding/json"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -40,7 +42,14 @@ func (c RemoteConnection) IsSelfBoundAccess() bool {
 }
 
 func (ctx RemoteAccessContext) CanRead() bool {
-	return ctx.Connection != nil && ctx.ActorID != 0
+	if ctx.Connection == nil || ctx.ActorID == 0 {
+		return false
+	}
+	if ctx.Connection.IsSelfBoundAccess() {
+		return ctx.Connection.OwnerID == ctx.ActorID
+	}
+	a := ctx.Assignment
+	return a != nil && ctx.AssignmentID != nil && a.ID == *ctx.AssignmentID && a.UserID == ctx.ActorID && a.Generation == ctx.Generation && a.Matches(*ctx.Connection) && a.IsActive()
 }
 
 // CanManage is self-bound owner only. Pool assignees can read mail but never
@@ -57,11 +66,11 @@ func (ctx RemoteAccessContext) LiveClaimGeneration() uint {
 }
 
 func (ctx RemoteAccessContext) MessageVisible(message Message) bool {
-	if ctx.Connection == nil || message.RemoteConnectionID == nil || *message.RemoteConnectionID != ctx.Connection.ID {
+	if !ctx.CanRead() || message.RemoteConnectionID == nil || *message.RemoteConnectionID != ctx.Connection.ID {
 		return false
 	}
 	if !ctx.Connection.IsPoolAccess() {
-		return true
+		return message.RemoteAssignmentID == nil && message.AccessGeneration == 0
 	}
 	if message.AccessGeneration != ctx.Generation {
 		return false
@@ -69,24 +78,59 @@ func (ctx RemoteAccessContext) MessageVisible(message Message) bool {
 	if ctx.AssignmentID == nil || message.RemoteAssignmentID == nil {
 		return false
 	}
-	return *message.RemoteAssignmentID == *ctx.AssignmentID
+	if *message.RemoteAssignmentID != *ctx.AssignmentID {
+		return false
+	}
+	var headers map[string][]string
+	if json.Unmarshal([]byte(message.HeadersJSON), &headers) != nil || len(headers[RemoteReceiptHeader]) != 1 {
+		return false
+	}
+	at, err := time.Parse(RemoteReceiptFormat, headers[RemoteReceiptHeader][0])
+	return err == nil && at.UTC().Format(RemoteReceiptFormat) == headers[RemoteReceiptHeader][0] && ctx.Assignment.ContainsReceipt(at)
 }
 
 // ScopeAccessibleRemoteMessages limits imported remote mail to the actor's
 // current grant. Pool rows from a previous assignment/generation are excluded.
 func ScopeAccessibleRemoteMessages(db *gorm.DB, ctx *RemoteAccessContext) *gorm.DB {
 	query := db.Model(&Message{})
-	if ctx == nil || ctx.Connection == nil {
+	if ctx == nil || !ctx.CanRead() {
 		return query.Where("1 = 0")
 	}
 	query = query.Where("remote_connection_id = ?", ctx.Connection.ID)
 	if !ctx.Connection.IsPoolAccess() {
-		return query
+		return query.Where("remote_assignment_id IS NULL AND access_generation = 0")
 	}
-	if ctx.AssignmentID == nil {
-		return query.Where("1 = 0")
+	grant := ScopeActivePoolAssignments(db.Session(&gorm.Session{NewDB: true}), time.Now()).
+		Select("remote_connection_id").Where("id = ? AND user_id = ? AND generation = ?", *ctx.AssignmentID, ctx.ActorID, ctx.Generation)
+	query = query.Where("remote_assignment_id = ? AND access_generation = ?", *ctx.AssignmentID, ctx.Generation).
+		Where("remote_connection_id IN (?)", grant)
+	return scopePoolReceipt(query, ctx.Assignment)
+}
+
+// 先验证唯一的 UTC 收件证据，再做定长字符串比较，避免数据库时间精度损失。
+// 列表、计数、领取与批量更新均在分页前应用相同判断。
+func scopePoolReceipt(q *gorm.DB, a *RemotePoolAssignment) *gorm.DB {
+	start, end := a.AssignedAt.UTC().Format(RemoteReceiptFormat), a.ExpiresAt.UTC().Format(RemoteReceiptFormat)
+	if q.Dialector.Name() == "sqlite" {
+		// json_each 只展开指定数组。标量没有下标，多项数组不能作为单封信的时间证据。
+		return q.Where(`EXISTS (
+			SELECT 1 FROM json_each(CASE WHEN json_valid(headers_json) THEN headers_json END, '$."x-jovemail-received-at"') AS receipt
+			WHERE receipt.key = 0 AND receipt.type = 'text'
+			AND json_array_length(CASE WHEN json_valid(headers_json) THEN headers_json END, '$."x-jovemail-received-at"') = 1
+			AND receipt.value >= ? AND receipt.value < ?
+			AND receipt.value = strftime('%Y-%m-%dT%H:%M:%S', substr(receipt.value,1,19), '+0 seconds')
+				|| printf('.%09dZ', CAST(substr(receipt.value,21,9) AS INTEGER))
+		)`, start, end)
 	}
-	return query.Where("remote_assignment_id = ? AND access_generation = ?", *ctx.AssignmentID, ctx.Generation)
+	// PostgreSQL 16 先验证输入，损坏的旧副本不能阻断其他正常邮件的查询。
+	return q.Where(`EXISTS (
+		SELECT 1 FROM (SELECT CASE WHEN pg_input_is_valid(headers_json, 'jsonb')
+			THEN headers_json::jsonb -> 'x-jovemail-received-at' END AS dates) AS receipt
+		WHERE dates = jsonb_build_array(dates ->> 0)
+		AND (dates ->> 0) COLLATE "C" >= ? AND (dates ->> 0) COLLATE "C" < ?
+		AND (dates ->> 0) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{9}Z$'
+		AND pg_input_is_valid(dates ->> 0, 'timestamptz')
+	)`, start, end)
 }
 
 // ScopeAllAccessibleRemoteConnections lists every family the actor may use.
@@ -98,23 +142,15 @@ func ScopeAllAccessibleRemoteConnections(db *gorm.DB, actorID uint) *gorm.DB {
 }
 
 func applyAccessibleRemoteConnectionScope(query *gorm.DB, actorID uint) *gorm.DB {
-	return query.Where(`
-			((access_mode = ? OR access_mode = '' OR access_mode IS NULL) AND owner_id = ?)
-			OR (
-				access_mode = ?
-				AND EXISTS (
-					SELECT 1 FROM remote_pool_assignments
-					WHERE remote_pool_assignments.remote_connection_id = remote_connections.id
-					  AND remote_pool_assignments.user_id = ?
-					  AND remote_pool_assignments.status = ?
-				)
-			)`,
-		RemoteAccessModeSelfBound,
-		actorID,
-		RemoteAccessModePool,
-		actorID,
-		RemoteAssignmentStatusActive,
-	)
+	if actorID == 0 {
+		return query.Where("1 = 0")
+	}
+	grants := ScopeActivePoolAssignments(query.Session(&gorm.Session{NewDB: true}), time.Now()).
+		Select("1").Where("remote_pool_assignments.remote_connection_id = remote_connections.id AND remote_pool_assignments.user_id = ?", actorID).
+		Where("remote_pool_assignments.generation = remote_connections.access_generation AND remote_pool_assignments.pool_id = remote_connections.pool_id")
+	return query.Where(`((access_mode = ? OR access_mode = '' OR access_mode IS NULL) AND owner_id = ?)
+ OR (access_mode = ? AND inventory_status IN ? AND access_generation > 0 AND EXISTS (?))`,
+		RemoteAccessModeSelfBound, actorID, RemoteAccessModePool, []string{RemotePoolInventoryAssigned, RemotePoolInventoryReading}, grants)
 }
 
 func accessibleRemoteConnectionsQuery(db *gorm.DB, actorID uint) *gorm.DB {
@@ -188,7 +224,7 @@ func AccessContextForConnection(db *gorm.DB, actorID uint, conn *RemoteConnectio
 	if err != nil {
 		return nil, err
 	}
-	if assignment.UserID != actorID {
+	if assignment.UserID != actorID || !assignment.Matches(*conn) {
 		return nil, gorm.ErrRecordNotFound
 	}
 	assignmentID := assignment.ID
@@ -207,6 +243,9 @@ func LoadActivePoolAssignment(db *gorm.DB, connectionID uint) (*RemotePoolAssign
 		Order("id asc").
 		First(&assignment).Error; err != nil {
 		return nil, err
+	}
+	if !assignment.IsActive() {
+		return nil, gorm.ErrRecordNotFound
 	}
 	return &assignment, nil
 }

@@ -21,6 +21,7 @@ const (
 	OrderStatusCancelled    = "cancelled"
 	OrderStatusManualReview = "manual_review"
 
+	PaymentProviderWallet = "wallet"
 	PaymentProviderEpay   = "epay"
 	PaymentProviderEpusdt = "epusdt"
 	PaymentProviderManual = "manual"
@@ -34,20 +35,28 @@ const (
 // SystemBillingSettings 是计费通道单例配置（ID=1）。
 // EpayKey 为 AES-GCM 密文（json:"-"），与 LoginSettings.TurnstileSecretKey 同款处理。
 type SystemBillingSettings struct {
-	ID              uint      `gorm:"primaryKey" json:"id"`
-	EpayGatewayURL  string    `gorm:"type:text" json:"epay_gateway_url"`
-	EpayPID         string    `gorm:"size:120" json:"epay_pid"`
-	EpayKey         string    `gorm:"type:text" json:"-"`
-	EpayChannel     string    `gorm:"size:40;not null;default:alipay" json:"epay_channel"`
-	ManualClaimNote string    `gorm:"type:text" json:"manual_claim_note"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	OutlookUnitCents int64     `gorm:"not null;default:0" json:"outlook_unit_cents"`
+	DomainUnitCents  int64     `gorm:"not null;default:0" json:"domain_unit_cents"`
+	APIPackCents     int64     `gorm:"not null;default:0" json:"api_pack_cents"`
+	APIPackCalls     int64     `gorm:"not null;default:0" json:"api_pack_calls"`
+	TopupCents       int64     `gorm:"not null;default:0" json:"topup_cents"`
+	ID               uint      `gorm:"primaryKey" json:"id"`
+	EpayGatewayURL   string    `gorm:"type:text" json:"epay_gateway_url"`
+	EpayPID          string    `gorm:"size:120" json:"epay_pid"`
+	EpayKey          string    `gorm:"type:text" json:"-"`
+	EpayChannel      string    `gorm:"size:40;not null;default:alipay" json:"epay_channel"`
+	ManualClaimNote  string    `gorm:"type:text" json:"manual_claim_note"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // Plan 是套餐定义表：定价（int64 分）+ 配额维度快照（QuotaJSON）。
 // 金额单位一律为分；QuotaJSON 由 internal/quota 按维度白名单解析。
 // Tagline / Featured 只影响公开定价卡展示，不参与结账。
 type Plan struct {
+	RentalDiscountBPS   int64     `gorm:"not null;default:0" json:"rental_discount_bps"`
+	Tier                int       `gorm:"not null;default:0" json:"tier"`
+	DomainFreeMonthly   int64     `gorm:"not null;default:0" json:"domain_free_monthly"`
 	ID                  uint      `gorm:"primaryKey" json:"id"`
 	Code                string    `gorm:"size:40;uniqueIndex;not null" json:"code"`
 	Name                string    `gorm:"size:80" json:"name"`
@@ -79,8 +88,10 @@ type UserQuotaOverride struct {
 
 // Order 是购买订单：金额服务端计算，客户端永不可传。
 // 状态机 pending → paid | expired | cancelled；人工通道经 manual_review；
-// paid 为终态（首版无退款流）。账务行不设 FK 级联，用户删除不影响审计流水。
+// paid 不回写，退款独立记账。账务行不设 FK 级联，用户删除不影响审计流水。
 type Order struct {
+	Kind            string     `gorm:"size:24;not null;default:plan" json:"kind"`
+	LastCheckedAt   *time.Time `gorm:"index" json:"-"`
 	ID              uint       `gorm:"primaryKey" json:"id"`
 	OrderNo         string     `gorm:"size:64;uniqueIndex;not null" json:"order_no"`
 	UserID          uint       `gorm:"index" json:"user_id"`
@@ -97,13 +108,19 @@ type Order struct {
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
-// CreditLedger 是余额流水：余额 = SUM(delta_cents)，不存余额列。
+// CreditLedger 按分和调用次数独立累加。order_paid 仅为履约凭据，不可消费。
 // (user_id, reason, ref_id) 唯一索引防止回调重放重复入账。
 type CreditLedger struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
-	UserID     uint      `gorm:"uniqueIndex:idx_credit_user_reason_ref,priority:1" json:"user_id"`
-	DeltaCents int64     `json:"delta_cents"`
-	Reason     string    `gorm:"size:60;uniqueIndex:idx_credit_user_reason_ref,priority:2" json:"reason"`
-	RefID      string    `gorm:"size:64;uniqueIndex:idx_credit_user_reason_ref,priority:3" json:"ref_id"`
-	CreatedAt  time.Time `json:"created_at"`
+	OrderID     uint      `gorm:"index;not null;default:0" json:"order_id,omitempty"`
+	DeltaCalls  int64     `gorm:"not null;default:0" json:"delta_calls"`
+	APIKeyID    uint      `gorm:"index;not null;default:0" json:"api_key_id,omitempty"`
+	OperationID uint      `gorm:"index;not null;default:0" json:"operation_id,omitempty"`
+	ActorID     uint      `json:"actor_id,omitempty"`
+	Note        string    `gorm:"size:240" json:"note,omitempty"`
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	UserID      uint      `gorm:"uniqueIndex:idx_credit_user_reason_ref,priority:1" json:"user_id"`
+	DeltaCents  int64     `json:"delta_cents"`
+	Reason      string    `gorm:"size:60;uniqueIndex:idx_credit_user_reason_ref,priority:2" json:"reason"`
+	RefID       string    `gorm:"size:64;uniqueIndex:idx_credit_user_reason_ref,priority:3" json:"ref_id"`
+	CreatedAt   time.Time `json:"created_at"`
 }

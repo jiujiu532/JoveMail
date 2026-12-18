@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const maxNicknameRunes = 40
@@ -47,7 +49,8 @@ func oauthNickname(name, email string) string {
 }
 
 func (h *Handler) listUsers(c *gin.Context) {
-	if _, ok := h.requireAdminSession(c); !ok {
+	manager, allowed := h.requireAdminSession(c)
+	if !allowed {
 		return
 	}
 	page := parsePage(c.Query("page"))
@@ -57,6 +60,9 @@ func (h *Handler) listUsers(c *gin.Context) {
 	status := strings.TrimSpace(c.Query("status"))
 
 	db := h.DB.Model(&models.User{})
+	if !manager.IsSiteRoot() {
+		db = db.Where("role = ? AND is_root = ?", models.UserRoleUser, false)
+	}
 	if search != "" {
 		like := likeContainsLiteral(strings.ToLower(search))
 		db = db.Where(
@@ -72,25 +78,25 @@ func (h *Handler) listUsers(c *gin.Context) {
 	} else if status == "disabled" {
 		db = db.Where("enabled = ?", false)
 	}
-	if planFilter := strings.TrimSpace(c.Query("plan_id")); planFilter != "" {
-		switch planFilter {
-		case "free":
-			// 未指派或已指派 free 档都算 free 视图。
-			var free models.Plan
-			if err := h.DB.First(&free, "code = ?", models.PlanCodeFree).Error; err == nil {
-				db = db.Where("plan_id IS NULL OR plan_id = ?", free.ID)
-			} else {
-				db = db.Where("plan_id IS NULL")
-			}
-		case "none":
+	now := time.Now()
+	plans, err := quota.LoadMembershipCatalog(h.DB)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "failed to load membership plans")
+		return
+	}
+	if filter := strings.TrimSpace(c.Query("plan_id")); filter != "" {
+		switch filter {
+		case "none": // 未人工指派，可持有其他来源的有效会员。
 			db = db.Where("plan_id IS NULL")
+		case "free":
+			db = plans.FilterUsersAt(db, 0, now)
 		default:
-			planID, err := auth.ParseUintID(planFilter)
-			if err != nil {
+			id, err := auth.ParseUintID(filter)
+			if err != nil || id == 0 {
 				fail(c, http.StatusBadRequest, "plan_id must be 'free', 'none', or a numeric id")
 				return
 			}
-			db = db.Where("plan_id = ?", planID)
+			db = plans.FilterUsersAt(db, id, now)
 		}
 	}
 
@@ -105,14 +111,18 @@ func (h *Handler) listUsers(c *gin.Context) {
 	}
 
 	var users []models.User
-	if err := db.Order("created_at desc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&users).Error; err != nil {
+	if err := db.Order("created_at desc, id desc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&users).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	h.attachPlanNames(users)
+	views, err := plans.ViewsAt(h.DB, users, now)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "failed to load memberships")
+		return
+	}
 	items := userDTOs(users)
-	// admin 列表视图附带 override；每页至多 100 行 × 每行一条索引查询可接受。
+	// 同页用户的会员与个人覆盖均批量回填。
 	userIDs := make([]uint, 0, len(users))
 	for _, item := range users {
 		userIDs = append(userIDs, item.ID)
@@ -128,16 +138,27 @@ func (h *Handler) listUsers(c *gin.Context) {
 			grouped[override.UserID] = append(grouped[override.UserID], override)
 		}
 		for i := range items {
+			items[i].applyMembership(views[items[i].ID])
 			items[i] = items[i].WithQuotaOverrides(grouped[items[i].ID])
 		}
 	}
 
-	ok(c, paginatedResponse[UserDTO]{
-		Items:      items,
-		Page:       page,
-		PerPage:    pageSize,
-		Total:      total,
-		TotalPages: totalPages,
+	// 筛选也覆盖已下架但仍有效的档位，只返回标识和展示名。
+	type planOption struct {
+		ID   uint   `json:"id"`
+		Code string `json:"code"`
+		Name string `json:"name"`
+	}
+	options := make([]planOption, 0, len(plans))
+	for _, p := range plans {
+		options = append(options, planOption{ID: p.ID, Code: p.Code, Name: p.Name})
+	}
+	ok(c, struct {
+		paginatedResponse[UserDTO]
+		PlanOptions []planOption `json:"plan_options"`
+	}{
+		paginatedResponse: paginatedResponse[UserDTO]{Items: items, Page: page, PerPage: pageSize, Total: total, TotalPages: totalPages},
+		PlanOptions:       options,
 	})
 }
 
@@ -207,12 +228,8 @@ func (h *Handler) revealUserAPIKey(c *gin.Context) {
 		fail(c, http.StatusNotFound, "api key not found")
 		return
 	}
-	if strings.TrimSpace(key.KeyValue) == "" {
-		fail(c, http.StatusConflict, "plain key is not recoverable; create a new key")
-		return
-	}
-	h.audit("api_key.reveal", actor(c), key.KeyPrefix, "admin user key view")
-	ok(c, gin.H{"plain_key": key.KeyValue})
+	// 后台仅展示元数据，旧行存在明文也不得代取个人密钥。
+	fail(c, http.StatusConflict, "plain key is not recoverable here; ask its owner to rotate it")
 }
 
 func (h *Handler) createUser(c *gin.Context) {
@@ -220,12 +237,14 @@ func (h *Handler) createUser(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Email      string `json:"email"`
-		Nickname   string `json:"nickname"`
-		Password   string `json:"password"`
-		Role       string `json:"role"`
-		DailyLimit int64  `json:"daily_limit"`
-		TotalLimit int64  `json:"total_limit"`
+		Email            string                   `json:"email"`
+		Nickname         string                   `json:"nickname"`
+		Password         string                   `json:"password"`
+		Role             string                   `json:"role"`
+		IsRoot           *bool                    `json:"is_root"`
+		AdminPermissions *models.AdminPermissions `json:"admin_permissions"`
+		DailyLimit       int64                    `json:"daily_limit"`
+		TotalLimit       int64                    `json:"total_limit"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -252,8 +271,8 @@ func (h *Handler) createUser(c *gin.Context) {
 		return
 	}
 	role := input.Role
-	if role != models.UserRoleAdmin && role != models.UserRoleUser {
-		fail(c, http.StatusBadRequest, "role must be 'admin' or 'user'")
+	if role != models.UserRoleUser || input.IsRoot != nil || input.AdminPermissions != nil {
+		fail(c, http.StatusBadRequest, "create an ordinary user before assigning administrative permissions")
 		return
 	}
 	hash, err := auth.HashSecret(input.Password)
@@ -280,8 +299,7 @@ func (h *Handler) createUser(c *gin.Context) {
 		return
 	}
 	h.audit("user.create", actor(c), user.Email, user.Role)
-	h.attachPlanName(&user)
-	created(c, userDTO(user))
+	created(c, h.userWithMembership(user))
 }
 
 // quotaOverrideInput 是 patchUser 的单条 override 提交；全量替换语义下
@@ -293,8 +311,24 @@ type quotaOverrideInput struct {
 	Note      string  `json:"note"`
 }
 
+type userPatchInput struct {
+	Email            string                   `json:"email"`
+	Nickname         *string                  `json:"nickname"`
+	Password         string                   `json:"password"`
+	IsRoot           *bool                    `json:"is_root"`
+	AdminPermissions *models.AdminPermissions `json:"admin_permissions"`
+	Role             string                   `json:"role"`
+	Enabled          *bool                    `json:"enabled"`
+	DailyLimit       *int64                   `json:"daily_limit"`
+	TotalLimit       *int64                   `json:"total_limit"`
+	PlanID           *uint                    `json:"plan_id"`
+	PlanExpiresAt    *string                  `json:"plan_expires_at"`
+	QuotaOverrides   *[]quotaOverrideInput    `json:"quota_overrides"`
+}
+
 func (h *Handler) patchUser(c *gin.Context) {
-	if _, ok := h.requireAdminSession(c); !ok {
+	manager, allowed := h.requireAdminSession(c)
+	if !allowed {
 		return
 	}
 	id, err := auth.ParseUintID(c.Param("id"))
@@ -307,28 +341,15 @@ func (h *Handler) patchUser(c *gin.Context) {
 		fail(c, http.StatusNotFound, "user not found")
 		return
 	}
-	var input struct {
-		Email          string                `json:"email"`
-		Nickname       *string               `json:"nickname"`
-		Password       string                `json:"password"`
-		Role           string                `json:"role"`
-		Enabled        *bool                 `json:"enabled"`
-		DailyLimit     *int64                `json:"daily_limit"`
-		TotalLimit     *int64                `json:"total_limit"`
-		PlanID         *uint                 `json:"plan_id"`
-		PlanExpiresAt  *string               `json:"plan_expires_at"`
-		QuotaOverrides *[]quotaOverrideInput `json:"quota_overrides"`
-	}
+	var input userPatchInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if email := strings.ToLower(strings.TrimSpace(input.Email)); email != "" {
-		if !strings.Contains(email, "@") {
-			fail(c, http.StatusBadRequest, "valid email required")
-			return
-		}
-		user.Email = email
+	previousRole := user.Role
+	if err := validateAccountChange(manager, &user, input); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
 	}
 	if input.Nickname != nil {
 		nickname, err := normalizeNickname(*input.Nickname)
@@ -337,40 +358,6 @@ func (h *Handler) patchUser(c *gin.Context) {
 			return
 		}
 		user.Nickname = nickname
-	}
-	current := currentUser(c)
-	if current != nil && current.ID == user.ID {
-		if input.Enabled != nil && !*input.Enabled {
-			fail(c, http.StatusBadRequest, "cannot disable your own account")
-			return
-		}
-		if input.Role == models.UserRoleUser && user.Role == models.UserRoleAdmin {
-			fail(c, http.StatusBadRequest, "cannot demote your own admin account")
-			return
-		}
-	}
-	if user.Role == models.UserRoleAdmin {
-		removingAdmin := false
-		if input.Enabled != nil && !*input.Enabled {
-			removingAdmin = true
-		}
-		if input.Role == models.UserRoleUser {
-			removingAdmin = true
-		}
-		if removingAdmin {
-			count, err := h.enabledAdminCountExcluding(user.ID)
-			if err != nil {
-				fail(c, http.StatusInternalServerError, err.Error())
-				return
-			}
-			if count == 0 {
-				cannotRemoveAdminResponse(c)
-				return
-			}
-		}
-	}
-	if input.Role == models.UserRoleAdmin || input.Role == models.UserRoleUser {
-		user.Role = input.Role
 	}
 	if input.Enabled != nil {
 		user.Enabled = *input.Enabled
@@ -392,7 +379,7 @@ func (h *Handler) patchUser(c *gin.Context) {
 	planAssigned := false
 	planCleared := false
 	if input.PlanID != nil {
-		// 0 = 清空指派回退 free；非 0 必须是已存在的 plan。
+		// 0 = 仅清空直接指派；非 0 必须是已存在的 plan。
 		if *input.PlanID == 0 {
 			user.PlanID = nil
 			user.PlanExpiresAt = nil
@@ -406,7 +393,7 @@ func (h *Handler) patchUser(c *gin.Context) {
 			}
 			user.PlanID = &plan.ID
 			// 改派且本请求未显式给到期时间时清掉旧值：遗留的过去日期会让
-			// resolve 按 PlanExpiresAt 已过期回落 free，指派形同未指派
+			// resolve 忽略过期指派，指派形同未指派
 			//（review F11/M-2）。nil = 永久指派，admin 手动改派的运营默认。
 			if input.PlanExpiresAt == nil {
 				user.PlanExpiresAt = nil
@@ -437,42 +424,33 @@ func (h *Handler) patchUser(c *gin.Context) {
 		}
 		planAssigned = true
 	}
-	passwordChanged := false
-	if input.Password != "" {
-		if len(input.Password) < 8 {
-			fail(c, http.StatusBadRequest, "password must be at least 8 characters")
-			return
-		}
-		hash, err := auth.HashSecret(input.Password)
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		user.PasswordHash = hash
-		passwordChanged = true
-	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if input.Enabled != nil && !*input.Enabled {
 			if _, err := remotepool.NewService(tx).RevokeForUser(user.ID, "user_disabled"); err != nil {
 				return err
 			}
 		}
-		// 列白名单更新：仅回写业务可变列，永不触碰 used_today/total_used/
-		// month_used/public_mailbox_* 等计数列，避免与并发 Consume 的丢失更新。
-		updates := map[string]interface{}{
-			"email":           user.Email,
-			"nickname":        user.Nickname,
-			"role":            user.Role,
-			"enabled":         user.Enabled,
-			"daily_limit":     user.DailyLimit,
-			"total_limit":     user.TotalLimit,
-			"plan_id":         user.PlanID,
-			"plan_expires_at": user.PlanExpiresAt,
+		// 只更新提交过的字段，停用不能顺带改写账号身份、套餐或任何使用计数。
+		updates := map[string]any{}
+		if input.Nickname != nil {
+			updates["nickname"] = user.Nickname
 		}
-		if passwordChanged {
-			updates["password_hash"] = user.PasswordHash
+		if input.Enabled != nil {
+			updates["enabled"] = user.Enabled
 		}
-		if err := tx.Model(&models.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
+		if input.DailyLimit != nil || (input.PlanID != nil && !planCleared) {
+			updates["daily_limit"] = user.DailyLimit
+		}
+		if input.TotalLimit != nil {
+			updates["total_limit"] = user.TotalLimit
+		}
+		if input.PlanID != nil {
+			updates["plan_id"] = user.PlanID
+		}
+		if planAssigned {
+			updates["plan_expires_at"] = user.PlanExpiresAt
+		}
+		if err := updateManagedUser(tx, user, previousRole, input, updates); err != nil {
 			return err
 		}
 		// QuotaOverrides 指针语义：字段缺省 = 不动现有 override；
@@ -490,9 +468,8 @@ func (h *Handler) patchUser(c *gin.Context) {
 	if planAssigned {
 		h.audit("user.plan_assign", actor(c), user.Email, fmt.Sprintf("plan_id=%s expires_at=%s", planIDLabel(user.PlanID), planExpiresLabel(user.PlanExpiresAt)))
 	}
-	if passwordChanged {
-		// Password re-verify export tokens must not survive a password change.
-		h.exportTokenStore().RevokeAllForUser(user.ID)
+	if input.AdminPermissions != nil || previousRole != user.Role {
+		h.audit("user.permissions", actor(c), user.Email, user.Role+" "+strings.Join(user.AdminPermissions, ","))
 	}
 	h.audit("user.patch", actor(c), user.Email, "")
 	var freshOverrides []models.UserQuotaOverride
@@ -500,8 +477,7 @@ func (h *Handler) patchUser(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.attachPlanName(&user)
-	ok(c, userDTO(user).WithQuotaOverrides(freshOverrides))
+	ok(c, h.userWithMembership(user).WithQuotaOverrides(freshOverrides))
 }
 
 func (h *Handler) patchUserProfile(c *gin.Context) {
@@ -527,7 +503,7 @@ func (h *Handler) patchUserProfile(c *gin.Context) {
 	}
 	user.Nickname = nickname
 	h.audit("user.profile.patch", user.Email, user.Email, "")
-	ok(c, gin.H{"user": userDTO(*user)})
+	ok(c, gin.H{"user": h.userWithMembership(*user)})
 }
 
 func (h *Handler) deleteUser(c *gin.Context) {
@@ -544,123 +520,20 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		fail(c, http.StatusNotFound, "user not found")
 		return
 	}
-	if current := currentUser(c); current != nil && current.ID == user.ID {
-		fail(c, http.StatusBadRequest, "cannot delete your own account")
+	if user.IsRoot || user.Role != models.UserRoleUser || currentUser(c).ID == user.ID {
+		fail(c, http.StatusBadRequest, "cannot delete the owner or an administrator")
 		return
 	}
-	if user.Role == models.UserRoleAdmin {
-		count, err := h.enabledAdminCountExcluding(user.ID)
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if count == 0 {
-			cannotRemoveAdminResponse(c)
-			return
-		}
-	}
-	var blobKeys []string
-	var publicRemotes []publicRemoteDelete
-	if h.DB.Migrator().HasTable(&models.PublicMailbox{}) {
-		var publicBoxes []models.PublicMailbox
-		if err := h.DB.Where("owner_id = ?", user.ID).Find(&publicBoxes).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		for i := range publicBoxes {
-			publicRemotes = append(publicRemotes, h.preparePublicRemoteDelete(publicBoxes[i]))
-		}
-	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
-		// 私有域归用户所有，可完整清理；公有域是共享资源，禁止因 owner 删除而级联。
-		var privateDomainIDs []uint
-		if err := tx.Model(&models.Domain{}).
-			Where("owner_id = ? AND mode = ?", user.ID, models.DomainModePrivate).
-			Pluck("id", &privateDomainIDs).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ? AND role = ? AND is_root = ?", id, models.UserRoleUser, false).Error; err != nil {
 			return err
 		}
-		var mailboxIDs []uint
-		if err := tx.Model(&models.Mailbox{}).Where("owner_id = ?", user.ID).Pluck("id", &mailboxIDs).Error; err != nil {
+		if err := checkAccountRemoval(tx, user.ID); err != nil {
 			return err
 		}
-		var mailboxEmails []string
-		if err := tx.Model(&models.Mailbox{}).Where("owner_id = ?", user.ID).Pluck("email", &mailboxEmails).Error; err != nil {
-			return err
-		}
-		if len(mailboxIDs) > 0 {
-			mailboxShares := tx.Model(&models.ShareLink{}).Where("resource_type = ? AND mailbox_id IN ?", models.ShareResourceTypeMailbox, mailboxIDs)
-			if err := tx.Where("share_link_id IN (?)", mailboxShares.Select("id")).Delete(&models.ShareLinkAccessLog{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("resource_type = ? AND mailbox_id IN ?", models.ShareResourceTypeMailbox, mailboxIDs).Delete(&models.ShareLink{}).Error; err != nil {
-				return err
-			}
-		}
-		// 第一方消息范围：用户拥有 / 自有 mailbox / 私有域；始终排除远程导入与公共代取信。
-		messageQuery := tx.Model(&models.Message{}).Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND owner_id = ?", user.ID)
-		if len(mailboxIDs) > 0 {
-			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND mailbox_id IN ?", mailboxIDs)
-		}
-		if len(mailboxEmails) > 0 {
-			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND recipient IN ?", mailboxEmails)
-		}
-		if len(privateDomainIDs) > 0 {
-			messageQuery = messageQuery.Or("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND domain_id IN ?", privateDomainIDs)
-		}
-		keys, err := collectMessageStorageKeys(tx, messageQuery)
-		if err != nil {
-			return err
-		}
-		blobKeys = keys
-		if err := deleteMessageDependentsForQuery(tx, messageQuery); err != nil {
-			return err
-		}
-		if err := messageQuery.Unscoped().Delete(&models.Message{}).Error; err != nil {
-			return err
-		}
-		if tx.Migrator().HasTable(&models.PublicMailbox{}) {
-			var publicBoxes []models.PublicMailbox
-			if err := tx.Where("owner_id = ?", user.ID).Find(&publicBoxes).Error; err != nil {
-				return err
-			}
-			for i := range publicBoxes {
-				box := publicBoxes[i]
-				query := tx.Model(&models.Message{}).Where("public_mailbox_id = ?", box.ID)
-				keys, err := collectMessageStorageKeys(tx, query)
-				if err != nil {
-					return err
-				}
-				blobKeys = append(blobKeys, keys...)
-				if err := deleteMessageDependentsForQuery(tx, query); err != nil {
-					return err
-				}
-				if err := tx.Unscoped().Where("public_mailbox_id = ?", box.ID).Delete(&models.Message{}).Error; err != nil {
-					return err
-				}
-				if err := tx.Delete(&box).Error; err != nil {
-					return err
-				}
-			}
-		}
-		if tx.Migrator().HasTable(&models.PublicUserCredential{}) {
-			if err := tx.Where("owner_id = ?", user.ID).Delete(&models.PublicUserCredential{}).Error; err != nil {
-				return err
-			}
-		}
+		// 空账号只清理自身依赖，不得级联清空个人资产。
 		if _, err := remotepool.NewService(tx).RevokeForUser(user.ID, "user_deleted"); err != nil {
 			return err
-		}
-		// 远程自绑连接归用户所有；号池库存由 pool/assignment 管理，不能因用户删除而物理删除。
-		var remoteConns []models.RemoteConnection
-		if err := tx.Where("owner_id = ? AND (access_mode = ? OR access_mode = '' OR access_mode IS NULL)", user.ID, models.RemoteAccessModeSelfBound).Find(&remoteConns).Error; err != nil {
-			return err
-		}
-		for i := range remoteConns {
-			remoteKeys, err := h.deleteOwnedRemoteConnectionInTx(tx, user.ID, &remoteConns[i])
-			if err != nil {
-				return err
-			}
-			blobKeys = append(blobKeys, remoteKeys...)
 		}
 		// owner 级远程/DNS/抽取规则（连接级 join 已随连接清理）。
 		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteRefreshLog{}).Error; err != nil {
@@ -725,19 +598,8 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.APIKey{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.Mailbox{}).Error; err != nil {
-			return err
-		}
 		if err := tx.Where("user_id = ?", user.ID).Delete(&models.Notification{}).Error; err != nil {
 			return err
-		}
-		if len(privateDomainIDs) > 0 {
-			if err := tx.Where("domain_id IN ?", privateDomainIDs).Delete(&models.Notification{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("id IN ?", privateDomainIDs).Delete(&models.Domain{}).Error; err != nil {
-				return err
-			}
 		}
 		// 公有域保留；仅解除已删用户的 owner 引用。
 		if err := tx.Model(&models.Domain{}).
@@ -747,12 +609,12 @@ func (h *Handler) deleteUser(c *gin.Context) {
 		}
 		return tx.Delete(&user).Error
 	}); err != nil {
+		if errors.Is(err, errProtectedAccount) {
+			fail(c, http.StatusConflict, errProtectedAccount.Error())
+			return
+		}
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
-	}
-	h.bestEffortDeleteMailBlobs(blobKeys)
-	for _, item := range publicRemotes {
-		h.bestEffortDeletePreparedPublicRemote(c, item)
 	}
 	h.audit("user.delete", actor(c), user.Email, "")
 	ok(c, gin.H{"deleted": true})
@@ -767,7 +629,7 @@ func actor(c *gin.Context) string {
 
 // replaceQuotaOverrides 以请求列表为最终状态做全量替换：先删后插，
 // 单条 override 提交非法 dimension / 负值 / 坏时间即整体失败回滚。
-// Limit 语义 0=无限（与 plan 维度一致）；首版不支持 -1 禁用语义。
+// 上限为 0 表示不限，月抵扣为 0 表示不赠送。
 func replaceQuotaOverrides(tx *gorm.DB, userID uint, inputs []quotaOverrideInput) error {
 	if err := tx.Where("user_id = ?", userID).Delete(&models.UserQuotaOverride{}).Error; err != nil {
 		return fmt.Errorf("reset quota overrides: %w", err)
@@ -779,7 +641,7 @@ func replaceQuotaOverrides(tx *gorm.DB, userID uint, inputs []quotaOverrideInput
 	overrides := make([]models.UserQuotaOverride, 0, len(inputs))
 	for _, item := range inputs {
 		dimension := quota.Dimension(strings.TrimSpace(item.Dimension))
-		if !quota.IsValid(dimension) {
+		if !quota.IsValid(dimension) && dimension != quota.OverrideDomainFreeMonthly {
 			return fmt.Errorf("unknown quota dimension %q", item.Dimension)
 		}
 		if seen[string(dimension)] {

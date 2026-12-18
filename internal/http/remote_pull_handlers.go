@@ -22,10 +22,14 @@ func (h *Handler) pullAllRemoteMessages(c *gin.Context) {
 			return
 		}
 		remotesync.LogRemoteError("pull_all", connection.ID, err)
+		if result.Imported > 0 {
+			c.JSON(http.StatusBadRequest, envelope{Success: false, Error: remotesync.PublicErrorMessage(err), Data: gin.H{"imported": result.Imported, "complete": false, "stopped_reason": "incomplete"}})
+			return
+		}
 		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
 		return
 	}
-	payload := gin.H{"imported": result.Imported}
+	payload := gin.H{"imported": result.Imported, "folders": []string{"inbox", "junk"}, "complete": result.StoppedReason == ""}
 	if result.StoppedReason != "" {
 		payload["stopped_reason"] = result.StoppedReason
 	}

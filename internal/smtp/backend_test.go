@@ -666,7 +666,7 @@ func newSMTPTestSession(t *testing.T, cfg config.Config) (*Session, *gorm.DB) {
 	t.Cleanup(func() {
 		_ = sqlDB.Close()
 	})
-	if err := db.AutoMigrate(&models.User{}, &models.Plan{}, &models.UserQuotaOverride{}, &models.SystemQuotaSettings{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Plan{}, &models.UserQuotaOverride{}, &models.SystemQuotaSettings{}, &models.Domain{}, &models.Mailbox{}, &models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{}, &models.DeliveryEvidence{}, &models.WebhookEndpoint{}, &models.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}
 	d := models.Domain{

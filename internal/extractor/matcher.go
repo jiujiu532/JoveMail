@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -14,6 +15,10 @@ const (
 var (
 	ErrInvalidPattern = errors.New("extractor: invalid pattern")
 	ErrInvalidRule    = errors.New("extractor: invalid rule")
+	ErrInvalidFlags   = errors.New("extractor: invalid flags")
+	ErrInvalidFields  = errors.New("extractor: invalid target fields")
+	ErrInvalidMode    = errors.New("extractor: invalid result mode")
+	ErrInvalidCapture = errors.New("extractor: invalid capture group")
 )
 
 type TargetField string
@@ -60,25 +65,71 @@ type Match struct {
 	Label       string
 	SourceField TargetField
 	Value       string
-	Values      []string
+}
+
+// Validate 与入站及试匹配共用编译与参数校验，保存停用规则时也执行。
+func Validate(rule RuleInput) error {
+	_, err := compileRule(rule)
+	return err
+}
+
+func compileRule(rule RuleInput) (*regexp.Regexp, error) {
+	if strings.TrimSpace(rule.Pattern) == "" || len(rule.Pattern) > maxPatternLength {
+		return nil, ErrInvalidPattern
+	}
+	if utf8.RuneCountInString(rule.Name) > 120 || utf8.RuneCountInString(rule.Label) > 120 ||
+		utf8.RuneCountInString(rule.SenderContains) > 255 || utf8.RuneCountInString(rule.SubjectContains) > 255 {
+		return nil, ErrInvalidRule
+	}
+	for i, flag := range rule.Flags {
+		if !strings.ContainsRune("ims", flag) || strings.ContainsRune(rule.Flags[:i], flag) {
+			return nil, ErrInvalidFlags
+		}
+	}
+	seen := make(map[TargetField]bool)
+	for _, field := range rule.TargetFields {
+		switch field {
+		case TargetSubject, TargetText, TargetHTML, TargetFrom:
+			if seen[field] {
+				return nil, ErrInvalidFields
+			}
+			seen[field] = true
+		default:
+			return nil, ErrInvalidFields
+		}
+	}
+	switch rule.ResultMode {
+	case "", ResultFirst, ResultAll, ResultCapture:
+	default:
+		return nil, ErrInvalidMode
+	}
+	pattern := rule.Pattern
+	if rule.Flags != "" {
+		pattern = "(?" + rule.Flags + ")" + pattern
+	}
+	expr, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, ErrInvalidPattern
+	}
+	if rule.CaptureGroupIndex < 0 || (rule.ResultMode == ResultCapture && rule.CaptureGroupIndex > expr.NumSubexp()) {
+		return nil, ErrInvalidCapture
+	}
+	return expr, nil
 }
 
 func Evaluate(rule RuleInput, content MessageContent) ([]Match, error) {
 	if !rule.Enabled {
 		return nil, nil
 	}
-	if strings.TrimSpace(rule.Pattern) == "" || len(rule.Pattern) > maxPatternLength {
-		return nil, ErrInvalidPattern
+	expr, err := compileRule(rule)
+	if err != nil {
+		return nil, err
 	}
 	if rule.SenderContains != "" && !strings.Contains(strings.ToLower(content.From), strings.ToLower(rule.SenderContains)) {
 		return nil, nil
 	}
 	if rule.SubjectContains != "" && !strings.Contains(strings.ToLower(content.Subject), strings.ToLower(rule.SubjectContains)) {
 		return nil, nil
-	}
-	expr, err := compilePattern(rule.Pattern, rule.Flags)
-	if err != nil {
-		return nil, ErrInvalidPattern
 	}
 	mode := rule.ResultMode
 	if mode == "" {
@@ -95,7 +146,11 @@ func Evaluate(rule RuleInput, content MessageContent) ([]Match, error) {
 			continue
 		}
 		if len(needle) > maxSearchableBodySize {
-			needle = needle[:maxSearchableBodySize]
+			end := maxSearchableBodySize
+			for end > 0 && !utf8.RuneStart(needle[end]) {
+				end--
+			}
+			needle = needle[:end]
 		}
 		items := run(expr, rule, field, needle, mode)
 		out = append(out, items...)
@@ -109,17 +164,13 @@ func Evaluate(rule RuleInput, content MessageContent) ([]Match, error) {
 func run(expr *regexp.Regexp, rule RuleInput, field TargetField, needle string, mode ResultMode) []Match {
 	switch mode {
 	case ResultAll:
-		all := expr.FindAllStringSubmatch(needle, 25)
-		if len(all) == 0 {
-			return nil
+		// 两条入站路径都按 Match.Value 逐行入库，不能把后续命中藏在子数组中。
+		all := expr.FindAllString(needle, 25)
+		rows := make([]Match, 0, len(all))
+		for _, value := range all {
+			rows = append(rows, Match{RuleName: rule.Name, Label: rule.Label, SourceField: field, Value: value})
 		}
-		values := make([]string, 0, len(all))
-		for _, m := range all {
-			if len(m) > 0 {
-				values = append(values, m[0])
-			}
-		}
-		return []Match{{RuleName: rule.Name, Label: rule.Label, SourceField: field, Value: values[0], Values: values}}
+		return rows
 	case ResultCapture:
 		m := expr.FindStringSubmatch(needle)
 		if len(m) == 0 {
@@ -152,21 +203,4 @@ func fieldValue(field TargetField, content MessageContent) string {
 	default:
 		return ""
 	}
-}
-
-func compilePattern(pattern, flags string) (*regexp.Regexp, error) {
-	prefix := ""
-	if strings.Contains(flags, "i") {
-		prefix += "i"
-	}
-	if strings.Contains(flags, "m") {
-		prefix += "m"
-	}
-	if strings.Contains(flags, "s") {
-		prefix += "s"
-	}
-	if prefix != "" {
-		pattern = "(?" + prefix + ")" + pattern
-	}
-	return regexp.Compile(pattern)
 }

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/billing"
@@ -21,7 +22,7 @@ func TestDNSProviderRoutesRequireAdminSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "dns-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "dns-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminDNS}, Enabled: true, EmailVerified: true}
 	user := models.User{Email: "dns-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -116,7 +117,7 @@ func TestDNSProviderRoutesRequireAdminSession(t *testing.T) {
 		t.Fatalf("dns API key wrote %d APIUsageLog rows", usageLogs)
 	}
 
-	other := models.User{Email: "dns-admin-b@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	other := models.User{Email: "dns-admin-b@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminDNS}, Enabled: true, EmailVerified: true}
 	if err := db.Create(&other).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +200,7 @@ func TestEpayCallbackStrictlyRejectsUnsignedAndInvalidSignatures(t *testing.T) {
 
 	order := models.Order{
 		OrderNo:     "ORD-EPAY-STRICT-1",
+		ExpireAt:    time.Now().Add(billingOrderTTL),
 		UserID:      buyer.ID,
 		PlanID:      plan.ID,
 		Duration:    models.OrderDurationMonthly,
@@ -306,7 +308,7 @@ func TestDNSChangeSetSanitizesAdapterError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "dns-sanitize-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "dns-sanitize-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminDNS}, Enabled: true, EmailVerified: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}

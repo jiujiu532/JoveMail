@@ -1,12 +1,16 @@
 package remotesync
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"gorm.io/gorm"
 	"jovemail/internal/models"
 )
 
@@ -18,10 +22,12 @@ type LiveQuery struct {
 	Subject string
 	Skip    int
 	Top     int
+	lease   *models.RemotePoolAssignment
 }
 
 // LiveMessage is a provider-agnostic live mail summary.
 type LiveMessage struct {
+	imapUID           uint32
 	ProviderMessageID string    `json:"provider_message_id"`
 	Subject           string    `json:"subject"`
 	FromAddress       string    `json:"from_address"`
@@ -53,42 +59,31 @@ func clampLiveTop(top int) int {
 	return top
 }
 
-func clampLiveSkip(skip int) int {
-	if skip < 0 {
-		return 0
-	}
-	if skip > 1000 {
-		return 1000
-	}
-	return skip
-}
-
 // ListLiveMessages fetches messages live from the provider (not only local imports).
 func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uint, query LiveQuery) (LiveResult, error) {
 	access, err := r.accessContext(ctx, connectionID, ownerID)
 	if err != nil {
 		return LiveResult{}, err
 	}
+	// 本地参数错误不代表厂商读取失败，不应影响库存交接。
+	if query.Skip < 0 || query.Skip > maxLiveSkip {
+		return LiveResult{}, ErrLivePageLimit
+	}
+	return withProviderRead(ctx, r, access, func() (LiveResult, error) { return r.listLive(ctx, access, query) })
+}
+
+func (r *Runner) listLive(ctx context.Context, access *models.RemoteAccessContext, query LiveQuery) (LiveResult, error) {
 	conn := *access.Connection
-	var extra extraConfig
-	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
-		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
-	}
-	if extra.ClientID == "" {
-		extra.ClientID = conn.ClientID
-	}
+	extra := connectionConfig(&conn)
 	query.Folder = models.NormalizeRemoteFolder(query.Folder)
 	query.Top = clampLiveTop(query.Top)
-	query.Skip = clampLiveSkip(query.Skip)
+	query.lease = access.Assignment
 
 	capability, known := models.RemoteProviderCapabilityByKind(conn.ProviderKind)
 	if !known || !capability.LiveImplemented {
 		return LiveResult{}, UnsupportedProviderError(conn.ProviderKind)
 	}
-	if conn.ProviderKind == "microsoft_imap" &&
-		conn.ScopesJSON != "" &&
-		!strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") &&
-		!strings.Contains(strings.ToLower(conn.ScopesJSON), "imap") {
+	if conn.ProviderKind == "microsoft_imap" && graphOnlyIMAPScopes(&conn, extra) {
 		return LiveResult{}, fmt.Errorf("graph-only scopes cannot fallback to imap")
 	}
 	if r.LiveListFunc != nil {
@@ -107,12 +102,9 @@ func (r *Runner) ListLiveMessages(ctx context.Context, connectionID, ownerID uin
 	// 避免用到并发请求已轮换作废的旧 refresh token；gmail_imap/generic_imap 维持
 	// 原有的锁外解密,不新增查询。
 	isMicrosoft := conn.ProviderKind == "microsoft_graph" || conn.ProviderKind == "microsoft_imap"
-	if isMicrosoft && r.RefreshLocks != nil {
-		release := r.RefreshLocks.Lock(conn.ID)
-		defer release()
-	}
 
 	var plain string
+	var err error
 	if isMicrosoft {
 		plain, err = r.decryptLatestSecret(ctx, &conn)
 	} else {
@@ -160,13 +152,18 @@ func liveListResult(access *models.RemoteAccessContext, folder, source string, m
 }
 
 func filterPoolLiveMessages(access *models.RemoteAccessContext, msgs []LiveMessage) []LiveMessage {
-	if access == nil || access.Connection == nil || !access.Connection.IsPoolAccess() || access.Assignment == nil {
+	if access == nil || access.Connection == nil {
+		return nil
+	}
+	if !access.Connection.IsPoolAccess() {
 		return msgs
 	}
-	assignedAt := access.Assignment.AssignedAt
+	if access.Assignment == nil {
+		return nil
+	}
 	out := make([]LiveMessage, 0, len(msgs))
 	for _, msg := range msgs {
-		if msg.ReceivedAt.IsZero() || msg.ReceivedAt.Before(assignedAt) {
+		if !access.Assignment.ContainsReceipt(msg.ReceivedAt) {
 			continue
 		}
 		out = append(out, msg)
@@ -182,7 +179,7 @@ func (r *Runner) requireManagedConnectionSecret(ctx context.Context, connectionI
 	if !access.CanManage() {
 		return nil, extraConfig{}, ErrProviderWriteForbidden
 	}
-	return r.loadConnectionSecret(ctx, connectionID, actorID)
+	return access.Connection, connectionConfig(access.Connection), nil
 }
 
 // DeleteProviderMessage deletes a message on the remote provider when supported.
@@ -283,15 +280,7 @@ func (r *Runner) graphAccess(ctx context.Context, conn *models.RemoteConnection,
 	return client, token.AccessToken, nil
 }
 
-// loadConnectionSecret 只查连接与解析 extra 配置,不做解密。解密动作交给调用方
-// 在（视 provider 而定的）加锁之后再调用 decryptLatestSecret,避免锁外读取到即将
-// 被并发请求轮换作废的旧 refresh token 快照。
-func (r *Runner) loadConnectionSecret(ctx context.Context, connectionID, ownerID uint) (*models.RemoteConnection, extraConfig, error) {
-	access, err := r.accessContext(ctx, connectionID, ownerID)
-	if err != nil {
-		return nil, extraConfig{}, err
-	}
-	conn := access.Connection
+func connectionConfig(conn *models.RemoteConnection) extraConfig {
 	var extra extraConfig
 	if strings.HasPrefix(strings.TrimSpace(conn.ScopesJSON), "{") {
 		_ = json.Unmarshal([]byte(conn.ScopesJSON), &extra)
@@ -299,139 +288,94 @@ func (r *Runner) loadConnectionSecret(ctx context.Context, connectionID, ownerID
 	if extra.ClientID == "" {
 		extra.ClientID = conn.ClientID
 	}
-	return conn, extra, nil
-}
-
-func (r *Runner) liveGraph(ctx context.Context, conn *models.RemoteConnection, refreshToken string, extra extraConfig, query LiveQuery) ([]LiveMessage, error) {
-	client, accessToken, err := r.graphAccess(ctx, conn, refreshToken, extra)
-	if err != nil {
-		return nil, err
-	}
-	// folder=all: merge inbox + junk；任一文件夹失败则 fail-closed（避免半结果当成功）。
-	if query.Folder == "all" {
-		inbox, err1 := client.ListMessagesQuery(ctx, accessToken, GraphListQuery{
-			Folder: "inbox", Q: query.Q, From: query.From, Subject: query.Subject, Skip: query.Skip, Top: query.Top,
-		})
-		if err1 != nil {
-			return nil, err1
-		}
-		junk, err2 := client.ListMessagesQuery(ctx, accessToken, GraphListQuery{
-			Folder: "junk", Q: query.Q, From: query.From, Subject: query.Subject, Skip: query.Skip, Top: query.Top,
-		})
-		if err2 != nil {
-			return nil, err2
-		}
-		out := make([]LiveMessage, 0, len(inbox)+len(junk))
-		for _, gm := range inbox {
-			out = append(out, liveFromGraph(gm, "inbox"))
-		}
-		for _, gm := range junk {
-			out = append(out, liveFromGraph(gm, "junk"))
-		}
-		sortLiveByReceivedDesc(out)
-		if len(out) > query.Top {
-			out = out[:query.Top]
-		}
-		return out, nil
-	}
-	list, err := client.ListMessagesQuery(ctx, accessToken, GraphListQuery{
-		Folder:  query.Folder,
-		Q:       query.Q,
-		From:    query.From,
-		Subject: query.Subject,
-		Skip:    query.Skip,
-		Top:     query.Top,
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]LiveMessage, 0, len(list))
-	for _, gm := range list {
-		out = append(out, liveFromGraph(gm, query.Folder))
-	}
-	return out, nil
+	return extra
 }
 
 func sortLiveByReceivedDesc(messages []LiveMessage) {
-	for i := 0; i < len(messages); i++ {
-		for j := i + 1; j < len(messages); j++ {
-			if messages[j].ReceivedAt.After(messages[i].ReceivedAt) {
-				messages[i], messages[j] = messages[j], messages[i]
+	slices.SortFunc(messages, func(a, b LiveMessage) int {
+		if cmp := b.ReceivedAt.Compare(a.ReceivedAt); cmp != 0 {
+			return cmp
+		}
+		if cmp := strings.Compare(a.Folder, b.Folder); cmp != 0 {
+			return cmp
+		}
+		// IMAP 分批从大 UID 向前读取，同一秒必须沿用该次序，扩大窗口才不会重排旧页。
+		if order := cmp.Compare(b.imapUID, a.imapUID); order != 0 {
+			return order
+		}
+		return strings.Compare(a.ProviderMessageID, b.ProviderMessageID)
+	})
+}
+
+func livePage(messages []LiveMessage, query LiveQuery) []LiveMessage {
+	sortLiveByReceivedDesc(messages)
+	if query.Skip >= len(messages) {
+		return []LiveMessage{}
+	}
+	return messages[query.Skip:min(len(messages), query.Skip+query.Top)]
+}
+
+// 同一封信的附件清单、附件下载、原文读取均先由 Graph 核实收件时间和 ID。
+func readGraphMessage[T any](ctx context.Context, r *Runner, connectionID, actorID uint, id string, read func(*GraphClient, string) (T, error)) (T, error) {
+	var zero T
+	access, err := r.accessContext(ctx, connectionID, actorID)
+	if err != nil {
+		return zero, err
+	}
+	conn := access.Connection
+	if conn.ProviderKind != "microsoft_graph" {
+		return zero, ErrUnsupportedProvider
+	}
+	if strings.TrimSpace(id) == "" || id == "." || id == ".." {
+		return zero, gorm.ErrRecordNotFound
+	}
+	return withProviderRead(ctx, r, access, func() (T, error) {
+		plain, err := r.decryptLatestSecret(ctx, conn)
+		if err != nil || strings.TrimSpace(plain) == "" {
+			return zero, fmt.Errorf("secret unavailable")
+		}
+		client, token, err := r.graphAccess(ctx, conn, plain, connectionConfig(conn))
+		if err != nil {
+			return zero, err
+		}
+		if conn.IsPoolAccess() {
+			receipt, err := client.messageReceipt(ctx, token, id)
+			if err != nil {
+				return zero, err
+			}
+			if !access.CanRead() || !access.Assignment.ContainsReceipt(receipt) {
+				return zero, gorm.ErrRecordNotFound
 			}
 		}
-	}
+		return read(client, token)
+	})
 }
 
-// ListLiveAttachments lists Graph attachments for a live provider message id.
 func (r *Runner) ListLiveAttachments(ctx context.Context, connectionID, ownerID uint, providerMessageID string) ([]GraphAttachment, error) {
-	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
-	if err != nil {
-		return nil, err
-	}
-	if conn.ProviderKind != "microsoft_graph" {
-		return nil, fmt.Errorf("live attachments currently require microsoft_graph")
-	}
-	if r.RefreshLocks != nil {
-		release := r.RefreshLocks.Lock(conn.ID)
-		defer release()
-	}
-	plain, err := r.decryptLatestSecret(ctx, conn)
-	if err != nil || strings.TrimSpace(plain) == "" {
-		return nil, fmt.Errorf("secret unavailable")
-	}
-	client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
-	if err != nil {
-		return nil, err
-	}
-	return client.ListMessageAttachments(ctx, accessToken, providerMessageID)
+	return readGraphMessage(ctx, r, connectionID, ownerID, providerMessageID, func(c *GraphClient, token string) ([]GraphAttachment, error) {
+		return c.ListMessageAttachments(ctx, token, providerMessageID)
+	})
 }
 
-// DownloadLiveAttachment downloads one Graph attachment by provider ids.
 func (r *Runner) DownloadLiveAttachment(ctx context.Context, connectionID, ownerID uint, providerMessageID, attachmentID string) ([]byte, string, string, error) {
-	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
-	if err != nil {
-		return nil, "", "", err
+	type attachment struct {
+		data                  []byte
+		contentType, filename string
 	}
-	if conn.ProviderKind != "microsoft_graph" {
-		return nil, "", "", fmt.Errorf("live attachments currently require microsoft_graph")
+	if strings.TrimSpace(attachmentID) == "" || attachmentID == "." || attachmentID == ".." {
+		return nil, "", "", gorm.ErrRecordNotFound
 	}
-	if r.RefreshLocks != nil {
-		release := r.RefreshLocks.Lock(conn.ID)
-		defer release()
-	}
-	plain, err := r.decryptLatestSecret(ctx, conn)
-	if err != nil || strings.TrimSpace(plain) == "" {
-		return nil, "", "", fmt.Errorf("secret unavailable")
-	}
-	client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
-	if err != nil {
-		return nil, "", "", err
-	}
-	return client.GetMessageAttachmentBytes(ctx, accessToken, providerMessageID, attachmentID)
+	a, err := readGraphMessage(ctx, r, connectionID, ownerID, providerMessageID, func(c *GraphClient, token string) (attachment, error) {
+		data, typ, name, err := c.GetMessageAttachmentBytes(ctx, token, providerMessageID, attachmentID)
+		return attachment{data, typ, name}, err
+	})
+	return a.data, a.contentType, a.filename, err
 }
 
-// DownloadLiveMIME downloads Graph message MIME (.eml).
 func (r *Runner) DownloadLiveMIME(ctx context.Context, connectionID, ownerID uint, providerMessageID string) ([]byte, error) {
-	conn, extra, err := r.loadConnectionSecret(ctx, connectionID, ownerID)
-	if err != nil {
-		return nil, err
-	}
-	if conn.ProviderKind != "microsoft_graph" {
-		return nil, fmt.Errorf("live raw mime currently require microsoft_graph")
-	}
-	if r.RefreshLocks != nil {
-		release := r.RefreshLocks.Lock(conn.ID)
-		defer release()
-	}
-	plain, err := r.decryptLatestSecret(ctx, conn)
-	if err != nil || strings.TrimSpace(plain) == "" {
-		return nil, fmt.Errorf("secret unavailable")
-	}
-	client, accessToken, err := r.graphAccess(ctx, conn, plain, extra)
-	if err != nil {
-		return nil, err
-	}
-	return client.GetMessageMIME(ctx, accessToken, providerMessageID)
+	return readGraphMessage(ctx, r, connectionID, ownerID, providerMessageID, func(c *GraphClient, token string) ([]byte, error) {
+		return c.GetMessageMIME(ctx, token, providerMessageID)
+	})
 }
 
 // MarkLiveMessageRead marks a Graph live message as read.
@@ -498,16 +442,17 @@ func (r *Runner) livePasswordIMAP(ctx context.Context, conn *models.RemoteConnec
 		return nil, err
 	}
 	if r.IMAPFetchFunc != nil {
-		// test hook: only recent inbox, ignore advanced filters
-		list, err := r.IMAPFetchFunc(host, conn.Address, password, query.Top)
+		list, err := r.IMAPFetchFunc(host, conn.Address, password, query.Skip+query.Top)
 		if err != nil {
 			return nil, err
 		}
 		out := make([]LiveMessage, 0, len(list))
 		for _, im := range list {
-			out = append(out, liveFromIMAP(im, query.Folder))
+			if query.lease == nil || query.lease.ContainsReceipt(im.InternalDate) {
+				out = append(out, liveFromIMAP(im, query.Folder))
+			}
 		}
-		return out, nil
+		return livePage(out, query), nil
 	}
 	return r.fetchIMAPLive(ctx, conn, host, extra.IMAPPort, conn.Address, password, "", query)
 }
@@ -523,7 +468,8 @@ func (r *Runner) fetchIMAPLive(ctx context.Context, conn *models.RemoteConnectio
 		return nil, dialErr
 	}
 	var merged []LiveMessage
-	var firstErr error
+	var missing error
+	found := false
 	for _, folder := range folders {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -536,7 +482,7 @@ func (r *Runner) fetchIMAPLive(ctx context.Context, conn *models.RemoteConnectio
 				Folder: name, Subject: query.Subject, From: query.From, Keyword: query.Q,
 				DialTLS: dialTLS,
 			}
-			list, err = fetcher.FetchRecent(ctx, query.Top+query.Skip)
+			list, err = fetcher.liveWindow(ctx, query)
 			if err == nil {
 				break
 			}
@@ -550,32 +496,21 @@ func (r *Runner) fetchIMAPLive(ctx context.Context, conn *models.RemoteConnectio
 			if isIgnorableIMAPFolderError(err) {
 				// 该逻辑文件夹所有候选均不存在：folder=all 时忽略此侧，单 folder 仍返回错误。
 				if models.NormalizeRemoteFolder(query.Folder) == "all" {
+					missing = err
 					continue
 				}
 			}
-			if firstErr == nil {
-				firstErr = err
-			}
-			// folder=all 任一非可忽略失败 → 立即返回
 			return nil, err
 		}
+		found = true
 		for _, im := range list {
-			merged = append(merged, liveFromIMAP(im, models.NormalizeRemoteFolder(folder)))
+			merged = append(merged, liveFromIMAP(im, folder))
 		}
 	}
-	if firstErr != nil && len(merged) == 0 {
-		return nil, firstErr
+	if !found {
+		return nil, missing
 	}
-	sortLiveByReceivedDesc(merged)
-	if query.Skip > 0 && query.Skip < len(merged) {
-		merged = merged[query.Skip:]
-	} else if query.Skip >= len(merged) {
-		merged = nil
-	}
-	if len(merged) > query.Top {
-		merged = merged[:query.Top]
-	}
-	return merged, nil
+	return livePage(merged, query), nil
 }
 
 // isIgnorableIMAPFolderError 仅放行明确的 folder-not-found；401/reauth/网络必须 fail-closed。
@@ -628,12 +563,10 @@ func liveFromGraph(gm graphMessage, folder string) LiveMessage {
 }
 
 func liveFromIMAP(im IMAPMessage, folder string) LiveMessage {
-	received, _ := time.Parse(time.RFC1123Z, im.Date)
-	if received.IsZero() {
-		received, _ = time.Parse(time.RFC1123, im.Date)
-	}
+	received := im.InternalDate
 	return LiveMessage{
-		ProviderMessageID: fmt.Sprintf("imap-uid-%d", im.UID),
+		imapUID:           im.UID,
+		ProviderMessageID: fmt.Sprintf("imap-%s-%d-%d", folder, im.UIDValidity, im.UID),
 		Subject:           im.Subject,
 		FromAddress:       im.From,
 		Preview:           truncatePreview(im.Body, 240),
@@ -649,6 +582,9 @@ func truncatePreview(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n]
 }
@@ -673,4 +609,12 @@ func imapFolderCandidates(folder string) []string {
 	default:
 		return []string{"INBOX"}
 	}
+}
+
+func graphOnlyIMAPScopes(conn *models.RemoteConnection, extra extraConfig) bool {
+	scopes := strings.TrimSpace(conn.ScopesJSON)
+	if strings.HasPrefix(scopes, "{") {
+		scopes = strings.TrimSpace(extra.GraphScope)
+	}
+	return scopes != "" && !strings.Contains(strings.ToLower(scopes), "imap")
 }

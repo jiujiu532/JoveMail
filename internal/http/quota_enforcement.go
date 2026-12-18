@@ -49,10 +49,13 @@ func (h *Handler) quotaDimensionAllowedQuiet(userID uint, dim quota.Dimension) b
 	return !(eff.Limit > 0 && eff.Remaining <= 0)
 }
 
-// quotaDimensionAllowedForUser 在 quotaDimensionAllowed 之上叠加 admin 豁免，
-// 与既有 actor.isAdmin() / user.Role 判定模式一致。
+// 管理权限不授予个人额度豁免。涉及站点供给的判断沿用会话边界。
+func (actor *requestActor) quotaExemptSession() bool {
+	return actor.isAdmin() && quota.IsRoot(actor.User)
+}
+
 func (h *Handler) quotaDimensionAllowedForUser(c *gin.Context, user *models.User, dim quota.Dimension) bool {
-	if user == nil || user.Role == models.UserRoleAdmin {
+	if user == nil || quota.IsRoot(user) {
 		return true
 	}
 	return h.quotaDimensionAllowed(c, user.ID, dim)
@@ -61,7 +64,7 @@ func (h *Handler) quotaDimensionAllowedForUser(c *gin.Context, user *models.User
 // domainQuotaAllowsNew 判定本次域名申请是否会新增属主行且额度仍有剩余。
 // 重复申请自己名下的域名是更新语义，不新增行，不受数量额度约束。
 func (h *Handler) domainQuotaAllowsNew(c *gin.Context, user *models.User, normalizedDomain string) bool {
-	if user.Role == models.UserRoleAdmin {
+	if quota.IsRoot(user) {
 		return true
 	}
 	var existing models.Domain
@@ -76,14 +79,14 @@ func (h *Handler) domainQuotaAllowsNew(c *gin.Context, user *models.User, normal
 	return h.quotaDimensionAllowed(c, user.ID, quota.DimDomains)
 }
 
-// remoteConnectionQuotaExhausted 报告用户新建远程连接是否超套餐上限（admin 豁免）。
+// remoteConnectionQuotaExhausted 报告用户新建远程连接是否超套餐上限（仅 Root 豁免）。
 // 供后台 auto-auth 等无 gin 上下文的路径使用；解析失败按不可确认处理（fail closed）。
 func (h *Handler) remoteConnectionQuotaExhausted(ownerID uint) (bool, error) {
 	var owner models.User
-	if err := h.DB.Select("id, role").First(&owner, "id = ?", ownerID).Error; err != nil {
+	if err := h.DB.Select("id, role, enabled, is_root").First(&owner, "id = ?", ownerID).Error; err != nil {
 		return true, err
 	}
-	if owner.Role == models.UserRoleAdmin {
+	if quota.IsRoot(&owner) {
 		return false, nil
 	}
 	return quotaDimensionExhausted(h.DB, ownerID, quota.DimRemoteConnections)

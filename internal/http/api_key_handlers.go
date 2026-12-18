@@ -6,10 +6,13 @@ import (
 	"strings"
 	"time"
 
+	"jovemail/internal/billing"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (h *Handler) listAPIKeys(c *gin.Context) {
@@ -23,6 +26,10 @@ func (h *Handler) listAPIKeys(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if err := billing.PopulateExchangeUsage(h.DB, user.ID, keys, time.Now()); err != nil {
+		walletFailure(c, err)
+		return
+	}
 	ok(c, keys)
 }
 
@@ -32,10 +39,12 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Name       string `json:"name"`
-		DailyLimit *int64 `json:"daily_limit"`
-		TotalLimit *int64 `json:"total_limit"`
-		ExpiresAt  string `json:"expires_at"`
+		keyBillingInput
+		Scope      *models.APIKeyScope `json:"scope"`
+		Name       string              `json:"name"`
+		DailyLimit *int64              `json:"daily_limit"`
+		TotalLimit *int64              `json:"total_limit"`
+		ExpiresAt  string              `json:"expires_at"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -57,41 +66,66 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "quota limits must be zero or greater")
 		return
 	}
-	if user.Role != models.UserRoleAdmin {
-		// 数量维度执法：Key 数上限（admin 豁免）。
-		if !h.quotaDimensionAllowed(c, user.ID, quota.DimAPIKeys) {
-			return
-		}
-		// 钳制：Key 日/总上限同源钳到用户有效 api_call_daily（plan 无独立
-		// api_call_total 维度，日上限是唯一可复用的有效口径；0=无限不受钳）。
-		// 普通用户传 0（无限）同样被钳，不允许自建无限 Key。
-		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimAPICallDaily)
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if eff.Limit > 0 {
-			if dailyLimit == 0 || dailyLimit > eff.Limit {
-				dailyLimit = eff.Limit
-			}
-			if totalLimit == 0 || totalLimit > eff.Limit {
-				totalLimit = eff.Limit
-			}
-		}
+	var policy models.APIKeyBilling
+	if !input.apply(&policy) {
+		fail(c, http.StatusBadRequest, "invalid wallet authorization or budget")
+		return
 	}
 	expiresAt, err := parseAPIKeyExpiresAt(input.ExpiresAt)
 	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	ownerID := &user.ID
-	key, plain, err := h.APIKeys.CreateFor(ownerID, input.Name, dailyLimit, totalLimit, expiresAt)
+	var key *models.APIKey
+	var plain string
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		owner, err := quota.BilledUser(tx, user.ID)
+		if err != nil {
+			return err
+		}
+		if !quota.IsRoot(owner) {
+			eff, err := quota.ResolveDimension(tx, user.ID, quota.DimAPIKeys)
+			if err != nil {
+				return err
+			}
+			if err := quota.CheckRemaining(quota.DimAPIKeys, eff.Limit, eff.Used, 1, eff.ResetAt); err != nil {
+				return err
+			}
+		}
+		service := h.APIKeys
+		service.DB = tx
+		scope := models.APIKeyScope{AllResources: true, Operations: []string{"listMailboxes", "listEmails", "getEmail"}}
+		if input.Scope != nil {
+			scope = *input.Scope
+		}
+		if err := validateKeyScope(tx, user.ID, scope); err != nil {
+			return err
+		}
+		key, plain, err = service.CreateScoped(user.ID, input.Name, dailyLimit, totalLimit, expiresAt, scope)
+		if err != nil {
+			return err
+		}
+		key.APIKeyBilling = policy
+		if err := tx.Model(key).Updates(policy).Error; err != nil {
+			return err
+		}
+		return populateKeyBudget(tx, user.ID, key)
+	})
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		walletFailure(c, err)
 		return
 	}
 	h.audit("api_key.create", actor(c), key.KeyPrefix, "")
 	created(c, gin.H{"api_key": key, "plain_key": plain})
+}
+
+func populateKeyBudget(tx *gorm.DB, userID uint, key *models.APIKey) error {
+	keys := []models.APIKey{*key}
+	if err := billing.PopulateExchangeUsage(tx, userID, keys, time.Now()); err != nil {
+		return err
+	}
+	key.APIKeyBilling = keys[0].APIKeyBilling
+	return nil
 }
 
 func (h *Handler) patchAPIKey(c *gin.Context) {
@@ -109,11 +143,13 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Enabled    *bool  `json:"enabled"`
-		Name       string `json:"name"`
-		DailyLimit *int64 `json:"daily_limit"`
-		TotalLimit *int64 `json:"total_limit"`
-		ExpiresAt  string `json:"expires_at"`
+		keyBillingInput
+		Scope      *models.APIKeyScope `json:"scope"`
+		Enabled    *bool               `json:"enabled"`
+		Name       string              `json:"name"`
+		DailyLimit *int64              `json:"daily_limit"`
+		TotalLimit *int64              `json:"total_limit"`
+		ExpiresAt  string              `json:"expires_at"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -125,38 +161,15 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 	if strings.TrimSpace(input.Name) != "" {
 		key.Name = strings.TrimSpace(input.Name)
 	}
-	if input.DailyLimit != nil || input.TotalLimit != nil {
-		// 钳制基准对创建/patch 一致：普通用户的 Key 日/总上限不得高于有效
-		// api_call_daily（plan 折算值；0=无限不受钳），传 0 同样被钳。
-		var effectiveDaily int64
-		if user.Role != models.UserRoleAdmin {
-			eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimAPICallDaily)
-			if err != nil {
-				fail(c, http.StatusInternalServerError, err.Error())
-				return
-			}
-			effectiveDaily = eff.Limit
-		}
-		if input.DailyLimit != nil {
-			if *input.DailyLimit < 0 {
-				fail(c, http.StatusBadRequest, "daily_limit must be zero or greater")
-				return
-			}
-			key.DailyLimit = *input.DailyLimit
-			if effectiveDaily > 0 && (key.DailyLimit == 0 || key.DailyLimit > effectiveDaily) {
-				key.DailyLimit = effectiveDaily
-			}
-		}
-		if input.TotalLimit != nil {
-			if *input.TotalLimit < 0 {
-				fail(c, http.StatusBadRequest, "total_limit must be zero or greater")
-				return
-			}
-			key.TotalLimit = *input.TotalLimit
-			if effectiveDaily > 0 && (key.TotalLimit == 0 || key.TotalLimit > effectiveDaily) {
-				key.TotalLimit = effectiveDaily
-			}
-		}
+	if input.DailyLimit != nil {
+		key.DailyLimit = *input.DailyLimit
+	}
+	if input.TotalLimit != nil {
+		key.TotalLimit = *input.TotalLimit
+	}
+	if key.DailyLimit < 0 || key.TotalLimit < 0 || !input.apply(&key.APIKeyBilling) {
+		fail(c, http.StatusBadRequest, "invalid key limit, wallet authorization or budget")
+		return
 	}
 	if strings.TrimSpace(input.ExpiresAt) != "" {
 		expiresAt, err := parseAPIKeyExpiresAt(input.ExpiresAt)
@@ -166,8 +179,50 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 		}
 		key.ExpiresAt = expiresAt
 	}
-	if err := h.DB.Save(&key).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	// 只更新本人本次提交的配置，不能把读表时的过期调用计数写回。
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := quota.BilledUser(tx, user.ID); err != nil {
+			return err
+		}
+		var fresh models.APIKey
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&fresh, "id = ? AND owner_id = ?", key.ID, user.ID).Error; err != nil {
+			return err
+		}
+		if input.Enabled != nil {
+			fresh.Enabled = *input.Enabled
+		}
+		if strings.TrimSpace(input.Name) != "" {
+			fresh.Name = key.Name
+		}
+		if input.DailyLimit != nil {
+			fresh.DailyLimit = key.DailyLimit
+		}
+		if input.TotalLimit != nil {
+			fresh.TotalLimit = key.TotalLimit
+		}
+		if strings.TrimSpace(input.ExpiresAt) != "" {
+			fresh.ExpiresAt = key.ExpiresAt
+		}
+		if fresh.BatchTaskID != nil && (input.Scope != nil || input.AllowMailboxSpend != nil && *input.AllowMailboxSpend) {
+			return httpStatusError{Status: http.StatusBadRequest, Message: "task delegation cannot be expanded"}
+		}
+		if input.Scope != nil {
+			if err := validateKeyScope(tx, user.ID, *input.Scope); err != nil {
+				return err
+			}
+			fresh.Scope = *input.Scope
+		}
+		if !input.apply(&fresh.APIKeyBilling) {
+			return billing.ErrInvalidAmount
+		}
+		key = fresh
+		if err := tx.Model(&key).Select("enabled", "name", "daily_limit", "total_limit", "expires_at", "scope", "allow_api_wallet", "auto_exchange", "exchange_daily_cents", "exchange_monthly_cents", "allow_mailbox_spend").Updates(&key).Error; err != nil {
+			return err
+		}
+		return populateKeyBudget(tx, user.ID, &key)
+	})
+	if err != nil {
+		walletFailure(c, err)
 		return
 	}
 	h.audit("api_key.patch", actor(c), key.KeyPrefix, "")
@@ -188,8 +243,20 @@ func (h *Handler) deleteAPIKey(c *gin.Context) {
 		fail(c, http.StatusForbidden, "api key access denied")
 		return
 	}
-	if err := h.DB.Delete(&key).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := quota.BilledUser(tx, user.ID); err != nil {
+			return err
+		}
+		var pending int64
+		if err := tx.Model(&models.APICallHold{}).Where("api_key_id = ?", key.ID).Count(&pending).Error; err != nil {
+			return err
+		}
+		if pending > 0 {
+			return billing.ErrCallPending
+		}
+		return tx.Where("owner_id = ?", user.ID).Delete(&key).Error
+	}); err != nil {
+		walletFailure(c, err)
 		return
 	}
 	h.audit("api_key.delete", actor(c), key.KeyPrefix, "")
@@ -235,4 +302,35 @@ func parseAPIKeyExpiresAt(value string) (*time.Time, error) {
 		return nil, fmt.Errorf("expires_at must be in the future")
 	}
 	return &parsed, nil
+}
+
+// keyBillingInput 用指针区别未提交与显式关停。自动兑换不能隐式开启次数消费。
+type keyBillingInput struct {
+	AllowAPIWallet       *bool  `json:"allow_api_wallet"`
+	AutoExchange         *bool  `json:"auto_exchange"`
+	ExchangeDailyCents   *int64 `json:"exchange_daily_cents"`
+	ExchangeMonthlyCents *int64 `json:"exchange_monthly_cents"`
+	AllowMailboxSpend    *bool  `json:"allow_mailbox_spend"`
+}
+
+func (v keyBillingInput) apply(p *models.APIKeyBilling) bool {
+	if v.AllowAPIWallet != nil {
+		p.AllowAPIWallet = *v.AllowAPIWallet
+		if !p.AllowAPIWallet {
+			p.AutoExchange = false
+		}
+	}
+	if v.AllowMailboxSpend != nil {
+		p.AllowMailboxSpend = *v.AllowMailboxSpend
+	}
+	if v.AutoExchange != nil {
+		p.AutoExchange = *v.AutoExchange
+	}
+	if v.ExchangeDailyCents != nil {
+		p.ExchangeDailyCents = *v.ExchangeDailyCents
+	}
+	if v.ExchangeMonthlyCents != nil {
+		p.ExchangeMonthlyCents = *v.ExchangeMonthlyCents
+	}
+	return p.ExchangeDailyCents >= 0 && p.ExchangeMonthlyCents >= 0 && (!p.AutoExchange || (p.AllowAPIWallet && p.ExchangeDailyCents > 0 && p.ExchangeMonthlyCents > 0))
 }

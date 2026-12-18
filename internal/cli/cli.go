@@ -129,6 +129,11 @@ func (r Runner) run(ctx context.Context, args []string) (int, error) {
 		return r.runMail(ctx, cfg, client, cleanArgs[1:])
 	case "stats":
 		return r.runSimpleGet(ctx, cfg, client, "stats", "/api/stats", printMapHuman)
+	case "call-review":
+		if overrides.BaseURLSet || overrides.APIKeySet || overrides.ProfileSet {
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "call-review uses the local server database only"}
+		}
+		return r.runCallReview(ctx, cfg, cleanArgs[1:])
 	case "reset-password":
 		// Host/DB trust boundary ops command; does not use API Key client.
 		return r.runResetPassword(cleanArgs[1:])
@@ -398,17 +403,29 @@ func (r Runner) runMail(ctx context.Context, cfg ResolvedConfig, client APIClien
 	case "clear":
 		fs := newFlagSet("mail clear")
 		yes := fs.Bool("yes", false, "confirm clear")
+		var mailboxID string
+		fs.Func("mailbox-id", "expected mailbox ID (0 for private catch-all)", func(value string) error {
+			id, err := strconv.ParseUint(value, 10, 63)
+			if err != nil || mailboxID != "" {
+				return fmt.Errorf("specify one non-negative mailbox ID")
+			}
+			mailboxID = strconv.FormatUint(id, 10)
+			return nil
+		})
 		rest, err := parseInterspersed(fs, args[1:])
 		if err != nil {
 			return ExitConfig, &ExitError{Code: ExitConfig, Message: err.Error()}
 		}
 		if len(rest) != 1 {
-			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail mail clear EMAIL --yes"}
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "usage: jovemail mail clear EMAIL [--mailbox-id ID] --yes"}
 		}
 		if !*yes {
 			return ExitDangerous, &ExitError{Code: ExitDangerous, Message: "dangerous operation requires --yes"}
 		}
 		query := url.Values{"email": []string{rest[0]}}
+		if mailboxID != "" {
+			query.Set("mailbox_id", mailboxID)
+		}
 		resp, err := client.Do(ctx, http.MethodDelete, "/api/emails/clear", query, nil)
 		if err != nil {
 			return exitFromError(err)
@@ -846,8 +863,11 @@ func writeUsage(w io.Writer) error {
   jovemail domains list
   jovemail mailbox create|list|delete
   jovemail mail next|list|read|mark-read|delete|clear
+  jovemail mail clear EMAIL [--mailbox-id ID] --yes
+    Pin the mailbox ID (0 for private catch-all). Omitting it targets the current address.
   jovemail stats
   jovemail reset-password --email ADDR | --id ID
+  `+callReviewUsage+`
 
 Global flags:
   --base-url URL --api-key KEY --profile NAME --output human|json|raw|quiet

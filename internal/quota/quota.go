@@ -2,8 +2,7 @@
 // user_quota_overrides，一律经本包取得有效上限与结构化超限错误。
 //
 // 上限语义：0 = 无限（与 User.DailyLimit 既有语义一致）。
-// 优先级：override > 付费套餐取高（支付单槽 + CDK/捐域 plan grant，不把 free 混进 max）
-// + 非存储加油包/捐域 delta > 遗留帽 > 存储 extra；无付费来源才回落 free。
+// 最高有效会员整档生效，再叠加赠额和个人覆盖。存储加油包按原有规则单独折算。
 package quota
 
 import (
@@ -18,7 +17,6 @@ type Dimension string
 
 const (
 	DimMailboxesTotal         Dimension = "mailboxes_total"
-	DimPublicMailboxDaily     Dimension = "public_mailbox_daily"
 	DimDomains                Dimension = "domains"
 	DimAPIKeys                Dimension = "api_keys"
 	DimAPICallDaily           Dimension = "api_call_daily"
@@ -31,13 +29,15 @@ const (
 	DimWebhookDeliveriesDaily Dimension = "webhook_deliveries_daily"
 	DimStorageBytes           Dimension = "storage_bytes"
 	DimDomainMailboxDaily     Dimension = "domain_mailbox_daily"
+	DimDomainMailboxBatch     Dimension = "domain_mailbox_batch"
 	DimDomainRPS              Dimension = "domain_rps"
 	DimAdvancedLeaseTotal     Dimension = "advanced_lease_total"
 	DimAdvancedLeaseDaily     Dimension = "advanced_lease_daily"
+	DimAdvancedLeaseBatch     Dimension = "advanced_lease_batch"
 	DimAdvancedRPS            Dimension = "advanced_rps"
-	DimPublicBoxTotal         Dimension = "public_box_total"
-	DimPublicBoxDaily         Dimension = "public_box_daily"
-	DimPublicRPS              Dimension = "public_rps"
+
+	// 月抵扣可单独覆盖，0 表示无赠送，不属于 QuotaJSON 上限维度。
+	OverrideDomainFreeMonthly = "domain_free_monthly"
 
 	// DimAPICallTotal 是遗留 per-user 总量旋钮（users.total_limit），不在
 	// plans.QuotaJSON 白名单内；仅用于结构化 429 信封命名。
@@ -47,7 +47,6 @@ const (
 // dimensions 是 QuotaJSON 键名白名单；解析时忽略白名单外的键。
 var dimensions = map[Dimension]bool{
 	DimMailboxesTotal:         true,
-	DimPublicMailboxDaily:     true,
 	DimDomains:                true,
 	DimAPIKeys:                true,
 	DimAPICallDaily:           true,
@@ -60,20 +59,18 @@ var dimensions = map[Dimension]bool{
 	DimWebhookDeliveriesDaily: true,
 	DimStorageBytes:           true,
 	DimDomainMailboxDaily:     true,
+	DimDomainMailboxBatch:     true,
 	DimDomainRPS:              true,
 	DimAdvancedLeaseTotal:     true,
 	DimAdvancedLeaseDaily:     true,
+	DimAdvancedLeaseBatch:     true,
 	DimAdvancedRPS:            true,
-	DimPublicBoxTotal:         true,
-	DimPublicBoxDaily:         true,
-	DimPublicRPS:              true,
 }
 
 // AllDimensions 返回白名单全量维度（稳定顺序）。
 func AllDimensions() []Dimension {
 	return []Dimension{
 		DimMailboxesTotal,
-		DimPublicMailboxDaily,
 		DimDomains,
 		DimAPIKeys,
 		DimAPICallDaily,
@@ -86,13 +83,12 @@ func AllDimensions() []Dimension {
 		DimWebhookDeliveriesDaily,
 		DimStorageBytes,
 		DimDomainMailboxDaily,
+		DimDomainMailboxBatch,
 		DimDomainRPS,
 		DimAdvancedLeaseTotal,
 		DimAdvancedLeaseDaily,
+		DimAdvancedLeaseBatch,
 		DimAdvancedRPS,
-		DimPublicBoxTotal,
-		DimPublicBoxDaily,
-		DimPublicRPS,
 	}
 }
 
@@ -155,8 +151,8 @@ func nextLocalMonthStart(t time.Time) time.Time {
 // resetAtFor 返回维度的下一次重置时刻；不重置的维度返回零值。
 func resetAtFor(dim Dimension, now time.Time) time.Time {
 	switch dim {
-	case DimAPICallDaily, DimPublicMailboxDaily, DimWebhookDeliveriesDaily,
-		DimDomainMailboxDaily, DimAdvancedLeaseDaily, DimPublicBoxDaily:
+	case DimAPICallDaily, DimWebhookDeliveriesDaily,
+		DimDomainMailboxDaily, DimAdvancedLeaseDaily:
 		return nextLocalMidnight(now)
 	case DimAPICallMonthly:
 		return nextLocalMonthStart(now)

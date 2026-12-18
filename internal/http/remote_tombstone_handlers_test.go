@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func TestDeleteRemoteMessageSelfBoundDoesNotCallGraph(t *testing.T) {
@@ -120,6 +122,16 @@ func TestPullAllRemoteMessagesIgnoresTombstone(t *testing.T) {
 }
 
 func TestPullAllRemoteMessagesStopsOnStorageGate(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		name := "quota stop"
+		if partial {
+			name = "partial failure"
+		}
+		t.Run(name, func(t *testing.T) { testPullAllAfterFirstImport(t, partial) })
+	}
+}
+
+func testPullAllAfterFirstImport(t *testing.T, partial bool) {
 	handler, user, _ := newRemoteHandlerTest(t)
 	conn := models.RemoteConnection{
 		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "gate@outlook.com",
@@ -141,8 +153,11 @@ func TestPullAllRemoteMessagesStopsOnStorageGate(t *testing.T) {
 			second.Subject = "two"
 			return []remotesync.GraphMessage{first, second}, nil
 		}
-		runner.StorageGate = func(connectionID uint) error {
+		runner.StorageGate = func(*gorm.DB, uint, int64) error {
 			if allowed <= 0 {
+				if partial {
+					return errors.New("private storage failure")
+				}
 				return remotesync.ErrStorageExhausted
 			}
 			allowed--
@@ -152,15 +167,27 @@ func TestPullAllRemoteMessagesStopsOnStorageGate(t *testing.T) {
 	context, recorder := remoteContext(http.MethodPost, "/?family=outlook", nil, user)
 	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
 	handler.pullAllRemoteMessages(context)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Imported      int      `json:"imported"`
+			Complete      *bool    `json:"complete"`
+			Folders       []string `json:"folders"`
+			StoppedReason string   `json:"stopped_reason"`
+		} `json:"data"`
 	}
-	body := recorder.Body.String()
-	if !strings.Contains(body, `"imported":1`) {
-		t.Fatalf("expected imported=1, body=%s", body)
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(body, `"stopped_reason":"storage_exhausted"`) {
-		t.Fatalf("expected storage stop, body=%s", body)
+	if response.Data.Imported != 1 || response.Data.Complete == nil || *response.Data.Complete || response.Success == partial {
+		t.Fatalf("progress mismatch: %+v", response.Data)
+	}
+	if partial {
+		if recorder.Code != http.StatusBadRequest || response.Data.StoppedReason != "incomplete" || strings.Contains(recorder.Body.String(), "private storage failure") {
+			t.Fatal("invalid partial failure response")
+		}
+	} else if recorder.Code != http.StatusOK || response.Data.StoppedReason != "storage_exhausted" || strings.Join(response.Data.Folders, ",") != "inbox,junk" {
+		t.Fatal("invalid quota stop response")
 	}
 	var msgs int64
 	handler.DB.Model(&models.Message{}).Where("remote_connection_id = ?", conn.ID).Count(&msgs)
@@ -188,7 +215,7 @@ func TestPullAllRemoteMessagesPoolAssigneeNotFound(t *testing.T) {
 
 func TestAdminRemoteMessageCopyOnlyDoesNotCallGraph(t *testing.T) {
 	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
-	admin := &models.User{Email: "admin-del@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	admin := &models.User{Email: "admin-del@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	if err := handler.DB.Create(admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +275,7 @@ func TestAdminRemoteMessageCopyOnlyDoesNotCallGraph(t *testing.T) {
 
 func TestAdminRemoteMessageProviderFailureKeepsLocal(t *testing.T) {
 	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
-	admin := &models.User{Email: "admin-fail@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	admin := &models.User{Email: "admin-fail@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	if err := handler.DB.Create(admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +328,7 @@ func TestAdminRemoteMessageProviderFailureKeepsLocal(t *testing.T) {
 
 func TestAdminRemoteMessageIMAPProviderDeleteRejected(t *testing.T) {
 	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
-	admin := &models.User{Email: "admin-imap@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	admin := &models.User{Email: "admin-imap@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	if err := handler.DB.Create(admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +370,7 @@ func TestAdminRemoteMessageIMAPProviderDeleteRejected(t *testing.T) {
 }
 func TestAdminRemoteInventoryMessagesListsAllGenerations(t *testing.T) {
 	handler, inventoryOwner, assignee := newRemoteHandlerTest(t)
-	admin := &models.User{Email: "admin-list@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	admin := &models.User{Email: "admin-list@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	if err := handler.DB.Create(admin).Error; err != nil {
 		t.Fatal(err)
 	}

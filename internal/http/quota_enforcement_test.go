@@ -17,7 +17,6 @@ import (
 )
 
 // Batch 3 数量维度执法测试：每维度覆盖「未超限放行 + 超限结构化 429 信封」，
-// API Key 钳制覆盖三态（普通用户传 0 被钳 / 传超限值被钳 / admin 传 0 放行）。
 
 func quotaSeedPlan(t *testing.T, db *gorm.DB, code, quotaJSON string) models.Plan {
 	t.Helper()
@@ -103,13 +102,15 @@ func TestMailboxTotalQuotaBlocksGenerateEmailButAllowsReuse(t *testing.T) {
 	headers := quotaLogin(t, router, owner.Email)
 
 	first := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "alpha", "domain": "mailbox-cap.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "alpha", "domain": "mailbox-cap.test",
 	}, headers)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first generate = %d: %s", first.Code, first.Body.String())
 	}
 	second := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "beta", "domain": "mailbox-cap.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "beta", "domain": "mailbox-cap.test",
 	}, headers)
 	assertQuotaExhausted(t, second, "mailboxes_total")
 	var count int64
@@ -119,7 +120,8 @@ func TestMailboxTotalQuotaBlocksGenerateEmailButAllowsReuse(t *testing.T) {
 	}
 	// 重用已有地址不新增行，不受数量额度约束。
 	reuse := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "alpha", "domain": "mailbox-cap.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "alpha", "domain": "mailbox-cap.test",
 	}, headers)
 	if reuse.Code != http.StatusOK || !strings.Contains(reuse.Body.String(), `"reuse":true`) {
 		t.Fatalf("reuse = %d: %s", reuse.Code, reuse.Body.String())
@@ -191,10 +193,10 @@ func TestAPIKeyCreateRejectsEmptyName(t *testing.T) {
 	}
 }
 
-func TestAPIKeyCountQuotaExemptsAdmin(t *testing.T) {
+func TestAPIKeyCountQuotaExemptsRoot(t *testing.T) {
 	db := httpTestDB(t)
-	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_keys":1,"api_call_daily":0}`)
-	admin := quotaEnforcementUser(t, db, "key-admin@example.com", &plan, models.UserRoleAdmin)
+	quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_keys":1,"api_call_daily":0}`)
+	admin := billingSeedAccount(t, db, "key-admin@example.com", models.UserRoleAdmin)
 	router := testRouter(t, db)
 	headers := quotaLogin(t, router, admin.Email)
 
@@ -263,9 +265,7 @@ func TestShareLinkQuotaBlocksCreate(t *testing.T) {
 	}
 }
 
-// TestAPIKeyTotalLimitClampedToPlanDimension 断言 F7：普通用户 create/patch
-// 的 total_limit 同源钳到有效 api_call_daily；admin 不受钳。
-func TestAPIKeyTotalLimitClampedToPlanDimension(t *testing.T) {
+func TestAPIKeyTotalLimitIndependentFromPlanDaily(t *testing.T) {
 	db := httpTestDB(t)
 	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_keys":0,"api_call_daily":200}`)
 	owner := quotaEnforcementUser(t, db, "key-total-clamp@example.com", &plan, models.UserRoleUser)
@@ -274,7 +274,6 @@ func TestAPIKeyTotalLimitClampedToPlanDimension(t *testing.T) {
 	userHeaders := quotaLogin(t, router, owner.Email)
 	adminHeaders := quotaLogin(t, router, admin.Email)
 
-	// 创建：普通用户传 total_limit=0（无限）被钳到 200。
 	created := perform(router, http.MethodPost, "/api/api-keys", map[string]any{
 		"name": "zero-total", "daily_limit": 100, "total_limit": 0,
 	}, userHeaders)
@@ -289,11 +288,10 @@ func TestAPIKeyTotalLimitClampedToPlanDimension(t *testing.T) {
 	if err := json.Unmarshal(created.Body.Bytes(), &createdPayload); err != nil {
 		t.Fatal(err)
 	}
-	if createdPayload.Data.APIKey.TotalLimit != 200 {
-		t.Fatalf("created total_limit = %d, want 200 (clamped)", createdPayload.Data.APIKey.TotalLimit)
+	if createdPayload.Data.APIKey.TotalLimit != 0 {
+		t.Fatalf("created total_limit = %d, want 0", createdPayload.Data.APIKey.TotalLimit)
 	}
 
-	// patch：普通用户把 total_limit 改回 0 也被钳。
 	patched := perform(router, http.MethodPatch, "/api/api-keys/"+strconv.FormatUint(uint64(createdPayload.Data.APIKey.ID), 10), map[string]any{
 		"total_limit": 0,
 	}, userHeaders)
@@ -304,11 +302,10 @@ func TestAPIKeyTotalLimitClampedToPlanDimension(t *testing.T) {
 	if err := db.First(&refreshed, createdPayload.Data.APIKey.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if refreshed.TotalLimit != 200 {
-		t.Fatalf("patched total_limit = %d, want 200 (clamped)", refreshed.TotalLimit)
+	if refreshed.TotalLimit != 0 {
+		t.Fatalf("patched total_limit = %d, want 0", refreshed.TotalLimit)
 	}
 
-	// admin：total_limit=0（无限）放行不钳。
 	adminKey := perform(router, http.MethodPost, "/api/api-keys", map[string]any{
 		"name": "admin-zero-total", "total_limit": 0,
 	}, adminHeaders)
@@ -384,7 +381,7 @@ func TestAPIKeyRequestsConsumeUserMonthlyBucket(t *testing.T) {
 		t.Fatalf("month bucket after reject = %d, want 2 (no accounting on reject)", fresh.MonthUsed)
 	}
 
-	// admin 属主的 Key 不消费月桶。
+	// 健康检查属于公开元数据，不消费月桶。
 	admin := quotaEnforcementUser(t, db, "key-monthly-admin@example.com", &plan, models.UserRoleAdmin)
 	_, adminPlain, err := (auth.APIKeyService{DB: db}).CreateFor(&admin.ID, "admin-monthly-key", 0, 0, nil)
 	if err != nil {
@@ -430,7 +427,8 @@ func TestShareQuotaExhaustedGenerateEmailDegrades(t *testing.T) {
 
 	// 新建路径：邮箱照常生成，仅跳过分享创建。
 	fresh := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "degrade", "domain": "share-degrade.test", "share": true,
+		"terms_version": domainTermsVersion,
+		"prefix":        "degrade", "domain": "share-degrade.test", "share": true,
 	}, headers)
 	if fresh.Code != http.StatusCreated {
 		t.Fatalf("generate with exhausted share quota = %d: %s", fresh.Code, fresh.Body.String())
@@ -444,7 +442,8 @@ func TestShareQuotaExhaustedGenerateEmailDegrades(t *testing.T) {
 
 	// 复用路径：既有邮箱照常返回，仅不带分享。
 	reuse := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "demo", "domain": "share-degrade.test", "share": true,
+		"terms_version": domainTermsVersion,
+		"prefix":        "demo", "domain": "share-degrade.test", "share": true,
 	}, headers)
 	if reuse.Code != http.StatusOK || !strings.Contains(reuse.Body.String(), `"reuse":true`) {
 		t.Fatalf("reuse with exhausted share quota = %d: %s", reuse.Code, reuse.Body.String())
@@ -458,7 +457,8 @@ func TestShareQuotaExhaustedGenerateEmailDegrades(t *testing.T) {
 		t.Fatal(err)
 	}
 	afterRelease := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "demo", "domain": "share-degrade.test", "share": true,
+		"terms_version": domainTermsVersion,
+		"prefix":        "demo", "domain": "share-degrade.test", "share": true,
 	}, headers)
 	if afterRelease.Code != http.StatusOK || !strings.Contains(afterRelease.Body.String(), `"share"`) {
 		t.Fatalf("reuse after revoking placeholder = %d: %s", afterRelease.Code, afterRelease.Body.String())
@@ -513,6 +513,17 @@ func TestWebhookDeliveriesDailyQuotaBlocksTestDelivery(t *testing.T) {
 		t.Fatalf("daily dimension should expose reset_at, got %s", denied.Body.String())
 	}
 
+	// 停用的端点即使当日已满，也应返回可直接纠正的停用原因。
+	if err := db.Model(&endpoint).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	disabled := perform(router, http.MethodPost, "/api/webhooks/"+uintPath(endpoint.ID)+"/test", nil, headers)
+	if disabled.Code != http.StatusConflict || !strings.Contains(disabled.Body.String(), "endpoint disabled") {
+		t.Fatalf("disabled endpoint = %d: %s", disabled.Code, disabled.Body.String())
+	}
+	if err := db.Model(&endpoint).Update("enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
 	// 释放当日额度后放行。
 	if err := db.Delete(&preExisting).Error; err != nil {
 		t.Fatal(err)
@@ -523,7 +534,7 @@ func TestWebhookDeliveriesDailyQuotaBlocksTestDelivery(t *testing.T) {
 	}
 }
 
-func TestAPIKeyDailyLimitClampedToPlanDimension(t *testing.T) {
+func TestAPIKeyDailyLimitIndependentFromPlanDaily(t *testing.T) {
 	db := httpTestDB(t)
 	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_keys":0,"api_call_daily":200}`)
 	owner := quotaEnforcementUser(t, db, "key-clamp@example.com", &plan, models.UserRoleUser)
@@ -551,35 +562,31 @@ func TestAPIKeyDailyLimitClampedToPlanDimension(t *testing.T) {
 		return payload.Data.APIKey
 	}
 
-	// 普通用户传 0（无限）被钳到 plan api_call_daily。
-	clamped := assertDailyLimit(perform(router, http.MethodPost, "/api/api-keys", map[string]any{
+	createdKey := assertDailyLimit(perform(router, http.MethodPost, "/api/api-keys", map[string]any{
 		"name": "zero", "daily_limit": 0,
-	}, userHeaders), 200)
-	// 传超限值被钳。
+	}, userHeaders), 0)
 	assertDailyLimit(perform(router, http.MethodPost, "/api/api-keys", map[string]any{
 		"name": "over", "daily_limit": 5000,
-	}, userHeaders), 200)
+	}, userHeaders), 5000)
 	// 低于上限的值保持。
 	assertDailyLimit(perform(router, http.MethodPost, "/api/api-keys", map[string]any{
 		"name": "under", "daily_limit": 50,
 	}, userHeaders), 50)
-	// admin 传 0 放行（不钳制）。
 	assertDailyLimit(perform(router, http.MethodPost, "/api/api-keys", map[string]any{
 		"name": "admin-zero", "daily_limit": 0,
 	}, adminHeaders), 0)
 
-	// patch 路径同款钳制：普通用户把上限改回 0 也被钳到 plan 值。
-	patched := perform(router, http.MethodPatch, "/api/api-keys/"+strconv.FormatUint(uint64(clamped.ID), 10), map[string]any{
+	patched := perform(router, http.MethodPatch, "/api/api-keys/"+strconv.FormatUint(uint64(createdKey.ID), 10), map[string]any{
 		"daily_limit": 0,
 	}, userHeaders)
 	if patched.Code != http.StatusOK {
 		t.Fatalf("patch key = %d: %s", patched.Code, patched.Body.String())
 	}
 	var refreshed models.APIKey
-	if err := db.First(&refreshed, "id = ?", clamped.ID).Error; err != nil {
+	if err := db.First(&refreshed, "id = ?", createdKey.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if refreshed.DailyLimit != 200 {
-		t.Fatalf("patched daily_limit = %d, want 200 (clamped)", refreshed.DailyLimit)
+	if refreshed.DailyLimit != 0 {
+		t.Fatalf("patched daily_limit = %d, want 0", refreshed.DailyLimit)
 	}
 }

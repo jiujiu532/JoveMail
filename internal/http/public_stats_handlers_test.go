@@ -132,55 +132,6 @@ func TestPublicStatsExcludesRemoteMessagesAndDisabledUsers(t *testing.T) {
 	}
 }
 
-func TestPublicStatsExcludesPublicMailboxMessages(t *testing.T) {
-	db := httpTestDB(t)
-	enabled := models.User{Email: "public-plane@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
-	if err := db.Create(&enabled).Error; err != nil {
-		t.Fatal(err)
-	}
-	verified := models.Domain{Domain: "public-plane.test", Mode: models.DomainModePublic, OwnerID: &enabled.ID, Active: true, MXVerified: true}
-	if err := db.Create(&verified).Error; err != nil {
-		t.Fatal(err)
-	}
-	mailbox := models.Mailbox{OwnerID: enabled.ID, Email: "box@public-plane.test", LocalPart: "box", Host: "public-plane.test", DomainID: verified.ID}
-	if err := db.Create(&mailbox).Error; err != nil {
-		t.Fatal(err)
-	}
-	firstParty := models.Message{
-		ID: "public-stats-first-party", OwnerID: &enabled.ID, MailboxID: &mailbox.ID, DomainID: &verified.ID,
-		Recipient: mailbox.Email, RecipientLocal: mailbox.LocalPart, RecipientDomain: mailbox.Host, RootDomain: mailbox.Host,
-		FromAddress: "sender@example.com", Subject: "first party",
-	}
-	if err := db.Create(&firstParty).Error; err != nil {
-		t.Fatal(err)
-	}
-	publicBox := models.PublicMailbox{
-		OwnerID: enabled.ID, SourceID: models.PublicSourceGuerrilla, Address: "temp@guerrillamail.com",
-		CredentialOrigin: models.PublicCredentialOriginNone,
-	}
-	if err := db.Create(&publicBox).Error; err != nil {
-		t.Fatal(err)
-	}
-	publicMsg := models.Message{
-		ID: "public-stats-public-plane", OwnerID: &enabled.ID, PublicMailboxID: &publicBox.ID,
-		Recipient: publicBox.Address, RecipientLocal: "temp", RecipientDomain: "guerrillamail.com", RootDomain: "guerrillamail.com",
-		FromAddress: "noreply@example.com", Subject: "public fetch",
-	}
-	if err := db.Create(&publicMsg).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	router := testRouter(t, db)
-	resp := perform(router, http.MethodGet, "/api/public-stats", nil, nil)
-	if resp.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
-	}
-	assertStatsCounts(t, resp.Body.Bytes(), map[string]int64{
-		"messages":  1,
-		"mailboxes": 1,
-	})
-}
-
 func TestPublicStatsMessagesUseDailyStatHistoryPlusTodayLive(t *testing.T) {
 	db := httpTestDB(t)
 	enabled := models.User{Email: "hist@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}

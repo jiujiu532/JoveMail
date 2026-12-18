@@ -17,11 +17,10 @@ import (
 // 可消费维度：
 //   - DimAPICallDaily：日额度 + 月桶 + 遗留总量三条件合并在单条 UPDATE 内，
 //     保持既有「要么全记账、要么全不动」的原子语义。
-//   - DimPublicMailboxDaily：今日本域开箱（公开 MX 域日额度）。
-//   - DimDomainMailboxDaily / DimAdvancedLeaseDaily / DimPublicBoxDaily：
-//     三平面日创建；n 必须是整单只数，禁止循环 Consume(1) 以免半扣。
+//   - DimDomainMailboxDaily / DimAdvancedLeaseDaily：
+//     按日计数，n 必须是整单数量，禁止循环 Consume(1) 以免半扣。
 //
-// 持有维（mailboxes_total / advanced_lease_total / public_box_total /
+// 持有维（mailboxes_total / advanced_lease_total /
 // domains / ...）不可 Consume：购买路径用 Count + CanBuy，避免计数器与行数双源。
 func Consume(db *gorm.DB, userID uint, dim Dimension, n int64) error {
 	if n <= 0 {
@@ -30,14 +29,10 @@ func Consume(db *gorm.DB, userID uint, dim Dimension, n int64) error {
 	switch dim {
 	case DimAPICallDaily:
 		return consumeAPICall(db, userID, n)
-	case DimPublicMailboxDaily:
-		return consumePublicMailboxDaily(db, userID, n)
 	case DimDomainMailboxDaily:
 		return consumeNamedDaily(db, userID, n, DimDomainMailboxDaily, "domain_mailbox_today", "domain_mailbox_date")
 	case DimAdvancedLeaseDaily:
 		return consumeNamedDaily(db, userID, n, DimAdvancedLeaseDaily, "advanced_lease_today", "advanced_lease_date")
-	case DimPublicBoxDaily:
-		return consumeNamedDaily(db, userID, n, DimPublicBoxDaily, "public_box_today", "public_box_date")
 	default:
 		return fmt.Errorf("quota: dimension %q is not consumable", dim)
 	}
@@ -176,47 +171,7 @@ func ConsumeAPIKeyMonthly(db *gorm.DB, userID uint, n int64) error {
 	return nil
 }
 
-// consumePublicMailboxDaily 消费公开邮箱日创建额度。上限已折算
-// min(plan/override, SystemQuotaSettings 帽)，遗留 user.DailyLimit 双语义
-// 在此维度退役（不再叠加）。
-func consumePublicMailboxDaily(db *gorm.DB, userID uint, n int64) error {
-	now := time.Now()
-	today := now.Local().Format("2006-01-02")
-	limit, err := publicMailboxDailyLimit(db, userID, now)
-	if err != nil {
-		return err
-	}
-	result := db.Model(&models.User{}).
-		Where("id = ? AND enabled = ?", userID, true).
-		Where("(? = 0 OR public_mailbox_date <> ? OR public_mailbox_today + ? <= ?)", limit, today, n, limit).
-		Updates(map[string]interface{}{
-			"public_mailbox_created": gorm.Expr("public_mailbox_created + ?", n),
-			"public_mailbox_today":   gorm.Expr("CASE WHEN public_mailbox_date = ? THEN public_mailbox_today + ? ELSE ? END", today, n, n),
-			"public_mailbox_date":    today,
-		})
-	if result.Error != nil {
-		return fmt.Errorf("quota: consume public_mailbox_daily for user %d: %w", userID, result.Error)
-	}
-	if result.RowsAffected == 0 {
-		used := int64(0)
-		var fresh models.User
-		if err := db.First(&fresh, "id = ?", userID).Error; err == nil && fresh.PublicMailboxDate == today {
-			used = fresh.PublicMailboxToday
-		}
-		return &ErrQuotaExhausted{Dimension: DimPublicMailboxDaily, Used: used, Limit: limit, ResetAt: nextLocalMidnight(now)}
-	}
-	return nil
-}
-
-func publicMailboxDailyLimit(db *gorm.DB, userID uint, now time.Time) (int64, error) {
-	ctx, _, err := resolveAPICallLimits(db, userID, now)
-	if err != nil {
-		return 0, err
-	}
-	return dimensionLimit(ctx, DimPublicMailboxDaily), nil
-}
-
-// consumeNamedDaily 消费平面日创建计数器（与 public_mailbox_daily 同构，不含累计列）。
+// consumeNamedDaily 按整单数量计入所属平面的统一日限。
 func consumeNamedDaily(db *gorm.DB, userID uint, n int64, dim Dimension, todayCol, dateCol string) error {
 	now := time.Now()
 	today := now.Local().Format("2006-01-02")
@@ -228,11 +183,18 @@ func consumeNamedDaily(db *gorm.DB, userID uint, n int64, dim Dimension, todayCo
 		return &ErrUserDisabled{UserID: userID}
 	}
 	limit := dimensionLimit(ctx, dim)
-	dateMismatch := fmt.Sprintf("%s <> ?", dateCol)
-	underLimit := fmt.Sprintf("%s + ? <= ?", todayCol)
+	// 跨日首单也必须整单在限额内。按余量比较，避免已用量加上申请量溢出。
+	if limit > 0 && n > limit {
+		used, err := usedFor(db, ctx, dim, now)
+		if err != nil {
+			return err
+		}
+		return &ErrQuotaExhausted{Dimension: dim, Used: used, Limit: limit, ResetAt: nextLocalMidnight(now)}
+	}
+	underLimit := fmt.Sprintf("(%s <> ? OR %s <= ?)", dateCol, todayCol)
 	result := db.Model(&models.User{}).
 		Where("id = ? AND enabled = ?", userID, true).
-		Where("(? = 0 OR "+dateMismatch+" OR "+underLimit+")", limit, today, n, limit).
+		Where("(? = 0 OR "+underLimit+")", limit, today, limit-n).
 		Updates(map[string]interface{}{
 			todayCol: gorm.Expr("CASE WHEN "+dateCol+" = ? THEN "+todayCol+" + ? ELSE ? END", today, n, n),
 			dateCol:  today,
@@ -255,10 +217,6 @@ func consumeNamedDaily(db *gorm.DB, userID uint, n int64, dim Dimension, todayCo
 			case DimAdvancedLeaseDaily:
 				if fresh.AdvancedLeaseDate == today {
 					used = fresh.AdvancedLeaseToday
-				}
-			case DimPublicBoxDaily:
-				if fresh.PublicBoxDate == today {
-					used = fresh.PublicBoxToday
 				}
 			}
 		}

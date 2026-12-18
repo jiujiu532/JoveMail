@@ -230,10 +230,9 @@ func (h *Handler) adminStats(c *gin.Context) {
 	var totalMessages, mailboxes, publicMailboxes, privateMailboxes, activeDomains, failedDomains, pendingDomains, totalDomains, usageToday int64
 	var publicDomains, privateDomains, inactiveDomains, verifiedDomains, expiringDomains, expiredDomains int64
 	var users, adminUsers, regularUsers, enabledUsers, disabledUsers, apiKeys, activeAPIKeys, disabledAPIKeys, staleDomains int64
-	var remoteMessages, publicMessages, remoteConnections, remoteHealthy, remoteDegraded, remoteReauth, remoteInitial int64
+	var remoteMessages, remoteConnections, remoteHealthy, remoteDegraded, remoteReauth, remoteInitial int64
 	firstPartyMessageScope(h.DB).Count(&totalMessages)
 	remoteMessageScope(h.DB).Count(&remoteMessages)
-	publicMailboxMessageScope(h.DB).Count(&publicMessages)
 	remoteConnections, remoteHealthy, remoteDegraded, remoteReauth, remoteInitial = h.adminRemoteConnectionStatusCounts()
 	h.DB.Model(&models.Mailbox{}).Count(&mailboxes)
 	h.DB.Model(&models.Mailbox{}).
@@ -268,7 +267,6 @@ func (h *Handler) adminStats(c *gin.Context) {
 		"messages":                                    totalMessages,
 		"first_party_messages":                        totalMessages,
 		"remote_messages":                             remoteMessages,
-		"public_messages":                             publicMessages,
 		"remote_connections":                          remoteConnections,
 		"remote_connections_healthy":                  remoteHealthy,
 		"remote_connections_degraded":                 remoteDegraded,
@@ -322,17 +320,15 @@ func (h *Handler) adminStatsTimeseries(c *gin.Context) {
 }
 
 func (h *Handler) adminCreatedCountsSince(since time.Time) gin.H {
-	var mailboxes, domains, users, apiCalls, remoteMessages, publicMessages int64
+	var mailboxes, domains, users, apiCalls, remoteMessages int64
 	h.DB.Model(&models.Mailbox{}).Where("created_at >= ?", since).Count(&mailboxes)
 	h.DB.Model(&models.Domain{}).Where("created_at >= ?", since).Count(&domains)
 	h.DB.Model(&models.User{}).Where("created_at >= ?", since).Count(&users)
 	h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ?", since).Count(&apiCalls)
 	remoteMessageScope(h.DB).Where("created_at >= ?", since).Count(&remoteMessages)
-	publicMailboxMessageScope(h.DB).Where("created_at >= ?", since).Count(&publicMessages)
 	return gin.H{
 		"messages":        h.adminMessageCountSince(since),
 		"remote_messages": remoteMessages,
-		"public_messages": publicMessages,
 		"mailboxes":       mailboxes,
 		"domains":         domains,
 		"users":           users,
@@ -352,7 +348,6 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 	messages := make([]int64, days)
 	messageTotals := make([]int64, days)
 	newRemoteMessages := make([]int64, days)
-	newPublicMessages := make([]int64, days)
 	apiCalls := make([]int64, days)
 	domains := make([]int64, days)
 	newDomains := make([]int64, days)
@@ -374,9 +369,8 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 		labels[i] = dayStart.Format("2006-01-02")
 
 		messageAdded := messageAdds[i]
-		var remoteAdded, publicAdded, apiCount, domainAdded, mailboxAdded, userAdded int64
+		var remoteAdded, apiCount, domainAdded, mailboxAdded, userAdded int64
 		remoteMessageScope(h.DB).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&remoteAdded)
-		publicMailboxMessageScope(h.DB).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&publicAdded)
 		h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&apiCount)
 		h.DB.Model(&models.Domain{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&domainAdded)
 		h.DB.Model(&models.Mailbox{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&mailboxAdded)
@@ -389,7 +383,6 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 		messages[i] = messageAdded
 		messageTotals[i] = runningMessages
 		newRemoteMessages[i] = remoteAdded
-		newPublicMessages[i] = publicAdded
 		apiCalls[i] = apiCount
 		newDomains[i] = domainAdded
 		domains[i] = runningDomains
@@ -405,7 +398,6 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 		"message_totals":      messageTotals,
 		"new_messages":        messages,
 		"new_remote_messages": newRemoteMessages,
-		"new_public_messages": newPublicMessages,
 		"domains":             domains,
 		"new_domains":         newDomains,
 		"mailboxes":           mailboxes,
@@ -441,7 +433,7 @@ func (h *Handler) adminMessageCountBefore(cutoff time.Time) int64 {
 			Scan(&statTotal)
 	}
 	var liveTotal int64
-	h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND created_at < ?", cutoff).Count(&liveTotal)
+	h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND created_at < ?", cutoff).Count(&liveTotal)
 	if liveTotal > statTotal {
 		return liveTotal
 	}
@@ -476,7 +468,7 @@ func (h *Handler) adminMessageCountsByDay(earliest time.Time, days int) []int64 
 		dayStart := earliest.AddDate(0, 0, i)
 		dayEnd := dayStart.AddDate(0, 0, 1)
 		var liveCount int64
-		h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL AND created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&liveCount)
+		h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&liveCount)
 		if liveCount > counts[i] {
 			counts[i] = liveCount
 		}
@@ -485,15 +477,11 @@ func (h *Handler) adminMessageCountsByDay(earliest time.Time, days int) []int64 
 }
 
 func firstPartyMessageScope(db *gorm.DB) *gorm.DB {
-	return db.Model(&models.Message{}).Where("remote_connection_id IS NULL AND public_mailbox_id IS NULL")
+	return db.Model(&models.Message{}).Where("remote_connection_id IS NULL")
 }
 
 func remoteMessageScope(db *gorm.DB) *gorm.DB {
 	return db.Model(&models.Message{}).Where("remote_connection_id IS NOT NULL")
-}
-
-func publicMailboxMessageScope(db *gorm.DB) *gorm.DB {
-	return db.Model(&models.Message{}).Where("public_mailbox_id IS NOT NULL")
 }
 
 func (h *Handler) adminRemoteConnectionStatusCounts() (total, healthy, degraded, reauth, initial int64) {

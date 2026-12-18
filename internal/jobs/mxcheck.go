@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"jovemail/internal/domain"
+	"jovemail/internal/domainpool"
 	"jovemail/internal/events"
 	"jovemail/internal/models"
 	"jovemail/internal/scheduler"
@@ -50,6 +51,9 @@ func runMXAutoRetryAt(ctx context.Context, checker domain.DNSChecker, nowFunc fu
 		case <-ctx.Done():
 			return
 		default:
+		}
+		if domainpool.IsDonation(d) {
+			continue
 		}
 		result, err := checker.Check(ctx, d.Domain)
 		retryAt := nowFunc()
@@ -98,6 +102,9 @@ func runMXAutoRetryAt(ctx context.Context, checker domain.DNSChecker, nowFunc fu
 }
 
 func mxRetryResultReady(d models.Domain, result domain.CheckResult) bool {
+	if domainpool.IsDonation(d) {
+		return result.MXVerified && result.WildcardEnabled
+	}
 	return result.MXVerified || result.WildcardEnabled
 }
 
@@ -132,12 +139,16 @@ func (j *MXCheckJob) run(ctx context.Context) {
 			return
 		default:
 		}
-		result, err := j.Checker.Check(ctx, d.Domain)
-		if err != nil {
-			slog.Warn("mx check failed for domain", "domain", d.Domain, "error", err)
+		// 日检只负责域名到期提醒，MX 和状态迁移由常规巡检统一处理。
+		expires, err := domain.LookupDomainExpiry(ctx, d.Domain)
+		if err != nil || expires == nil {
 			continue
 		}
-		j.handleResult(d, result)
+		if err := j.DB.Model(&d).Update("domain_expires_at", expires).Error; err != nil {
+			slog.Warn("domain expiry update failed", "domain_id", d.ID)
+			continue
+		}
+		j.handleResult(d, domain.CheckResult{DomainExpiresAt: expires})
 		timer := time.NewTimer(2 * time.Second)
 		select {
 		case <-ctx.Done():
@@ -150,18 +161,6 @@ func (j *MXCheckJob) run(ctx context.Context) {
 }
 
 func (j *MXCheckJob) handleResult(d models.Domain, result domain.CheckResult) {
-	if result.MXVerified {
-		if !d.MXVerified {
-			j.createNotification(d, "MX_RECOVERED", "Domain "+d.Domain+" MX records have recovered")
-		}
-	} else {
-		message := result.CheckMessage
-		if message == "" {
-			message = "Domain " + d.Domain + " MX records are not verified"
-		}
-		j.createNotification(d, "MX_FAILED", message)
-		slog.Warn("domain mx check failed", "domain", d.Domain, "message", message)
-	}
 	if result.DomainExpiresAt != nil {
 		daysLeft := int(time.Until(*result.DomainExpiresAt).Hours() / 24)
 		switch {

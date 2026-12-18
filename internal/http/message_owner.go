@@ -36,7 +36,7 @@ func (h *Handler) actorOwnsMessageRecipient(actor *requestActor, recipient strin
 	if err != nil || !exists {
 		return false, err
 	}
-	return owner.OwnerID == ownerID, nil
+	return owner.OwnerID == ownerID && actor.allowsInbox(owner, d), nil
 }
 
 func (h *Handler) userOwnsMessageRecipient(user *models.User, recipient string, d *models.Domain) (bool, error) {
@@ -58,12 +58,13 @@ func (h *Handler) scopeInboxMessages(query *gorm.DB, actor *requestActor, recipi
 	if actor == nil {
 		return query.Where("1 = 0"), nil
 	}
-	owner, exists, err := h.messageOwnerForRecipient(recipient, d)
+	// 使用请求查询所在的事务连接，清空时不能占着 SQLite 的唯一连接再向外层取连接。
+	owner, exists, err := messagekit.OwnerForRecipient(query.Session(&gorm.Session{NewDB: true}), recipient, d)
 	if err != nil || !exists {
 		return query.Where("1 = 0"), err
 	}
 	actorOwnerID, ok := actor.ownerID()
-	if !ok || actorOwnerID != owner.OwnerID {
+	if !ok || actorOwnerID != owner.OwnerID || !actor.allowsInbox(owner, d) {
 		return query.Where("1 = 0"), nil
 	}
 	return h.scopeInboxMessagesForOwner(query, recipient, owner), nil
@@ -84,31 +85,27 @@ func (h *Handler) scopeInboxMessagesForUser(query *gorm.DB, user *models.User, r
 }
 
 func (h *Handler) scopeInboxMessagesForMailbox(query *gorm.DB, mailbox models.Mailbox) *gorm.DB {
-	return query.Where("mailbox_id = ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", mailbox.ID)
+	return query.Where("mailbox_id = ? AND owner_id = ? AND remote_connection_id IS NULL", mailbox.ID, mailbox.OwnerID)
 }
 
 func (h *Handler) scopeInboxMessagesForOwner(query *gorm.DB, recipient string, owner messageOwnerInfo) *gorm.DB {
-	// First-party inbox never includes remote-imported or public-plane rows.
+	// 域名收件箱排除远程导入邮件。
 	if owner.MailboxID != nil {
-		return query.Where("mailbox_id = ? AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", *owner.MailboxID)
+		return query.Where("mailbox_id = ? AND owner_id = ? AND remote_connection_id IS NULL", *owner.MailboxID, owner.OwnerID)
 	}
-	return query.Where("owner_id = ? AND recipient = ? AND mailbox_id IS NULL AND remote_connection_id IS NULL AND public_mailbox_id IS NULL", owner.OwnerID, recipient)
+	return query.Where("owner_id = ? AND recipient = ? AND mailbox_id IS NULL AND remote_connection_id IS NULL", owner.OwnerID, recipient)
 }
 
 func isRemoteImportedMessage(msg models.Message) bool {
 	return msg.RemoteConnectionID != nil
 }
 
-func isPublicMailboxMessage(msg models.Message) bool {
-	return msg.PublicMailboxID != nil
-}
-
 func (h *Handler) actorCanAccessMessage(actor *requestActor, msg models.Message) (bool, error) {
 	if actor == nil {
 		return false, nil
 	}
-	// Direct-ID first-party routes share this guard; remote/public mail must use their own reader APIs.
-	if isRemoteImportedMessage(msg) || isPublicMailboxMessage(msg) {
+	// 按 ID 访问域名邮件时同样排除远程导入邮件。
+	if isRemoteImportedMessage(msg) {
 		return false, nil
 	}
 	ownerID, ok := actor.ownerID()
@@ -118,6 +115,15 @@ func (h *Handler) actorCanAccessMessage(actor *requestActor, msg models.Message)
 	owner, exists, err := h.messageOwnerForMessage(msg)
 	if err != nil || !exists {
 		return false, err
+	}
+	if actor.APIKey != nil && !actor.APIKey.Scope.AllResources {
+		var domainID uint
+		if owner.DomainID != nil {
+			domainID = *owner.DomainID
+		}
+		if !actor.APIKey.Scope.AllowsMailbox(owner.MailboxID, domainID) {
+			return false, nil
+		}
 	}
 	return owner.OwnerID == ownerID, nil
 }

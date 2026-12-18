@@ -36,7 +36,7 @@ func (h *Handler) getEmailDelivery(c *gin.Context) {
 		return
 	}
 	user := currentUser(c)
-	if delivery.Purpose == models.EmailDeliveryPurposeRegistrationVerification && (user == nil || user.Role != models.UserRoleAdmin) {
+	if delivery.Purpose == models.EmailDeliveryPurposeRegistrationVerification && !user.IsSiteRoot() {
 		ok(c, emaildelivery.PublicDTO(delivery))
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -73,7 +74,7 @@ func (p EpayProvider) VerifyCallback(params map[string]string) (CallbackResult, 
 		return CallbackResult{}, ErrProviderNotConfigured
 	}
 	sign := strings.TrimSpace(params["sign"])
-	if sign == "" || !strings.EqualFold(sign, SignParams(params, p.Key)) {
+	if sign == "" || p.PID == "" || params["pid"] != p.PID || !strings.EqualFold(sign, SignParams(params, p.Key)) {
 		return CallbackResult{}, ErrInvalidSignature
 	}
 	if !strings.EqualFold(strings.TrimSpace(params["trade_status"]), "TRADE_SUCCESS") {
@@ -118,10 +119,15 @@ func (p EpayProvider) QueryOrder(order models.Order) (OrderQuery, error) {
 		Status      string `json:"status"`
 		TradeStatus string `json:"trade_status"`
 		TradeNo     string `json:"trade_no"`
+		OrderNo     string `json:"out_trade_no"`
+		PID         string `json:"pid"`
 		Money       string `json:"money"`
 	}
 	if err := decodeJSONBody(resp, &payload); err != nil {
 		return OrderQuery{}, err
+	}
+	if (payload.OrderNo != "" && payload.OrderNo != order.OrderNo) || (payload.PID != "" && payload.PID != p.PID) {
+		return OrderQuery{}, errors.New("billing: inconsistent payment reference")
 	}
 	paid := strings.EqualFold(payload.Status, "TRADE_SUCCESS") ||
 		strings.EqualFold(payload.TradeStatus, "TRADE_SUCCESS")
@@ -191,6 +197,9 @@ func ParseMoneyToCents(value string) (int64, error) {
 			return 0, errors.New("billing: invalid money value")
 		}
 		frac = int64(parsed)
+	}
+	if whole > uint64((math.MaxInt64-frac)/100) {
+		return 0, errors.New("billing: money value out of range")
 	}
 	return int64(whole)*100 + frac, nil
 }

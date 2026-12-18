@@ -153,10 +153,17 @@ func TestRemoteConnectionManagementRejectsAPIKeyAndDoesNotConsumeQuota(t *testin
 		t.Fatalf("remote-connection management wrote %d APIUsageLog rows", usageLogs)
 	}
 
-	// Automation fetch stays on /api/remote-mail and must still authenticate + consume quota.
+	// 找不到本人连接的请求不扣次，成功返回空账户列表才计一次。
 	mail := perform(router, http.MethodGet, "/api/remote-mail?email=demo@gmail.com", nil, map[string]string{"X-API-Key": plain})
-	if mail.Code == http.StatusUnauthorized && strings.Contains(mail.Body.String(), "login required") {
-		t.Fatalf("remote-mail should remain API-key accessible, got %d: %s", mail.Code, mail.Body.String())
+	if mail.Code != http.StatusNotFound {
+		t.Fatalf("unknown remote status %d", mail.Code)
+	}
+	if err := db.First(&refreshed, key.ID).Error; err != nil || refreshed.TotalUsed != 0 {
+		t.Fatalf("unsuccessful remote read charged: %v", err)
+	}
+	accounts := perform(router, http.MethodGet, "/api/remote-mail/accounts", nil, map[string]string{"X-API-Key": plain})
+	if accounts.Code != http.StatusOK {
+		t.Fatalf("remote account list status %d", accounts.Code)
 	}
 	if err := db.First(&refreshed, key.ID).Error; err != nil {
 		t.Fatal(err)
@@ -227,6 +234,7 @@ func TestAPIKeyWritesIgnoreBrowserOriginCSRFCheck(t *testing.T) {
 	db := httpTestDB(t)
 	owner := createShareTestUser(t, db, "csrf-api-key-owner@example.test")
 	createShareTestDomain(t, db, "csrf-api-key.test", models.DomainModePrivate, &owner.ID)
+	seedDomainConsent(t, db, owner.ID)
 	_, plain, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "csrf-api-key", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)

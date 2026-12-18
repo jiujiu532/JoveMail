@@ -45,7 +45,6 @@ func openQuotaTestDB(t *testing.T) *gorm.DB {
 		&models.UserAddonGrant{},
 		&models.DonateRewardGrant{},
 		&models.RemotePoolAssignment{},
-		&models.PublicMailbox{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +127,7 @@ func TestResolveUsesFreePlanFallback(t *testing.T) {
 func TestResolveUsesAssignedPlanAndOverrideWins(t *testing.T) {
 	db := openQuotaTestDB(t)
 	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200}`)
-	plus := seedPlan(t, db, "plus", `{"api_call_daily":5000,"public_mailbox_daily":100}`)
+	plus := seedPlan(t, db, "plus", `{"api_call_daily":5000,"domain_mailbox_daily":100}`)
 	expires := time.Now().Add(24 * time.Hour).UTC()
 	user := quotaUser(t, db, func(u *models.User) {
 		planID := plus.ID
@@ -146,12 +145,12 @@ func TestResolveUsesAssignedPlanAndOverrideWins(t *testing.T) {
 	if daily.Limit != 1234 {
 		t.Fatalf("override limit = %d, want 1234 (override wins)", daily.Limit)
 	}
-	public, err := ResolveDimension(db, user.ID, DimPublicMailboxDaily)
+	public, err := ResolveDimension(db, user.ID, DimDomainMailboxDaily)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if public.Limit != 100 {
-		t.Fatalf("public_mailbox_daily = %d, want 100 from plus plan", public.Limit)
+		t.Fatalf("domain_mailbox_daily = %d, want 100 from plus plan", public.Limit)
 	}
 }
 
@@ -175,9 +174,9 @@ func TestResolveFallsBackToFreeWhenPlanExpired(t *testing.T) {
 	}
 }
 
-func TestResolveFoldsSettingsCapAndLegacyDailyLimit(t *testing.T) {
+func TestResolveIgnoresRetiredPublicCapAndKeepsAPIDailyLimit(t *testing.T) {
 	db := openQuotaTestDB(t)
-	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":5000,"public_mailbox_daily":15}`)
+	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":5000,"public_mailbox_daily":15,"domain_mailbox_daily":50}`)
 	if err := db.Create(&models.SystemQuotaSettings{ID: 1, UserDailyPublicMailboxLimit: 3}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -185,12 +184,12 @@ func TestResolveFoldsSettingsCapAndLegacyDailyLimit(t *testing.T) {
 		u.DailyLimit = 300
 	})
 
-	public, err := ResolveDimension(db, user.ID, DimPublicMailboxDaily)
+	public, err := ResolveDimension(db, user.ID, DimDomainMailboxDaily)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if public.Limit != 3 {
-		t.Fatalf("public_mailbox_daily = %d, want min(plan 15, settings 3) = 3", public.Limit)
+	if public.Limit != 50 {
+		t.Fatalf("domain_mailbox_daily = %d, want 50 regardless of old source cap", public.Limit)
 	}
 	daily, err := ResolveDimension(db, user.ID, DimAPICallDaily)
 	if err != nil {
@@ -206,8 +205,8 @@ func TestResolveCountsOwnerRowsAndResetsStaleDayCounters(t *testing.T) {
 	seedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":10,"domains":1}`)
 	yesterday := time.Now().Add(-24 * time.Hour)
 	user := quotaUser(t, db, func(u *models.User) {
-		u.PublicMailboxToday = 9
-		u.PublicMailboxDate = yesterday.Format("2006-01-02")
+		u.DomainMailboxToday = 9
+		u.DomainMailboxDate = yesterday.Format("2006-01-02")
 	})
 	domain := models.Domain{Domain: "count.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true}
 	if err := db.Create(&domain).Error; err != nil {
@@ -232,9 +231,9 @@ func TestResolveCountsOwnerRowsAndResetsStaleDayCounters(t *testing.T) {
 	if domains.Used != 1 || domains.Remaining != 0 {
 		t.Fatalf("domains = %+v, want used 1 remaining 0 (limit 1)", domains)
 	}
-	public := effectiveOf(t, items, DimPublicMailboxDaily)
+	public := effectiveOf(t, items, DimDomainMailboxDaily)
 	if public.Used != 0 {
-		t.Fatalf("public_mailbox_daily used = %d, want 0 (stale date resets)", public.Used)
+		t.Fatalf("domain_mailbox_daily used = %d, want 0 (stale date resets)", public.Used)
 	}
 }
 
@@ -349,29 +348,36 @@ func TestConsumeAPICallResetsAcrossLocalMidnight(t *testing.T) {
 	}
 }
 
-func TestConsumePublicMailboxDailyUsesSettingsCapAndClassifies(t *testing.T) {
+func TestConsumeDomainDailyFirstBatchAndRetiredSourceCap(t *testing.T) {
 	db := openQuotaTestDB(t)
-	seedPlan(t, db, models.PlanCodeFree, `{"public_mailbox_daily":0}`)
+	seedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":2,"public_mailbox_daily":1}`)
 	if err := db.Create(&models.SystemQuotaSettings{ID: 1, UserDailyPublicMailboxLimit: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
-	user := quotaUser(t, db, nil)
-
-	if err := Consume(db, user.ID, DimPublicMailboxDaily, 1); err != nil {
-		t.Fatalf("first public mailbox consume: %v", err)
+	user := quotaUser(t, db, func(u *models.User) {
+		u.DomainMailboxDate = time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+		u.DomainMailboxToday = 1
+	})
+	if err := Consume(db, user.ID, "public_mailbox_daily", 1); err == nil {
+		t.Fatal("retired source quota should reject new charges")
 	}
-	err := Consume(db, user.ID, DimPublicMailboxDaily, 1)
-	exhausted := requireExhausted(t, err, DimPublicMailboxDaily)
-	if exhausted.Used != 1 || exhausted.Limit != 1 {
-		t.Fatalf("exhausted = used %d / limit %d, want 1/1", exhausted.Used, exhausted.Limit)
+	first := requireExhausted(t, Consume(db, user.ID, DimDomainMailboxDaily, 3), DimDomainMailboxDaily)
+	if first.Used != 0 || first.Limit != 2 {
+		t.Fatalf("first order after rollover: %+v", first)
 	}
-
+	if err := Consume(db, user.ID, DimDomainMailboxDaily, 2); err != nil {
+		t.Fatal(err)
+	}
+	exhausted := requireExhausted(t, Consume(db, user.ID, DimDomainMailboxDaily, 1), DimDomainMailboxDaily)
+	if exhausted.Used != 2 || exhausted.Limit != 2 {
+		t.Fatalf("exhausted = used %d / limit %d, want 2/2", exhausted.Used, exhausted.Limit)
+	}
 	var fresh models.User
 	if err := db.First(&fresh, user.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fresh.PublicMailboxToday != 1 || fresh.PublicMailboxCreated != 1 {
-		t.Fatalf("public counters = %d/%d, want 1/1 (no double count on reject)", fresh.PublicMailboxToday, fresh.PublicMailboxCreated)
+	if fresh.DomainMailboxToday != 2 || fresh.PublicMailboxToday != 0 {
+		t.Fatalf("daily counters = %d/%d, want 2/0", fresh.DomainMailboxToday, fresh.PublicMailboxToday)
 	}
 }
 
@@ -652,7 +658,7 @@ func TestMailboxesUsedExcludesExpiredAndAddsForfeit(t *testing.T) {
 	}
 }
 
-func TestDonatePlanGrantMaxAndQuotaDeltaAdd(t *testing.T) {
+func TestDonatePlanWholeTierAndQuotaDeltaAdd(t *testing.T) {
 	db := openQuotaTestDB(t)
 	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200,"mailboxes_total":2}`)
 	plus := seedPlan(t, db, models.PlanCodePlus, `{"api_call_daily":1000,"mailboxes_total":10}`)
@@ -694,7 +700,7 @@ func TestDonatePlanGrantMaxAndQuotaDeltaAdd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if boxes.Limit != 14 {
-		t.Fatalf("mailboxes_total = %d, want max(10,8)+delta 4 = 14", boxes.Limit)
+	if boxes.Limit != 12 {
+		t.Fatalf("mailboxes_total = %d, want pro 8 + delta 4 = 12", boxes.Limit)
 	}
 }

@@ -1,13 +1,22 @@
 package httpapi
 
 import (
+	"math"
 	"net/http"
 	"strings"
+	"time"
 
+	"jovemail/internal/billing"
 	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
+)
+
+// 供给保存、目录展示和成交都受接口数量类型与整小时换算上限约束。
+const (
+	maxMailboxBuyCount = math.MaxInt32
+	maxMailboxHours    = int(math.MaxInt64 / int64(time.Hour))
 )
 
 type mailPlaneFamilyDTO struct {
@@ -18,15 +27,11 @@ type mailPlaneFamilyDTO struct {
 }
 
 type mailPlaneSettingsDTO struct {
+	DomainUnitCents   int64                `json:"domain_unit_cents"`
 	DomainEnabled     bool                 `json:"domain_enabled"`
 	AdvancedEnabled   bool                 `json:"advanced_enabled"`
-	PublicEnabled     bool                 `json:"public_enabled"`
 	AdvancedBuyMin    int                  `json:"advanced_buy_min"`
 	AdvancedBuyMax    int                  `json:"advanced_buy_max"`
-	PublicBuyMin      int                  `json:"public_buy_min"`
-	PublicBuyMax      int                  `json:"public_buy_max"`
-	PublicTTLMinHours int                  `json:"public_ttl_min_hours"`
-	PublicTTLMaxHours int                  `json:"public_ttl_max_hours"`
 	DomainBuyMin      int                  `json:"domain_buy_min"`
 	DomainBuyMax      int                  `json:"domain_buy_max"`
 	DomainTTLMinHours int                  `json:"domain_ttl_min_hours"`
@@ -35,6 +40,10 @@ type mailPlaneSettingsDTO struct {
 }
 
 type advancedCatalogItemDTO struct {
+	UnitCents   int64  `json:"unit_cents"`
+	DiscountBPS int64  `json:"discount_bps"`
+	AmountCents int64  `json:"amount_cents"`
+	LeaseHours  int    `json:"lease_hours"`
 	Family      string `json:"family"`
 	SellEnabled bool   `json:"sell_enabled"`
 	Available   int64  `json:"available"`
@@ -44,21 +53,19 @@ type advancedCatalogDTO struct {
 	Items []advancedCatalogItemDTO `json:"items"`
 }
 
-func toMailPlaneSettingsDTO(settings *models.SystemMailPlaneSettings, families []models.MailPlaneFamilySetting) mailPlaneSettingsDTO {
-	buyMin, buyMax := publicBuyRange(settings)
-	ttlMin, ttlMax := publicTTLRange(settings)
+func (h *Handler) pricedMailPlaneSettings(settings *models.SystemMailPlaneSettings, families []models.MailPlaneFamilySetting) (mailPlaneSettingsDTO, error) {
+	price, err := billing.Pricing(h.DB)
+	if err != nil {
+		return mailPlaneSettingsDTO{}, err
+	}
 	domainBuyMin, domainBuyMax := domainBuyRange(settings)
 	domainTTLMin, domainTTLMax := domainTTLRange(settings)
 	out := mailPlaneSettingsDTO{
+		DomainUnitCents:   price.DomainUnitCents,
 		DomainEnabled:     settings.DomainEnabled,
 		AdvancedEnabled:   settings.AdvancedEnabled,
-		PublicEnabled:     settings.PublicEnabled,
 		AdvancedBuyMin:    settings.AdvancedBuyMin,
 		AdvancedBuyMax:    settings.AdvancedBuyMax,
-		PublicBuyMin:      buyMin,
-		PublicBuyMax:      buyMax,
-		PublicTTLMinHours: ttlMin,
-		PublicTTLMaxHours: ttlMax,
 		DomainBuyMin:      domainBuyMin,
 		DomainBuyMax:      domainBuyMax,
 		DomainTTLMinHours: domainTTLMin,
@@ -74,7 +81,7 @@ func toMailPlaneSettingsDTO(settings *models.SystemMailPlaneSettings, families [
 			ReclaimHours: row.ReclaimHours,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func (h *Handler) loadMailPlaneSettings() (*models.SystemMailPlaneSettings, []models.MailPlaneFamilySetting, error) {
@@ -118,7 +125,12 @@ func (h *Handler) getMailPlanes(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, toMailPlaneSettingsDTO(settings, families))
+	out, err := h.pricedMailPlaneSettings(settings, families)
+	if err != nil {
+		walletFailure(c, err)
+		return
+	}
+	ok(c, out)
 }
 
 func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
@@ -133,13 +145,8 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 	var input struct {
 		DomainEnabled     *bool                `json:"domain_enabled"`
 		AdvancedEnabled   *bool                `json:"advanced_enabled"`
-		PublicEnabled     *bool                `json:"public_enabled"`
 		AdvancedBuyMin    *int                 `json:"advanced_buy_min"`
 		AdvancedBuyMax    *int                 `json:"advanced_buy_max"`
-		PublicBuyMin      *int                 `json:"public_buy_min"`
-		PublicBuyMax      *int                 `json:"public_buy_max"`
-		PublicTTLMinHours *int                 `json:"public_ttl_min_hours"`
-		PublicTTLMaxHours *int                 `json:"public_ttl_max_hours"`
 		DomainBuyMin      *int                 `json:"domain_buy_min"`
 		DomainBuyMax      *int                 `json:"domain_buy_max"`
 		DomainTTLMinHours *int                 `json:"domain_ttl_min_hours"`
@@ -156,9 +163,6 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 	if input.AdvancedEnabled != nil {
 		settings.AdvancedEnabled = *input.AdvancedEnabled
 	}
-	if input.PublicEnabled != nil {
-		settings.PublicEnabled = *input.PublicEnabled
-	}
 	if input.AdvancedBuyMin != nil || input.AdvancedBuyMax != nil {
 		buyMin := settings.AdvancedBuyMin
 		buyMax := settings.AdvancedBuyMax
@@ -168,44 +172,12 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		if input.AdvancedBuyMax != nil {
 			buyMax = *input.AdvancedBuyMax
 		}
-		if buyMin < 1 || buyMax < buyMin {
-			fail(c, http.StatusBadRequest, "advanced buy range must satisfy min>=1 and max>=min")
+		if buyMin < 1 || buyMax < buyMin || buyMax > maxMailboxBuyCount {
+			fail(c, http.StatusBadRequest, "advanced buy range must satisfy 1 <= min <= max <= 2147483647")
 			return
 		}
 		settings.AdvancedBuyMin = buyMin
 		settings.AdvancedBuyMax = buyMax
-	}
-	if input.PublicBuyMin != nil || input.PublicBuyMax != nil {
-		buyMin := settings.PublicBuyMin
-		buyMax := settings.PublicBuyMax
-		if input.PublicBuyMin != nil {
-			buyMin = *input.PublicBuyMin
-		}
-		if input.PublicBuyMax != nil {
-			buyMax = *input.PublicBuyMax
-		}
-		if buyMin < 1 || buyMax < buyMin {
-			fail(c, http.StatusBadRequest, "public buy range must satisfy min>=1 and max>=min")
-			return
-		}
-		settings.PublicBuyMin = buyMin
-		settings.PublicBuyMax = buyMax
-	}
-	if input.PublicTTLMinHours != nil || input.PublicTTLMaxHours != nil {
-		ttlMin := settings.PublicTTLMinHours
-		ttlMax := settings.PublicTTLMaxHours
-		if input.PublicTTLMinHours != nil {
-			ttlMin = *input.PublicTTLMinHours
-		}
-		if input.PublicTTLMaxHours != nil {
-			ttlMax = *input.PublicTTLMaxHours
-		}
-		if ttlMin < 0 || ttlMax < ttlMin {
-			fail(c, http.StatusBadRequest, "public ttl range must satisfy min>=0 and max>=min")
-			return
-		}
-		settings.PublicTTLMinHours = ttlMin
-		settings.PublicTTLMaxHours = ttlMax
 	}
 	if input.DomainBuyMin != nil || input.DomainBuyMax != nil {
 		buyMin := settings.DomainBuyMin
@@ -216,8 +188,8 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		if input.DomainBuyMax != nil {
 			buyMax = *input.DomainBuyMax
 		}
-		if buyMin < 1 || buyMax < buyMin {
-			fail(c, http.StatusBadRequest, "domain buy range must satisfy min>=1 and max>=min")
+		if buyMin < 1 || buyMax < buyMin || buyMax > maxMailboxBuyCount {
+			fail(c, http.StatusBadRequest, "domain buy range must satisfy 1 <= min <= max <= 2147483647")
 			return
 		}
 		settings.DomainBuyMin = buyMin
@@ -232,8 +204,8 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		if input.DomainTTLMaxHours != nil {
 			ttlMax = *input.DomainTTLMaxHours
 		}
-		if ttlMin < 0 || ttlMax < ttlMin {
-			fail(c, http.StatusBadRequest, "domain ttl range must satisfy min>=0 and max>=min")
+		if ttlMin < 0 || ttlMax < ttlMin || ttlMax > maxMailboxHours {
+			fail(c, http.StatusBadRequest, "domain ttl range must satisfy 0 <= min <= max <= 2562047 hours")
 			return
 		}
 		settings.DomainTTLMinHours = ttlMin
@@ -252,8 +224,8 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 				fail(c, http.StatusBadRequest, "unknown remote family")
 				return
 			}
-			if row.ReclaimHours < 0 {
-				fail(c, http.StatusBadRequest, "reclaim_hours must be zero or greater")
+			if row.ReclaimHours < 0 || row.ReclaimHours > maxMailboxHours {
+				fail(c, http.StatusBadRequest, "reclaim_hours must be between 0 and 2562047")
 				return
 			}
 			next := models.MailPlaneFamilySetting{
@@ -291,22 +263,23 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 		}
 		settings.FamilySettingsJSON = encoded
 	}
+	// 前端用 PATCH 响应更新 GET 的缓存，先构造完整响应，避免读价失败时配置已生效。
+	families, err := appdb.DecodeMailPlaneFamilySettings(settings.FamilySettingsJSON)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out, err := h.pricedMailPlaneSettings(settings, families)
+	if err != nil {
+		walletFailure(c, err)
+		return
+	}
 	if err := h.DB.Save(settings).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	normalized, err := appdb.EnsureSystemMailPlaneSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	families, err := appdb.DecodeMailPlaneFamilySettings(normalized.FamilySettingsJSON)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
 	h.audit("mail_planes.patch", actor(c), "system-mail-plane-settings", "")
-	ok(c, toMailPlaneSettingsDTO(normalized, families))
+	ok(c, out)
 }
 
 func (h *Handler) getAdvancedCatalog(c *gin.Context) {
@@ -332,22 +305,26 @@ func (h *Handler) getAdvancedCatalog(c *gin.Context) {
 		if len(kinds) == 0 {
 			continue
 		}
-		var available int64
-		if err := h.DB.Model(&models.RemoteConnection{}).
-			Joins("JOIN remote_pools ON remote_pools.id = remote_connections.pool_id").
-			Where("remote_connections.access_mode = ?", models.RemoteAccessModePool).
-			Where("remote_connections.inventory_status = ?", models.RemotePoolInventoryAvailable).
-			Where("remote_connections.provider_kind IN ?", kinds).
-			Where("remote_pools.enabled = ?", true).
-			Count(&available).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
+		item := advancedCatalogItemDTO{Family: family.Family, LeaseHours: family.ReclaimHours}
+		if family.Family == models.RemoteFamilyOutlook {
+			price, err := billing.QuoteRental(h.DB, currentUser(c).ID, family.Family, 1)
+			if err != nil {
+				walletFailure(c, err)
+				return
+			}
+			item.UnitCents = price.UnitCents
+			item.DiscountBPS = price.DiscountBPS
+			item.AmountCents = price.AmountCents
+			item.SellEnabled = price.AmountCents > 0 && poolLeaseDuration(families, family.Family) > 0
+			if item.SellEnabled {
+				item.Available, err = countAvailablePoolInventory(h.DB, family.Family)
+				if err != nil {
+					fail(c, http.StatusInternalServerError, "inventory unavailable")
+					return
+				}
+			}
 		}
-		items = append(items, advancedCatalogItemDTO{
-			Family:      family.Family,
-			SellEnabled: true,
-			Available:   available,
-		})
+		items = append(items, item)
 	}
 	ok(c, advancedCatalogDTO{Items: items})
 }

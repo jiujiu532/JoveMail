@@ -3,6 +3,7 @@ package billing
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"jovemail/internal/models"
 
@@ -20,6 +21,9 @@ const (
 // 月价是可购买锚点（0 = 不可购买）；季/年价未单独设置（0）时按月价 × 折扣推导，
 // 与管理端/定价页对季年价列的展示口径一致。
 func Quote(plan models.Plan, duration string) (int64, error) {
+	if plan.PriceMonthlyCents < 0 || plan.PriceMonthlyCents > (math.MaxInt64-5)/yearlyTenths {
+		return 0, ErrInvalidAmount
+	}
 	switch duration {
 	case models.OrderDurationMonthly:
 		return plan.PriceMonthlyCents, nil

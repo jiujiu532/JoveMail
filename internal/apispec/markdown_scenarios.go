@@ -30,9 +30,9 @@ func scenarioVerificationCode(cfg Config) string {
 			"目标网站注册/登录会向邮箱发验证码或激活链接，你需要在自动化脚本里生成临时地址、等待邮件并提取验证码。"),
 		"",
 		scenarioSubsection("前置条件",
-			"- 可用的 API Key（`X-API-Key: YOUR_KEY`）。\n"+
-				"- Base URL 指向你自己的 JoveMail 实例。\n"+
-				"- 目标站不强制拒绝全部临时域名；若被拒，换公共域或改用已验证的私有域。"),
+			"- 在自己的实例上为 Key 授权目标域名，以及 `availableDomains`、`generateEmail` 和 `nextEmail`。按 ID 复查还需 `getEmail`。\n"+
+				"- 新建前请本人在控制台预确认域名邮箱协议。站点要求最短期限时，按第 1 章改用目录购箱。\n"+
+				"- 每次成功轮询计 1 次，包括 `has_email=false`。领取未读会标记已读，按需设置等待上限。"),
 		"",
 		scenarioSubsection("流程",
 			"```text\n"+diagramVerificationPolling+"\n```\n\n"+
@@ -80,15 +80,16 @@ func scenarioBulkMailboxes(cfg Config) string {
 			"联调、压测或批量为多账号准备独立收件地址，并在结束后按需清理邮箱或清空邮件。"),
 		"",
 		scenarioSubsection("前置条件",
-			"- API Key 与足够的日配额。\n"+
-				"- 需要固定域时，先用 "+endpointRef(available)+" 确认目标域在 `public_domains` 或 `private_domains` 中。"),
+			"- 先预确认域名邮箱协议，检查目标域名的授权、持有上限和每日建箱余量。下例需要 `availableDomains`、`generateEmail` 和 `listMailboxes`。\n"+
+				"- 需要批量下单或站点要求最短期限时，另行授权 `purchaseDomainCatalog`，按第 1 章确认数量、期限和付款条件。\n"+
+				"- 仅在需要清理时授权目标邮箱的 `clearEmails`（清空邮件）或 `deleteMailbox`（删除邮箱）。"),
 		"",
 		scenarioSubsection("流程",
 			"1. 调用 "+endpointRef(available)+" 选定域名。\n"+
 				"2. 循环调用 "+endpointRef(generate)+"（可指定不同 `prefix` / `domain`）；不要假设一次请求能批量创建多个地址。\n"+
 				"3. 用 "+endpointRef(listMailboxes)+" 分页核对已创建邮箱。\n"+
 				"4. 清理：\n"+
-				"   - 只删邮件保留邮箱 → "+endpointRef(clearEmails)+"\n"+
+				"   - 只删邮件保留邮箱 → "+endpointRef(clearEmails)+"，传入确认时的 `mailbox_id`。私域泛收使用 `0`。收到 409 后先刷新并重新确认。\n"+
 				"   - 删除邮箱记录及已存邮件 → "+endpointRef(deleteMailbox)),
 		"",
 		scenarioSubsection("完整示例",
@@ -135,7 +136,8 @@ func scenarioConnectRemote(cfg Config) string {
 			"- **连接管理（创建 / 批量导入 / 同步）必须在 Web 会话下完成**，不能指望 `X-API-Key`。\n"+
 				"- 凭据只写不读：请求体里的 `secret` / `refresh_token` 等用占位符即可；响应只有 `has_secret` 一类元数据，永不回显密文。\n"+
 				"- Outlook 创建/批量导入通常需要 `client_id` 与 refresh token（见注册表示例）。\n"+
-				"- 自动化侧只需要 API Key，即可调用 `/api/remote-mail*`。"),
+				"- 远程取信须授权目标自绑连接或本次有效租约。选择「全部资源」也须单独勾选租约，同址再租须重新授权。\n"+
+				"- 按需授权列账号 `listRemoteMailAccounts`、实时列表 `listRemoteMail`、取下一封 `nextRemoteMail`、读已导入详情 `getRemoteMailMessage`。"),
 		"",
 		scenarioSubsection("流程",
 			"1. **会话侧**创建连接："+endpointRef(createConn)+" 或批量 "+endpointRef(batchImport)+"（单批上限 50，超限 400，不会静默截断）。\n"+
@@ -195,9 +197,9 @@ func scenarioShareMailbox(cfg Config) string {
 		scenarioSubsection("前置条件",
 			"- 分享**消费**端是公开接口：持有 token + key 即可，**不要**向公开分享端点发送 API Key。\n"+
 				"- 两种创建路径：\n"+
-				"  1. API Key 调用 "+endpointRef(generate)+" 时打开 `share=true`（同响应返回分享 URL）。\n"+
+				"  1. 用 Key 调用 "+endpointRef(generate)+" 并传入 `share=true`。须授权目标域名及 `generateEmail`、`generateShare` 两项操作。新建邮箱还须本人预确认域名邮箱协议。\n"+
 				"  2. Web 会话调用 "+endpointRef(createShare)+" 管理型创建（也可用于远程连接资源，但那是另一平面）。\n"+
-				"- 完整 token/key 通常只在创建时完整返回一次；后台只存 hash。"),
+				"- 请检查 `data.share.access_url`。分享额度耗尽时，接口仍可返回邮箱但不创建分享链接。完整 token/key 只在创建时返回一次。"),
 		"",
 		scenarioSubsection("流程",
 			"1. 生成邮箱并开启分享（自动化）或会话侧创建分享链接。\n"+

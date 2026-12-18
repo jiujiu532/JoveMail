@@ -2,8 +2,11 @@ package apispec
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+
+	"jovemail/internal/models"
 )
 
 func TestOperationIDsUnique(t *testing.T) {
@@ -27,6 +30,9 @@ func TestSpecScopeExcludesVersionedInternalAndStreams(t *testing.T) {
 	}
 	body := string(data)
 	for _, forbidden := range []string{
+		"/api/public-sources",
+		"/api/public-catalog",
+		"/api/public-mail",
 		"/api/v1",
 		"/api/admin",
 		"/api/auth",
@@ -50,6 +56,51 @@ func TestSpecScopeExcludesVersionedInternalAndStreams(t *testing.T) {
 			t.Fatalf("path %q does not use documented public API prefixes", path)
 		}
 	}
+}
+
+func TestMailPlanesDocumentDomainAndAdvancedSettings(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	for name := range doc.Components.Schemas {
+		kind := strings.TrimPrefix(name, "Envelope")
+		if strings.HasPrefix(kind, "PublicSource") || strings.HasPrefix(kind, "PublicCredential") ||
+			strings.HasPrefix(kind, "PublicPurchase") || strings.HasPrefix(kind, "PublicMail") {
+			t.Errorf("unexpected third-party schema %s", name)
+		}
+	}
+	settings := doc.Components.Schemas["MailPlanesData"]
+	props := schemaProperties(settings)
+	required, _ := settings["required"].([]string)
+	for _, field := range []string{
+		"domain_enabled", "domain_unit_cents", "domain_buy_min", "domain_buy_max", "domain_ttl_min_hours", "domain_ttl_max_hours",
+		"advanced_enabled", "advanced_buy_min", "advanced_buy_max", "families",
+	} {
+		if props[field] == nil || !slices.Contains(required, field) {
+			t.Errorf("missing required mail setting %q", field)
+		}
+	}
+	assertSchemaOmitsProperties(t, doc, "MailPlanesData", "public_enabled", "public_buy_min", "public_buy_max", "public_ttl_min_hours", "public_ttl_max_hours")
+}
+
+func TestPurchaseConfirmationAndDeliveryPrivacy(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	checkout := doc.Components.Schemas["CheckoutRequest"]
+	required, _ := checkout["required"].([]string)
+	if !slices.Contains(required, "expected_cents") {
+		t.Fatal("checkout must include the confirmed amount")
+	}
+	assertSchemaFields(t, doc.Components.Schemas, "AdvancedPurchaseItem", []string{"expires_at"}, nil)
+	purchase := schemaProperties(doc.Components.Schemas["DomainPurchaseRequest"])
+	for _, name := range []string{"expected_cents", "expected_covered", "expected_unit_cents"} {
+		field, ok := purchase[name].(Schema)
+		if !ok || field["type"] != "integer" || field["format"] != "int64" {
+			t.Errorf("invalid purchase confirmation field %s", name)
+		}
+	}
+	expires, _ := schemaProperties(doc.Components.Schemas["DomainPurchaseItem"])["expires_at"].(Schema)
+	if expires["nullable"] != true {
+		t.Error("permanent mailbox expiry must allow null")
+	}
+	assertSchemaOmitsProperties(t, doc, "WebhookDelivery", "response_body", "payload_json")
 }
 
 func TestStatsHeldDomainMailboxesIsSessionOnlyAndOptional(t *testing.T) {
@@ -187,6 +238,9 @@ func TestMarkdownAndSkillStayOnPublicAutomationBoundary(t *testing.T) {
 		"skill": SkillMarkdown(Config{BaseURL: "https://mail.example.com"}),
 	} {
 		for _, forbidden := range []string{
+			"/api/public-sources",
+			"/api/public-catalog",
+			"/api/public-mail",
 			"/api/v1",
 			"/api/admin",
 			"/api/auth",
@@ -269,6 +323,193 @@ func assertWriteOnlyProperty(t *testing.T, doc OpenAPI, schemaName, property str
 	}
 	if field["writeOnly"] != true {
 		t.Fatalf("schema %q property %q should be writeOnly, got %#v", schemaName, property, field["writeOnly"])
+	}
+}
+
+func TestRemoteImportProgressContract(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	for _, action := range []string{"pull-all", "sync"} {
+		responses := doc.Paths["/api/remote-connections/{id}/"+action]["post"].Responses
+		if responses["400"].Content["application/json"].Schema["$ref"] != "#/components/schemas/RemoteImportError" {
+			t.Errorf("missing partial result contract for %s", action)
+		}
+	}
+	result := doc.Components.Schemas["RemotePullAllResult"]
+	required, _ := result["required"].([]string)
+	for _, field := range []string{"complete", "folders", "imported"} {
+		if !slices.Contains(required, field) {
+			t.Errorf("missing pull field %s", field)
+		}
+	}
+	progress, _ := schemaProperties(doc.Components.Schemas["RemoteImportError"])["data"].(Schema)
+	if progress["nullable"] != true || schemaProperties(progress)["stopped_reason"] == nil || schemaProperties(progress)["imported"] == nil {
+		t.Error("failure must allow absent or partial progress")
+	}
+}
+
+func TestReviewIdentityAndSyncContracts(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	for _, tc := range []struct {
+		path, method, name string
+		min                int
+	}{
+		{"/api/emails/clear", "delete", "mailbox_id", 0},
+		{"/api/remote-connections/refresh-logs", "get", "before_id", 1},
+	} {
+		op := doc.Paths[tc.path][tc.method]
+		if !slices.ContainsFunc(op.Parameters, func(p OpenAPIParameter) bool {
+			return p.Name == tc.name && p.In == "query" && !p.Required && p.Schema["minimum"] == tc.min
+		}) {
+			t.Errorf("missing %s on %s", tc.name, tc.path)
+		}
+	}
+	for path, method := range map[string]string{"/api/emails/clear": "delete", "/api/emails/next": "get", "/api/domains/{id}/leave-pool": "post", "/api/billing/checkout": "post"} {
+		if doc.Paths[path][method].Responses["409"].Content["application/json"].Schema["$ref"] != "#/components/schemas/ErrorEnvelope" {
+			t.Errorf("missing conflict for %s", path)
+		}
+	}
+	selection, _ := schemaProperties(doc.Components.Schemas["RemoteRefreshJobCreateRequest"])["connection_ids"].(Schema)
+	item, _ := selection["items"].(Schema)
+	if selection["minItems"] != 1 || item["minimum"] != 1 {
+		t.Error("explicit refresh scope must contain positive IDs")
+	}
+	leave := operationByID("leavePoolDomain")
+	if leave.Auth != AuthSession || leave.IsAutomation() || leave.RequestBody == nil || !leave.RequestBody.Required || leave.RequestBody.SchemaName != "LeavePoolRequest" {
+		t.Fatal("withdrawal must require session and original ledger")
+	}
+	schema := doc.Components.Schemas["LeavePoolRequest"]
+	required, _ := schema["required"].([]string)
+	ledger, _ := schemaProperties(schema)["ledger_id"].(Schema)
+	if !slices.Contains(required, "ledger_id") || ledger["minimum"] != 1 {
+		t.Error("withdrawal requires a positive ledger ID")
+	}
+	sync := doc.Components.Schemas["RemoteSyncResult"]
+	required, _ = sync["required"].([]string)
+	if !slices.Contains(required, "complete") || schemaProperties(sync)["stopped_reason"] == nil || operationByID("listRemoteRefreshLogs").PrimaryResponse().SchemaName != "EnvelopeRemoteRefreshLogs" {
+		t.Error("sync outcome or history is incomplete")
+	}
+}
+
+func TestMailboxPurchaseErrorResponses(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	quick := doc.Components.Schemas["GenerateEmailRequest"]
+	price, _ := schemaProperties(quick)["expected_unit_cents"].(Schema)
+	required, _ := quick["required"].([]string)
+	if price["format"] != "int64" || price["type"] != "integer" || slices.Contains(required, "expected_unit_cents") {
+		t.Error("quick creation must accept an optional confirmed unit price")
+	}
+	quote := doc.Paths["/api/billing/domain-quote"]["post"].Responses
+	if quote["409"].Content["application/json"].Schema["$ref"] != "#/components/schemas/ErrorEnvelope" {
+		t.Error("domain quote lacks 409 response")
+	}
+	if _, requiresConsent := quote["428"]; requiresConsent {
+		t.Error("quoting alone must not require accepting purchase terms")
+	}
+	for _, path := range []string{"/api/generate-email", "/api/domain-catalog/purchase", "/api/advanced-catalog/purchase"} {
+		for _, status := range []string{"409", "428"} {
+			resp := doc.Paths[path]["post"].Responses[status]
+			if resp.Content["application/json"].Schema["$ref"] != "#/components/schemas/ErrorEnvelope" || resp.Description == "" {
+				t.Errorf("POST %s missing error response %s", path, status)
+			}
+		}
+	}
+}
+
+func TestRemoteCopyDetailContract(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	schemas := doc.Components.Schemas
+	for path, envelope := range map[string]string{
+		"/api/remote-connections/{id}/messages/{message_id}": "EnvelopeRemoteCopyDetail",
+		"/api/remote-mail/messages/{message_id}":             "EnvelopeMessageDetail",
+		"/api/email/{id}":                                    "EnvelopeMessageDetail",
+	} {
+		get := doc.Paths[path]["get"]
+		ref := get.Responses["200"].Content["application/json"].Schema["$ref"]
+		if ref != "#/components/schemas/"+envelope {
+			t.Errorf("GET %s response = %v, want %s", path, ref, envelope)
+		}
+	}
+	for _, op := range Operations() {
+		if op.PrimaryResponse().SchemaName == "EnvelopeRemoteCopyDetail" && op.ID != "getRemoteMessage" {
+			t.Errorf("%s leaked the remote copy response", op.ID)
+		}
+	}
+	for _, name := range []string{"MessageDetail", "RemoteCopyDetail"} {
+		data := schemaAsMap(schemaProperties(schemas["Envelope"+name])["data"])
+		if data["$ref"] != "#/components/schemas/"+name {
+			t.Errorf("Envelope%s data = %v", name, data)
+		}
+		assertSchemaFields(t, schemas, name,
+			[]string{"id", "recipient", "from_address", "subject", "seen", "attachment_count", "attachments", "created_at", "expires_at"},
+			[]string{"from_name", "verification_code", "text_content", "html_content", "headers_json"})
+	}
+	assertSchemaOmitsProperties(t, doc, "MessageDetail", "raw_available", "body_coverage", "source_folder", "provider_has_attachments")
+	assertSchemaFields(t, schemas, "RemoteCopyDetail", []string{"raw_available", "body_coverage"}, []string{"source_folder", "provider_has_attachments"})
+	props := schemaProperties(schemas["RemoteCopyDetail"])
+	for _, name := range []string{"raw_available", "provider_has_attachments"} {
+		if schemaAsMap(props[name])["type"] != "boolean" {
+			t.Errorf("%s must be boolean", name)
+		}
+	}
+	for name, want := range map[string][]string{"body_coverage": {"unknown", "preview", "provider_body"}, "source_folder": {"inbox", "junk"}} {
+		field := schemaAsMap(props[name])
+		enum, _ := field["enum"].([]string)
+		if field["type"] != "string" || !slices.Equal(enum, want) {
+			t.Errorf("invalid %s values: %v", name, field)
+		}
+	}
+	for detail, name := range map[string]string{"MessageDetail": "AttachmentMetadata", "RemoteCopyDetail": "RemoteCopyAttachmentMetadata"} {
+		attachments := schemaAsMap(schemaProperties(schemas[detail])["attachments"])
+		if attachments["type"] != "array" || schemaAsMap(attachments["items"])["$ref"] != "#/components/schemas/"+name {
+			t.Errorf("%s attachments = %v, want %s array", detail, attachments, name)
+		}
+		assertSchemaFields(t, schemas, name, []string{"id", "sequence", "size_bytes", "inline", "downloadable", "created_at"},
+			[]string{"message_id", "filename", "content_type", "disposition", "content_id", "transfer_encoding", "sha256"})
+	}
+	assertSchemaFields(t, schemas, "AttachmentMetadata", nil, []string{"download_url"})
+	assertSchemaOmitsProperties(t, doc, "RemoteCopyAttachmentMetadata", "download_url", "storage_key")
+	assertSchemaOmitsProperties(t, doc, "RemoteCopyDetail", "raw_storage_key", "owner_id", "secret", "refresh_token", "secret_cipher")
+}
+
+func assertSchemaFields(t *testing.T, schemas map[string]Schema, name string, required, optional []string) {
+	t.Helper()
+	fields := schemaProperties(schemas[name])
+	actual, _ := schemas[name]["required"].([]string)
+	for _, field := range required {
+		if fields[field] == nil || !slices.Contains(actual, field) {
+			t.Errorf("%s missing required field %s", name, field)
+		}
+	}
+	for _, field := range optional {
+		if fields[field] == nil || slices.Contains(actual, field) {
+			t.Errorf("%s must declare %s as optional", name, field)
+		}
+	}
+}
+
+func TestRemoteBulkReadContract(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	schemas := doc.Components.Schemas
+	post := doc.Paths["/api/remote-connections/{id}/messages/bulk-read"]["post"]
+	data := schemaAsMap(schemaProperties(schemas["EnvelopeRemoteBulkRead"])["data"])
+	if post.Responses["200"].Content["application/json"].Schema["$ref"] != "#/components/schemas/EnvelopeRemoteBulkRead" || data["$ref"] != "#/components/schemas/RemoteBulkReadResult" {
+		t.Fatal("bulk read response does not reference RemoteBulkReadResult")
+	}
+	assertSchemaFields(t, schemas, "RemoteBulkReadRequest", []string{"message_ids"}, nil)
+	assertSchemaFields(t, schemas, "RemoteBulkReadResult", []string{"updated", "updated_ids", "failed_ids"}, nil)
+	result := schemaProperties(schemas["RemoteBulkReadResult"])
+	if updated := schemaAsMap(result["updated"]); updated["type"] != "integer" || updated["format"] != "int64" || updated["maximum"] != models.RemoteBulkMaxItems {
+		t.Errorf("invalid updated count: %v", updated)
+	}
+	request := schemaProperties(schemas["RemoteBulkReadRequest"])
+	for name, value := range map[string]any{"message_ids": request["message_ids"], "updated_ids": result["updated_ids"], "failed_ids": result["failed_ids"]} {
+		ids := schemaAsMap(value)
+		if ids["type"] != "array" || schemaAsMap(ids["items"])["type"] != "string" || ids["maxItems"] != models.RemoteBulkMaxItems || ids["nullable"] == true {
+			t.Errorf("invalid %s: %v", name, ids)
+		}
+		if min, _ := ids["minItems"].(int); (name == "message_ids" && min != 1) || (name != "message_ids" && min != 0) {
+			t.Errorf("invalid %s minItems: %v", name, min)
+		}
 	}
 }
 

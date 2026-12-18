@@ -10,15 +10,17 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/remotepool"
 )
 
 func TestAdminRemotePoolSessionOnlyAndInventoryIsolation(t *testing.T) {
 	db := httpTestDB(t)
+	enableFamilySale(t, db, models.RemoteFamilyGmail, 12)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "pool-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "pool-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
 	user := models.User{Email: "pool-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -177,7 +179,7 @@ func TestAdminRemotePoolSessionOnlyAndInventoryIsolation(t *testing.T) {
 		t.Fatalf("assignee DTO leaked secret_kind: %s", userAssigned.Body.String())
 	}
 
-	ret := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/return", nil, adminHeaders)
+	ret := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/return", map[string]any{"access_generation": assigned.Data.AccessGeneration}, adminHeaders)
 	if ret.Code != http.StatusOK {
 		t.Fatalf("return = %d %s", ret.Code, ret.Body.String())
 	}
@@ -202,13 +204,110 @@ func TestAdminRemotePoolSessionOnlyAndInventoryIsolation(t *testing.T) {
 	}
 }
 
-func TestAdminRemoteInventoryRevokeThenRelease(t *testing.T) {
+func TestAdminRemoteInventoryRequiresReviewedGeneration(t *testing.T) {
+	db := httpTestDB(t)
+	admin := models.User{Email: "inventory@example.test", Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
+	first := models.User{Email: "first@example.test", Role: models.UserRoleUser, Enabled: true, EmailVerified: true}
+	second := models.User{Email: "second@example.test", Role: models.UserRoleUser, Enabled: true, EmailVerified: true}
+	for _, user := range []*models.User{&admin, &first, &second} {
+		if err := db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, _ := purchaseTestHandler(t, db)
+	headers := purchaseSessionHeaders(t, h, admin)
+	headers["Sec-Fetch-Site"] = "same-origin"
+	for _, action := range []string{"return", "revoke"} {
+		t.Run(action+"/invalid-generation", func(t *testing.T) {
+			router := testRouter(t, db)
+			conn, lease := seedAssignedPoolConnection(t, h, &admin, &first, models.RemoteConnection{
+				ProviderKind: "microsoft_graph", Address: action + "@example.test", Status: "healthy",
+			}, 8)
+			path := "/api/admin/remote-inventory/" + uintPath(conn.ID) + "/" + action
+			for _, body := range []any{nil, map[string]any{}, map[string]any{"access_generation": 0}, map[string]any{"access_generation": -1}, map[string]any{"access_generation": "8"}} {
+				if w := perform(router, http.MethodPost, path, body, headers); w.Code != http.StatusBadRequest {
+					t.Fatalf("invalid generation %v: status=%d, want 400", body, w.Code)
+				}
+			}
+			if active, err := models.LoadActivePoolAssignment(db, conn.ID); err != nil || active.ID != lease.ID {
+				t.Fatalf("invalid request changed lease: %v", err)
+			}
+		})
+		for _, renter := range []*models.User{&first, &second} {
+			t.Run(action+"/"+renter.Email, func(t *testing.T) {
+				router := testRouter(t, db)
+				conn, old := seedAssignedPoolConnection(t, h, &admin, &first, models.RemoteConnection{
+					ProviderKind: "microsoft_graph", Address: action + "-" + renter.Email, Status: "healthy",
+				}, 7)
+				if err := h.poolService().Return(old.ID); err != nil {
+					t.Fatal(err)
+				}
+				current, err := h.poolService().Assign(old.PoolID, conn.ID, renter.ID, time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := "/api/admin/remote-inventory/" + uintPath(conn.ID) + "/" + action
+				stale := perform(router, http.MethodPost, path, map[string]any{"access_generation": old.Generation}, headers)
+				if stale.Code != http.StatusConflict {
+					t.Fatalf("stale generation %d after reassignment to generation %d: status=%d, want 409", old.Generation, current.Generation, stale.Code)
+				}
+				active, err := models.LoadActivePoolAssignment(db, conn.ID)
+				if err != nil || active.ID != current.ID || active.UserID != renter.ID || active.Generation != current.Generation {
+					t.Fatalf("replacement lease changed: %v", err)
+				}
+				if err := db.First(&conn, conn.ID).Error; err != nil || !active.Matches(conn) || conn.InventoryStatus != models.RemotePoolInventoryAssigned {
+					t.Fatalf("replacement inventory changed: %v", err)
+				}
+				if w := perform(router, http.MethodPost, path, map[string]any{"access_generation": current.Generation}, headers); w.Code != http.StatusOK {
+					t.Fatalf("reviewed generation %d: status=%d, want 200", current.Generation, w.Code)
+				}
+			})
+		}
+	}
+}
+
+func TestAdminRemoteInventoryReleaseRejectsMalformedRequests(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "revoke-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "release-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	pool := models.RemotePool{Family: models.RemoteFamilyGmail, Name: "ops", Enabled: true}
+	if err := db.Create(&pool).Error; err != nil {
+		t.Fatal(err)
+	}
+	conn := models.RemoteConnection{OwnerID: admin.ID, ProviderKind: "gmail_imap", Address: "quarantine@example.test", AccessMode: models.RemoteAccessModePool, PoolID: &pool.ID, InventoryStatus: models.RemotePoolInventoryQuarantine, Status: "ready", AccessGeneration: 1}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": admin.Email, "password": "password123"}, nil)
+	headers := sessionHeaders(login)
+	path := "/api/admin/remote-inventory/" + strconv.Itoa(int(conn.ID)) + "/release"
+	for _, invalid := range []any{
+		map[string]any{"access_generation": nil}, map[string]any{"access_generation": -1},
+		map[string]any{"access_generation": 1, "confirmed_stopped": false},
+		map[string]any{"access_generation": 1, "read_revision": ""},
+		map[string]any{"access_generation": 1, "read_revision": nil},
+	} {
+		if w := perform(router, http.MethodPost, path, invalid, headers); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid release %v: status=%d", invalid, w.Code)
+		}
+	}
+}
+
+func TestAdminRemoteInventoryRevokeThenRelease(t *testing.T) {
+	db := httpTestDB(t)
+	enableFamilySale(t, db, models.RemoteFamilyGmail, 12)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "revoke-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
 	user := models.User{Email: "revoke-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -223,7 +322,7 @@ func TestAdminRemoteInventoryRevokeThenRelease(t *testing.T) {
 	conn := models.RemoteConnection{
 		OwnerID: admin.ID, ProviderKind: "gmail_imap", Address: "revoke-me@gmail.com",
 		AccessMode: models.RemoteAccessModePool, PoolID: &pool.ID,
-		InventoryStatus: models.RemotePoolInventoryAvailable, Status: "ready", SecretCipher: "sealed-revoke",
+		InventoryStatus: models.RemotePoolInventoryQuarantine, Status: "ready", SecretCipher: "sealed-revoke",
 	}
 	if err := db.Create(&conn).Error; err != nil {
 		t.Fatal(err)
@@ -235,11 +334,18 @@ func TestAdminRemoteInventoryRevokeThenRelease(t *testing.T) {
 	}
 	headers := sessionHeaders(adminLogin)
 	connID := strconv.FormatUint(uint64(conn.ID), 10)
+	path := "/api/admin/remote-inventory/" + connID + "/release"
+	if w := perform(router, http.MethodPost, path, map[string]any{}, headers); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing generation: status=%d", w.Code)
+	}
+	if w := perform(router, http.MethodPost, path, map[string]any{"access_generation": 0}, headers); w.Code != http.StatusOK {
+		t.Fatalf("initial release: status=%d", w.Code)
+	}
 	assign := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/assign", map[string]any{"user_id": user.ID}, headers)
 	if assign.Code != http.StatusOK {
 		t.Fatalf("assign = %d %s", assign.Code, assign.Body.String())
 	}
-	revoke := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/revoke", map[string]any{"reason": "disabled"}, headers)
+	revoke := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/revoke", map[string]any{"access_generation": 1, "reason": "disabled"}, headers)
 	if revoke.Code != http.StatusOK {
 		t.Fatalf("revoke = %d %s", revoke.Code, revoke.Body.String())
 	}
@@ -253,9 +359,24 @@ func TestAdminRemoteInventoryRevokeThenRelease(t *testing.T) {
 	if revoked.Data.InventoryStatus != models.RemotePoolInventoryQuarantine {
 		t.Fatalf("revoked status = %q", revoked.Data.InventoryStatus)
 	}
-	release := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/release", nil, headers)
+	body := map[string]any{"access_generation": revoked.Data.AccessGeneration}
+	release := perform(router, http.MethodPost, path, body, headers)
 	if release.Code != http.StatusOK {
 		t.Fatalf("release = %d %s", release.Code, release.Body.String())
+	}
+	svc := remotepool.NewService(db)
+	next, err := svc.Assign(pool.ID, conn.ID, user.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Revoke(next.ID, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if w := perform(router, http.MethodPost, path, body, headers); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "lease generation changed") {
+		t.Fatalf("stale release: status=%d", w.Code)
+	}
+	if err := db.First(&conn, conn.ID).Error; err != nil || conn.InventoryStatus != models.RemotePoolInventoryQuarantine || conn.AccessGeneration != next.Generation {
+		t.Fatalf("new quarantine changed: %v", err)
 	}
 }
 
@@ -274,11 +395,12 @@ func assertNoSecretMaterial(t *testing.T, body, secret string) {
 
 func TestAdminRemoteInventoryReleaseAllowsLeftoverMessages(t *testing.T) {
 	db := httpTestDB(t)
+	enableFamilySale(t, db, models.RemoteFamilyGmail, 12)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "leftover-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "leftover-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
 	user := models.User{Email: "leftover-user@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true, DailyLimit: 1000}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
@@ -329,11 +451,11 @@ func TestAdminRemoteInventoryReleaseAllowsLeftoverMessages(t *testing.T) {
 	if err := db.Create(&msg).Error; err != nil {
 		t.Fatal(err)
 	}
-	revoke := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/revoke", map[string]any{"reason": "disabled"}, headers)
+	revoke := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/revoke", map[string]any{"access_generation": assigned.Data.AccessGeneration, "reason": "disabled"}, headers)
 	if revoke.Code != http.StatusOK {
 		t.Fatalf("revoke = %d %s", revoke.Code, revoke.Body.String())
 	}
-	release := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/release", nil, headers)
+	release := perform(router, http.MethodPost, "/api/admin/remote-inventory/"+connID+"/release", map[string]any{"access_generation": assigned.Data.AccessGeneration}, headers)
 	if release.Code != http.StatusOK {
 		t.Fatalf("leftover release = %d %s", release.Code, release.Body.String())
 	}
@@ -362,7 +484,7 @@ func TestAdminRemoteInventoryRejectsDuplicateAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "dup-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "dup-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +540,7 @@ func TestAdminRemoteInventorySanitizesHistoricalLastError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "sanitize-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "sanitize-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -475,8 +597,8 @@ func TestAdminRemoteInventoryImportRejectsAddressImportedInAnotherPool(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminA := models.User{Email: "import-a@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
-	adminB := models.User{Email: "import-b@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	adminA := models.User{Email: "import-a@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
+	adminB := models.User{Email: "import-b@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
 	for _, u := range []*models.User{&adminA, &adminB} {
 		if err := db.Create(u).Error; err != nil {
 			t.Fatal(err)
@@ -544,4 +666,51 @@ func TestAdminRemoteInventoryImportRejectsAddressImportedInAnotherPool(t *testin
 	if count != 1 {
 		t.Fatalf("inventory rows for address = %d, want 1", count)
 	}
+}
+
+func TestAdminRemoteInventoryRecoverReadRequiresExplicitConfirmation(t *testing.T) {
+	db := httpTestDB(t)
+	hash, err := auth.HashSecret("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := models.User{Email: "recover-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminInventory}, Enabled: true, EmailVerified: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	user := models.User{Email: "renter@example.test", PasswordHash: hash, Role: models.UserRoleUser, Enabled: true, EmailVerified: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	conn, a := seedAssignedPoolConnection(t, &Handler{DB: db}, &admin, &user, models.RemoteConnection{ProviderKind: "microsoft_graph", Address: "recover@example.test", Status: "healthy"}, 2)
+	const revision = "3eb47e8b-b6ba-4319-867e-ef4fba034a5d"
+	if err := db.Model(&conn).Updates(map[string]any{"cursor": "pool-read:" + revision, "inventory_status": models.RemotePoolInventoryReading}).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := testRouter(t, db)
+	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": admin.Email, "password": "password123"}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login=%d", login.Code)
+	}
+	headers := sessionHeaders(login)
+	path := "/api/admin/remote-inventory/" + strconv.Itoa(int(conn.ID))
+	returned := perform(router, http.MethodPost, path+"/return", map[string]any{"access_generation": a.Generation}, headers)
+	if returned.Code != http.StatusOK || !strings.Contains(returned.Body.String(), `"read_revision":"`+revision+`"`) || strings.Contains(returned.Body.String(), "pool-read:") {
+		t.Fatalf("unexpected return status=%d", returned.Code)
+	}
+	request := map[string]any{"read_revision": revision, "access_generation": a.Generation}
+	release := func(body any, code int, state string) {
+		t.Helper()
+		w := perform(router, http.MethodPost, path+"/release", body, headers)
+		if w.Code != code || (state != "" && !strings.Contains(w.Body.String(), `"inventory_status":"`+state+`"`)) {
+			t.Errorf("status=%d want=%d state=%s", w.Code, code, state)
+		}
+	}
+	ordinary := map[string]any{"access_generation": a.Generation}
+	release(ordinary, http.StatusConflict, "")
+	release(request, http.StatusBadRequest, "")
+	request["confirmed_stopped"] = true
+	release(request, http.StatusOK, models.RemotePoolInventoryQuarantine)
+	release(request, http.StatusConflict, "")
+	release(ordinary, http.StatusOK, models.RemotePoolInventoryAvailable)
 }

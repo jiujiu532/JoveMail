@@ -31,6 +31,7 @@ func billingHTTPTestDB(t *testing.T) *gorm.DB {
 	if err := database.AutoMigrate(
 		&models.User{}, &models.SessionToken{}, &models.LoginSettings{}, &models.AuditLog{},
 		&models.Plan{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
+		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.UserQuotaOverride{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +45,9 @@ func billingSeedAccount(t *testing.T, database *gorm.DB, email, role string) mod
 		t.Fatal(err)
 	}
 	user := models.User{
-		Email:         email,
-		PasswordHash:  hash,
-		Role:          role,
+		Email:        email,
+		PasswordHash: hash,
+		Role:         role, IsRoot: role == models.UserRoleAdmin,
 		Enabled:       true,
 		EmailVerified: true,
 	}
@@ -168,10 +169,11 @@ func TestEpayCheckoutCallbackFulfillmentFlow(t *testing.T) {
 
 	// checkout：金额只由服务端算，请求体传 amount 也不影响结果。
 	checkout := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id":      plan.ID,
-		"duration":     "monthly",
-		"provider":     "epay",
-		"amount_cents": 1,
+		"plan_id":        plan.ID,
+		"duration":       "monthly",
+		"provider":       "epay",
+		"amount_cents":   1,
+		"expected_cents": 990,
 	}, userHeaders)
 	if checkout.Code != http.StatusCreated {
 		t.Fatalf("checkout = %d: %s", checkout.Code, checkout.Body.String())
@@ -243,9 +245,10 @@ func TestEpayCheckoutCallbackFulfillmentFlow(t *testing.T) {
 
 	// 第二笔订单：签名合法但金额与订单不符 → 拒绝。
 	checkout2 := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id":  plan.ID,
-		"duration": "monthly",
-		"provider": "epay",
+		"plan_id":        plan.ID,
+		"duration":       "monthly",
+		"provider":       "epay",
+		"expected_cents": 990,
 	}, userHeaders)
 	if checkout2.Code != http.StatusCreated {
 		t.Fatalf("second checkout = %d: %s", checkout2.Code, checkout2.Body.String())
@@ -297,6 +300,137 @@ func TestEpayCheckoutCallbackFulfillmentFlow(t *testing.T) {
 	}
 }
 
+func TestCheckoutPlanRequestBindsPaymentChannel(t *testing.T) {
+	for _, first := range []string{models.PaymentProviderManual, models.PaymentProviderWallet} {
+		t.Run(first, func(t *testing.T) {
+			database := billingHTTPTestDB(t)
+			billingSeedAccount(t, database, "checkout-admin@example.test", models.UserRoleAdmin)
+			user := billingSeedAccount(t, database, "checkout-user@example.test", models.UserRoleUser)
+			plan := billingSeedPlan(t, database, "plus", 990, true)
+			if err := database.Create(&models.CreditLedger{UserID: user.ID, Reason: models.CreditReasonManualAdjust, RefID: "initial", DeltaCents: 2000}).Error; err != nil {
+				t.Fatal(err)
+			}
+			router := testRouter(t, database)
+			headers := billingLogin(t, router, user.Email)
+			checkout := func(provider string) *httptest.ResponseRecorder {
+				return perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
+					"request_id": "same-payment", "provider": provider, "plan_id": plan.ID, "duration": "monthly", "expected_cents": 990,
+				}, headers)
+			}
+			paid := checkout(first)
+			if paid.Code != http.StatusCreated {
+				t.Fatalf("first checkout = %d: %s", paid.Code, paid.Body.String())
+			}
+			order := decodeEnvelope(t, paid.Body.Bytes())["order"].(map[string]any)
+			other, wantBalance := models.PaymentProviderManual, int64(1010)
+			if first == models.PaymentProviderManual {
+				other, wantBalance = models.PaymentProviderWallet, 2000
+				claim := perform(router, http.MethodPost, "/api/billing/manual-claim", map[string]any{"order_no": order["order_no"], "note": "paid"}, headers)
+				if claim.Code != http.StatusOK {
+					t.Fatalf("claim = %d", claim.Code)
+				}
+				if _, status, err := billing.ApproveManualOrder(database, uint(order["id"].(float64)), ""); err != nil || status != billing.FulfillNew {
+					t.Fatalf("approval = %v, err %v", status, err)
+				}
+			}
+			if err := database.First(&user, user.ID).Error; err != nil || user.PlanExpiresAt == nil {
+				t.Fatalf("initial plan not active: %v", err)
+			}
+			expires := *user.PlanExpiresAt
+			if got := checkout(other); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), billing.ErrReplayConflict.Error()) {
+				t.Errorf("changed channel = %d, want replay conflict", got.Code)
+			}
+			if err := database.Model(&plan).Update("price_monthly_cents", 1200).Error; err != nil {
+				t.Fatal(err)
+			}
+			if got := checkout(first); got.Code != http.StatusCreated {
+				t.Errorf("paid replay after repricing = %d", got.Code)
+			} else {
+				data := decodeEnvelope(t, got.Body.Bytes())
+				replay := data["order"].(map[string]any)
+				if replay["order_no"] != order["order_no"] || replay["status"] != models.OrderStatusPaid || replay["amount_cents"] != float64(990) || data["instructions"] != nil || data["pay_url"] != nil {
+					t.Error("paid replay changed the receipt or requested another payment")
+				}
+			}
+			var count int64
+			if err := database.Model(&models.Order{}).Where("user_id = ?", user.ID).Count(&count).Error; err != nil || count != 1 {
+				t.Errorf("orders = %d, want 1, err %v", count, err)
+			}
+			if err := database.First(&user, user.ID).Error; err != nil || user.PlanExpiresAt == nil || !user.PlanExpiresAt.Equal(expires) {
+				t.Errorf("membership changed on replay: %v", err)
+			}
+			if b, err := billing.WalletBalance(database, user.ID); err != nil || b.Cents != wantBalance {
+				t.Errorf("wallet = %d, want %d, err %v", b.Cents, wantBalance, err)
+			}
+		})
+	}
+}
+
+func TestCheckoutPlanQuoteBeforeReplacement(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	billingSeedAccount(t, database, "quote-admin@example.test", models.UserRoleAdmin)
+	user := billingSeedAccount(t, database, "quote-user@example.test", models.UserRoleUser)
+	plan := billingSeedPlan(t, database, "plus", 990, true)
+	billingSeedEpaySettings(t, database)
+	router := testRouter(t, database)
+	headers := billingLogin(t, router, user.Email)
+	const path = "/api/billing/checkout"
+	body := map[string]any{"plan_id": plan.ID, "duration": "monthly", "request_id": "original", "expected_cents": 990}
+	first := perform(router, http.MethodPost, path, body, headers)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first checkout = %d", first.Code)
+	}
+	original := decodeEnvelope(t, first.Body.Bytes())["order"].(map[string]any)
+	if err := database.Model(&plan).Update("price_monthly_cents", 1200).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := perform(router, http.MethodPost, path, body, headers); got.Code != http.StatusCreated {
+		t.Errorf("pending replay after repricing = %d", got.Code)
+	} else {
+		data := decodeEnvelope(t, got.Body.Bytes())
+		if data["order"].(map[string]any)["order_no"] != original["order_no"] || !strings.Contains(data["pay_url"].(string), "money=9.90") {
+			t.Error("replay must use original order number and payment amount")
+		}
+	}
+	body["expected_cents"] = 1200
+	if got := perform(router, http.MethodPost, path, body, headers); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), billing.ErrReplayConflict.Error()) {
+		t.Errorf("changed confirmation = %d, want replay conflict", got.Code)
+	}
+	body["request_id"], body["expected_cents"] = "replacement", 990
+	if got := perform(router, http.MethodPost, path, body, headers); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), billing.ErrPriceChanged.Error()) {
+		t.Errorf("stale quote = %d, want price conflict", got.Code)
+	}
+	var orders []models.Order
+	if err := database.Where("user_id = ?", user.ID).Find(&orders).Error; err != nil || len(orders) != 1 || orders[0].OrderNo != original["order_no"] || orders[0].Status != models.OrderStatusPending {
+		t.Fatalf("invalid quote changed pending orders: count %d, err %v", len(orders), err)
+	}
+	body["expected_cents"] = 1200
+	got := perform(router, http.MethodPost, path, body, headers)
+	if got.Code != http.StatusCreated || decodeEnvelope(t, got.Body.Bytes())["order"].(map[string]any)["amount_cents"] != float64(1200) {
+		t.Fatalf("reconfirmed price = %d, rejected quote must not consume request id", got.Code)
+	}
+}
+
+func TestCheckoutPlanRequiresConfirmedAmount(t *testing.T) {
+	database := billingHTTPTestDB(t)
+	billingSeedAccount(t, database, "confirmation-admin@example.test", models.UserRoleAdmin)
+	user := billingSeedAccount(t, database, "confirmation-user@example.test", models.UserRoleUser)
+	plan := billingSeedPlan(t, database, "plus", 990, true)
+	router := testRouter(t, database)
+	headers := billingLogin(t, router, user.Email)
+	for _, confirmation := range []map[string]any{{}, {"expected_cents": nil}, {"expected_cents": 0}, {"expected_cents": -1}, {"expected_cents": 991}} {
+		confirmation["plan_id"], confirmation["duration"] = plan.ID, "monthly"
+		got := perform(router, http.MethodPost, "/api/billing/checkout", confirmation, headers)
+		if got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), billing.ErrPriceChanged.Error()) {
+			t.Errorf("confirmation %v: status %d, want price conflict", confirmation, got.Code)
+		}
+	}
+	var count int64
+	if err := database.Model(&models.Order{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("orders = %d, want 0, err %v", count, err)
+	}
+}
+
 func TestCheckoutRequiresLoginAndValidInput(t *testing.T) {
 	database := billingHTTPTestDB(t)
 	billingSeedAccount(t, database, "checkout-admin@example.com", models.UserRoleAdmin)
@@ -343,7 +477,7 @@ func TestManualClaimAndAdminApproveFlow(t *testing.T) {
 
 	// 未配置 epay → 默认人工通道，返回指引。
 	checkout := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id": plan.ID, "duration": "quarterly",
+		"plan_id": plan.ID, "duration": "quarterly", "expected_cents": 8073,
 	}, userHeaders)
 	if checkout.Code != http.StatusCreated {
 		t.Fatalf("manual checkout = %d: %s", checkout.Code, checkout.Body.String())
@@ -604,7 +738,7 @@ func TestManualClaimNoteVisibleToAdmin(t *testing.T) {
 	adminHeaders := billingLogin(t, router, admin.Email)
 
 	checkout := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id": plan.ID, "duration": "monthly",
+		"plan_id": plan.ID, "duration": "monthly", "expected_cents": 990,
 	}, userHeaders)
 	if checkout.Code != http.StatusCreated {
 		t.Fatalf("checkout = %d: %s", checkout.Code, checkout.Body.String())
@@ -630,7 +764,7 @@ func TestManualClaimNoteVisibleToAdmin(t *testing.T) {
 
 	// 无 meta 的订单 claim_note 为空串而非缺键即可（omitempty 语义由 JSON 层处理）。
 	checkout2 := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id": plan.ID, "duration": "monthly",
+		"plan_id": plan.ID, "duration": "monthly", "expected_cents": 990,
 	}, userHeaders)
 	if checkout2.Code != http.StatusCreated {
 		t.Fatalf("second checkout = %d: %s", checkout2.Code, checkout2.Body.String())
@@ -655,7 +789,7 @@ func TestCheckoutCancelsUserSupersededPendingOrders(t *testing.T) {
 
 	// 第一笔 pending 单。
 	first := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id": plus.ID, "duration": "monthly", "provider": "manual",
+		"plan_id": plus.ID, "duration": "monthly", "provider": "manual", "expected_cents": 990,
 	}, userHeaders)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first checkout = %d: %s", first.Code, first.Body.String())
@@ -664,7 +798,7 @@ func TestCheckoutCancelsUserSupersededPendingOrders(t *testing.T) {
 
 	// 第二笔不同档位：建单时同通道旧 pending 单应被批量置 cancelled。
 	second := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id": pro.ID, "duration": "monthly", "provider": "manual",
+		"plan_id": pro.ID, "duration": "monthly", "provider": "manual", "expected_cents": 2990,
 	}, userHeaders)
 	if second.Code != http.StatusCreated {
 		t.Fatalf("second checkout = %d: %s", second.Code, second.Body.String())
@@ -689,7 +823,7 @@ func TestCheckoutCancelsUserSupersededPendingOrders(t *testing.T) {
 	// 已支付/已过期单不受影响：再下一单只撤 pending。
 	paid := seedBillingOrder(t, database, user.ID, pro.ID, models.OrderStatusPaid)
 	third := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id": pro.ID, "duration": "yearly", "provider": "manual",
+		"plan_id": pro.ID, "duration": "yearly", "provider": "manual", "expected_cents": 25116,
 	}, userHeaders)
 	if third.Code != http.StatusCreated {
 		t.Fatalf("third checkout = %d: %s", third.Code, third.Body.String())
@@ -805,12 +939,12 @@ func TestBillingBalanceEndpoint(t *testing.T) {
 		t.Fatalf("balance = %d: %s", balance.Code, balance.Body.String())
 	}
 	data := decodeEnvelope(t, balance.Body.Bytes())
-	if got, _ := data["balance_cents"].(float64); got != 1490 {
-		t.Fatalf("balance_cents = %v, want 1490", data["balance_cents"])
+	if got, _ := data["balance_cents"].(float64); got != 500 {
+		t.Fatalf("balance_cents = %v, want 500", data["balance_cents"])
 	}
 	page, _ := data["entries"].(map[string]any)
-	if total, _ := page["total"].(float64); total != 2 {
-		t.Fatalf("entries total = %v, want 2", page["total"])
+	if total, _ := page["total"].(float64); total != 1 {
+		t.Fatalf("entries total = %v, want 1", page["total"])
 	}
 }
 
@@ -827,7 +961,7 @@ func TestUserBillingOrdersIncludePlanNameAfterUnlist(t *testing.T) {
 	userHeaders := billingLogin(t, router, user.Email)
 
 	checkout := perform(router, http.MethodPost, "/api/billing/checkout", map[string]any{
-		"plan_id": plan.ID, "duration": "monthly",
+		"plan_id": plan.ID, "duration": "monthly", "expected_cents": 990,
 	}, userHeaders)
 	if checkout.Code != http.StatusCreated {
 		t.Fatalf("checkout = %d: %s", checkout.Code, checkout.Body.String())

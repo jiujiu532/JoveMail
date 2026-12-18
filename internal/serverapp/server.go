@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/batchreview"
 	"jovemail/internal/billing"
 	"jovemail/internal/cdk"
 	"jovemail/internal/config"
@@ -56,6 +59,10 @@ func Run(ctx context.Context) error {
 	if err := db.AutoMigrate(database); err != nil {
 		return fmt.Errorf("database migration failed: %w", err)
 	}
+	// 单站单 HTTP 进程重启后，旧刷新作业没有可重放的目标清单，保留已有进度并明确结束。
+	if err := jobs.CloseInterruptedRefreshes(database, time.Now()); err != nil {
+		return fmt.Errorf("recover interrupted remote refreshes: %w", err)
+	}
 	quota.SetStorageAddOn(cdk.SumUnexpiredStorageExtra)
 	var adminCount int64
 	if err := database.Model(&models.User{}).Where("role = ? AND enabled = ?", models.UserRoleAdmin, true).Count(&adminCount).Error; err != nil {
@@ -79,6 +86,7 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("mail storage init failed: %w", storeErr)
 	}
 	healthJob := jobs.NewDomainHealthJobWithStore(database, checker, hub, store)
+	go (batchreview.Service{DB: database, Grace: cfg.BatchReviewGrace}).Run(runCtx)
 	jobs.StartCleanupWithStore(runCtx, database, cfg, store)
 	jobs.StartDomainHealthMonitor(runCtx, healthJob)
 	jobs.StartMXAutoRetry(runCtx, checker)
@@ -92,9 +100,9 @@ func Run(ctx context.Context) error {
 		}
 		secrets.SetRejectLegacyPlaintext(!cfg.DevMode)
 	}
-	var billingOpener billing.SecretOpener
+	billingOpener := &billing.RuntimeOpener{}
 	if secrets != nil {
-		billingOpener = secrets
+		billingOpener.Set(secrets)
 	}
 	jobs.StartBillingMaintenance(runCtx, database, billingOpener)
 	processor := &spool.Processor{
@@ -110,7 +118,9 @@ func Run(ctx context.Context) error {
 	}
 	go processor.Start(runCtx)
 
+	var smtpReady atomic.Bool
 	smtpServer := smtpserver.Start(runCtx, smtpserver.Service{
+		Ready:     &smtpReady,
 		Config:    cfg,
 		DB:        database,
 		Resolver:  resolver,
@@ -120,21 +130,28 @@ func Run(ctx context.Context) error {
 	auditLogger := httpapi.NewAuditLogger(database)
 
 	handler := &httpapi.Handler{
-		Config:       cfg,
-		DB:           database,
-		Resolver:     resolver,
-		DNSChecker:   checker,
-		APIKeys:      auth.APIKeyService{DB: database},
-		Sessions:     auth.NewSessionService(cfg.SessionSecret, database),
-		Hub:          hub,
-		DomainHealth: healthJob,
-		RateLimiter:  ratelimit.New(),
-		AuditLogger:  auditLogger,
-		MailStore:    store,
-		Secrets:      secrets,
-		ExportTokens: auth.NewExportTokenStore(),
+		Config:        cfg,
+		DB:            database,
+		Resolver:      resolver,
+		DNSChecker:    checker,
+		APIKeys:       auth.APIKeyService{DB: database},
+		Sessions:      auth.NewSessionService(cfg.SessionSecret, database),
+		Hub:           hub,
+		DomainHealth:  healthJob,
+		RateLimiter:   ratelimit.New(),
+		AuditLogger:   auditLogger,
+		MailStore:     store,
+		BillingOpener: billingOpener,
+		ExportTokens:  auth.NewExportTokenStore(),
+	}
+	// 未安装时不把带类型的 nil 写进接口；同库安装后由安装流程同时注入两个依赖。
+	if secrets != nil {
+		handler.Secrets = secrets
 	}
 	server := &http.Server{
+		BaseContext: func(net.Listener) context.Context {
+			return httpapi.WithSMTPReadiness(context.Background(), smtpReady.Load)
+		},
 		Addr:              cfg.HTTPAddr,
 		Handler:           httpapi.NewRouter(handler),
 		ReadHeaderTimeout: 10 * time.Second,

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type remoteAliasRequest struct {
@@ -59,6 +60,7 @@ func (h *Handler) lookupAccessibleRemoteAccess(c *gin.Context) (*models.RemoteAc
 		fail(c, http.StatusNotFound, "connection not found")
 		return nil, false
 	}
+	c.Set("remote_access_ctx", access)
 	return access, true
 }
 
@@ -99,6 +101,10 @@ func (h *Handler) ownedRemoteMessage(c *gin.Context) (*models.RemoteConnection, 
 		fail(c, http.StatusNotFound, "remote message not found")
 		return nil, nil, false
 	}
+	if !access.MessageVisible(message) {
+		fail(c, http.StatusNotFound, "remote message not found")
+		return nil, nil, false
+	}
 	return access.Connection, &message, true
 }
 
@@ -127,7 +133,7 @@ func (h *Handler) listRemoteMessages(c *gin.Context) {
 	if c.Query("page") != "" || c.Query("per_page") != "" {
 		var total int64
 		if err := query.Session(&gorm.Session{}).Model(&models.Message{}).Count(&total).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
+			fail(c, http.StatusInternalServerError, "failed to list remote messages")
 			return
 		}
 		totalPages := pageCount(total, perPage)
@@ -135,8 +141,11 @@ func (h *Handler) listRemoteMessages(c *gin.Context) {
 			page = totalPages
 		}
 		var messages []models.Message
-		if err := query.Session(&gorm.Session{}).Order("created_at desc").Limit(perPage).Offset((page - 1) * perPage).Find(&messages).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
+		if err := query.Session(&gorm.Session{}).Order("created_at desc, id desc").Limit(perPage).Offset((page - 1) * perPage).Find(&messages).Error; err != nil {
+			fail(c, http.StatusInternalServerError, "failed to list remote messages")
+			return
+		}
+		if !h.remoteGrantCurrent(c) {
 			return
 		}
 		ok(c, paginatedResponse[messageSummary]{
@@ -150,8 +159,11 @@ func (h *Handler) listRemoteMessages(c *gin.Context) {
 	}
 
 	var messages []models.Message
-	if err := query.Order("created_at desc").Limit(100).Find(&messages).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	if err := query.Order("created_at desc, id desc").Limit(100).Find(&messages).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "failed to list remote messages")
+		return
+	}
+	if !h.remoteGrantCurrent(c) {
 		return
 	}
 	ok(c, messageSummaries(messages))
@@ -177,7 +189,10 @@ func (h *Handler) listRemoteLiveMessages(c *gin.Context) {
 	})
 	if err != nil {
 		// Provider/runner detail stays off the wire; match remote-mail live paths.
-		fail(c, http.StatusBadRequest, remotesync.PublicErrorMessage(err))
+		failRemoteRead(c, err)
+		return
+	}
+	if !h.remoteGrantCurrent(c) {
 		return
 	}
 	ok(c, result)
@@ -190,7 +205,11 @@ func (h *Handler) bulkMarkRemoteMessagesRead(c *gin.Context) {
 	}
 	var req remoteBulkReadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(req.MessageIDs) > models.RemoteBulkMaxItems {
+		fail(c, http.StatusBadRequest, fmt.Sprintf("message_ids exceed max bulk size of %d", models.RemoteBulkMaxItems))
 		return
 	}
 	ids := make([]string, 0, len(req.MessageIDs))
@@ -210,19 +229,30 @@ func (h *Handler) bulkMarkRemoteMessagesRead(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "message_ids required")
 		return
 	}
-	// Match remote bulk max: never silent-truncate (callers must page).
-	if len(ids) > models.RemoteBulkMaxItems {
-		fail(c, http.StatusBadRequest, fmt.Sprintf("message_ids exceed max bulk size of %d", models.RemoteBulkMaxItems))
-		return
-	}
-	result := models.ScopeAccessibleRemoteMessages(h.DB, access).
-		Where("id IN ?", ids).
+	var changed []models.Message
+	result := models.ScopeAccessibleRemoteMessages(h.DB, access).Model(&changed).
+		Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}}}).Where("id IN ?", ids).
 		Update("seen", true)
 	if result.Error != nil {
-		fail(c, http.StatusInternalServerError, result.Error.Error())
+		fail(c, http.StatusInternalServerError, "failed to update remote messages")
 		return
 	}
-	ok(c, gin.H{"updated": result.RowsAffected})
+	succeeded := make(map[string]bool, len(changed))
+	for _, msg := range changed {
+		succeeded[msg.ID] = true
+	}
+	if !h.remoteGrantCurrent(c) {
+		return
+	}
+	updated, failed := make([]string, 0, len(changed)), make([]string, 0)
+	for _, id := range ids {
+		if succeeded[id] {
+			updated = append(updated, id)
+		} else {
+			failed = append(failed, id)
+		}
+	}
+	ok(c, gin.H{"updated": result.RowsAffected, "updated_ids": updated, "failed_ids": failed})
 }
 
 func (h *Handler) getRemoteMessage(c *gin.Context) {
@@ -230,7 +260,15 @@ func (h *Handler) getRemoteMessage(c *gin.Context) {
 	if !authorized {
 		return
 	}
-	ok(c, webMessageDetail(*message))
+	attachments, err := h.attachmentMetadataForMessage(message.ID)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "failed to load attachment metadata")
+		return
+	}
+	if !h.remoteGrantCurrent(c) {
+		return
+	}
+	ok(c, remoteCopyDetail(*message, attachments, h.MailStore != nil))
 }
 
 func (h *Handler) markRemoteMessageRead(c *gin.Context) {
@@ -238,8 +276,16 @@ func (h *Handler) markRemoteMessageRead(c *gin.Context) {
 	if !authorized {
 		return
 	}
-	if err := h.DB.Model(message).Update("seen", true).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	updated := models.ScopeAccessibleRemoteMessages(h.DB, remoteAccessFromContext(c)).Where("id = ?", message.ID).Update("seen", true)
+	if updated.Error != nil {
+		fail(c, http.StatusInternalServerError, "failed to update message")
+		return
+	}
+	if updated.RowsAffected != 1 {
+		fail(c, http.StatusNotFound, "remote message not found")
+		return
+	}
+	if !h.remoteGrantCurrent(c) {
 		return
 	}
 	ok(c, gin.H{"id": message.ID, "seen": true})
@@ -250,15 +296,15 @@ func (h *Handler) deleteRemoteMessage(c *gin.Context) {
 	if !authorized {
 		return
 	}
-	var message models.Message
-	if err := models.ScopeAccessibleRemoteMessages(h.DB, access).Where("id = ?", c.Param("message_id")).First(&message).Error; err != nil {
-		fail(c, http.StatusNotFound, "remote message not found")
-		return
-	}
 	connection := access.Connection
 	// Pool assignees may read imported mail but must not delete (Q24=A: 我的高级 only).
 	if !access.CanManage() {
 		fail(c, http.StatusForbidden, remotesync.PublicErrorMessage(remotesync.ErrProviderWriteForbidden))
+		return
+	}
+	var message models.Message
+	if err := models.ScopeAccessibleRemoteMessages(h.DB, access).Where("id = ?", c.Param("message_id")).First(&message).Error; err != nil {
+		fail(c, http.StatusNotFound, "remote message not found")
 		return
 	}
 	if err := remotesync.UpsertMessageTombstone(h.DB, connection.ID, message.ProviderMessageKey); err != nil {
@@ -310,6 +356,9 @@ func (h *Handler) downloadRemoteMessageRaw(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "failed to read raw eml")
 		return
 	}
+	if !h.remoteGrantCurrent(c) {
+		return
+	}
 	setContentDispositionAttachment(c, message.ID+".eml")
 	c.Data(http.StatusOK, "message/rfc822", data)
 }
@@ -345,6 +394,9 @@ func (h *Handler) downloadRemoteMessageAttachment(c *gin.Context) {
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
+	if !h.remoteGrantCurrent(c) {
+		return
+	}
 	setContentDispositionAttachment(c, filename)
 	c.Data(http.StatusOK, contentType, data)
 }
@@ -357,7 +409,7 @@ func (h *Handler) listRemoteAliases(c *gin.Context) {
 	}
 	var aliases []models.RemoteAlias
 	if err := h.DB.Where("remote_connection_id = ? AND owner_id = ?", connection.ID, connection.OwnerID).Order("normalized_address asc").Find(&aliases).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to load remote aliases")
 		return
 	}
 	ok(c, aliases)
@@ -370,7 +422,7 @@ func (h *Handler) replaceRemoteAliases(c *gin.Context) {
 	}
 	var req remoteAliasRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
 	aliases := make([]models.RemoteAlias, 0, len(req.Aliases))
@@ -434,7 +486,7 @@ func (h *Handler) updateRemoteCredentials(c *gin.Context) {
 	}
 	var req remoteCredentialRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if strings.TrimSpace(req.ClientID) == "" || strings.TrimSpace(req.RefreshToken) == "" {
@@ -463,7 +515,7 @@ func (h *Handler) updateRemoteCredentials(c *gin.Context) {
 		connection.ProxyURLCipher = sealedProxy
 	}
 	if err := h.DB.Save(connection).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to update remote connection")
 		return
 	}
 	connection.SecretCipher = ""

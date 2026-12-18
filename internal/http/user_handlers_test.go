@@ -320,7 +320,7 @@ func TestAdminOnboardingCanBeRequiredWithoutAPIKey(t *testing.T) {
 		"email":       "onboarding-admin@example.com",
 		"nickname":    "OnboardingAdmin",
 		"password":    "password123",
-		"role":        models.UserRoleAdmin,
+		"role":        models.UserRoleUser,
 		"daily_limit": 1000,
 		"total_limit": 0,
 	}, adminHeaders)
@@ -335,6 +335,12 @@ func TestAdminOnboardingCanBeRequiredWithoutAPIKey(t *testing.T) {
 		t.Fatalf("new admin onboarding_required = false, want true: %+v", createdPayload.Data)
 	}
 
+	promote := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(createdPayload.Data.ID), map[string]any{
+		"role": models.UserRoleAdmin, "admin_permissions": []string{models.AdminOverview},
+	}, adminHeaders)
+	if promote.Code != http.StatusOK {
+		t.Fatalf("appoint admin = %d", promote.Code)
+	}
 	newAdminLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
 		"email":    "onboarding-admin@example.com",
 		"password": "password123",
@@ -869,6 +875,115 @@ func TestPatchUserQuotaOverridesFullReplace(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("overrides after omitted field = %d, want 1 (untouched)", count)
+	}
+}
+
+func TestPatchUserPurchaseOverridesApplyToQuoteAndDelivery(t *testing.T) {
+	db := httpTestDB(t)
+	createInstalledAdmin(t, db)
+	user := seedPatchUserTarget(t, db)
+	plan := seedPlanForUsers(t, db, models.PlanCodeFree, `{"domain_mailbox_batch":5,"advanced_lease_batch":5}`)
+	if err := db.Model(&plan).Update("domain_free_monthly", 10).Error; err != nil {
+		t.Fatal(err)
+	}
+	public := models.Domain{Domain: "batch.test", Active: true, MXVerified: true, Mode: models.DomainModePublic, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite}
+	private := models.Domain{Domain: "mine.test", Active: true, MXVerified: true, Mode: models.DomainModePrivate, OwnerID: &user.ID}
+	for _, row := range []any{&public, &private, &models.SystemBillingSettings{ID: 1, DomainUnitCents: 25, OutlookUnitCents: 50}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	enableFamilySale(t, db, models.RemoteFamilyOutlook, 24)
+	router := testRouter(t, db)
+	admin := adminLoginHeaders(t, router)
+	patch := func(dim string, monthly int) int {
+		return perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
+			"quota_overrides": []map[string]any{
+				{"dimension": dim, "limit": 1},
+				{"dimension": "advanced_lease_batch", "limit": 1},
+				{"dimension": "domain_free_monthly", "limit": monthly},
+			},
+		}, admin).Code
+	}
+	if status := patch("domain_mailbox_batch", 0); status != http.StatusOK {
+		t.Fatalf("valid overrides rejected: %d", status)
+	}
+	if status := patch("public_mailbox_daily", 20); status != http.StatusBadRequest {
+		t.Fatalf("retired source override accepted: %d", status)
+	}
+	h, wallet := walletHTTP(t, db)
+	session := purchaseSessionHeaders(t, h, user)
+	session["Sec-Fetch-Site"] = "same-origin"
+	for _, domain := range []string{private.Domain, public.Domain} {
+		for _, path := range []string{"/api/billing/domain-quote", "/api/domain-catalog/purchase"} {
+			got := perform(wallet, http.MethodPost, path, map[string]any{
+				"terms_version": domainTermsVersion, "domain": domain, "count": 2, "payment_mode": "combined",
+			}, session)
+			assertQuotaExhausted(t, got, "domain_mailbox_batch")
+		}
+	}
+	_, rentals := purchaseTestHandler(t, db)
+	got := perform(rentals, http.MethodPost, "/api/advanced-catalog/purchase", map[string]any{
+		"terms_version": inventoryTermsVersion, "family": "outlook", "count": 2,
+		"request_id": "batch-cap", "expected_cents": 100, "expected_hours": 24,
+	}, session)
+	assertQuotaExhausted(t, got, "advanced_lease_batch")
+	if countAssignments(t, db) != 0 || countFirstPartyMailboxes(t, db) != 0 {
+		t.Fatal("over-limit request delivered mailboxes")
+	}
+	if err := db.First(&user, user.ID).Error; err != nil || user.DomainMailboxToday != 0 || user.AdvancedLeaseToday != 0 {
+		t.Fatalf("over-limit request consumed daily quota: %v", err)
+	}
+	for _, row := range []any{&models.WalletOperation{}, &models.CreditLedger{}} {
+		var count int64
+		if err := db.Model(row).Where("user_id = ?", user.ID).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("over-limit request left %d %T rows: %v", count, row, err)
+		}
+	}
+	for _, free := range []int{0, 2} {
+		if free > 0 && patch("domain_mailbox_batch", free) != http.StatusOK {
+			t.Fatal("unable to increase monthly allowance")
+		}
+		quote := perform(wallet, http.MethodPost, "/api/billing/domain-quote", map[string]any{"domain": public.Domain, "count": 1, "payment_mode": "combined"}, session)
+		if quote.Code != http.StatusOK || decodeEnvelope(t, quote.Body.Bytes())["free_remaining"] != float64(free) {
+			t.Fatalf("monthly allowance %d: %s", free, quote.Body.String())
+		}
+	}
+}
+
+func TestRootBatchExemptionKeepsSiteLimitsAndPrice(t *testing.T) {
+	db := httpTestDB(t)
+	root := billingSeedAccount(t, db, "root-batch@example.test", models.UserRoleAdmin)
+	seedPlanForUsers(t, db, models.PlanCodeFree, `{"domain_mailbox_batch":1,"advanced_lease_batch":1}`)
+	domain := models.Domain{Domain: "batch.test", Active: true, MXVerified: true, Mode: models.DomainModePublic, PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.SystemBillingSettings{ID: 1, DomainUnitCents: 25, OutlookUnitCents: 50}).Error; err != nil {
+		t.Fatal(err)
+	}
+	enableFamilySale(t, db, models.RemoteFamilyOutlook, 24)
+	if err := db.Model(&models.SystemMailPlaneSettings{}).Where("id = 1").Updates(map[string]any{"domain_buy_max": 2, "advanced_buy_max": 2}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h, wallet := walletHTTP(t, db)
+	session := purchaseSessionHeaders(t, h, root)
+	session["Sec-Fetch-Site"] = "same-origin"
+	order := map[string]any{"domain": domain.Domain, "count": 2, "payment_mode": "balance"}
+	quote := perform(wallet, http.MethodPost, "/api/billing/domain-quote", order, session)
+	if quote.Code != http.StatusOK || decodeEnvelope(t, quote.Body.Bytes())["amount_cents"] != float64(50) {
+		t.Fatalf("root quote: %s", quote.Body.String())
+	}
+	order["count"] = 3
+	for _, path := range []string{"/api/billing/domain-quote", "/api/domain-catalog/purchase"} {
+		if got := perform(wallet, http.MethodPost, path, order, session); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), "count is outside") && !strings.Contains(got.Body.String(), "domain purchase unavailable") {
+			t.Fatalf("site batch limit at %s: %s", path, got.Body.String())
+		}
+	}
+	_, rentals := purchaseTestHandler(t, db)
+	got := perform(rentals, http.MethodPost, "/api/advanced-catalog/purchase", map[string]any{"family": "outlook", "count": 3}, session)
+	if got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), "count is outside") {
+		t.Fatalf("site rental limit: %s", got.Body.String())
 	}
 }
 

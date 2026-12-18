@@ -24,9 +24,12 @@ const billingOrderTTL = 30 * time.Minute
 const defaultManualClaimNote = "请按平台公告的转账方式完成付款后，在本页提交订单号与付款凭证备注，等待管理员核销开通。"
 
 type checkoutInput struct {
-	PlanID   uint   `json:"plan_id"`
-	Duration string `json:"duration"`
-	Provider string `json:"provider"`
+	Kind          string `json:"kind"`
+	RequestID     string `json:"request_id"`
+	ExpectedCents int64  `json:"expected_cents"`
+	PlanID        uint   `json:"plan_id"`
+	Duration      string `json:"duration"`
+	Provider      string `json:"provider"`
 }
 
 // GET /api/plans — 公开定价目录：仅返回在售且上架的套餐，QuotaJSON 原样透出。
@@ -39,7 +42,7 @@ func (h *Handler) listPublicPlans(c *gin.Context) {
 	ok(c, gin.H{"plans": plans})
 }
 
-// POST /api/billing/checkout — 服务端算价建单；金额任何请求体不可传。
+// POST /api/billing/checkout — 服务端算价建单。expected_cents 仅用于复核本次确认的金额。
 func (h *Handler) createBillingCheckout(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
@@ -50,36 +53,36 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	duration := strings.ToLower(strings.TrimSpace(input.Duration))
-	if !billing.IsValidDuration(duration) {
-		fail(c, http.StatusBadRequest, "duration must be monthly, quarterly or yearly")
-		return
-	}
-	var plan models.Plan
-	if err := h.DB.First(&plan, "id = ?", input.PlanID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(c, http.StatusNotFound, "plan not found")
-			return
-		}
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !plan.IsActive {
-		fail(c, http.StatusBadRequest, "plan is not available")
-		return
-	}
-	amount, err := billing.Quote(plan, duration)
-	if err != nil {
-		fail(c, http.StatusBadRequest, "duration must be monthly, quarterly or yearly")
-		return
-	}
-	if amount <= 0 {
-		fail(c, http.StatusBadRequest, "plan is not purchasable")
-		return
-	}
 	settings, err := db.EnsureBillingSettings(h.DB)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		walletFailure(c, err)
+		return
+	}
+	duration := strings.ToLower(strings.TrimSpace(input.Duration))
+	var plan models.Plan
+	subject := "JoveMail wallet top-up"
+	if input.Kind == "" {
+		input.Kind = "plan"
+	}
+	switch input.Kind {
+	case "topup":
+		if duration != "" || input.PlanID != 0 {
+			walletFailure(c, billing.ErrPriceChanged)
+			return
+		}
+	case "plan":
+		if !billing.IsValidDuration(duration) {
+			fail(c, http.StatusBadRequest, "duration must be monthly, quarterly or yearly")
+			return
+		}
+		// 此处只取展示信息。事务内先核对重放，新单再按锁定的套餐价格复核确认金额。
+		if err := h.DB.Select("id", "code", "name").First(&plan, "id = ?", input.PlanID).Error; err != nil {
+			walletFailure(c, err)
+			return
+		}
+		subject = billing.OrderSubject(plan, duration)
+	default:
+		fail(c, http.StatusBadRequest, "invalid order kind")
 		return
 	}
 	providerName := strings.ToLower(strings.TrimSpace(input.Provider))
@@ -91,6 +94,18 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 		}
 	}
 	switch providerName {
+	case models.PaymentProviderWallet:
+		if input.Kind != "plan" {
+			walletFailure(c, billing.ErrInvalidAmount)
+			return
+		}
+		order, err := billing.PurchasePlan(h.DB, user.ID, plan.ID, duration, input.RequestID, input.ExpectedCents)
+		if err != nil {
+			walletFailure(c, err)
+			return
+		}
+		created(c, gin.H{"order": billingOrderDTO(&order), "provider": providerName})
+		return
 	case models.PaymentProviderEpay:
 		if !billingEpayConfigured(settings) {
 			fail(c, http.StatusBadRequest, "payment provider is not available")
@@ -107,60 +122,63 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// 建新单前撤销同通道旧 pending 单：旧单在宽限窗口内仍可被迟到回调履约，
-	// 跨档旧单补付会静默把账号降回旧档（review H-logic4）。
-	superseded, err := billing.CancelPendingOrdersForUser(h.DB, user.ID, providerName, time.Now())
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
 	order := models.Order{
+		Kind:        input.Kind,
 		OrderNo:     orderNo,
 		UserID:      user.ID,
 		PlanID:      plan.ID,
 		Duration:    duration,
-		AmountCents: amount,
+		AmountCents: input.ExpectedCents,
 		Status:      models.OrderStatusPending,
 		Provider:    providerName,
 		ExpireAt:    time.Now().Add(billingOrderTTL),
 	}
-	if err := h.DB.Create(&order).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	var epay billing.EpayProvider
+	if providerName == models.PaymentProviderEpay {
+		epay = billing.NewEpayProvider(settings.EpayGatewayURL, settings.EpayPID, h.openSecret(settings.EpayKey), settings.EpayChannel)
+		if epay.Key == "" {
+			fail(c, http.StatusBadRequest, "payment provider is not available")
+			return
+		}
+	}
+	// 重试应使用原订单编号签发跳转地址，已取消或已完成的订单不再提示付款。
+	superseded, err := billing.ReplacePending(h.DB, &order, input.RequestID)
+	if err != nil {
+		walletFailure(c, err)
+		return
+	}
+	data := gin.H{"order": billingOrderDTO(&order), "provider": providerName}
+	if order.Status == models.OrderStatusPending && order.ExpireAt.After(time.Now()) {
+		switch providerName {
+		case models.PaymentProviderEpay:
+			base := strings.TrimRight(strings.TrimSpace(h.Config.PublicBaseURL), "/")
+			initiation, err := epay.CreatePayment(order, billing.PaymentRequest{
+				NotifyURL: base + "/api/callbacks/payments/epay",
+				ReturnURL: base + "/#/billing",
+				Subject:   subject,
+			})
+			if err != nil {
+				walletFailure(c, err)
+				return
+			}
+			data["pay_url"] = initiation.PayURL
+		case models.PaymentProviderManual:
+			note := strings.TrimSpace(settings.ManualClaimNote)
+			if note == "" {
+				note = defaultManualClaimNote
+			}
+			data["instructions"] = note
+		}
+	}
+	if order.OrderNo != orderNo {
+		created(c, data)
 		return
 	}
 	if len(superseded) > 0 {
 		h.audit("billing.checkout_superseded", actor(c), order.OrderNo, strings.Join(superseded, ","))
 	}
-
-	data := gin.H{
-		"order":    billingOrderDTO(&order),
-		"provider": providerName,
-	}
-	switch providerName {
-	case models.PaymentProviderEpay:
-		provider := billing.NewEpayProvider(
-			settings.EpayGatewayURL, settings.EpayPID, h.openSecret(settings.EpayKey), settings.EpayChannel,
-		)
-		base := strings.TrimRight(strings.TrimSpace(h.Config.PublicBaseURL), "/")
-		initiation, err := provider.CreatePayment(order, billing.PaymentRequest{
-			NotifyURL: base + "/api/callbacks/payments/epay",
-			ReturnURL: base + "/#/billing",
-			Subject:   billing.OrderSubject(plan, duration),
-		})
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		data["pay_url"] = initiation.PayURL
-	case models.PaymentProviderManual:
-		note := strings.TrimSpace(settings.ManualClaimNote)
-		if note == "" {
-			note = defaultManualClaimNote
-		}
-		data["instructions"] = note
-	}
 	h.audit("billing.checkout", actor(c), order.OrderNo,
-		fmt.Sprintf("plan=%s duration=%s amount_cents=%d provider=%s", plan.Code, duration, amount, providerName))
+		fmt.Sprintf("plan=%s duration=%s amount_cents=%d provider=%s", plan.Code, duration, order.AmountCents, providerName))
 	created(c, data)
 }
 
@@ -199,7 +217,7 @@ func (h *Handler) createManualClaim(c *gin.Context) {
 	}
 	metaJSON := mergeOrderMeta(order.MetaJSON, map[string]string{"claim_note": note})
 	res := h.DB.Model(&models.Order{}).
-		Where("id = ? AND status = ?", order.ID, models.OrderStatusPending).
+		Where("id = ? AND provider = ? AND status = ? AND expire_at > ?", order.ID, models.PaymentProviderManual, models.OrderStatusPending, time.Now()).
 		Updates(map[string]interface{}{
 			"status":     models.OrderStatusManualReview,
 			"meta_json":  metaJSON,
@@ -270,17 +288,30 @@ func (h *Handler) getBillingBalance(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
-	var balance int64
-	if err := h.DB.Model(&models.CreditLedger{}).
-		Where("user_id = ?", user.ID).
-		Select("COALESCE(SUM(delta_cents), 0)").
-		Scan(&balance).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	balance, spendable, err := billing.WalletBalances(h.DB, user.ID)
+	if err != nil {
+		walletFailure(c, err)
+		return
+	}
+	price, err := billing.Pricing(h.DB)
+	if err != nil {
+		walletFailure(c, err)
+		return
+	}
+	now := time.Now()
+	plan, expiry, err := quotaPkg.MembershipAt(h.DB, user, now)
+	if err != nil {
+		walletFailure(c, err)
+		return
+	}
+	remaining, reset, err := billing.DomainAllowance(h.DB, user, now)
+	if err != nil {
+		walletFailure(c, err)
 		return
 	}
 	page := parsePage(c.Query("page"))
 	perPage := parseLimit(c.Query("per_page"), 10, 100)
-	query := h.DB.Model(&models.CreditLedger{}).Where("user_id = ?", user.ID)
+	query := billing.WalletEntries(h.DB, user.ID)
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -302,15 +333,31 @@ func (h *Handler) getBillingBalance(c *gin.Context) {
 	items := make([]gin.H, 0, len(entries))
 	for _, entry := range entries {
 		items = append(items, gin.H{
-			"id":          entry.ID,
-			"delta_cents": entry.DeltaCents,
-			"reason":      entry.Reason,
-			"ref_id":      entry.RefID,
-			"created_at":  entry.CreatedAt,
+			"id":           entry.ID,
+			"delta_cents":  entry.DeltaCents,
+			"delta_calls":  entry.DeltaCalls,
+			"api_key_id":   entry.APIKeyID,
+			"operation_id": entry.OperationID,
+			"order_id":     entry.OrderID,
+			"note":         entry.Note,
+			"reason":       entry.Reason,
+			"ref_id":       entry.RefID,
+			"created_at":   entry.CreatedAt,
 		})
 	}
 	ok(c, gin.H{
-		"balance_cents": balance,
+		"balance_cents":         balance.Cents,
+		"api_calls":             balance.Calls,
+		"api_pack_calls":        price.APIPackCalls,
+		"api_pack_cents":        price.APIPackCents,
+		"topup_cents":           price.TopupCents,
+		"domain_unit_cents":     price.DomainUnitCents,
+		"outlook_unit_cents":    price.OutlookUnitCents,
+		"domain_free_remaining": remaining,
+		"domain_free_reset_at":  reset,
+		"exchange_available":    price.APIPackCents > 0 && price.APIPackCalls > 0 && spendable.Cents >= price.APIPackCents,
+		"effective_plan":        plan,
+		"plan_expires_at":       expiry,
 		"entries": gin.H{
 			"items":       items,
 			"page":        page,
@@ -356,7 +403,7 @@ func (h *Handler) epayPaymentCallback(c *gin.Context) {
 		c.String(http.StatusBadRequest, "fail")
 		return
 	}
-	if result.AmountCents != order.AmountCents {
+	if order.Provider != models.PaymentProviderEpay || result.AmountCents <= 0 || result.AmountCents != order.AmountCents {
 		c.String(http.StatusBadRequest, "fail")
 		return
 	}
@@ -393,6 +440,9 @@ func (h *Handler) adminListPlans(c *gin.Context) {
 }
 
 type adminPlanInput struct {
+	RentalDiscountBPS   *int64  `json:"rental_discount_bps"`
+	Tier                *int    `json:"tier"`
+	DomainFreeMonthly   *int64  `json:"domain_free_monthly"`
 	Code                *string `json:"code"`
 	Name                *string `json:"name"`
 	Tagline             *string `json:"tagline"`
@@ -462,6 +512,9 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 		return
 	}
 	plan := models.Plan{
+		Tier:                pointerIntValue(input.Tier),
+		DomainFreeMonthly:   pointerInt64Value(input.DomainFreeMonthly),
+		RentalDiscountBPS:   pointerInt64Value(input.RentalDiscountBPS),
 		Code:                code,
 		Name:                strings.TrimSpace(pointerValue(input.Name)),
 		Tagline:             tagline,
@@ -555,6 +608,15 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 			return
 		}
 		plan.Tagline = tagline
+	}
+	if input.RentalDiscountBPS != nil {
+		plan.RentalDiscountBPS = *input.RentalDiscountBPS
+	}
+	if input.Tier != nil {
+		plan.Tier = *input.Tier
+	}
+	if input.DomainFreeMonthly != nil {
+		plan.DomainFreeMonthly = *input.DomainFreeMonthly
 	}
 	if input.SortOrder != nil {
 		plan.SortOrder = *input.SortOrder
@@ -678,7 +740,7 @@ func (h *Handler) adminApproveOrderManually(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if status == billing.FulfillSkipped && order.Status != models.OrderStatusPaid {
+	if status == billing.FulfillSkipped {
 		fail(c, http.StatusConflict, "order is not awaiting manual review")
 		return
 	}
@@ -716,11 +778,16 @@ func (h *Handler) adminPatchBillingSettings(c *gin.Context) {
 		return
 	}
 	var input struct {
-		EpayGatewayURL  *string `json:"epay_gateway_url"`
-		EpayPID         *string `json:"epay_pid"`
-		EpayKey         *string `json:"epay_key"`
-		EpayChannel     *string `json:"epay_channel"`
-		ManualClaimNote *string `json:"manual_claim_note"`
+		EpayGatewayURL   *string `json:"epay_gateway_url"`
+		EpayPID          *string `json:"epay_pid"`
+		EpayKey          *string `json:"epay_key"`
+		EpayChannel      *string `json:"epay_channel"`
+		ManualClaimNote  *string `json:"manual_claim_note"`
+		OutlookUnitCents *int64  `json:"outlook_unit_cents"`
+		DomainUnitCents  *int64  `json:"domain_unit_cents"`
+		APIPackCents     *int64  `json:"api_pack_cents"`
+		APIPackCalls     *int64  `json:"api_pack_calls"`
+		TopupCents       *int64  `json:"topup_cents"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -758,10 +825,33 @@ func (h *Handler) adminPatchBillingSettings(c *gin.Context) {
 		if channel == "" {
 			channel = models.EpayChannelAlipay
 		}
+		if channel != models.EpayChannelAlipay && channel != models.EpayChannelWepay {
+			fail(c, http.StatusBadRequest, "unsupported payment channel")
+			return
+		}
 		settings.EpayChannel = channel
 	}
 	if input.ManualClaimNote != nil {
 		settings.ManualClaimNote = strings.TrimSpace(*input.ManualClaimNote)
+	}
+	if input.OutlookUnitCents != nil {
+		settings.OutlookUnitCents = *input.OutlookUnitCents
+	}
+	if input.DomainUnitCents != nil {
+		settings.DomainUnitCents = *input.DomainUnitCents
+	}
+	if input.APIPackCents != nil {
+		settings.APIPackCents = *input.APIPackCents
+	}
+	if input.APIPackCalls != nil {
+		settings.APIPackCalls = *input.APIPackCalls
+	}
+	if input.TopupCents != nil {
+		settings.TopupCents = *input.TopupCents
+	}
+	if settings.OutlookUnitCents < 0 || settings.DomainUnitCents < 0 || settings.TopupCents < 0 || settings.APIPackCents < 0 || settings.APIPackCalls < 0 || (settings.APIPackCents == 0) != (settings.APIPackCalls == 0) {
+		fail(c, http.StatusBadRequest, "invalid price or exchange pack")
+		return
 	}
 	if err := h.DB.Save(settings).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -794,6 +884,8 @@ func billingOrderDTO(order *models.Order) gin.H {
 		"expire_at":         order.ExpireAt,
 		"created_at":        order.CreatedAt,
 		"claim_note":        orderMetaValue(order.MetaJSON, "claim_note"),
+		"kind":              order.Kind,
+		"rejection_reason":  orderMetaValue(order.MetaJSON, "rejection_reason"),
 	}
 }
 
@@ -853,13 +945,18 @@ func orderMetaValue(metaJSON, key string) string {
 
 func billingSettingsDTO(settings *models.SystemBillingSettings) gin.H {
 	return gin.H{
-		"id":                settings.ID,
-		"epay_gateway_url":  settings.EpayGatewayURL,
-		"epay_pid":          settings.EpayPID,
-		"epay_key_set":      settings.EpayKey != "",
-		"epay_channel":      settings.EpayChannel,
-		"manual_claim_note": settings.ManualClaimNote,
-		"updated_at":        settings.UpdatedAt,
+		"id":                 settings.ID,
+		"epay_gateway_url":   settings.EpayGatewayURL,
+		"epay_pid":           settings.EpayPID,
+		"epay_key_set":       settings.EpayKey != "",
+		"epay_channel":       settings.EpayChannel,
+		"manual_claim_note":  settings.ManualClaimNote,
+		"domain_unit_cents":  settings.DomainUnitCents,
+		"outlook_unit_cents": settings.OutlookUnitCents,
+		"api_pack_cents":     settings.APIPackCents,
+		"api_pack_calls":     settings.APIPackCalls,
+		"topup_cents":        settings.TopupCents,
+		"updated_at":         settings.UpdatedAt,
 	}
 }
 
@@ -890,7 +987,7 @@ func normalizePlanQuotaJSON(raw *string) (string, error) {
 		value = "{}"
 	}
 	var quota map[string]int64
-	if err := json.Unmarshal([]byte(value), &quota); err != nil {
+	if err := json.Unmarshal([]byte(value), &quota); err != nil || quota == nil {
 		return "", errors.New("quota_json must be a JSON object of string -> integer")
 	}
 	for key, limit := range quota {
@@ -909,6 +1006,12 @@ func normalizePlanQuotaJSON(raw *string) (string, error) {
 }
 
 func validatePlanPrices(input adminPlanInput) error {
+	if input.RentalDiscountBPS != nil && (*input.RentalDiscountBPS < 0 || *input.RentalDiscountBPS >= 10000) {
+		return errors.New("invalid rental discount")
+	}
+	if pointerIntValue(input.Tier) < 0 || pointerInt64Value(input.DomainFreeMonthly) < 0 {
+		return errors.New("tier and free allowance must be non-negative")
+	}
 	fields := []*int64{input.PriceMonthlyCents, input.PriceQuarterlyCents, input.PriceYearlyCents}
 	for _, field := range fields {
 		if field == nil {

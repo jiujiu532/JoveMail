@@ -83,6 +83,32 @@ func (s APIKeyService) Create(name string, dailyLimit, totalLimit int64) (*model
 }
 
 func (s APIKeyService) CreateFor(ownerID *uint, name string, dailyLimit, totalLimit int64, expiresAt *time.Time) (*models.APIKey, string, error) {
+	// 内部签发调用固定在首版的操作清单，新增路由不自动赋权。
+	scope := models.APIKeyScope{AllResources: true, Operations: []string{
+		"availableDomains", "listMailboxes", "generateEmail", "generateShare", "purchaseDomainCatalog", "deleteMailbox",
+		"listEmails", "getEmail", "markEmailRead", "nextEmail", "downloadEmailAttachment", "downloadEmailRaw", "deleteEmail", "clearEmails",
+		"listRemoteMailAccounts", "listRemoteMail", "nextRemoteMail", "getRemoteMailMessage", "stats",
+	}}
+	return s.createFor(ownerID, name, dailyLimit, totalLimit, expiresAt, nil, scope)
+}
+
+// CreateScoped 由控制台在核对权限后调用，按签发时选择的范围保存。
+func (s APIKeyService) CreateScoped(ownerID uint, name string, dailyLimit, totalLimit int64, expiresAt *time.Time, scope models.APIKeyScope) (*models.APIKey, string, error) {
+	if ownerID == 0 || len(scope.Operations) == 0 {
+		return nil, "", ErrAPIKeyInvalid
+	}
+	return s.createFor(&ownerID, name, dailyLimit, totalLimit, expiresAt, nil, scope)
+}
+
+// CreateBatchReader 仅在创建时写入不可更改的任务范围。
+func (s APIKeyService) CreateBatchReader(ownerID, taskID uint, name string, dailyLimit int64) (*models.APIKey, string, error) {
+	if ownerID == 0 || taskID == 0 {
+		return nil, "", ErrAPIKeyInvalid
+	}
+	return s.createFor(&ownerID, name, dailyLimit, 0, nil, &taskID, models.APIKeyScope{})
+}
+
+func (s APIKeyService) createFor(ownerID *uint, name string, dailyLimit, totalLimit int64, expiresAt *time.Time, taskID *uint, scope models.APIKeyScope) (*models.APIKey, string, error) {
 	plain, prefix, err := GenerateAPIKey()
 	if err != nil {
 		return nil, "", err
@@ -94,15 +120,17 @@ func (s APIKeyService) CreateFor(ownerID *uint, name string, dailyLimit, totalLi
 	// KeyValue is intentionally left empty for new keys: only prefix + bcrypt hash
 	// are persisted. The plaintext is returned once to the create caller.
 	key := &models.APIKey{
-		OwnerID:    ownerID,
-		Name:       strings.TrimSpace(name),
-		KeyPrefix:  prefix,
-		KeyHash:    hash,
-		KeyValue:   "",
-		Enabled:    true,
-		DailyLimit: dailyLimit,
-		TotalLimit: totalLimit,
-		ExpiresAt:  expiresAt,
+		OwnerID:     ownerID,
+		BatchTaskID: taskID,
+		Scope:       scope,
+		Name:        strings.TrimSpace(name),
+		KeyPrefix:   prefix,
+		KeyHash:     hash,
+		KeyValue:    "",
+		Enabled:     true,
+		DailyLimit:  dailyLimit,
+		TotalLimit:  totalLimit,
+		ExpiresAt:   expiresAt,
 	}
 	if key.Name == "" {
 		key.Name = "default"
@@ -210,11 +238,16 @@ func UsageFor(key *models.APIKey) map[string]string {
 	if key == nil {
 		return nil
 	}
-	remainingToday, dailyUnlimited := remainingQuota(key.DailyLimit, key.UsedToday)
+	// 日桶在下次成功结算时才更新，跨日的拒绝回执也要按当前本地日展示。
+	usedToday := key.UsedToday
+	if key.LastUsedAt != nil && !localday.Same(*key.LastUsedAt, time.Now()) {
+		usedToday = 0
+	}
+	remainingToday, dailyUnlimited := remainingQuota(key.DailyLimit, usedToday)
 	remainingTotal, totalUnlimited := remainingQuota(key.TotalLimit, key.TotalUsed)
 	return map[string]string{
 		"daily_limit":     strconv.FormatInt(key.DailyLimit, 10),
-		"used_today":      strconv.FormatInt(key.UsedToday, 10),
+		"used_today":      strconv.FormatInt(usedToday, 10),
 		"remaining_today": remainingToday,
 		"daily_unlimited": strconv.FormatBool(dailyUnlimited),
 		"total_limit":     strconv.FormatInt(key.TotalLimit, 10),

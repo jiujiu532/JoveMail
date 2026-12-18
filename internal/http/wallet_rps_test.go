@@ -18,9 +18,6 @@ import (
 
 func walletRPSTestHandler(t *testing.T, db *gorm.DB) (*Handler, http.Handler) {
 	t.Helper()
-	if err := appdb.EnsurePublicSourceSettings(db); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := appdb.EnsureSystemMailPlaneSettings(db); err != nil {
 		t.Fatal(err)
 	}
@@ -37,13 +34,12 @@ func walletRPSTestHandler(t *testing.T, db *gorm.DB) (*Handler, http.Handler) {
 	engine := gin.New()
 	engine.Use(handler.loadSession())
 	engine.POST("/api/generate-email", handler.generateEmail)
-	engine.POST("/api/public-catalog/purchase", handler.purchasePublicCatalog)
 	engine.GET("/api/remote-mail", handler.listRemoteMail)
 	engine.GET("/api/remote-connections/:id/messages", handler.listRemoteMessages)
 	return handler, engine
 }
 
-func TestWalletRPSDomainDoesNotBlockPublic(t *testing.T) {
+func TestWalletRPSDomainDoesNotBlockAdvanced(t *testing.T) {
 	db := httpTestDB(t)
 	hash, err := auth.HashSecret("password123")
 	if err != nil {
@@ -53,7 +49,7 @@ func TestWalletRPSDomainDoesNotBlockPublic(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	plan := models.Plan{Code: "rps", Name: "rps", IsActive: true, QuotaJSON: `{"domain_rps":1,"public_rps":10,"public_box_daily":10,"public_box_total":10}`}
+	plan := models.Plan{Code: "rps", Name: "rps", IsActive: true, QuotaJSON: `{"domain_rps":1,"advanced_rps":1}`}
 	if err := db.Create(&plan).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -65,27 +61,32 @@ func TestWalletRPSDomainDoesNotBlockPublic(t *testing.T) {
 	if err := db.Create(&domain).Error; err != nil {
 		t.Fatal(err)
 	}
+	conn := models.RemoteConnection{
+		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "rps@example.test",
+		AccessMode: models.RemoteAccessModeSelfBound, Status: "ready",
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
 	handler, engine := walletRPSTestHandler(t, db)
 	headers := purchaseSessionHeaders(t, handler, user)
 	first := perform(engine, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "one", "domain": "wallet-rps.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "one", "domain": "wallet-rps.test",
 	}, headers)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first generate = %d %s", first.Code, first.Body.String())
 	}
 	second := perform(engine, http.MethodPost, "/api/generate-email", map[string]any{
-		"prefix": "two", "domain": "wallet-rps.test",
+		"terms_version": domainTermsVersion,
+		"prefix":        "two", "domain": "wallet-rps.test",
 	}, headers)
 	assertQuotaExhausted(t, second, "domain_rps")
 
-	srv := guerrillaMock(t, nil)
-	defer srv.Close()
-	setPublicSourceBaseURL(t, db, models.PublicSourceGuerrilla, srv.URL)
-	pub := perform(engine, http.MethodPost, "/api/public-catalog/purchase", map[string]any{
-		"source_id": models.PublicSourceGuerrilla, "count": 1, "ttl_hours": 0, "credential": "none",
-	}, headers)
-	if pub.Code != http.StatusCreated {
-		t.Fatalf("public purchase after domain RPS = %d %s", pub.Code, pub.Body.String())
+	path := "/api/remote-connections/" + strconv.FormatUint(uint64(conn.ID), 10) + "/messages?family=outlook"
+	read := perform(engine, http.MethodGet, path, nil, headers)
+	if read.Code != http.StatusOK {
+		t.Fatalf("advanced read after domain RPS = %d %s", read.Code, read.Body.String())
 	}
 }
 

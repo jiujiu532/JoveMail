@@ -15,7 +15,6 @@ import (
 	"jovemail/internal/config"
 	"jovemail/internal/models"
 	"jovemail/internal/observability"
-	"jovemail/internal/quota"
 	"jovemail/internal/ratelimit"
 
 	"github.com/gin-gonic/gin"
@@ -84,10 +83,19 @@ func (h *Handler) loadSession() gin.HandlerFunc {
 
 func (h *Handler) optionalAPIKey() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// 未匹配路由也会经过全局中间件，交给 NoRoute 返回 404，不能扣调用额度。
+		if c.FullPath() == "" {
+			c.Next()
+			return
+		}
 		// These paths are intentionally outside API-key automation. Ignore any
 		// X-API-Key header so public docs/share reads and Web Console session
 		// routes do not consume API-key quota or create APIUsageLog rows.
-		if isPublicDocsPath(c.Request.URL.Path) || isPublicBrandIconPath(c.Request.URL.Path) || isPublicSharedPath(c.Request.URL.Path) || isSessionOnlyWebPath(c.Request.URL.Path) || isSessionOnlyManagementPath(c.Request.URL.Path) {
+		if strings.HasPrefix(c.FullPath(), "/api/batch-tasks") && c.FullPath() != batchResultsPath {
+			c.Next()
+			return
+		}
+		if unmeteredPath(c.FullPath()) || isPublicDocsPath(c.Request.URL.Path) || isPublicBrandIconPath(c.Request.URL.Path) || isPublicSharedPath(c.Request.URL.Path) || isSessionOnlyWebPath(c.Request.URL.Path) || isSessionOnlyManagementPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}
@@ -106,7 +114,7 @@ func (h *Handler) optionalAPIKey() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		c.Next()
+		h.meteredRequest(c)
 	}
 }
 
@@ -163,11 +171,7 @@ func isSessionOnlyStatsPath(path string) bool {
 }
 
 func isSessionOnlyMailPlanePath(path string) bool {
-	if path == "/api/mail-planes" || path == "/api/advanced-catalog" || path == "/api/advanced-catalog/purchase" {
-		return true
-	}
-	// 源目录与用户密钥是控制台会话面；购买/代取走 actor，不要拦 API Key。
-	return path == "/api/public-sources" || strings.HasPrefix(path, "/api/public-sources/")
+	return path == "/api/mail-planes" || path == "/api/advanced-catalog" || path == "/api/advanced-catalog/purchase"
 }
 
 func isSessionOnlyDomainPath(path string) bool {
@@ -197,6 +201,7 @@ func isSessionOnlyManagementPath(path string) bool {
 	for _, prefix := range []string{
 		"/api/webhooks",
 		"/api/share-links",
+		"/api/extractor-rules",
 		"/api/api-keys",
 		"/api/admin",
 		// DNS provider credentials stay on /api/dns-* (OpenAPI + AuthSession) but
@@ -256,53 +261,18 @@ func (h *Handler) authenticateAPIKeyRequest(c *gin.Context, plain string) bool {
 		fail(c, status, err.Error())
 		return false
 	}
+	if !allowedKeyOperation(c, key) {
+		fail(c, http.StatusForbidden, "operation not delegated to this api key")
+		return false
+	}
 	if key.OwnerID != nil {
 		var owner models.User
 		if err := h.DB.First(&owner, "id = ? AND enabled = ?", *key.OwnerID, true).Error; err != nil {
 			fail(c, http.StatusForbidden, "api key owner disabled or not found")
 			return false
 		}
-		// Key 通道同样累加用户级月桶（不自查 daily/total，避免双计）；admin 属主豁免。
-		if owner.Role != models.UserRoleAdmin {
-			if err := quota.ConsumeAPIKeyMonthly(h.DB, owner.ID, 1); err != nil {
-				var disabled *quota.ErrUserDisabled
-				if errors.As(err, &disabled) {
-					fail(c, http.StatusForbidden, "user disabled")
-					return false
-				}
-				var exhausted *quota.ErrQuotaExhausted
-				if errors.As(err, &exhausted) {
-					failQuota(c, exhausted)
-					return false
-				}
-				fail(c, http.StatusInternalServerError, err.Error())
-				return false
-			}
-		}
 		c.Set(apiKeyUserContext, &owner)
 	}
-	if err := h.APIKeys.Consume(key); err != nil {
-		status := http.StatusTooManyRequests
-		if errors.Is(err, auth.ErrAPIKeyDisabled) || errors.Is(err, auth.ErrAPIKeyExpired) {
-			status = http.StatusForbidden
-		} else if errors.Is(err, auth.ErrAPIKeyMissing) || errors.Is(err, auth.ErrAPIKeyInvalid) {
-			status = http.StatusUnauthorized
-		}
-		fail(c, status, err.Error())
-		return false
-	}
-	var ownerID *uint
-	if key.OwnerID != nil {
-		ownerID = key.OwnerID
-	}
-	h.DB.Create(&models.APIUsageLog{
-		APIKeyID:  &key.ID,
-		UserID:    ownerID,
-		Path:      c.Request.URL.Path,
-		Method:    c.Request.Method,
-		IP:        c.ClientIP(),
-		UserAgent: c.Request.UserAgent(),
-	})
 	c.Set(apiKeyContext, key)
 	return true
 }
@@ -555,11 +525,8 @@ func rateLimitRoute(c *gin.Context) string {
 }
 
 func (h *Handler) requireAdmin(c *gin.Context) bool {
-	if user := currentUser(c); user != nil && user.Role == models.UserRoleAdmin {
-		return true
-	}
-	apiRouteNotFound(c)
-	return false
+	_, ok := h.requireAdminSession(c)
+	return ok
 }
 
 func (h *Handler) requireSameOriginSessionRead(c *gin.Context) bool {
@@ -572,7 +539,7 @@ func (h *Handler) requireSameOriginSessionRead(c *gin.Context) bool {
 
 func (h *Handler) requireAdminSession(c *gin.Context) (*models.User, bool) {
 	user := currentUser(c)
-	if user != nil && user.Role == models.UserRoleAdmin {
+	if currentAPIKey(c) == nil && canManageRoute(user, c.Request.Method, c.FullPath()) {
 		return user, true
 	}
 	apiRouteNotFound(c)
@@ -605,56 +572,6 @@ func currentUser(c *gin.Context) *models.User {
 	}
 	user, _ := value.(*models.User)
 	return user
-}
-
-func (h *Handler) consumeUserQuota(c *gin.Context) bool {
-	user := currentUser(c)
-	if user == nil || user.Role == models.UserRoleAdmin {
-		return true
-	}
-	// 单条条件 UPDATE 原子消费日额度（plan/override + 遗留 DailyLimit 折算）、
-	// 月桶（month_used/month_key）与遗留总量额度；超限返回结构化 429 信封。
-	if err := quota.Consume(h.DB, user.ID, quota.DimAPICallDaily, 1); err != nil {
-		var disabled *quota.ErrUserDisabled
-		if errors.As(err, &disabled) {
-			fail(c, http.StatusForbidden, "user disabled")
-			return false
-		}
-		var exhausted *quota.ErrQuotaExhausted
-		if errors.As(err, &exhausted) {
-			failQuota(c, exhausted)
-			return false
-		}
-		fail(c, http.StatusInternalServerError, err.Error())
-		return false
-	}
-	if err := h.DB.First(user, "id = ?", user.ID).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return false
-	}
-	userID := user.ID
-	path := c.Request.URL.Path
-	method := c.Request.Method
-	ip := c.ClientIP()
-	userAgent := c.Request.UserAgent()
-	reqID := requestID(c)
-	go func() {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				slog.Error("api usage log panic", "user_id", userID, "path", path, "method", method, "panic", recovered, "request_id", reqID)
-			}
-		}()
-		if err := h.DB.Create(&models.APIUsageLog{
-			UserID:    &userID,
-			Path:      path,
-			Method:    method,
-			IP:        ip,
-			UserAgent: userAgent,
-		}).Error; err != nil {
-			slog.Warn("api usage log failed", "user_id", userID, "path", path, "method", method, "error", err, "request_id", reqID)
-		}
-	}()
-	return true
 }
 
 func currentAPIKey(c *gin.Context) *models.APIKey {

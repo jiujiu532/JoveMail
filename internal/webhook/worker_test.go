@@ -12,6 +12,7 @@ import (
 
 	"jovemail/internal/config"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -279,7 +280,7 @@ func TestEnqueueMessageDisabledByConfig(t *testing.T) {
 }
 
 // TestEnqueueMessageSkipsWhenDailyQuotaExhausted 验证后台 enqueue 无法回 429 时
-// 的执法形态：跳过投递、不报错（绝不阻断收信），admin 属主豁免。
+// 的执法形态：跳过投递、不报错（绝不阻断收信），仅 Root 豁免。
 func TestEnqueueMessageSkipsWhenDailyQuotaExhausted(t *testing.T) {
 	db := webhookTestDB(t)
 	plan := models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"webhook_deliveries_daily":1}`}
@@ -321,28 +322,123 @@ func TestEnqueueMessageSkipsWhenDailyQuotaExhausted(t *testing.T) {
 		t.Fatalf("deliveries created = %d, want 0 when daily quota exhausted", count)
 	}
 
-	// admin 属主豁免：同额度配置下照常入队。
-	admin := createWebhookTestUser(t, db, "quota-admin@example.test")
-	if err := db.Model(&models.User{}).Where("id = ?", admin.ID).Updates(map[string]any{
-		"role": models.UserRoleAdmin,
-	}).Error; err != nil {
+	// 管理员同样受限，只有启用的 Root 可超出额度。
+	for _, tc := range []struct {
+		label string
+		root  bool
+		want  int64
+	}{{"admin", false, 1}, {"root", true, 2}} {
+		account := models.User{Email: tc.label + "@example.test", Role: models.UserRoleAdmin, Enabled: true, IsRoot: tc.root}
+		if err := db.Create(&account).Error; err != nil {
+			t.Fatal(err)
+		}
+		domain := createWebhookTestDomain(t, db, tc.label+".test", models.DomainModePrivate, &account.ID)
+		createWebhookTestEndpoint(t, db, account.ID, "https://example.test/hook", "")
+		for _, suffix := range []string{"-one", "-two"} {
+			msg := createWebhookTestMessage(t, db, tc.label+suffix, "demo@"+domain.Domain, domain)
+			msg.OwnerID = &account.ID
+			if err := EnqueueMessage(db, config.Config{WebhooksEnabled: true}, msg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var count int64
+		if err := db.Model(&models.WebhookDelivery{}).Where("owner_id = ?", account.ID).Count(&count).Error; err != nil || count != tc.want {
+			t.Fatalf("%s deliveries=%d want %d: %v", tc.label, count, tc.want, err)
+		}
+	}
+}
+
+func TestWebhookQuotaCountsOnlyInsertedDeliveries(t *testing.T) {
+	db := webhookTestDB(t)
+	owner := createWebhookTestUser(t, db, "fanout@example.test")
+	limit := models.UserQuotaOverride{UserID: owner.ID, Dimension: "webhook_deliveries_daily", Limit: 1}
+	if err := db.Create(&limit).Error; err != nil {
 		t.Fatal(err)
 	}
-	adminDomain := createWebhookTestDomain(t, db, "quota-admin.test", models.DomainModePrivate, &admin.ID)
-	createWebhookTestEndpointForOwner(t, db, admin.ID, "https://example.com/admin-hook", "secret", models.WebhookScopeAll, nil, nil)
-	adminMsg := createWebhookTestMessage(t, db, "msg-quota-admin", "demo@quota-admin.test", adminDomain)
-	if err := db.Model(&adminMsg).Update("owner_id", admin.ID).Error; err != nil {
+	domain := createWebhookTestDomain(t, db, "fanout.test", models.DomainModePrivate, &owner.ID)
+	msg := createWebhookTestMessage(t, db, "fanout", "in@fanout.test", domain)
+	msg.OwnerID = &owner.ID
+	first := createWebhookTestEndpoint(t, db, owner.ID, "https://example.test/one", "")
+	second := createWebhookTestEndpoint(t, db, owner.ID, "https://example.test/two", "")
+	for _, endpoint := range []models.WebhookEndpoint{first, second} {
+		// 第一次只够投递第一个端点。额度提高后重放，去重命中不得占用剩下的名额。
+		if endpoint.ID == second.ID {
+			if err := db.Model(&limit).Update("quota_limit", 2).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			return EnqueueMessage(tx, config.Config{WebhooksEnabled: true}, msg)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if row, err := EnqueueTestDelivery(db, first, time.Now()); row != nil || err == nil {
+			t.Error("test delivery bypassed the daily limit")
+		}
+		var rows []models.WebhookDelivery
+		if err := db.Order("endpoint_id").Find(&rows).Error; err != nil || len(rows) != int(limit.Limit) || rows[len(rows)-1].EndpointID != endpoint.ID {
+			t.Fatalf("deliveries = %d, want %d ending with endpoint %d: %v", len(rows), limit.Limit, endpoint.ID, err)
+		}
+	}
+}
+
+func TestWebhookQuotaConcurrentInboundAndTest(t *testing.T) {
+	db := webhookTestDB(t)
+	pool, err := db.DB()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := EnqueueMessage(db, config.Config{WebhooksEnabled: true}, adminMsg); err != nil {
+	// 与站点 SQLite 的单连接配置一致，两个请求同时争用同一个剩余名额。
+	pool.SetMaxOpenConns(1)
+	owner := createWebhookTestUser(t, db, "concurrent@example.test")
+	if err := db.Create(&models.UserQuotaOverride{UserID: owner.ID, Dimension: string(quota.DimWebhookDeliveriesDaily), Limit: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
-	var adminCount int64
-	if err := db.Model(&models.WebhookDelivery{}).Where("owner_id = ?", admin.ID).Count(&adminCount).Error; err != nil {
+	domain := createWebhookTestDomain(t, db, "parallel.test", models.DomainModePrivate, &owner.ID)
+	endpoint := createWebhookTestEndpoint(t, db, owner.ID, "https://example.test/parallel", "")
+	msg := createWebhookTestMessage(t, db, "parallel", "in@parallel.test", domain)
+	msg.OwnerID = &owner.ID
+	start := make(chan struct{})
+	inbound, test := make(chan error, 1), make(chan error, 1)
+	go func() { <-start; inbound <- EnqueueMessage(db, config.Config{WebhooksEnabled: true}, msg) }()
+	go func() { <-start; _, err := EnqueueTestDelivery(db, endpoint, time.Now()); test <- err }()
+	close(start)
+	if err := <-inbound; err != nil {
 		t.Fatal(err)
 	}
-	if adminCount != 1 {
-		t.Fatalf("admin deliveries = %d, want 1 (admin exempt)", adminCount)
+	testErr := <-test
+	var rows []models.WebhookDelivery
+	if err := db.Find(&rows).Error; err != nil || len(rows) != 1 {
+		t.Fatalf("deliveries=%d: %v", len(rows), err)
+	}
+	if rows[0].EventType == models.WebhookEventMessageReceived && !quota.IsQuotaExhausted(testErr) || rows[0].EventType == models.WebhookEventEndpointTest && testErr != nil {
+		t.Fatalf("event=%s test error=%v", rows[0].EventType, testErr)
+	}
+}
+
+func TestWebhookQuotaUnavailablePreservesReceipt(t *testing.T) {
+	db := webhookTestDB(t)
+	owner := createWebhookTestUser(t, db, "unavailable@example.test")
+	if err := db.Create(&models.Plan{Code: models.PlanCodeFree, QuotaJSON: "invalid"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	domain := createWebhookTestDomain(t, db, "unavailable.test", models.DomainModePrivate, &owner.ID)
+	createWebhookTestEndpoint(t, db, owner.ID, "https://example.test/unavailable", "")
+	msg := createWebhookTestMessage(t, db, "unavailable", "in@unavailable.test", domain)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&msg).Update("owner_id", owner.ID).Error; err != nil {
+			return err
+		}
+		return EnqueueMessage(tx, config.Config{WebhooksEnabled: true}, msg)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&models.Message{}).Where("id = ? AND owner_id = ?", msg.ID, owner.ID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("messages=%d: %v", count, err)
+	}
+	if err := db.Model(&models.WebhookDelivery{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("deliveries=%d: %v", count, err)
 	}
 }
 
@@ -561,14 +657,14 @@ func createWebhookTestDelivery(t *testing.T, db *gorm.DB, endpoint models.Webhoo
 	return delivery
 }
 
-func TestEnqueueMessageSkipsPublicMailboxMessages(t *testing.T) {
+func TestEnqueueMessageSkipsRemoteMessages(t *testing.T) {
 	db := webhookTestDB(t)
 	_ = createWebhookTestEndpoint(t, db, 1, "https://example.com/hook", "super-secret")
 	ownerID := uint(1)
-	boxID := uint(9)
+	connectionID := uint(9)
 	msg := models.Message{
-		ID: "public-webhook-skip", OwnerID: &ownerID, PublicMailboxID: &boxID,
-		Recipient: "temp@guerrillamail.com", Subject: "hi",
+		ID: "remote-webhook-skip", OwnerID: &ownerID, RemoteConnectionID: &connectionID,
+		Recipient: "remote@example.test", Subject: "hi",
 	}
 	if err := EnqueueMessage(db, config.Config{WebhooksEnabled: true}, msg); err != nil {
 		t.Fatal(err)

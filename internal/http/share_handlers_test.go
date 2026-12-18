@@ -706,6 +706,7 @@ func TestGenerateEmailMailboxSharePublicAccessAndDeletion(t *testing.T) {
 	db := httpTestDB(t)
 	owner := createShareTestUser(t, db, "mailbox-share-owner@example.test")
 	domain := createShareTestDomain(t, db, "generate-share.test", models.DomainModePrivate, &owner.ID)
+	seedDomainConsent(t, db, owner.ID)
 	_, plainAPIKey, err := (auth.APIKeyService{DB: db}).CreateFor(&owner.ID, "mailbox-share", 100, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -970,8 +971,8 @@ func ensureShareTestInstalled(t *testing.T, db *gorm.DB) {
 	admin := models.User{
 		Email:        "admin@example.test",
 		PasswordHash: hash,
-		Role:         models.UserRoleAdmin,
-		Enabled:      true,
+		Role:         models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminShares, models.AdminWebhooks},
+		Enabled: true,
 	}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)

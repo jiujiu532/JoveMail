@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -36,7 +37,7 @@ func EnqueueMessage(db *gorm.DB, cfg config.Config, msg models.Message) error {
 	if !cfg.WebhooksEnabled {
 		return nil
 	}
-	if msg.PublicMailboxID != nil {
+	if msg.RemoteConnectionID != nil {
 		return nil
 	}
 	owner, exists, err := messagekit.OwnerForMessage(db, msg)
@@ -62,32 +63,49 @@ func EnqueueMessage(db *gorm.DB, cfg config.Config, msg models.Message) error {
 		Find(&endpoints).Error; err != nil {
 		return err
 	}
-	if len(endpoints) > 0 {
-		exhausted, eff, err := deliveriesQuotaExhausted(db, owner.OwnerID)
-		if err != nil || exhausted {
-			// 后台 enqueue 无法回 429：超限或不可确认时跳过投递，绝不阻断收信。
-			slog.Warn("webhook deliveries skipped by quota",
-				"owner_id", owner.OwnerID,
-				"used", eff.Used,
-				"limit", eff.Limit,
-				"error", err,
-			)
-			return nil
-		}
+	if len(endpoints) == 0 {
+		return nil
 	}
-	now := time.Now().UTC()
-	for _, endpoint := range endpoints {
-		if !endpointIncludesEvent(endpoint, models.WebhookEventMessageReceived) || !endpointMatchesOwnerScope(endpoint, owner) {
-			continue
-		}
-		if err := createDelivery(db, endpoint, models.WebhookEventMessageReceived, msg.ID, string(raw), now); err != nil {
+	// 使用嵌套事务隔离配额查询失败，避免外层收信事务因数据库错误而失效。
+	var quotaErr error
+	err = db.Transaction(func(tx *gorm.DB) error {
+		eff, err := deliveryQuota(tx, owner.OwnerID)
+		if err != nil {
+			quotaErr = err
 			return err
 		}
+		now := time.Now().UTC()
+		for _, endpoint := range endpoints {
+			if eff.Limit > 0 && eff.Remaining <= 0 {
+				break
+			}
+			if !endpointIncludesEvent(endpoint, models.WebhookEventMessageReceived) || !endpointMatchesOwnerScope(endpoint, owner) {
+				continue
+			}
+			inserted, err := createDelivery(tx, endpoint, models.WebhookEventMessageReceived, msg.ID, string(raw), now)
+			if err != nil {
+				return err
+			}
+			// 命中去重键时没有新增记录，余量可供后续端点使用。
+			if eff.Limit > 0 {
+				eff.Remaining -= inserted
+			}
+		}
+		return nil
+	})
+	if quotaErr != nil {
+		slog.Warn("webhook deliveries skipped: quota unavailable", "owner_id", owner.OwnerID)
+		return nil
 	}
-	return nil
+	return err
 }
 
+var ErrEndpointDisabled = errors.New("endpoint disabled")
+
 func EnqueueTestDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, now time.Time) (*models.WebhookDelivery, error) {
+	if !endpoint.Enabled || endpoint.DisabledAt != nil || endpoint.DeletedAt.Valid {
+		return nil, ErrEndpointDisabled
+	}
 	payload := TestPayload{
 		Event:      models.WebhookEventEndpointTest,
 		EndpointID: endpoint.ID,
@@ -108,13 +126,34 @@ func EnqueueTestDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, now time.
 		MaxAttempts:   defaultMaxAttempts,
 		NextAttemptAt: ptrTime(now.UTC()),
 	}
-	if err := db.Create(delivery).Error; err != nil {
+	// 请求中的端点可能已过时，入队前核对当前状态，并与停用写入串行。
+	err = db.Transaction(func(tx *gorm.DB) error {
+		eff, err := deliveryQuota(tx, endpoint.OwnerID)
+		if err != nil {
+			return err
+		}
+		var active models.WebhookEndpoint
+		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Where("id = ? AND owner_id = ? AND enabled = ? AND disabled_at IS NULL", endpoint.ID, endpoint.OwnerID, true).
+			First(&active).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrEndpointDisabled
+		}
+		if err != nil {
+			return err
+		}
+		if err := quota.CheckRemaining(eff.Dimension, eff.Limit, eff.Used, 1, eff.ResetAt); err != nil {
+			return err
+		}
+		return tx.Create(delivery).Error
+	})
+	if err != nil {
 		return nil, err
 	}
 	return delivery, nil
 }
 
-func createDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, eventType, messageID, payloadJSON string, now time.Time) error {
+func createDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, eventType, messageID, payloadJSON string, now time.Time) (int64, error) {
 	delivery := models.WebhookDelivery{
 		ID:            uuid.NewString(),
 		EndpointID:    endpoint.ID,
@@ -127,28 +166,20 @@ func createDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, eventType, mes
 		MaxAttempts:   defaultMaxAttempts,
 		NextAttemptAt: ptrTime(now),
 	}
-	return db.Clauses(clause.OnConflict{
+	result := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "dedup_key"}},
 		DoNothing: true,
-	}).Create(&delivery).Error
+	}).Create(&delivery)
+	return result.RowsAffected, result.Error
 }
 
-// deliveriesQuotaExhausted 报告属主今日投递额度是否已用尽（webhook_deliveries_daily）。
-// admin 属主豁免；属主行或配额解析失败按「不可确认」处理（exhausted=true）。
-func deliveriesQuotaExhausted(db *gorm.DB, ownerID uint) (bool, quota.Effective, error) {
-	zero := quota.Effective{}
-	var owner models.User
-	if err := db.Select("id, role").First(&owner, "id = ?", ownerID).Error; err != nil {
-		return true, zero, err
+// 入站与测试投递共用属主锁，直到新增的投递记录提交后才释放。
+func deliveryQuota(tx *gorm.DB, ownerID uint) (quota.Effective, error) {
+	owner, err := quota.BilledUser(tx, ownerID)
+	if err != nil || quota.IsRoot(owner) {
+		return quota.Effective{}, err
 	}
-	if owner.Role == models.UserRoleAdmin {
-		return false, zero, nil
-	}
-	eff, err := quota.ResolveDimension(db, ownerID, quota.DimWebhookDeliveriesDaily)
-	if err != nil {
-		return true, zero, err
-	}
-	return eff.Limit > 0 && eff.Remaining <= 0, eff, nil
+	return quota.ResolveDimension(tx, ownerID, quota.DimWebhookDeliveriesDaily)
 }
 
 func endpointMatchesOwnerScope(endpoint models.WebhookEndpoint, owner messagekit.OwnerInfo) bool {

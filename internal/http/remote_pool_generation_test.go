@@ -25,6 +25,7 @@ func poolGenerationSeedMessage(t *testing.T, h *Handler, conn *models.RemoteConn
 		Recipient: conn.Address, RecipientLocal: "pool", RecipientDomain: "gmail.com", RootDomain: "gmail.com",
 		FromAddress: "s@example.test", Subject: "gen-" + strconv.FormatUint(uint64(assignment.Generation), 10),
 		ProviderMessageKey: "gmail:" + id,
+		HeadersJSON:        `{"x-jovemail-received-at":["` + assignment.AssignedAt.UTC().Format(models.RemoteReceiptFormat) + `"]}`,
 	}
 	if err := h.DB.Create(&msg).Error; err != nil {
 		t.Fatal(err)
@@ -92,7 +93,7 @@ func TestPoolGenerationRotationHidesPreviousMessages(t *testing.T) {
 	if err := handler.DB.Create(other).Error; err != nil {
 		t.Fatal(err)
 	}
-	gen2, err := pool.Assign(poolRow.ID, conn.ID, other.ID)
+	gen2, err := pool.Assign(poolRow.ID, conn.ID, other.ID, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestPoolLiveClaimNewGenerationNotBlockedByOldClaim(t *testing.T) {
 	if err := handler.DB.Create(other).Error; err != nil {
 		t.Fatal(err)
 	}
-	gen2, err := pool.Assign(poolRow.ID, conn.ID, other.ID)
+	gen2, err := pool.Assign(poolRow.ID, conn.ID, other.ID, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,5 +193,43 @@ func TestPoolRevokedAssigneeListEmpty(t *testing.T) {
 	handler.listRemoteMessages(context)
 	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "connection not found") {
 		t.Fatalf("revoked assignee status/body=%d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestPoolSameActorNewLeaseNeverInheritsMail(t *testing.T) {
+	h, owner, user := newRemoteHandlerTest(t)
+	conn, first := seedAssignedPoolConnection(t, h, owner, user, models.RemoteConnection{ProviderKind: "gmail_imap", Address: "rerent@example.test"}, 1)
+	old := poolGenerationSeedMessage(t, h, &conn, &first, user.ID, "first")
+	svc := remotepool.NewService(h.DB)
+	if err := svc.Return(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	leases, err := svc.AssignManyFor(user.ID, models.RemoteFamilyGmail, 1, time.Hour)
+	if err != nil || len(leases) != 1 || leases[0].RemoteConnectionID != conn.ID || leases[0].ID == first.ID || leases[0].Generation == first.Generation {
+		t.Fatalf("same-address reallocation failed: %v", err)
+	}
+	second := leases[0]
+	gap := poolGenerationSeedMessage(t, h, &conn, &second, user.ID, "gap")
+	before := second.AssignedAt.Add(-time.Nanosecond).UTC().Format(models.RemoteReceiptFormat)
+	if err := h.DB.Model(&gap).Update("headers_json", `{"x-jovemail-received-at":["`+before+`"]}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	current := poolGenerationSeedMessage(t, h, &conn, &second, user.ID, "second")
+	if ids := poolGenerationListMessages(t, h, user, conn.ID); len(ids) != 1 || ids[0] != current.ID {
+		t.Fatalf("new lease list=%v", ids)
+	}
+	for _, read := range []func(*gin.Context){h.getRemoteMessage, h.getRemoteMailMessage} {
+		for _, id := range []string{old.ID, gap.ID} {
+			ctx, w := remoteContext(http.MethodGet, "/?family=gmail", nil, user)
+			ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(int(conn.ID))}, {Key: "message_id", Value: id}}
+			read(ctx)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("read %s after reallocation: status=%d", id, w.Code)
+			}
+		}
+	}
+	var remaining int64
+	if err := h.DB.Model(&models.Message{}).Where("remote_connection_id = ?", conn.ID).Count(&remaining).Error; err != nil || remaining != 3 {
+		t.Fatalf("retained=%d err=%v", remaining, err)
 	}
 }

@@ -64,7 +64,8 @@ func (e *GraphTokenError) Error() string {
 }
 
 type graphMessageList struct {
-	Value []graphMessage `json:"value"`
+	Value    []graphMessage `json:"value"`
+	NextLink string         `json:"@odata.nextLink"`
 }
 
 type graphMessage struct {
@@ -164,7 +165,23 @@ func graphFolderPath(folder string) string {
 	}
 }
 
+// Graph 可将同一个已知文件夹写成 mailFolders('inbox') 或 mailFolders/inbox。
+func graphContinuationMatches(next, folder string) bool {
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "graph.microsoft.com") || u.User != nil || u.Fragment != "" || u.RawQuery == "" {
+		return false
+	}
+	path := "/v1.0" + graphFolderPath(folder)
+	slashPath := strings.Replace(strings.Replace(path, "('", "/", 1), "')", "", 1)
+	return strings.EqualFold(u.Path, path) || strings.EqualFold(u.Path, slashPath)
+}
+
 func (c *GraphClient) ListMessagesQuery(ctx context.Context, accessToken string, query GraphListQuery) ([]graphMessage, error) {
+	page, err := c.listMessagePage(ctx, accessToken, query, "")
+	return page.Value, err
+}
+
+func (c *GraphClient) listMessagePage(ctx context.Context, accessToken string, query GraphListQuery, next string) (graphMessageList, error) {
 	top := query.Top
 	if top <= 0 {
 		top = 25
@@ -202,9 +219,16 @@ func (c *GraphClient) ListMessagesQuery(ctx context.Context, accessToken string,
 	}
 
 	endpoint := "https://graph.microsoft.com/v1.0" + graphFolderPath(query.Folder) + "?" + params.Encode()
+	if next != "" {
+		// 仅接受同一 Graph 文件夹的续页地址，不能将认证头发往其他目标。
+		if !graphContinuationMatches(next, query.Folder) {
+			return graphMessageList{}, ErrIncompletePage
+		}
+		endpoint = next
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return graphMessageList{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	if params.Get("$search") != "" {
@@ -212,18 +236,36 @@ func (c *GraphClient) ListMessagesQuery(ctx context.Context, accessToken string,
 	}
 	resp, err := c.client().Do(req)
 	if err != nil {
-		return nil, err
+		return graphMessageList{}, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := readGraphBody(resp.Body, 4<<20)
+	if err != nil {
+		return graphMessageList{}, err
+	}
 	if resp.StatusCode >= 300 {
-		return nil, &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph list"}
+		return graphMessageList{}, &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph list"}
 	}
 	var list graphMessageList
 	if err := json.Unmarshal(raw, &list); err != nil {
+		return graphMessageList{}, err
+	}
+	if list.Value == nil {
+		return graphMessageList{}, ErrIncompletePage
+	}
+	return list, nil
+}
+
+// 超限或中断不能当作完整附件、原文或成功的空列表。
+func readGraphBody(r io.Reader, limit int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
 		return nil, err
 	}
-	return list.Value, nil
+	if int64(len(raw)) > limit {
+		return nil, ErrIncompletePage
+	}
+	return raw, nil
 }
 
 func escapeOData(value string) string {
@@ -257,7 +299,10 @@ func (c *GraphClient) ListMessageAttachments(ctx context.Context, accessToken, m
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	raw, err := readGraphBody(resp.Body, 2<<20)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode >= 300 {
 		return nil, &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph attachments"}
 	}
@@ -281,7 +326,10 @@ func (c *GraphClient) GetMessageAttachmentBytes(ctx context.Context, accessToken
 		return nil, "", "", err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw, err := readGraphBody(resp.Body, 8<<20)
+	if err != nil {
+		return nil, "", "", err
+	}
 	if resp.StatusCode >= 300 {
 		return nil, "", "", &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph attachment"}
 	}
@@ -353,9 +401,43 @@ func (c *GraphClient) GetMessageMIME(ctx context.Context, accessToken, messageID
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 12<<20))
+	raw, err := readGraphBody(resp.Body, 12<<20)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode >= 300 {
 		return nil, &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph mime"}
 	}
 	return raw, nil
+}
+
+// 这里仅查服务端接收时间，不能用发件人 Date、客户端参数或本地导入时间替代。
+func (c *GraphClient) messageReceipt(ctx context.Context, token, id string) (time.Time, error) {
+	endpoint := "https://graph.microsoft.com/v1.0/me/messages/" + url.PathEscape(id) + "?$select=id,receivedDateTime"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer resp.Body.Close()
+	body, err := readGraphBody(resp.Body, 64<<10)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if resp.StatusCode >= 300 {
+		return time.Time{}, &GraphAPIError{StatusCode: resp.StatusCode, Op: "graph receipt", Body: string(body)}
+	}
+	var metadata graphMessage
+	if err := json.Unmarshal(body, &metadata); err != nil {
+		return time.Time{}, ErrIncompletePage
+	}
+	if metadata.ID != id {
+		return time.Time{}, nil
+	}
+	at, _ := time.Parse(time.RFC3339Nano, metadata.ReceivedDateTime)
+	return at, nil
 }

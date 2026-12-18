@@ -2,7 +2,6 @@ package billing
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
@@ -10,12 +9,11 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-var errOrderNotPayable = errors.New("billing: order is not in a payable state")
 
 // lateCallbackGrace 是过期单仍可被验签回调/对账复活开通的宽限窗口：
 // 用户在支付窗口末端付款、网关回调晚于过期时刻时避免钱货两失（review F1/C1）。
@@ -32,163 +30,181 @@ const (
 	FulfillSkipped
 )
 
-// FulfillOrder 回调开通入口：事务内条件 UPDATE（WHERE status='pending'，或 expired
-// 且仍在宽限窗口内）保证幂等，同事务落位用户套餐并入账 credit_ledger
-//（唯一索引 + ON CONFLICT DO NOTHING 双保险）。
-func FulfillOrder(database *gorm.DB, orderNo, providerTradeNo string) (models.Order, FulfillResult, error) {
+// 先查不可变的归属，再按账号、订单的固定顺序加锁，与建单、替单保持一致。
+func lockOrder(tx *gorm.DB, query string, arg any) (models.Order, error) {
+	var owner models.Order
+	if err := tx.Select("id", "user_id").First(&owner, query, arg).Error; err != nil {
+		return models.Order{}, err
+	}
+	if _, err := quota.BilledUser(tx, owner.UserID); err != nil {
+		return models.Order{}, err
+	}
 	var order models.Order
-	already := false
-	err := database.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&models.Order{}).
-			Where("order_no = ? AND (status = ? OR (status = ? AND expire_at > ?))",
-				orderNo, models.OrderStatusPending, models.OrderStatusExpired, time.Now().Add(-lateCallbackGrace)).
-			Updates(paidOrderUpdate(providerTradeNo))
-		if res.Error != nil {
-			return res.Error
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, "id = ? AND user_id = ?", owner.ID, owner.UserID).Error
+	return order, err
+}
+
+// FulfillOrder 仅接收已验签且已核对金额的易支付回调。
+func FulfillOrder(db *gorm.DB, orderNo, providerTradeNo string) (models.Order, FulfillResult, error) {
+	return fulfillAt(db, models.PaymentProviderEpay, orderNo, providerTradeNo, time.Now())
+}
+
+// ApproveManualOrder 人工核销仅受理已提交凭证的人工订单。
+func ApproveManualOrder(db *gorm.DB, orderID uint, providerTradeNo string) (models.Order, FulfillResult, error) {
+	return fulfillAt(db, models.PaymentProviderManual, orderID, providerTradeNo, time.Now())
+}
+
+func fulfillAt(db *gorm.DB, provider string, ref any, tradeNo string, now time.Time) (models.Order, FulfillResult, error) {
+	var order models.Order
+	result := FulfillSkipped
+	err := db.Transaction(func(tx *gorm.DB) error {
+		query := "order_no = ?"
+		if provider == models.PaymentProviderManual {
+			query = "id = ?"
 		}
-		if res.RowsAffected == 0 {
-			if err := tx.First(&order, "order_no = ?", orderNo).Error; err != nil {
-				return err
-			}
-			already = order.Status == models.OrderStatusPaid
-			if !already {
-				return errOrderNotPayable
-			}
-			return nil
-		}
-		if err := tx.First(&order, "order_no = ?", orderNo).Error; err != nil {
+		var err error
+		order, err = lockOrder(tx, query, ref)
+		if err != nil || order.Provider != provider {
 			return err
 		}
-		return applyFulfillment(tx, &order)
-	})
-	return resolveFulfillResult(order, already, err)
-}
-
-// ApproveManualOrder admin 人工核销：manual_review → paid → 同一套开通事务。
-func ApproveManualOrder(database *gorm.DB, orderID uint, providerTradeNo string) (models.Order, FulfillResult, error) {
-	var order models.Order
-	already := false
-	err := database.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&models.Order{}).
-			Where("id = ? AND status = ?", orderID, models.OrderStatusManualReview).
-			Updates(paidOrderUpdate(providerTradeNo))
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			if err := tx.First(&order, orderID).Error; err != nil {
-				return err
-			}
-			already = order.Status == models.OrderStatusPaid
-			if !already {
-				return errOrderNotPayable
-			}
+		if order.Status == models.OrderStatusPaid {
+			result = FulfillAlready
 			return nil
 		}
-		if err := tx.First(&order, orderID).Error; err != nil {
+		switch provider {
+		case models.PaymentProviderManual:
+			if order.Status != models.OrderStatusManualReview {
+				return nil
+			}
+		case models.PaymentProviderEpay:
+			if (order.Status != models.OrderStatusPending && order.Status != models.OrderStatusExpired) || !order.ExpireAt.After(now.Add(-lateCallbackGrace)) {
+				return nil
+			}
+		default:
+			return ErrInvalidAmount
+		}
+		changes := map[string]any{"status": models.OrderStatusPaid, "paid_at": now, "updated_at": now}
+		if tradeNo != "" {
+			changes["provider_trade_no"] = tradeNo
+		}
+		res := tx.Model(&order).Where("provider = ? AND status = ?", provider, order.Status).Updates(changes)
+		if res.Error != nil || res.RowsAffected != 1 {
+			return res.Error
+		}
+		if err := applyFulfillment(tx, &order, now); err != nil {
 			return err
 		}
-		return applyFulfillment(tx, &order)
+		result = FulfillNew
+		return nil
 	})
-	return resolveFulfillResult(order, already, err)
-}
-
-func paidOrderUpdate(providerTradeNo string) map[string]interface{} {
-	now := time.Now()
-	updates := map[string]interface{}{
-		"status":     models.OrderStatusPaid,
-		"paid_at":    now,
-		"updated_at": now,
-	}
-	if providerTradeNo != "" {
-		updates["provider_trade_no"] = providerTradeNo
-	}
-	return updates
-}
-
-func resolveFulfillResult(order models.Order, already bool, err error) (models.Order, FulfillResult, error) {
-	switch {
-	case errors.Is(err, errOrderNotPayable):
-		return order, FulfillSkipped, nil
-	case err != nil:
+	if err != nil {
 		return models.Order{}, FulfillSkipped, err
-	case already:
-		return order, FulfillAlready, nil
-	default:
-		return order, FulfillNew, nil
 	}
+	return order, result, nil
 }
 
-func applyFulfillment(tx *gorm.DB, order *models.Order) error {
-	now := time.Now()
-	if order.PlanID == 0 {
-		return fmt.Errorf("billing: order %s has no plan", order.OrderNo)
+func applyFulfillment(tx *gorm.DB, order *models.Order, now time.Time) error {
+	if order.AmountCents <= 0 {
+		return ErrInvalidAmount
 	}
-	var plan models.Plan
-	if err := tx.First(&plan, order.PlanID).Error; err != nil {
+	if order.Kind == "topup" {
+		if order.PlanID != 0 || (order.Provider != models.PaymentProviderManual && order.Provider != models.PaymentProviderEpay) {
+			return ErrInvalidAmount
+		}
+		if _, err := quota.BilledUser(tx, order.UserID); err != nil {
+			return err
+		}
+		return post(tx, models.CreditLedger{UserID: order.UserID, OrderID: order.ID, Reason: "topup", RefID: order.OrderNo, DeltaCents: order.AmountCents, CreatedAt: now})
+	}
+	if order.PlanID == 0 || !IsValidDuration(order.Duration) || (order.Kind != "plan" && order.Kind != "") {
+		return ErrInvalidAmount
+	}
+	if err := assignUserPlan(tx, order.UserID, order.PlanID, DurationDays(order.Duration), now); err != nil {
 		return err
 	}
-	if err := assignUserPlan(tx, order.UserID, plan.ID, DurationDays(order.Duration), now); err != nil {
-		return err
-	}
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.CreditLedger{
-		UserID:     order.UserID,
-		DeltaCents: order.AmountCents,
-		Reason:     models.CreditReasonOrderPaid,
-		RefID:      order.OrderNo,
-		CreatedAt:  now,
-	}).Error
+	// 保留履约唯一凭据，实付金额只记在订单。余额支付的实际扣款另有独立流水。
+	return tx.Create(&models.CreditLedger{UserID: order.UserID, OrderID: order.ID, Reason: models.CreditReasonOrderPaid, RefID: order.OrderNo, CreatedAt: now}).Error
 }
 
-// assignUserPlan 开通套餐落位：
-//   - 同档续期（当前到期日在未来）从到期日顺延；
-//   - 同档且当前为永久（PlanExpiresAt=nil）保持永久，不被周期购买缩水成限期（review F4）；
-//   - 升级/新购从现在起算；
-//   - 周期天数 0 = 永久（清空到期时间）。
-//
-// 开通同时归零遗留 DailyLimit（仅在 >0 时更新）：建号默认 1000 会把付费套餐的
-// api_call_daily 钳死在旧值（review F3）；0 = 不限，交由 plan 接管。
-// TotalLimit 不在此处清理：它仅作为遗留 api_call_total 口径存在，归零属语义变更。
-func assignUserPlan(tx *gorm.DB, userID, planID uint, durationDays int64, now time.Time) error {
-	var user models.User
-	if err := tx.First(&user, userID).Error; err != nil {
+// 按账号加锁后延长同档时钟。保留切换前的指派期限，其他来源不覆盖用户的支付记录。
+func assignUserPlan(tx *gorm.DB, userID, planID uint, days int64, now time.Time) error {
+	user, err := quota.BilledUser(tx, userID)
+	if err != nil {
 		return err
 	}
-	var expiresAt *time.Time
-	if durationDays > 0 {
-		base := now
-		if user.PlanID != nil && *user.PlanID == planID &&
-			user.PlanExpiresAt != nil && user.PlanExpiresAt.After(now) {
-			base = *user.PlanExpiresAt
-		}
-		samePlanKeptPermanent := user.PlanID != nil && *user.PlanID == planID && user.PlanExpiresAt == nil
-		if !samePlanKeptPermanent {
-			extended := base.Add(time.Duration(durationDays) * 24 * time.Hour)
-			expiresAt = &extended
+	if user.PlanID != nil && *user.PlanID != planID && (user.PlanExpiresAt == nil || user.PlanExpiresAt.After(now)) {
+		old := models.UserPlanGrant{UserID: userID, PlanID: *user.PlanID, ExpiresAt: user.PlanExpiresAt}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&old).Error; err != nil {
+			return err
 		}
 	}
-	updates := map[string]interface{}{
-		"plan_id":         planID,
-		"plan_expires_at": expiresAt,
+	expiry, err := quota.ExtendMembership(tx, userID, planID, days, nil, now)
+	if err != nil {
+		return err
 	}
-	if user.DailyLimit > 0 {
-		updates["daily_limit"] = 0
-	}
-	return tx.Model(&models.User{}).
-		Where("id = ?", userID).
-		Updates(updates).Error
+	return tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{"plan_id": planID, "plan_expires_at": expiry, "daily_limit": 0}).Error
 }
 
 // ExpireStalePendingOrders 支付窗口（30min）过完仍未支付的 pending 单置为 expired。
 // manual_review 单等待人工处理，不自动过期。
 func ExpireStalePendingOrders(database *gorm.DB, now time.Time) (int64, error) {
 	res := database.Model(&models.Order{}).
-		Where("status = ? AND expire_at IS NOT NULL AND expire_at < ?", models.OrderStatusPending, now).
+		Where("status = ? AND expire_at IS NOT NULL AND expire_at <= ?", models.OrderStatusPending, now).
 		Updates(map[string]interface{}{
 			"status":     models.OrderStatusExpired,
 			"updated_at": now,
 		})
 	return res.RowsAffected, res.Error
+}
+
+// ReplacePending 在账号锁内先回读同号原单，再复价、替单。套餐与充值的传入金额只用于确认。
+func ReplacePending(db *gorm.DB, order *models.Order, requestID string) ([]string, error) {
+	if order.Kind == "" {
+		order.Kind = "plan"
+	}
+	var previous []string
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := lockSpender(tx, order.UserID); err != nil {
+			return err
+		}
+		var op models.WalletOperation
+		var err error
+		if requestID != "" {
+			var fresh bool
+			op, fresh, err = checkoutOperation(tx, order, requestID, order.AmountCents)
+			if err != nil || !fresh {
+				return err
+			}
+		}
+		switch order.Kind {
+		case "topup":
+			price, err := Pricing(tx.Clauses(clause.Locking{Strength: "SHARE"}))
+			if err != nil {
+				return err
+			}
+			if price.TopupCents <= 0 || order.AmountCents != price.TopupCents {
+				return ErrPriceChanged
+			}
+			order.AmountCents = price.TopupCents
+		case "plan":
+			order.AmountCents, err = confirmedPlanQuote(tx, order.PlanID, order.Duration, order.AmountCents)
+			if err != nil {
+				return err
+			}
+		}
+		if requestID != "" {
+			op.ResultIDs = order.OrderNo
+			if err := tx.Create(&op).Error; err != nil {
+				return err
+			}
+		}
+		previous, err = CancelPendingOrdersForUser(tx, order.UserID, order.Provider, time.Now())
+		if err != nil {
+			return err
+		}
+		return tx.Create(order).Error
+	})
+	return previous, err
 }
 
 // CancelPendingOrdersForUser 把用户指定 provider 的现存 pending 单批量置 cancelled，
@@ -198,7 +214,7 @@ func CancelPendingOrdersForUser(database *gorm.DB, userID uint, provider string,
 	var orderNos []string
 	err := database.Transaction(func(tx *gorm.DB) error {
 		var orders []models.Order
-		if err := tx.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("user_id = ? AND provider = ? AND status = ?", userID, provider, models.OrderStatusPending).
 			Order("id ASC").
 			Find(&orders).Error; err != nil {
@@ -261,15 +277,18 @@ func ReconcilePendingEpayOrders(database *gorm.DB, now time.Time, opener SecretO
 
 	var orders []models.Order
 	if err := database.
-		Where("status = ? AND provider = ? AND expire_at > ? AND created_at < ?",
-			models.OrderStatusPending, models.PaymentProviderEpay, now.Add(-lateCallbackGrace), now.Add(-reconcileMinAge)).
-		Order("id ASC").
+		Where("status IN ? AND provider = ? AND expire_at > ? AND created_at < ?",
+			[]string{models.OrderStatusPending, models.OrderStatusExpired}, models.PaymentProviderEpay, now.Add(-lateCallbackGrace), now.Add(-reconcileMinAge)).
+		Order("CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END, last_checked_at ASC, id ASC").
 		Limit(reconcileMaxBatch).
 		Find(&orders).Error; err != nil {
 		return 0, err
 	}
 	reconciled := 0
 	for _, order := range orders {
+		if err := database.Model(&models.Order{}).Where("id = ?", order.ID).UpdateColumn("last_checked_at", now).Error; err != nil {
+			return reconciled, err
+		}
 		query, err := provider.QueryOrder(order)
 		if err != nil {
 			slog.Warn("epay reconcile query failed", "order_no", order.OrderNo, "error", DescribeQueryError(err))
@@ -290,7 +309,7 @@ func ReconcilePendingEpayOrders(database *gorm.DB, now time.Time, opener SecretO
 				"expected_cents", order.AmountCents, "gateway_cents", query.AmountCents)
 			continue
 		}
-		_, status, err := FulfillOrder(database, order.OrderNo, query.ProviderTradeNo)
+		_, status, err := fulfillAt(database, models.PaymentProviderEpay, order.OrderNo, query.ProviderTradeNo, now)
 		if err != nil {
 			slog.Warn("epay reconcile fulfillment failed", "order_no", order.OrderNo, "error", err)
 			continue

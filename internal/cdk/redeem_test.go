@@ -3,12 +3,14 @@ package cdk
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/billing"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
@@ -495,5 +497,24 @@ func TestRedeemStorageAddonDropStopsWriteImmediately(t *testing.T) {
 	}
 	if still != 1 {
 		t.Fatalf("expired addon must not delete mail, messages = %d", still)
+	}
+}
+
+func TestRedeemOverflowRollsBackCodeAndLedger(t *testing.T) {
+	db := openCDKTestDB(t)
+	user := createUser(t, db, "balance-limit@example.test")
+	other := createUser(t, db, "balance-next@example.test")
+	issued := issueBalance(t, db, 1, 1)
+	if err := db.Create(&models.CreditLedger{UserID: user.ID, Reason: models.CreditReasonManualAdjust, RefID: "maximum", DeltaCents: math.MaxInt64}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Redeem(db, user.ID, issued.Plain); !errors.Is(err, billing.ErrInvalidAmount) {
+		t.Fatalf("overflow %v", err)
+	}
+	if b, err := billing.WalletBalance(db, user.ID); err != nil || b.Cents != math.MaxInt64 {
+		t.Fatalf("balance %+v err %v", b, err)
+	}
+	if _, err := Redeem(db, other.ID, issued.Plain); err != nil {
+		t.Fatalf("rolled-back code unavailable: %v", err)
 	}
 }

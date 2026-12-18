@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestDomainHealthPoolWipesUserOriginAndSkipsSiteAndNone(t *testing.T) {
+func TestDomainHealthPoolPausesUserOriginAndSkipsSiteAndNone(t *testing.T) {
 	db := domainHealthPoolTestDB(t)
 	owner := models.User{Email: "pool-owner@example.test", Role: models.UserRoleUser, Enabled: true}
 	admin := models.User{Email: "pool-admin@example.test", Role: models.UserRoleAdmin, Enabled: true}
@@ -48,6 +48,10 @@ func TestDomainHealthPoolWipesUserOriginAndSkipsSiteAndNone(t *testing.T) {
 	if err := db.Create(&box).Error; err != nil {
 		t.Fatal(err)
 	}
+	l := models.DonateDomainLedger{UserID: owner.ID, Domain: userDomain.Domain, DomainID: &userDomain.ID, Status: models.DonateLedgerActive, EligibleFrom: now.Add(7 * 24 * time.Hour), RepairDays: 7, ViolationDays: 90}
+	if err := db.Create(&l).Error; err != nil {
+		t.Fatal(err)
+	}
 	settings, err := EnsureDomainCheckSettings(db)
 	if err != nil {
 		t.Fatal(err)
@@ -68,9 +72,15 @@ func TestDomainHealthPoolWipesUserOriginAndSkipsSiteAndNone(t *testing.T) {
 	}
 	waitForDomainCheckRun(t, db, run.ID)
 
-	var wiped models.Domain
-	if err := db.First(&wiped, "id = ?", userDomain.ID).Error; err == nil {
-		t.Fatalf("user-origin in-pool domain should be wiped, still %+v", wiped)
+	var paused models.Domain
+	if err := db.First(&paused, userDomain.ID).Error; err != nil || paused.PoolMembership != models.PoolMembershipSuspended {
+		t.Fatal(paused, err)
+	}
+	if err := db.First(&box, box.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&l, l.ID).Error; err != nil || l.PausedAt == nil || l.RepairUntil == nil {
+		t.Fatal(l, err)
 	}
 	var remainingSite models.Domain
 	if err := db.First(&remainingSite, "id = ?", siteDomain.ID).Error; err != nil {
@@ -84,8 +94,8 @@ func TestDomainHealthPoolWipesUserOriginAndSkipsSiteAndNone(t *testing.T) {
 	if err := db.First(&updatedOwner, owner.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if updatedOwner.DonateExitCount != 1 {
-		t.Fatalf("mx wipe should +1, got %d", updatedOwner.DonateExitCount)
+	if updatedOwner.DonateExitCount != 0 {
+		t.Fatalf("initial pause must not penalize, got %d", updatedOwner.DonateExitCount)
 	}
 }
 
@@ -100,7 +110,7 @@ func domainHealthPoolTestDB(t *testing.T) *gorm.DB {
 		&models.ShareLinkAccessLog{},
 		&models.WebhookEndpoint{},
 		&models.WebhookDelivery{},
-		&models.DonateDomainLedger{},
+		&models.DonateDomainLedger{}, &models.DonateAccount{}, &models.DonateViolation{},
 		&models.DonateRewardGrant{},
 		&models.DonateRewardSettings{},
 	); err != nil {

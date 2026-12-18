@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 type adminSiteDomainItem struct {
 	ID              uint    `json:"id"`
+	Membership      string  `json:"pool_membership"`
 	Domain          string  `json:"domain"`
 	Origin          string  `json:"origin"`
 	OwnerID         *uint   `json:"owner_id,omitempty"`
@@ -38,7 +38,7 @@ func (h *Handler) listAdminSiteDomains(c *gin.Context) {
 	}
 	page := parsePage(c.Query("page"))
 	perPage := parseLimit(c.Query("per_page"), 20, 100)
-	query := h.DB.Model(&models.Domain{}).Where("pool_membership = ?", models.PoolMembershipIn)
+	query := h.DB.Model(&models.Domain{}).Where("pool_membership IN ?", []string{models.PoolMembershipIn, models.PoolMembershipSuspended})
 	if origin := strings.TrimSpace(c.Query("origin")); origin == models.PoolOriginSite || origin == models.PoolOriginUser {
 		query = query.Where("pool_origin = ?", origin)
 	}
@@ -104,6 +104,7 @@ func (h *Handler) listAdminSiteDomains(c *gin.Context) {
 	for _, d := range domains {
 		items = append(items, adminSiteDomainItem{
 			ID:              d.ID,
+			Membership:      d.PoolMembership,
 			Domain:          d.Domain,
 			Origin:          d.PoolOrigin,
 			OwnerID:         d.OwnerID,
@@ -137,16 +138,12 @@ func (h *Handler) kickAdminSiteDomain(c *gin.Context) {
 	if !found {
 		return
 	}
-	if d.PoolMembership != models.PoolMembershipIn {
+	if d.PoolMembership != models.PoolMembershipIn && d.PoolMembership != models.PoolMembershipSuspended {
 		fail(c, http.StatusBadRequest, "domain is not in the site pool")
 		return
 	}
-	if _, err := domainpool.ExecuteWipe(h.DB, mailBlobStore(h), d, models.DonateWipeReasonAdmin); err != nil {
-		if errors.Is(err, domainpool.ErrNotInPool) || errors.Is(err, domainpool.ErrDomainGone) {
-			notFoundPublic(c)
-			return
-		}
-		fail(c, http.StatusInternalServerError, err.Error())
+	if err := h.DB.Transaction(func(tx *gorm.DB) error { return domainpool.ExitAt(tx, d, models.DonateWipeReasonAdmin, time.Time{}) }); err != nil {
+		writeDonateError(c, err)
 		return
 	}
 	h.audit("domain.kick", actor(c), d.Domain, "admin")
@@ -162,11 +159,10 @@ func (h *Handler) getAdminDonateRewardSettings(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, gin.H{
-		"min_stay_days": settings.MinStayDays,
-		"exit_limit":    settings.ExitLimit,
-		"machine_json":  settings.MachineJSON,
-	})
+	if m, err := domainpool.ParseMachine(settings.MachineJSON); err == nil {
+		settings.MachineJSON = m.JSON()
+	}
+	ok(c, donateSettingsDTO(settings))
 }
 
 func (h *Handler) putAdminDonateRewardSettings(c *gin.Context) {
@@ -174,49 +170,41 @@ func (h *Handler) putAdminDonateRewardSettings(c *gin.Context) {
 		return
 	}
 	var input struct {
-		MinStayDays *int   `json:"min_stay_days"`
-		ExitLimit   *int   `json:"exit_limit"`
-		MachineJSON string `json:"machine_json"`
+		MinStayDays    int    `json:"min_stay_days"`
+		CommitmentDays int    `json:"commitment_days"`
+		RepairDays     int    `json:"repair_days"`
+		ViolationDays  int    `json:"violation_days"`
+		ExitLimit      int    `json:"exit_limit"`
+		MachineJSON    string `json:"machine_json"`
+		Revision       string `json:"revision"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	settings, err := domainpool.LoadSettings(h.DB)
+	s := models.DonateRewardSettings{ID: 1, MinStayDays: input.MinStayDays, CommitmentDays: input.CommitmentDays, RepairDays: input.RepairDays, ViolationDays: input.ViolationDays, ExitLimit: input.ExitLimit, MachineJSON: input.MachineJSON}
+	m, err := domainpool.ValidatedMachine(s, h.DB)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusBadRequest, "invalid donation terms, levels or prize pool")
 		return
 	}
-	if input.MinStayDays != nil {
-		if *input.MinStayDays < 1 {
-			fail(c, http.StatusBadRequest, "min_stay_days must be >= 1")
-			return
-		}
-		settings.MinStayDays = *input.MinStayDays
-	}
-	if input.ExitLimit != nil {
-		if *input.ExitLimit < 1 {
-			fail(c, http.StatusBadRequest, "exit_limit must be >= 1")
-			return
-		}
-		settings.ExitLimit = *input.ExitLimit
-	}
-	if strings.TrimSpace(input.MachineJSON) != "" {
-		if err := domainpool.ValidateMachineJSON(input.MachineJSON, h.DB); err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		settings.MachineJSON = input.MachineJSON
-	}
-	if err := h.DB.Save(&settings).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	s.MachineJSON = m.JSON()
+	rev, err := strconv.ParseInt(input.Revision, 10, 64)
+	if err != nil || rev < 1 {
+		fail(c, http.StatusBadRequest, "revision required")
 		return
 	}
-	ok(c, gin.H{
-		"min_stay_days": settings.MinStayDays,
-		"exit_limit":    settings.ExitLimit,
-		"machine_json":  settings.MachineJSON,
-	})
+	res := h.DB.Model(&s).Where("revision = ?", rev).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "min_stay_days": s.MinStayDays, "commitment_days": s.CommitmentDays, "repair_days": s.RepairDays, "violation_days": s.ViolationDays, "exit_limit": s.ExitLimit, "machine_json": s.MachineJSON})
+	if res.Error != nil {
+		writeDonateError(c, res.Error)
+		return
+	}
+	if res.RowsAffected != 1 {
+		fail(c, http.StatusConflict, "donation settings changed")
+		return
+	}
+	h.audit("donate.settings", actor(c), "donate", "")
+	h.getAdminDonateRewardSettings(c)
 }
 
 func (h *Handler) listAdminDonateLedgers(c *gin.Context) {
@@ -246,36 +234,54 @@ func (h *Handler) listAdminDonateLedgers(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, paginatedResponse[models.DonateDomainLedger]{
-		Items:      items,
-		Page:       page,
-		PerPage:    perPage,
-		Total:      total,
-		TotalPages: totalPages,
-	})
+	rows := make([]gin.H, 0, len(items))
+	ids := make([]uint, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	var violations []models.DonateViolation
+	if len(ids) > 0 {
+		if err := h.DB.Where("ledger_id IN ?", ids).Find(&violations).Error; err != nil {
+			writeDonateError(c, err)
+			return
+		}
+	}
+	byLedger := map[uint]models.DonateViolation{}
+	for _, v := range violations {
+		byLedger[v.LedgerID] = v
+	}
+	for _, l := range items {
+		item := ledgerDTO(l)
+		item["user_id"] = l.UserID
+		if v, ok := byLedger[l.ID]; ok {
+			item["violation"] = gin.H{"reason": v.Reason, "expires_at": v.ExpiresAt, "released_at": v.ReleasedAt, "released_by": v.ReleasedBy}
+		}
+		rows = append(rows, item)
+	}
+	ok(c, paginatedResponse[gin.H]{Items: rows, Page: page, PerPage: perPage, Total: total, TotalPages: totalPages})
 }
 
 func (h *Handler) unblockDonateUser(c *gin.Context) {
-	if _, allowed := h.requireAdminSession(c); !allowed {
+	admin, allowed := h.requireAdminSession(c)
+	if !allowed {
 		return
 	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		notFoundPublic(c)
+		donateNotFound(c)
 		return
 	}
-	res := h.DB.Model(&models.User{}).Where("id = ?", id).Updates(map[string]interface{}{
-		"donate_blocked":    false,
-		"donate_exit_count": 0,
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Select("id").First(&models.User{}, id).Error; err != nil {
+			return err
+		}
+		return domainpool.ReleaseViolations(tx, uint(id), admin.ID, tx.NowFunc())
 	})
-	if res.Error != nil {
-		fail(c, http.StatusInternalServerError, res.Error.Error())
+	if err != nil {
+		writeDonateError(c, err)
 		return
 	}
-	if res.RowsAffected == 0 {
-		notFoundPublic(c)
-		return
-	}
+	h.audit("donate.unblock", actor(c), strconv.FormatUint(id, 10), "")
 	ok(c, gin.H{"unblocked": true})
 }
 
@@ -306,11 +312,4 @@ func activeLedgerStages(db *gorm.DB, domains []models.Domain) map[uint]string {
 		}
 	}
 	return out
-}
-
-func mailBlobStore(h *Handler) domainpool.BlobStore {
-	if h == nil || h.MailStore == nil {
-		return nil
-	}
-	return h.MailStore
 }

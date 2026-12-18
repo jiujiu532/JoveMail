@@ -136,7 +136,7 @@ func (h *Handler) createMailboxShareLink(c *gin.Context, user *models.User, inpu
 		return
 	}
 	var mailbox models.Mailbox
-	if err := h.DB.First(&mailbox, "id = ?", *input.MailboxID).Error; err != nil {
+	if err := h.DB.Scopes(activeMailboxScope).First(&mailbox, "id = ?", *input.MailboxID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			fail(c, http.StatusNotFound, "mailbox not found")
 			return
@@ -780,7 +780,7 @@ func (h *Handler) sharedMailboxForLink(c *gin.Context, link *models.ShareLink) (
 		return models.Mailbox{}, false
 	}
 	var mailbox models.Mailbox
-	if err := h.DB.First(&mailbox, "id = ?", *link.MailboxID).Error; err != nil {
+	if err := h.DB.Scopes(activeMailboxScope).First(&mailbox, "id = ? AND owner_id = ?", *link.MailboxID, link.OwnerID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			fail(c, http.StatusNotFound, "mailbox not found")
 			return models.Mailbox{}, false

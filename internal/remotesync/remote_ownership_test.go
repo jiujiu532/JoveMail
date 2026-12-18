@@ -17,7 +17,7 @@ func TestSyncGmailImportsMessageOwnedByConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.RemoteMessageTombstone{}); err != nil {
 		t.Fatal(err)
 	}
 	cipher, err := secret.New("unit-test-secret-key")
@@ -33,7 +33,7 @@ func TestSyncGmailImportsMessageOwnedByConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &Runner{DB: db, Secrets: cipher, IMAPFetchFunc: func(_, _, _ string, _ int) ([]IMAPMessage, error) {
-		return []IMAPMessage{{From: "sender@example.test", Subject: "owned", Date: "today"}}, nil
+		return []IMAPMessage{{UID: 1, UIDValidity: 1, From: "sender@example.test", Subject: "owned", Date: "today"}}, nil
 	}}
 
 	// When: the connection is synchronized.

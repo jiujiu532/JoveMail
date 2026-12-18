@@ -1,6 +1,7 @@
 package mailstore
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -101,9 +102,15 @@ func (s *Store) Delete(key string) error {
 	return nil
 }
 
-// ListObjects walks the store root and returns regular files as storage keys.
-// Temporary write artifacts (*.tmp) are skipped.
+// 正式文件名以处理后的消息 ID 或附件序号开头，永远不会占用这个前缀。
+const writeTempPrefix = ".jovemail-write-"
+
+// ListObjects 只排除专用写入文件。旧版的 .tmp 可能是正式附件，必须参加引用核对。
 func (s *Store) ListObjects() ([]ObjectInfo, error) {
+	return s.listObjects(func(name string) bool { return !strings.HasPrefix(name, writeTempPrefix) })
+}
+
+func (s *Store) listObjects(include func(name string) bool) ([]ObjectInfo, error) {
 	if s == nil {
 		return nil, fmt.Errorf("mailstore nil")
 	}
@@ -118,7 +125,7 @@ func (s *Store) ListObjects() ([]ObjectInfo, error) {
 		if d.IsDir() {
 			return nil
 		}
-		if strings.HasSuffix(d.Name(), ".tmp") {
+		if include != nil && !include(d.Name()) {
 			return nil
 		}
 		info, err := d.Info()
@@ -152,19 +159,24 @@ func (s *Store) ListObjects() ([]ObjectInfo, error) {
 	return out, nil
 }
 
-// DeleteOrphans removes unreferenced objects older than minAge.
-// referenced must contain every storage key still held by Message, Attachment, or Spool.
+// DeleteOrphans 用同一份完整引用集核对正式文件、旧版歧义键和新写入残片。
 func (s *Store) DeleteOrphans(now time.Time, minAge time.Duration, referenced map[string]struct{}) (int, error) {
-	if s == nil {
-		return 0, fmt.Errorf("mailstore nil")
-	}
 	if referenced == nil {
-		referenced = map[string]struct{}{}
+		return 0, fmt.Errorf("mailstore missing references")
 	}
+	return s.prune(now, minAge, referenced, nil)
+}
+
+// PruneStaleTempFiles 单独执行时只能处理专用写入文件，不能按扩展名识别旧残片。
+func (s *Store) PruneStaleTempFiles(now time.Time, minAge time.Duration) (int, error) {
+	return s.prune(now, minAge, nil, func(name string) bool { return strings.HasPrefix(name, writeTempPrefix) })
+}
+
+func (s *Store) prune(now time.Time, minAge time.Duration, referenced map[string]struct{}, include func(string) bool) (int, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	objects, err := s.ListObjects()
+	objects, err := s.listObjects(include)
 	if err != nil {
 		return 0, err
 	}
@@ -189,67 +201,30 @@ func (s *Store) write(key string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	// 与目标同目录，独占创建并沿用正式文件的权限和 umask。失败时仅清理自己的临时文件。
+	tmp, err := createWriteTemp(dir)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }
 
-// PruneStaleTempFiles removes crash-orphaned *.tmp write artifacts older than
-// minAge. ListObjects intentionally skips *.tmp files (they may be in-flight
-// writes), so this is the only reclamation path for a write() call that
-// finished os.WriteFile(tmp, ...) but was killed before os.Rename(tmp, path)
-// completed. The age window (not "is this file open") is what keeps this safe
-// for genuinely in-flight writes: minAge should stay well above the time it
-// takes write() to flush MAX_MESSAGE_BYTES/MAX_ATTACHMENT_BYTES worth of data.
-func (s *Store) PruneStaleTempFiles(now time.Time, minAge time.Duration) (int, error) {
-	if s == nil {
-		return 0, fmt.Errorf("mailstore nil")
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	deleted := 0
-	err := filepath.WalkDir(s.Root, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if os.IsNotExist(walkErr) {
-				return nil
-			}
-			return walkErr
-		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".tmp") {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		if minAge > 0 && now.Sub(info.ModTime().UTC()) < minAge {
-			return nil
-		}
-		if err := os.Remove(path); err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		deleted++
-		return nil
-	})
-	if err != nil && !os.IsNotExist(err) {
-		return deleted, err
-	}
-	return deleted, nil
+func createWriteTemp(dir string) (*os.File, error) {
+	return os.OpenFile(filepath.Join(dir, writeTempPrefix+rand.Text()), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 }
 
 func (s *Store) resolve(key string) (string, error) {

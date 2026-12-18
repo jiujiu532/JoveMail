@@ -4,16 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/billing"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // Redeem 按 design §6 顺序兑入：先流水、再条件 +1、最后落账。禁止改 users.plan_id。
@@ -114,14 +113,7 @@ func applyBalance(tx *gorm.DB, userID uint, row models.CDK, now time.Time) error
 	if err := json.Unmarshal([]byte(row.PayloadJSON), &payload); err != nil || payload.Cents < 1 {
 		return fmt.Errorf("cdk: invalid stored balance payload")
 	}
-	refID := strconv.FormatUint(uint64(row.ID), 10) + ":" + strconv.FormatUint(uint64(userID), 10)
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.CreditLedger{
-		UserID:     userID,
-		DeltaCents: payload.Cents,
-		Reason:     models.CreditReasonCdkRedeem,
-		RefID:      refID,
-		CreatedAt:  now,
-	}).Error
+	return billing.CreditCDK(tx, userID, row.ID, payload.Cents, now)
 }
 
 func applyPlanGrant(tx *gorm.DB, userID uint, row models.CDK, now time.Time) error {
@@ -129,82 +121,8 @@ func applyPlanGrant(tx *gorm.DB, userID uint, row models.CDK, now time.Time) err
 	if err := json.Unmarshal([]byte(row.PayloadJSON), &payload); err != nil || payload.PlanID == 0 || payload.DurationDays < 0 {
 		return fmt.Errorf("cdk: invalid stored plan payload")
 	}
-	var user models.User
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ?", userID).Error; err != nil {
-		return err
-	}
-	var existing models.UserPlanGrant
-	hasGrant := true
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("user_id = ? AND plan_id = ?", userID, payload.PlanID).
-		First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		hasGrant = false
-	} else if err != nil {
-		return err
-	}
-
-	permanent := payload.DurationDays == 0
-	if sourceIsPermanent(user, existing, hasGrant, payload.PlanID, now) {
-		// 任一来源已永久：只占兑换名额，不改 grant 到期。
-		if hasGrant {
-			return nil
-		}
-		grant := models.UserPlanGrant{
-			UserID:    userID,
-			PlanID:    payload.PlanID,
-			ExpiresAt: nil,
-			CDKID:     &row.ID,
-		}
-		return tx.Create(&grant).Error
-	}
-
-	var expiresAt *time.Time
-	if !permanent {
-		base := now
-		if slot := paidSlotExpiry(user, payload.PlanID, now); slot != nil && slot.After(base) {
-			base = *slot
-		}
-		if hasGrant && existing.ExpiresAt != nil && existing.ExpiresAt.After(base) {
-			base = *existing.ExpiresAt
-		}
-		next := base.AddDate(0, 0, int(payload.DurationDays))
-		expiresAt = &next
-	}
-
-	grant := models.UserPlanGrant{
-		UserID:    userID,
-		PlanID:    payload.PlanID,
-		ExpiresAt: expiresAt,
-		CDKID:     &row.ID,
-	}
-	return tx.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "user_id"}, {Name: "plan_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"expires_at", "cdk_id", "updated_at"}),
-	}).Create(&grant).Error
-}
-
-func sourceIsPermanent(user models.User, grant models.UserPlanGrant, hasGrant bool, planID uint, now time.Time) bool {
-	if user.PlanID != nil && *user.PlanID == planID && (user.PlanExpiresAt == nil || user.PlanExpiresAt.After(now)) && user.PlanExpiresAt == nil {
-		return true
-	}
-	if hasGrant && (grant.ExpiresAt == nil || grant.ExpiresAt.After(now)) && grant.ExpiresAt == nil {
-		return true
-	}
-	return false
-}
-
-func paidSlotExpiry(user models.User, planID uint, now time.Time) *time.Time {
-	if user.PlanID == nil || *user.PlanID != planID {
-		return nil
-	}
-	if user.PlanExpiresAt == nil {
-		return nil
-	}
-	if !user.PlanExpiresAt.After(now) {
-		return nil
-	}
-	return user.PlanExpiresAt
+	_, err := quota.ExtendMembership(tx, userID, payload.PlanID, payload.DurationDays, &row.ID, now)
+	return err
 }
 
 func applyAddonGrant(tx *gorm.DB, userID uint, row models.CDK, now time.Time) error {

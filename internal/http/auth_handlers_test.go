@@ -845,6 +845,7 @@ func createInstalledAdmin(t *testing.T, database *gorm.DB) {
 		PasswordHash:  hash,
 		EmailVerified: true,
 		Role:          models.UserRoleAdmin,
+		IsRoot:        true,
 		Enabled:       true,
 	}
 	if err := database.Create(&admin).Error; err != nil {

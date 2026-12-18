@@ -104,9 +104,6 @@ func (h *Handler) createWebhook(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.quotaDimensionAllowedForUser(c, user, quota.DimWebhooks) {
-		return
-	}
 	enabled := true
 	if input.Enabled != nil {
 		enabled = *input.Enabled
@@ -134,7 +131,24 @@ func (h *Handler) createWebhook(c *gin.Context) {
 		MailboxID:     mailboxID,
 		DisabledAt:    disabledAt,
 	}
-	if err := h.DB.Create(&endpoint).Error; err != nil {
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		owner, err := quota.BilledUser(tx, user.ID)
+		if err != nil {
+			return err
+		}
+		if !quota.IsRoot(owner) {
+			if err := (&Handler{DB: tx}).checkQuotaDimension(owner.ID, quota.DimWebhooks); err != nil {
+				return err
+			}
+		}
+		return tx.Create(&endpoint).Error
+	})
+	var exhausted *quota.ErrQuotaExhausted
+	if errors.As(err, &exhausted) {
+		failQuota(c, exhausted)
+		return
+	}
+	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -274,26 +288,26 @@ func (h *Handler) testWebhook(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if user.Role != models.UserRoleAdmin {
-		// 投递日额度执法（HTTP 可回 429）：测试投递与入站触发共用同一额度。
-		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimWebhookDeliveriesDaily)
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if eff.Limit > 0 && eff.Remaining <= 0 {
-			failQuota(c, &quota.ErrQuotaExhausted{
-				Dimension: quota.DimWebhookDeliveriesDaily,
-				Used:      eff.Used,
-				Limit:     eff.Limit,
-				ResetAt:   eff.ResetAt,
-			})
-			return
-		}
+	if !h.Config.WebhooksEnabled {
+		fail(c, http.StatusConflict, "webhooks disabled")
+		return
+	}
+	if !endpoint.Enabled || endpoint.DisabledAt != nil {
+		fail(c, http.StatusConflict, webhook.ErrEndpointDisabled.Error())
+		return
 	}
 	delivery, err := webhook.EnqueueTestDelivery(h.DB, *endpoint, time.Now())
+	var exhausted *quota.ErrQuotaExhausted
+	if errors.As(err, &exhausted) {
+		failQuota(c, exhausted)
+		return
+	}
+	if errors.Is(err, webhook.ErrEndpointDisabled) {
+		fail(c, http.StatusConflict, webhook.ErrEndpointDisabled.Error())
+		return
+	}
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "failed to enqueue webhook test")
 		return
 	}
 	webOK(c, webhookDeliveryDTO(*delivery))
@@ -413,7 +427,7 @@ func (h *Handler) writeWebhookDeliveries(c *gin.Context, endpointID uint, redact
 		page = totalPages
 	}
 	var deliveries []models.WebhookDelivery
-	if err := query.Order("created_at desc").
+	if err := query.Omit("payload_json", "response_body").Order("created_at desc, id desc").
 		Limit(perPage).
 		Offset((page - 1) * perPage).
 		Find(&deliveries).Error; err != nil {
@@ -424,7 +438,6 @@ func (h *Handler) writeWebhookDeliveries(c *gin.Context, endpointID uint, redact
 	for _, delivery := range deliveries {
 		dto := webhookDeliveryDTO(delivery)
 		if redactDetails {
-			dto.ResponseBody = ""
 			dto.Error = ""
 		}
 		items = append(items, dto)
@@ -637,7 +650,6 @@ func webhookDeliveryDTO(delivery models.WebhookDelivery) WebhookDeliveryDTO {
 		LastAttemptAt:  delivery.LastAttemptAt,
 		SucceededAt:    delivery.SucceededAt,
 		ResponseStatus: delivery.ResponseStatus,
-		ResponseBody:   delivery.ResponseBody,
 		Error:          delivery.Error,
 		CreatedAt:      delivery.CreatedAt,
 		UpdatedAt:      delivery.UpdatedAt,

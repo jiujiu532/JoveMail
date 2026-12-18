@@ -7,6 +7,7 @@ import (
 	"jovemail/internal/mailhtml"
 	"jovemail/internal/messagekit"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 )
 
 type AttachmentMetadata = messagekit.AttachmentMetadata
@@ -155,7 +156,6 @@ type WebhookDeliveryDTO struct {
 	LastAttemptAt  *time.Time `json:"last_attempt_at,omitempty"`
 	SucceededAt    *time.Time `json:"succeeded_at,omitempty"`
 	ResponseStatus *int       `json:"response_status,omitempty"`
-	ResponseBody   string     `json:"response_body,omitempty"`
 	Error          string     `json:"error,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
@@ -170,30 +170,37 @@ type QuotaOverrideDTO struct {
 }
 
 type UserDTO struct {
-	ID                    uint               `json:"id"`
-	Email                 string             `json:"email"`
-	Nickname              string             `json:"nickname"`
-	EmailVerified         bool               `json:"email_verified"`
-	Role                  string             `json:"role"`
-	Enabled               bool               `json:"enabled"`
-	DailyLimit            int64              `json:"daily_limit"`
-	TotalLimit            int64              `json:"total_limit"`
-	UsedToday             int64              `json:"used_today"`
-	TotalUsed             int64              `json:"total_used"`
-	LastUsedAt            *time.Time         `json:"last_used_at,omitempty"`
-	PublicMailboxCreated  int64              `json:"public_mailbox_created"`
-	PublicMailboxToday    int64              `json:"public_mailbox_today"`
-	PublicMailboxDate     string             `json:"public_mailbox_date,omitempty"`
-	PrivateMailboxCreated int64              `json:"private_mailbox_created"`
-	OnboardingRequired    bool               `json:"onboarding_required"`
-	OnboardingCompletedAt *time.Time         `json:"onboarding_completed_at,omitempty"`
-	OnboardingSkippedAt   *time.Time         `json:"onboarding_skipped_at,omitempty"`
-	PlanID                *uint              `json:"plan_id,omitempty"`
-	PlanName              string             `json:"plan_name,omitempty"`
-	PlanExpiresAt         *time.Time         `json:"plan_expires_at,omitempty"`
-	QuotaOverrides        []QuotaOverrideDTO `json:"quota_overrides,omitempty"`
-	CreatedAt             time.Time          `json:"created_at"`
-	UpdatedAt             time.Time          `json:"updated_at"`
+	ID                    uint       `json:"id"`
+	Email                 string     `json:"email"`
+	Nickname              string     `json:"nickname"`
+	EmailVerified         bool       `json:"email_verified"`
+	Role                  string     `json:"role"`
+	IsRoot                bool       `json:"is_root"`
+	AdminPermissions      []string   `json:"admin_permissions"`
+	Enabled               bool       `json:"enabled"`
+	DailyLimit            int64      `json:"daily_limit"`
+	TotalLimit            int64      `json:"total_limit"`
+	UsedToday             int64      `json:"used_today"`
+	TotalUsed             int64      `json:"total_used"`
+	LastUsedAt            *time.Time `json:"last_used_at,omitempty"`
+	PublicMailboxCreated  int64      `json:"public_mailbox_created"`
+	PublicMailboxToday    int64      `json:"public_mailbox_today"`
+	DomainMailboxToday    int64      `json:"domain_mailbox_today"`
+	PublicMailboxDate     string     `json:"public_mailbox_date,omitempty"`
+	PrivateMailboxCreated int64      `json:"private_mailbox_created"`
+	OnboardingRequired    bool       `json:"onboarding_required"`
+	OnboardingCompletedAt *time.Time `json:"onboarding_completed_at,omitempty"`
+	OnboardingSkippedAt   *time.Time `json:"onboarding_skipped_at,omitempty"`
+	PlanID                *uint      `json:"plan_id,omitempty"`
+	PlanName              string     `json:"plan_name,omitempty"`
+	PlanExpiresAt         *time.Time `json:"plan_expires_at,omitempty"`
+	// plan_* 仅表示账号上的直接指派，effective_plan_* 只读，涵盖兑换与奖励。
+	EffectivePlanID        *uint              `json:"effective_plan_id,omitempty"`
+	EffectivePlanName      string             `json:"effective_plan_name,omitempty"`
+	EffectivePlanExpiresAt *time.Time         `json:"effective_plan_expires_at,omitempty"`
+	QuotaOverrides         []QuotaOverrideDTO `json:"quota_overrides,omitempty"`
+	CreatedAt              time.Time          `json:"created_at"`
+	UpdatedAt              time.Time          `json:"updated_at"`
 }
 
 type messageSummary = MessageSummaryDTO
@@ -288,6 +295,8 @@ func userDTO(user models.User) UserDTO {
 		Nickname:              user.Nickname,
 		EmailVerified:         user.EmailVerified,
 		Role:                  user.Role,
+		IsRoot:                user.IsRoot,
+		AdminPermissions:      append([]string{}, user.AdminPermissions...),
 		Enabled:               user.Enabled,
 		DailyLimit:            user.DailyLimit,
 		TotalLimit:            user.TotalLimit,
@@ -296,6 +305,7 @@ func userDTO(user models.User) UserDTO {
 		LastUsedAt:            user.LastUsedAt,
 		PublicMailboxCreated:  user.PublicMailboxCreated,
 		PublicMailboxToday:    user.PublicMailboxToday,
+		DomainMailboxToday:    quota.UsedDomainMailboxDaily(&user, time.Now()),
 		PublicMailboxDate:     user.PublicMailboxDate,
 		PrivateMailboxCreated: user.PrivateMailboxCreated,
 		OnboardingRequired:    user.OnboardingRequired,
@@ -359,48 +369,30 @@ func attachmentMetadataDTOs(attachments []models.MessageAttachment) []Attachment
 	return messagekit.AttachmentMetadataDTOs(attachments)
 }
 
-// attachPlanName 填充用户套餐显示名（查询 plans 表单行）；无指派或行缺失留空。
-func (h *Handler) attachPlanName(user *models.User) {
-	if user == nil || user.PlanID == nil {
+func (dto *UserDTO) applyMembership(view quota.MembershipView) {
+	dto.PlanName = view.AssignedName
+	if view.Plan == nil {
+		dto.EffectivePlanName = "Free"
 		return
 	}
-	var plan models.Plan
-	if err := h.DB.Select("name", "code").First(&plan, "id = ?", *user.PlanID).Error; err != nil {
-		return
+	dto.EffectivePlanID = &view.Plan.ID
+	dto.EffectivePlanName = view.Plan.Name
+	if dto.EffectivePlanName == "" {
+		dto.EffectivePlanName = view.Plan.Code
 	}
-	if plan.Name != "" {
-		user.PlanName = plan.Name
-		return
-	}
-	user.PlanName = plan.Code
+	dto.EffectivePlanExpiresAt = view.ExpiresAt
 }
 
-// attachPlanNames 批量填充（admin 用户列表用），单查询 IN 拉取。
-func (h *Handler) attachPlanNames(users []models.User) {
-	ids := make([]uint, 0, len(users))
-	for i := range users {
-		if users[i].PlanID != nil {
-			ids = append(ids, *users[i].PlanID)
-		}
+// 单用户响应同样按有效期选档，不在会话或持久化模型上改写指派。
+func (h *Handler) userWithMembership(user models.User) UserDTO {
+	dto := userDTO(user)
+	plans, err := quota.LoadMembershipCatalog(h.DB)
+	if err != nil {
+		return dto
 	}
-	if len(ids) == 0 {
-		return
+	views, err := plans.ViewsAt(h.DB, []models.User{user}, time.Now())
+	if err == nil {
+		dto.applyMembership(views[user.ID])
 	}
-	var plans []models.Plan
-	if err := h.DB.Select("id", "name", "code").Where("id IN ?", ids).Find(&plans).Error; err != nil {
-		return
-	}
-	nameByID := make(map[uint]string, len(plans))
-	for _, plan := range plans {
-		label := plan.Name
-		if label == "" {
-			label = plan.Code
-		}
-		nameByID[plan.ID] = label
-	}
-	for i := range users {
-		if users[i].PlanID != nil {
-			users[i].PlanName = nameByID[*users[i].PlanID]
-		}
-	}
+	return dto
 }

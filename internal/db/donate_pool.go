@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// EnsureDonatePoolSchema 回填 Domain 池字段、老虎机单例与 active ledger 部分唯一。
+// EnsureDonatePoolSchema 确保域名供给信息、站点捐赠设置和同域唯一索引。
 func EnsureDonatePoolSchema(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -81,8 +81,16 @@ func ensureDonateActiveLedgerUnique(db *gorm.DB) error {
 	}
 	switch migrationDialect(db) {
 	case "postgres", "sqlite":
-		if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_donate_ledgers_active_user_domain ON donate_domain_ledgers (user_id, domain) WHERE status = 'active'`).Error; err != nil {
-			return fmt.Errorf("donate active ledger unique: %w", err)
+		for _, ddl := range []string{
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_donate_active_name ON donate_domain_ledgers (domain) WHERE status = 'active'`,
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_donate_qualified_name ON donate_domain_ledgers (domain) WHERE reward_eligible AND qualified_at IS NOT NULL`,
+			`CREATE INDEX IF NOT EXISTS idx_donate_supply ON donate_domain_ledgers (user_id, eligible_from) WHERE status = 'active' AND paused_at IS NULL`,
+			`CREATE INDEX IF NOT EXISTS idx_donate_pending ON donate_domain_ledgers (eligible_from) WHERE status = 'active' AND paused_at IS NULL AND qualified_at IS NULL`,
+			`CREATE INDEX IF NOT EXISTS idx_donate_unpaid ON donate_domain_ledgers (id) WHERE qualified_at IS NOT NULL AND reward_eligible AND granted_at IS NULL`,
+		} {
+			if err := db.Exec(ddl).Error; err != nil {
+				return fmt.Errorf("donate ledger indexes: %w", err)
+			}
 		}
 	default:
 		// 方言不支持部分唯一时由 DonateDomain 应用层防双 active。

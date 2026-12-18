@@ -17,7 +17,7 @@ import (
 func TestAdminFeedbackListReplyClose(t *testing.T) {
 	db := httpTestDB(t)
 	migrateFeedbackDesk(t, db)
-	admin := models.User{Email: "admin@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	owner := models.User{Email: "alice@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
 	other := models.User{Email: "bob@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {

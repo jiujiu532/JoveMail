@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"testing"
+	"time"
 
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
@@ -67,8 +68,8 @@ func TestTombstoneSkipsSelfBoundSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Imported != 0 {
-		t.Fatalf("imported=%d, want 0", res.Imported)
+	if res.Imported != 0 || !res.Complete || res.StoppedReason != "" {
+		t.Fatalf("expected completed tombstone skip, got %+v", res)
 	}
 	var msgs int64
 	db.Model(&models.Message{}).Where("remote_connection_id = ?", conn.ID).Count(&msgs)
@@ -145,7 +146,7 @@ func TestPullAllStopsOnStorageGateAndKeepsImported(t *testing.T) {
 			second.ID, second.Subject = "mid-2", "two"
 			return []graphMessage{first, second}, nil
 		},
-		StorageGate: func(connectionID uint) error {
+		StorageGate: func(*gorm.DB, uint, int64) error {
 			if allowed <= 0 {
 				return ErrStorageExhausted
 			}
@@ -188,7 +189,7 @@ func TestSyncStopsOnQuotaExhaustedWithoutLastError(t *testing.T) {
 			gm.ID, gm.Subject = "mid-1", "blocked"
 			return []graphMessage{gm}, nil
 		},
-		StorageGate: func(connectionID uint) error {
+		StorageGate: func(*gorm.DB, uint, int64) error {
 			return &quota.ErrQuotaExhausted{Dimension: quota.DimStorageBytes, Used: 50, Limit: 50}
 		},
 	}
@@ -196,8 +197,8 @@ func TestSyncStopsOnQuotaExhaustedWithoutLastError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("storage stop must not fail the sync: %v", err)
 	}
-	if res.Imported != 0 {
-		t.Fatalf("imported=%d, want 0", res.Imported)
+	if res.Imported != 0 || res.Complete || res.StoppedReason != pullAllStoppedStorage {
+		t.Fatalf("expected storage interruption, got %+v", res)
 	}
 	var reloaded models.RemoteConnection
 	if err := db.First(&reloaded, conn.ID).Error; err != nil {
@@ -232,9 +233,10 @@ func TestTombstoneDoesNotSkipPoolSync(t *testing.T) {
 	if err := db.Create(&conn).Error; err != nil {
 		t.Fatal(err)
 	}
-	assignment := models.RemotePoolAssignment{
+	end := time.Now().Add(time.Hour)
+	assignment := models.RemotePoolAssignment{ExpiresAt: &end,
 		PoolID: pool.ID, RemoteConnectionID: conn.ID, UserID: 4,
-		Status: models.RemoteAssignmentStatusActive, Generation: 2,
+		Status: models.RemoteAssignmentStatusActive, Generation: 2, AssignedAt: time.Now().Add(-time.Hour),
 	}
 	if err := db.Create(&assignment).Error; err != nil {
 		t.Fatal(err)
@@ -246,7 +248,8 @@ func TestTombstoneDoesNotSkipPoolSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &Runner{
-		DB: db, Secrets: ciph,
+		StorageGate: func(*gorm.DB, uint, int64) error { t.Fatal("pool charged to user"); return ErrStorageExhausted },
+		DB:          db, Secrets: ciph,
 		GraphTokenFunc: func(ctx context.Context, clientID, refreshToken, scope string) (TokenRefreshResult, error) {
 			return TokenRefreshResult{AccessToken: "access"}, nil
 		},
@@ -254,6 +257,7 @@ func TestTombstoneDoesNotSkipPoolSync(t *testing.T) {
 			var gm graphMessage
 			gm.ID = "mid-1"
 			gm.Subject = "pool"
+			gm.ReceivedDateTime = time.Now().UTC().Format(time.RFC3339)
 			return []graphMessage{gm}, nil
 		},
 	}

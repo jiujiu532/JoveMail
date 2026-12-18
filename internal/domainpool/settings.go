@@ -4,288 +4,259 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
+	"math"
 	"math/big"
 	"strings"
 
-	"jovemail/internal/models"
-	"jovemail/internal/quota"
-
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"jovemail/internal/models"
 )
-
-const defaultDonateSettingsID = 1
 
 var (
-	ErrEmptyPrizePool   = errors.New("prize pool is empty after dropping invalid items")
+	ErrEmptyPrizePool   = errors.New("at least one non-redraw prize must be enabled")
 	ErrIllegalPrizeKind = errors.New("prize kind is not allowed")
-	ErrIllegalPrize     = errors.New("prize payload is not allowed")
+	ErrIllegalPrize     = errors.New("invalid donation award settings")
 	ErrDrawUnavailable  = errors.New("no draws available")
-	ErrLedgerInactive   = errors.New("ledger is not active")
+	ErrUnconfigured     = errors.New("donation rewards are not configured")
 )
 
-// StageConfig 是老虎机一个阶段。
-type StageConfig struct {
-	Style            StageStyle  `json:"style"`
-	PromoteAfterDays int         `json:"promote_after_days"`
-	DrawEveryDays    int         `json:"draw_every_days"`
-	Prizes           []PrizeSpec `json:"prizes"`
-}
-
-type StageStyle struct {
-	Theme string `json:"theme"`
-	Label string `json:"label"`
+type Level struct {
+	Name      string `json:"name"`
+	Days      int64  `json:"days"`
+	FactorBPS int64  `json:"factor_bps"`
 }
 
 type PrizeSpec struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	Weight    int    `json:"weight"`
-	Cents     int64  `json:"cents,omitempty"`
-	Dimension string `json:"dimension,omitempty"`
-	Delta     int64  `json:"delta,omitempty"`
-	TTLDays   int    `json:"ttl_days,omitempty"`
-	Days      int    `json:"days,omitempty"`
-	PlanID    uint   `json:"plan_id,omitempty"`
-	PlanDays  int    `json:"plan_days,omitempty"`
-	Label     string `json:"label,omitempty"`
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Weight   int64  `json:"weight"`
+	Disabled bool   `json:"disabled,omitempty"`
+	Cents    int64  `json:"cents,omitempty"`
+	APICalls int64  `json:"api_calls,omitempty"`
+	Days     int64  `json:"days,omitempty"`
+	PlanID   uint   `json:"plan_id,omitempty"`
+	PlanDays int64  `json:"plan_days,omitempty"`
 }
 
+// 档位只调整新捐基础奖励，抽奖始终使用同一份实时配置。
 type MachineConfig struct {
-	Junior StageConfig `json:"junior"`
-	Middle StageConfig `json:"middle"`
-	Senior StageConfig `json:"senior"`
+	BaseCents    int64       `json:"base_cents"`
+	BaseAPICalls int64       `json:"base_api_calls"`
+	BaseDraws    int64       `json:"base_draws"`
+	Levels       []Level     `json:"levels"`
+	Prizes       []PrizeSpec `json:"prizes"`
 }
 
+func (m MachineConfig) LevelAt(days int64) Level {
+	var level Level
+	for _, l := range m.Levels {
+		if l.Days > days {
+			break
+		}
+		level = l
+	}
+	return level
+}
+
+// 均衡模板只确定治理参数，站长明确配置奖值后才接受捐赠。
 func DefaultMachineJSON() string {
-	raw, _ := json.Marshal(DefaultMachine())
+	return MachineConfig{Levels: []Level{{Name: models.DonateStageJunior, FactorBPS: 10000}}, Prizes: []PrizeSpec{}}.JSON()
+}
+
+// 存储与公示共用同一份配置，显式写出缺省的零值，保留奖项权重和停用状态。
+func (m MachineConfig) JSON() string {
+	raw, _ := json.Marshal(m)
 	return string(raw)
 }
 
-func DefaultMachine() MachineConfig {
-	return MachineConfig{
-		Junior: StageConfig{
-			Style:            StageStyle{Theme: "bronze", Label: "初级"},
-			PromoteAfterDays: 14,
-			DrawEveryDays:    7,
-			Prizes:           defaultPrizes(),
-		},
-		Middle: StageConfig{
-			Style:            StageStyle{Theme: "silver", Label: "中级"},
-			PromoteAfterDays: 30,
-			DrawEveryDays:    7,
-			Prizes:           defaultPrizes(),
-		},
-		Senior: StageConfig{
-			Style:            StageStyle{Theme: "gold", Label: "高级"},
-			PromoteAfterDays: 0,
-			DrawEveryDays:    7,
-			Prizes:           defaultPrizes(),
-		},
-	}
-}
-
-func defaultPrizes() []PrizeSpec {
-	return []PrizeSpec{
-		{ID: "empty", Kind: models.DonatePrizeEmpty, Weight: 50, Label: "空奖"},
-		{ID: "credit_100", Kind: models.DonatePrizeBalance, Cents: 100, Weight: 20, Label: "余额 1.00"},
-		{ID: "api_daily_100", Kind: models.DonatePrizeQuotaDelta, Dimension: string(quota.DimAPICallDaily), Delta: 100, TTLDays: 30, Weight: 15, Label: "日调用 +100"},
-		{ID: "redraw", Kind: models.DonatePrizeRedraw, Weight: 10, Label: "再抽一次"},
-		{ID: "boost_3", Kind: models.DonatePrizeGrowthBoost, Days: 3, Weight: 5, Label: "成长 +3 天"},
-	}
-}
-
 func LoadSettings(tx *gorm.DB) (models.DonateRewardSettings, error) {
-	var settings models.DonateRewardSettings
-	if tx == nil {
-		return settings, fmt.Errorf("donate settings: nil db")
-	}
-	err := tx.First(&settings, "id = ?", defaultDonateSettingsID).Error
-	if err == nil {
-		if settings.MinStayDays <= 0 {
-			settings.MinStayDays = 7
-		}
-		if settings.ExitLimit <= 0 {
-			settings.ExitLimit = 3
-		}
-		if strings.TrimSpace(settings.MachineJSON) == "" {
-			settings.MachineJSON = DefaultMachineJSON()
-		}
-		return settings, nil
-	}
+	var s models.DonateRewardSettings
+	err := tx.First(&s, 1).Error
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return settings, err
+		return s, err
 	}
-	settings = models.DonateRewardSettings{
-		ID:          defaultDonateSettingsID,
-		MinStayDays: 7,
-		ExitLimit:   3,
-		MachineJSON: DefaultMachineJSON(),
+	s = models.DonateRewardSettings{ID: 1, MinStayDays: 7, CommitmentDays: 30, RepairDays: 7, ViolationDays: 90, ExitLimit: 3, MachineJSON: DefaultMachineJSON()}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&s).Error; err != nil {
+		return s, err
 	}
-	if err := tx.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "id"}},
-		DoNothing: true,
-	}).Create(&settings).Error; err != nil {
-		return settings, err
-	}
-	if err := tx.First(&settings, "id = ?", defaultDonateSettingsID).Error; err != nil {
-		return settings, err
-	}
-	return settings, nil
+	err = tx.First(&s, 1).Error
+	return s, err
 }
 
 func ParseMachine(raw string) (MachineConfig, error) {
-	if strings.TrimSpace(raw) == "" {
-		return DefaultMachine(), nil
+	// 缺省字段保留零值，显式 null 会清空指针，不能和省略混为一谈。
+	input := struct {
+		BaseCents    *int64      `json:"base_cents"`
+		BaseAPICalls *int64      `json:"base_api_calls"`
+		BaseDraws    *int64      `json:"base_draws"`
+		Levels       []Level     `json:"levels"`
+		Prizes       []PrizeSpec `json:"prizes"`
+	}{BaseCents: new(int64), BaseAPICalls: new(int64), BaseDraws: new(int64)}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || decoder.Decode(&struct{}{}) != io.EOF ||
+		input.BaseCents == nil || input.BaseAPICalls == nil || input.BaseDraws == nil {
+		return MachineConfig{}, ErrIllegalPrize
 	}
-	var machine MachineConfig
-	if err := json.Unmarshal([]byte(raw), &machine); err != nil {
-		return MachineConfig{}, fmt.Errorf("machine_json: %w", err)
-	}
-	return machine, nil
+	return MachineConfig{
+		BaseCents: *input.BaseCents, BaseAPICalls: *input.BaseAPICalls, BaseDraws: *input.BaseDraws,
+		Levels: input.Levels, Prizes: input.Prizes,
+	}, nil
 }
 
-func StageOf(machine MachineConfig, stage string) StageConfig {
-	switch stage {
-	case models.DonateStageMiddle:
-		return machine.Middle
-	case models.DonateStageSenior:
-		return machine.Senior
-	default:
-		return machine.Junior
-	}
+func ValidateSettings(s models.DonateRewardSettings, db *gorm.DB) error {
+	_, err := ValidatedMachine(s, db)
+	return err
 }
 
-func PromoteStage(current string, growthDays int, machine MachineConfig) string {
-	stage := current
-	if stage == "" {
-		stage = models.DonateStageJunior
+func ValidatedMachine(s models.DonateRewardSettings, db *gorm.DB) (MachineConfig, error) {
+	if s.MinStayDays < 1 || s.CommitmentDays < s.MinStayDays || s.RepairDays < 1 || s.ViolationDays < 1 || s.ExitLimit < 1 || max(s.CommitmentDays, s.RepairDays, s.ViolationDays) > maxDays {
+		return MachineConfig{}, errors.New("invalid donation periods or violation threshold")
 	}
-	if stage == models.DonateStageJunior && machine.Junior.PromoteAfterDays > 0 && growthDays >= machine.Junior.PromoteAfterDays {
-		stage = models.DonateStageMiddle
+	m, err := ParseMachine(s.MachineJSON)
+	if err != nil {
+		return MachineConfig{}, err
 	}
-	if stage == models.DonateStageMiddle && machine.Middle.PromoteAfterDays > 0 && growthDays >= machine.Middle.PromoteAfterDays {
-		stage = models.DonateStageSenior
-	}
-	return stage
+	return m, m.validate(db)
 }
+
+const maxDays = math.MaxInt64 / (24 * 60 * 60 * 1_000_000_000)
 
 func ValidateMachineJSON(raw string, db *gorm.DB) error {
-	machine, err := ParseMachine(raw)
+	m, err := ParseMachine(raw)
 	if err != nil {
 		return err
 	}
-	for _, stage := range []StageConfig{machine.Junior, machine.Middle, machine.Senior} {
-		if err := validateStage(stage, db); err != nil {
+	return m.validate(db)
+}
+
+func (m MachineConfig) validate(db *gorm.DB) error {
+	if len(m.Levels) == 0 || m.Levels[0].Days != 0 || m.BaseCents < 0 || m.BaseAPICalls < 0 || m.BaseDraws < 0 || (m.BaseCents == 0 && m.BaseAPICalls == 0 && m.BaseDraws == 0) {
+		return ErrIllegalPrize
+	}
+	names := map[string]bool{}
+	for i, l := range m.Levels {
+		if strings.TrimSpace(l.Name) == "" || len(l.Name) > 40 || names[l.Name] || l.FactorBPS <= 0 || (i > 0 && (l.Days <= m.Levels[i-1].Days || l.FactorBPS <= m.Levels[i-1].FactorBPS)) {
+			return ErrIllegalPrize
+		}
+		names[l.Name] = true
+		if _, _, _, err := m.award(l); err != nil {
 			return err
 		}
 	}
-	return nil
+	return validatePool(m.Prizes, db)
 }
 
-func validateStage(stage StageConfig, db *gorm.DB) error {
-	kept := filterLegalPrizes(stage.Prizes, db)
-	if len(kept) == 0 {
+// 每域分别以基点计价。整数乘积即使超过 int64，除后也必须先检查范围。
+func (m MachineConfig) award(l Level) (int64, int64, int64, error) {
+	var amounts [3]int64
+	for i, v := range []int64{m.BaseCents, m.BaseAPICalls, m.BaseDraws} {
+		n := new(big.Int).Mul(big.NewInt(v), big.NewInt(l.FactorBPS))
+		if i == 0 {
+			n.Add(n, big.NewInt(5000))
+		}
+		n.Quo(n, big.NewInt(10000))
+		if !n.IsInt64() || n.Sign() < 0 {
+			return 0, 0, 0, ErrIllegalPrize
+		}
+		amounts[i] = n.Int64()
+	}
+	if amounts == [3]int64{} {
+		return 0, 0, 0, ErrIllegalPrize
+	}
+	return amounts[0], amounts[1], amounts[2], nil
+}
+
+func validatePool(prizes []PrizeSpec, db *gorm.DB) error {
+	ids := map[string]bool{}
+	terminal := false
+	var total int64
+	for _, p := range prizes {
+		if p.ID == "" || len(p.ID) > 80 || ids[p.ID] || p.Weight < 1 || p.Weight > math.MaxInt64-total {
+			return ErrIllegalPrize
+		}
+		ids[p.ID] = true
+		expected := PrizeSpec{ID: p.ID, Kind: p.Kind, Weight: p.Weight, Disabled: p.Disabled}
+		switch p.Kind {
+		case models.DonatePrizeBalance:
+			if p.Cents <= 0 {
+				return ErrIllegalPrize
+			}
+			expected.Cents = p.Cents
+		case models.DonatePrizeAPICalls:
+			if p.APICalls <= 0 {
+				return ErrIllegalPrize
+			}
+			expected.APICalls = p.APICalls
+		case models.DonatePrizeGrowthBoost:
+			if p.Days <= 0 {
+				return ErrIllegalPrize
+			}
+			expected.Days = p.Days
+		case models.DonatePrizePlan:
+			if p.PlanID == 0 || p.PlanDays <= 0 || p.PlanDays > maxDays {
+				return ErrIllegalPrize
+			}
+			if !p.Disabled {
+				var n int64
+				if db == nil {
+					return ErrIllegalPrize
+				}
+				if err := db.Model(&models.Plan{}).Where("id = ? AND is_active = ? AND code <> ?", p.PlanID, true, models.PlanCodeFree).Count(&n).Error; err != nil {
+					return err
+				}
+				if n == 0 {
+					return ErrIllegalPrize
+				}
+			}
+			expected.PlanID = p.PlanID
+			expected.PlanDays = p.PlanDays
+		case models.DonatePrizeRedraw, models.DonatePrizeEmpty:
+		default:
+			return ErrIllegalPrizeKind
+		}
+		if expected != p {
+			return ErrIllegalPrize
+		}
+		if !p.Disabled {
+			total += p.Weight
+			terminal = terminal || p.Kind != models.DonatePrizeRedraw
+		}
+	}
+	if !terminal {
 		return ErrEmptyPrizePool
 	}
 	return nil
 }
 
-func filterLegalPrizes(prizes []PrizeSpec, db *gorm.DB) []PrizeSpec {
-	out := make([]PrizeSpec, 0, len(prizes))
-	for _, prize := range prizes {
-		if prize.Weight <= 0 {
-			continue
-		}
-		if err := validatePrize(prize, db); err != nil {
-			continue
-		}
-		out = append(out, prize)
-	}
-	return out
-}
-
-func validatePrize(prize PrizeSpec, db *gorm.DB) error {
-	kind := strings.TrimSpace(prize.Kind)
-	if !allowedPrizeKind(kind) {
-		return ErrIllegalPrizeKind
-	}
-	if containsForbiddenField(prize) {
-		return ErrIllegalPrize
-	}
-	switch kind {
-	case models.DonatePrizeQuotaDelta:
-		if !quota.IsValid(quota.Dimension(prize.Dimension)) {
-			return ErrIllegalPrize
-		}
-	case models.DonatePrizePlan:
-		if prize.PlanID == 0 || db == nil {
-			return ErrIllegalPrize
-		}
-		var count int64
-		if err := db.Model(&models.Plan{}).Where("id = ?", prize.PlanID).Count(&count).Error; err != nil || count == 0 {
-			return ErrIllegalPrize
-		}
-	case models.DonatePrizeBalance:
-		if prize.Cents <= 0 {
-			return ErrIllegalPrize
-		}
-	}
-	return nil
-}
-
-func allowedPrizeKind(kind string) bool {
-	switch kind {
-	case models.DonatePrizeEmpty, models.DonatePrizeBalance, models.DonatePrizeQuotaDelta,
-		models.DonatePrizePlan, models.DonatePrizeRedraw, models.DonatePrizeGrowthBoost:
-		return true
-	default:
-		return false
-	}
-}
-
-func containsForbiddenField(prize PrizeSpec) bool {
-	raw, err := json.Marshal(prize)
-	if err != nil {
-		return true
-	}
-	text := strings.ToLower(string(raw))
-	forbidden := []string{
-		`"role":"admin"`, `"role": "admin"`, "pool_id", "site_secret", "dns_token",
-		"secret_cipher", "refresh_token", "client_secret", "turnstile",
-	}
-	for _, item := range forbidden {
-		if strings.Contains(text, item) {
-			return true
-		}
-	}
-	return false
-}
-
 func PickWeightedPrize(prizes []PrizeSpec) (PrizeSpec, error) {
-	total := 0
-	for _, prize := range prizes {
-		if prize.Weight > 0 {
-			total += prize.Weight
+	var total int64
+	for _, p := range prizes {
+		if p.Disabled {
+			continue
 		}
+		if p.Weight <= 0 || p.Weight > math.MaxInt64-total {
+			return PrizeSpec{}, ErrIllegalPrize
+		}
+		total += p.Weight
 	}
-	if total <= 0 {
+	if total == 0 {
 		return PrizeSpec{}, ErrEmptyPrizePool
 	}
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(total)))
+	n, err := rand.Int(rand.Reader, big.NewInt(total))
 	if err != nil {
 		return PrizeSpec{}, err
 	}
 	cursor := n.Int64()
-	for _, prize := range prizes {
-		if prize.Weight <= 0 {
-			continue
-		}
-		cursor -= int64(prize.Weight)
-		if cursor < 0 {
-			return prize, nil
+	for _, p := range prizes {
+		if !p.Disabled {
+			cursor -= p.Weight
+			if cursor < 0 {
+				return p, nil
+			}
 		}
 	}
-	return prizes[len(prizes)-1], nil
+	return PrizeSpec{}, ErrEmptyPrizePool
 }

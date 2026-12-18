@@ -63,19 +63,22 @@ func TestReclaimExpiredPoolLeaseLeavesMessagesAndSkipsNullOrFuture(t *testing.T)
 	futureConn := seedConn("future@outlook.com")
 	openConn := seedConn("open@outlook.com")
 
-	expired, err := svc.Assign(pool.ID, expiredConn.ID, user.ID)
+	expired, err := svc.Assign(pool.ID, expiredConn.ID, user.ID, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	future, err := svc.Assign(pool.ID, futureConn.ID, user.ID)
+	future, err := svc.Assign(pool.ID, futureConn.ID, user.ID, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	openEnded, err := svc.Assign(pool.ID, openConn.ID, user.ID)
+	openEnded, err := svc.Assign(pool.ID, openConn.ID, user.ID, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	if err := db.Model(openEnded).Update("expires_at", nil).Error; err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	past := now.Add(-time.Hour)
 	later := now.Add(2 * time.Hour)

@@ -234,12 +234,19 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.RemoteConnectionTagJoin{},
 		&models.RemoteAlias{},
 		&models.Mailbox{},
-		&models.PublicSourceSetting{},
-		&models.PublicUserCredential{},
-		&models.PublicMailbox{},
 		&models.Message{},
 		&models.MessageAttachment{},
 		&models.InboundSpoolItem{},
+		&models.DeliveryEvidence{},
+		&models.BatchTask{},
+		&models.BatchRound{},
+		&models.BatchTarget{},
+		&models.BatchCorrection{},
+		&models.PurchaseConsent{},
+		&models.WalletOperation{},
+		&models.APICallHold{},
+		&models.DonateAccount{},
+		&models.DonateViolation{},
 		&models.ExtractorRule{},
 		&models.ExtractionResult{},
 		&models.RemoteRefreshJob{},
@@ -284,6 +291,9 @@ func AutoMigrate(db *gorm.DB) error {
 	); err != nil {
 		return err
 	}
+	if err := ensureBatchIndexes(db); err != nil {
+		return err
+	}
 	if err := EnsureShareLinkMailboxShareSchema(db); err != nil {
 		return err
 	}
@@ -315,9 +325,6 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	if err := BackfillDomainFirstVerifiedAt(db); err != nil {
-		return err
-	}
-	if err := EnsurePublicSourceSettings(db); err != nil {
 		return err
 	}
 	return EnsureDonatePoolSchema(db)
@@ -805,17 +812,12 @@ func BackfillMessageDailyStats(db *gorm.DB) error {
 	if existing > 0 {
 		return nil
 	}
-	// 仅统计第一方域邮消息，严格隔离远程邮箱与公共邮箱消息。
+	// 仅统计第一方域名邮件，排除远程导入邮件。
 	query := db.Unscoped().Model(&models.Message{}).Select("created_at")
 	if hasRemote, err := hasTableColumns(db, "messages", "remote_connection_id"); err != nil {
 		return err
 	} else if hasRemote {
 		query = query.Where("remote_connection_id IS NULL")
-	}
-	if hasPublic, err := hasTableColumns(db, "messages", "public_mailbox_id"); err != nil {
-		return err
-	} else if hasPublic {
-		query = query.Where("public_mailbox_id IS NULL")
 	}
 	rows, err := query.Rows()
 	if err != nil {
@@ -954,13 +956,8 @@ func EnsureSystemMailPlaneSettings(db *gorm.DB) (*models.SystemMailPlaneSettings
 		ID:                1,
 		DomainEnabled:     true,
 		AdvancedEnabled:   true,
-		PublicEnabled:     true,
 		AdvancedBuyMin:    1,
 		AdvancedBuyMax:    20,
-		PublicBuyMin:      1,
-		PublicBuyMax:      20,
-		PublicTTLMinHours: 0,
-		PublicTTLMaxHours: 72,
 		DomainBuyMin:      1,
 		DomainBuyMax:      20,
 		DomainTTLMinHours: 0,
@@ -1001,37 +998,6 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 	if buyMin != settings.AdvancedBuyMin || buyMax != settings.AdvancedBuyMax {
 		settings.AdvancedBuyMin = buyMin
 		settings.AdvancedBuyMax = buyMax
-		changed = true
-	}
-
-	publicBuyMin := settings.PublicBuyMin
-	publicBuyMax := settings.PublicBuyMax
-	if publicBuyMin < 1 {
-		publicBuyMin = 1
-	}
-	if publicBuyMax < publicBuyMin {
-		publicBuyMax = 20
-	}
-	if publicBuyMax < publicBuyMin {
-		publicBuyMax = publicBuyMin
-	}
-	ttlMin := settings.PublicTTLMinHours
-	ttlMax := settings.PublicTTLMaxHours
-	if ttlMin < 0 {
-		ttlMin = 0
-	}
-	if ttlMax < ttlMin {
-		ttlMax = 72
-	}
-	if ttlMax < ttlMin {
-		ttlMax = ttlMin
-	}
-	if publicBuyMin != settings.PublicBuyMin || publicBuyMax != settings.PublicBuyMax ||
-		ttlMin != settings.PublicTTLMinHours || ttlMax != settings.PublicTTLMaxHours {
-		settings.PublicBuyMin = publicBuyMin
-		settings.PublicBuyMax = publicBuyMax
-		settings.PublicTTLMinHours = ttlMin
-		settings.PublicTTLMaxHours = ttlMax
 		changed = true
 	}
 
@@ -1307,10 +1273,10 @@ func defaultBillingPlans() []models.Plan {
 	}
 }
 
-const FreePlanQuotaJSON = `{"mailboxes_total":10,"public_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100,"storage_bytes":0}`
+const FreePlanQuotaJSON = `{"mailboxes_total":10,"domain_mailbox_daily":15,"domains":1,"api_keys":2,"api_call_daily":200,"api_call_monthly":3000,"webhooks":1,"share_links":3,"remote_connections":1,"mailbox_retention_days":7,"message_size_mb":5,"webhook_deliveries_daily":100,"storage_bytes":0,"domain_mailbox_batch":0,"domain_rps":0,"advanced_lease_total":0,"advanced_lease_daily":0,"advanced_lease_batch":0,"advanced_rps":0}`
 
-const PlusPlanQuotaJSON = `{"mailboxes_total":100,"public_mailbox_daily":100,"domains":3,"api_keys":10,"api_call_daily":5000,"api_call_monthly":100000,"webhooks":5,"share_links":20,"remote_connections":5,"mailbox_retention_days":30,"message_size_mb":10,"webhook_deliveries_daily":2000,"storage_bytes":0}`
+const PlusPlanQuotaJSON = `{"mailboxes_total":100,"domain_mailbox_daily":100,"domains":3,"api_keys":10,"api_call_daily":5000,"api_call_monthly":100000,"webhooks":5,"share_links":20,"remote_connections":5,"mailbox_retention_days":30,"message_size_mb":10,"webhook_deliveries_daily":2000,"storage_bytes":0,"domain_mailbox_batch":0,"domain_rps":0,"advanced_lease_total":0,"advanced_lease_daily":0,"advanced_lease_batch":0,"advanced_rps":0}`
 
-const ProPlanQuotaJSON = `{"mailboxes_total":500,"public_mailbox_daily":500,"domains":10,"api_keys":30,"api_call_daily":30000,"api_call_monthly":800000,"webhooks":20,"share_links":100,"remote_connections":30,"mailbox_retention_days":90,"message_size_mb":25,"webhook_deliveries_daily":10000,"storage_bytes":0}`
+const ProPlanQuotaJSON = `{"mailboxes_total":500,"domain_mailbox_daily":500,"domains":10,"api_keys":30,"api_call_daily":30000,"api_call_monthly":800000,"webhooks":20,"share_links":100,"remote_connections":30,"mailbox_retention_days":90,"message_size_mb":25,"webhook_deliveries_daily":10000,"storage_bytes":0,"domain_mailbox_batch":0,"domain_rps":0,"advanced_lease_total":0,"advanced_lease_daily":0,"advanced_lease_batch":0,"advanced_rps":0}`
 
-const MaxPlanQuotaJSON = `{"mailboxes_total":0,"public_mailbox_daily":0,"domains":50,"api_keys":0,"api_call_daily":0,"api_call_monthly":0,"webhooks":0,"share_links":0,"remote_connections":200,"mailbox_retention_days":365,"message_size_mb":50,"webhook_deliveries_daily":0,"storage_bytes":0}`
+const MaxPlanQuotaJSON = `{"mailboxes_total":0,"domain_mailbox_daily":0,"domains":50,"api_keys":0,"api_call_daily":0,"api_call_monthly":0,"webhooks":0,"share_links":0,"remote_connections":200,"mailbox_retention_days":365,"message_size_mb":50,"webhook_deliveries_daily":0,"storage_bytes":0,"domain_mailbox_batch":0,"domain_rps":0,"advanced_lease_total":0,"advanced_lease_daily":0,"advanced_lease_batch":0,"advanced_rps":0}`

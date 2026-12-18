@@ -108,6 +108,17 @@ func enableFamilySale(t *testing.T, db *gorm.DB, family string, hours int) {
 	}
 }
 
+func setRentalPrice(t *testing.T, db *gorm.DB, cents int64) {
+	t.Helper()
+	settings, err := appdb.EnsureBillingSettings(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Model(settings).Update("outlook_unit_cents", cents).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func countAssignments(t *testing.T, db *gorm.DB) int64 {
 	t.Helper()
 	var n int64
@@ -171,7 +182,9 @@ func TestPurchaseAdvancedCatalogAllOrNothingOverAvailableOrMax(t *testing.T) {
 	handler, engine := purchaseTestHandler(t, db)
 	headers := purchaseSessionHeaders(t, handler, user)
 
+	setRentalPrice(t, db, 50)
 	overAvailable := perform(engine, http.MethodPost, "/api/advanced-catalog/purchase", map[string]any{
+		"terms_version": inventoryTermsVersion, "request_id": "inventory-short", "expected_hours": 24, "expected_cents": 150,
 		"family": "outlook", "count": 3,
 	}, headers)
 	if overAvailable.Code != http.StatusConflict {
@@ -215,9 +228,21 @@ func TestPurchaseAdvancedCatalogOutlookGraphAndIMAPNoSecrets(t *testing.T) {
 
 	handler, engine := purchaseTestHandler(t, db)
 	headers := purchaseSessionHeaders(t, handler, user)
-	resp := perform(engine, http.MethodPost, "/api/advanced-catalog/purchase", map[string]any{
-		"family": "outlook", "count": 2,
-	}, headers)
+	setRentalPrice(t, db, 50)
+	if err := db.Create(&models.CreditLedger{UserID: user.ID, Reason: models.CreditReasonCdkRedeem, RefID: "rental-fixture", DeltaCents: 100}).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := map[string]any{"terms_version": inventoryTermsVersion, "family": "outlook", "count": 2,
+		"request_id": "lease-two", "expected_cents": 100, "expected_hours": 24}
+	resp := perform(engine, http.MethodPost, "/api/advanced-catalog/purchase", input, headers)
+	replay := perform(engine, http.MethodPost, "/api/advanced-catalog/purchase", input, headers)
+	if replay.Code != http.StatusOK {
+		t.Fatalf("repeated rental %d %s", replay.Code, replay.Body.String())
+	}
+	var paid []models.CreditLedger
+	if err := db.Where("user_id = ? AND reason = ?", user.ID, "rental").Find(&paid).Error; err != nil || len(paid) != 1 || paid[0].DeltaCents != -100 {
+		t.Fatalf("payment %v %v", paid, err)
+	}
 	if resp.Code != http.StatusOK {
 		t.Fatalf("purchase = %d %s", resp.Code, resp.Body.String())
 	}
@@ -266,7 +291,7 @@ func TestMailPlanesPatchBuyRangeValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := models.User{Email: "planes-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, Enabled: true, EmailVerified: true}
+	admin := models.User{Email: "planes-admin@example.test", PasswordHash: hash, Role: models.UserRoleAdmin, AdminPermissions: models.AdminPermissions{models.AdminSupply}, Enabled: true, EmailVerified: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -348,5 +373,31 @@ func TestPurchaseAdvancedCatalogRejectedWhenAdvancedPlaneDisabled(t *testing.T) 
 	}
 	if countAssignments(t, db) != 0 {
 		t.Fatalf("disabled advanced purchase created assignments")
+	}
+}
+
+func TestPurchaseAdvancedCatalogNoTargetOrUnboundedLease(t *testing.T) {
+	db := httpTestDB(t)
+	user := models.User{Email: "purchase-lease@example.test", Role: models.UserRoleUser, Enabled: true, EmailVerified: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	h, engine := purchaseTestHandler(t, db)
+	headers := purchaseSessionHeaders(t, h, user)
+	enableFamilySale(t, db, models.RemoteFamilyOutlook, 0)
+	request := func(field string) int {
+		data := map[string]any{"family": "outlook", "count": 1, "terms_version": inventoryTermsVersion}
+		if field != "" {
+			data[field] = 1
+		}
+		return perform(engine, http.MethodPost, "/api/advanced-catalog/purchase", data, headers).Code
+	}
+	for _, field := range []string{"pool_id", "address", "remote_connection_id", "order_id", "reclaim_hours", "assignment_id"} {
+		if got := request(field); got != http.StatusBadRequest {
+			t.Errorf("target %s status=%d", field, got)
+		}
+	}
+	if got := request(""); got != http.StatusConflict || countAssignments(t, db) != 0 {
+		t.Errorf("missing duration status=%d", got)
 	}
 }

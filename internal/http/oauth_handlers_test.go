@@ -849,8 +849,8 @@ func TestOAuthProviderClientSecretSealedAtRestAndLegacyCompatible(t *testing.T) 
 		Email:         "oauth-seal-admin@example.test",
 		PasswordHash:  hash,
 		EmailVerified: true,
-		Role:          models.UserRoleAdmin,
-		Enabled:       true,
+		Role:          models.UserRoleAdmin, IsRoot: true,
+		Enabled: true,
 	}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)

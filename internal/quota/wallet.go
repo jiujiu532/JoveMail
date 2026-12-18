@@ -12,47 +12,64 @@ import (
 const (
 	PlaneDomain       = "domain"
 	PlaneAdvancedSite = "advanced_site"
-	PlanePublic       = "public"
 )
 
-// CanBuy 检查平面持有 + 日创建是否还能买 n 只。管理员豁免在 HTTP 层，本函数不跳过。
-// 持有 Used 走 ResolveDimension（域名含未过期 Count + QuotaForfeitMailboxes）。
+// CanBuy 供只需预检结果的调用方使用。
 func CanBuy(db *gorm.DB, userID uint, plane string, n int64) error {
-	if n <= 0 {
-		n = 1
-	}
 	var user models.User
 	if err := db.First(&user, "id = ?", userID).Error; err != nil {
 		return fmt.Errorf("quota: load user %d: %w", userID, err)
 	}
-	if !user.Enabled {
-		return &ErrUserDisabled{UserID: userID}
-	}
+	_, err := CheckPurchase(db, &user, plane, n, time.Now())
+	return err
+}
 
-	var holdingDim, dailyDim Dimension
+type PurchaseRemaining struct {
+	Holding int64
+	Daily   int64
+}
+
+// CheckPurchase 用同一份有效权益检查整单并返回成交前余量。单批上限不累计。
+// Root 只豁免账号配额，站点范围、库存和价格仍由购买流程校验。
+func CheckPurchase(db *gorm.DB, user *models.User, plane string, n int64, now time.Time) (PurchaseRemaining, error) {
+	left := PurchaseRemaining{Holding: -1, Daily: -1}
+	if !user.Enabled {
+		return left, &ErrUserDisabled{UserID: user.ID}
+	}
+	var holding, daily, batch Dimension
 	switch plane {
 	case PlaneDomain:
-		holdingDim, dailyDim = DimMailboxesTotal, DimDomainMailboxDaily
+		holding, daily, batch = DimMailboxesTotal, DimDomainMailboxDaily, DimDomainMailboxBatch
 	case PlaneAdvancedSite, "advanced":
-		holdingDim, dailyDim = DimAdvancedLeaseTotal, DimAdvancedLeaseDaily
-	case PlanePublic:
-		holdingDim, dailyDim = DimPublicBoxTotal, DimPublicBoxDaily
+		holding, daily, batch = DimAdvancedLeaseTotal, DimAdvancedLeaseDaily, DimAdvancedLeaseBatch
 	default:
-		return fmt.Errorf("quota: unknown wallet plane %q", plane)
+		return left, fmt.Errorf("quota: unknown wallet plane %q", plane)
 	}
-
-	holding, err := ResolveDimension(db, userID, holdingDim)
+	if IsRoot(user) {
+		return left, nil
+	}
+	limits, err := effectiveQuotaMap(db, user, now)
 	if err != nil {
-		return err
+		return left, err
 	}
-	if err := CheckRemaining(holdingDim, holding.Limit, holding.Used, n, holding.ResetAt); err != nil {
-		return err
+	ctx := &resolutionContext{user: user, quotaMap: limits}
+	for _, dim := range []Dimension{batch, holding, daily} {
+		used, err := usedFor(db, ctx, dim, now)
+		if err != nil {
+			return left, err
+		}
+		limit := dimensionLimit(ctx, dim)
+		if err := CheckRemaining(dim, limit, used, n, resetAtFor(dim, now)); err != nil {
+			return left, err
+		}
+		switch dim {
+		case holding:
+			left.Holding = remainingFor(limit, used)
+		case daily:
+			left.Daily = remainingFor(limit, used)
+		}
 	}
-	daily, err := ResolveDimension(db, userID, dailyDim)
-	if err != nil {
-		return err
-	}
-	return CheckRemaining(dailyDim, daily.Limit, daily.Used, n, daily.ResetAt)
+	return left, nil
 }
 
 // CheckRemaining 在 Limit>0 且剩余 < n 时返回 *ErrQuotaExhausted。
@@ -69,8 +86,8 @@ func CheckRemaining(dim Dimension, limit, used, n int64, resetAt time.Time) erro
 
 func CountUnexpiredMailboxes(db *gorm.DB, userID uint, now time.Time) (int64, error) {
 	var count int64
-	err := db.Model(&models.Mailbox{}).
-		Where("owner_id = ? AND (expires_at IS NULL OR expires_at > ?)", userID, now).
+	err := models.ScopeActiveMailboxes(db.Model(&models.Mailbox{}), now).
+		Where("owner_id = ?", userID).
 		Count(&count).Error
 	if err != nil {
 		return 0, fmt.Errorf("quota: count unexpired mailboxes: %w", err)
@@ -87,9 +104,8 @@ func UsedDomainMailboxDaily(user *models.User, now time.Time) int64 {
 
 func CountActiveUnexpiredLeases(db *gorm.DB, userID uint, now time.Time) (int64, error) {
 	var count int64
-	err := db.Model(&models.RemotePoolAssignment{}).
-		Where("user_id = ? AND status = ?", userID, models.RemoteAssignmentStatusActive).
-		Where("expires_at IS NULL OR expires_at > ?", now).
+	err := models.ScopeActivePoolAssignments(db, now).
+		Where("user_id = ?", userID).
 		Count(&count).Error
 	if err != nil {
 		return 0, fmt.Errorf("quota: count active leases: %w", err)
@@ -104,25 +120,6 @@ func UsedAdvancedLeaseDaily(user *models.User, now time.Time) int64 {
 	return user.AdvancedLeaseToday
 }
 
-func CountUnexpiredPublicBoxes(db *gorm.DB, userID uint, now time.Time) (int64, error) {
-	var count int64
-	err := db.Model(&models.PublicMailbox{}).
-		Where("owner_id = ? AND (expires_at IS NULL OR expires_at > ?)", userID, now).
-		Count(&count).Error
-	if err != nil {
-		return 0, fmt.Errorf("quota: count unexpired public boxes: %w", err)
-	}
-	return count, nil
-}
-
-func UsedPublicBoxDaily(user *models.User, now time.Time) int64 {
-	if user == nil || user.PublicBoxDate != now.Local().Format("2006-01-02") {
-		return 0
-	}
-	return user.PublicBoxToday
-}
-
-// UsedDomainRPS / UsedAdvancedRPS / UsedPublicRPS 供 Resolve usedFor 接线；实际消耗在令牌桶。
+// UsedDomainRPS / UsedAdvancedRPS 供 Resolve usedFor 接线；实际消耗在令牌桶。
 func UsedDomainRPS(*models.User, time.Time) int64   { return 0 }
 func UsedAdvancedRPS(*models.User, time.Time) int64 { return 0 }
-func UsedPublicRPS(*models.User, time.Time) int64   { return 0 }

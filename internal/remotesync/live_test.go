@@ -122,8 +122,10 @@ func TestProviderWriteOpsSelfBoundExecutesPoolAssigneeBlocked(t *testing.T) {
 	if err := db.Create(&assigned).Error; err != nil {
 		t.Fatal(err)
 	}
+	expires := time.Now().Add(time.Hour)
 	if err := db.Create(&models.RemotePoolAssignment{
-		PoolID: pool.ID, RemoteConnectionID: assigned.ID, UserID: 9, Status: models.RemoteAssignmentStatusActive,
+		ExpiresAt: &expires,
+		PoolID:    pool.ID, RemoteConnectionID: assigned.ID, UserID: 9, Status: models.RemoteAssignmentStatusActive,
 		Generation: 2, AssignedAt: time.Now(),
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -224,7 +226,7 @@ func TestListLiveMessagesRejectsGraphOnlyMicrosoftIMAP(t *testing.T) {
 
 func TestListLiveMessagesDropsPoolMailBeforeAssignedAt(t *testing.T) {
 	db := openProviderWriteTestDB(t)
-	assignedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	assignedAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	pool := models.RemotePool{Family: models.RemoteFamilyOutlook, Name: "pool-" + t.Name(), Enabled: true}
 	if err := db.Create(&pool).Error; err != nil {
 		t.Fatal(err)
@@ -237,8 +239,10 @@ func TestListLiveMessagesDropsPoolMailBeforeAssignedAt(t *testing.T) {
 	if err := db.Create(&assigned).Error; err != nil {
 		t.Fatal(err)
 	}
+	expires := time.Now().Add(time.Hour)
 	if err := db.Create(&models.RemotePoolAssignment{
-		PoolID: pool.ID, RemoteConnectionID: assigned.ID, UserID: 9, Status: models.RemoteAssignmentStatusActive,
+		ExpiresAt: &expires,
+		PoolID:    pool.ID, RemoteConnectionID: assigned.ID, UserID: 9, Status: models.RemoteAssignmentStatusActive,
 		Generation: 2, AssignedAt: assignedAt,
 	}).Error; err != nil {
 		t.Fatal(err)

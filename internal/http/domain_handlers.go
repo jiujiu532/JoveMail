@@ -9,6 +9,8 @@ import (
 	"time"
 
 	domaindb "jovemail/internal/domain"
+	"jovemail/internal/domainpool"
+	"jovemail/internal/jobs"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
@@ -94,7 +96,7 @@ func (h *Handler) batchRequestDomain(c *gin.Context) {
 	// 批量内的额度口径：预解析一次剩余量，随本批次新建递减；重复申请自己
 	// 名下域名的条目是更新语义，不占额度。
 	domainLimit, domainRemaining := int64(0), int64(-1)
-	if user.Role != models.UserRoleAdmin {
+	if !quota.IsRoot(user) {
 		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimDomains)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
@@ -211,7 +213,28 @@ func (h *Handler) checkMX(c *gin.Context) {
 		fail(c, http.StatusForbidden, "domain access denied")
 		return
 	}
-	result, err := h.DNSChecker.Check(c.Request.Context(), d.Domain)
+	h.checkDomainMX(c, d)
+}
+
+func (h *Handler) checkDomainMX(c *gin.Context, d models.Domain) {
+	if domainpool.IsDonation(d) {
+		job := h.DomainHealth
+		if job == nil {
+			job = jobs.NewDomainHealthJob(h.DB, h.DNSChecker, h.Hub)
+		}
+		result, err := job.CheckDonationMX(c.Request.Context(), d)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		ok(c, result)
+		return
+	}
+
+	// 普通验证仍即时生效。查询和写回都限定在原登记，避免探测期间入池后覆盖巡检结果。
+	checker := h.DNSChecker
+	checker.DB = h.DB.Where("id = ? AND pool_membership = ? AND pool_origin = ?", d.ID, d.PoolMembership, d.PoolOrigin).Session(&gorm.Session{})
+	result, err := checker.Check(c.Request.Context(), d.Domain)
 	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
@@ -246,7 +269,7 @@ func (h *Handler) availableDomains(c *gin.Context) {
 		return
 	}
 	var publicDomains []models.Domain
-	if err := publicMailboxCapableDomainQuery(h.DB.Order("domain asc")).Find(&publicDomains).Error; err != nil {
+	if err := publicMailboxCapableDomainQuery(actor.delegatedDomains(h.DB).Order("domain asc")).Find(&publicDomains).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -266,14 +289,14 @@ func (h *Handler) availableDomains(c *gin.Context) {
 		})
 		return
 	}
-	privateQuery := privateMailboxCapableDomainQuery(h.DB.Order("domain asc")).Where("owner_id = ?", ownerID)
+	privateQuery := privateMailboxCapableDomainQuery(actor.delegatedDomains(h.DB).Order("domain asc")).Where("owner_id = ?", ownerID)
 	var privateDomains []models.Domain
 	if err := privateQuery.Find(&privateDomains).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	var keepPrivate []models.Domain
-	if err := ownerKeepPrivatePublicDomainQuery(h.DB.Order("domain asc"), ownerID).Find(&keepPrivate).Error; err != nil {
+	if err := ownerKeepPrivatePublicDomainQuery(actor.delegatedDomains(h.DB).Order("domain asc"), ownerID).Find(&keepPrivate).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -327,7 +350,7 @@ func (h *Handler) patchDomain(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if d.PoolMembership == models.PoolMembershipIn && input.Mode == models.DomainModePrivate {
+	if domainInSupply(d) && input.Mode == models.DomainModePrivate {
 		fail(c, http.StatusBadRequest, "leave the site domain pool before switching to private")
 		return
 	}
@@ -422,7 +445,11 @@ func (h *Handler) deleteDomain(c *gin.Context) {
 		fail(c, http.StatusForbidden, "domain access denied")
 		return
 	}
-	if err := h.deleteDomainWithDependents(d); err != nil {
+	if err := h.deleteDomainWithDependents(d, currentUser(c).ID); err != nil {
+		if errors.Is(err, errProtectedDomain) {
+			fail(c, http.StatusConflict, errProtectedDomain.Error())
+			return
+		}
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -430,9 +457,12 @@ func (h *Handler) deleteDomain(c *gin.Context) {
 	ok(c, gin.H{"deleted": true})
 }
 
-func (h *Handler) deleteDomainWithDependents(d models.Domain) error {
+func (h *Handler) deleteDomainWithDependents(d models.Domain, personalOwner uint) error {
 	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := protectDomainResources(tx, d, personalOwner); err != nil {
+			return err
+		}
 		var mailboxIDs []uint
 		if err := tx.Model(&models.Mailbox{}).Where("domain_id = ?", d.ID).Pluck("id", &mailboxIDs).Error; err != nil {
 			return err
@@ -448,7 +478,7 @@ func (h *Handler) deleteDomainWithDependents(d models.Domain) error {
 		}
 		// Domain teardown is first-party only; remote imports may share root_domain labels.
 		messageQuery := tx.Model(&models.Message{}).Where(
-			"remote_connection_id IS NULL AND public_mailbox_id IS NULL AND (domain_id = ? OR (domain_id IS NULL AND root_domain = ?))",
+			"remote_connection_id IS NULL AND (domain_id = ? OR (domain_id IS NULL AND root_domain = ?))",
 			d.ID, d.Domain,
 		)
 		keys, err := collectMessageStorageKeys(tx, messageQuery)
@@ -524,6 +554,9 @@ func (h *Handler) upsertDomain(rawDomain, mode string, wildcard bool, ownerID *u
 		if ownerID != nil && d.OwnerID != nil && *d.OwnerID != *ownerID {
 			return nil, domaindb.DNSInstructions{}, fmt.Errorf("domain is already owned by another user")
 		}
+		if domainInSupply(d) && mode == models.DomainModePrivate && d.Mode != mode {
+			return nil, domaindb.DNSInstructions{}, fmt.Errorf("leave the site domain pool before switching to private")
+		}
 		d.Mode = mode
 		d.Active = true
 		d.WildcardRequested = wildcard
@@ -572,8 +605,8 @@ func shouldEnterSitePool(db *gorm.DB, ownerID *uint) bool {
 		return false
 	}
 	var owner models.User
-	if err := db.Select("id", "role").First(&owner, *ownerID).Error; err != nil {
+	if err := db.Select("id", "role", "is_root", "enabled", "admin_permissions").First(&owner, *ownerID).Error; err != nil {
 		return false
 	}
-	return owner.Role == models.UserRoleAdmin
+	return owner.HasAdminPermission(models.AdminDomains)
 }

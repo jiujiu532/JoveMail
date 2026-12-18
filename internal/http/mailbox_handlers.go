@@ -1,13 +1,14 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"jovemail/internal/billing"
 	"jovemail/internal/db"
 	"jovemail/internal/models"
-	"jovemail/internal/quota"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -26,7 +27,10 @@ func (h *Handler) listMailboxes(c *gin.Context) {
 		fail(c, http.StatusForbidden, "api key must be bound to an active user")
 		return
 	}
-	query = query.Where("owner_id = ?", ownerID)
+	query = query.Scopes(activeMailboxScope).Where("owner_id = ?", ownerID)
+	if k := actor.APIKey; k != nil && !k.Scope.AllResources {
+		query = query.Where("(id IN ? OR domain_id IN ?)", k.Scope.MailboxIDs, k.Scope.DomainIDs)
+	}
 	search := strings.ToLower(strings.TrimSpace(c.Query("q")))
 	if search != "" {
 		like := likeContainsLiteral(search)
@@ -52,7 +56,7 @@ func (h *Handler) listMailboxes(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	stats, err := mailboxMessageStats(h.DB, mailboxes)
+	stats, err := mailboxMessageStats(h.DB, ownerID, mailboxes)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
@@ -90,7 +94,7 @@ type mailboxMessageStat struct {
 	LastMessageAt *time.Time
 }
 
-func mailboxMessageStats(db *gorm.DB, mailboxes []models.Mailbox) (map[uint]mailboxMessageStat, error) {
+func mailboxMessageStats(db *gorm.DB, ownerID uint, mailboxes []models.Mailbox) (map[uint]mailboxMessageStat, error) {
 	out := make(map[uint]mailboxMessageStat, len(mailboxes))
 	if len(mailboxes) == 0 {
 		return out, nil
@@ -106,7 +110,7 @@ func mailboxMessageStats(db *gorm.DB, mailboxes []models.Mailbox) (map[uint]mail
 	var rows []aggregate
 	if err := db.Model(&models.Message{}).
 		Select("mailbox_id, COUNT(*) AS message_count").
-		Where("mailbox_id IN ?", ids).
+		Where("mailbox_id IN ? AND owner_id = ? AND remote_connection_id IS NULL", ids, ownerID).
 		Group("mailbox_id").
 		Scan(&rows).Error; err != nil {
 		return nil, err
@@ -127,10 +131,10 @@ func mailboxMessageStats(db *gorm.DB, mailboxes []models.Mailbox) (map[uint]mail
 			SELECT mailbox_id, created_at,
 				ROW_NUMBER() OVER (PARTITION BY mailbox_id ORDER BY created_at DESC, id DESC) AS row_num
 			FROM messages
-			WHERE mailbox_id IN ? AND deleted_at IS NULL
+			WHERE mailbox_id IN ? AND owner_id = ? AND remote_connection_id IS NULL AND deleted_at IS NULL
 		) ranked
 		WHERE row_num = 1
-	`, ids).Scan(&latestRows).Error; err != nil {
+	`, ids, ownerID).Scan(&latestRows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range latestRows {
@@ -148,25 +152,30 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 		return
 	}
 	var mailbox models.Mailbox
-	if err := h.DB.First(&mailbox, "id = ?", c.Param("id")).Error; err != nil {
+	if err := h.DB.Scopes(activeMailboxScope).First(&mailbox, "id = ?", c.Param("id")).Error; err != nil {
 		fail(c, http.StatusNotFound, "mailbox not found")
 		return
 	}
 	ownerID, hasOwner := actor.ownerID()
-	if !hasOwner || mailbox.OwnerID != ownerID {
+	if !hasOwner || mailbox.OwnerID != ownerID || actor.APIKey != nil && !actor.APIKey.Scope.AllowsMailbox(&mailbox.ID, mailbox.DomainID) {
 		fail(c, http.StatusForbidden, "mailbox access denied")
 		return
 	}
 	var messagesDeleted int64
 	var blobKeys []string
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		// 删除前在事务内锁定同一实体并再次核对有效期，避免清理后同址新箱被连带处理。
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Scopes(activeMailboxScope).
+			First(&mailbox, "id = ? AND owner_id = ? AND email = ?", mailbox.ID, ownerID, mailbox.Email).Error; err != nil {
+			return err
+		}
 		if err := deleteShareLinksForMailboxQuery(tx, mailbox.ID); err != nil {
 			return err
 		}
-		// Never cascade-delete remote-imported mail when removing a first-party mailbox.
+		// 地址兼容清理仅用于缺少实体编号的旧信，不处理其他属主的邮件和远程邮件。
 		messageQuery := tx.Model(&models.Message{}).Where(
-			"remote_connection_id IS NULL AND public_mailbox_id IS NULL AND (mailbox_id = ? OR (owner_id = ? AND recipient = ?) OR (owner_id IS NULL AND recipient = ?))",
-			mailbox.ID, mailbox.OwnerID, mailbox.Email, mailbox.Email,
+			"remote_connection_id IS NULL AND (owner_id = ? OR owner_id IS NULL) AND (mailbox_id = ? OR (mailbox_id IS NULL AND recipient = ?))",
+			ownerID, mailbox.ID, mailbox.Email,
 		)
 		keys, err := collectMessageStorageKeys(tx, messageQuery)
 		if err != nil {
@@ -183,6 +192,10 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 		messagesDeleted = result.RowsAffected
 		return tx.Delete(&mailbox).Error
 	}); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "mailbox not found")
+			return
+		}
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -191,27 +204,28 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 	ok(c, gin.H{"deleted": true, "messages_deleted": messagesDeleted})
 }
 
-func (h *Handler) createMailboxWithAccounting(ownerID uint, d *models.Domain, email, local, host string, requireWildcard bool, actor *requestActor, share *pendingMailboxShare) (models.Mailbox, *models.ShareLink, error) {
+func (h *Handler) createMailboxWithAccounting(c *gin.Context, ownerID uint, target generateEmailTarget, email, local string, expectedUnitCents *int64, actor *requestActor, share *pendingMailboxShare) (models.Mailbox, *models.ShareLink, error) {
 	var mailbox models.Mailbox
 	var link *models.ShareLink
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		if !actor.isAdmin() {
-			if err := quota.CanBuy(tx, ownerID, quota.PlaneDomain, 1); err != nil {
-				return err
-			}
+		// 快捷入口只申请一只永久箱。复用已有箱不进入新建事务，也不重算期限。
+		order := billing.DomainOrder{UserID: ownerID, Count: 1, Mode: billing.PaymentPlan, Target: email, ExpectedUnitCents: expectedUnitCents}
+		order.SelectDomain = func(tx *gorm.DB) (uint, error) {
+			selector := Handler{DB: tx}
+			return target.Domain.ID, selector.checkDomainPurchase(1, 0, true)
 		}
-		created, createdLink, err := h.insertMailboxWithAccounting(tx, ownerID, d, email, local, host, requireWildcard, actor, share, nil)
+		_, err := billing.BuyDomain(tx, order, func() ([]uint, error) {
+			var err error
+			mailbox, link, err = h.insertMailboxWithAccounting(tx, ownerID, target.Domain, email, local, target.Host, target.RequireWildcard, actor, share, nil)
+			if err != nil {
+				return nil, err
+			}
+			return []uint{mailbox.ID}, nil
+		})
 		if err != nil {
 			return err
 		}
-		if !actor.isAdmin() {
-			if err := quota.Consume(tx, ownerID, quota.DimDomainMailboxDaily, 1); err != nil {
-				return err
-			}
-		}
-		mailbox = created
-		link = createdLink
-		return nil
+		return settleAcceptedCall(tx, c)
 	})
 	if err != nil {
 		return models.Mailbox{}, nil, err
@@ -219,10 +233,15 @@ func (h *Handler) createMailboxWithAccounting(ownerID uint, d *models.Domain, em
 	return mailbox, link, nil
 }
 
+var errMailboxEmailTaken = errors.New("duplicate mailbox email")
+
 func (h *Handler) insertMailboxWithAccounting(tx *gorm.DB, ownerID uint, d *models.Domain, email, local, host string, requireWildcard bool, actor *requestActor, share *pendingMailboxShare, expiresAt *time.Time) (models.Mailbox, *models.ShareLink, error) {
 	var freshDomain models.Domain
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&freshDomain, "id = ?", d.ID).Error; err != nil {
 		return models.Mailbox{}, nil, err
+	}
+	if freshDomain.PoolMembership == models.PoolMembershipSuspended {
+		return models.Mailbox{}, nil, httpStatusError{Status: http.StatusConflict, Message: "domain supply suspended"}
 	}
 	if requireWildcard {
 		if !freshDomain.IsWildcardReady() {
@@ -247,8 +266,13 @@ func (h *Handler) insertMailboxWithAccounting(tx *gorm.DB, ownerID uint, d *mode
 		DomainID:  freshDomain.ID,
 		ExpiresAt: expiresAt,
 	}
-	if err := tx.Create(&mailbox).Error; err != nil {
-		return models.Mailbox{}, nil, err
+	// 只忽略地址冲突，避免 PostgreSQL 事务中止。未插入的候选地址不能记账或创建分享。
+	result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "email"}}, DoNothing: true}).Create(&mailbox)
+	if result.Error != nil {
+		return models.Mailbox{}, nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return models.Mailbox{}, nil, errMailboxEmailTaken
 	}
 	if err := h.applyMailboxAccounting(tx, ownerID, freshDomain, actor); err != nil {
 		return models.Mailbox{}, nil, err
@@ -274,12 +298,12 @@ func (h *Handler) insertMailboxWithAccounting(tx *gorm.DB, ownerID uint, d *mode
 }
 
 func (h *Handler) applyMailboxAccounting(tx *gorm.DB, userID uint, d models.Domain, actor *requestActor) error {
-	if d.Mode == models.DomainModePublic {
+	if d.Mode == models.DomainModePublic && d.PoolMembership == models.PoolMembershipIn {
 		settings, err := db.EnsureSystemQuotaSettings(tx)
 		if err != nil {
 			return err
 		}
-		if !actor.isAdmin() {
+		if !actor.quotaExemptSession() {
 			if err := h.enforcePublicMailboxRules(tx, userID, d, settings); err != nil {
 				return err
 			}
@@ -287,11 +311,6 @@ func (h *Handler) applyMailboxAccounting(tx *gorm.DB, userID uint, d models.Doma
 		if err := incrementDomainMailboxCount(tx, d.ID, d, actor, settings); err != nil {
 			return err
 		}
-		if !actor.isAdmin() {
-			// 非管理员走 quota 单源执法：上限 = min(plan/override, 全局公开邮箱日额度帽)。
-			return quota.Consume(tx, userID, quota.DimPublicMailboxDaily, 1)
-		}
-		// 管理员照旧无条件计数。
 		return incrementUserPublicMailboxCount(tx, userID)
 	}
 	if err := tx.Model(&models.Domain{}).Where("id = ?", d.ID).Update("mailbox_created_count", gorm.Expr("mailbox_created_count + 1")).Error; err != nil {
@@ -319,7 +338,7 @@ func incrementDomainMailboxCount(tx *gorm.DB, domainID uint, d models.Domain, ac
 		isOwner = d.OwnerID != nil && *d.OwnerID == ownerID
 	}
 	query := tx.Model(&models.Domain{}).Where("id = ?", domainID)
-	if d.Mode == models.DomainModePublic && !actor.isAdmin() && !isOwner && settings.PublicDomainMailboxLimit > 0 {
+	if d.Mode == models.DomainModePublic && !actor.quotaExemptSession() && !isOwner && settings.PublicDomainMailboxLimit > 0 {
 		query = query.Where("mailbox_created_count < ?", settings.PublicDomainMailboxLimit)
 	}
 	result := query.Update("mailbox_created_count", gorm.Expr("mailbox_created_count + 1"))
@@ -332,8 +351,7 @@ func incrementDomainMailboxCount(tx *gorm.DB, domainID uint, d models.Domain, ac
 	return nil
 }
 
-// incrementUserPublicMailboxCount 无条件自增公开邮箱计数器，仅供 admin 豁免
-// 路径使用；非管理员的执法版走 quota.Consume(DimPublicMailboxDaily)。
+// 来源只用于统计，两个来源的持有与每日新建名额统一在 BuyDomain 中核验。
 func incrementUserPublicMailboxCount(tx *gorm.DB, userID uint) error {
 	today := time.Now().Format("2006-01-02")
 	result := tx.Model(&models.User{}).Where("id = ? AND enabled = ?", userID, true).Updates(map[string]interface{}{

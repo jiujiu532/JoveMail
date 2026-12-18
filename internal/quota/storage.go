@@ -8,6 +8,7 @@ import (
 	"jovemail/internal/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ExtraBytesFunc 把未到期存储加油包加到套餐上限上。nil = 不加。CDK 刀接线。
@@ -60,10 +61,18 @@ func AccountingReady(db *gorm.DB, userID uint) (bool, error) {
 
 func countedUsedBytes(db *gorm.DB, userID uint) (int64, error) {
 	var used int64
-	if err := CountedStorageQuery(db, userID).
-		Where("occupied_bytes_ready = ?", true).
-		Select("COALESCE(SUM(occupied_bytes), 0)").
-		Scan(&used).Error; err != nil {
+	// 同一条语句取一致快照，避免刚好跨过物化提交时漏计或双计。
+	q := CountedStorageQuery(db, userID).Where("occupied_bytes_ready = ?", true)
+	const total = "COALESCE(SUM(occupied_bytes), 0)"
+	if db.Migrator().HasTable(&models.InboundSpoolItem{}) {
+		pending := db.Model(&models.InboundSpoolItem{}).
+			Select("COALESCE(SUM(reserved_bytes), 0)").
+			Where("owner_id = ? AND status IN ?", userID, []string{models.SpoolStatusPending, models.SpoolStatusProcessing})
+		q = q.Select(total+" + (?)", pending)
+	} else {
+		q = q.Select(total)
+	}
+	if err := q.Scan(&used).Error; err != nil {
 		return 0, fmt.Errorf("quota: sum storage for user %d: %w", userID, err)
 	}
 	return used, nil
@@ -108,6 +117,9 @@ func AllowWrite(db *gorm.DB, userID uint, extraBytes int64) error {
 	if err != nil {
 		return err
 	}
+	if IsRoot(ctx.user) {
+		return nil
+	}
 	limit := storageLimit(ctx, db, userID)
 	if limit <= 0 {
 		return nil
@@ -116,13 +128,37 @@ func AllowWrite(db *gorm.DB, userID uint, extraBytes int64) error {
 	if err != nil {
 		return err
 	}
-	if used >= limit || used+extraBytes > limit {
+	if used >= limit || extraBytes > limit-used {
 		return &ErrQuotaExhausted{Dimension: DimStorageBytes, Used: used, Limit: limit}
 	}
 	return nil
 }
 
-// GateForConnection 供 remotesync.StorageGate：pool 放行，self_bound 走 AllowWrite。
+// lockStorageOwner 在写事务中串行化同账号的 SMTP 和自绑副本准入。
+// SQLite 忽略 FOR UPDATE，须在读取用量前先取得写锁。
+func lockStorageOwner(tx *gorm.DB, userID uint) error {
+	if tx.Dialector.Name() == "sqlite" {
+		res := tx.Exec("UPDATE users SET id = id WHERE id = ?", userID)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	}
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&models.User{}, userID).Error
+}
+
+// CheckStorageWrite 在同一事务中先锁账号再复核，调用者须在提交前完成写入。
+func CheckStorageWrite(tx *gorm.DB, ownerID uint, occupied int64) error {
+	if err := lockStorageOwner(tx, ownerID); err != nil {
+		return err
+	}
+	return AllowWrite(tx, ownerID, occupied)
+}
+
+// GateForConnection 仅用于查询连接是否已有可用空间，不授权实际写入。
 func GateForConnection(db *gorm.DB, connectionID uint) error {
 	if db == nil || connectionID == 0 {
 		return nil
@@ -137,5 +173,5 @@ func GateForConnection(db *gorm.DB, connectionID uint) error {
 	if conn.IsPoolAccess() {
 		return nil
 	}
-	return AllowWrite(db, conn.OwnerID, 1)
+	return AllowWrite(db, conn.OwnerID, 0)
 }

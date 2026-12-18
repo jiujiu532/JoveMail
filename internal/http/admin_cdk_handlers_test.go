@@ -21,7 +21,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 	restore := auth.SetHashCostForTesting(4)
 	t.Cleanup(restore)
 
-	admin := models.User{Email: "admin@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, Enabled: true}
+	admin := models.User{Email: "admin@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	user := models.User{Email: "user@example.test", PasswordHash: "x", Role: models.UserRoleUser, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)

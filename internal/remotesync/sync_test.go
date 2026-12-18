@@ -22,7 +22,7 @@ func TestSyncGmailUsesIMAPFetchFunc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.RemoteMessageTombstone{}); err != nil {
 		t.Fatal(err)
 	}
 	ciph, err := secret.New("unit-test-secret-key")
@@ -40,7 +40,7 @@ func TestSyncGmailUsesIMAPFetchFunc(t *testing.T) {
 	runner := &Runner{
 		DB: db, Secrets: ciph,
 		IMAPFetchFunc: func(host, user, pass string, limit int) ([]IMAPMessage, error) {
-			return []IMAPMessage{{From: "b@x.com", Subject: "Hello", Body: "world", Date: "Mon"}}, nil
+			return []IMAPMessage{{UID: 1, UIDValidity: 1, From: "b@x.com", Subject: "Hello", Body: "world", Date: "Mon"}}, nil
 		},
 	}
 	res, err := runner.SyncConnection(context.Background(), conn.ID, 7)
@@ -54,7 +54,7 @@ func TestMicrosoftIMAPRejectsGraphOnlyScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.RemoteMessageTombstone{}); err != nil {
 		t.Fatal(err)
 	}
 	ciph, err := secret.New("unit-test-secret-key")
@@ -108,7 +108,7 @@ func TestMicrosoftIMAPRejectsGraphOnlyScopes(t *testing.T) {
 
 func TestGraphSyncImportsMessages(t *testing.T) {
 	db, _ := gorm.Open(sqlite.Open("file:remotesync4?mode=memory&cache=shared"), &gorm.Config{})
-	_ = db.AutoMigrate(&models.RemoteConnection{}, &models.Message{})
+	_ = db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.RemoteMessageTombstone{})
 	ciph, _ := secret.New("unit-test-secret-key")
 	sealed, _ := ciph.Seal("refresh")
 	conn := models.RemoteConnection{
@@ -144,7 +144,7 @@ func TestGraphSyncImportsMessages(t *testing.T) {
 
 func TestMicrosoftIMAPXOAUTH2UsesAccessToken(t *testing.T) {
 	db, _ := gorm.Open(sqlite.Open("file:remotesync5?mode=memory&cache=shared"), &gorm.Config{})
-	_ = db.AutoMigrate(&models.RemoteConnection{}, &models.Message{})
+	_ = db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.RemoteMessageTombstone{})
 	ciph, _ := secret.New("unit-test-secret-key")
 	sealed, _ := ciph.Seal("refresh")
 	conn := models.RemoteConnection{
@@ -164,7 +164,7 @@ func TestMicrosoftIMAPXOAUTH2UsesAccessToken(t *testing.T) {
 			if pass != "access-token" {
 				t.Fatalf("pass %s", pass)
 			}
-			return []IMAPMessage{{From: "a@b.com", Subject: "XOAUTH", Body: "ok", Date: "Tue"}}, nil
+			return []IMAPMessage{{UID: 1, UIDValidity: 1, From: "a@b.com", Subject: "XOAUTH", Body: "ok", Date: "Tue"}}, nil
 		},
 	}
 	res, err := runner.SyncConnection(context.Background(), conn.ID, 3)
@@ -179,7 +179,7 @@ func TestGraphSyncPersistsRotatedRefreshToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.RemoteMessageTombstone{}); err != nil {
 		t.Fatal(err)
 	}
 	cipher, err := secret.New("unit-test-secret-key")
@@ -243,7 +243,7 @@ func TestSyncConnectionUsesRotatedRefreshTokenUnderConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.RemoteMessageTombstone{}); err != nil {
 		t.Fatal(err)
 	}
 	cipher, err := secret.New("unit-test-secret-key")
@@ -352,7 +352,7 @@ func TestGraphClientUsesConnectionProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}); err != nil {
+	if err := db.AutoMigrate(&models.RemoteConnection{}, &models.Message{}, &models.RemoteMessageTombstone{}); err != nil {
 		t.Fatal(err)
 	}
 	ciph, err := secret.New("unit-test-secret-key")

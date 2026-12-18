@@ -145,12 +145,7 @@ func (h *Handler) adminCheckDomainMX(c *gin.Context) {
 	if !found {
 		return
 	}
-	result, err := h.DNSChecker.Check(c.Request.Context(), d.Domain)
-	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
-		return
-	}
-	ok(c, result)
+	h.checkDomainMX(c, d)
 }
 
 func (h *Handler) patchAdminDomain(c *gin.Context) {
@@ -164,6 +159,10 @@ func (h *Handler) patchAdminDomain(c *gin.Context) {
 	var input domainPatchInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if input.Mode != "" && input.Mode != d.Mode && (domainInSupply(d) || (d.OwnerID != nil && *d.OwnerID != currentUser(c).ID)) {
+		fail(c, http.StatusConflict, "cannot change the mode of a supplied or personally owned domain")
 		return
 	}
 	applyDomainPatch(&d, input, true)
@@ -183,7 +182,11 @@ func (h *Handler) deleteAdminDomain(c *gin.Context) {
 	if !found {
 		return
 	}
-	if err := h.deleteDomainWithDependents(d); err != nil {
+	if err := h.deleteDomainWithDependents(d, 0); err != nil {
+		if errors.Is(err, errProtectedDomain) {
+			fail(c, http.StatusConflict, errProtectedDomain.Error())
+			return
+		}
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -315,19 +318,23 @@ func (h *Handler) patchAdminDomainCheckSettings(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Enabled            *bool    `json:"enabled"`
-		IntervalMinutes    *int     `json:"interval_minutes"`
-		TimeoutMS          *int     `json:"timeout_ms"`
-		MaxConcurrency     *int     `json:"max_concurrency"`
-		Resolvers          []string `json:"resolvers"`
-		ResolverListJSON   string   `json:"resolver_list_json"`
-		CheckInactive      *bool    `json:"check_inactive"`
-		FailureThreshold   *int     `json:"failure_threshold"`
-		RecoveryThreshold  *int     `json:"recovery_threshold"`
-		GlobalProbeEnabled *bool    `json:"global_probe_enabled"`
+		Enabled            *bool           `json:"enabled"`
+		IntervalMinutes    *int            `json:"interval_minutes"`
+		TimeoutMS          *int            `json:"timeout_ms"`
+		MaxConcurrency     *int            `json:"max_concurrency"`
+		Resolvers          []string        `json:"resolvers"`
+		ResolverListJSON   string          `json:"resolver_list_json"`
+		CheckInactive      *bool           `json:"check_inactive"`
+		FailureThreshold   *int            `json:"failure_threshold"`
+		RecoveryThreshold  *int            `json:"recovery_threshold"`
+		GlobalProbeEnabled json.RawMessage `json:"global_probe_enabled"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if input.GlobalProbeEnabled != nil {
+		fail(c, http.StatusBadRequest, "global_probe_enabled is retired; configure resolvers instead")
 		return
 	}
 	if input.Enabled != nil {
@@ -394,9 +401,6 @@ func (h *Handler) patchAdminDomainCheckSettings(c *gin.Context) {
 			return
 		}
 		settings.RecoveryThreshold = *input.RecoveryThreshold
-	}
-	if input.GlobalProbeEnabled != nil {
-		settings.GlobalProbeEnabled = *input.GlobalProbeEnabled
 	}
 	if settings.Enabled && settings.NextRunAt == nil {
 		next := time.Now()
@@ -500,15 +504,18 @@ func (h *Handler) adminQuotaAlerts(c *gin.Context) {
 	alerts := make([]adminQuotaAlert, 0)
 
 	var users []models.User
-	if err := h.DB.Order("public_mailbox_today desc, total_used desc").Find(&users).Error; err != nil {
+	if err := h.DB.Order("domain_mailbox_today desc, total_used desc").Find(&users).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	for _, user := range users {
+		if quota.IsRoot(&user) {
+			continue
+		}
 		dailyLimit := int64(0)
 		usedToday := int64(0)
-		if eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimPublicMailboxDaily); err != nil {
-			slog.Warn("admin quota alerts skip public-mailbox dimension", "user_id", user.ID, "error", err)
+		if eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimDomainMailboxDaily); err != nil {
+			slog.Warn("admin quota alerts skip domain-mailbox dimension", "user_id", user.ID, "error", err)
 		} else {
 			dailyLimit = eff.Limit
 			usedToday = eff.Used
@@ -824,20 +831,6 @@ func severityRank(severity string) int {
 	}
 }
 
-func (h *Handler) enabledAdminCountExcluding(id uint) (int64, error) {
-	var count int64
-	query := h.DB.Model(&models.User{}).Where("role = ? AND enabled = ?", models.UserRoleAdmin, true)
-	if id > 0 {
-		query = query.Where("id <> ?", id)
-	}
-	err := query.Count(&count).Error
-	return count, err
-}
-
-func cannotRemoveAdminResponse(c *gin.Context) {
-	fail(c, http.StatusBadRequest, "at least one enabled admin account is required")
-}
-
 func (h *Handler) adminQuotaSettings(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
@@ -847,6 +840,7 @@ func (h *Handler) adminQuotaSettings(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	settings.UserDailyPublicMailboxLimit = 0 // 已退役，仅兼容旧客户端回读。
 	ok(c, settings)
 }
 
@@ -878,12 +872,9 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		}
 		settings.PublicDomainMailboxLimit = *input.PublicDomainMailboxLimit
 	}
-	if input.UserDailyPublicMailboxLimit != nil {
-		if *input.UserDailyPublicMailboxLimit < 0 {
-			fail(c, http.StatusBadRequest, "user_daily_public_mailbox_limit must be zero or greater")
-			return
-		}
-		settings.UserDailyPublicMailboxLimit = *input.UserDailyPublicMailboxLimit
+	if input.UserDailyPublicMailboxLimit != nil && *input.UserDailyPublicMailboxLimit != 0 {
+		fail(c, http.StatusBadRequest, "use domain_mailbox_daily on the plan or personal override")
+		return
 	}
 	if input.RequirePublicDomainForQuota != nil {
 		settings.RequirePublicDomainForQuota = *input.RequirePublicDomainForQuota
@@ -906,6 +897,7 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		return
 	}
 	h.audit("quota_settings.patch", actor(c), "system-quota-settings", "")
+	settings.UserDailyPublicMailboxLimit = 0 // 已退役，仅兼容旧客户端回读。
 	ok(c, settings)
 }
 
@@ -929,18 +921,16 @@ func (h *Handler) mailboxStats(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	publicLimit := quotaSettings.UserDailyPublicMailboxLimit
-	if user.Role == models.UserRoleAdmin {
-		publicLimit = 0
-	}
-	// 公开邮箱日额度展示与执法同源：quota.ResolveDimension 折算 plan/override
-	// 与全局帽；admin 会话侧展示仍按既有豁免置 0。
-	effectivePublic, err := quota.ResolveDimension(h.DB, ownerID, quota.DimPublicMailboxDaily)
+	// 两种来源共用持有和日创建额度。来源计数只作统计，不再执行单独的公开域日限。
+	daily, err := quota.ResolveDimension(h.DB, ownerID, quota.DimDomainMailboxDaily)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+		fail(c, http.StatusInternalServerError, "cannot read mailbox allowance")
 		return
 	}
-	apiKeyPublicLimit := effectivePublic.Limit
+	if quota.IsRoot(&user) {
+		daily.Limit = 0
+		daily.Remaining = -1
+	}
 	hasPublicDomain, err := hasRootReadyPublicDomain(h.DB, ownerID)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -955,8 +945,12 @@ func (h *Handler) mailboxStats(c *gin.Context) {
 	ok(c, gin.H{
 		"public_mailbox_created":             publicTotal,
 		"public_mailbox_today":               publicToday,
-		"public_mailbox_daily_limit":         publicLimit,
-		"api_key_public_mailbox_daily_limit": apiKeyPublicLimit,
+		"public_mailbox_daily_limit":         0,
+		"api_key_public_mailbox_daily_limit": 0,
+		"domain_mailbox_today":               daily.Used,
+		"domain_mailbox_daily_limit":         daily.Limit,
+		"domain_mailbox_remaining":           daily.Remaining,
+		"domain_mailbox_reset_at":            daily.ResetAt,
 		"private_mailbox_created":            privateTotal,
 		"has_public_domain":                  hasPublicDomain,
 		"require_public_domain":              quotaSettings.RequirePublicDomainForQuota,

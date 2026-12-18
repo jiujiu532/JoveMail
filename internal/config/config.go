@@ -57,6 +57,7 @@ type Config struct {
 	AuditLogRetentionDays              int
 	AuditActivityRetentionDays         int
 	InboundSpoolRetentionDays          int
+	BatchReviewGrace                   time.Duration
 	WebhooksEnabled                    bool
 	MetricsEnabled                     bool
 	DisablePendingDomainDataProtection bool
@@ -119,6 +120,7 @@ func Load() Config {
 		AuditLogRetentionDays:              getInt("AUDIT_LOG_RETENTION_DAYS", 180),
 		AuditActivityRetentionDays:         getInt("AUDIT_ACTIVITY_RETENTION_DAYS", 30),
 		InboundSpoolRetentionDays:          getInt("INBOUND_SPOOL_RETENTION_DAYS", 30),
+		BatchReviewGrace:                   time.Duration(getInt("BATCH_REVIEW_GRACE_SECONDS", 120)) * time.Second,
 		WebhooksEnabled:                    getBool("WEBHOOKS_ENABLED", true),
 		MetricsEnabled:                     getBool("METRICS_ENABLED", false),
 		DisablePendingDomainDataProtection: getBool("DISABLE_PENDING_DOMAIN_DATA_PROTECTION", false),

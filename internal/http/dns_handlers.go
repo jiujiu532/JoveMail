@@ -270,6 +270,16 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "zone_name is required")
 		return
 	}
+	for _, record := range req.Desired {
+		if record.TTL < 0 {
+			fail(c, http.StatusBadRequest, "TTL cannot be negative")
+			return
+		}
+		if record.TTL == 1 && account.Provider != "cloudflare" {
+			fail(c, http.StatusBadRequest, "automatic TTL is only supported by Cloudflare")
+			return
+		}
+	}
 	zoneID := strings.TrimSpace(req.ZoneID)
 	client, err := h.dnsAdapter(account)
 	if err != nil {
@@ -319,6 +329,8 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 			priority = 10
 		}
 		desired = dnsprovider.JoveMailMXDesired(zoneName, mxHost, priority)
+		// 空清单的默认预设未指定 TTL。已有记录沿用原值，新建时由适配器填 300 秒。
+		desired[0].TTL = 0
 		if preset == "" {
 			preset = "jovemail_mx"
 		}
@@ -347,6 +359,14 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 	}
 
 	changes := dnsprovider.DiffRecordsWithOptions(current, desired, zoneName, opts)
+	if account.Provider == "cloudflare" {
+		for _, change := range changes {
+			if change.Before != nil && change.Before.Proxied && change.After != nil && change.After.TTL > 1 {
+				fail(c, http.StatusBadRequest, "proxied Cloudflare records require automatic TTL")
+				return
+			}
+		}
+	}
 	// Defense in depth: never emit deletes without authorization.
 	if !opts.AllowDeletes {
 		filtered := make([]dnsprovider.Change, 0, len(changes))

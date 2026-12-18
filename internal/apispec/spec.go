@@ -210,13 +210,13 @@ var registry = []Operation{
 		Path:        "/api/generate-email",
 		Tags:        []string{TagAutomation},
 		Summary:     "生成邮箱",
-		Description: "为 API Key 调用方创建或复用邮箱。默认生成普通邮箱 prefix@domain；设置 address_type=subdomain 可生成泛子域名邮箱 prefix@subdomain.domain，subdomain 留空时自动生成。传入 domain=*.example.com 会按父域 example.com 的泛子域名邮箱处理。设置 share=true 或 share.enabled=true 可在同一响应中创建邮箱分享；返回的 data.share.url 是分享页 URL，data.share.access_url 会在 URL fragment 中带上 #key=。",
+		Description: "为 API Key 调用方创建或复用邮箱。快捷新建仅使用套餐，不扣余额。可传 expected_unit_cents（分）确认单价；传 0 表示只接受免费新建，单价变化时返回 409，不消耗抵扣。复用有效邮箱不续期、不重新计价。站点要求正期限时，快捷新建返回 409，请改用 POST /api/domain-catalog/purchase 并指定 ttl_hours。默认生成普通邮箱 prefix@domain；设置 address_type=subdomain 可生成泛子域名邮箱 prefix@subdomain.domain，subdomain 留空时自动生成。传入 domain=*.example.com 会按父域 example.com 的泛子域名邮箱处理。设置 share=true 或 share.enabled=true 可在同一响应中创建邮箱分享；返回的 data.share.url 是分享页 URL，data.share.access_url 会在 URL fragment 中带上 #key=。",
 		Auth:        AuthAPIKey,
 		RequestBody: &RequestBody{Description: "可选的邮箱生成参数。", SchemaName: "GenerateEmailRequest", Example: "{\n  \"prefix\": \"verify\",\n  \"domain\": \"example.com\",\n  \"address_type\": \"root\",\n  \"share\": true\n}", Required: false},
-		Responses: []OperationResponse{
+		Responses: mailboxPurchaseResponses([]OperationResponse{
 			{Status: http.StatusCreated, Description: "邮箱已创建", SchemaName: "EnvelopeGenerateEmail"},
 			{Status: http.StatusOK, Description: "复用已有邮箱", SchemaName: "EnvelopeGenerateEmail"},
-		},
+		}, "地址或申请条件冲突。站点要求正期限时，请通过域名目录指定 ttl_hours"),
 		Frontend: &FrontendHints{
 			Title:        "生成邮箱",
 			Description:  "创建邮箱，可同时生成带访问 key 的分享 URL。",
@@ -290,10 +290,10 @@ var registry = []Operation{
 		Path:        "/api/emails/next",
 		Tags:        []string{TagAutomation},
 		Summary:     "下一封未读邮件",
-		Description: "返回邮箱中最新的未读邮件，并自动将该邮件标记为已读。没有未读邮件时返回 has_email=false。",
+		Description: "返回邮箱中最新的未读邮件，并自动将该邮件标记为已读。没有未读邮件时返回 has_email=false。并发争抢达到重试上限且仍有未读时返回 409，请稍后重试。",
 		Auth:        AuthAPIKey,
 		Parameters:  []Parameter{queryParam("email", "邮箱地址。", stringSchema("email"), true, "verify@example.com")},
-		Responses:   okResponses("EnvelopeNextEmail"),
+		Responses:   append(okResponses("EnvelopeNextEmail"), OperationResponse{Status: http.StatusConflict, Description: "领取竞争，请稍后重试", SchemaName: "ErrorEnvelope"}),
 		Frontend: &FrontendHints{
 			Title:         "下一封未读邮件",
 			Description:   "轮询最新未读邮件，并自动标记为已读。",
@@ -434,15 +434,18 @@ var registry = []Operation{
 		Path:        "/api/emails/clear",
 		Tags:        []string{TagAutomation},
 		Summary:     "清空邮箱邮件",
-		Description: "删除某个邮箱中已存储的全部邮件。",
+		Description: "清空邮件并保留邮箱。建议同时传确认时的 mailbox_id，同址重建后旧编号返回 409。API Key 省略编号时按当前地址操作。",
 		Auth:        AuthAPIKey,
-		Parameters:  []Parameter{queryParam("email", "邮箱地址。", stringSchema("email"), true, "verify@example.com")},
-		Responses:   okResponses("EnvelopeClearEmails"),
+		Parameters: []Parameter{
+			queryParam("email", "邮箱地址。", stringSchema("email"), true, "verify@example.com"),
+			queryParam("mailbox_id", "确认时的实体邮箱 ID，0 只匹配私域泛收。", Schema{"type": "integer", "format": "int64", "minimum": 0}, false, 45),
+		},
+		Responses: append(okResponses("EnvelopeClearEmails"), OperationResponse{Status: http.StatusConflict, Description: "邮箱已变化，请重新确认", SchemaName: "ErrorEnvelope"}),
 		Frontend: &FrontendHints{
 			Title:         "清空收件箱",
-			Description:   "删除一个邮箱中的全部邮件。",
+			Description:   "只删邮件，保留邮箱。请填入确认时的邮箱 ID，私域泛收填 0。ID 不符时返回 409。API Key 省略 ID 时按当前地址清空。",
 			RequestPath:   "/api/emails/clear",
-			QueryTemplate: "email=verify@example.com",
+			QueryTemplate: "email=verify@example.com&mailbox_id=45",
 			Dangerous:     true,
 		},
 	},
@@ -490,7 +493,7 @@ var registry = []Operation{
 		Path:        "/api/mail-planes",
 		Tags:        []string{TagWebSession},
 		Summary:     "邮件平面开关",
-		Description: "网页登录会话端点。返回三条邮件平面是否开放，以及各远程类型是否开售。响应不含库存地址或密钥。",
+		Description: "网页登录会话端点。返回域名邮箱与高级邮箱的开放状态、购买范围和各远程类型的开售状态。响应不含库存地址或密钥。",
 		Auth:        AuthSession,
 		Responses:   okResponses("EnvelopeMailPlanes"),
 	},
@@ -500,7 +503,7 @@ var registry = []Operation{
 		Path:        "/api/advanced-catalog",
 		Tags:        []string{TagWebSession},
 		Summary:     "本站高级货架",
-		Description: "网页登录会话端点。按已开售类型返回还能买的库存数量。响应只有 family、sell_enabled 与 available 计数，不含地址、密钥或所有者。",
+		Description: "按类型返回在售状态、可售库存、固定租期及会员报价。unit_cents 为原单价，discount_bps 为减免基点，amount_cents 为折后每个邮箱的租金，单位为分。",
 		Auth:        AuthSession,
 		Responses:   okResponses("EnvelopeAdvancedCatalog"),
 	},
@@ -510,142 +513,10 @@ var registry = []Operation{
 		Path:        "/api/advanced-catalog/purchase",
 		Tags:        []string{TagWebSession},
 		Summary:     "购买本站高级邮箱",
-		Description: "网页登录会话端点。第一期只接受 outlook。按数量整单抽号，库存不足则零成交。响应只有租客可见的 id、address、family、provider_kind、expires_at，不含密钥。",
+		Description: "网页登录会话端点。第一期只接受 outlook。按数量整单抽号，库存不足则零成交。停售、调价或租期变更后，确认当前协议并以原请求号和原参数重试，只返回仍有效的原租约，不会再次分配或扣款。响应只有租客可见的 id、address、family、provider_kind、expires_at，不含密钥。",
 		Auth:        AuthSession,
-		RequestBody: &RequestBody{Description: "购买数量与类型。", SchemaName: "AdvancedPurchaseRequest", Example: "{\n  \"family\": \"outlook\",\n  \"count\": 1\n}", Required: true},
-		Responses:   okResponses("EnvelopeAdvancedPurchase"),
-	},
-	{
-		ID:          "listPublicSources",
-		Method:      http.MethodGet,
-		Path:        "/api/public-sources",
-		Tags:        []string{TagWebSession},
-		Summary:     "公共邮箱来源",
-		Description: "网页登录会话端点。返回五源目录、凭证模式与购买/TTL 范围。不含站点密钥或密文。site_or_user 在站点密钥未写入时对外表现为 user_only。",
-		Auth:        AuthSession,
-		Responses:   okResponses("EnvelopePublicSources"),
-		Frontend: &FrontendHints{
-			Title:       "公共邮箱来源",
-			Description: "列出可用公共邮箱来源与购买范围。",
-			RequestPath: "/api/public-sources",
-		},
-	},
-	{
-		ID:          "putPublicSourceCredential",
-		Method:      http.MethodPut,
-		Path:        "/api/public-sources/{id}/credential",
-		Tags:        []string{TagWebSession},
-		Summary:     "保存公共源用户密钥",
-		Description: "网页登录会话端点。写入当前用户对该来源的密钥。空 secret 清除已保存密钥。响应只有 configured，不含密文。",
-		Auth:        AuthSession,
-		Parameters:  []Parameter{pathParam("id", "来源 ID。", schemaRef("PublicSourceID"), "gptmail")},
-		RequestBody: &RequestBody{Description: "用户密钥。空串表示清除。", SchemaName: "PublicSourceCredentialRequest", Example: "{\n  \"secret\": \"\"\n}", Required: true},
-		Responses:   okResponses("EnvelopePublicCredential"),
-		Frontend: &FrontendHints{
-			Title:        "保存公共源密钥",
-			Description:  "写入或清除当前用户对该来源的密钥。",
-			RequestPath:  "/api/public-sources/gptmail/credential",
-			BodyTemplate: "{\n  \"secret\": \"\"\n}",
-		},
-	},
-	{
-		ID:          "purchasePublicCatalog",
-		Method:      http.MethodPost,
-		Path:        "/api/public-catalog/purchase",
-		Tags:        []string{TagAutomation},
-		Summary:     "购买公共邮箱",
-		Description: "API Key 或登录会话。按来源整单代开 1 到上限个空箱。站点密钥耗尽不得回落到用户密钥。空箱仍可买；满仓不挡购买。响应只有 id、source_id、address、credential_origin、expires_at，不含密钥。",
-		Auth:        AuthAPIKey,
-		RequestBody: &RequestBody{Description: "来源、数量、TTL 与凭证通道。", SchemaName: "PublicPurchaseRequest", Example: "{\n  \"source_id\": \"guerrilla\",\n  \"count\": 1,\n  \"ttl_hours\": 24,\n  \"credential\": \"none\"\n}", Required: true},
-		Responses:   createdResponses("EnvelopePublicPurchase"),
-		Frontend: &FrontendHints{
-			Title:        "购买公共邮箱",
-			Description:  "按来源整单代开空箱。",
-			RequestPath:  "/api/public-catalog/purchase",
-			BodyTemplate: "{\n  \"source_id\": \"guerrilla\",\n  \"count\": 1,\n  \"ttl_hours\": 24,\n  \"credential\": \"none\"\n}",
-		},
-	},
-	{
-		ID:          "listPublicMailboxes",
-		Method:      http.MethodGet,
-		Path:        "/api/public-mailboxes",
-		Tags:        []string{TagAutomation},
-		Summary:     "公共邮箱列表",
-		Description: "API Key 或登录会话。列出当前属主已代开的公共邮箱。不含密钥。",
-		Auth:        AuthAPIKey,
-		Responses:   okResponses("EnvelopePublicMailboxes"),
-		Frontend: &FrontendHints{
-			Title:       "公共邮箱列表",
-			Description: "列出已代开的公共邮箱。",
-			RequestPath: "/api/public-mailboxes",
-		},
-	},
-	{
-		ID:          "deletePublicMailbox",
-		Method:      http.MethodDelete,
-		Path:        "/api/public-mailboxes/{id}",
-		Tags:        []string{TagAutomation},
-		Summary:     "删除公共邮箱",
-		Description: "API Key 或登录会话。删除属主名下的公共邮箱及其已落库邮件。",
-		Auth:        AuthAPIKey,
-		Parameters:  []Parameter{pathParam("id", "公共邮箱 ID。", integerSchema("uint64"), 12)},
-		Responses:   okResponses("EnvelopeDeleted"),
-		Frontend: &FrontendHints{
-			Title:       "删除公共邮箱",
-			Description: "删除一个公共邮箱及其已存储邮件。",
-			RequestPath: "/api/public-mailboxes/12",
-			Dangerous:   true,
-		},
-	},
-	{
-		ID:          "listPublicMail",
-		Method:      http.MethodGet,
-		Path:        "/api/public-mail",
-		Tags:        []string{TagAutomation},
-		Summary:     "公共邮箱邮件列表",
-		Description: "API Key 或登录会话。先代取再列出该公共邮箱已落库邮件。满仓停写返回配额超限。",
-		Auth:        AuthAPIKey,
-		Parameters:  []Parameter{queryParam("mailbox_id", "公共邮箱 ID。", integerSchema("uint64"), true, 12)},
-		Responses:   okResponses("EnvelopePublicMailList"),
-		Frontend: &FrontendHints{
-			Title:         "公共邮箱邮件",
-			Description:   "代取并列出公共邮箱邮件。",
-			RequestPath:   "/api/public-mail",
-			QueryTemplate: "mailbox_id=12",
-		},
-	},
-	{
-		ID:          "nextPublicMail",
-		Method:      http.MethodGet,
-		Path:        "/api/public-mail/next",
-		Tags:        []string{TagAutomation},
-		Summary:     "下一封公共邮箱未读邮件",
-		Description: "API Key 或登录会话。先代取再返回最新未读并标记已读。没有未读时 has_email=false。",
-		Auth:        AuthAPIKey,
-		Parameters:  []Parameter{queryParam("mailbox_id", "公共邮箱 ID。", integerSchema("uint64"), true, 12)},
-		Responses:   okResponses("EnvelopeNextEmail"),
-		Frontend: &FrontendHints{
-			Title:         "下一封公共未读",
-			Description:   "轮询公共邮箱最新未读。",
-			RequestPath:   "/api/public-mail/next",
-			QueryTemplate: "mailbox_id=12",
-		},
-	},
-	{
-		ID:          "getPublicMailMessage",
-		Method:      http.MethodGet,
-		Path:        "/api/public-mail/messages/{id}",
-		Tags:        []string{TagAutomation},
-		Summary:     "读取公共邮箱邮件",
-		Description: "API Key 或登录会话。按 ID 读取属主名下 public_mailbox_id 非空的邮件。",
-		Auth:        AuthAPIKey,
-		Parameters:  []Parameter{pathParam("id", "邮件 ID。", stringSchema(""), "msg-uuid")},
-		Responses:   okResponses("EnvelopeMessageDetail"),
-		Frontend: &FrontendHints{
-			Title:       "公共邮箱邮件详情",
-			Description: "按 ID 读取公共邮箱邮件。",
-			RequestPath: "/api/public-mail/messages/msg-uuid",
-		},
+		RequestBody: &RequestBody{Description: "选择类型和数量，确认固定租期与总金额。相同操作重试须沿用 request_id，不能指定地址或续租。", SchemaName: "AdvancedPurchaseRequest", Required: true},
+		Responses:   mailboxPurchaseResponses(okResponses("EnvelopeAdvancedPurchase"), "库存、租期、报价或原订单条件冲突"),
 	},
 	{
 		ID:          "getSharedLink",
@@ -909,6 +780,17 @@ var registry = []Operation{
 		Responses:   createdResponses("EnvelopeGeneric"),
 	},
 	{
+		ID:          "previewExtractorRule",
+		Method:      http.MethodPost,
+		Path:        "/api/extractor-rules/preview",
+		Tags:        []string{TagWebSession},
+		Summary:     "预览提取规则",
+		Description: "仅以本次样例和入站共用的规则校验与匹配，不读取邮箱或保存结果。",
+		Auth:        AuthSession,
+		RequestBody: &RequestBody{Required: true, SchemaName: "ExtractorPreviewRequest"},
+		Responses:   okResponses("EnvelopeExtractorPreview"),
+	},
+	{
 		ID:          "patchExtractorRule",
 		Method:      http.MethodPatch,
 		Path:        "/api/extractor-rules/{id}",
@@ -1001,10 +883,10 @@ var registry = []Operation{
 		Path:        "/api/remote-connections/{id}/sync",
 		Tags:        []string{TagWebSession},
 		Summary:     "同步远程邮箱",
-		Description: "网页登录会话端点。触发 Graph/IMAP 同步并把近期邮件导入连接作用域快照（默认 INBOX，非实时全量搜索）。",
+		Description: "网页登录会话端点。触发 Graph/IMAP 同步并把近期邮件导入连接作用域快照（默认 INBOX，非实时全量搜索）。status 表示连接健康状态。存储不足时 complete=false、stopped_reason=storage_exhausted，imported 只计已写入的副本。",
 		Auth:        AuthSession,
 		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail")},
-		Responses:   okResponses("EnvelopeRemoteSyncResult"),
+		Responses:   remoteImportResponses("EnvelopeRemoteSyncResult"),
 		Frontend:    &FrontendHints{Title: "同步远程连接", Description: "Web 会话。导入连接邮件快照。", RequestPath: "/api/remote-connections/1/sync"},
 	},
 	{
@@ -1013,10 +895,10 @@ var registry = []Operation{
 		Path:        "/api/remote-connections/{id}/pull-all",
 		Tags:        []string{TagWebSession},
 		Summary:     "拉取远程邮箱全部副本",
-		Description: "网页登录会话端点。仅自绑所有者可调用。从新到旧再导入本站副本，无视墓碑；接到存储闸则停，已写入留下。",
+		Description: "网页登录会话端点。仅自绑所有者可调用。拉取收件箱和垃圾邮件，包含此前已删除的副本。folders 表示目标文件夹。存储不足返回 complete=false 和 stopped_reason=storage_exhausted。中途失败时已保存的副本仍保留。",
 		Auth:        AuthSession,
 		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "outlook")},
-		Responses:   okResponses("EnvelopeRemotePullAll"),
+		Responses:   remoteImportResponses("EnvelopeRemotePullAll"),
 		Frontend:    &FrontendHints{Title: "拉取全部", Description: "Web 会话。自绑号无视墓碑再导入。", RequestPath: "/api/remote-connections/1/pull-all"},
 	},
 	{
@@ -1142,12 +1024,12 @@ var registry = []Operation{
 		Path:        "/api/remote-connections/{id}/messages/bulk-read",
 		Tags:        []string{TagWebSession},
 		Summary:     "批量标记远程导入邮件已读",
-		Description: "网页登录会话端点。显式 message_ids（≤50），仅连接作用域导入邮件。",
+		Description: "网页登录会话端点。仅标记当前连接可访问的导入副本，每次最多提交 50 个 ID。按去重后的请求顺序分别返回 updated_ids 和 failed_ids，无对应项时返回空数组。",
 		Auth:        AuthSession,
 		Parameters:  []Parameter{pathParam("id", "连接 ID。", integerSchema("uint64"), 1), queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail")},
 		RequestBody: &RequestBody{Description: "消息 ID 列表。", SchemaName: "RemoteBulkReadRequest", Example: "{\n  \"message_ids\": [\"msg-uuid\"]\n}", Required: true},
 		Responses:   okResponses("EnvelopeRemoteBulkRead"),
-		Frontend:    &FrontendHints{Title: "批量已读", Description: "导入邮件批量已读。", RequestPath: "/api/remote-connections/1/messages/bulk-read", BodyTemplate: "{\n  \"message_ids\": [\"msg-uuid\"]\n}"},
+		Frontend:    &FrontendHints{Title: "批量已读", Description: "导入邮件批量已读。", RequestPath: "/api/remote-connections/1/messages/bulk-read?family=gmail", BodyTemplate: "{\n  \"message_ids\": [\"msg-uuid\"]\n}"},
 	},
 	{
 		ID:          "getRemoteMessage",
@@ -1155,15 +1037,15 @@ var registry = []Operation{
 		Path:        "/api/remote-connections/{id}/messages/{message_id}",
 		Tags:        []string{TagWebSession},
 		Summary:     "读取远程连接邮件",
-		Description: "网页登录会话端点。连接 owner、邮件 owner 与 remote_connection_id 必须一致。",
+		Description: "网页登录会话端点。返回当前连接可访问的导入副本。原文下载以 raw_available 为准，附件下载需核对 downloadable 并使用当前连接的附件接口。",
 		Auth:        AuthSession,
 		Parameters: []Parameter{
 			pathParam("id", "连接 ID。", integerSchema("uint64"), 1),
 			pathParam("message_id", "邮件 ID。", stringSchema(""), "msg-uuid"),
 			queryParam("family", "产品族：gmail 或 outlook，必填；错 family + 有效 id 视为 not-found。", schemaRef("RemoteFamily"), true, "gmail"),
 		},
-		Responses: okResponses("EnvelopeMessageDetail"),
-		Frontend:  &FrontendHints{Title: "远程邮件详情", Description: "连接作用域邮件详情。", RequestPath: "/api/remote-connections/1/messages/msg-uuid"},
+		Responses: okResponses("EnvelopeRemoteCopyDetail"),
+		Frontend:  &FrontendHints{Title: "远程邮件详情", Description: "连接作用域邮件详情。", RequestPath: "/api/remote-connections/1/messages/msg-uuid?family=gmail"},
 	},
 	{
 		ID:          "markRemoteMessageRead",
@@ -1337,7 +1219,7 @@ var registry = []Operation{
 		Path:        "/api/remote-connections/bulk-sync",
 		Tags:        []string{TagWebSession},
 		Summary:     "批量同步远程连接",
-		Description: "网页登录会话端点。必须 query family + 显式 connection_ids；服务端按 owner+family 重载，并发同步。",
+		Description: "网页登录会话端点。必须 query family + 显式 connection_ids；服务端按 owner+family 重载，并发同步。存储不足的项返回 status=storage_exhausted 和实际导入数。",
 		Auth:        AuthSession,
 		Parameters:  []Parameter{queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "outlook")},
 		RequestBody: &RequestBody{
@@ -1359,7 +1241,7 @@ var registry = []Operation{
 		Description: "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；进度见 refresh-jobs stream。",
 		Auth:        AuthSession,
 		RequestBody: &RequestBody{
-			Description: "family 必填；可选 only_failed / connection_ids / concurrency。",
+			Description: "family 必填。可选 only_failed 和 concurrency。省略 connection_ids 表示该产品族下全部符合条件的连接。指定时必须传非空正整数数组，格式错误返回 400。",
 			SchemaName:  "RemoteRefreshJobCreateRequest",
 			Example:     "{\n  \"family\": \"gmail\",\n  \"only_failed\": false,\n  \"concurrency\": 20\n}",
 			Required:    true,
@@ -1395,7 +1277,7 @@ var registry = []Operation{
 	},
 	{
 		ID: "streamRemoteRefreshJob", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs/{id}/stream", Tags: []string{TagWebSession},
-		Summary: "刷新进度事件流", Description: "text/event-stream，event: job|log|done；query family 必填且须与任务一致。", Auth: AuthSession,
+		Summary: "刷新进度事件流", Description: "text/event-stream，event: job|log|done；query family 必填且须与任务一致。按编号升序补齐日志后才发送 done。断流时可查询日志补读。", Auth: AuthSession,
 		Parameters: []Parameter{
 			pathParam("id", "任务 ID。", integerSchema("uint64"), 1),
 			queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
@@ -1404,14 +1286,15 @@ var registry = []Operation{
 	},
 	{
 		ID: "listRemoteRefreshLogs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-logs", Tags: []string{TagWebSession},
-		Summary: "刷新日志", Description: "family 必填；job_id 须属同一 family，否则 not-found。", Auth: AuthSession,
+		Summary: "刷新日志", Description: "family 必填，job_id 须属同一 family，否则返回 404。按日志编号降序返回，下一页使用本页最后一条的编号。", Auth: AuthSession,
 		Parameters: []Parameter{
 			queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
 			queryParam("job_id", "任务 ID。", integerSchema("uint64"), false, 1),
 			queryParam("status", "日志状态过滤。", stringSchema(""), false, "error"),
+			queryParam("before_id", "仅返回编号小于此值的日志。", Schema{"type": "integer", "format": "int64", "minimum": 1}, false, 151),
 			queryParam("limit", "返回条数，默认 100，最大 500。", integerSchema("int"), false, 100),
 		},
-		Responses: okResponses("EnvelopeGeneric"),
+		Responses: okResponses("EnvelopeRemoteRefreshLogs"),
 	},
 	{
 		ID: "createRemoteAutoAuthJob", Method: http.MethodPost, Path: "/api/remote-connections/auto-auth-jobs", Tags: []string{TagWebSession},
@@ -1758,10 +1641,10 @@ var registry = []Operation{
 		Path:        "/api/billing/checkout",
 		Tags:        []string{TagWebSession},
 		Summary:     "创建购买订单",
-		Description: "网页登录会话端点。按套餐与服务端价格创建购买订单（金额由服务端计算，请求体不含金额）；易支付通道返回收银跳转 URL，人工通道返回核销指引。",
+		Description: "网页登录会话端点。服务端计算价格，并用 expected_cents 核对用户确认的金额（分）。充值原请求在调价后仍可按同一请求号和原参数回读原单。更换金额或通道返回 409。易支付返回收银跳转 URL，人工通道返回核销指引。",
 		Auth:        AuthSession,
-		RequestBody: &RequestBody{Description: "购买请求。", SchemaName: "CheckoutRequest", Example: "{\n  \"plan_id\": 2,\n  \"duration\": \"monthly\",\n  \"provider\": \"epay\"\n}", Required: true},
-		Responses:   createdResponses("EnvelopeCheckout"),
+		RequestBody: &RequestBody{Description: "购买请求。", SchemaName: "CheckoutRequest", Example: "{\n  \"plan_id\": 2,\n  \"duration\": \"monthly\",\n  \"provider\": \"epay\",\n  \"expected_cents\": 990,\n  \"request_id\": \"example-monthly-1\"\n}", Required: true},
+		Responses:   append(createdResponses("EnvelopeCheckout"), OperationResponse{Status: http.StatusConflict, Description: "报价已变化或请求号与原单参数冲突", SchemaName: "ErrorEnvelope"}),
 	},
 	{
 		ID:          "listBillingOrders",
@@ -1843,7 +1726,7 @@ var registry = []Operation{
 		Summary:     "提交反馈",
 		Description: "网页登录会话端点。创建工单并写入首条消息。同一用户未结工单不得超过 5 张。",
 		Auth:        AuthSession,
-		RequestBody: &RequestBody{Description: "工单标题与正文。", SchemaName: "FeedbackTicketRequest", Example: "{\n  \"subject\": \"无法收取验证码\",\n  \"body\": \"公共邮箱代开后一直空箱。\"\n}", Required: true},
+		RequestBody: &RequestBody{Description: "工单标题与正文。", SchemaName: "FeedbackTicketRequest", Example: "{\n  \"subject\": \"无法收取验证码\",\n  \"body\": \"域名邮箱创建后一直没有收到邮件。\"\n}", Required: true},
 		Responses:   createdResponses("EnvelopeFeedbackTicket"),
 	},
 	{
@@ -1870,6 +1753,13 @@ var registry = []Operation{
 		Responses:   createdResponses("EnvelopeFeedbackMessage"),
 	},
 	{
+		ID: "leavePoolDomain", Method: http.MethodPost, Path: "/api/domains/{id}/leave-pool", Tags: []string{TagWebSession},
+		Summary: "撤回本次域名捐赠", Description: "仅限本人网页登录会话。请使用确认时 ledgers 中对应的原单 ID。撤回后保留已有邮箱和邮件。", Auth: AuthSession,
+		Parameters:  []Parameter{pathParam("id", "域名 ID。", integerSchema("uint64"), 1)},
+		RequestBody: &RequestBody{Description: "确认撤回的原捐赠单。", SchemaName: "LeavePoolRequest", Example: `{"ledger_id":42}`, Required: true},
+		Responses:   append(okResponses("EnvelopeDomain"), OperationResponse{Status: http.StatusConflict, Description: "原捐赠单已失效，请刷新后重新确认", SchemaName: "ErrorEnvelope"}),
+	},
+	{
 		ID:          "donateRewardsMe",
 		Method:      http.MethodGet,
 		Path:        "/api/donate-rewards/me",
@@ -1885,9 +1775,8 @@ var registry = []Operation{
 		Path:        "/api/donate-rewards/draws",
 		Tags:        []string{TagWebSession},
 		Summary:     "抽取捐域奖励",
-		Description: "网页登录会话端点。按 ledger_id 抽一次。无次数返回 409。结果以服务端为准。",
+		Description: "消耗本人一次抽奖次数，按本站当前奖池抽取，退池后仍可使用剩余次数。",
 		Auth:        AuthSession,
-		RequestBody: &RequestBody{Description: "账本 ID。", SchemaName: "DonateDrawRequest", Example: "{\n  \"ledger_id\": 3\n}", Required: true},
 		Responses:   okResponses("EnvelopeDonateDraw"),
 	},
 	{
@@ -1896,10 +1785,10 @@ var registry = []Operation{
 		Path:        "/api/domain-catalog/purchase",
 		Tags:        []string{TagAutomation},
 		Summary:     "批量购买域名邮箱",
-		Description: "API Key 或登录会话。按数量整单创建本域邮箱。旧 generate-email 仍一次一只、不加 count。",
+		Description: "整单创建域名邮箱。仅首箱尝试使用 prefix，遇到已占用地址时改用随机前缀，后续邮箱使用随机前缀。自动化须本人提前确认协议，余额支付还须逐 Key 授权。plan 仅用套餐，balance 仅用余额，combined 先用套餐再以余额补足。付费提交需携带 request_id 和确认金额 expected_cents（分）。组合支付还需确认套餐抵扣数量 expected_covered 和单价 expected_unit_cents（分）。明细变化须重新确认。停售或调整购买范围后，以原请求号和原参数重试只回读仍有权限的有效原邮箱，仍须满足当前协议要求。成功重取不重复收取购箱款，计次调用按请求计费。私有域名免费。",
 		Auth:        AuthAPIKey,
 		RequestBody: &RequestBody{Description: "批量购买参数。", SchemaName: "DomainPurchaseRequest", Example: "{\n  \"prefix\": \"verify\",\n  \"domain\": \"example.com\",\n  \"count\": 2,\n  \"ttl_hours\": 24\n}", Required: true},
-		Responses:   createdResponses("EnvelopeDomainPurchase"),
+		Responses:   mailboxPurchaseResponses(createdResponses("EnvelopeDomainPurchase"), "域名供给、地址、期限、报价或原订单条件冲突"),
 		Frontend: &FrontendHints{
 			Title:        "批量购买域名邮箱",
 			Description:  "按数量整单创建本域邮箱。",
@@ -1940,6 +1829,8 @@ var registry = []Operation{
 
 func Operations() []Operation {
 	out := append([]Operation(nil), registry...)
+	out = append(out, batchOperations()...)
+	out = append(out, purchaseOperations()...)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Path == out[j].Path {
 			return methodOrder(out[i].Method) < methodOrder(out[j].Method)
@@ -2147,6 +2038,17 @@ func authLabel(auth AuthKind) string {
 
 func okResponses(schemaName string) []OperationResponse {
 	return []OperationResponse{{Status: http.StatusOK, Description: "成功", SchemaName: schemaName}}
+}
+
+func remoteImportResponses(name string) []OperationResponse {
+	return append(okResponses(name), OperationResponse{Status: http.StatusBadRequest, Description: "导入失败。若已写入部分副本，data 含实际导入数、complete=false 和 stopped_reason=incomplete。", SchemaName: "RemoteImportError"})
+}
+
+func mailboxPurchaseResponses(success []OperationResponse, conflict string) []OperationResponse {
+	return append(success,
+		OperationResponse{Status: http.StatusConflict, Description: conflict, SchemaName: "ErrorEnvelope"},
+		OperationResponse{Status: http.StatusPreconditionRequired, Description: "需本人在控制台确认当前类别的邮箱使用协议", SchemaName: "ErrorEnvelope"},
+	)
 }
 
 func createdResponses(schemaName string) []OperationResponse {
