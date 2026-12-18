@@ -90,11 +90,13 @@ Do not put session-only remote management into `AutomationOperations()` / skill 
 - `internal/dnsprovider` — DNS provider credentials and change-sets (MX/DNS ops).
 - `internal/secret` — AES-GCM seal/open for remote credentials and similar secrets.
 - `internal/quota` — plan/override → effective-limit resolution (`Resolve`/`ResolveDimension`) and atomic `Consume`; handlers must not read `plans` / `user_quota_overrides` directly. Quota rejections return the structured 429 envelope via `failQuota` (`code=QUOTA_EXHAUSTED` + `quota{name,used,limit}` + `reset_at` + `upgrade`).
-- `internal/billing` — payment providers (epay MD5 sign / manual), server-side `Quote` (amounts are int64 cents; checkout requests carry no price), idempotent `FulfillOrder` with `credit_ledgers` unique-index posting. `/api/callbacks/payments/epay` is anonymous and must verify signature + amount before fulfillment. Billing secrets (`SystemBillingSettings.EpayKey`) are AES-GCM sealed and `json:"-"`.
+- `internal/billing` — payment providers (epay MD5 sign / manual), server-side `Quote` (amounts are int64 cents, `expected_cents` confirms the server quote), idempotent `FulfillOrder` with `credit_ledgers` unique-index posting. `/api/callbacks/payments/epay` is anonymous and must verify signature + amount before fulfillment. Billing secrets (`SystemBillingSettings.EpayKey`) are AES-GCM sealed and `json:"-"`.
 - `internal/db` — GORM open (SQLite or Postgres) + `AutoMigrate` **and** versioned SQL under `internal/db/migrations/{sqlite,postgres}/` via `RunMigrations`.
 - `internal/jobs` — background maintenance (audit/spool cleanup, billing order expiry + epay reconcile).
 - `internal/models` — GORM models; remote fleet includes `RemoteRefreshJob` / `RemoteRefreshLog`.
-- `internal/auth` — sessions (`jovemail_session` cookie), API keys (`key-jovemail-` prefix, hash-only storage), passkeys.
+- `internal/auth` — sessions (`jovemail_session` cookie), API keys (`key-jovemail-` prefix, hash-only storage), passkeys. Root is unique. Explicit administrative grants do not grant access to personal mail or carry over to personal keys. Key operations, resources, purchase consent and spending permissions are independent. Inventory access follows the assigned lease and generation.
+- `internal/batchreview` — local domain mailbox tasks, bounded by server acceptance time. Task-specific keys only read `/api/batch-tasks/:id/results`. Preserve original and corrected results independently of message retention. Keep limited delivery evidence for coverage and replay checks.
+- `internal/billing` reserves calls before dispatch. Settle once on successful completion or acceptance. Unresolved outcomes require reconciliation. External plan payments do not increase cash or call balances.
 - `internal/events` — in-process hub for inbox/notification streams (`text/event-stream`).
 - `internal/frontend` — optional embed (`embed_frontend` build tag) of `web/dist`; otherwise `FRONTEND_DIST`.
 
@@ -138,7 +140,7 @@ Dual track is required:
 
 Default SQLite path is `storage/jovemail.db`. Explicit `DATABASE_URL` skips default-path rename logic.
 
-Local calendar day for stats/public-mailbox quota: day key and `startOfLocalDay` both use `time.Local` (do not build midnight with `t.Location()` after taking `t.Local().Date()`).
+Local calendar day for stats and shared domain mailbox quota: day key and `startOfLocalDay` both use `time.Local` (do not build midnight with `t.Location()` after taking `t.Local().Date()`).
 
 ## Explicit non-goals / rejects
 

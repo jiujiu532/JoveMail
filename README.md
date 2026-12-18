@@ -4,7 +4,7 @@
 
 <h1 align="center">JoveMail</h1>
 
-<p align="center">自托管邮件控制台：域名邮箱、高级邮箱与公共邮箱，支持控制台收信和 API 自动化</p>
+<p align="center">自托管邮件控制台，支持域名邮箱、高级邮箱和 API 自动化</p>
 
 <p align="center">
   <a href="https://github.com/jiujiu532/JoveMail"><img src="https://img.shields.io/github/stars/jiujiu532/JoveMail?style=flat-square&logo=github" alt="GitHub stars"></a>
@@ -22,27 +22,30 @@
   <a href="https://github.com/jiujiu532/JoveMail/issues">Issues</a>
 </p>
 
-按地址来源选择收信入口。站长可分别开放域名、高级和公共邮箱。**外部邮箱**只管理自己绑定的账号，不是第四个收件箱；关闭高级邮箱也不影响自绑。
+站长可分别开放**域名邮箱**和**高级邮箱**。站点开放的公共域名和个人私有域名都通过本站 MX 收信，统一在域名邮箱中查看。**外部邮箱**用于管理本人绑定的账号，关闭高级邮箱后仍可自绑。
 
 | 控制台入口 | 在这里做什么 | 接口与权限 |
 | --- | --- | --- |
 | **域名邮箱** | 在本站接收 MX 邮件的域名下生成地址、查收来信 | 支持 Session 或 `X-API-Key`：单个生成用 `/api/generate-email`，批量或指定有效期用 `/api/domain-catalog/purchase`，查邮箱和邮件用 `/api/mailboxes*`、`/api/emails*` |
 | **高级邮箱** | 「我的高级」读取自绑账号的邮件；「本站高级」租用 Outlook 并收信 | 目录和购买 `/api/advanced-catalog*` 仅限 Session；取信 `/api/remote-mail*` 支持 Session 或 `X-API-Key` |
-| **公共邮箱** | 选择已启用的公共源，申请临时地址并代取邮件 | 来源与凭据管理 `/api/public-sources*` 仅限 Session；申请 `/api/public-catalog/purchase` 和取信 `/api/public-mail*` 支持 Session 或 `X-API-Key` |
 | **外部邮箱**（管理） | 绑定和管理自己的 Gmail 或 Outlook，不列出本站租号 | `/api/remote-connections*` 仅限 Session |
 
-用 `X-API-Key` 从高级邮箱取信、申请公共邮箱或代取公共邮箱邮件时，密钥须绑定到已启用的用户。
+用 `X-API-Key` 从高级邮箱取信时，密钥须绑定到已启用的用户。
 
-**能绑定不等于能购买。** Gmail 仅支持自绑。本站目前只提供 Outlook 租用，须已开售、有库存且个人额度足够。iCloud、QQ 等仅登记为预设，不能自绑或购买。远程连接和公共邮箱都不是本站 MX 邮箱，不能套用域名邮箱的授权和分享规则。
+**高级邮箱**使用独立的远程连接授权和分享规则。用户可以绑定自己的 Gmail 或 Outlook。站点仅提供 Outlook 租用，须已开售、有库存且个人额度足够。iCloud、QQ 等仅登记为预设，暂不支持绑定或租用。
 
 ---
 
 ## 核心功能
 
 - **本地域收信**：SMTP 接入 → spool 耐久落盘 → 解析入库 → 控制台与 API 读取；支持保留期与 blob 安全删除顺序。
-- **邮箱生成与配额**：批量/单次生成测试邮箱，公开邮箱与 API Key 日额度按本地自然日重置。
-- **API Key 自动化**：前缀 `key-jovemail-`，仅存 hash；适合轮询验证码、批量读信、远程取件（`/api/remote-mail*`）。
+- **批量核对**支持从本站已建域名邮箱选箱或粘贴地址清单，先预览再开轮。精准模式需要本轮归属证据，快速模式检查本轮新信。证据不足时显示待人工核对或核对不完整。任务专用 Key 只能读取指定任务的 `GET /api/batch-tasks/{id}/results`。
+- **保留期**按本站接收时间计算。自然截止后默认补核 120 秒（`BATCH_REVIEW_GRACE_SECONDS`），只处理截止前收到的邮件。实体邮箱投递记录保留 366 天以核对覆盖和重投，包含归属与消息标识、接收时间和去重指纹，不保留正文、验证码或附件。任务结论可单独删除。
+- **建箱与计费**支持单只或批量。公共域和私有域共用持有、每日创建和单批上限。私有域免费，公共域可选仅套餐、仅余额或套餐优先后余额补差。免费抵扣按站点自然月重置。货币余额、API 次数与外部付款订单分开记账。
+- **API Key 自动化**按操作和资源授权。新建默认只允许列出个人域名邮箱、列信和读信。领取未读、下载、删除和购箱需另行授权，站内高级库存按单次租约授权。个人 Key 共用账号调用额度和 API 次数钱包。计次请求正常完成或成功受理计一次，空结果和批量同样计一次，未受理失败不扣次。
 - **Gmail / Outlook 远程连接**：连接管理、批量刷新任务、实时取信、文件夹搜索；管理面强制 `family=gmail|outlook`。
+- **清空邮件**时可用 `jovemail mail clear verify@example.com --mailbox-id 45 --yes` 锁定确认过的邮箱。请将 `45` 替换为实际邮箱编号，私域泛收使用 `0`。API Key 省略 `mailbox_id` 时按执行当时的地址操作。遇到 409 请刷新并重新确认。
+- **存储用量**包含已接收但仍在排队的原信，入库时只计算一次。自绑同步遇到空间不足会保留已写入的副本，并返回 `complete=false`、`stopped_reason=storage_exhausted` 和实际导入数。将当前页最后一条的编号作为 `before_id` 可查询更早的刷新日志。
 - **分享链接**：第一方邮箱与远程连接可分别分享（远程 `resource_type=remote_connection`），不与本地域 mailbox 语义混用。
 - **Webhook 与通知**：入站后投递 webhook；控制台事件流使用 `text/event-stream`。
 - **DNS / MX 运维**：域名健康检查与 DNS ChangeSet（默认禁止危险删除策略）。
@@ -65,7 +68,6 @@ flowchart LR
   SESSION --> CONSOLE["控制台 shell"]
   CONSOLE --> FP["域名邮箱：本站 MX 收信"]
   CONSOLE --> RM["高级邮箱：自绑与租用账号收信"]
-  CONSOLE --> PM["公共邮箱：申请临时地址与取信"]
   CONSOLE --> EXT["外部邮箱：管理自绑账号"]
   CONSOLE --> AUTO["API Key / Webhook / 文档"]
 ```
@@ -235,6 +237,12 @@ npm run check:api    # 生成后要求工作区干净
 - 切勿把真实 API Key、OAuth secret、refresh token 写进文档、日志或 Issue。
 - 远程 provider 错误必须脱敏；批量接口上限 50，超限 400。
 - 默认 SQLite 路径 `storage/jovemail.db`；若与历史默认库并存会 fail-closed，避免静默覆盖。
+
+### 核对中断的 API 调用（运维）
+
+先停止所有实例接收新请求，确认在途请求已排空。在使用站点配置的终端中运行 `jovemail call-review list --root-id ID --inactive-before RFC3339 --confirm-drained`，交互输入 Root 密码。截止时间须换成已确认的排空时刻。清单仅列出早于该时刻的预占编号、账号编号和创建时间。
+
+查明业务结果后，使用相同的全局选项把 `list` 换为 `resolve`，追加 `--user-id ID --hold-id HOLD_ID --result accepted --evidence REF`。已受理用 `accepted` 结算，确定未受理用 `not-accepted` 释放。`REF` 填核对记录编号。结果未知时保留预占，不能仅凭超时释放。账号有余额、待核对调用或待履约订单时，请停用账号并保留核对依据。
 
 ### 忘记 Web 登录密码（运维）
 

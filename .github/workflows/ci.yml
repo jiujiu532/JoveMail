@@ -43,8 +43,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Test core packages
-        run: go test ./internal/http ./internal/remotesync ./internal/models ./internal/apispec ./internal/db ./internal/auth ./internal/secret ./internal/spool ./internal/mailstore ./internal/dnsprovider ./internal/billing ./internal/quota ./internal/cdk ./internal/jobs ./internal/publicmail ./internal/remotepool -count=1
+      - name: Test backend packages
+        run: go test ./cmd/... ./internal/... -count=1
+
+      - name: Vet backend packages
+        run: go vet ./cmd/... ./internal/...
 
       - name: Build server & worker
         run: go build ./cmd/server ./cmd/worker
@@ -66,6 +69,9 @@ jobs:
 
       - name: Install
         run: npm ci
+
+      - name: Lint
+        run: npm run lint
 
       - name: Unit tests
         run: npm test

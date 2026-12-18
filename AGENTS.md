@@ -15,7 +15,10 @@ Single Go module `jovemail` (Go 1.25) + Vite console in `web/`. **Two mail plane
 - Secrets: encrypt with `SECRET_ENCRYPTION_KEY` (AES-GCM); never return `secret` / refresh tokens / cipher in JSON.
 - Remote provider failures: `remotesync.PublicErrorMessage` / `ClassifyRemoteError` only — never `err.Error()` on live list / LastError / refresh logs.
 - Management remote APIs require `family=gmail|outlook`; batch/bulk max 50 → 400 if exceeded.
-- Identity: cookie `jovemail_session`, API key prefix `key-jovemail-` (hash-only storage); no `X-Admin-Token`.
+- Identity uses `jovemail_session` and hash-only `key-jovemail-` keys. Root is unique. Administrators get explicit grants. Neither role grants access to personal mail. Inventory access requires the inventory grant or Root.
+- `internal/batchreview` checks confirmed first-party mailbox IDs against the original server acceptance window. Preserve initial results and corrections independently of mail retention. Only a task-specific key can read `/api/batch-tasks/:id/results` via automation.
+- Key operations, resource scopes, wallet permissions and purchase consent are independent. Recheck current ownership. Rental access uses the particular assignment and generation, including when the same user rents the address again.
+- `internal/billing` reserves metered requests before dispatch. Complete or release each reservation once. Keep unresolved outcomes for reconciliation. Cash and call balances exclude external plan payments. Validate `expected_cents` against the server quote and bind each checkout request ID to one payment channel.
 
 Key packages: `internal/http` (Gin; handlers split `firstparty_*` / `remote_*` / …), `internal/smtp`+`internal/spool`, `internal/remotesync`, `internal/apispec`, `internal/dnsprovider`, `internal/db`, `internal/quota` (plan quota Resolve/Consume — single enforcement source, structured 429 via `failQuota`), `internal/billing` (orders/payment; server-side cents pricing, idempotent fulfillment, epay key AES-GCM `json:"-"`), `cmd/server`, `cmd/worker`.
 

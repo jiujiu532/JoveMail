@@ -4,7 +4,7 @@
 
 <h1 align="center">JoveMail</h1>
 
-<p align="center">Self-hosted mail console for Domain Mail, Advanced Mail and Public Mail, with an API for automation</p>
+<p align="center">Self-hosted console for Domain Mail and Advanced Mail, with an API for automation</p>
 
 <p align="center">
   <a href="https://github.com/jiujiu532/JoveMail"><img src="https://img.shields.io/github/stars/jiujiu532/JoveMail?style=flat-square&logo=github" alt="GitHub stars"></a>
@@ -22,27 +22,30 @@
   <a href="https://github.com/jiujiu532/JoveMail/issues">Issues</a>
 </p>
 
-Choose an inbox by where the address comes from. Site administrators can enable Domain Mail, Advanced Mail and Public Mail independently. **External Accounts** is for managing your own linked accounts, not a fourth inbox. You can still link accounts when Advanced Mail is disabled.
+Site administrators can enable **Domain Mail** and **Advanced Mail** independently. Mailboxes on public and private domains receive mail through this site’s MX records and appear under Domain Mail. **External Accounts** lets you link and manage your own accounts even when Advanced Mail is disabled.
 
 | Console entry | What to do here | API and access |
 | --- | --- | --- |
 | **Domain Mail** | Generate addresses on a domain that routes MX mail to this instance and read incoming mail | Session or `X-API-Key`: use `/api/generate-email` for a single address, `/api/domain-catalog/purchase` for a batch or a custom lifetime, and `/api/mailboxes*` and `/api/emails*` to list mailboxes and read mail |
 | **Advanced Mail** | Read linked accounts under **My advanced**. Rent Outlook accounts and read their mail under **Site advanced** | Session only for the catalog and purchase (`/api/advanced-catalog*`); session or `X-API-Key` for fetch (`/api/remote-mail*`) |
-| **Public Mail** | Choose an enabled public source, request a temporary address and fetch mail | Session only for sources and credentials (`/api/public-sources*`); session or `X-API-Key` for `/api/public-catalog/purchase` and `/api/public-mail*` |
 | **External Accounts** (management) | Link and manage your own Gmail or Outlook accounts. Site rentals are not listed here | Session only for `/api/remote-connections*` |
 
-If you use `X-API-Key` to fetch mail in Advanced Mail or to request an address or fetch mail in Public Mail, the key must belong to an active user.
+To fetch mail in Advanced Mail with `X-API-Key`, use a key that belongs to an active user.
 
-**Linking and renting are separate.** You can link your own Gmail account but cannot rent one. Only Outlook is available for rent, subject to site sales settings, stock and personal quotas. Other listed providers such as iCloud and QQ are presets only: you cannot link or rent them. Remote connections and public mailboxes do not use the authorization or sharing rules of local MX mailboxes.
+**Advanced Mail** uses separate authorization and sharing rules for remote connections. You can link your own Gmail or Outlook account. Only Outlook is available for rent, subject to site sales settings, stock and personal quotas. Providers such as iCloud and QQ are presets only and currently support neither linking nor rentals.
 
 ---
 
 ## Features
 
 - **Local receive path**: SMTP accept → durable spool write → parse → store → console/API read; retention and safe blob delete ordering.
-- **Mailbox generation & quotas**: single/batch test addresses; public-mailbox and API Key daily limits reset on the local calendar day.
-- **API Key automation**: prefix `key-jovemail-`, hash-only storage; code polling, bulk read, remote fetch via `/api/remote-mail*`.
+- **Batch review** lets you select existing local domain mailboxes or paste a list and preview it before starting a round. Precise mode needs evidence linking mail to the expected event. Quick mode checks new arrivals in that round. Ambiguous or incomplete results are flagged. A task key can only read `GET /api/batch-tasks/{id}/results` for its assigned task.
+- **Retention** starts at local server acceptance. A 120-second grace period (`BATCH_REVIEW_GRACE_SECONDS`) lets processing finish for mail received by the deadline. For 366 days, delivery evidence for local mailbox records retains ownership and message identifiers, acceptance time and a replay fingerprint. It excludes message bodies, codes and attachments. Task results can be deleted independently.
+- **Mailbox limits and billing** share holding, daily creation and per-batch limits across public and private domains. Private domains are free. Public domains support plan only, wallet only, or plan first with the wallet covering the difference. Included credits reset each local calendar month. Cash balances, API calls and external orders have separate accounting.
+- **API keys** delegate operations and resources. The default allows listing personal domain mailboxes and listing and reading their messages. Claiming unread messages, downloads, deletion and purchases require separate grants. Rental access is tied to an individual lease. Keys share account call quotas and the API wallet. Each completed or accepted metered request costs one call, including empty results and batches. Rejected requests are free.
 - **Gmail / Outlook connections**: connection management, bulk refresh jobs, live fetch, folder search; management APIs require `family=gmail|outlook`.
+- **Clearing mail** with `jovemail mail clear verify@example.com --mailbox-id 45 --yes` targets the mailbox you confirmed. Replace `45` with its ID, or use `0` for private catch-all mail. Omitting `mailbox_id` with an API key targets the address at execution time. Refresh and confirm again after a 409 response.
+- **Storage usage** includes accepted mail waiting in the spool. Each message counts once as it moves into the inbox. When storage fills up, personal sync keeps imported copies and returns `complete=false`, `stopped_reason=storage_exhausted` and the actual import count. To read older refresh logs, pass the last ID on the current page as `before_id`.
 - **Share links**: first-party mailbox shares and remote shares (`resource_type=remote_connection`) are separate; do not reuse local mailbox share semantics for remote.
 - **Webhooks & notifications**: webhook delivery after inbound; console event streams use `text/event-stream`.
 - **DNS / MX ops**: domain health checks and DNS ChangeSets (dangerous deletes restricted by default).
@@ -65,7 +68,6 @@ flowchart LR
   SESSION --> CONSOLE["Console shell"]
   CONSOLE --> FP["Domain Mail: local MX mail"]
   CONSOLE --> RM["Advanced Mail: linked and rented accounts"]
-  CONSOLE --> PM["Public Mail: request addresses and fetch mail"]
   CONSOLE --> EXT["External Accounts: manage linked accounts"]
   CONSOLE --> AUTO["API Key / Webhook / docs"]
 ```
@@ -235,6 +237,12 @@ npm run check:api    # regenerate and require a clean git tree
 - Never put real API keys, OAuth secrets, or refresh tokens into docs, logs, or issues.
 - Remote provider errors must be sanitized; batch endpoints cap at 50 items (over limit → 400).
 - Default SQLite path is `storage/jovemail.db`; co-existence with a legacy default DB path fails closed to avoid silent overwrite.
+
+### Review interrupted API calls (ops)
+
+Stop accepting new requests on every instance and verify that all requests have drained. In a terminal with the site configuration, run `jovemail call-review list --root-id ID --inactive-before RFC3339 --confirm-drained` and enter the Root password at the prompt. Replace `RFC3339` with the verified drain time. The list shows only the hold ID, account ID and creation time of earlier holds.
+
+After verifying the outcome, replace `list` with `resolve`, keep the same options and add `--user-id ID --hold-id HOLD_ID --result accepted --evidence REF`. Use `accepted` to settle or `not-accepted` to release a confirmed rejection. Supply the review record ID as `REF`. Keep unknown outcomes pending, even after a timeout. Disable accounts with wallet balances, pending calls or open orders to preserve their records.
 
 ### Forgot Web login password (ops)
 
