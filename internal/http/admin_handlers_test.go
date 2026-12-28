@@ -42,29 +42,40 @@ func TestDomainCheckRejectsRetiredProbeSetting(t *testing.T) {
 }
 
 func decodeQuotaAlertEnvelope(t *testing.T, body []byte) struct {
-	Items      []adminQuotaAlert `json:"items"`
-	Total      int64             `json:"total"`
-	Page       int               `json:"page"`
-	TotalPages int               `json:"total_pages"`
+	Items          []adminQuotaAlert `json:"items"`
+	Total          int64             `json:"total"`
+	Page           int               `json:"page"`
+	PerPage        int               `json:"per_page"`
+	TotalPages     int               `json:"total_pages"`
+	Summary        map[string]int64  `json:"summary"`
+	EligibleCounts map[string]int64  `json:"eligible_counts"`
 } {
 	t.Helper()
 	var envelope struct {
-		Data struct {
-			Items      []adminQuotaAlert `json:"items"`
-			Total      int64             `json:"total"`
-			Page       int               `json:"page"`
-			TotalPages int               `json:"total_pages"`
+		Success bool `json:"success"`
+		Data    struct {
+			Items          []adminQuotaAlert `json:"items"`
+			Total          int64             `json:"total"`
+			Page           int               `json:"page"`
+			PerPage        int               `json:"per_page"`
+			TotalPages     int               `json:"total_pages"`
+			Summary        map[string]int64  `json:"summary"`
+			EligibleCounts map[string]int64  `json:"eligible_counts"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		t.Fatal(err)
 	}
+	if !envelope.Success {
+		t.Fatalf("expected success=true, body=%s", string(body))
+	}
 	return envelope.Data
 }
 
-// 回归缺陷 #7：GET /api/admin/quota-alerts 分页越界时不得回绕到第 1 页数据，
-// 否则响应 page 字段与实际返回的 items 不一致，靠空数组终止的客户端会无限循环。
-func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
+// 回归验证 T06 统一页码校正契约：GET /api/admin/quota-alerts 请求越界页时，
+// 有数据时必须将 page 钳位到末页 total_pages 并返回末页实际 items（确保 page 与 items 始终一致）；
+// 零匹配时必须返回 items=[]、page=1、total_pages=1 且 summary 全 0。
+func TestAdminQuotaAlertsOutOfRangePageClampsToLastPage(t *testing.T) {
 	db := httpTestDB(t)
 	admin := models.User{Email: "admin@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	if err := db.Create(&admin).Error; err != nil {
@@ -75,7 +86,7 @@ func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 	}
 	quotaSeedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":5}`)
 	today := time.Now().Local().Format("2006-01-02")
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		user := models.User{
 			Email:              fmt.Sprintf("over-quota-%d@example.test", i),
 			PasswordHash:       "x",
@@ -91,26 +102,49 @@ func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 	}
 
 	handler := &Handler{DB: db}
-	recorder := serveMatchedRoute(
+	clamped := serveMatchedRoute(
 		http.MethodGet,
 		"/api/admin/quota-alerts",
 		&admin,
 		handler.adminQuotaAlerts,
-		httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?page=99&per_page=8", nil),
+		httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?page=99&per_page=2", nil),
 	)
+	if clamped.Code != http.StatusOK {
+		t.Fatalf("clamped status=%d body=%s", clamped.Code, clamped.Body.String())
+	}
+	data := decodeQuotaAlertEnvelope(t, clamped.Body.Bytes())
+	if data.Total != 3 || data.TotalPages != 2 || data.Page != 2 || data.PerPage != 2 {
+		t.Fatalf("clamped meta = (total=%d total_pages=%d page=%d per_page=%d), want (3, 2, 2, 2)", data.Total, data.TotalPages, data.Page, data.PerPage)
+	}
+	if len(data.Items) != 1 || data.Items[0].Label != "over-quota-2@example.test" {
+		t.Fatalf("clamped items = %#v, want last page single item over-quota-2@example.test", data.Items)
+	}
+	if data.Summary["total"] != 3 || data.Summary["critical"] != 3 || data.Summary["warning"] != 0 || data.Summary["user"] != 3 || data.Summary["api_key"] != 0 {
+		t.Fatalf("clamped summary = %#v, want full-match counts", data.Summary)
+	}
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	// 零匹配场景：即便传入越界页码，也必须稳定回落至 items=[]、page=1、total_pages=1。
+	empty := serveMatchedRoute(
+		http.MethodGet,
+		"/api/admin/quota-alerts",
+		&admin,
+		handler.adminQuotaAlerts,
+		httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?severity=warning&page=99&per_page=8", nil),
+	)
+	if empty.Code != http.StatusOK {
+		t.Fatalf("empty status=%d body=%s", empty.Code, empty.Body.String())
 	}
-	data := decodeQuotaAlertEnvelope(t, recorder.Body.Bytes())
-	if len(data.Items) != 0 {
-		t.Fatalf("items = %#v, want empty slice for out-of-range page", data.Items)
+	emptyData := decodeQuotaAlertEnvelope(t, empty.Body.Bytes())
+	if emptyData.Items == nil || len(emptyData.Items) != 0 {
+		t.Fatalf("empty items = %#v, want non-nil empty slice", emptyData.Items)
 	}
-	if data.Page != 99 {
-		t.Fatalf("page = %d, want 99 (must echo requested page)", data.Page)
+	if emptyData.Total != 0 || emptyData.Page != 1 || emptyData.TotalPages != 1 {
+		t.Fatalf("empty meta = (total=%d page=%d total_pages=%d), want (0, 1, 1)", emptyData.Total, emptyData.Page, emptyData.TotalPages)
 	}
-	if data.Total != 2 {
-		t.Fatalf("total = %d, want 2", data.Total)
+	for _, key := range []string{"total", "critical", "warning", "user", "api_key"} {
+		if emptyData.Summary[key] != 0 {
+			t.Fatalf("empty summary[%q] = %d, want 0", key, emptyData.Summary[key])
+		}
 	}
 }
 

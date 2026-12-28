@@ -64,8 +64,55 @@ export function fetchAdminDomainHealth(filters: DomainHealthFilters, search: str
   return api<PaginatedResponse<AdminDomainHealth>>(`/api/admin/domain-health?${buildDomainHealthQuery(filters, search, page, perPage)}`);
 }
 
-export function fetchAdminQuotaAlerts(page: number, perPage: number) {
-  return api<PaginatedResponse<AdminQuotaAlert>>(`/api/admin/quota-alerts?page=${page}&per_page=${perPage}`);
+export type AdminQuotaAlertsSummary = {
+  total?: number;
+  critical?: number;
+  warning?: number;
+  user?: number;
+  api_key?: number;
+};
+
+export type AdminQuotaAlertsResponse = PaginatedResponse<AdminQuotaAlert> & {
+  summary?: AdminQuotaAlertsSummary;
+  eligible_counts?: Record<string, number>;
+};
+
+export type AdminQuotaAlertsQueryOptions = {
+  q?: string;
+  severity?: 'all' | 'critical' | 'warning' | (string & {});
+  kind?: 'all' | 'user' | 'api_key' | (string & {});
+  sort?: 'severity' | 'usage' | 'last-used' | 'target' | (string & {});
+  direction?: 'asc' | 'desc';
+  signal?: AbortSignal;
+};
+
+export function buildAdminQuotaAlertsQuery(
+  page: number,
+  perPage: number,
+  options?: Omit<AdminQuotaAlertsQueryOptions, 'signal'>
+) {
+  const params = new URLSearchParams({
+    page: String(page),
+    per_page: String(perPage)
+  });
+  const q = options?.q?.trim();
+  if (q) params.set('q', q);
+  if (options?.severity && options.severity !== 'all') params.set('severity', options.severity);
+  if (options?.kind && options.kind !== 'all') params.set('kind', options.kind);
+  if (options?.sort) params.set('sort', options.sort);
+  if (options?.direction) params.set('direction', options.direction);
+  return params.toString();
+}
+
+export function fetchAdminQuotaAlerts(
+  page: number,
+  perPage: number,
+  options?: AdminQuotaAlertsQueryOptions
+) {
+  const path = `/api/admin/quota-alerts?${buildAdminQuotaAlertsQuery(page, perPage, options)}`;
+  return options?.signal
+    ? api<AdminQuotaAlertsResponse>(path, { signal: options.signal })
+    : api<AdminQuotaAlertsResponse>(path);
 }
 
 export function fetchDomainCheckSettings() {

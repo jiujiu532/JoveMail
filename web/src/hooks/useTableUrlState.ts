@@ -48,6 +48,8 @@ export type UseTableUrlStateOptions<TFilters extends TableFilterValues = Record<
   defaultFilters?: TFilters;
   defaultSort?: string;
   defaultDirection?: SortDirection;
+  /** 可选按排序字段解析默认方向（未传时统一回退 defaultDirection），同时用于 URL 缺失 direction 的默认解析与写回省略判定 */
+  defaultDirectionForSort?: (sort: string) => SortDirection;
   pageParam?: string;
   pageSizeParam?: string;
   searchParam?: string;
@@ -163,6 +165,12 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   const defaultFilters = (options.defaultFilters ?? EMPTY_FILTER_VALUES) as TFilters;
   const defaultSort = options.defaultSort ?? '';
   const defaultDirection: SortDirection = options.defaultDirection ?? 'desc';
+  const defaultDirectionForSort = options.defaultDirectionForSort;
+  const resolveDefaultDirection = useCallback(
+    (sortKey: string): SortDirection =>
+      defaultDirectionForSort ? defaultDirectionForSort(sortKey) : defaultDirection,
+    [defaultDirection, defaultDirectionForSort]
+  );
   const pageParam = options.pageParam ?? 'page';
   const pageSizeParam = options.pageSizeParam ?? 'pageSize';
   const searchParam = options.searchParam ?? 'search';
@@ -254,7 +262,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       }
     }
 
-    let direction: SortDirection = defaultDirection;
+    let direction: SortDirection = resolveDefaultDirection(sort);
     let invalidDirection = false;
     if (directionParam) {
       const rawDirection = params.get(directionParam);
@@ -332,7 +340,6 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   }, [
     createdBeforeParam,
     createdFromParam,
-    defaultDirection,
     defaultFilters,
     defaultPage,
     defaultPageSize,
@@ -349,6 +356,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     pathname,
     privacyUserId,
     privateVersion,
+    resolveDefaultDirection,
     searchParam,
     sortOptions,
     sortParam,
@@ -430,7 +438,12 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
             setOptionalParam(nextParams, sortParam, nextState.sort, defaultSort);
           }
           if (directionParam && !preserveInvalidDirection) {
-            setOptionalParam(nextParams, directionParam, nextState.direction, defaultDirection);
+            setOptionalParam(
+              nextParams,
+              directionParam,
+              nextState.direction,
+              resolveDefaultDirection(nextState.sort)
+            );
           }
           if (createdFromParam && createdBeforeParam && !preserveInvalidTimeRange) {
             setOptionalParam(nextParams, createdFromParam, nextState.createdFrom, '');
@@ -447,7 +460,6 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     [
       createdBeforeParam,
       createdFromParam,
-      defaultDirection,
       defaultFilters,
       defaultPage,
       defaultPageSize,
@@ -463,6 +475,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       pathname,
       privacyUserId,
       queryScopeDegraded,
+      resolveDefaultDirection,
       searchParam,
       setParams,
       sortParam,
@@ -496,7 +509,12 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
             setOptionalParam(nextParams, sortParam, state.sort, defaultSort);
           }
           if (directionParam) {
-            setOptionalParam(nextParams, directionParam, state.direction, defaultDirection);
+            setOptionalParam(
+              nextParams,
+              directionParam,
+              state.direction,
+              resolveDefaultDirection(state.sort)
+            );
           }
           if (createdFromParam && createdBeforeParam) {
             setOptionalParam(nextParams, createdFromParam, state.createdFrom, '');
@@ -512,7 +530,6 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   }, [
     createdBeforeParam,
     createdFromParam,
-    defaultDirection,
     defaultFilters,
     defaultPageSize,
     defaultSort,
@@ -522,6 +539,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     pageSizeParam,
     pathname,
     privacyUserId,
+    resolveDefaultDirection,
     scopeSnapshotKey,
     searchParam,
     setParams,
@@ -614,23 +632,24 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       const hasExplicitDirection = nextDirection !== undefined;
       const resolvedDirection = hasExplicitDirection ? nextDirection : state.direction;
       const validSort = !sortOptions || sortOptions.includes(nextSort);
+      const targetSort = validSort ? nextSort : defaultSort;
       const validDirection = hasExplicitDirection && SORT_DIRECTIONS.includes(resolvedDirection);
       writeState(
         {
           ...state,
           page: shouldResetPage ? defaultPage : state.page,
-          sort: validSort ? nextSort : defaultSort,
+          sort: targetSort,
           direction: hasExplicitDirection
             ? validDirection
               ? resolvedDirection
-              : defaultDirection
+              : resolveDefaultDirection(targetSort)
             : state.direction,
         },
         resolvedMode,
         { sort: validSort, direction: validDirection }
       );
     },
-    [defaultDirection, defaultPage, defaultSort, sortOptions, state, writeState]
+    [defaultPage, defaultSort, resolveDefaultDirection, sortOptions, state, writeState]
   );
 
   const setTimeRange = useCallback(
@@ -664,7 +683,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
           search: defaultSearch,
           filters: { ...defaultFilters },
           sort: resetSort ? defaultSort : state.sort,
-          direction: resetSort ? defaultDirection : state.direction,
+          direction: resetSort ? resolveDefaultDirection(defaultSort) : state.direction,
           createdFrom: '',
           createdBefore: '',
         },
@@ -673,13 +692,13 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       );
     },
     [
-      defaultDirection,
       defaultFilters,
       defaultPage,
       defaultPageSize,
       defaultSearch,
       defaultSort,
       historyMode,
+      resolveDefaultDirection,
       state.direction,
       state.pageSize,
       state.sort,

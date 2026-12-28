@@ -9,6 +9,7 @@ import { clearPrivateSearchSlotsForUser, setSearchPrivacyUserId } from '../../..
 import { buildTableViewStorageKey } from '../../../hooks/useTableViewPreferences';
 import { useAppStore } from '../../../store';
 import type { AdminQuotaAlert } from '../../../types';
+import { fetchAdminQuotaAlerts } from '../services/adminService';
 import { AdminQuotaAlertsPage, quotaAlertKindLabel } from './AdminQuotaAlertsPage';
 
 function makeAlert(id: number, overrides: Partial<AdminQuotaAlert> = {}): AdminQuotaAlert {
@@ -117,14 +118,17 @@ describe('AdminQuotaAlertsPage (A13 pilot: T05.1 & T05.2 workbench)', () => {
   }
 
   it('omits redundant go-to-users button and never renders a synthetic creation-time picker on A13', async () => {
-    // T05.2：默认页容量统一为 50 且查询键按账号作用域 u201 隔离
-    client.setQueryData([...queryKeys.admin.quotaAlerts(1, 50), 'u201'], {
-      items: [],
-      page: 1,
-      per_page: 50,
-      total: 0,
-      total_pages: 1,
-    });
+    // T06.2：默认页容量统一为 50 且查询键以 admin-quota-alerts 为首项并按账号作用域 u201 与完整条件隔离
+    client.setQueryData(
+      [...queryKeys.admin.quotaAlertsRoot, 'u201', 1, 50, '', 'all', 'all', 'severity', 'desc'],
+      {
+        items: [],
+        page: 1,
+        per_page: 50,
+        total: 0,
+        total_pages: 1,
+      }
+    );
 
     await renderAlerts();
 
@@ -206,7 +210,7 @@ describe('AdminQuotaAlertsPage (A13 pilot: T05.1 & T05.2 workbench)', () => {
     expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
     expect(window.location.search).not.toContain('has_q=1');
 
-    // 未提交草稿不阻断严重度下拉筛选；客户端二次过滤激活时分项胶囊显式标「—」
+    // 未提交草稿不阻断严重度下拉筛选；旧 mock 无 summary 时本地兜底过滤生效且分项胶囊显式标「—」
     const severityTrigger = container.querySelector<HTMLButtonElement>(
       'button[aria-label="按严重级别筛选"]'
     )!;
@@ -216,6 +220,7 @@ describe('AdminQuotaAlertsPage (A13 pilot: T05.1 & T05.2 workbench)', () => {
         .find((el) => el.textContent?.includes('接近上限'))!
         .click()
     );
+    await flush();
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
     expect(container.querySelector('tbody')?.textContent).toContain('bot-key');
     expect(container.querySelector('[data-stat-key="critical"] .dwb-stat-value')?.textContent).toBe('—');
@@ -225,6 +230,7 @@ describe('AdminQuotaAlertsPage (A13 pilot: T05.1 & T05.2 workbench)', () => {
     act(() => {
       searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
+    await flush();
     expect(window.location.search).toContain('has_q=1');
     expect(window.location.search).not.toContain('alpha');
     expect(container.textContent).toContain('没有符合筛选条件的额度预警');
@@ -273,15 +279,19 @@ describe('AdminQuotaAlertsPage (A13 pilot: T05.1 & T05.2 workbench)', () => {
       JSON.stringify({ hiddenColumnKeys: ['usage'], columnOrder: [], columnWidths: {}, density: 'default' })
     );
 
+    act(() => root.unmount());
     client.clear();
     client.setQueryData(queryKeys.me, { user: adminUser });
-    client.setQueryData([...queryKeys.admin.quotaAlerts(1, 50), 'u201'], {
-      items: [makeAlert(1, { label: 'acct201-secret@example.test', severity: 'critical' })],
-      page: 1,
-      per_page: 50,
-      total: 120,
-      total_pages: 3,
-    });
+    client.setQueryData(
+      [...queryKeys.admin.quotaAlertsRoot, 'u201', 1, 50, '', 'all', 'all', 'severity', 'desc'],
+      {
+        items: [makeAlert(1, { label: 'acct201-secret@example.test', severity: 'critical' })],
+        page: 1,
+        per_page: 50,
+        total: 120,
+        total_pages: 3,
+      }
+    );
 
     // 账号 302 切换时重新请求独立缓存（挂起中绝不显示账号 201 的旧数据）
     let resolveAccount302: (() => void) | null = null;
@@ -304,7 +314,6 @@ describe('AdminQuotaAlertsPage (A13 pilot: T05.1 & T05.2 workbench)', () => {
       })
     );
 
-    act(() => root.unmount());
     root = createRoot(container);
     await renderAlerts();
     expect(container.querySelector('[data-stat-key="total"] .dwb-stat-value')?.textContent).toBe('120 项');
@@ -315,7 +324,9 @@ describe('AdminQuotaAlertsPage (A13 pilot: T05.1 & T05.2 workbench)', () => {
     expect(container.querySelector('.data-table-shell')?.getAttribute('data-density')).toBe('default');
 
     // 切换到账号 302：视图偏好立即切换，且请求未返回期间绝不残留账号 201 的行数据
-    client.setQueryData(queryKeys.me, { user: { ...adminUser, id: 302 } });
+    act(() => {
+      client.setQueryData(queryKeys.me, { user: { ...adminUser, id: 302 } });
+    });
     await flush();
     expect(container.querySelector('thead th[data-column-key="usage"]')).not.toBeNull();
     expect(container.querySelector('.data-table-shell')?.getAttribute('data-density')).toBe('compact');
@@ -373,5 +384,366 @@ describe('AdminQuotaAlertsPage (A13 pilot: T05.1 & T05.2 workbench)', () => {
 
     act(() => releaseRefetch?.());
     await flush();
+  });
+
+  it('T06.2: sends severity/kind/q/sort/direction to server without any time params, trusts server order & multi-page summary (no client re-sort or page-match copy), and handles target default asc + header reverse', async () => {
+    const requestedUrls: string[] = [];
+    let zeroMatch = false;
+
+    // 故意返回与客户端默认 severity/label 排序相反的顺序，验证有 summary 时前端直接呈现服务端顺序
+    const serverOrderedAlerts = [
+      makeAlert(11, { label: 'zeta@example.test', severity: 'warning', kind: 'api_key', owner: 'ops@example.test' }),
+      makeAlert(12, { label: 'alpha@example.test', severity: 'critical', kind: 'user' }),
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string) => {
+        requestedUrls.push(String(rawUrl));
+        const url = new URL(String(rawUrl), 'http://localhost');
+        const page = Number(url.searchParams.get('page') || '1');
+        const perPage = Number(url.searchParams.get('per_page') || '50');
+        if (zeroMatch) {
+          return Response.json({
+            success: true,
+            data: {
+              items: [],
+              page: 1,
+              per_page: perPage,
+              total: 0,
+              total_pages: 1,
+              summary: { total: 0, critical: 0, warning: 0, user: 0, api_key: 0 },
+            },
+          });
+        }
+        return Response.json({
+          success: true,
+          data: {
+            items: serverOrderedAlerts,
+            page,
+            per_page: perPage,
+            total: 135,
+            total_pages: Math.max(1, Math.ceil(135 / perPage)),
+            summary: { total: 135, critical: 42, warning: 93, user: 80, api_key: 55 },
+          },
+        });
+      })
+    );
+
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+    client.setQueryData(queryKeys.me, { user: adminUser });
+    await renderAlerts();
+
+    // 严禁渲染创建时间控件，且请求参数不含时间边界
+    expect(container.querySelector('[data-time-range-trigger="true"]')).toBeNull();
+    const initialParams = new URL(requestedUrls[0], 'http://localhost').searchParams;
+    expect(initialParams.get('sort')).toBe('severity');
+    expect(initialParams.get('direction')).toBe('desc');
+    expect(initialParams.get('created_from')).toBeNull();
+    expect(initialParams.get('created_before')).toBeNull();
+
+    // 多页返回 summary 时精确渲染全集分项（非 —），且严格保留服务端行序不二次重排
+    expect(container.querySelector('[data-stat-key="total"] .dwb-stat-value')?.textContent).toBe('135 项');
+    expect(container.querySelector('[data-stat-key="critical"] .dwb-stat-value')?.textContent).toBe('42 项');
+    expect(container.querySelector('[data-stat-key="user"] .dwb-stat-value')?.textContent).toBe('80 人');
+    expect(container.querySelector('[data-stat-key="api_key"] .dwb-stat-value')?.textContent).toBe('55 个');
+    const rowLabels = Array.from(container.querySelectorAll('tbody tr .admin-domain-cell b')).map(
+      (el) => el.textContent
+    );
+    expect(rowLabels).toEqual(['zeta@example.test', 'alpha@example.test']);
+
+    // 切换 severity=critical、kind=api_key 并提交 q=ops-key：均发往服务端，且不出现旧的「本页匹配」文案
+    const severityTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="按严重级别筛选"]')!;
+    act(() => severityTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((el) => el.textContent?.trim() === '严重超限')!
+        .click()
+    );
+    await flush();
+
+    const kindTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="按对象类型筛选"]')!;
+    act(() => kindTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((el) => el.textContent?.trim() === 'API 密钥')!
+        .click()
+    );
+    await flush();
+
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    act(() => setInputValue(searchInput, 'ops-key'));
+    act(() => container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click());
+    await flush();
+
+    const filteredParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(filteredParams.get('severity')).toBe('critical');
+    expect(filteredParams.get('kind')).toBe('api_key');
+    expect(filteredParams.get('q')).toBe('ops-key');
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).not.toContain('ops-key');
+    expect(container.textContent).not.toContain('本页匹配');
+
+    // 排序下拉选择「按名称」-> target 默认 asc（URL 省略 direction）；再点表头 target -> 反序为 desc 且 URL 显式保留 direction=desc
+    const sortTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="预警排序方式"]')!;
+    act(() => sortTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((el) => el.textContent?.trim() === '按名称')!
+        .click()
+    );
+    await flush();
+    let sortParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(sortParams.get('sort')).toBe('target');
+    expect(sortParams.get('direction')).toBe('asc');
+    expect(window.location.search).toContain('sort=target');
+    expect(window.location.search).not.toContain('direction=');
+
+    const targetSortBtn = container.querySelector<HTMLButtonElement>(
+      'thead th[data-column-key="target"] button.data-table-sort'
+    )!;
+    act(() => targetSortBtn.click());
+    await flush();
+    sortParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(sortParams.get('sort')).toBe('target');
+    expect(sortParams.get('direction')).toBe('desc');
+    expect(window.location.search).toContain('sort=target');
+    expect(window.location.search).toContain('direction=desc');
+
+    // 点击新列 usage 表头 -> 按字段语义默认 desc -> 再点同列切 asc
+    const usageSortBtn = container.querySelector<HTMLButtonElement>(
+      'thead th[data-column-key="usage"] button.data-table-sort'
+    )!;
+    act(() => usageSortBtn.click());
+    await flush();
+    sortParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(sortParams.get('sort')).toBe('usage');
+    expect(sortParams.get('direction')).toBe('desc');
+
+    act(() => usageSortBtn.click());
+    await flush();
+    sortParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(sortParams.get('sort')).toBe('usage');
+    expect(sortParams.get('direction')).toBe('asc');
+
+    // 切换到 last-used（按最近活跃）-> 语义默认 desc，再点窄屏方向切换按钮切 asc
+    act(() => sortTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((el) => el.textContent?.trim() === '按最近活跃')!
+        .click()
+    );
+    await flush();
+    sortParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(sortParams.get('sort')).toBe('last-used');
+    expect(sortParams.get('direction')).toBe('desc');
+
+    const dirToggleBtn = container.querySelector<HTMLButtonElement>('[data-sort-direction-toggle="true"]')!;
+    act(() => dirToggleBtn.click());
+    await flush();
+    sortParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(sortParams.get('sort')).toBe('last-used');
+    expect(sortParams.get('direction')).toBe('asc');
+    expect(dirToggleBtn.getAttribute('data-direction')).toBe('asc');
+
+    // 服务端零匹配时胶囊真实展示 0（含中英文明确单位）且禁用翻页，绝不显示「本页匹配」
+    zeroMatch = true;
+    act(() => setInputValue(searchInput, 'no-such-alert'));
+    act(() => container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click());
+    await flush();
+
+    expect(container.querySelector('[data-stat-key="total"] .dwb-stat-value')?.textContent).toBe('0 项');
+    expect(container.querySelector('[data-stat-key="critical"] .dwb-stat-value')?.textContent).toBe('0 项');
+    expect(container.querySelector('[data-stat-key="user"] .dwb-stat-value')?.textContent).toBe('0 人');
+    expect(container.querySelector('[data-stat-key="api_key"] .dwb-stat-value')?.textContent).toBe('0 个');
+    expect(container.textContent).not.toContain('本页匹配');
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.pagination-btn')).every((b) => b.disabled)
+    ).toBe(true);
+
+    act(() => useAppStore.setState({ language: 'en-US' }));
+    expect(container.querySelector('[data-stat-key="total"] .dwb-stat-value')?.textContent).toBe('0 alerts');
+    expect(container.querySelector('[data-stat-key="user"] .dwb-stat-value')?.textContent).toBe('0 users');
+    expect(container.querySelector('[data-stat-key="api_key"] .dwb-stat-value')?.textContent).toBe('0 keys');
+
+    // 所有已发请求均严格禁止携带时间参数
+    for (const rawUrl of requestedUrls) {
+      expect(rawUrl).not.toContain('created_from');
+      expect(rawUrl).not.toContain('created_before');
+    }
+  });
+
+  it('T06.2: manual refresh preserves all active filters, search, sort, page, and pageSize without submitting unsubmitted draft', async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string) => {
+        requestedUrls.push(String(rawUrl));
+        const url = new URL(String(rawUrl), 'http://localhost');
+        const page = Number(url.searchParams.get('page') || '1');
+        const perPage = Number(url.searchParams.get('per_page') || '50');
+        return Response.json({
+          success: true,
+          data: {
+            items: [makeAlert(31, { label: 'alice@example.test', severity: 'warning', kind: 'user' })],
+            page,
+            per_page: perPage,
+            total: 420,
+            total_pages: Math.max(1, Math.ceil(420 / perPage)),
+            summary: { total: 420, critical: 0, warning: 420, user: 420, api_key: 0 },
+          },
+        });
+      })
+    );
+
+    window.history.replaceState(
+      null,
+      '',
+      '/admin/quota-alerts?quotaPage=2&quotaPageSize=200&severity=warning&kind=user&sort=target&direction=asc'
+    );
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+    client.setQueryData(queryKeys.me, { user: adminUser });
+    await renderAlerts();
+
+    // 提交搜索词并翻到第 2 页
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    act(() => setInputValue(searchInput, 'alice'));
+    act(() => container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click());
+    await flush();
+
+    const nextPageBtn = container.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!;
+    act(() => nextPageBtn.click());
+    await flush();
+
+    const beforeRefreshUrl = requestedUrls.at(-1)!;
+    const beforeParams = new URL(beforeRefreshUrl, 'http://localhost').searchParams;
+    expect(beforeParams.get('page')).toBe('2');
+    expect(beforeParams.get('per_page')).toBe('200');
+    expect(beforeParams.get('severity')).toBe('warning');
+    expect(beforeParams.get('kind')).toBe('user');
+    expect(beforeParams.get('q')).toBe('alice');
+    expect(beforeParams.get('sort')).toBe('target');
+    expect(beforeParams.get('direction')).toBe('asc');
+
+    // 修改草稿但不提交 -> 点击手动刷新 -> 必须以完全相同的查询串重拉，不提交草稿
+    act(() => setInputValue(searchInput, 'draft-not-submitted'));
+    const refreshBtn = container.querySelector<HTMLButtonElement>('.dwb-toolbar-maint .icon-btn')!;
+    act(() => refreshBtn.click());
+    await flush();
+
+    expect(requestedUrls.at(-1)).toBe(beforeRefreshUrl);
+    expect(requestedUrls.at(-1)).not.toContain('draft-not-submitted');
+    expect(searchInput.value).toBe('draft-not-submitted');
+
+    // 在第 2 页切换筛选条件与方向按钮时均重置回第 1 页
+    const kindTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="按对象类型筛选"]')!;
+    act(() => kindTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((el) => el.textContent?.trim() === 'API 密钥')!
+        .click()
+    );
+    await flush();
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('page')).toBe('1');
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('kind')).toBe('api_key');
+
+    // 翻回第 2 页后点方向切换按钮 -> 重置回第 1 页且 target 降序显式写入 URL
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!.click());
+    await flush();
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('page')).toBe('2');
+
+    act(() => container.querySelector<HTMLButtonElement>('[data-sort-direction-toggle="true"]')!.click());
+    await flush();
+    const afterToggleParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(afterToggleParams.get('page')).toBe('1');
+    expect(afterToggleParams.get('sort')).toBe('target');
+    expect(afterToggleParams.get('direction')).toBe('desc');
+    expect(window.location.search).toContain('sort=target');
+    expect(window.location.search).toContain('direction=desc');
+  });
+
+  it('T06.2: resolves direct /admin/quota-alerts?sort=target to direction=asc and falls back to loadFailed copy (never empty copy) on blank error', async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string) => {
+        requestedUrls.push(String(rawUrl));
+        return Response.json({
+          success: true,
+          data: {
+            items: [makeAlert(41, { label: 'a-first@example.test' })],
+            page: 1,
+            per_page: 50,
+            total: 1,
+            total_pages: 1,
+            summary: { total: 1, critical: 0, warning: 1, user: 1, api_key: 0 },
+          },
+        });
+      })
+    );
+
+    window.history.replaceState(null, '', '/admin/quota-alerts?sort=target');
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+    client.setQueryData(queryKeys.me, { user: adminUser });
+    await renderAlerts();
+
+    const params = new URL(requestedUrls[0], 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('target');
+    expect(params.get('direction')).toBe('asc');
+    expect(container.querySelector<HTMLInputElement>('.dwb-search-input')?.maxLength).toBe(200);
+    expect(container.querySelector<HTMLInputElement>('.dwb-search-input')?.placeholder).toContain('原因码');
+
+    // 模拟无文本消息的错误对象：错误态必须回退展示「加载失败」，绝不显示「暂无额度预警」空态文案
+    act(() => root.unmount());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('');
+      })
+    );
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+    client.setQueryData(queryKeys.me, { user: adminUser });
+    root = createRoot(container);
+    await renderAlerts();
+
+    expect(container.querySelector('.data-table-query-state')?.textContent).toContain(zhCN.common.loadFailed);
+    expect(container.querySelector('.data-table-query-state')?.textContent).not.toContain(
+      zhCN.admin.quotaAlerts.empty
+    );
+  });
+
+  it('keeps fetchAdminQuotaAlerts(page, perPage) backward compatible while forwarding optional T06.2 query options', async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string) => {
+        requestedUrls.push(String(rawUrl));
+        return Response.json({
+          success: true,
+          data: { items: [], page: 1, per_page: 8, total: 0, total_pages: 1 },
+        });
+      })
+    );
+
+    await fetchAdminQuotaAlerts(1, 8);
+    expect(requestedUrls[0]).toBe('/api/admin/quota-alerts?page=1&per_page=8');
+
+    await fetchAdminQuotaAlerts(2, 200, {
+      q: '  alice  ',
+      severity: 'critical',
+      kind: 'api_key',
+      sort: 'target',
+      direction: 'asc',
+    });
+    const params = new URL(requestedUrls[1], 'http://localhost').searchParams;
+    expect(params.get('page')).toBe('2');
+    expect(params.get('per_page')).toBe('200');
+    expect(params.get('q')).toBe('alice');
+    expect(params.get('severity')).toBe('critical');
+    expect(params.get('kind')).toBe('api_key');
+    expect(params.get('sort')).toBe('target');
+    expect(params.get('direction')).toBe('asc');
+    expect(params.get('created_from')).toBeNull();
+    expect(params.get('created_before')).toBeNull();
   });
 });

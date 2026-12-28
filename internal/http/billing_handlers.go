@@ -667,51 +667,234 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 	ok(c, plan)
 }
 
-// GET /api/admin/orders — 全量订单分页，可按 status 过滤。
-func (h *Handler) adminListOrders(c *gin.Context) {
-	if !h.requireAdmin(c) {
-		return
+type adminOrdersQueryFilter struct {
+	Status        string
+	Kind          string
+	Provider      string
+	Query         string
+	CreatedFrom   *time.Time
+	CreatedBefore *time.Time
+	Sort          string
+	Direction     string
+}
+
+type adminOrderGroupCount struct {
+	Status             string
+	Kind               string
+	Provider           string
+	Count              int64
+	CompensatableCount int64
+}
+
+func parseAdminOrdersQuery(c *gin.Context) (page, perPage int, filter adminOrdersQueryFilter, err error) {
+	page, err = parseConsolePage(c.Query("page"))
+	if err != nil {
+		return 0, 0, adminOrdersQueryFilter{}, err
 	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
-	query := h.DB.Model(&models.Order{})
-	if status := strings.TrimSpace(c.Query("status")); status != "" {
-		query = query.Where("status = ?", status)
+	perPage, err = parseConsolePerPage(c.Query("per_page"), adminOrdersDatasetSpec)
+	if err != nil {
+		return 0, 0, adminOrdersQueryFilter{}, err
 	}
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), adminOrdersDatasetSpec)
+	if err != nil {
+		return 0, 0, adminOrdersQueryFilter{}, err
+	}
+	kind, err := parseConsoleEnumFilter("kind", c.Query("kind"), adminOrdersDatasetSpec)
+	if err != nil {
+		return 0, 0, adminOrdersQueryFilter{}, err
+	}
+	provider, err := parseConsoleEnumFilter("provider", c.Query("provider"), adminOrdersDatasetSpec)
+	if err != nil {
+		return 0, 0, adminOrdersQueryFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return 0, 0, adminOrdersQueryFilter{}, err
+	}
+	createdFrom, createdBefore, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), adminOrdersDatasetSpec)
+	if err != nil {
+		return 0, 0, adminOrdersQueryFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), adminOrdersDatasetSpec)
+	if err != nil {
+		return 0, 0, adminOrdersQueryFilter{}, err
+	}
+	return page, perPage, adminOrdersQueryFilter{
+		Status:        status,
+		Kind:          kind,
+		Provider:      provider,
+		Query:         q,
+		CreatedFrom:   createdFrom,
+		CreatedBefore: createdBefore,
+		Sort:          sortKey,
+		Direction:     direction,
+	}, nil
+}
+
+// buildAdminOrdersQuery 构造管理订单的可复用筛选查询，供列表分页与后续导出共享。
+// 搜索通过单组 OR + EXISTS 做多字段并集去重，避免关联 users 表导致重复行或统计膨胀。
+func buildAdminOrdersQuery(tx *gorm.DB, filter adminOrdersQueryFilter) *gorm.DB {
+	query := tx.Model(&models.Order{})
+	if filter.Status != "" {
+		query = query.Where("orders.status = ?", filter.Status)
+	}
+	if filter.Kind != "" {
+		query = query.Where("orders.kind = ?", filter.Kind)
+	}
+	if filter.Provider != "" {
+		query = query.Where("orders.provider = ?", filter.Provider)
+	}
+	query = applyConsoleTimeRange(query, "orders.created_at", filter.CreatedFrom, filter.CreatedBefore)
+	if filter.Query != "" {
+		pattern := likeContainsLiteral(strings.ToLower(filter.Query))
+		cond := "LOWER(orders.order_no) LIKE ?" + likeEscapeClause +
+			" OR LOWER(orders.provider_trade_no) LIKE ?" + likeEscapeClause +
+			" OR EXISTS (SELECT 1 FROM users WHERE users.id = orders.user_id AND LOWER(users.email) LIKE ?" + likeEscapeClause + ")"
+		args := []any{pattern, pattern, pattern}
+		if uid, ok := parseConsolePositiveInt64(filter.Query); ok {
+			cond += " OR orders.user_id = ?"
+			args = append(args, uid)
+		}
+		query = query.Where("("+cond+")", args...)
+	}
+	return query
+}
+
+// applyAdminOrdersOrder 应用白名单排序，并始终追加 orders.id 作为唯一平局决胜键。
+func applyAdminOrdersOrder(query *gorm.DB, sortKey, direction string) *gorm.DB {
+	dirSQL := "DESC"
+	if direction == "asc" {
+		dirSQL = "ASC"
+	}
+	switch sortKey {
+	case "amount_cents":
+		return query.Order("orders.amount_cents " + dirSQL + ", orders.id " + dirSQL)
+	case "status":
+		return query.Order("orders.status " + dirSQL + ", orders.id " + dirSQL)
+	case "order_no":
+		return query.Order("orders.order_no " + dirSQL + ", orders.id " + dirSQL)
+	default:
+		timeExpr := consoleTimestampOrderExpr(query, "orders.created_at")
+		return query.Order(timeExpr + " " + dirSQL + ", orders.id " + dirSQL)
+	}
+}
+
+func summarizeAdminOrderGroups(groups []adminOrderGroupCount, isRoot bool) (int64, map[string]int64, map[string]int64) {
+	summary := map[string]int64{
+		"total":                        0,
+		models.OrderStatusManualReview: 0,
+		models.OrderStatusPaid:         0,
+		models.OrderStatusPending:      0,
+		models.OrderStatusExpired:      0,
+		models.OrderStatusCancelled:    0,
+	}
+	eligibleCounts := map[string]int64{
+		"manual_review": 0,
+	}
+	if isRoot {
+		eligibleCounts["compensatable"] = 0
+	}
+
 	var total int64
-	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+	for _, row := range groups {
+		total += row.Count
+		summary["total"] += row.Count
+		if _, known := summary[row.Status]; known {
+			summary[row.Status] += row.Count
+		}
+		if row.Status == models.OrderStatusManualReview && row.Provider == models.PaymentProviderManual {
+			eligibleCounts["manual_review"] += row.Count
+		}
+		// 仅统计 status=paid、kind=plan 且 amount_cents>0 的可补偿候选订单（零元单不可补偿）。
+		if isRoot {
+			eligibleCounts["compensatable"] += row.CompensatableCount
+		}
+	}
+	return total, summary, eligibleCounts
+}
+
+// GET /api/admin/orders — 全量订单服务端查询、过滤、排序、分页与全集统计。
+func (h *Handler) adminListOrders(c *gin.Context) {
+	admin, okAdmin := h.requireAdminSession(c)
+	if !okAdmin {
+		return
+	}
+	page, perPage, filter, err := parseAdminOrdersQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	isRoot := admin.IsSiteRoot()
+
+	var (
+		total          int64
+		totalPages     int
+		summary        map[string]int64
+		eligibleCounts map[string]int64
+		items          []gin.H
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := buildAdminOrdersQuery(tx, filter)
+
+		var groups []adminOrderGroupCount
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"orders.status AS status, orders.kind AS kind, orders.provider AS provider, COUNT(*) AS count, "+
+					"SUM(CASE WHEN orders.status = ? AND orders.kind = 'plan' AND orders.amount_cents > 0 THEN 1 ELSE 0 END) AS compensatable_count",
+				models.OrderStatusPaid,
+			).
+			Group("orders.status, orders.kind, orders.provider").
+			Scan(&groups).Error; err != nil {
+			return err
+		}
+		total, summary, eligibleCounts = summarizeAdminOrderGroups(groups, isRoot)
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			items = []gin.H{}
+			return nil
+		}
+
+		var orders []models.Order
+		if err := applyAdminOrdersOrder(base.Session(&gorm.Session{}), filter.Sort, filter.Direction).
+			Offset((page - 1) * perPage).
+			Limit(perPage).
+			Find(&orders).Error; err != nil {
+			return err
+		}
+
+		// admin 列表在同一读视图内补齐 user_email / plan_name，便于审批与排障。
+		userEmailByID, err := userEmailsByIDTx(tx, orders)
+		if err != nil {
+			return err
+		}
+		planNameByID, err := planNamesByIDTx(tx, orders)
+		if err != nil {
+			return err
+		}
+		items = make([]gin.H, 0, len(orders))
+		for i := range orders {
+			dto := billingOrderDTO(&orders[i])
+			dto["user_email"] = userEmailByID[orders[i].UserID]
+			dto["plan_name"] = planNameByID[orders[i].PlanID]
+			items = append(items, dto)
+		}
+		return nil
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	totalPages := pageCount(total, perPage)
-	if page > totalPages {
-		page = totalPages
-	}
-	var orders []models.Order
-	if err := query.Session(&gorm.Session{}).
-		Order("id DESC").
-		Offset((page - 1) * perPage).
-		Limit(perPage).
-		Find(&orders).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// admin 列表附 user_email / plan_name：审批场景需要一眼看出谁买了什么（UX-1）。
-	userEmailByID := h.userEmailsByID(orders)
-	planNameByID := h.planNamesByID(orders)
-	items := make([]gin.H, 0, len(orders))
-	for i := range orders {
-		dto := billingOrderDTO(&orders[i])
-		dto["user_email"] = userEmailByID[orders[i].UserID]
-		dto["plan_name"] = planNameByID[orders[i].PlanID]
-		items = append(items, dto)
-	}
+
 	ok(c, gin.H{
-		"items":       items,
-		"page":        page,
-		"per_page":    perPage,
-		"total":       total,
-		"total_pages": totalPages,
+		"items":           items,
+		"page":            page,
+		"per_page":        perPage,
+		"total":           total,
+		"total_pages":     totalPages,
+		"summary":         summary,
+		"eligible_counts": eligibleCounts,
 	})
 }
 
@@ -890,17 +1073,34 @@ func billingOrderDTO(order *models.Order) gin.H {
 }
 
 func (h *Handler) planNamesByID(orders []models.Order) map[uint]string {
+	names, err := planNamesByIDTx(h.DB, orders)
+	if err != nil {
+		return map[uint]string{}
+	}
+	return names
+}
+
+func planNamesByIDTx(tx *gorm.DB, orders []models.Order) (map[uint]string, error) {
+	seen := make(map[uint]struct{}, len(orders))
 	planIDs := make([]uint, 0, len(orders))
 	for i := range orders {
-		planIDs = append(planIDs, orders[i].PlanID)
+		id := orders[i].PlanID
+		if id == 0 {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		planIDs = append(planIDs, id)
 	}
-	names := map[uint]string{}
+	names := make(map[uint]string, len(planIDs))
 	if len(planIDs) == 0 {
-		return names
+		return names, nil
 	}
 	var plans []models.Plan
-	if err := h.DB.Where("id IN ?", planIDs).Select("id", "code", "name").Find(&plans).Error; err != nil {
-		return names
+	if err := tx.Where("id IN ?", planIDs).Select("id", "code", "name").Find(&plans).Error; err != nil {
+		return nil, err
 	}
 	for _, plan := range plans {
 		name := strings.TrimSpace(plan.Name)
@@ -909,26 +1109,43 @@ func (h *Handler) planNamesByID(orders []models.Order) map[uint]string {
 		}
 		names[plan.ID] = name
 	}
-	return names
+	return names, nil
 }
 
 func (h *Handler) userEmailsByID(orders []models.Order) map[uint]string {
+	emails, err := userEmailsByIDTx(h.DB, orders)
+	if err != nil {
+		return map[uint]string{}
+	}
+	return emails
+}
+
+func userEmailsByIDTx(tx *gorm.DB, orders []models.Order) (map[uint]string, error) {
+	seen := make(map[uint]struct{}, len(orders))
 	userIDs := make([]uint, 0, len(orders))
 	for i := range orders {
-		userIDs = append(userIDs, orders[i].UserID)
+		id := orders[i].UserID
+		if id == 0 {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		userIDs = append(userIDs, id)
 	}
-	emails := map[uint]string{}
+	emails := make(map[uint]string, len(userIDs))
 	if len(userIDs) == 0 {
-		return emails
+		return emails, nil
 	}
 	var users []models.User
-	if err := h.DB.Where("id IN ?", userIDs).Select("id", "email").Find(&users).Error; err != nil {
-		return emails
+	if err := tx.Where("id IN ?", userIDs).Select("id", "email").Find(&users).Error; err != nil {
+		return nil, err
 	}
 	for _, user := range users {
 		emails[user.ID] = user.Email
 	}
-	return emails
+	return emails, nil
 }
 
 // orderMetaValue 从 meta_json 中取单键；坏 JSON / 缺键返回空串。

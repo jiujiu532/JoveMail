@@ -424,9 +424,9 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
       })
     );
 
+    act(() => root.unmount());
     client.clear();
     client.setQueryData(queryKeys.me, { user: rootUser });
-    act(() => root.unmount());
     root = createRoot(container);
     await renderOrders();
     await flush();
@@ -458,7 +458,9 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     expect(container.querySelector('.data-table-shell')?.getAttribute('data-density')).toBe('default');
 
     // 切换到账号 202（损坏 JSON 回默认 compact 且 provider 列可见）
-    client.setQueryData(queryKeys.me, { user: { ...rootUser, id: 202 } });
+    act(() => {
+      client.setQueryData(queryKeys.me, { user: { ...rootUser, id: 202 } });
+    });
     await flush();
     expect(container.querySelector('thead th[data-column-key="provider"]')).not.toBeNull();
     expect(container.querySelector('.data-table-shell')?.getAttribute('data-density')).toBe('compact');
@@ -505,5 +507,421 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     expect(container.textContent).toContain('没有符合条件的订单记录');
     expect(container.querySelector('[data-workbench-reset="true"]')).not.toBeNull();
     expect(container.querySelector('.dwb-toolbar-right')?.textContent).toContain('支付配置');
+  });
+
+  it('T06.1: enforces Q7 toolbar order, trusts server summary (980 paid with explicit 0 manual_review/pending), sends kind/provider filters and mapped column sort keys', async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string) => {
+        requestedUrls.push(String(rawUrl));
+        const url = new URL(String(rawUrl), 'http://localhost');
+        const page = Number(url.searchParams.get('page') || '1');
+        const perPage = Number(url.searchParams.get('per_page') || '50');
+        const status = url.searchParams.get('status') || 'all';
+        if (status === 'paid') {
+          return Response.json({
+            success: true,
+            data: {
+              items: [
+                makeOrder(501, {
+                  order_no: 'JM-PAID-501',
+                  kind: 'topup',
+                  provider: 'epusdt',
+                  status: 'paid',
+                  amount_cents: 5000,
+                }),
+              ],
+              page,
+              per_page: perPage,
+              total: 980,
+              total_pages: Math.max(1, Math.ceil(980 / perPage)),
+              summary: {
+                total: 980,
+                manual_review: 0,
+                paid: 980,
+                pending: 0,
+                expired: 0,
+                cancelled: 0,
+              },
+              eligible_counts: {
+                manual_review: 0,
+                compensatable: 0,
+              },
+            },
+          });
+        }
+        return Response.json({
+          success: true,
+          data: {
+            items: [
+              makeOrder(1, { order_no: 'JM-ORD-001', status: 'manual_review', provider: 'manual' }),
+              makeOrder(2, { order_no: 'JM-ORD-002', status: 'paid', provider: 'epusdt', kind: 'topup' }),
+            ],
+            page,
+            per_page: perPage,
+            total: 2,
+            total_pages: 1,
+            summary: {
+              total: 2,
+              manual_review: 1,
+              paid: 1,
+              pending: 0,
+              expired: 0,
+              cancelled: 0,
+            },
+          },
+        });
+      })
+    );
+
+    await renderOrders();
+
+    // 默认请求携带 sort=created_at&direction=desc，且表头 created 列处于降序激活态
+    const initialParams = new URL(requestedUrls[0], 'http://localhost').searchParams;
+    expect(initialParams.get('sort')).toBe('created_at');
+    expect(initialParams.get('direction')).toBe('desc');
+    expect(initialParams.get('status')).toBeNull();
+    expect(initialParams.get('kind')).toBeNull();
+    expect(initialParams.get('provider')).toBeNull();
+    expect(
+      container.querySelector('thead th[data-column-key="created"]')?.getAttribute('data-sort-state')
+    ).toBe('desc');
+
+    // 选择 status=paid -> 服务端返回 total=980 且 summary 中 manual_review=0 / pending=0
+    const statusTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="状态"]')!;
+    act(() => statusTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '已支付')!
+        .click()
+    );
+    await flush();
+
+    // 精确展示 980 / 0 / 980 / 0，分页总计与勾选 Dock 匹配总数三方一致，不出现本地过滤降级提示条，且 epusdt 渲染为 USDT
+    expect(container.querySelector('[data-stat-key="total"] .dwb-stat-value')?.textContent).toBe('980');
+    expect(container.querySelector('[data-stat-key="manual_review"] .dwb-stat-value')?.textContent).toBe('0');
+    expect(container.querySelector('[data-stat-key="paid"] .dwb-stat-value')?.textContent).toBe('980');
+    expect(container.querySelector('[data-stat-key="pending"] .dwb-stat-value')?.textContent).toBe('0');
+    expect(container.querySelector('.pagination-total-value')?.textContent).toBe('980');
+    expect(container.querySelector('[data-local-filter-notice="true"]')).toBeNull();
+    expect(container.querySelector('tbody')?.textContent).toContain('USDT');
+
+    // 勾选 1 行验证 Dock 的跨页匹配总数同样为 980（统计胶囊 / 分页器 / Dock 三方一致）
+    const paidRowCheckbox = container.querySelector<HTMLInputElement>('input[aria-label="勾选 JM-PAID-501"]')!;
+    act(() => paidRowCheckbox.click());
+    expect(container.querySelector('[data-testid="orders-dock-matching"]')?.textContent).toContain('980');
+    act(() => paidRowCheckbox.click());
+
+    // 校验 UX Q7 Row 1 左侧严格顺序：时间范围 → 搜索 → 状态 → 类型(kind) → 渠道(provider) → 重置
+    const leftControls = Array.from(container.querySelector('.dwb-toolbar-left')!.children);
+    expect(leftControls).toHaveLength(6);
+    expect(leftControls[0].querySelector('[data-time-range-trigger="true"]')).not.toBeNull();
+    expect(leftControls[1].classList.contains('dwb-search-box')).toBe(true);
+    expect(leftControls[2].querySelector('button[aria-label="状态"]')).not.toBeNull();
+    expect(leftControls[3].querySelector('button[aria-label="订单类型"]')).not.toBeNull();
+    expect(leftControls[4].querySelector('button[aria-label="支付方式"]')).not.toBeNull();
+    expect(leftControls[5].getAttribute('data-workbench-reset')).toBe('true');
+
+    // 选择类型 kind=topup 与渠道 provider=epusdt，核对服务端参数透传
+    const kindTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="订单类型"]')!;
+    act(() => kindTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '余额充值')!
+        .click()
+    );
+    await flush();
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('kind')).toBe('topup');
+
+    const providerTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="支付方式"]')!;
+    act(() => providerTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === 'USDT')!
+        .click()
+    );
+    await flush();
+    const filteredParams = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(filteredParams.get('status')).toBe('paid');
+    expect(filteredParams.get('kind')).toBe('topup');
+    expect(filteredParams.get('provider')).toBe('epusdt');
+
+    // 点击表头排序，验证列 key 到后端 sort 参数的双向映射与正反切换无错位
+    const clickHeaderSort = async (columnKey: string) => {
+      const btn = container.querySelector<HTMLButtonElement>(
+        `thead th[data-column-key="${columnKey}"] button.data-table-sort`
+      )!;
+      act(() => btn.click());
+      await flush();
+    };
+
+    // created (当前 desc) -> 同列反序 asc -> created_at&asc
+    await clickHeaderSort('created');
+    let params = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('created_at');
+    expect(params.get('direction')).toBe('asc');
+    expect(
+      container.querySelector('thead th[data-column-key="created"]')?.getAttribute('data-sort-state')
+    ).toBe('asc');
+
+    // 切换到新列 amount -> 首次按字段语义默认 desc，再点同列切 asc
+    await clickHeaderSort('amount');
+    params = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('amount_cents');
+    expect(params.get('direction')).toBe('desc');
+    expect(
+      container.querySelector('thead th[data-column-key="amount"]')?.getAttribute('data-sort-state')
+    ).toBe('desc');
+
+    await clickHeaderSort('amount');
+    params = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('amount_cents');
+    expect(params.get('direction')).toBe('asc');
+
+    // 切换到新列 order_no -> 语义默认 asc，再点同列切 desc
+    await clickHeaderSort('order_no');
+    params = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('order_no');
+    expect(params.get('direction')).toBe('asc');
+
+    await clickHeaderSort('order_no');
+    params = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('order_no');
+    expect(params.get('direction')).toBe('desc');
+
+    // 切换到新列 status -> 语义默认 asc
+    await clickHeaderSort('status');
+    params = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('status');
+    expect(params.get('direction')).toBe('asc');
+
+    // sortControl 下拉与方向切换按钮联动：下拉选「按金额」默认 desc，点方向切换按钮变 asc，URL 与按钮状态同步
+    const sortTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="订单排序方式"]')!;
+    act(() => sortTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '按金额')!
+        .click()
+    );
+    await flush();
+    params = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('amount_cents');
+    expect(params.get('direction')).toBe('desc');
+
+    const dirToggleBtn = container.querySelector<HTMLButtonElement>('[data-sort-direction-toggle="true"]')!;
+    expect(dirToggleBtn.getAttribute('data-direction')).toBe('desc');
+    act(() => dirToggleBtn.click());
+    await flush();
+    params = new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams;
+    expect(params.get('sort')).toBe('amount_cents');
+    expect(params.get('direction')).toBe('asc');
+    expect(dirToggleBtn.getAttribute('data-direction')).toBe('asc');
+    expect(window.location.search).toContain('sort=amount_cents');
+    expect(window.location.search).toContain('direction=asc');
+    // 切回默认列 created_at 降序，再点方向切换按钮切升序 -> sortControl 仍标 is-active
+    act(() => sortTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '按创建时间')!
+        .click()
+    );
+    await flush();
+    expect(sortTrigger.closest('.console-toolbar-select')?.classList.contains('is-active')).toBe(false);
+    act(() => dirToggleBtn.click());
+    await flush();
+    expect(sortTrigger.closest('.console-toolbar-select')?.classList.contains('is-active')).toBe(true);
+  });
+
+  it('T06.1: resets to page 1 & clears selection/dock when changing kind, provider, sort, or direction from page 2, and disables checkboxes during scopeActionsPaused', async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string) => {
+        requestedUrls.push(String(rawUrl));
+        const url = new URL(String(rawUrl), 'http://localhost');
+        const page = Number(url.searchParams.get('page') || '1');
+        const perPage = Number(url.searchParams.get('per_page') || '50');
+        return Response.json({
+          success: true,
+          data: {
+            items: [
+              makeOrder(page * 10 + 1, { order_no: `JM-P${page}-1`, status: 'paid' }),
+              makeOrder(page * 10 + 2, { order_no: `JM-P${page}-2`, status: 'paid' }),
+            ],
+            page,
+            per_page: perPage,
+            total: 120,
+            total_pages: 3,
+            summary: { total: 120, manual_review: 0, paid: 120, pending: 0 },
+          },
+        });
+      })
+    );
+
+    const goPage2AndSelect = async () => {
+      const nextBtn = container.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!;
+      act(() => nextBtn.click());
+      await flush();
+      expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('page')).toBe('2');
+      const cb = container.querySelector<HTMLInputElement>('input[aria-label="勾选 JM-P2-1"]')!;
+      act(() => cb.click());
+      expect(container.querySelector('.bulk-dock')).not.toBeNull();
+    };
+
+    await renderOrders();
+
+    // 1. 第 2 页勾选后切换 kind -> 重置 page=1，清空勾选并收起 Dock
+    await goPage2AndSelect();
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="订单类型"]')!.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '套餐购买')!
+        .click()
+    );
+    await flush();
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('page')).toBe('1');
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+
+    // 2. 第 2 页勾选后切换 provider -> 重置 page=1，清空勾选并收起 Dock
+    await goPage2AndSelect();
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="支付方式"]')!.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '余额支付')!
+        .click()
+    );
+    await flush();
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('page')).toBe('1');
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+
+    // 3. 第 2 页勾选后切换 sort 下拉 -> 重置 page=1，清空勾选并收起 Dock
+    await goPage2AndSelect();
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="订单排序方式"]')!.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '按金额')!
+        .click()
+    );
+    await flush();
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('page')).toBe('1');
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+
+    // 4. 第 2 页勾选后点击方向切换按钮 -> 重置 page=1，清空勾选并收起 Dock
+    await goPage2AndSelect();
+    act(() => container.querySelector<HTMLButtonElement>('[data-sort-direction-toggle="true"]')!.click());
+    await flush();
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('page')).toBe('1');
+    expect(new URL(requestedUrls.at(-1)!, 'http://localhost').searchParams.get('direction')).toBe('asc');
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+
+    // 5. scopeActionsPaused（URL 带 has_q=1 且私密槽缺词）时禁用全选与全部行级复选框
+    act(() => root.unmount());
+    client.clear();
+    client.setQueryData(queryKeys.me, { user: rootUser });
+    window.history.replaceState(null, '', '/admin/orders?has_q=1');
+    root = createRoot(container);
+    await renderOrders();
+
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('table input[type="checkbox"]'));
+    expect(checkboxes.length).toBeGreaterThan(1);
+    expect(checkboxes.every((cb) => cb.disabled)).toBe(true);
+    // 搜索框上限 maxLength=200 对齐后端 consoleMaxSearchLen
+    expect(container.querySelector<HTMLInputElement>('.dwb-search-input')?.maxLength).toBe(200);
+  });
+
+  it('T06.1: manual refresh preserves all active query params without submitting search draft, and server zero-match stays on page 1 with disabled pagination', async () => {
+    const requestedUrls: string[] = [];
+    let forceZeroMatch = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string) => {
+        requestedUrls.push(String(rawUrl));
+        const url = new URL(String(rawUrl), 'http://localhost');
+        const page = Number(url.searchParams.get('page') || '1');
+        const perPage = Number(url.searchParams.get('per_page') || '50');
+        if (forceZeroMatch) {
+          return Response.json({
+            success: true,
+            data: {
+              items: [],
+              page: 1,
+              per_page: perPage,
+              total: 0,
+              total_pages: 1,
+              summary: { total: 0, manual_review: 0, paid: 0, pending: 0, expired: 0, cancelled: 0 },
+            },
+          });
+        }
+        return Response.json({
+          success: true,
+          data: {
+            items: [makeOrder(801, { order_no: 'JM-MATCH-99', status: 'paid', kind: 'plan', provider: 'wallet' })],
+            page,
+            per_page: perPage,
+            total: 420,
+            total_pages: Math.max(1, Math.ceil(420 / perPage)),
+            summary: { total: 420, manual_review: 0, paid: 420, pending: 0 },
+          },
+        });
+      })
+    );
+
+    window.history.replaceState(
+      null,
+      '',
+      '/admin/orders?page=2&pageSize=200&status=paid&kind=plan&provider=wallet&sort=amount_cents&direction=desc&created_from=2026-05-01T00:00:00.000Z&created_before=2026-05-02T00:00:00.000Z'
+    );
+
+    await renderOrders();
+
+    // 提交一次合法关键词（会重置到第 1 页），随后翻回第 2 页模拟完整查询组合
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    act(() => setInputValue(searchInput, 'JM-MATCH-99'));
+    act(() => container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click());
+    await flush();
+
+    const nextPageBtn = container.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!;
+    act(() => nextPageBtn.click());
+    await flush();
+
+    const beforeRefreshUrl = requestedUrls.at(-1)!;
+    const beforeParams = new URL(beforeRefreshUrl, 'http://localhost').searchParams;
+    expect(beforeParams.get('page')).toBe('2');
+    expect(beforeParams.get('per_page')).toBe('200');
+    expect(beforeParams.get('status')).toBe('paid');
+    expect(beforeParams.get('kind')).toBe('plan');
+    expect(beforeParams.get('provider')).toBe('wallet');
+    expect(beforeParams.get('q')).toBe('JM-MATCH-99');
+    expect(beforeParams.get('sort')).toBe('amount_cents');
+    expect(beforeParams.get('direction')).toBe('desc');
+    expect(beforeParams.get('created_from')).toBe('2026-05-01T00:00:00.000Z');
+    expect(beforeParams.get('created_before')).toBe('2026-05-02T00:00:00.000Z');
+
+    // 在搜索框输入未提交草稿后点击手动刷新：绝不代为提交草稿，且完整保留全部已生效查询条件
+    act(() => setInputValue(searchInput, 'UNSUBMITTED-DRAFT'));
+    const refreshBtn = container.querySelector<HTMLButtonElement>('.dwb-toolbar-maint .icon-btn')!;
+    act(() => refreshBtn.click());
+    await flush();
+
+    expect(requestedUrls.at(-1)).toBe(beforeRefreshUrl);
+    expect(requestedUrls.at(-1)).not.toContain('UNSUBMITTED-DRAFT');
+    expect(searchInput.value).toBe('UNSUBMITTED-DRAFT');
+
+    // 服务端零匹配场景：四枚统计胶囊全显 0，停第 1 页且翻页按钮全部禁用
+    forceZeroMatch = true;
+    act(() => setInputValue(searchInput, 'ZERO-HIT-KEYWORD'));
+    act(() => container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click());
+    await flush();
+
+    expect(container.querySelector('[data-stat-key="total"] .dwb-stat-value')?.textContent).toBe('0');
+    expect(container.querySelector('[data-stat-key="manual_review"] .dwb-stat-value')?.textContent).toBe('0');
+    expect(container.querySelector('[data-stat-key="paid"] .dwb-stat-value')?.textContent).toBe('0');
+    expect(container.querySelector('[data-stat-key="pending"] .dwb-stat-value')?.textContent).toBe('0');
+    expect(container.textContent).toContain('没有符合条件的订单记录');
+    const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.pagination-btn'));
+    expect(navButtons.length).toBe(4);
+    expect(navButtons.every((b) => b.disabled)).toBe(true);
   });
 });

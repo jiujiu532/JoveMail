@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, CircleX, Info, Receipt, SearchX, Settings2 } from 'lucide-react';
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  CheckCircle2,
+  CircleX,
+  Info,
+  Receipt,
+  SearchX,
+  Settings2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type PaginatedResponse } from '../../../api';
 import { Button } from '../../../components/ui';
@@ -31,22 +40,39 @@ import {
   SelectDropdown,
   useWorkbenchCopy,
 } from '../../../components/shared';
-import type { DataTableColumn, DataTableRow, DataWorkbenchStatItem } from '../../../components/shared';
+import type {
+  DataTableColumn,
+  DataTableRow,
+  DataTableSortState,
+  DataWorkbenchStatItem,
+} from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import '../../../styles/automation.css';
 import '../../../styles/data-workspace.css';
 
 type StatusFilter = 'all' | 'manual_review' | 'pending' | 'paid' | 'expired' | 'cancelled';
+type KindFilter = 'all' | 'plan' | 'topup';
+type ProviderFilter = 'all' | 'manual' | 'epay' | 'epusdt' | 'wallet';
+type OrderSortKey = 'created_at' | 'amount_cents' | 'status' | 'order_no';
 
 type AdminOrderFilters = {
   status: StatusFilter;
+  kind: KindFilter;
+  provider: ProviderFilter;
 };
 
 type AdminOrdersResponse = PaginatedResponse<Order> & {
   summary?: {
+    total?: number;
     manual_review?: number;
     paid?: number;
     pending?: number;
+    expired?: number;
+    cancelled?: number;
+  };
+  eligible_counts?: {
+    manual_review?: number;
+    compensatable?: number;
   };
 };
 
@@ -59,13 +85,48 @@ const STATUS_FILTERS: readonly StatusFilter[] = [
   'cancelled',
 ];
 
+const KIND_FILTERS: readonly KindFilter[] = ['all', 'plan', 'topup'];
+
+const PROVIDER_FILTERS: readonly ProviderFilter[] = ['all', 'manual', 'epay', 'epusdt', 'wallet'];
+
+const ORDER_SORT_KEYS: readonly OrderSortKey[] = ['created_at', 'amount_cents', 'status', 'order_no'];
+
+const SORT_KEY_TO_COLUMN_KEY: Record<OrderSortKey, string> = {
+  created_at: 'created',
+  amount_cents: 'amount',
+  status: 'status',
+  order_no: 'order_no',
+};
+
+const COLUMN_KEY_TO_SORT_KEY: Record<string, OrderSortKey> = {
+  created: 'created_at',
+  amount: 'amount_cents',
+  status: 'status',
+  order_no: 'order_no',
+};
+
 const DEFAULT_ORDER_FILTERS: AdminOrderFilters = {
   status: 'all',
+  kind: 'all',
+  provider: 'all',
 };
 
 const ORDER_FILTER_OPTIONS = {
   status: STATUS_FILTERS,
+  kind: KIND_FILTERS,
+  provider: PROVIDER_FILTERS,
 } as const;
+
+function formatOrderProvider(provider: string, isZh: boolean, epusdtLabel?: string): string {
+  if (provider === 'epusdt') return epusdtLabel || 'USDT';
+  return providerLabel(provider, !isZh);
+}
+
+/** 订单各排序字段的语义默认方向（时间/金额默认降序，状态/单号默认升序） */
+function defaultOrderSortDirection(sortKey: OrderSortKey): 'asc' | 'desc' {
+  if (sortKey === 'status' || sortKey === 'order_no') return 'asc';
+  return 'desc';
+}
 
 export function AdminOrdersPage() {
   const text = useText();
@@ -83,9 +144,27 @@ export function AdminOrdersPage() {
     filterOptions: ORDER_FILTER_OPTIONS,
     createdFromParam: 'created_from',
     createdBeforeParam: 'created_before',
+    sortParam: 'sort',
+    directionParam: 'direction',
+    defaultSort: 'created_at',
+    defaultDirection: 'desc',
+    sortOptions: ORDER_SORT_KEYS,
   });
 
   const statusFilter = urlState.filters.status;
+  const kindFilter = urlState.filters.kind;
+  const providerFilter = urlState.filters.provider;
+  const orderSortKey: OrderSortKey = ORDER_SORT_KEYS.includes(urlState.sort as OrderSortKey)
+    ? (urlState.sort as OrderSortKey)
+    : 'created_at';
+  const tableSortState = useMemo<DataTableSortState>(
+    () => ({
+      key: SORT_KEY_TO_COLUMN_KEY[orderSortKey],
+      direction: urlState.direction,
+    }),
+    [orderSortKey, urlState.direction]
+  );
+
   const [action, setAction] = useState<OrderAction | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetVersion, setResetVersion] = useState(0);
@@ -96,18 +175,26 @@ export function AdminOrdersPage() {
       ...queryKeys.admin.ordersRoot,
       accountScope,
       statusFilter,
+      kindFilter,
+      providerFilter,
       urlState.page,
       urlState.pageSize,
       urlState.search,
       urlState.createdFrom,
       urlState.createdBefore,
+      orderSortKey,
+      urlState.direction,
     ],
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({
         page: String(urlState.page),
         per_page: String(urlState.pageSize),
+        sort: orderSortKey,
+        direction: urlState.direction,
       });
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (kindFilter !== 'all') params.set('kind', kindFilter);
+      if (providerFilter !== 'all') params.set('provider', providerFilter);
       if (urlState.search.trim()) params.set('q', urlState.search.trim());
       if (urlState.createdFrom) params.set('created_from', urlState.createdFrom);
       if (urlState.createdBefore) params.set('created_before', urlState.createdBefore);
@@ -128,23 +215,72 @@ export function AdminOrdersPage() {
     () =>
       STATUS_FILTERS.map((status) => ({
         value: status,
-        label: status === 'all' ? text.admin.orders.filterAll : text.billing.statusLabels[status] || status,
+        label:
+          status === 'all'
+            ? isZh
+              ? '全部状态'
+              : 'All statuses'
+            : text.billing.statusLabels[status] || status,
       })),
-    [text]
+    [isZh, text]
+  );
+
+  const kindOptions = useMemo(
+    () =>
+      KIND_FILTERS.map((kind) => ({
+        value: kind,
+        label:
+          kind === 'all'
+            ? isZh
+              ? '全部类型'
+              : 'All types'
+            : kind === 'plan'
+              ? isZh
+                ? '套餐购买'
+                : 'Plan'
+              : isZh
+                ? '余额充值'
+                : 'Wallet top-up',
+      })),
+    [isZh]
+  );
+
+  const providerOptions = useMemo(
+    () =>
+      PROVIDER_FILTERS.map((provider) => ({
+        value: provider,
+        label:
+          provider === 'all'
+            ? isZh
+              ? '全部渠道'
+              : 'All channels'
+            : formatOrderProvider(provider, isZh, text.billing.providerLabels.epusdt),
+      })),
+    [isZh, text]
   );
 
   const rawItems = useMemo(() => orders.data?.items ?? [], [orders.data?.items]);
   const hasServerSummary = Boolean(orders.data?.summary);
   const normalizedSearch = urlState.search.trim().toLowerCase();
-  const hasSearchOrTimeFilter = Boolean(normalizedSearch) || Boolean(urlState.timeRange);
-  // T06 后端查询契约落地前（无 summary 字段），对搜索词与秒级创建时间执行诚实本页过滤，避免返回无关记录误导用户
-  const usesLocalFallbackFilter = !hasServerSummary && hasSearchOrTimeFilter;
+  const hasLocalFallbackCondition =
+    Boolean(normalizedSearch) ||
+    Boolean(urlState.timeRange) ||
+    kindFilter !== 'all' ||
+    providerFilter !== 'all';
+  // 仅当旧 mock 未返回 summary 时执行本页诚实兜底过滤；T06 真实后端恒返回 summary，100% 信任服务端明细与统计
+  const usesLocalFallbackFilter = !hasServerSummary && hasLocalFallbackCondition;
   const showMultiPageLocalNotice =
     usesLocalFallbackFilter && !orders.isError && (orders.data?.total_pages ?? 1) > 1;
 
   const items = useMemo(() => {
     if (!usesLocalFallbackFilter) return rawItems;
     return rawItems.filter((order) => {
+      if (kindFilter !== 'all' && order.kind !== kindFilter) {
+        return false;
+      }
+      if (providerFilter !== 'all' && order.provider !== providerFilter) {
+        return false;
+      }
       if (urlState.timeRange && !matchesTimeRange(order.created_at, urlState.timeRange)) {
         return false;
       }
@@ -156,7 +292,7 @@ export function AdminOrdersPage() {
         (order.provider_trade_no || '').toLowerCase().includes(normalizedSearch)
       );
     });
-  }, [normalizedSearch, rawItems, urlState.timeRange, usesLocalFallbackFilter]);
+  }, [kindFilter, normalizedSearch, providerFilter, rawItems, urlState.timeRange, usesLocalFallbackFilter]);
 
   const isCompleteSinglePageDataset = Boolean(
     orders.data &&
@@ -173,9 +309,13 @@ export function AdminOrdersPage() {
     urlState.page,
     urlState.pageSize,
     statusFilter,
+    kindFilter,
+    providerFilter,
     urlState.search,
     urlState.createdFrom,
     urlState.createdBefore,
+    orderSortKey,
+    urlState.direction,
   ].join('|');
 
   const resolvedMatchingCount = useMemo(() => {
@@ -183,8 +323,12 @@ export function AdminOrdersPage() {
     if (usesLocalFallbackFilter) {
       return isCompleteSinglePageDataset ? items.length : null;
     }
+    if (hasServerSummary && orders.data.summary?.total !== undefined) {
+      return orders.data.summary.total;
+    }
     return orders.data.total;
   }, [
+    hasServerSummary,
     isCompleteSinglePageDataset,
     items.length,
     orders.data,
@@ -227,7 +371,8 @@ export function AdminOrdersPage() {
     orders.isLoading ||
     orders.isFetching ||
     orders.isPlaceholderData ||
-    orders.isError;
+    orders.isError ||
+    urlState.scopeActionsPaused;
 
   const columns = useMemo<DataTableColumn[]>(
     () => [
@@ -252,13 +397,27 @@ export function AdminOrdersPage() {
         hideable: false,
         mobileHidden: true,
       },
-      { key: 'order_no', header: text.billing.colOrderNo, minWidth: '11rem', hideable: false, mobileTitle: true },
+      {
+        key: 'order_no',
+        header: text.billing.colOrderNo,
+        minWidth: '11rem',
+        hideable: false,
+        sortable: true,
+        mobileTitle: true,
+      },
       { key: 'user', header: text.admin.orders.colUser, minWidth: '10.5rem', mobileSubtitle: true },
       { key: 'plan', header: isZh ? '项目' : 'Item', width: '7.5rem' },
-      { key: 'amount', header: text.billing.colAmount, align: 'right', width: '7rem' },
-      { key: 'status', header: text.billing.colStatus, align: 'center', width: '7.5rem', mobileBadge: true },
+      { key: 'amount', header: text.billing.colAmount, align: 'right', width: '7rem', sortable: true },
+      {
+        key: 'status',
+        header: text.billing.colStatus,
+        align: 'center',
+        width: '7.5rem',
+        sortable: true,
+        mobileBadge: true,
+      },
       { key: 'provider', header: text.billing.colProvider, align: 'center', width: '7.5rem' },
-      { key: 'created', header: text.billing.colTime, align: 'right', width: '7.5rem' },
+      { key: 'created', header: text.billing.colTime, align: 'right', width: '7.5rem', sortable: true },
       {
         key: 'actions',
         role: 'actions',
@@ -380,7 +539,7 @@ export function AdminOrdersPage() {
           {money(order.amount_cents)}
         </span>,
         <OrderStatusPill key="status" status={order.status} />,
-        providerLabel(order.provider, !isZh),
+        formatOrderProvider(order.provider, isZh, text.billing.providerLabels.epusdt),
         relativeTime(order.created_at),
         order.status === 'manual_review' && order.provider === 'manual' ? (
           <div key="actions" className="table-actions">
@@ -423,6 +582,8 @@ export function AdminOrdersPage() {
 
   const hasActiveFilter =
     statusFilter !== 'all' ||
+    kindFilter !== 'all' ||
+    providerFilter !== 'all' ||
     Boolean(urlState.search.trim()) ||
     Boolean(urlState.timeRange) ||
     urlState.missingSearchKeyword ||
@@ -434,12 +595,26 @@ export function AdminOrdersPage() {
     setResetVersion((v) => v + 1);
   };
 
+  const handleSortSelect = (next: string) => {
+    const nextKey: OrderSortKey = ORDER_SORT_KEYS.includes(next as OrderSortKey)
+      ? (next as OrderSortKey)
+      : 'created_at';
+    urlState.setSort(nextKey, defaultOrderSortDirection(nextKey), { resetPage: true });
+  };
+
+  const handleToggleSortDirection = () => {
+    const nextDirection = urlState.direction === 'asc' ? 'desc' : 'asc';
+    urlState.setSort(orderSortKey, nextDirection, { resetPage: true });
+  };
+
+  const isNonDefaultSort = orderSortKey !== 'created_at' || urlState.direction !== 'desc';
+
   const isSinglePageFilteredZero =
     usesLocalFallbackFilter && isCompleteSinglePageDataset && items.length === 0;
   const effectivePage =
     orders.isError || isSinglePageFilteredZero ? 1 : (orders.data?.page || urlState.page);
   const effectiveTotalPages =
-    orders.isError || isSinglePageFilteredZero ? 1 : (orders.data?.total_pages || 1);
+    orders.isError || isSinglePageFilteredZero ? 1 : Math.max(1, orders.data?.total_pages || 1);
   const effectiveTotalItems = orders.isError
     ? undefined
     : isSinglePageFilteredZero
@@ -473,16 +648,38 @@ export function AdminOrdersPage() {
             ariaLabel: isZh ? '搜索订单记录' : 'Search orders',
           }}
           filters={
-            <SelectDropdown
-              size="sm"
-              className={
-                statusFilter !== 'all' ? 'console-toolbar-select is-active' : 'console-toolbar-select'
-              }
-              value={statusFilter}
-              options={statusOptions}
-              ariaLabel={text.billing.colStatus}
-              onChange={(value) => urlState.setFilter('status', value as StatusFilter)}
-            />
+            <>
+              <SelectDropdown
+                size="sm"
+                className={
+                  statusFilter !== 'all' ? 'console-toolbar-select is-active' : 'console-toolbar-select'
+                }
+                value={statusFilter}
+                options={statusOptions}
+                ariaLabel={text.billing.colStatus}
+                onChange={(value) => urlState.setFilter('status', value as StatusFilter)}
+              />
+              <SelectDropdown
+                size="sm"
+                className={
+                  kindFilter !== 'all' ? 'console-toolbar-select is-active' : 'console-toolbar-select'
+                }
+                value={kindFilter}
+                options={kindOptions}
+                ariaLabel={isZh ? '订单类型' : 'Order type'}
+                onChange={(value) => urlState.setFilter('kind', value as KindFilter)}
+              />
+              <SelectDropdown
+                size="sm"
+                className={
+                  providerFilter !== 'all' ? 'console-toolbar-select is-active' : 'console-toolbar-select'
+                }
+                value={providerFilter}
+                options={providerOptions}
+                ariaLabel={text.billing.colProvider}
+                onChange={(value) => urlState.setFilter('provider', value as ProviderFilter)}
+              />
+            </>
           }
           hasActiveFilters={hasActiveFilter}
           onReset={handleResetAll}
@@ -510,6 +707,59 @@ export function AdminOrdersPage() {
           statsUnavailableLabel={isZh ? '订单统计不可用' : 'Order stats unavailable'}
           statsExtra={<InfoTip wide text={text.admin.orders.desc} />}
           refreshing={isRefreshing}
+          sortControl={
+            <div className="inline-flex items-center gap-1">
+              <SelectDropdown
+                size="sm"
+                align="end"
+                className={`console-toolbar-select${isNonDefaultSort ? ' is-active' : ''}`}
+                value={orderSortKey}
+                ariaLabel={isZh ? '订单排序方式' : 'Sort orders'}
+                onChange={handleSortSelect}
+                options={[
+                  { value: 'created_at', label: isZh ? '按创建时间' : 'By created time' },
+                  { value: 'amount_cents', label: isZh ? '按金额' : 'By amount' },
+                  { value: 'status', label: isZh ? '按状态' : 'By status' },
+                  { value: 'order_no', label: isZh ? '按订单号' : 'By order no.' },
+                ]}
+              />
+              <button
+                type="button"
+                data-sort-direction-toggle="true"
+                data-direction={urlState.direction}
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-[0.45rem] border bg-[var(--panel)] transition-colors hover:text-[var(--foreground)] ${
+                  isNonDefaultSort
+                    ? 'border-[var(--accent)] text-[var(--accent)]'
+                    : 'border-[var(--border)] text-[var(--muted)]'
+                }`}
+                title={
+                  urlState.direction === 'asc'
+                    ? isZh
+                      ? '当前升序，点击切换为降序'
+                      : 'Ascending — switch to descending'
+                    : isZh
+                      ? '当前降序，点击切换为升序'
+                      : 'Descending — switch to ascending'
+                }
+                aria-label={
+                  urlState.direction === 'asc'
+                    ? isZh
+                      ? '切换为降序'
+                      : 'Switch sort order to descending'
+                    : isZh
+                      ? '切换为升序'
+                      : 'Switch sort order to ascending'
+                }
+                onClick={handleToggleSortDirection}
+              >
+                {urlState.direction === 'asc' ? (
+                  <ArrowUpNarrowWide size={14} aria-hidden="true" />
+                ) : (
+                  <ArrowDownWideNarrow size={14} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          }
           viewOptions={
             <DataTableViewOptions
               size="sm"
@@ -569,8 +819,8 @@ export function AdminOrdersPage() {
             emptyDescription={
               hasActiveFilter
                 ? isZh
-                  ? '当前搜索、状态或创建时间条件下没有匹配的记录，可调整筛选或一键重置。'
-                  : 'No orders match the current query, status, or time range. Adjust filters or reset.'
+                  ? '当前搜索、状态、类型、渠道或创建时间条件下没有匹配的记录，可调整筛选或一键重置。'
+                  : 'No orders match the current query, status, type, channel, or time range. Adjust filters or reset.'
                 : text.admin.orders.desc
             }
             emptyAction={
@@ -597,6 +847,16 @@ export function AdminOrdersPage() {
             onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
             hiddenLabel={text.common.noColumnsSelected}
             showAllColumnsLabel={text.common.showAllColumns}
+            sortState={tableSortState}
+            onSortChange={(nextSort) => {
+              const mappedSort = COLUMN_KEY_TO_SORT_KEY[nextSort.key];
+              if (!mappedSort) return;
+              const nextDirection =
+                mappedSort === orderSortKey
+                  ? nextSort.direction
+                  : defaultOrderSortDirection(mappedSort);
+              urlState.setSort(mappedSort, nextDirection, { resetPage: true });
+            }}
             rows={rows}
           />
         </div>

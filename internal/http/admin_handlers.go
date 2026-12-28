@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math/bits"
 	"net/http"
 	"sort"
 	"strconv"
@@ -487,97 +488,373 @@ func (h *Handler) getAdminDomainCheckRun(c *gin.Context) {
 }
 
 type quotaAlertListResponse struct {
-	Items      []adminQuotaAlert `json:"items"`
-	Total      int64             `json:"total"`
-	Page       int               `json:"page"`
-	PerPage    int               `json:"per_page"`
-	TotalPages int               `json:"total_pages"`
+	Items          []adminQuotaAlert `json:"items"`
+	Total          int64             `json:"total"`
+	Page           int               `json:"page"`
+	PerPage        int               `json:"per_page"`
+	TotalPages     int               `json:"total_pages"`
+	Summary        map[string]int64  `json:"summary"`
+	EligibleCounts map[string]int64  `json:"eligible_counts"`
 }
 
-func (h *Handler) adminQuotaAlerts(c *gin.Context) {
-	if !h.requireAdmin(c) {
-		return
-	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 8, 100)
+type adminQuotaAlertsQueryFilter struct {
+	Page      int
+	PerPage   int
+	Severity  string
+	Kind      string
+	Query     string
+	Sort      string
+	Direction string
+}
 
+func parseAdminQuotaAlertsQuery(c *gin.Context) (adminQuotaAlertsQueryFilter, error) {
+	if _, _, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), adminQuotaAlertsDatasetSpec); err != nil {
+		return adminQuotaAlertsQueryFilter{}, err
+	}
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return adminQuotaAlertsQueryFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), adminQuotaAlertsDatasetSpec)
+	if err != nil {
+		return adminQuotaAlertsQueryFilter{}, err
+	}
+	severity, err := parseConsoleEnumFilter("severity", c.Query("severity"), adminQuotaAlertsDatasetSpec)
+	if err != nil {
+		return adminQuotaAlertsQueryFilter{}, err
+	}
+	kind, err := parseConsoleEnumFilter("kind", c.Query("kind"), adminQuotaAlertsDatasetSpec)
+	if err != nil {
+		return adminQuotaAlertsQueryFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return adminQuotaAlertsQueryFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), adminQuotaAlertsDatasetSpec)
+	if err != nil {
+		return adminQuotaAlertsQueryFilter{}, err
+	}
+	return adminQuotaAlertsQueryFilter{
+		Page:      page,
+		PerPage:   perPage,
+		Severity:  severity,
+		Kind:      kind,
+		Query:     q,
+		Sort:      sortKey,
+		Direction: direction,
+	}, nil
+}
+
+// collectAdminQuotaAlerts 在给定读视图事务内采集全站用户与 API Key 实时额度告警。
+// 复用全量 users 映射补齐 API Key owner email，消除逐条查询的 N+1 开销；
+// 用户本地域名邮箱日配额继续严格通过 quota.ResolveDimension 单一真源解析。
+func collectAdminQuotaAlerts(tx *gorm.DB) ([]adminQuotaAlert, error) {
 	alerts := make([]adminQuotaAlert, 0)
 
 	var users []models.User
-	if err := h.DB.Order("domain_mailbox_today desc, total_used desc").Find(&users).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
+	if err := tx.Order("id asc").Find(&users).Error; err != nil {
+		return nil, err
 	}
-	for _, user := range users {
+	ownerEmails := make(map[uint]string, len(users))
+	for i := range users {
+		ownerEmails[users[i].ID] = users[i].Email
+	}
+	for i := range users {
+		user := users[i]
 		if quota.IsRoot(&user) {
 			continue
 		}
-		dailyLimit := int64(0)
-		usedToday := int64(0)
-		if eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimDomainMailboxDaily); err != nil {
-			slog.Warn("admin quota alerts skip domain-mailbox dimension", "user_id", user.ID, "error", err)
-		} else {
-			dailyLimit = eff.Limit
-			usedToday = eff.Used
+		eff, err := quota.ResolveDimension(tx, user.ID, quota.DimDomainMailboxDaily)
+		if err != nil {
+			slog.Error("admin quota alerts resolve domain-mailbox dimension failed", "user_id", user.ID, "error", err)
+			return nil, err
 		}
-		if alert, ok := quotaAlert("user", user.ID, user.Email, "", user.Enabled, dailyLimit, usedToday, user.TotalLimit, user.TotalUsed, user.LastUsedAt); ok {
+		if alert, ok := quotaAlert("user", user.ID, user.Email, "", user.Enabled, eff.Limit, eff.Used, user.TotalLimit, user.TotalUsed, user.LastUsedAt); ok {
 			alerts = append(alerts, alert)
 		}
 	}
 
 	var keys []models.APIKey
-	if err := h.DB.Order("used_today desc, total_used desc").Find(&keys).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
+	if err := tx.Order("id asc").Find(&keys).Error; err != nil {
+		return nil, err
 	}
-	owners := map[uint]string{}
-	for _, key := range keys {
+	for i := range keys {
+		key := keys[i]
 		owner := ""
 		if key.OwnerID != nil {
-			if cached, ok := owners[*key.OwnerID]; ok {
-				owner = cached
-			} else {
-				var user models.User
-				if err := h.DB.First(&user, "id = ?", *key.OwnerID).Error; err == nil {
-					owner = user.Email
-					owners[*key.OwnerID] = owner
-				}
-			}
+			owner = ownerEmails[*key.OwnerID]
 		}
 		if alert, ok := quotaAlert("api_key", key.ID, key.Name, owner, key.Enabled, key.DailyLimit, key.UsedToday, key.TotalLimit, key.TotalUsed, key.LastUsedAt); ok {
 			alerts = append(alerts, alert)
 		}
 	}
 
-	sort.SliceStable(alerts, func(i, j int) bool {
-		left := severityRank(alerts[i].Severity)
-		right := severityRank(alerts[j].Severity)
-		if left != right {
-			return left > right
+	return alerts, nil
+}
+
+func matchesQuotaAlertQuery(alert adminQuotaAlert, lowerQuery string, exactID int64, hasExactID bool) bool {
+	if lowerQuery == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(alert.Label), lowerQuery) ||
+		strings.Contains(strings.ToLower(alert.Owner), lowerQuery) ||
+		strings.Contains(strings.ToLower(alert.Reason), lowerQuery) {
+		return true
+	}
+	return hasExactID && uint64(alert.ID) == nonNegUint64(exactID)
+}
+
+func nonNegUint64(v int64) uint64 {
+	if v > 0 {
+		return uint64(v)
+	}
+	return 0
+}
+
+func compareUint128(aHi, aLo, bHi, bLo uint64) int {
+	if aHi != bHi {
+		if aHi < bHi {
+			return -1
 		}
-		return alerts[i].Label < alerts[j].Label
-	})
-
-	total := int64(len(alerts))
-	start := (page - 1) * perPage
-	// 越界时钳位到切片长度而不是回绕到 0，让 alerts[start:end] 天然得到空切片，
-	// 与同包其它分页端点（GORM .Offset().Limit() 越界返回空结果）保持一致；
-	// page 字段本身继续诚实回显请求值，不受这里影响。
-	if start > len(alerts) {
-		start = len(alerts)
+		return 1
 	}
-	end := start + perPage
-	if end > len(alerts) {
-		end = len(alerts)
+	if aLo != bLo {
+		if aLo < bLo {
+			return -1
+		}
+		return 1
+	}
+	return 0
+}
+
+func compareNonNegRatio(aNum, aDen, bNum, bDen int64) int {
+	an, ad := nonNegUint64(aNum), nonNegUint64(aDen)
+	if ad == 0 {
+		an, ad = 0, 1
+	}
+	bn, bd := nonNegUint64(bNum), nonNegUint64(bDen)
+	if bd == 0 {
+		bn, bd = 0, 1
+	}
+	aHi, aLo := bits.Mul64(an, bd)
+	bHi, bLo := bits.Mul64(bn, ad)
+	return compareUint128(aHi, aLo, bHi, bLo)
+}
+
+func compareNonNegSum(a1, a2, b1, b2 int64) int {
+	aLo, aCarry := bits.Add64(nonNegUint64(a1), nonNegUint64(a2), 0)
+	bLo, bCarry := bits.Add64(nonNegUint64(b1), nonNegUint64(b2), 0)
+	return compareUint128(aCarry, aLo, bCarry, bLo)
+}
+
+func alertMaxUsageRatio(alert adminQuotaAlert) (num, den int64) {
+	num, den = 0, 1
+	if alert.DailyLimit > 0 {
+		dNum := max(alert.UsedToday, 0)
+		if compareNonNegRatio(dNum, alert.DailyLimit, num, den) > 0 {
+			num, den = dNum, alert.DailyLimit
+		}
+	}
+	if alert.TotalLimit > 0 {
+		tNum := max(alert.TotalUsed, 0)
+		if compareNonNegRatio(tNum, alert.TotalLimit, num, den) > 0 {
+			num, den = tNum, alert.TotalLimit
+		}
+	}
+	return num, den
+}
+
+func compareAlertUsageRatio(a, b adminQuotaAlert) int {
+	aNum, aDen := alertMaxUsageRatio(a)
+	bNum, bDen := alertMaxUsageRatio(b)
+	return compareNonNegRatio(aNum, aDen, bNum, bDen)
+}
+
+func compareAlertLastUsed(a, b *time.Time) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
+	case a.Before(*b):
+		return -1
+	case a.After(*b):
+		return 1
+	default:
+		return 0
+	}
+}
+
+func compareInt(a, b int) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
+func applySortDirection(cmp int, direction string) bool {
+	if direction == "asc" {
+		return cmp < 0
+	}
+	return cmp > 0
+}
+
+func compareAlertIdentity(a, b adminQuotaAlert) bool {
+	if a.Kind != b.Kind {
+		return a.Kind < b.Kind
+	}
+	return a.ID < b.ID
+}
+
+// sortAdminQuotaAlerts 对全集告警执行跨页稳定全局排序，并以复合唯一键 (kind, id) 兜底。
+func sortAdminQuotaAlerts(alerts []adminQuotaAlert, sortKey, direction string) {
+	sort.SliceStable(alerts, func(i, j int) bool {
+		a, b := alerts[i], alerts[j]
+		switch sortKey {
+		case "usage":
+			if cmp := compareAlertUsageRatio(a, b); cmp != 0 {
+				return applySortDirection(cmp, direction)
+			}
+			if cmp := compareNonNegSum(a.UsedToday, a.TotalUsed, b.UsedToday, b.TotalUsed); cmp != 0 {
+				return applySortDirection(cmp, direction)
+			}
+			if cmp := compareInt(severityRank(a.Severity), severityRank(b.Severity)); cmp != 0 {
+				return cmp > 0
+			}
+			if cmp := strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)); cmp != 0 {
+				return cmp < 0
+			}
+			return compareAlertIdentity(a, b)
+
+		case "last-used":
+			if cmp := compareAlertLastUsed(a.LastUsedAt, b.LastUsedAt); cmp != 0 {
+				return applySortDirection(cmp, direction)
+			}
+			if cmp := compareInt(severityRank(a.Severity), severityRank(b.Severity)); cmp != 0 {
+				return cmp > 0
+			}
+			if cmp := strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)); cmp != 0 {
+				return cmp < 0
+			}
+			return compareAlertIdentity(a, b)
+
+		case "target":
+			if cmp := strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)); cmp != 0 {
+				return applySortDirection(cmp, direction)
+			}
+			if cmp := strings.Compare(a.Label, b.Label); cmp != 0 {
+				return applySortDirection(cmp, direction)
+			}
+			return compareAlertIdentity(a, b)
+
+		default: // severity
+			if cmp := compareInt(severityRank(a.Severity), severityRank(b.Severity)); cmp != 0 {
+				return applySortDirection(cmp, direction)
+			}
+			if cmp := compareAlertUsageRatio(a, b); cmp != 0 {
+				return cmp > 0
+			}
+			if cmp := strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)); cmp != 0 {
+				return cmp < 0
+			}
+			return compareAlertIdentity(a, b)
+		}
+	})
+}
+
+// queryAdminQuotaAlerts 在给定读视图事务内完成全集筛选、汇总、全局排序与页码校正分页。
+func queryAdminQuotaAlerts(tx *gorm.DB, filter adminQuotaAlertsQueryFilter) (quotaAlertListResponse, error) {
+	allAlerts, err := collectAdminQuotaAlerts(tx)
+	if err != nil {
+		return quotaAlertListResponse{}, err
 	}
 
-	ok(c, quotaAlertListResponse{
-		Items:      alerts[start:end],
-		Total:      total,
-		Page:       page,
-		PerPage:    perPage,
-		TotalPages: pageCount(total, perPage),
-	})
+	summary := map[string]int64{
+		"total":    0,
+		"critical": 0,
+		"warning":  0,
+		"user":     0,
+		"api_key":  0,
+	}
+	lowerQuery := strings.ToLower(filter.Query)
+	exactID, hasExactID := parseConsolePositiveInt64(filter.Query)
+
+	filtered := make([]adminQuotaAlert, 0, len(allAlerts))
+	for _, alert := range allAlerts {
+		if filter.Severity != "" && alert.Severity != filter.Severity {
+			continue
+		}
+		if filter.Kind != "" && alert.Kind != filter.Kind {
+			continue
+		}
+		if !matchesQuotaAlertQuery(alert, lowerQuery, exactID, hasExactID) {
+			continue
+		}
+		filtered = append(filtered, alert)
+		summary["total"]++
+		if _, known := summary[alert.Severity]; known {
+			summary[alert.Severity]++
+		}
+		if _, known := summary[alert.Kind]; known {
+			summary[alert.Kind]++
+		}
+	}
+
+	sortAdminQuotaAlerts(filtered, filter.Sort, filter.Direction)
+
+	total := int64(len(filtered))
+	totalPages := pageCount(total, filter.PerPage)
+	page := filter.Page
+	if page > totalPages {
+		page = totalPages
+	}
+	items := []adminQuotaAlert{}
+	if total > 0 {
+		start := (page - 1) * filter.PerPage
+		end := min(start+filter.PerPage, len(filtered))
+		if start < end {
+			items = filtered[start:end]
+		}
+	}
+
+	return quotaAlertListResponse{
+		Items:          items,
+		Total:          total,
+		Page:           page,
+		PerPage:        filter.PerPage,
+		TotalPages:     totalPages,
+		Summary:        summary,
+		EligibleCounts: map[string]int64{},
+	}, nil
+}
+
+func (h *Handler) adminQuotaAlerts(c *gin.Context) {
+	if !h.requireAdmin(c) {
+		return
+	}
+	filter, err := parseAdminQuotaAlertsQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var resp quotaAlertListResponse
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		var queryErr error
+		resp, queryErr = queryAdminQuotaAlerts(tx, filter)
+		return queryErr
+	}); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	ok(c, resp)
 }
 
 func (h *Handler) domainCheckSettingsDTO(settings models.DomainCheckSettings) domainCheckSettingsDTO {

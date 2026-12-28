@@ -183,7 +183,19 @@ func InternalContractRoutes() []InternalRouteSpec {
 		// Overview（3 条）
 		adminRoute("adminStats", http.MethodGet, "/api/admin/stats", "admin_domain", models.AdminOverview, "全站运行概览"),
 		adminRoute("adminStatsTimeseries", http.MethodGet, "/api/admin/stats/timeseries", "admin_domain", models.AdminOverview, "全站指标时序"),
-		adminRoute("adminQuotaAlerts", http.MethodGet, "/api/admin/quota-alerts", "admin_domain", models.AdminOverview, "当前额度告警列表"),
+		{
+			ID:             "adminQuotaAlerts",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/quota-alerts",
+			Domain:         "admin_domain",
+			Tag:            TagConsoleAdmin,
+			Summary:        "当前额度告警列表",
+			Description:    "返回当前全站用户与 API Key 的实时额度告警集合，支持全集筛选、跨页稳定排序、分页（1..500）与全集命中统计；不支持创建时间区间过滤。",
+			AdminScope:     models.AdminOverview,
+			Parameters:     adminQuotaAlertsQueryParams(),
+			ResponseSchema: "EnvelopeAdminQuotaAlertPage",
+			SuccessStatus:  http.StatusOK,
+		},
 
 		// Users（7 条：2 users + 4 root + 1 新增 authorization root）
 		{
@@ -262,7 +274,19 @@ func InternalContractRoutes() []InternalRouteSpec {
 		adminRoute("adminPatchPlan", http.MethodPatch, "/api/admin/plans/{id}", "admin_commercial", models.AdminPlans, "更新会员套餐"),
 
 		// Orders & Billing Settings & Wallet（7 条：3 orders + 4 root）
-		adminRoute("adminListOrders", http.MethodGet, "/api/admin/orders", "admin_commercial", models.AdminOrders, "查询管理订单列表"),
+		{
+			ID:             "adminListOrders",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/orders",
+			Domain:         "admin_commercial",
+			Tag:            TagConsoleAdmin,
+			Summary:        "查询管理订单列表",
+			Description:    "支持按状态、类型、通道、关键字以及创建时间半开区间 [created_from, created_before) 做服务端筛选、稳定排序、分页（1..500）与全集统计。",
+			AdminScope:     models.AdminOrders,
+			Parameters:     adminOrdersQueryParams(),
+			ResponseSchema: "EnvelopeAdminOrderPage",
+			SuccessStatus:  http.StatusOK,
+		},
 		adminRoute("adminApproveOrderManually", http.MethodPost, "/api/admin/orders/{id}/manual-approve", "admin_commercial", models.AdminOrders, "人工核准订单"),
 		adminRoute("adminRejectOrderManually", http.MethodPost, "/api/admin/orders/{id}/manual-reject", "admin_commercial", models.AdminOrders, "人工拒绝订单"),
 		adminRoute("adminBillingSettings", http.MethodGet, "/api/admin/billing-settings", "admin_commercial", "root", "读取计费与支付设置"),
@@ -327,6 +351,33 @@ func InternalContractRoutes() []InternalRouteSpec {
 		return routes[i].Path < routes[j].Path
 	})
 	return routes
+}
+
+func adminOrdersQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("status", "按订单状态筛选（all 或省略表示不限）。", Schema{"type": "string", "enum": []string{"all", models.OrderStatusPending, models.OrderStatusManualReview, models.OrderStatusPaid, models.OrderStatusExpired, models.OrderStatusCancelled}}, false, "all"),
+		queryParam("kind", "按订单类型筛选（all 或省略表示不限）。", Schema{"type": "string", "enum": []string{"all", "plan", "topup"}}, false, "all"),
+		queryParam("provider", "按支付渠道筛选（all 或省略表示不限）。", Schema{"type": "string", "enum": []string{"all", models.PaymentProviderManual, models.PaymentProviderEpay, models.PaymentProviderEpusdt, models.PaymentProviderWallet}}, false, "all"),
+		queryParam("q", "综合搜索关键字（匹配订单号、三方流水号、用户邮箱，正整数时额外精确匹配 user_id；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, "JM2026"),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "amount_cents", "status", "order_no"}, "default": "created_at"}, false, "created_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func adminQuotaAlertsQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("severity", "按告警严重度筛选（all 或省略表示不限）。", Schema{"type": "string", "enum": []string{"all", "critical", "warning"}}, false, "all"),
+		queryParam("kind", "按告警主体类型筛选（all 或省略表示不限）。", Schema{"type": "string", "enum": []string{"all", "user", "api_key"}}, false, "all"),
+		queryParam("q", "综合搜索关键字（匹配 label、owner、reason，正整数时额外精确匹配主体 id；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, "daily_exceeded"),
+		queryParam("sort", "排序字段（默认 severity，始终附加 (kind, id) 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"severity", "usage", "last-used", "target"}, "default": "severity"}, false, "severity"),
+		queryParam("direction", "排序方向（asc 或 desc；sort=target 省略时默认 asc，其余默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}}, false, "desc"),
+	}
 }
 
 func internalMethodOrder(method string) int {
@@ -589,6 +640,110 @@ func internalContractSchemas() map[string]Schema {
 			"total_pages": integerSchema("int32"),
 		}),
 		"EnvelopeAdminUserPage": internalEnvelope(schemaRef("AdminUserPage")),
+		"AdminOrderItem": objectSchema(
+			[]string{
+				"id", "order_no", "user_id", "user_email", "plan_id", "plan_name",
+				"duration", "amount_cents", "status", "provider", "provider_trade_no",
+				"paid_at", "expire_at", "created_at", "claim_note", "kind", "rejection_reason",
+			},
+			map[string]any{
+				"id":                integerSchema("uint64"),
+				"order_no":          stringSchema(""),
+				"user_id":           integerSchema("uint64"),
+				"user_email":        stringSchema(""),
+				"plan_id":           integerSchema("uint64"),
+				"plan_name":         stringSchema(""),
+				"duration":          stringSchema(""),
+				"amount_cents":      integerSchema("int64"),
+				"status":            Schema{"type": "string", "enum": []string{models.OrderStatusPending, models.OrderStatusManualReview, models.OrderStatusPaid, models.OrderStatusExpired, models.OrderStatusCancelled}},
+				"provider":          stringSchema(""),
+				"provider_trade_no": stringSchema(""),
+				"paid_at":           nullable(stringSchema("date-time")),
+				"expire_at":         stringSchema("date-time"),
+				"created_at":        stringSchema("date-time"),
+				"claim_note":        stringSchema(""),
+				"kind":              Schema{"type": "string", "enum": []string{"plan", "topup"}},
+				"rejection_reason":  stringSchema(""),
+			},
+		),
+		"AdminOrderSummary": objectSchema(
+			[]string{"total", models.OrderStatusManualReview, models.OrderStatusPaid, models.OrderStatusPending, models.OrderStatusExpired, models.OrderStatusCancelled},
+			map[string]any{
+				"total":                        integerSchema("int64"),
+				models.OrderStatusManualReview: integerSchema("int64"),
+				models.OrderStatusPaid:         integerSchema("int64"),
+				models.OrderStatusPending:      integerSchema("int64"),
+				models.OrderStatusExpired:      integerSchema("int64"),
+				models.OrderStatusCancelled:    integerSchema("int64"),
+			},
+		),
+		"AdminOrderEligibleCounts": objectSchema(
+			[]string{"manual_review"},
+			map[string]any{
+				"manual_review": integerSchema("int64"),
+				"compensatable": Schema{
+					"type":        "integer",
+					"format":      "int64",
+					"description": "可补偿的已支付正向金额套餐订单候选数（status=paid 且 kind=plan 且 amount_cents>0），仅站长视图返回。",
+				},
+			},
+		),
+		"AdminOrderPage": objectSchema(
+			[]string{"items", "page", "per_page", "total", "total_pages", "summary", "eligible_counts"},
+			map[string]any{
+				"items":           arraySchema(schemaRef("AdminOrderItem")),
+				"page":            integerSchema("int32"),
+				"per_page":        integerSchema("int32"),
+				"total":           integerSchema("int64"),
+				"total_pages":     integerSchema("int32"),
+				"summary":         schemaRef("AdminOrderSummary"),
+				"eligible_counts": schemaRef("AdminOrderEligibleCounts"),
+			},
+		),
+		"EnvelopeAdminOrderPage": internalEnvelope(schemaRef("AdminOrderPage")),
+		"AdminQuotaAlertItem": objectSchema(
+			[]string{"kind", "id", "label", "enabled", "daily_limit", "used_today", "total_limit", "total_used", "severity", "reason"},
+			map[string]any{
+				"kind":         Schema{"type": "string", "enum": []string{"user", "api_key"}},
+				"id":           integerSchema("uint64"),
+				"label":        stringSchema(""),
+				"owner":        stringSchema(""),
+				"enabled":      boolSchema(),
+				"daily_limit":  integerSchema("int64"),
+				"used_today":   integerSchema("int64"),
+				"total_limit":  integerSchema("int64"),
+				"total_used":   integerSchema("int64"),
+				"last_used_at": nullable(stringSchema("date-time")),
+				"severity":     Schema{"type": "string", "enum": []string{"critical", "warning"}},
+				"reason":       stringSchema(""),
+			},
+		),
+		"AdminQuotaAlertSummary": objectSchema(
+			[]string{"total", "critical", "warning", "user", "api_key"},
+			map[string]any{
+				"total":    integerSchema("int64"),
+				"critical": integerSchema("int64"),
+				"warning":  integerSchema("int64"),
+				"user":     integerSchema("int64"),
+				"api_key":  integerSchema("int64"),
+			},
+		),
+		"AdminQuotaAlertPage": objectSchema(
+			[]string{"items", "page", "per_page", "total", "total_pages", "summary", "eligible_counts"},
+			map[string]any{
+				"items":       arraySchema(schemaRef("AdminQuotaAlertItem")),
+				"page":        integerSchema("int32"),
+				"per_page":    integerSchema("int32"),
+				"total":       integerSchema("int64"),
+				"total_pages": integerSchema("int32"),
+				"summary":     schemaRef("AdminQuotaAlertSummary"),
+				"eligible_counts": Schema{
+					"type":                 "object",
+					"additionalProperties": integerSchema("int64"),
+				},
+			},
+		),
+		"EnvelopeAdminQuotaAlertPage": internalEnvelope(schemaRef("AdminQuotaAlertPage")),
 		"AuthMeData": objectSchema([]string{"installed", "user"}, map[string]any{
 			"installed": boolSchema(),
 			"user":      nullable(schemaRef("AdminUser")),

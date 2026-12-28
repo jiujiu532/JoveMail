@@ -768,8 +768,20 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
           items: [{ id: 501, order_no: 'ORD-501', status: 'pending', amount_cents: 990 }],
           total: 1,
           page: 1,
-          page_size: 20,
+          per_page: 50,
           total_pages: 1,
+          summary: {
+            total: 1,
+            manual_review: 0,
+            paid: 0,
+            pending: 1,
+            expired: 0,
+            cancelled: 0,
+          },
+          eligible_counts: {
+            manual_review: 0,
+            compensatable: 0,
+          },
         });
       }
       if (url.includes('/api/admin/feedback')) {
@@ -783,7 +795,20 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
 
     await mountAt('/admin/billing/orders');
     await waitFor(() => (requests.some((r) => r.url.includes('/api/admin/orders')) ? true : null));
-    const ordersQueryKey = ['admin-orders', 'u77', 'all', 1, 50, '', '', ''] as const;
+    const ordersQueryKey = [
+      'admin-orders',
+      'u77',
+      'all',
+      'all',
+      'all',
+      1,
+      50,
+      '',
+      '',
+      '',
+      'created_at',
+      'desc',
+    ] as const;
     await waitFor(() => (client.getQueryData(ordersQueryKey) ? true : null));
 
     // 预置仍在权模块缓存与个人缓存
@@ -831,8 +856,20 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
           items: [{ id: 999, order_no: 'STALE-LEAK', status: 'paid', amount_cents: 100 }],
           total: 1,
           page: 1,
-          page_size: 50,
+          per_page: 50,
           total_pages: 1,
+          summary: {
+            total: 1,
+            manual_review: 0,
+            paid: 1,
+            pending: 0,
+            expired: 0,
+            cancelled: 0,
+          },
+          eligible_counts: {
+            manual_review: 0,
+            compensatable: 0,
+          },
         })
       );
       await new Promise((resolve) => setTimeout(resolve, 20));

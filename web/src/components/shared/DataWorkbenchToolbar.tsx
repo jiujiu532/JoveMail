@@ -219,6 +219,7 @@ export function DataWorkbenchToolbar({
                 <input
                   type="search"
                   className="dwb-search-input"
+                  maxLength={200}
                   value={searchDraft}
                   disabled={search.disabled}
                   placeholder={search.placeholder ?? copy.searchPlaceholder}

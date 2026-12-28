@@ -470,4 +470,73 @@ describe('useTableUrlState Q7 search privacy & history recovery', () => {
     expect(workbench.queryScopeDegraded).toBe(false);
     expect(workbench.scopeActionsPaused).toBe(false);
   });
+
+  it('T06: resolves missing URL direction and omits default direction per sort key via defaultDirectionForSort', () => {
+    const defaultDirForSort = (sortKey: string): 'asc' | 'desc' =>
+      sortKey === 'target' ? 'asc' : 'desc';
+
+    let workbench!: UseTableUrlStateResult<DemoFilters>;
+    function SortHarness() {
+      workbench = useTableUrlState<DemoFilters>({
+        defaultPageSize: 50,
+        pageSizeOptions: [50, 200, 500],
+        defaultFilters: { status: 'all' },
+        sortParam: 'sort',
+        directionParam: 'direction',
+        defaultSort: 'severity',
+        defaultDirection: 'desc',
+        defaultDirectionForSort: defaultDirForSort,
+        sortOptions: ['severity', 'usage', 'last-used', 'target'] as const,
+      });
+      return null;
+    }
+
+    // 1. 直达 ?sort=target（省略 direction）-> 解析为 direction=asc
+    window.history.replaceState(null, '', '/admin/quota-alerts?sort=target');
+    act(() => root.render(<SortHarness />));
+    expect(workbench.sort).toBe('target');
+    expect(workbench.direction).toBe('asc');
+
+    // 2. 切换 target 为降序 -> 显式保留 ?sort=target&direction=desc（绝不按全局 defaultDirection='desc' 误删）
+    act(() => workbench.setSort('target', 'desc'));
+    expect(workbench.sort).toBe('target');
+    expect(workbench.direction).toBe('desc');
+    expect(window.location.search).toContain('sort=target');
+    expect(window.location.search).toContain('direction=desc');
+
+    // 3. 切回 target 升序 -> 省略默认方向 direction，仅留 ?sort=target
+    act(() => workbench.setSort('target', 'asc'));
+    expect(workbench.direction).toBe('asc');
+    expect(window.location.search).toContain('sort=target');
+    expect(window.location.search).not.toContain('direction=');
+
+    // 4. 切换回默认列 severity 降序 -> sort 与 direction 均省略；切升序则显式保留 direction=asc
+    act(() => workbench.setSort('severity', 'desc'));
+    expect(window.location.search).not.toContain('sort=');
+    expect(window.location.search).not.toContain('direction=');
+
+    act(() => workbench.setSort('severity', 'asc'));
+    expect(window.location.search).not.toContain('sort=');
+    expect(window.location.search).toContain('direction=asc');
+
+    // 5. 降级态 URL 含 ?sort=target&direction=desc&has_q=1：确认放宽范围后保留 direction=desc
+    act(() => root.unmount());
+    root = createRoot(container);
+    window.history.replaceState(null, '', '/admin/quota-alerts?sort=target&direction=desc&has_q=1');
+    act(() => root.render(<SortHarness />));
+    expect(workbench.missingSearchKeyword).toBe(true);
+    expect(workbench.direction).toBe('desc');
+
+    act(() => workbench.confirmBroadenedScope());
+    expect(window.location.search).toContain('sort=target');
+    expect(window.location.search).toContain('direction=desc');
+    expect(window.location.search).not.toContain('has_q=');
+
+    // 6. resetAll({ resetSort: true }) 恢复默认列及其默认方向
+    act(() => workbench.resetAll({ keepPageSize: true, resetSort: true }));
+    expect(workbench.sort).toBe('severity');
+    expect(workbench.direction).toBe('desc');
+    expect(window.location.search).not.toContain('sort=');
+    expect(window.location.search).not.toContain('direction=');
+  });
 });

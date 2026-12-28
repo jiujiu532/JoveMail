@@ -630,3 +630,67 @@ func TestShareLinksListAndBulkDeleteContract(t *testing.T) {
 	assertSchemaFields(t, schemas, "BulkDeleteShareLinksRequest", nil, []string{"ids", "inactive_only"})
 	assertSchemaFields(t, schemas, "BulkDeleteShareLinksData", []string{"deleted"}, nil)
 }
+
+func TestInternalAdminOrdersAndQuotaAlertsContracts(t *testing.T) {
+	doc := InternalContractDocument(Config{Version: "test"})
+	schemas := doc.Components.Schemas
+
+	// 校验管理订单内部契约查询参数与强类型分页/汇总结构。
+	ordersOp, ok := doc.Paths["/api/admin/orders"]["get"]
+	if !ok {
+		t.Fatal("missing GET /api/admin/orders in internal contract")
+	}
+	if ordersOp.Responses["200"].Content["application/json"].Schema["$ref"] != "#/components/schemas/EnvelopeAdminOrderPage" {
+		t.Fatalf("GET /api/admin/orders response = %+v, want EnvelopeAdminOrderPage", ordersOp.Responses["200"])
+	}
+	for _, name := range []string{"page", "per_page", "status", "kind", "provider", "q", "created_from", "created_before", "sort", "direction"} {
+		if !slices.ContainsFunc(ordersOp.Parameters, func(p OpenAPIParameter) bool {
+			return p.Name == name && p.In == "query" && !p.Required
+		}) {
+			t.Errorf("GET /api/admin/orders missing optional query param %q", name)
+		}
+	}
+	assertSchemaFields(t, schemas, "AdminOrderPage", []string{"items", "page", "per_page", "total", "total_pages", "summary", "eligible_counts"}, nil)
+	assertSchemaFields(t, schemas, "AdminOrderSummary", []string{"total", "manual_review", "paid", "pending", "expired", "cancelled"}, nil)
+	assertSchemaFields(t, schemas, "AdminOrderEligibleCounts", []string{"manual_review"}, []string{"compensatable"})
+	assertSchemaFields(t, schemas, "AdminOrderItem",
+		[]string{"id", "order_no", "user_id", "user_email", "plan_id", "plan_name", "duration", "amount_cents", "status", "provider", "provider_trade_no", "paid_at", "expire_at", "created_at", "claim_note", "kind", "rejection_reason"},
+		nil,
+	)
+
+	// 校验额度告警内部契约：严禁声明创建时间过滤参数，且分页与统计强类型完备。
+	alertsOp, ok := doc.Paths["/api/admin/quota-alerts"]["get"]
+	if !ok {
+		t.Fatal("missing GET /api/admin/quota-alerts in internal contract")
+	}
+	if alertsOp.Responses["200"].Content["application/json"].Schema["$ref"] != "#/components/schemas/EnvelopeAdminQuotaAlertPage" {
+		t.Fatalf("GET /api/admin/quota-alerts response = %+v, want EnvelopeAdminQuotaAlertPage", alertsOp.Responses["200"])
+	}
+	for _, name := range []string{"page", "per_page", "severity", "kind", "q", "sort", "direction"} {
+		if !slices.ContainsFunc(alertsOp.Parameters, func(p OpenAPIParameter) bool {
+			return p.Name == name && p.In == "query" && !p.Required
+		}) {
+			t.Errorf("GET /api/admin/quota-alerts missing optional query param %q", name)
+		}
+	}
+	for _, forbidden := range []string{"created_from", "created_before"} {
+		if slices.ContainsFunc(alertsOp.Parameters, func(p OpenAPIParameter) bool { return p.Name == forbidden }) {
+			t.Errorf("GET /api/admin/quota-alerts must not declare time param %q", forbidden)
+		}
+	}
+	assertSchemaFields(t, schemas, "AdminQuotaAlertPage", []string{"items", "page", "per_page", "total", "total_pages", "summary", "eligible_counts"}, nil)
+	assertSchemaFields(t, schemas, "AdminQuotaAlertSummary", []string{"total", "critical", "warning", "user", "api_key"}, nil)
+	assertSchemaFields(t, schemas, "AdminQuotaAlertItem",
+		[]string{"kind", "id", "label", "enabled", "daily_limit", "used_today", "total_limit", "total_used", "severity", "reason"},
+		[]string{"owner", "last_used_at"},
+	)
+
+	// 再次验证内部契约 JSON 不含禁止子串。
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "SSE") {
+		t.Fatal("internal contract JSON must not contain SSE substring")
+	}
+}

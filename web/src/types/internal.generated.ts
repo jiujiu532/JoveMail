@@ -427,7 +427,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查询管理订单列表 */
+        /**
+         * 查询管理订单列表
+         * @description 支持按状态、类型、通道、关键字以及创建时间半开区间 [created_from, created_before) 做服务端筛选、稳定排序、分页（1..500）与全集统计。
+         */
         get: operations["adminListOrders"];
         put?: never;
         post?: never;
@@ -530,7 +533,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 当前额度告警列表 */
+        /**
+         * 当前额度告警列表
+         * @description 返回当前全站用户与 API Key 的实时额度告警集合，支持全集筛选、跨页稳定排序、分页（1..500）与全集命中统计；不支持创建时间区间过滤。
+         */
         get: operations["adminQuotaAlerts"];
         put?: never;
         post?: never;
@@ -1171,6 +1177,70 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdminOrderEligibleCounts: {
+            /**
+             * Format: int64
+             * @description 可补偿的已支付正向金额套餐订单候选数（status=paid 且 kind=plan 且 amount_cents>0），仅站长视图返回。
+             */
+            compensatable?: number;
+            /** Format: int64 */
+            manual_review: number;
+        };
+        AdminOrderItem: {
+            /** Format: int64 */
+            amount_cents: number;
+            claim_note: string;
+            /** Format: date-time */
+            created_at: string;
+            duration: string;
+            /** Format: date-time */
+            expire_at: string;
+            /** Format: uint64 */
+            id: number;
+            /** @enum {string} */
+            kind: "plan" | "topup";
+            order_no: string;
+            /** Format: date-time */
+            paid_at: string | null;
+            /** Format: uint64 */
+            plan_id: number;
+            plan_name: string;
+            provider: string;
+            provider_trade_no: string;
+            rejection_reason: string;
+            /** @enum {string} */
+            status: "pending" | "manual_review" | "paid" | "expired" | "cancelled";
+            user_email: string;
+            /** Format: uint64 */
+            user_id: number;
+        };
+        AdminOrderPage: {
+            eligible_counts: components["schemas"]["AdminOrderEligibleCounts"];
+            items: components["schemas"]["AdminOrderItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminOrderSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminOrderSummary: {
+            /** Format: int64 */
+            cancelled: number;
+            /** Format: int64 */
+            expired: number;
+            /** Format: int64 */
+            manual_review: number;
+            /** Format: int64 */
+            paid: number;
+            /** Format: int64 */
+            pending: number;
+            /** Format: int64 */
+            total: number;
+        };
         /**
          * @description 管理员模块权限键；exports 不能单独授予，须配合至少一项业务权限。
          * @enum {string}
@@ -1181,6 +1251,55 @@ export interface components {
             key: components["schemas"]["AdminPermissionKey"];
             label_en: string;
             label_zh: string;
+        };
+        AdminQuotaAlertItem: {
+            /** Format: int64 */
+            daily_limit: number;
+            enabled: boolean;
+            /** Format: uint64 */
+            id: number;
+            /** @enum {string} */
+            kind: "user" | "api_key";
+            label: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            owner?: string;
+            reason: string;
+            /** @enum {string} */
+            severity: "critical" | "warning";
+            /** Format: int64 */
+            total_limit: number;
+            /** Format: int64 */
+            total_used: number;
+            /** Format: int64 */
+            used_today: number;
+        };
+        AdminQuotaAlertPage: {
+            eligible_counts: {
+                [key: string]: number;
+            };
+            items: components["schemas"]["AdminQuotaAlertItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminQuotaAlertSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminQuotaAlertSummary: {
+            /** Format: int64 */
+            api_key: number;
+            /** Format: int64 */
+            critical: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            user: number;
+            /** Format: int64 */
+            warning: number;
         };
         AdminUser: {
             admin_permissions: components["schemas"]["AdminPermissionKey"][];
@@ -1407,6 +1526,20 @@ export interface components {
             total: number;
             /** Format: int64 */
             unknown: number;
+        };
+        EnvelopeAdminOrderPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminOrderPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminQuotaAlertPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminQuotaAlertPage"];
+            error: string | null;
+            success: boolean;
         };
         EnvelopeAdminUser: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
@@ -3630,7 +3763,58 @@ export interface operations {
     };
     adminListOrders: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按订单状态筛选（all 或省略表示不限）。
+                 * @example all
+                 */
+                status?: "all" | "pending" | "manual_review" | "paid" | "expired" | "cancelled";
+                /**
+                 * @description 按订单类型筛选（all 或省略表示不限）。
+                 * @example all
+                 */
+                kind?: "all" | "plan" | "topup";
+                /**
+                 * @description 按支付渠道筛选（all 或省略表示不限）。
+                 * @example all
+                 */
+                provider?: "all" | "manual" | "epay" | "epusdt" | "wallet";
+                /**
+                 * @description 综合搜索关键字（匹配订单号、三方流水号、用户邮箱，正整数时额外精确匹配 user_id；最长 200 字符）。
+                 * @example JM2026
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "amount_cents" | "status" | "order_no";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3643,7 +3827,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminOrderPage"];
                 };
             };
             /** @description 请求参数错误 */
@@ -4109,7 +4293,43 @@ export interface operations {
     };
     adminQuotaAlerts: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按告警严重度筛选（all 或省略表示不限）。
+                 * @example all
+                 */
+                severity?: "all" | "critical" | "warning";
+                /**
+                 * @description 按告警主体类型筛选（all 或省略表示不限）。
+                 * @example all
+                 */
+                kind?: "all" | "user" | "api_key";
+                /**
+                 * @description 综合搜索关键字（匹配 label、owner、reason，正整数时额外精确匹配主体 id；最长 200 字符）。
+                 * @example daily_exceeded
+                 */
+                q?: string;
+                /**
+                 * @description 排序字段（默认 severity，始终附加 (kind, id) 作为平局决胜键）。
+                 * @example severity
+                 */
+                sort?: "severity" | "usage" | "last-used" | "target";
+                /**
+                 * @description 排序方向（asc 或 desc；sort=target 省略时默认 asc，其余默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4122,7 +4342,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminQuotaAlertPage"];
                 };
             };
             /** @description 请求参数错误 */

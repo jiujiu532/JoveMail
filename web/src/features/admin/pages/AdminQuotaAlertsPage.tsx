@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Search, ShieldCheck } from 'lucide-react';
-import type { PaginatedResponse } from '../../../api';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, ShieldCheck } from 'lucide-react';
 import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
@@ -31,7 +30,10 @@ import {
   quotaReasonLabel,
   quotaSummary,
 } from '../utils/adminFormatting';
-import { fetchAdminQuotaAlerts } from '../services/adminService';
+import {
+  fetchAdminQuotaAlerts,
+  type AdminQuotaAlertsResponse,
+} from '../services/adminService';
 
 type SeverityFilter = 'all' | 'critical' | 'warning';
 type KindFilter = 'all' | 'user' | 'api_key';
@@ -40,14 +42,6 @@ type AlertSortKey = 'severity' | 'last-used' | 'usage' | 'target';
 type QuotaAlertFilters = {
   severity: SeverityFilter;
   kind: KindFilter;
-};
-
-type AdminQuotaAlertsResponse = PaginatedResponse<AdminQuotaAlert> & {
-  summary?: {
-    critical?: number;
-    user?: number;
-    api_key?: number;
-  };
 };
 
 const DEFAULT_ALERT_FILTERS: QuotaAlertFilters = {
@@ -61,6 +55,11 @@ const ALERT_FILTER_OPTIONS = {
 };
 
 const ALERT_SORT_KEYS: readonly AlertSortKey[] = ['severity', 'last-used', 'usage', 'target'];
+
+/** 额度告警各排序字段的语义默认方向（对象名称默认升序，严重度/用量/最近活跃默认降序） */
+function defaultAlertSortDirection(sortKey: string): 'asc' | 'desc' {
+  return sortKey === 'target' ? 'asc' : 'desc';
+}
 
 /** 计算配额占比（取日用量与总用量比例的较大值，供用量列排序） */
 function quotaUsageRatio(alert: AdminQuotaAlert): number {
@@ -94,13 +93,42 @@ export function AdminQuotaAlertsPage() {
     directionParam: 'direction',
     defaultSort: 'severity',
     defaultDirection: 'desc',
+    defaultDirectionForSort: defaultAlertSortDirection,
     sortOptions: ALERT_SORT_KEYS,
   });
 
-  // 按账号隔离查询键且不使用跨页/跨账号 keepPreviousData，保留 queryKeys.admin.quotaAlertsRoot 前缀失效兼容
+  const severityFilter = urlState.filters.severity;
+  const kindFilter = urlState.filters.kind;
+  const sortState: DataTableSortState = useMemo(
+    () => ({
+      key: urlState.sort || 'severity',
+      direction: urlState.direction,
+    }),
+    [urlState.direction, urlState.sort]
+  );
+
+  // 按账号与完整服务端查询条件隔离查询键（不使用跨页/跨账号 keepPreviousData），保留 queryKeys.admin.quotaAlertsRoot 首项兼容 T04 授权隔离
   const quotaAlerts = useQuery<AdminQuotaAlertsResponse>({
-    queryKey: [...queryKeys.admin.quotaAlerts(urlState.page, urlState.pageSize), accountScope],
-    queryFn: () => fetchAdminQuotaAlerts(urlState.page, urlState.pageSize) as Promise<AdminQuotaAlertsResponse>,
+    queryKey: [
+      ...queryKeys.admin.quotaAlertsRoot,
+      accountScope,
+      urlState.page,
+      urlState.pageSize,
+      urlState.search,
+      severityFilter,
+      kindFilter,
+      sortState.key,
+      sortState.direction,
+    ],
+    queryFn: ({ signal }) =>
+      fetchAdminQuotaAlerts(urlState.page, urlState.pageSize, {
+        q: urlState.search,
+        severity: severityFilter,
+        kind: kindFilter,
+        sort: sortState.key,
+        direction: sortState.direction,
+        signal,
+      }),
     retry: false,
     staleTime: 30_000,
   });
@@ -117,39 +145,31 @@ export function AdminQuotaAlertsPage() {
     }
   }, [quotaAlerts.isError, quotaAlerts.isFetching, quotaAlerts.isPlaceholderData, quotaPage, urlState]);
 
-  const severityFilter = urlState.filters.severity;
-  const kindFilter = urlState.filters.kind;
-  const sortState: DataTableSortState = useMemo(
-    () => ({
-      key: urlState.sort || 'severity',
-      direction: urlState.direction,
-    }),
-    [urlState.direction, urlState.sort]
-  );
-
   const rawItems = useMemo(() => quotaPage?.items ?? [], [quotaPage?.items]);
   const normalizedSearch = urlState.search.trim().toLowerCase();
-  const hasClientFilter =
+  const hasQueryFilter =
     Boolean(normalizedSearch) || severityFilter !== 'all' || kindFilter !== 'all';
   const hasActiveFilter =
-    hasClientFilter || urlState.missingSearchKeyword || urlState.queryScopeDegraded;
+    hasQueryFilter || urlState.missingSearchKeyword || urlState.queryScopeDegraded;
 
   const statsUnavailable =
     quotaAlerts.isError || quotaAlerts.isPlaceholderData || (quotaAlerts.isLoading && !quotaPage);
   const isRefreshing = quotaAlerts.isFetching && !quotaAlerts.isLoading && Boolean(quotaPage);
   const hasServerSummary = Boolean(quotaPage?.summary);
+  // 服务端返回 summary（T06 真实查询/统计）时 100% 信任服务端跨页筛选、排序与汇总；仅旧 mock 无 summary 时保留本地兜底
+  const usesLocalFallback = !hasServerSummary;
   const isCompleteUnfilteredSinglePage = Boolean(
     quotaPage &&
       !statsUnavailable &&
       (quotaPage.page || urlState.page) === 1 &&
       (quotaPage.total_pages || 1) <= 1 &&
       rawItems.length === quotaPage.total &&
-      !hasClientFilter
+      !hasQueryFilter
   );
   // Q23b / T05.2：仅当服务端提供全量 summary 或已证实单页即为完整无过滤全集时展示分项数值，绝不用单页切片冒充全集
   const canShowCompleteBreakdown = !statsUnavailable && (hasServerSummary || isCompleteUnfilteredSinglePage);
 
-  // 统计胶囊数据（严格只读展示，中英文全部明确带单位；失败/不可用或单页切片时显式标「—」）
+  // 统计胶囊数据（严格只读展示，中英文全部明确带单位；失败/不可用或单页切片时显式标「—」，零匹配真实显示 0）
   const statItems = useMemo<DataWorkbenchStatItem[]>(() => {
     let criticalCount = 0;
     let userCount = 0;
@@ -159,7 +179,11 @@ export function AdminQuotaAlertsPage() {
       if (item.kind === 'user') userCount += 1;
       else if (item.kind === 'api_key') apiKeyCount += 1;
     }
-    const quotaTotal = statsUnavailable ? null : (quotaPage?.total ?? null);
+    const quotaTotal = statsUnavailable
+      ? null
+      : hasServerSummary
+        ? (quotaPage?.summary?.total ?? quotaPage?.total ?? null)
+        : (quotaPage?.total ?? null);
     const criticalValue = !canShowCompleteBreakdown
       ? null
       : hasServerSummary
@@ -222,19 +246,24 @@ export function AdminQuotaAlertsPage() {
   };
 
   const handleSortSelect = (next: string) => {
-    if (next === 'last-used') {
-      urlState.setSort('last-used', 'desc');
-    } else if (next === 'usage') {
-      urlState.setSort('usage', 'desc');
-    } else if (next === 'target') {
-      urlState.setSort('target', 'asc');
-    } else {
-      urlState.setSort('severity', 'desc');
-    }
+    const nextKey: AlertSortKey = ALERT_SORT_KEYS.includes(next as AlertSortKey)
+      ? (next as AlertSortKey)
+      : 'severity';
+    urlState.setSort(nextKey, defaultAlertSortDirection(nextKey), { resetPage: true });
   };
 
-  // 客户端在当前页按筛选条件与排序规则展示（服务端尚未提供过滤参数前保持当前能力）
-  const filteredItems = useMemo(() => {
+  const handleToggleSortDirection = () => {
+    const nextDirection = sortState.direction === 'asc' ? 'desc' : 'asc';
+    urlState.setSort(sortState.key, nextDirection, { resetPage: true });
+  };
+
+  const isNonDefaultSort = sortState.key !== 'severity' || sortState.direction !== 'desc';
+
+  // 服务端提供 summary 时直接使用服务端跨页筛选/排序结果，禁止前端二次过滤与重排；仅旧 mock 无 summary 时走本地兜底
+  const displayedItems = useMemo(() => {
+    if (!usesLocalFallback) {
+      return rawItems;
+    }
     const matched = rawItems.filter((alert) => {
       if (severityFilter !== 'all' && alert.severity !== severityFilter) return false;
       if (kindFilter !== 'all' && alert.kind !== kindFilter) return false;
@@ -267,7 +296,7 @@ export function AdminQuotaAlertsPage() {
       if (diff !== 0) return diff * factor;
       return a.label.localeCompare(b.label) || a.id - b.id;
     });
-  }, [kindFilter, normalizedSearch, rawItems, severityFilter, sortState]);
+  }, [kindFilter, normalizedSearch, rawItems, severityFilter, sortState, usesLocalFallback]);
 
   const columns = useMemo<DataTableColumn[]>(
     () => [
@@ -329,19 +358,26 @@ export function AdminQuotaAlertsPage() {
     defaultDensity: 'compact',
   });
 
-  const isFilteredEmpty = hasActiveFilter && filteredItems.length === 0;
+  const isFilteredEmpty = hasActiveFilter && displayedItems.length === 0;
   const isSinglePageFilteredEmpty =
-    isFilteredEmpty && Boolean(quotaPage) && (quotaPage?.total_pages || 1) <= 1;
+    usesLocalFallback &&
+    isFilteredEmpty &&
+    Boolean(quotaPage) &&
+    (quotaPage?.total_pages || 1) <= 1;
 
   const effectivePage =
     quotaAlerts.isError || isSinglePageFilteredEmpty ? 1 : (quotaPage?.page || urlState.page);
   const effectiveTotalPages =
-    quotaAlerts.isError || isSinglePageFilteredEmpty ? 1 : (quotaPage?.total_pages || 1);
+    quotaAlerts.isError || isSinglePageFilteredEmpty
+      ? 1
+      : Math.max(1, quotaPage?.total_pages || 1);
   const effectiveTotalItems = quotaAlerts.isError
     ? undefined
     : isSinglePageFilteredEmpty
       ? 0
-      : quotaPage?.total;
+      : hasServerSummary
+        ? (quotaPage?.summary?.total ?? quotaPage?.total)
+        : quotaPage?.total;
 
   return (
     <AdminPageFrame title={text.page['admin-quota-alerts']}>
@@ -358,8 +394,8 @@ export function AdminQuotaAlertsPage() {
             onSubmit: (nextKeyword) => urlState.setSearch(nextKeyword),
             resetVersion,
             placeholder: isZh
-              ? '搜索对象、所属用户或原因...'
-              : 'Search target, owner, or reason...',
+              ? '搜索对象、所属用户、ID 或原因码...'
+              : 'Search target, owner, ID, or reason code...',
             ariaLabel: isZh ? '搜索配额预警对象或原因' : 'Search quota alerts',
           }}
           filters={
@@ -399,11 +435,11 @@ export function AdminQuotaAlertsPage() {
           statsUnavailableLabel={isZh ? '预警统计不可用' : 'Alert stats unavailable'}
           statsExtra={
             <>
-              {!statsUnavailable && hasClientFilter ? (
+              {!statsUnavailable && usesLocalFallback && hasQueryFilter ? (
                 <span className="text-xs text-[var(--muted)] tabular-nums">
                   {isZh
-                    ? `本页匹配 ${filteredItems.length} / ${rawItems.length}`
-                    : `Matched ${filteredItems.length} / ${rawItems.length}`}
+                    ? `本页匹配 ${displayedItems.length} / ${rawItems.length}`
+                    : `Matched ${displayedItems.length} / ${rawItems.length}`}
                 </span>
               ) : null}
               <InfoTip
@@ -418,20 +454,57 @@ export function AdminQuotaAlertsPage() {
           }
           refreshing={isRefreshing}
           sortControl={
-            <SelectDropdown
-              size="sm"
-              align="end"
-              className={`console-toolbar-select${sortState.key !== 'severity' ? ' is-active' : ''}`}
-              value={sortState.key}
-              ariaLabel={isZh ? '预警排序方式' : 'Sort quota alerts'}
-              onChange={handleSortSelect}
-              options={[
-                { value: 'severity', label: isZh ? '按严重度' : 'By severity' },
-                { value: 'usage', label: isZh ? '按用量占比' : 'By usage' },
-                { value: 'last-used', label: isZh ? '按最近活跃' : 'Most recent' },
-                { value: 'target', label: isZh ? '按名称' : 'By name' },
-              ]}
-            />
+            <div className="inline-flex items-center gap-1">
+              <SelectDropdown
+                size="sm"
+                align="end"
+                className={`console-toolbar-select${isNonDefaultSort ? ' is-active' : ''}`}
+                value={sortState.key}
+                ariaLabel={isZh ? '预警排序方式' : 'Sort quota alerts'}
+                onChange={handleSortSelect}
+                options={[
+                  { value: 'severity', label: isZh ? '按严重度' : 'By severity' },
+                  { value: 'usage', label: isZh ? '按用量占比' : 'By usage' },
+                  { value: 'last-used', label: isZh ? '按最近活跃' : 'Most recent' },
+                  { value: 'target', label: isZh ? '按名称' : 'By name' },
+                ]}
+              />
+              <button
+                type="button"
+                data-sort-direction-toggle="true"
+                data-direction={sortState.direction}
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-[0.45rem] border bg-[var(--panel)] transition-colors hover:text-[var(--foreground)] ${
+                  isNonDefaultSort
+                    ? 'border-[var(--accent)] text-[var(--accent)]'
+                    : 'border-[var(--border)] text-[var(--muted)]'
+                }`}
+                title={
+                  sortState.direction === 'asc'
+                    ? isZh
+                      ? '当前升序，点击切换为降序'
+                      : 'Ascending — switch to descending'
+                    : isZh
+                      ? '当前降序，点击切换为升序'
+                      : 'Descending — switch to ascending'
+                }
+                aria-label={
+                  sortState.direction === 'asc'
+                    ? isZh
+                      ? '切换为降序'
+                      : 'Switch sort order to descending'
+                    : isZh
+                      ? '切换为升序'
+                      : 'Switch sort order to ascending'
+                }
+                onClick={handleToggleSortDirection}
+              >
+                {sortState.direction === 'asc' ? (
+                  <ArrowUpNarrowWide size={14} aria-hidden="true" />
+                ) : (
+                  <ArrowDownWideNarrow size={14} aria-hidden="true" />
+                )}
+              </button>
+            </div>
           }
           viewOptions={
             <DataTableViewOptions
@@ -498,7 +571,7 @@ export function AdminQuotaAlertsPage() {
             refreshing={isRefreshing}
             loadingLabel={text.common.loading}
             error={quotaAlerts.isError}
-            errorLabel={queryErrorMessage(quotaAlerts.error, text.admin.quotaAlerts.empty)}
+            errorLabel={queryErrorMessage(quotaAlerts.error, text.common.loadFailed)}
             retryLabel={text.common.retry}
             onRetry={() => {
               void quotaAlerts.refetch();
@@ -512,8 +585,14 @@ export function AdminQuotaAlertsPage() {
             hiddenLabel={text.common.noColumnsSelected}
             showAllColumnsLabel={text.common.showAllColumns}
             sortState={sortState}
-            onSortChange={(nextSort) => urlState.setSort(nextSort.key, nextSort.direction)}
-            rows={filteredItems.map((alert) => ({
+            onSortChange={(nextSort) => {
+              const nextDirection =
+                nextSort.key === sortState.key
+                  ? nextSort.direction
+                  : defaultAlertSortDirection(nextSort.key);
+              urlState.setSort(nextSort.key, nextDirection, { resetPage: true });
+            }}
+            rows={displayedItems.map((alert) => ({
               key: `${alert.kind}-${alert.id}`,
               cells: [
                 <div className="admin-domain-cell" key="target">
