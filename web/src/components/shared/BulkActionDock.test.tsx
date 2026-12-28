@@ -79,4 +79,41 @@ describe('BulkActionDock', () => {
     });
     expect(onClear).toHaveBeenCalledOnce();
   });
+
+  it('T02-M1: keeps close button and Escape working when disabled=true with clearDisabled=false, and blocks both when clearDisabled=true', () => {
+    const onClear = vi.fn();
+    act(() => {
+      root.render(
+        <BulkActionDock count={2} onClear={onClear} disabled={true} clearDisabled={false}>
+          <button type="button" className="bulk-dock-btn" disabled>删除</button>
+        </BulkActionDock>
+      );
+    });
+
+    const closeBtn = container.querySelector<HTMLButtonElement>('.bulk-dock-close')!;
+    expect(closeBtn.disabled).toBe(false);
+
+    act(() => closeBtn.click());
+    expect(onClear).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    });
+    expect(onClear).toHaveBeenCalledTimes(2);
+
+    // 真实批量变更执行中（clearDisabled=true）禁止点 × 或按 Esc 清空
+    act(() => {
+      root.render(
+        <BulkActionDock count={2} onClear={onClear} disabled={true} clearDisabled={true}>
+          <button type="button" className="bulk-dock-btn" disabled>删除</button>
+        </BulkActionDock>
+      );
+    });
+
+    expect(container.querySelector<HTMLButtonElement>('.bulk-dock-close')?.disabled).toBe(true);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    });
+    expect(onClear).toHaveBeenCalledTimes(2);
+  });
 });

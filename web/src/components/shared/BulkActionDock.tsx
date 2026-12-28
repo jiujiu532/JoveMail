@@ -14,8 +14,10 @@ export type BulkActionDockProps = {
   onClear: () => void;
   /** 清空按钮自定义无障碍标签 */
   clearLabel?: string;
-  /** 批量操作进行中时阻止 Esc 误清空 */
+  /** 批量操作整体禁用态（未显式指定 clearDisabled 时同时禁用清空按钮与 Esc） */
   disabled?: boolean;
+  /** 单独控制清空按钮（×）与 Esc 的禁用态；缺词/降级暂停态下应传 false 以允许清空选择 */
+  clearDisabled?: boolean;
   /** 区域无障碍标签 */
   ariaLabel?: string;
   className?: string;
@@ -34,13 +36,15 @@ export function BulkActionDock({
   onClear,
   clearLabel,
   disabled = false,
+  clearDisabled,
   ariaLabel,
   className,
 }: BulkActionDockProps) {
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const isClearDisabled = clearDisabled ?? disabled;
 
   useEffect(() => {
-    if (count <= 0 || disabled) return undefined;
+    if (count <= 0 || isClearDisabled) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       // 有弹窗或确认框打开时，Esc 优先交给弹窗关闭，不误清空底层选择。
@@ -50,7 +54,7 @@ export function BulkActionDock({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [count, disabled, onClear]);
+  }, [count, isClearDisabled, onClear]);
 
   if (count <= 0) return null;
 
@@ -79,7 +83,7 @@ export function BulkActionDock({
       <button
         type="button"
         className="bulk-dock-close"
-        disabled={disabled}
+        disabled={isClearDisabled}
         title={`${resolvedClearLabel} (Esc)`}
         aria-label={resolvedClearLabel}
         onClick={onClear}

@@ -108,11 +108,28 @@ vi.mock('./features/admin/pages/AdminOrdersPage', () => ({
   },
 }));
 vi.mock('./features/admin/pages/AdminMailSupplyPage', () => ({
-  AdminMailSupplyPage: () => {
-    const page = useAppStore((s) => s.page);
-    mountedTargets.push(page);
-    return <div id={`supply-${page}`}>{page}</div>;
+  AdminMailSupplyPage: ({ tab = 'channels' }: { tab?: 'channels' | 'inventory' }) => {
+    const resolvedPage = tab === 'inventory' ? 'admin-remote-pools' : 'admin-mail-planes';
+    mountedTargets.push(resolvedPage);
+    return <div id={`supply-${resolvedPage}`} data-supply-tab={tab}>{resolvedPage}</div>;
   },
+}));
+vi.mock('./pages/BlogArticlePage', () => ({
+  BlogArticlePage: ({ slug }: { slug: string }) => <div id="blog-article-page" data-slug={slug}>{slug}</div>,
+}));
+vi.mock('./pages/SharedMessagePage', () => ({
+  SharedMessagePage: ({ token }: { token: string }) => <div id="shared-message-page" data-token={token}>{token}</div>,
+}));
+vi.mock('./pages/DNSProvidersPage', () => ({
+  DNSProvidersPage: ({ initialAccountId, initialZoneRef }: { initialAccountId?: number; initialZoneRef?: string }) => (
+    <div
+      id="dns-providers-page"
+      data-account-id={String(initialAccountId ?? '')}
+      data-zone-ref={initialZoneRef ?? ''}
+    >
+      DNSProviders
+    </div>
+  ),
 }));
 vi.mock('./features/batch-review/DraftForm', () => ({
   DraftForm: () => <div id="batch-review-new">BatchReviewNew</div>,
@@ -819,5 +836,111 @@ describe('TanStack Router T02.1 & T02.2 integration', () => {
     await waitFor(() => container.querySelector('#app-pricing-page'));
     expect(window.location.pathname).toBe('/app/pricing');
     expect(window.location.hash).toBe('');
+  });
+
+  it('T02-M3: does not pollute lastAdminPage when non-overview admin opens /admin/tasks or navigates to forbidden 403 route', async () => {
+    const ordersAdmin = makeUser({ role: 'admin', is_root: false, admin_permissions: ['orders'] });
+    stubApi({ installed: true, user: ordersAdmin });
+
+    // 先进入有权的 /admin/billing/orders 确认 lastAdminPage 记为 admin-orders
+    await mountAt('/admin/billing/orders');
+    await waitFor(() => container.querySelector('#admin-orders-page'));
+    expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
+
+    // 访问 /admin/tasks（投影为 admin-overview，但该管理员无 overview 权限）-> 绝不污染 lastAdminPage
+    await act(async () => {
+      navigateViaRouter('/admin/tasks');
+    });
+    await waitFor(() => container.querySelector('[data-transitional-route="true"]'));
+    expect(window.location.pathname).toBe('/admin/tasks');
+    expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
+
+    // 经 store.setPage('users') 跳入无权 403 管理页 -> 绝不抢写 lastAdminPage
+    await act(async () => {
+      useAppStore.getState().setPage('users');
+    });
+    await waitFor(() => container.querySelector('[data-route-status="403"]'));
+    expect(window.location.pathname).toBe('/admin/users');
+    expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
+  });
+
+  it('T02-H4: transactions-only admin CTA on /admin/billing/transactions navigates to /app/dashboard instead of 403 /admin/billing/orders', async () => {
+    const txAdmin = makeUser({ role: 'admin', is_root: false, admin_permissions: ['transactions'] });
+    stubApi({ installed: true, user: txAdmin });
+
+    await mountAt('/admin/billing/transactions');
+    const transitional = await waitFor(() => container.querySelector('[data-transitional-route="true"]'));
+    const fallbackBtn = transitional.querySelector<HTMLButtonElement>('button')!;
+    expect(fallbackBtn.textContent).toContain('返回工作台');
+
+    await act(async () => {
+      fallbackBtn.click();
+    });
+    await waitFor(() => container.querySelector('#app-dashboard-page'));
+    expect(window.location.pathname).toBe('/app/dashboard');
+    expect(container.querySelector('[data-route-status="403"]')).toBeNull();
+
+    // 拥有 orders+transactions 权限的管理员仍保留「前往订单管理」入口
+    act(() => root.unmount());
+    client.clear();
+    root = createRoot(container);
+    const ordersAndTxAdmin = makeUser({
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['orders', 'transactions'],
+    });
+    stubApi({ installed: true, user: ordersAndTxAdmin });
+    await mountAt('/admin/billing/transactions');
+    const transitional2 = await waitFor(() => container.querySelector('[data-transitional-route="true"]'));
+    const ordersBtn = transitional2.querySelector<HTMLButtonElement>('button')!;
+    expect(ordersBtn.textContent).toContain('前往订单管理');
+    await act(async () => {
+      ordersBtn.click();
+    });
+    await waitFor(() => container.querySelector('#admin-orders-page'));
+    expect(window.location.pathname).toBe('/admin/billing/orders');
+  });
+
+  it('T02-L1: accepts decoded params containing literal % (%25 in URL) for blog slug, share token, and DNS zoneRef while rejecting traversal', async () => {
+    const rootAdmin = makeUser({ role: 'admin', is_root: true });
+    stubApi({ installed: true, user: rootAdmin });
+
+    // 1. /blog/100%25-guide -> 已解码 slug='100%-guide' 不二次 decode 抛错误判 404
+    await mountAt('/blog/100%25-guide');
+    const blogEl = await waitFor(() => container.querySelector('#blog-article-page'));
+    expect(blogEl.getAttribute('data-slug')).toBe('100%-guide');
+    expect(container.querySelector('[data-route-status="404"]')).toBeNull();
+
+    // 2. /share/tok%251 -> 已解码 token='tok%1' 正常渲染
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mountAt('/share/tok%251');
+    const shareEl = await waitFor(() => container.querySelector('#shared-message-page'));
+    expect(shareEl.getAttribute('data-token')).toBe('tok%1');
+    expect(container.querySelector('[data-route-status="404"]')).toBeNull();
+
+    // 3. /admin/dns-providers/9/zones/zone%251/records -> 已解码 zoneRef='zone%1' 正常渲染
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mountAt('/admin/dns-providers/9/zones/zone%251/records');
+    const dnsEl = await waitFor(() => container.querySelector('#dns-providers-page'));
+    expect(dnsEl.getAttribute('data-account-id')).toBe('9');
+    expect(dnsEl.getAttribute('data-zone-ref')).toBe('zone%1');
+    expect(container.querySelector('[data-route-status="404"]')).toBeNull();
+
+    // 4. 恶意编码段与相对段仍严格 404（不被 alreadyDecoded 放行）
+    for (const badPath of [
+      '/blog/foo..bar',
+      '/blog/a%2Fb',
+      '/share/bad..tok',
+      '/admin/dns-providers/9/zones/a%2Fb/records',
+      '/admin/dns-providers/9/zones/key%3Dsecret/records',
+    ]) {
+      act(() => root.unmount());
+      root = createRoot(container);
+      await mountAt(badPath);
+      const nf = await waitFor(() => container.querySelector('[data-route-status="404"]'));
+      expect(nf, badPath).not.toBeNull();
+    }
   });
 });

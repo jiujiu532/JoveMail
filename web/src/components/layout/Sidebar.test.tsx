@@ -224,4 +224,72 @@ describe('Sidebar', () => {
     expectActive('反馈与支持', 'feedback');
     expect(container.querySelector('.sidebar-overlay')).toBeNull();
   });
+
+  it('T02-H3: returns to canonical parent list from D01-D04 and transitional sub-routes when clicking active sidebar item or brand logo', () => {
+    // 1. D01 /app/batch-review/new -> 点击已高亮的「批量核对」应返回 /app/batch-review
+    window.history.replaceState(null, '', '/app/batch-review/new');
+    useAppStore.setState({ page: 'batch-review' });
+    renderSidebar(<Sidebar user={user} visiblePage="batch-review" />);
+    click('批量核对');
+    expect(window.location.pathname).toBe('/app/batch-review');
+
+    // 2. D02 /app/batch-review/123 -> 点击「批量核对」应返回 /app/batch-review
+    window.history.replaceState(null, '', '/app/batch-review/123');
+    click('批量核对');
+    expect(window.location.pathname).toBe('/app/batch-review');
+
+    // 3. 过渡页 /app/tasks（投影到 dashboard）-> 点击品牌 Logo 与「仪表盘」均可回到 /app/dashboard
+    window.history.replaceState(null, '', '/app/tasks');
+    useAppStore.setState({ page: 'dashboard' });
+    renderSidebar(<Sidebar user={user} visiblePage="dashboard" />);
+    click('JoveMail');
+    expect(window.location.pathname).toBe('/app/dashboard');
+
+    window.history.replaceState(null, '', '/app/tasks');
+    click('仪表盘');
+    expect(window.location.pathname).toBe('/app/dashboard');
+
+    // 4. D03 /admin/dns-providers/9 -> 仅 dns 权限管理员点击侧栏「域名与 DNS」应返回 /admin/dns-providers
+    const dnsAdmin: User = { ...user, role: 'admin', is_root: false, admin_permissions: ['dns'] };
+    window.history.replaceState(null, '', '/admin/dns-providers/9');
+    useAppStore.setState({ page: 'dns-providers', lastAdminPage: 'dns-providers' });
+    renderSidebar(<Sidebar user={dnsAdmin} visiblePage="dns-providers" />);
+    click('域名与 DNS');
+    expect(window.location.pathname).toBe('/admin/dns-providers');
+  });
+
+  it('T02-H4: renders mode switcher for transactions-only admin and navigates via dirty guard between workspace and /admin/billing/transactions', () => {
+    const txAdmin: User = {
+      ...user,
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['transactions'],
+    };
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+    function TxAdminSidebar({ visiblePage, dirty = false }: { visiblePage: Page; dirty?: boolean }) {
+      useDirtyNavigationGuard(dirty, 'Discard draft?');
+      return <Sidebar user={txAdmin} visiblePage={visiblePage} />;
+    }
+
+    // 工作台下：可见切换器，且点击「管理后台」走草稿守卫进入 /admin/billing/transactions
+    window.history.replaceState(null, '', '/app/dashboard');
+    useAppStore.setState({ page: 'dashboard', lastWorkspacePage: 'dashboard' });
+    renderSidebar(<TxAdminSidebar visiblePage="dashboard" dirty />);
+    expect(container.querySelector('.sidebar-mode-switcher')).not.toBeNull();
+
+    click('管理后台');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/app/dashboard');
+
+    click('管理后台');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(window.location.pathname).toBe('/admin/billing/transactions');
+
+    // 处于 /admin/billing/transactions（管理视角）时：仍展示切换器，点击「工作台」顺利返回 /app/dashboard
+    renderSidebar(<TxAdminSidebar visiblePage="admin-orders" />);
+    expect(container.querySelector('.sidebar-mode-switcher')).not.toBeNull();
+    click('工作台');
+    expect(window.location.pathname).toBe('/app/dashboard');
+  });
 });

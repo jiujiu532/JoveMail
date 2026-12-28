@@ -72,7 +72,7 @@ func effectiveQuotaMap(db *gorm.DB, user *models.User, now time.Time) (map[Dimen
 		return nil, err
 	}
 
-	if user.Enabled && user.Role == models.UserRoleAdmin && !IsRoot(user) {
+	if user.Enabled && user.Role == models.UserRoleAdmin && !IsRoot(user) && models.HasBusinessAdminPermission(user.AdminPermissions) {
 		if err := applyAdminFloor(db, base); err != nil {
 			return nil, err
 		}

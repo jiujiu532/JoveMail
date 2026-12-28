@@ -269,4 +269,39 @@ describe('page hash routing for mailbox modules', () => {
     expect(toastInfo).toHaveBeenCalledTimes(1);
     expect(toastInfo).toHaveBeenCalledWith(zhCN.common.unknownPage);
   });
+
+  it('T02-M3: defers lastAdminPage writes under active router bridge and honors updateLastPage=false', async () => {
+    const { useAppStore, syncProjectedPageFromRoute } = await importFreshStore();
+    const { createMemoryHistory } = await import('@tanstack/history');
+    const { registerAppRouterBridge } = await import('./lib/routerBridge');
+    const memoryHistory = createMemoryHistory({ initialEntries: ['/admin/billing/orders'] });
+    registerAppRouterBridge({
+      history: memoryHistory,
+      navigateHref: (href, opts) => {
+        if (opts?.replace) memoryHistory.replace(href, opts.state, { ignoreBlocker: opts.ignoreBlocker });
+        else memoryHistory.push(href, opts?.state, { ignoreBlocker: opts?.ignoreBlocker });
+      },
+    });
+
+    try {
+      useAppStore.setState({ page: 'admin-orders', lastAdminPage: 'admin-orders' });
+
+      // 真实路由器下 setPage('users') 仅同步当前页用于 UI/守卫检查，不抢写 lastAdminPage
+      useAppStore.getState().setPage('users');
+      expect(useAppStore.getState().page).toBe('users');
+      expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
+
+      // 路由层确认无权更新记忆时（如非 overview 管理员进入 /admin/tasks），仅更新 page 不污染 lastAdminPage
+      syncProjectedPageFromRoute('admin-overview', { updateLastPage: false });
+      expect(useAppStore.getState().page).toBe('admin-overview');
+      expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
+
+      // 路由层确认有权后同步写回 lastAdminPage（即使 page 已相同也能更新）
+      useAppStore.getState().setPage('users');
+      syncProjectedPageFromRoute('users', { updateLastPage: true });
+      expect(useAppStore.getState().lastAdminPage).toBe('users');
+    } finally {
+      registerAppRouterBridge(null);
+    }
+  });
 });

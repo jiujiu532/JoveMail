@@ -1,10 +1,22 @@
-import { resolveLegacyLocation, resolveShareLocation } from './legacyRouteAdapter';
+import {
+  locationHasPlaintextSearch,
+  resolveLegacyLocation,
+  resolveShareLocation,
+} from './legacyRouteAdapter';
 import {
   isKnownStandardPathname,
   isValidSingleSegmentParam,
   normalizePathname,
 } from './routeCatalog';
 import { navigateViaRouter } from './routerBridge';
+import {
+  createHistoryEntryKey,
+  getSearchPrivacyUserId,
+  hasSearchMarker,
+  nextPushedHistoryState,
+  savePrivateSearchKeyword,
+  stripPrivateSearchParams,
+} from './searchPrivacy';
 
 export type PublicNavId = 'home' | 'pricing' | 'docs' | 'faq' | 'blog' | 'stats';
 
@@ -156,18 +168,21 @@ function notifyHash() {
 
 export function navigatePublic(href: string, options?: { sessionEnded?: boolean; replace?: boolean }) {
   const rawUrl = new URL(href, window.location.origin);
-  // 若入参是旧 `/home` 或旧控制台 Hash（如 `/#/pricing`、`/login#/billing`），前置规范化到标准路径
+  // 若入参是旧 `/home` 或旧控制台 Hash（如 `/#/pricing`、`/login#/billing`），前置规范化到标准路径；
+  // 先以无副作用模式计算规范目标，待草稿守卫放行后仅在已登录态按 replace/push 对应槽位吸收搜索词。
   let resolvedHref = `${rawUrl.pathname}${rawUrl.search}${rawUrl.hash}`;
+  let normalizedLegacyHash = false;
   if (normalizePathname(rawUrl.pathname) === '/home') {
     const cleanHash = rawUrl.hash && !rawUrl.hash.startsWith('#/') ? rawUrl.hash : '';
     resolvedHref = `/${rawUrl.search}${cleanHash}`;
   } else if (rawUrl.hash.startsWith('#/')) {
     const legacy = resolveLegacyLocation(
       { pathname: rawUrl.pathname, search: rawUrl.search, hash: rawUrl.hash },
-      { absorbSearchToStorage: true }
+      { absorbSearchToStorage: false }
     );
     if (legacy.kind === 'normalize') {
       resolvedHref = legacy.href;
+      normalizedLegacyHash = true;
     }
   }
 
@@ -177,8 +192,18 @@ export function navigatePublic(href: string, options?: { sessionEnded?: boolean;
   const prevHash = window.location.hash;
   const samePath = url.pathname === window.location.pathname && url.search === window.location.search;
   const crossesAppHash = prevHash.startsWith('#/') || url.hash.startsWith('#/');
+  const canAbsorb = getSearchPrivacyUserId() !== null;
+  // 已登录态 push 携带待吸收明文搜索词的旧 Hash 时，即便规范化后 URL 同为 `?has_q=1`，
+  // 仍须分配新 entryKey 写入新搜索词并压栈，避免被 next === current 短路吞掉新词。
+  const shouldPushNewSearchEntry =
+    normalizedLegacyHash &&
+    canAbsorb &&
+    !options?.replace &&
+    hasSearchMarker(url.searchParams) &&
+    (url.pathname.startsWith('/app/') || url.pathname.startsWith('/admin/')) &&
+    locationHasPlaintextSearch({ search: rawUrl.search, hash: rawUrl.hash });
 
-  if (next === current) {
+  if (next === current && !shouldPushNewSearchEntry) {
     if (url.hash) {
       scrollToHash(url.hash);
       notifyHash();
@@ -189,9 +214,46 @@ export function navigatePublic(href: string, options?: { sessionEnded?: boolean;
   }
 
   if (!options?.sessionEnded && !requestPageChange(next)) return false;
-  navigateViaRouter(next, { replace: options?.replace, ignoreBlocker: true });
 
-  if (samePath && !crossesAppHash) {
+  let preserveEntryKey: string | undefined;
+  let pushedState: Record<string, unknown> | undefined;
+  if (normalizedLegacyHash && canAbsorb) {
+    if (options?.replace) {
+      const legacy = resolveLegacyLocation(
+        { pathname: rawUrl.pathname, search: rawUrl.search, hash: rawUrl.hash },
+        { absorbSearchToStorage: true }
+      );
+      if (legacy.kind === 'normalize') {
+        preserveEntryKey = legacy.preservedEntryKey;
+      }
+    } else if (shouldPushNewSearchEntry) {
+      // push 新历史项时必须先分配独立 entryKey，将搜索词写入新槽再随 state 压栈，避免错槽与孤儿键
+      const mergedRawParams = new URLSearchParams(rawUrl.search);
+      const hashQIdx = rawUrl.hash.indexOf('?');
+      if (hashQIdx >= 0) {
+        new URLSearchParams(rawUrl.hash.slice(hashQIdx + 1)).forEach((value, key) => {
+          mergedRawParams.set(key, value);
+        });
+      }
+      const { stripped, hadKeyword } = stripPrivateSearchParams(mergedRawParams);
+      if (hadKeyword) {
+        const newEntryKey = createHistoryEntryKey();
+        for (const item of stripped) {
+          savePrivateSearchKeyword(url.pathname, item.name, item.value, newEntryKey);
+        }
+        pushedState = nextPushedHistoryState(undefined, newEntryKey).state;
+      }
+    }
+  }
+
+  navigateViaRouter(next, {
+    replace: options?.replace,
+    ignoreBlocker: true,
+    preserveEntryKey,
+    state: pushedState,
+  });
+
+  if (samePath && !crossesAppHash && !shouldPushNewSearchEntry) {
     scrollToHash(url.hash);
     notifyHash();
     return true;

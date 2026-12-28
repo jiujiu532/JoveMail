@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -315,18 +316,20 @@ type quotaOverrideInput struct {
 }
 
 type userPatchInput struct {
-	Email            string                   `json:"email"`
-	Nickname         *string                  `json:"nickname"`
-	Password         string                   `json:"password"`
-	IsRoot           *bool                    `json:"is_root"`
-	AdminPermissions *models.AdminPermissions `json:"admin_permissions"`
-	Role             string                   `json:"role"`
-	Enabled          *bool                    `json:"enabled"`
-	DailyLimit       *int64                   `json:"daily_limit"`
-	TotalLimit       *int64                   `json:"total_limit"`
-	PlanID           *uint                    `json:"plan_id"`
-	PlanExpiresAt    *string                  `json:"plan_expires_at"`
-	QuotaOverrides   *[]quotaOverrideInput    `json:"quota_overrides"`
+	Email    string  `json:"email"`
+	Nickname *string `json:"nickname"`
+	Password string  `json:"password"`
+	IsRoot   *bool   `json:"is_root"`
+	// Role 与 AdminPermissions 均采用 json.RawMessage，区分「键缺省」(len==0) 与显式传值（含 "" / null / []），
+	// 确保 PATCH /api/admin/users/:id 只要携带任一键即返回 400 零副作用。
+	AdminPermissions json.RawMessage       `json:"admin_permissions"`
+	Role             json.RawMessage       `json:"role"`
+	Enabled          *bool                 `json:"enabled"`
+	DailyLimit       *int64                `json:"daily_limit"`
+	TotalLimit       *int64                `json:"total_limit"`
+	PlanID           *uint                 `json:"plan_id"`
+	PlanExpiresAt    *string               `json:"plan_expires_at"`
+	QuotaOverrides   *[]quotaOverrideInput `json:"quota_overrides"`
 }
 
 func (h *Handler) patchUser(c *gin.Context) {

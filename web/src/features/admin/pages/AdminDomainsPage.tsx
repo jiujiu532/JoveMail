@@ -310,6 +310,7 @@ export function AdminDomainsPage() {
   }, [allVisibleSelected, healthItems, scopeActionsPaused]);
 
   const toggleSelectRow = (id: number) => {
+    if (scopeActionsPaused) return;
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
@@ -597,7 +598,7 @@ export function AdminDomainsPage() {
                     <input
                       type="checkbox"
                       checked={selectedIdSet.has(domain.id)}
-                      disabled={rowPending}
+                      disabled={rowPending || scopeActionsPaused}
                       onChange={() => toggleSelectRow(domain.id)}
                       aria-label={isZh ? `选择域名 ${domain.domain}` : `Select domain ${domain.domain}`}
                     />
@@ -662,6 +663,7 @@ export function AdminDomainsPage() {
         onClear={() => setSelectedIds([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
         disabled={isBulkDisabled}
+        clearDisabled={isBulkBusy}
       >
         <button
           type="button"
@@ -751,11 +753,14 @@ export function AdminDomainsPage() {
         }
         confirmText={bulkModeTarget === 'public' ? (isZh ? '设为公开' : 'Make public') : (isZh ? '设为私有' : 'Make private')}
         cancelText={text.common.cancel}
-        confirmDisabled={bulkModeTargets.length === 0}
+        confirmDisabled={bulkModeTargets.length === 0 || scopeActionsPaused}
         confirmLoading={bulkUpdateMode.isPending}
-        onConfirm={() => bulkModeTarget && bulkModeTargets.length > 0
-          ? bulkUpdateMode.mutateAsync({ targets: bulkModeTargets, mode: bulkModeTarget })
-          : undefined}
+        onConfirm={() => {
+          if (scopeActionsPaused) return;
+          return bulkModeTarget && bulkModeTargets.length > 0
+            ? bulkUpdateMode.mutateAsync({ targets: bulkModeTargets, mode: bulkModeTarget })
+            : undefined;
+        }}
         onCancel={() => {
           if (bulkUpdateMode.isPending) return;
           feedbackOriginRef.current = null;
@@ -773,9 +778,12 @@ export function AdminDomainsPage() {
         confirmText={text.admin.domainHealth.delete}
         cancelText={text.common.cancel}
         danger
-        confirmDisabled={selectedDomains.length === 0}
+        confirmDisabled={selectedDomains.length === 0 || scopeActionsPaused}
         confirmLoading={bulkDeleteDomains.isPending}
-        onConfirm={() => selectedDomains.length > 0 ? bulkDeleteDomains.mutateAsync(selectedDomains) : undefined}
+        onConfirm={() => {
+          if (scopeActionsPaused) return;
+          return selectedDomains.length > 0 ? bulkDeleteDomains.mutateAsync(selectedDomains) : undefined;
+        }}
         onCancel={() => {
           if (bulkDeleteDomains.isPending) return;
           feedbackOriginRef.current = null;

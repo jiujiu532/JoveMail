@@ -13,6 +13,7 @@ import {
   isInventoryDeniedWithSupplyOnly,
   isKnownStandardPathname,
   normalizePathname,
+  pageToStandardPath,
   standardPathToPage,
 } from '../lib/routeCatalog';
 import { useAppRouteRuntime } from '../lib/routeRuntimeContext';
@@ -64,12 +65,17 @@ function AdminLayoutComponent() {
     normalized !== '/admin' &&
     canAccessAdminPath(runtime.user, normalized);
 
-  // H1/H4：严禁将无权 403 路径写入 store.lastAdminPage，仅在确认有权访问该管理路径时才同步投影
+  const canRememberProjectedAdminPage =
+    permitted && canAccessAdminPath(runtime.user, pageToStandardPath(projectedPage));
+
+  // H1/H4/T02-M3：严禁将无权 403 路径或过渡页投影出的无权页面（如非 overview 管理员访问 /admin/tasks）写入 store.lastAdminPage
   useLayoutEffect(() => {
     if (permitted) {
-      syncProjectedPageFromRoute(projectedPage);
+      syncProjectedPageFromRoute(projectedPage, {
+        updateLastPage: canRememberProjectedAdminPage,
+      });
     }
-  }, [permitted, projectedPage]);
+  }, [canRememberProjectedAdminPage, permitted, projectedPage]);
 
   useEffect(() => {
     if (normalized !== '/admin' && !normalized.startsWith('/admin/')) return;

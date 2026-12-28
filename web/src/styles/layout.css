@@ -1,7 +1,7 @@
 /* 顶栏：锁定 56px，锚定右侧工作区列（左路径面包屑 + 右无框通透工具区，全元素严格对齐 y=28px 中轴） */
 .topbar {
   position: sticky;
-  top: 0;
+  top: var(--contract-banner-height, 0px);
   z-index: 40;
   flex: 0 0 var(--app-header-height);
   height: var(--app-header-height);
@@ -443,6 +443,7 @@
 .sidebar {
   position: fixed;
   top: 0;
+  top: var(--contract-banner-height, 0px);
   bottom: 0;
   left: 0;
   z-index: 46;

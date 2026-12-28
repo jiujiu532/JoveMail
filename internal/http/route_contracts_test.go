@@ -795,19 +795,27 @@ func TestUserAuthorizationAPIRulesRevisionAndNotifications(t *testing.T) {
 		t.Fatalf("auth/me authz_revision = %d, want >= 1", mePayload.Data.User.AuthzRevision)
 	}
 
-	// 2. 旧 PATCH 携带 role 或 admin_permissions 均返回 400 且零写入、零审计。
+	// 2. 旧 PATCH 携带 role 或 admin_permissions（含显式空串或 null）均返回 400 且零写入、零审计。
+	origNickname := target.Nickname
 	for _, body := range []map[string]any{
 		{"role": models.UserRoleAdmin, "admin_permissions": []string{models.AdminUsers}},
 		{"role": models.UserRoleUser},
+		{"role": ""},
+		{"role": nil},
 		{"admin_permissions": []string{}},
+		{"admin_permissions": nil},
+		{"role": "", "nickname": "ShouldNotChange"},
+		{"role": nil, "nickname": "ShouldNotChange"},
+		{"admin_permissions": nil, "nickname": "ShouldNotChange"},
 	} {
+		h.RateLimiter = ratelimit.New()
 		res := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(target.ID), body, rootHeaders)
 		if res.Code != http.StatusBadRequest {
 			t.Fatalf("legacy PATCH %v = %d, want 400: %s", body, res.Code, res.Body.String())
 		}
 	}
 	var checkUser models.User
-	if err := db.First(&checkUser, target.ID).Error; err != nil || checkUser.Role != models.UserRoleUser || checkUser.AuthzRevision != 1 {
+	if err := db.First(&checkUser, target.ID).Error; err != nil || checkUser.Role != models.UserRoleUser || checkUser.AuthzRevision != 1 || checkUser.Nickname != origNickname {
 		t.Fatalf("legacy PATCH mutated target: %+v err=%v", checkUser, err)
 	}
 	var auditCount int64
@@ -1301,5 +1309,227 @@ func TestConsoleContractHandshakeZeroSideEffectsAndPublicGuardrails(t *testing.T
 	logoutRes := perform(router, http.MethodPost, "/api/auth/logout", nil, wrongContract(userHeaders))
 	if logoutRes.Code != http.StatusOK {
 		t.Fatalf("logout under mismatched contract = %d, want 200: %s", logoutRes.Code, logoutRes.Body.String())
+	}
+}
+
+// TestOptionalAPIKeyConsumesRouteContractsAndIgnoresNonKeyPlanes 验证 optionalAPIKey
+// 统一消费声明式 routeContracts：仅 AuthModeSessionOrAPIKey 与 AuthModeBatchTaskKey 平面鉴权并计次，
+// 其余平面（含原先遗漏的 6 组路由）一律忽略 X-API-Key / api_key 且不扣额。
+func TestOptionalAPIKeyConsumesRouteContractsAndIgnoresNonKeyPlanes(t *testing.T) {
+	// 1. 静态核对：仅有 19 条共享自动化路由为 AuthModeSessionOrAPIKey，1 条任务结果路由为 AuthModeBatchTaskKey。
+	keyPlanes := map[routeContractKey]RouteAuthMode{}
+	for _, entry := range allRouteContracts() {
+		if entry.Auth == AuthModeSessionOrAPIKey || entry.Auth == AuthModeBatchTaskKey {
+			keyPlanes[routeContractKey{method: entry.Method, path: normalizeRoutePath(entry.Path)}] = entry.Auth
+		}
+	}
+	for rawKey := range delegatedOperations {
+		method, routePath, _ := strings.Cut(rawKey, " ")
+		key := routeContractKey{method: method, path: normalizeRoutePath(routePath)}
+		if keyPlanes[key] != AuthModeSessionOrAPIKey {
+			t.Fatalf("delegated route %s %s auth = %q, want %q", key.method, key.path, keyPlanes[key], AuthModeSessionOrAPIKey)
+		}
+	}
+	batchKey := routeContractKey{method: http.MethodGet, path: normalizeRoutePath(batchResultsPath)}
+	if keyPlanes[batchKey] != AuthModeBatchTaskKey {
+		t.Fatalf("batch results route auth = %q, want %q", keyPlanes[batchKey], AuthModeBatchTaskKey)
+	}
+	if len(keyPlanes) != len(delegatedOperations)+1 {
+		t.Fatalf("api-key-enabled route count = %d, want %d", len(keyPlanes), len(delegatedOperations)+1)
+	}
+
+	// 2. 端到端验证 6 组历史遗漏路由 + 正常自动化路由 + 未匹配路径。
+	db := httpTestDB(t)
+	quotaSeedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":100}`)
+	owner := createShareTestUser(t, db, "t03-m5-owner@example.test")
+	domain := createShareTestDomain(t, db, "t03m5.test", models.DomainModePrivate, &owner.ID)
+	box := createShareTestMailbox(t, db, owner, domain, "inbox@t03m5.test")
+	msg := models.Message{
+		ID:              "msg-t03m5-1",
+		Recipient:       box.Email,
+		RecipientLocal:  box.LocalPart,
+		RecipientDomain: box.Host,
+		RootDomain:      domain.Domain,
+		DomainID:        &domain.ID,
+		OwnerID:         &owner.ID,
+		MailboxID:       &box.ID,
+		FromAddress:     "sender@example.test",
+		Subject:         "hello",
+		CreatedAt:       time.Now(),
+		ExpiresAt:       time.Now().Add(time.Hour),
+	}
+	if err := db.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := models.RemoteConnectionGroup{OwnerID: owner.ID, Family: models.RemoteFamilyGmail, Name: "grp-a"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	tag := models.RemoteConnectionTag{OwnerID: owner.ID, Name: "tag-a"}
+	if err := db.Create(&tag).Error; err != nil {
+		t.Fatal(err)
+	}
+	delivery := models.EmailDelivery{
+		ID:           "deliv-t03m5-1",
+		Purpose:      models.EmailDeliveryPurposeRegistrationVerification,
+		Recipient:    owner.Email,
+		Subject:      "verify",
+		MessageJSON:  `{}`,
+		SettingsJSON: `{}`,
+		Status:       models.EmailDeliveryStatusPending,
+		Stage:        "queued",
+	}
+	if err := db.Create(&delivery).Error; err != nil {
+		t.Fatal(err)
+	}
+	task := models.BatchTask{OwnerID: owner.ID, Name: "t03m5-batch", Mode: "quick", Status: "draft"}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	svc := auth.APIKeyService{DB: db}
+	key, plainKey, err := svc.CreateFor(&owner.ID, "t03m5-key", 10, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskKey, taskKeyPlain, err := svc.CreateBatchReader(owner.ID, task.ID, "t03m5-task-key", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := &Handler{
+		Config: config.Config{
+			DevMode:               true,
+			SessionSecret:         "test-session",
+			FrontendDist:          t.TempDir(),
+			AllowAPIKeyQueryParam: true,
+		},
+		DB:       db,
+		APIKeys:  svc,
+		Sessions: auth.NewSessionService("test-session", db),
+	}
+	router := NewRouter(h)
+
+	// 2a. 5 组会话专属路由仅携带有效 X-API-Key（无会话）必须返回 401 而非 403，且不消耗额度。
+	sessionOnlyCases := []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/api/remote-connection-groups?family=gmail", nil},
+		{http.MethodPost, "/api/remote-connection-groups", map[string]any{"family": "gmail", "name": "grp-new"}},
+		{http.MethodPatch, "/api/remote-connection-groups/" + uintPath(group.ID) + "?family=gmail", map[string]any{"name": "grp-renamed"}},
+		{http.MethodDelete, "/api/remote-connection-groups/" + uintPath(group.ID) + "?family=gmail", nil},
+		{http.MethodGet, "/api/remote-connection-tags", nil},
+		{http.MethodPost, "/api/remote-connection-tags", map[string]any{"name": "tag-new"}},
+		{http.MethodDelete, "/api/remote-connection-tags/" + uintPath(tag.ID), nil},
+		{http.MethodGet, "/api/emails/recent", nil},
+		{http.MethodGet, "/api/quota/usage", nil},
+		{http.MethodGet, "/api/messages/" + msg.ID + "/extractions", nil},
+	}
+	for _, tc := range sessionOnlyCases {
+		h.RateLimiter = ratelimit.New()
+		res := perform(router, tc.method, tc.path, tc.body, map[string]string{"X-API-Key": plainKey})
+		if res.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s with X-API-Key only = %d, want 401: %s", tc.method, tc.path, res.Code, res.Body.String())
+		}
+	}
+
+	// 2b. 匿名路由 GET /api/email-deliveries/:id 携带有效或无效 X-API-Key 均必须忽略 Key 正常响应。
+	for _, hdrVal := range []string{plainKey, "definitely-invalid-key"} {
+		h.RateLimiter = ratelimit.New()
+		okRes := perform(router, http.MethodGet, "/api/email-deliveries/"+delivery.ID, nil, map[string]string{"X-API-Key": hdrVal})
+		if okRes.Code != http.StatusOK {
+			t.Fatalf("GET /api/email-deliveries/%s with X-API-Key=%q = %d, want 200: %s", delivery.ID, hdrVal, okRes.Code, okRes.Body.String())
+		}
+		missRes := perform(router, http.MethodGet, "/api/email-deliveries/nonexistent", nil, map[string]string{"X-API-Key": hdrVal})
+		if missRes.Code != http.StatusNotFound {
+			t.Fatalf("GET /api/email-deliveries/nonexistent with X-API-Key=%q = %d, want 404: %s", hdrVal, missRes.Code, missRes.Body.String())
+		}
+	}
+
+	// 2c. 已登录会话携带无效或有效 X-API-Key（及 query api_key）访问上述 5 组会话路由，必须忽略 Key 正常响应。
+	baseSession := purchaseSessionHeaders(t, h, owner)
+	baseSession["Sec-Fetch-Site"] = "same-origin"
+	baseSession[ConsoleContractHeader] = ConsoleContractVersion
+	for _, extra := range []map[string]string{
+		{"X-API-Key": "definitely-invalid-key"},
+		{"X-API-Key": plainKey},
+	} {
+		hdrs := map[string]string{}
+		for k, v := range baseSession {
+			hdrs[k] = v
+		}
+		for k, v := range extra {
+			hdrs[k] = v
+		}
+		for _, path := range []string{
+			"/api/remote-connection-groups?family=gmail",
+			"/api/remote-connection-tags",
+			"/api/emails/recent",
+			"/api/quota/usage",
+			"/api/messages/" + msg.ID + "/extractions",
+		} {
+			h.RateLimiter = ratelimit.New()
+			res := perform(router, http.MethodGet, path, nil, hdrs)
+			if res.Code != http.StatusOK {
+				t.Fatalf("GET %s with session + %v = %d, want 200: %s", path, extra, res.Code, res.Body.String())
+			}
+		}
+	}
+	// 会话写接口携带无效 X-API-Key 同样忽略 Key 正常创建。
+	h.RateLimiter = ratelimit.New()
+	writeHdrs := map[string]string{}
+	for k, v := range baseSession {
+		writeHdrs[k] = v
+	}
+	writeHdrs["X-API-Key"] = "definitely-invalid-key"
+	createTagRes := perform(router, http.MethodPost, "/api/remote-connection-tags", map[string]any{"name": "tag-session-ok"}, writeHdrs)
+	if createTagRes.Code != http.StatusCreated {
+		t.Fatalf("POST /api/remote-connection-tags with session + bad X-API-Key = %d, want 201: %s", createTagRes.Code, createTagRes.Body.String())
+	}
+	// query 参数 api_key 在非 Key 平面同样被忽略且不加警告头。
+	h.RateLimiter = ratelimit.New()
+	queryIgnored := perform(router, http.MethodGet, "/api/quota/usage?api_key=definitely-invalid-key", nil, baseSession)
+	if queryIgnored.Code != http.StatusOK || queryIgnored.Header().Get("X-API-Key-Warning") != "" {
+		t.Fatalf("session route with ?api_key = %d warning=%q, want 200 and no warning", queryIgnored.Code, queryIgnored.Header().Get("X-API-Key-Warning"))
+	}
+
+	// 2d. 未匹配路由携带 X-API-Key 返回 404 不扣额。
+	unmatched := perform(router, http.MethodGet, "/api/does-not-exist-t03m5", nil, map[string]string{"X-API-Key": plainKey})
+	if unmatched.Code != http.StatusNotFound {
+		t.Fatalf("unmatched route with X-API-Key = %d, want 404", unmatched.Code)
+	}
+
+	var refreshed models.APIKey
+	if err := db.First(&refreshed, key.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.UsedToday != 0 || refreshed.TotalUsed != 0 || refreshed.LastUsedAt != nil {
+		t.Fatalf("non-key-plane calls consumed quota: used_today=%d total_used=%d last_used_at=%v", refreshed.UsedToday, refreshed.TotalUsed, refreshed.LastUsedAt)
+	}
+	var usageLogs int64
+	if err := db.Model(&models.APIUsageLog{}).Where("api_key_id = ?", key.ID).Count(&usageLogs).Error; err != nil || usageLogs != 0 {
+		t.Fatalf("non-key-plane calls wrote %d APIUsageLog rows (err=%v)", usageLogs, err)
+	}
+
+	// 2e. 自动化平面（含 AllowAPIKeyQueryParam）与批量任务 Key 平面仍正常鉴权并计次。
+	h.RateLimiter = ratelimit.New()
+	autoRes := perform(router, http.MethodGet, "/api/domains/available?api_key="+plainKey, nil, nil)
+	if autoRes.Code != http.StatusOK || autoRes.Header().Get("X-API-Key-Warning") != "query-string-detected" {
+		t.Fatalf("automation route with ?api_key = %d warning=%q: %s", autoRes.Code, autoRes.Header().Get("X-API-Key-Warning"), autoRes.Body.String())
+	}
+	if err := db.First(&refreshed, key.ID).Error; err != nil || refreshed.TotalUsed != 1 {
+		t.Fatalf("automation route did not meter: total_used=%d err=%v", refreshed.TotalUsed, err)
+	}
+
+	h.RateLimiter = ratelimit.New()
+	batchRes := perform(router, http.MethodGet, "/api/batch-tasks/"+uintPath(task.ID)+"/results", nil, map[string]string{"X-API-Key": taskKeyPlain})
+	if batchRes.Code != http.StatusOK {
+		t.Fatalf("batch results with task key = %d, want 200: %s", batchRes.Code, batchRes.Body.String())
+	}
+	var refreshedTaskKey models.APIKey
+	if err := db.First(&refreshedTaskKey, taskKey.ID).Error; err != nil || refreshedTaskKey.TotalUsed != 1 {
+		t.Fatalf("batch task key did not meter: total_used=%d err=%v", refreshedTaskKey.TotalUsed, err)
 	}
 }

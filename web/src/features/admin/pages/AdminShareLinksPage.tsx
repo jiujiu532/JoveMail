@@ -230,6 +230,7 @@ export function AdminShareLinksPanel() {
   }, [allVisibleSelected, list, scopeActionsPaused]);
 
   const toggleSelectRow = (id: number) => {
+    if (scopeActionsPaused) return;
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
@@ -442,7 +443,7 @@ export function AdminShareLinksPanel() {
                     <input
                       type="checkbox"
                       checked={selectedIdSet.has(link.id)}
-                      disabled={rowPending}
+                      disabled={rowPending || scopeActionsPaused}
                       onChange={() => toggleSelectRow(link.id)}
                       aria-label={isZh ? `选择分享链接 ${target}` : `Select share link ${target}`}
                     />
@@ -497,6 +498,7 @@ export function AdminShareLinksPanel() {
         onClear={() => setSelectedIds([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
         disabled={isBulkDisabled}
+        clearDisabled={isBulkBusy}
       >
         <button
           type="button"
@@ -542,9 +544,12 @@ export function AdminShareLinksPanel() {
         confirmText={text.shareLinks.revoke}
         cancelText={text.common.cancel}
         danger
-        confirmDisabled={selectedRevocableLinks.length === 0}
+        confirmDisabled={selectedRevocableLinks.length === 0 || scopeActionsPaused}
         confirmLoading={bulkRevoke.isPending}
-        onConfirm={() => selectedRevocableLinks.length > 0 ? bulkRevoke.mutateAsync(selectedRevocableLinks) : undefined}
+        onConfirm={() => {
+          if (scopeActionsPaused) return;
+          return selectedRevocableLinks.length > 0 ? bulkRevoke.mutateAsync(selectedRevocableLinks) : undefined;
+        }}
         onCancel={() => {
           if (!bulkRevoke.isPending) setBulkRevokeOpen(false);
         }}
@@ -560,9 +565,12 @@ export function AdminShareLinksPanel() {
         confirmText={text.shareLinks.deleteLink}
         cancelText={text.common.cancel}
         danger
-        confirmDisabled={selectedLinks.length === 0}
+        confirmDisabled={selectedLinks.length === 0 || scopeActionsPaused}
         confirmLoading={bulkDelete.isPending}
-        onConfirm={() => selectedLinks.length > 0 ? bulkDelete.mutateAsync(selectedLinks) : undefined}
+        onConfirm={() => {
+          if (scopeActionsPaused) return;
+          return selectedLinks.length > 0 ? bulkDelete.mutateAsync(selectedLinks) : undefined;
+        }}
         onCancel={() => {
           if (!bulkDelete.isPending) setBulkDeleteOpen(false);
         }}

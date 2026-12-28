@@ -150,7 +150,36 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   if (planFilter !== 'all' && planFilter !== 'none' && !planOptions.some(({ value }) => value === planFilter)) {
     planOptions.push({ value: planFilter, label: `#${planFilter}` });
   }
-  const visibleUsers = userPage?.items || [];
+  const visibleUsers = useMemo(() => userPage?.items ?? [], [userPage?.items]);
+  const latestGrantTarget = useMemo(() => {
+    if (!grantTarget) return null;
+    return visibleUsers.find((item) => item.id === grantTarget.id) ?? grantTarget;
+  }, [grantTarget, visibleUsers]);
+
+  const reloadGrantTarget = async (): Promise<User | null> => {
+    if (!grantTarget) return null;
+    const refetched = await users.refetch();
+    if (refetched.error) {
+      throw refetched.error;
+    }
+    const fromPage = refetched.data?.items.find((item) => item.id === grantTarget.id);
+    if (fromPage) {
+      setGrantTarget(fromPage);
+      return fromPage;
+    }
+    // 目标账号不在当前页时，兜底按 email 查一次以同步最新权限与 authz_revision。
+    const params = new URLSearchParams({
+      page: '1',
+      page_size: '20',
+      search: grantTarget.email
+    });
+    const fallback = await api<PaginatedResponse<User>>(`/api/admin/users?${params.toString()}`);
+    const matched = fallback.items.find((item) => item.id === grantTarget.id) ?? null;
+    if (matched) {
+      setGrantTarget(matched);
+    }
+    return matched;
+  };
   const userColumns = useMemo<DataTableColumn[]>(() => [
     { key: 'expand', header: <span className="sr-only">{text.users.apiKeysTitle}</span>, align: 'center', width: '2.75rem', hideable: false, mobileBadge: true },
     { key: 'email', header: text.users.account, minWidth: '12rem', mobileTitle: true },
@@ -605,10 +634,15 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
       </div>
       </div>
 
-      {root && grantTarget && (
-        <AdminPermissionsDialog key={`${currentUser.id}-${grantTarget.id}`} actor={currentUser} target={grantTarget}
+      {root && latestGrantTarget && (
+        <AdminPermissionsDialog
+          key={`${currentUser.id}-${latestGrantTarget.id}`}
+          actor={currentUser}
+          target={latestGrantTarget}
+          onReloadTarget={reloadGrantTarget}
           onClose={() => setGrantTarget(null)}
-          onSaved={() => { invalidateUserViews(); setGrantTarget(null); notifySuccess(text.toast.userUpdated); }} />
+          onSaved={() => { invalidateUserViews(); setGrantTarget(null); notifySuccess(text.toast.userUpdated); }}
+        />
       )}
 
       {root && showCreateDialog && (

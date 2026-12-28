@@ -1,6 +1,7 @@
 :root {
   /* 顶栏高度锁定 56px，折叠侧栏轨宽 60px、图标严格 36×36px 正方形 */
   --app-header-height: 3.5rem;
+  --contract-banner-height: 0px;
   --app-inset-gap: 0.5rem;
   --app-inset-radius: 0.75rem;
   /* 统一控制台页头规范（以「分享链接」页头为全站唯一基准） */
@@ -35,14 +36,14 @@
 
   .app-frame,
   .app-workspace {
-    height: 100dvh;
-    min-height: 100dvh;
+    height: calc(100dvh - var(--contract-banner-height, 0px));
+    min-height: calc(100dvh - var(--contract-banner-height, 0px));
   }
 }
 
 .app-frame {
   display: flex;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--contract-banner-height, 0px));
   flex-direction: row;
   background: var(--shell);
   color: var(--foreground);
@@ -57,21 +58,21 @@
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--contract-banner-height, 0px));
   flex-direction: column;
 }
 
 .app-main {
   min-width: 0;
-  min-height: calc(100vh - var(--app-header-height));
+  min-height: calc(100vh - var(--app-header-height) - var(--contract-banner-height, 0px));
   flex: 1 1 auto;
 }
 
 .app-inset {
-  min-height: calc(100vh - var(--app-header-height));
-  height: calc(100vh - var(--app-header-height));
-  min-height: calc(100dvh - var(--app-header-height));
-  height: calc(100dvh - var(--app-header-height));
+  min-height: calc(100vh - var(--app-header-height) - var(--contract-banner-height, 0px));
+  height: calc(100vh - var(--app-header-height) - var(--contract-banner-height, 0px));
+  min-height: calc(100dvh - var(--app-header-height) - var(--contract-banner-height, 0px));
+  height: calc(100dvh - var(--app-header-height) - var(--contract-banner-height, 0px));
   margin: 0;
   overflow: hidden;
   border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
@@ -467,10 +468,10 @@ html.dark[data-onboarding-active='api-docs-explorer'] [data-onboarding-target='a
 
   .app-inset,
   .app-frame-collapsed .app-inset {
-    min-height: calc(100vh - var(--app-header-height));
-    height: calc(100vh - var(--app-header-height));
-    min-height: calc(100dvh - var(--app-header-height));
-    height: calc(100dvh - var(--app-header-height));
+    min-height: calc(100vh - var(--app-header-height) - var(--contract-banner-height, 0px));
+    height: calc(100vh - var(--app-header-height) - var(--contract-banner-height, 0px));
+    min-height: calc(100dvh - var(--app-header-height) - var(--contract-banner-height, 0px));
+    height: calc(100dvh - var(--app-header-height) - var(--contract-banner-height, 0px));
     margin: 0;
     border-left: 0;
     border-radius: 0;

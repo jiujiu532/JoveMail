@@ -9,7 +9,7 @@ export const Route = createFileRoute('/share/$token')({
 
 function ShareTokenRouteComponent() {
   const { token } = Route.useParams();
-  if (!isValidSingleSegmentParam(token)) {
+  if (!isValidSingleSegmentParam(token, { alreadyDecoded: true })) {
     return <RouteNotFoundView pathname={`/share/${token}`} reason="invalid-share" />;
   }
 

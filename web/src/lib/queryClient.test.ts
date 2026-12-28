@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, clearPendingGetRequests } from '../api';
 import type { MeResponse } from '../types';
 import {
+  clearAdminQueryCache,
   clearUserQueryCache,
   clearUserSession,
   createAppQueryClient,
@@ -221,6 +222,115 @@ describe('clearUserQueryCache', () => {
     expect(window.location.hash).toBe('#/pricing');
 
     window.history.replaceState(null, '', '/');
+    queryClient.clear();
+  });
+
+  it('expireUserSession preserves protected deep links with replace:true and falls back to /login for public routes', () => {
+    const queryClient = createAppQueryClient();
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+    const pushStateSpy = vi.spyOn(window.history, 'pushState');
+
+    try {
+      window.history.replaceState(null, '', '/app/billing?page=2');
+      replaceStateSpy.mockClear();
+      pushStateSpy.mockClear();
+
+      expireUserSession(queryClient);
+      expect(window.location.pathname).toBe('/login');
+      expect(window.location.search).toBe('?redirect=%2Fapp%2Fbilling%3Fpage%3D2');
+      expect(pushStateSpy).not.toHaveBeenCalled();
+
+      window.history.replaceState(null, '', '/admin/users?role=admin&page=3');
+      replaceStateSpy.mockClear();
+      pushStateSpy.mockClear();
+
+      expireUserSession(queryClient);
+      expect(window.location.pathname).toBe('/login');
+      expect(window.location.search).toBe('?redirect=%2Fadmin%2Fusers%3Frole%3Dadmin%26page%3D3');
+      expect(pushStateSpy).not.toHaveBeenCalled();
+
+      window.history.replaceState(null, '', '/faq?topic=mx');
+      replaceStateSpy.mockClear();
+      pushStateSpy.mockClear();
+
+      expireUserSession(queryClient);
+      expect(window.location.pathname).toBe('/login');
+      expect(window.location.search).toBe('');
+      expect(pushStateSpy).not.toHaveBeenCalled();
+
+      window.history.replaceState(null, '', '/register?redirect=%2Fapp%2Fpricing');
+      replaceStateSpy.mockClear();
+      pushStateSpy.mockClear();
+
+      expireUserSession(queryClient);
+      expect(window.location.pathname).toBe('/register');
+      expect(window.location.search).toBe('?redirect=%2Fapp%2Fpricing');
+      expect(pushStateSpy).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, '', '/');
+      queryClient.clear();
+    }
+  });
+});
+
+describe('clearAdminQueryCache', () => {
+  afterEach(() => {
+    clearPendingGetRequests();
+    vi.restoreAllMocks();
+  });
+
+  it('removes all admin and DNS query caches while preserving personal workspace and public caches', () => {
+    const queryClient = createAppQueryClient();
+    // 管理端与 DNS 缓存（均须清除）
+    const adminKeys: ReadonlyArray<readonly unknown[]> = [
+      ['admin-stats'],
+      ['admin-orders', 'all', 1, 20],
+      ['admin-audit-logs', {}, '', 1, 20],
+      ['admin-billing-settings'],
+      ['admin-remote-inventory', 'outlook', 1, 20, null],
+      ['admin-remote-inventory-messages', 12, 1],
+      ['admin-remote-pools', 'outlook', 1],
+      ['users', 1, true, 1, 20, '', 'all', 'all', 'all'],
+      ['users', 2, 'api-keys', 1, 10, ''],
+      ['user-api-keys', 2],
+      ['dns-providers'],
+      ['dns-change-sets'],
+      ['dns-provider-zones', 9],
+      ['dns-provider-records', 9, 'zone-1', 'example.com'],
+      ['remote-inventory', 'outlook'],
+      ['remote-pools', 'gmail']
+    ];
+    // 个人工作台与公共缓存（均须保留）
+    const preservedKeys: ReadonlyArray<readonly unknown[]> = [
+      ['me'],
+      ['emails', 'box@example.test', 1, ''],
+      ['mailboxes', '', '', 1],
+      ['mailbox-stats', ''],
+      ['remote-connections', 'gmail'],
+      ['remote-connections', 'outlook'],
+      ['remote-connection-groups', 'gmail'],
+      ['remote-refresh-jobs', 'outlook'],
+      ['api-keys'],
+      ['webhooks', 1, 20],
+      ['share-links', 1, 20, '', 'all', 'all'],
+      ['domains-all'],
+      ['public-stats'],
+      ['install-status']
+    ];
+
+    for (const key of [...adminKeys, ...preservedKeys]) {
+      queryClient.setQueryData(key, { key });
+    }
+
+    clearAdminQueryCache(queryClient);
+
+    for (const key of adminKeys) {
+      expect(queryClient.getQueryData(key), `expected cleared: ${JSON.stringify(key)}`).toBeUndefined();
+    }
+    for (const key of preservedKeys) {
+      expect(queryClient.getQueryData(key), `expected preserved: ${JSON.stringify(key)}`).toEqual({ key });
+    }
+
     queryClient.clear();
   });
 });

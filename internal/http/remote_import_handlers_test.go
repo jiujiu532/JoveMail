@@ -726,7 +726,14 @@ func TestRemoteImportJobRootExemptAndAdminPlusFloor(t *testing.T) {
 	}
 
 	rootUser := &models.User{Email: "root@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
-	adminUser := &models.User{Email: "admin-floor@example.test", PasswordHash: "x", Role: models.UserRoleAdmin, IsRoot: false, Enabled: true}
+	adminUser := &models.User{
+		Email:            "admin-floor@example.test",
+		PasswordHash:     "x",
+		Role:             models.UserRoleAdmin,
+		AdminPermissions: models.AdminPermissions{models.AdminOverview},
+		IsRoot:           false,
+		Enabled:          true,
+	}
 	if err := handler.DB.Create(rootUser).Error; err != nil {
 		t.Fatal(err)
 	}

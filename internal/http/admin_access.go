@@ -143,7 +143,7 @@ func validateAccountChange(actor, target *models.User, input userPatchInput) err
 	if input.IsRoot != nil || input.Password != "" || (input.Email != "" && input.Email != target.Email) {
 		return errors.New("login credentials and site ownership cannot be changed here")
 	}
-	if input.Role != "" || input.AdminPermissions != nil {
+	if len(input.Role) > 0 || len(input.AdminPermissions) > 0 {
 		return errors.New("role and admin_permissions cannot be modified via PATCH; use PUT /api/admin/users/:id/authorization")
 	}
 	if !actor.IsSiteRoot() && (target.Role != models.UserRoleUser || input.Enabled == nil ||

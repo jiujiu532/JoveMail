@@ -42,7 +42,10 @@ func TestPurchaseBatchLimitsArePerOrderAndRespectOverrides(t *testing.T) {
 			t.Fatalf("batch was treated as consumable: %+v", err)
 		}
 	}
-	if err := db.Model(&user).Update("role", models.UserRoleAdmin).Error; err != nil {
+	if err := db.Model(&user).Select("Role", "AdminPermissions").Updates(models.User{
+		Role:             models.UserRoleAdmin,
+		AdminPermissions: models.AdminPermissions{models.AdminOrders},
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

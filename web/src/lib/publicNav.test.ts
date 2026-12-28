@@ -9,10 +9,19 @@ import {
   isPublicSpaPath,
   navigatePublic
 } from './publicNav';
+import {
+  clearPrivateSearchSlotsForUser,
+  readCurrentHistoryEntryKey,
+  readPrivateSearchKeyword,
+  setSearchPrivacyUserId,
+} from './searchPrivacy';
 
 describe('public nav', () => {
   afterEach(() => {
     window.history.replaceState(null, '', '/');
+    sessionStorage.clear();
+    clearPrivateSearchSlotsForUser();
+    setSearchPrivacyUserId(null);
     vi.restoreAllMocks();
   });
 
@@ -170,5 +179,64 @@ describe('public nav', () => {
     loginLink.remove();
     homeLink.remove();
     apiLink.remove();
+  });
+
+  it('T02-M2: never writes anon: slots while logged out, clears stale anon: slots on login, and binds absorbed search terms to exact replace/push entry keys', () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    // 1. 未登录态规范化旧 Hash 搜索链接：严禁写 anon: 槽，仅剥离明文保留 has_q=1
+    setSearchPrivacyUserId(null);
+    navigatePublic('/#/users?search=anon-secret');
+    expect(window.location.pathname).toBe('/admin/users');
+    expect(window.location.search).toBe('?has_q=1');
+    expect(window.location.href).not.toContain('anon-secret');
+    expect(Object.keys(sessionStorage).some((k) => k.includes(':anon:'))).toBe(false);
+
+    // 2. 登录确认有效账号时，自动清理任何历史残留的 anon: 槽
+    sessionStorage.setItem('jovemail.q7.search:anon:legacy-slot:/admin/users:search', 'stale-anon');
+    setSearchPrivacyUserId(88);
+    expect(Object.keys(sessionStorage).some((k) => k.includes(':anon:'))).toBe(false);
+
+    // 3. 已登录 push 模式：为新压栈历史项分配独立 entryKey 并写入对应槽位，避免错槽与孤儿键
+    window.history.replaceState({ jovemailEntryKey: 'origin-entry' }, '', '/app/dashboard');
+    navigatePublic('/#/users?search=pushed-secret');
+    const pushedKey = readCurrentHistoryEntryKey();
+    expect(pushedKey).toBeTruthy();
+    expect(pushedKey).not.toBe('origin-entry');
+    expect(window.location.pathname).toBe('/admin/users');
+    expect(window.location.search).toBe('?has_q=1');
+    expect(readPrivateSearchKeyword('/admin/users', 'search', pushedKey, 88)).toBe('pushed-secret');
+    expect(readPrivateSearchKeyword('/admin/users', 'search', 'origin-entry', 88)).toBeNull();
+    expect(Object.keys(sessionStorage)).toHaveLength(1);
+
+    // 4. 已登录 replace 模式：保留当前 entryKey 并将搜索词绑定到该槽
+    sessionStorage.clear();
+    window.history.replaceState({ jovemailEntryKey: 'replace-entry' }, '', '/app/dashboard');
+    navigatePublic('/#/users?search=replaced-secret', { replace: true });
+    expect(readCurrentHistoryEntryKey()).toBe('replace-entry');
+    expect(window.location.pathname).toBe('/admin/users');
+    expect(window.location.search).toBe('?has_q=1');
+    expect(readPrivateSearchKeyword('/admin/users', 'search', 'replace-entry', 88)).toBe('replaced-secret');
+
+    // 5. 已在 /admin/users?has_q=1 时再次 push 新明文搜索旧 Hash：即便 next === current 也不短路，
+    //    分配全新 entryKey 写入新搜索词并压栈，保留原历史项旧词且派发导航事件
+    const dispatched: string[] = [];
+    const onNav = (event: Event) => dispatched.push(event.type);
+    window.addEventListener(PUBLIC_NAV_EVENT, onNav);
+    const historyLengthBefore = window.history.length;
+    try {
+      expect(navigatePublic('/#/users?search=second-secret')).toBe(true);
+      const secondKey = readCurrentHistoryEntryKey();
+      expect(secondKey).toBeTruthy();
+      expect(secondKey).not.toBe('replace-entry');
+      expect(window.location.pathname).toBe('/admin/users');
+      expect(window.location.search).toBe('?has_q=1');
+      expect(window.history.length).toBeGreaterThanOrEqual(historyLengthBefore);
+      expect(readPrivateSearchKeyword('/admin/users', 'search', secondKey, 88)).toBe('second-secret');
+      expect(readPrivateSearchKeyword('/admin/users', 'search', 'replace-entry', 88)).toBe('replaced-secret');
+      expect(dispatched).toEqual([PUBLIC_NAV_EVENT]);
+    } finally {
+      window.removeEventListener(PUBLIC_NAV_EVENT, onNav);
+    }
   });
 });

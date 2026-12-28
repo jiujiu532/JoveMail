@@ -83,19 +83,14 @@ func (h *Handler) loadSession() gin.HandlerFunc {
 
 func (h *Handler) optionalAPIKey() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 未匹配路由也会经过全局中间件，交给 NoRoute 返回 404，不能扣调用额度。
-		if c.FullPath() == "" {
+		// 未匹配路由或非 API Key 授权平面一律忽略 X-API-Key，交给后续路由与鉴权处理，不消耗调用额度。
+		fullPath := c.FullPath()
+		if fullPath == "" {
 			c.Next()
 			return
 		}
-		// These paths are intentionally outside API-key automation. Ignore any
-		// X-API-Key header so public docs/share reads and Web Console session
-		// routes do not consume API-key quota or create APIUsageLog rows.
-		if strings.HasPrefix(c.FullPath(), "/api/batch-tasks") && c.FullPath() != batchResultsPath {
-			c.Next()
-			return
-		}
-		if unmeteredPath(c.FullPath()) || isPublicDocsPath(c.Request.URL.Path) || isPublicBrandIconPath(c.Request.URL.Path) || isPublicSharedPath(c.Request.URL.Path) || isSessionOnlyWebPath(c.Request.URL.Path) || isSessionOnlyManagementPath(c.Request.URL.Path) {
+		contract, declared := lookupRouteContract(c.Request.Method, fullPath)
+		if !declared || (contract.Auth != AuthModeSessionOrAPIKey && contract.Auth != AuthModeBatchTaskKey) {
 			c.Next()
 			return
 		}
@@ -116,113 +111,6 @@ func (h *Handler) optionalAPIKey() gin.HandlerFunc {
 		}
 		h.meteredRequest(c)
 	}
-}
-
-func isPublicBrandIconPath(path string) bool {
-	return path == "/api/brand-icon"
-}
-
-func isPublicDocsPath(path string) bool {
-	switch path {
-	case "/api/docs.md", "/api/skill.md", "/api/openapi.json", "/api/openapi.yaml":
-		return true
-	default:
-		return false
-	}
-}
-
-func isPublicSharedPath(path string) bool {
-	return strings.HasPrefix(path, "/api/shared/")
-}
-
-func isSessionOnlyStreamPath(path string) bool {
-	// SSE is browser-console realtime only. Automation should use Webhooks.
-	switch path {
-	case "/api/inbox-stream", "/api/notification-stream", "/api/announcement-stream":
-		return true
-	default:
-		return false
-	}
-}
-
-func isSessionOnlyNotificationPath(path string) bool {
-	return path == "/api/notifications" || strings.HasPrefix(path, "/api/notifications/")
-}
-
-func isSessionOnlyWebPath(path string) bool {
-	return isSessionOnlyStreamPath(path) ||
-		isSessionOnlyNotificationPath(path) ||
-		isSessionOnlyAnnouncementPath(path) ||
-		isSessionOnlyStatsPath(path) ||
-		isSessionOnlyMailPlanePath(path) ||
-		isSessionOnlyDomainPath(path) ||
-		isSessionOnlyVersionCheckPath(path) ||
-		isSessionOnlyCDKPath(path) ||
-		isSessionOnlyFeedbackPath(path) ||
-		isSessionOnlyDonateRewardPath(path)
-}
-
-func isSessionOnlyAnnouncementPath(path string) bool {
-	return path == "/api/announcements" || strings.HasPrefix(path, "/api/announcements/")
-}
-
-func isSessionOnlyStatsPath(path string) bool {
-	return path == "/api/stats/timeseries"
-}
-
-func isSessionOnlyMailPlanePath(path string) bool {
-	return path == "/api/mail-planes" || path == "/api/advanced-catalog" || path == "/api/advanced-catalog/purchase"
-}
-
-func isSessionOnlyDomainPath(path string) bool {
-	if path == "/api/domains/available" {
-		return false
-	}
-	return path == "/api/domains" || strings.HasPrefix(path, "/api/domains/")
-}
-
-func isSessionOnlyVersionCheckPath(path string) bool {
-	return path == "/api/version/check"
-}
-
-func isSessionOnlyCDKPath(path string) bool {
-	return path == "/api/cdk" || strings.HasPrefix(path, "/api/cdk/")
-}
-
-func isSessionOnlyFeedbackPath(path string) bool {
-	return path == "/api/feedback" || strings.HasPrefix(path, "/api/feedback/")
-}
-
-func isSessionOnlyDonateRewardPath(path string) bool {
-	return path == "/api/donate-rewards" || strings.HasPrefix(path, "/api/donate-rewards/")
-}
-
-func isSessionOnlyManagementPath(path string) bool {
-	for _, prefix := range []string{
-		"/api/webhooks",
-		"/api/share-links",
-		"/api/extractor-rules",
-		"/api/api-keys",
-		"/api/admin",
-		// DNS provider credentials stay on /api/dns-* (OpenAPI + AuthSession) but
-		// are admin-session gated. Ignore X-API-Key so non-admin 404s do not burn quota.
-		"/api/dns-providers",
-		"/api/dns-change-sets",
-		// Remote connection management is console-session only. Automation fetch
-		// stays on /api/remote-mail and must still consume API-key quota.
-		"/api/remote-connections",
-		// Legacy user-management paths no longer route, but stale clients should
-		// not burn API-key quota before receiving 404.
-		"/api/users",
-		"/api/user/",
-		"/api/auth",
-		"/api/oauth",
-	} {
-		if strings.HasPrefix(path, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 func (h *Handler) allowAPIKeyAuthAttempt(c *gin.Context) bool {

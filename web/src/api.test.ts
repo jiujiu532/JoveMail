@@ -8,12 +8,16 @@ import {
   CONTRACT_MISMATCH_EVENT,
   api,
   clearPendingGetRequests,
+  createContractMismatchError,
   isClientVersionMismatchError,
   isConsoleContractMismatched,
+  markConsoleContractMismatch,
   postJSON,
   putJSON,
-  resetConsoleContractMismatch
+  resetConsoleContractMismatch,
+  resolveQuotaUpgradeHref
 } from './api';
+import { useAppStore } from './store';
 
 function jsonResponse(body: unknown, init?: ResponseInit) {
   return new Response(JSON.stringify(body), {
@@ -179,5 +183,73 @@ describe('api', () => {
       // 失配后紧随其后的内部写均零网络发出。
       expect(fetchMock).toHaveBeenCalledTimes(callsBefore + 1);
     }
+  });
+
+  it('allows all anonymous auth/install and logout write paths during contract mismatch while blocking normal writes', async () => {
+    markConsoleContractMismatch({
+      clientVersion: CONSOLE_CONTRACT_VERSION,
+      serverVersion: '2025.0',
+      source: 'version_probe'
+    });
+
+    const exemptPaths = [
+      '/api/auth/logout',
+      '/api/auth/login',
+      '/api/auth/register',
+      '/api/auth/register/captcha',
+      '/api/auth/register/verify',
+      '/api/auth/passkeys/login/start',
+      '/api/auth/passkeys/login/finish',
+      '/api/install',
+      '/api/install/dns-check?retry=1'
+    ];
+    const fetchMock = vi.fn<Window['fetch']>(async () => jsonResponse({ success: true, data: { ok: true } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    for (const path of exemptPaths) {
+      await expect(postJSON<{ ok: boolean }>(path, {})).resolves.toEqual({ ok: true });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(exemptPaths.length);
+
+    await expect(postJSON('/api/user/profile', { nickname: 'blocked' })).rejects.toSatisfy(
+      (err: unknown) => isClientVersionMismatchError(err) && err.status === 409
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(exemptPaths.length);
+  });
+
+  it('localizes createContractMismatchError message for zh-CN and en-US', () => {
+    const prevLanguage = useAppStore.getState().language;
+    try {
+      useAppStore.setState({ language: 'zh-CN' });
+      const zhErr = createContractMismatchError();
+      expect(zhErr.status).toBe(409);
+      expect(zhErr.code).toBe(CLIENT_VERSION_MISMATCH_CODE);
+      expect(zhErr.message).toContain('控制台版本与服务端不匹配');
+
+      useAppStore.setState({ language: 'en-US' });
+      const enErr = createContractMismatchError();
+      expect(enErr.status).toBe(409);
+      expect(enErr.code).toBe(CLIENT_VERSION_MISMATCH_CODE);
+      expect(enErr.message).toContain('Client version mismatch');
+    } finally {
+      useAppStore.setState({ language: prevLanguage });
+    }
+  });
+
+  it('rejects protocol-relative, backslash, control-char, #// and external URLs in resolveQuotaUpgradeHref', () => {
+    expect(resolveQuotaUpgradeHref('//evil.com/phish')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('///evil.com/phish')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('  //evil.com  ')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('/\\evil.com')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('#//evil.com')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('/app/billing\r\nX-Injected: 1')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('/app/billing\u0000')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('/app/billing\u007f')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('https://evil.com/pricing')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('javascript:alert(1)')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('/app/billing')).toBe('/app/billing');
+    expect(resolveQuotaUpgradeHref('#/pricing')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('/#/pricing')).toBe('/app/pricing');
+    expect(resolveQuotaUpgradeHref('#/billing')).toBe('/#/billing');
   });
 });

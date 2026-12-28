@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import {
@@ -7,6 +7,7 @@ import {
   getConsoleContractMismatch,
   type ConsoleContractMismatchInfo,
   type InstallStatus,
+  type User,
 } from './api';
 import type { MeResponse } from './types';
 import { useText } from './locales';
@@ -16,7 +17,7 @@ import { notifySuccess } from './lib/feedback';
 import { resolveShareLocation } from './lib/legacyRouteAdapter';
 import { setMonitoringTag, setMonitoringUser } from './lib/monitoring';
 import { bindPublicSpaClicks } from './lib/publicNav';
-import { expireUserSession } from './lib/queryClient';
+import { clearAdminQueryCache, expireUserSession } from './lib/queryClient';
 import { AppRouteRuntimeProvider, type ReviewSelectionDraft } from './lib/routeRuntime';
 import { setSearchPrivacyUserId, syncSearchPrivacyUserIdQuietly } from './lib/searchPrivacy';
 import { syncThemeColorMeta } from './lib/theme';
@@ -42,6 +43,7 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
   const [contractMismatch, setContractMismatch] = useState<ConsoleContractMismatchInfo | null>(
     () => getConsoleContractMismatch()
   );
+  const contractBannerRef = useRef<HTMLDivElement | null>(null);
 
   // 仅读取低频外壳字段，避免后台计数更新触发整个路由壳层重绘
   const theme = useAppStore((state) => state.theme);
@@ -76,6 +78,8 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
     queryKey: ['me'],
     queryFn: () => api<MeResponse>('/api/auth/me'),
     retry: false,
+    // 仅在已登录态切回窗口时重新探测身份与权限，避免匿名访问公开/认证页时反复触发 401。
+    refetchOnWindowFocus: (query) => Boolean(query.state.data?.user),
     enabled: !isShareRoute,
   });
   const installStatus = useQuery({
@@ -103,6 +107,37 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
     window.addEventListener(CONTRACT_MISMATCH_EVENT, onMismatch);
     return () => window.removeEventListener(CONTRACT_MISMATCH_EVENT, onMismatch);
   }, []);
+
+  // 动态同步版本失配横幅实际高度到 CSS 变量，避免挤压或遮挡 .sidebar / .topbar 与桌面端 100dvh 锁高容器。
+  useLayoutEffect(() => {
+    const rootStyle = document.documentElement.style;
+    const bannerEl = contractMismatch ? contractBannerRef.current : null;
+    if (!bannerEl) {
+      rootStyle.setProperty('--contract-banner-height', '0px');
+      return;
+    }
+
+    const syncBannerHeight = () => {
+      const rectHeight = bannerEl.getBoundingClientRect().height;
+      const measured = rectHeight > 0 ? rectHeight : bannerEl.offsetHeight;
+      rootStyle.setProperty('--contract-banner-height', `${Math.ceil(measured)}px`);
+    };
+
+    syncBannerHeight();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncBannerHeight);
+      observer.observe(bannerEl);
+    }
+    window.addEventListener('resize', syncBannerHeight);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', syncBannerHeight);
+      rootStyle.setProperty('--contract-banner-height', '0px');
+    };
+  }, [contractMismatch, language]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -176,6 +211,24 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
     syncSearchPrivacyUserIdQuietly(user?.id ?? null);
   }
 
+  const prevAuthzRef = useRef<UserAuthzSnapshot | null>(null);
+  // 兜底事件流断连场景：同账号发生降级、权限收缩或 authz_revision 变更时立即移除管理端缓存。
+  useLayoutEffect(() => {
+    if (!user) {
+      if (prevAuthzRef.current !== null) {
+        clearAdminQueryCache(queryClient);
+        prevAuthzRef.current = null;
+      }
+      return;
+    }
+    const next = buildUserAuthzSnapshot(user);
+    const prev = prevAuthzRef.current;
+    if (prev && shouldClearAdminCacheOnAuthzChange(prev, next)) {
+      clearAdminQueryCache(queryClient);
+    }
+    prevAuthzRef.current = next;
+  }, [queryClient, user]);
+
   useLayoutEffect(() => {
     if (bootLoading) return;
     setSearchPrivacyUserId(user?.id ?? null);
@@ -222,9 +275,10 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
     <AppRouteRuntimeProvider value={runtimeValue}>
       {contractMismatch && (
         <div
+          ref={contractBannerRef}
           role="alert"
           data-contract-mismatch="true"
-          className="fixed inset-x-0 top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/40 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 shadow-sm dark:bg-amber-950/95 dark:text-amber-100"
+          className="sticky top-0 z-[80] flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/40 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 shadow-sm dark:bg-amber-950/95 dark:text-amber-100"
         >
           <span>
             {language === 'zh-CN'
@@ -305,4 +359,41 @@ function oauthProviderDisplayName(provider: string) {
   if (provider === 'github') return 'GitHub';
   if (provider === 'linuxdo') return 'Linux.do';
   return provider;
+}
+
+type UserAuthzSnapshot = {
+  id: number;
+  role: User['role'];
+  isRoot: boolean;
+  enabled: boolean;
+  authzRevision: number | undefined;
+  permissions: string[];
+  signature: string;
+};
+
+function buildUserAuthzSnapshot(user: User): UserAuthzSnapshot {
+  const permissions = Array.from(new Set(user.admin_permissions ?? [])).sort();
+  const isRoot = Boolean(user.is_root);
+  const authzRevision = user.authz_revision;
+  return {
+    id: user.id,
+    role: user.role,
+    isRoot,
+    enabled: user.enabled !== false,
+    authzRevision,
+    permissions,
+    signature: `${user.id}|${user.role}|${isRoot ? '1' : '0'}|${authzRevision ?? ''}|${permissions.join(',')}`
+  };
+}
+
+function shouldClearAdminCacheOnAuthzChange(prev: UserAuthzSnapshot, next: UserAuthzSnapshot): boolean {
+  if (prev.id !== next.id) return true;
+  if (prev.signature === next.signature && prev.enabled === next.enabled) return false;
+  const demoted =
+    (prev.role === 'admin' && next.role !== 'admin') ||
+    (prev.isRoot && !next.isRoot) ||
+    (prev.enabled && !next.enabled);
+  const permissionShrunk = prev.permissions.some((permission) => !next.permissions.includes(permission));
+  const revisionChanged = prev.authzRevision !== next.authzRevision;
+  return demoted || permissionShrunk || revisionChanged;
 }

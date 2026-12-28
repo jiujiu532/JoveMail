@@ -363,18 +363,21 @@ export function WebhooksFeature() {
               bulkDeletePending={bulkDelete.isPending}
               bulkActionPending={bulkToggle.isPending || bulkTest.isPending}
               onRequestBulkEnable={(targets) => {
-                if (targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
+                if (scopeActionsPaused || targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
                 bulkToggle.mutate({ targets, enabled: true });
               }}
               onRequestBulkDisable={(targets) => {
-                if (targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
+                if (scopeActionsPaused || targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
                 bulkToggle.mutate({ targets, enabled: false });
               }}
               onRequestBulkTest={(targets) => {
-                if (targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
+                if (scopeActionsPaused || targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
                 bulkTest.mutate(targets);
               }}
-              onRequestBulkDelete={() => setBulkDeleteOpen(true)}
+              onRequestBulkDelete={() => {
+                if (scopeActionsPaused) return;
+                setBulkDeleteOpen(true);
+              }}
               onToggleEnabled={(endpoint) => {
                 void runWithEndpointPending(endpoint, 'toggle', () => toggle.mutateAsync(endpoint));
               }}
@@ -447,8 +450,12 @@ export function WebhooksFeature() {
         danger
         confirmText={text.common.delete}
         cancelText={text.common.cancel}
+        confirmDisabled={selectedIds.length === 0 || scopeActionsPaused}
         confirmLoading={bulkDelete.isPending}
-        onConfirm={() => bulkDelete.mutate(selectedIds)}
+        onConfirm={() => {
+          if (scopeActionsPaused || selectedIds.length === 0) return;
+          bulkDelete.mutate(selectedIds);
+        }}
         onCancel={() => setBulkDeleteOpen(false)}
       />
       <ConfirmModal

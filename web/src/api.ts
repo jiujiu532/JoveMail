@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import { navigatePublic } from './lib/publicNav';
 import { currentText } from './locales';
 import type zhCN from './locales/zh-CN';
+import { useAppStore } from './store';
 
 type LocaleText = typeof zhCN;
 
@@ -860,14 +861,31 @@ function stripQueryAndHash(path: string): string {
   return path.split(/[?#]/, 1)[0];
 }
 
+// 与后端 route_registry.go 中 RequireConsoleContract: false 的写路径严格对齐，
+// 避免版本失配时锁死登录、注册、通行密钥、安装向导或退出登录。
+const CONTRACT_MISMATCH_EXEMPT_WRITE_PATHS = new Set([
+  '/api/auth/logout',
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/register/captcha',
+  '/api/auth/register/verify',
+  '/api/auth/passkeys/login/start',
+  '/api/auth/passkeys/login/finish',
+  '/api/install',
+  '/api/install/dns-check'
+]);
+
 function isContractMismatchExemptWritePath(path: string): boolean {
-  const normalized = stripQueryAndHash(path);
-  return normalized === '/api/auth/logout';
+  const normalized = stripQueryAndHash(path).replace(/\/+$/, '');
+  return CONTRACT_MISMATCH_EXEMPT_WRITE_PATHS.has(normalized);
 }
 
 export function createContractMismatchError(): ApiError {
+  const isZh = useAppStore.getState().language === 'zh-CN';
   return new ApiError(
-    'Client version mismatch. Please refresh the page to continue.',
+    isZh
+      ? '控制台版本与服务端不匹配，已暂停写入以保护本地草稿，请手动刷新页面后再继续。'
+      : 'Client version mismatch. Please refresh the page to continue.',
     409,
     {
       httpStatus: 409,
@@ -1051,13 +1069,31 @@ export function resolveQuotaUpgradeHref(rawUrl?: string): string {
   if (!trimmed || trimmed === '#/pricing' || trimmed === '/#/pricing' || trimmed === '/app/pricing') {
     return '/app/pricing';
   }
-  if (trimmed.startsWith('#/')) {
-    return `/${trimmed}`;
+  // 拒绝控制字符与反斜杠，避免浏览器将 `/\evil.com` 等折叠为跨站跳转。
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\\]/.test(trimmed)) {
+    return '/app/pricing';
   }
-  if (trimmed.startsWith('/')) {
-    return trimmed;
+
+  let candidate: string | null = null;
+  if (trimmed.startsWith('#/') && !trimmed.startsWith('#//')) {
+    candidate = `/${trimmed}`;
+  } else if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    candidate = trimmed;
   }
-  return '/app/pricing';
+  if (!candidate) {
+    return '/app/pricing';
+  }
+
+  try {
+    const parsed = new URL(candidate, 'https://jovemail.invalid');
+    if (parsed.origin !== 'https://jovemail.invalid') {
+      return '/app/pricing';
+    }
+    return candidate;
+  } catch {
+    return '/app/pricing';
+  }
 }
 
 function notifyQuotaExhausted(info: QuotaExhaustedInfo) {

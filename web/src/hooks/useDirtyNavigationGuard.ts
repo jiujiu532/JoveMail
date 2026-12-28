@@ -35,9 +35,14 @@ function canonicalRouteIdentity(url: URL, runtimeHashChange = false): string {
       return legacy.pathname;
     }
   }
-  const consoleLoc = consoleLocation(url);
-  if (consoleLoc && !consoleLoc.unknown) {
-    return pageToStandardPath(consoleLoc.page);
+  // 仅在站点根 `/` 的无斜线旧控制台片段（如 `/#orders`）才通过 consoleLocation 折算；
+  // 标准子路径（如 D01-D04 `/app/batch-review/new`、`/admin/dns-providers/9`）保留自身规范 pathname，
+  // 防止离页返回主列表时被错误折叠成「同页」。
+  if (pathname === '/') {
+    const consoleLoc = consoleLocation(url);
+    if (consoleLoc && !consoleLoc.unknown) {
+      return pageToStandardPath(consoleLoc.page);
+    }
   }
   return pathname;
 }
@@ -49,6 +54,8 @@ function isRuntimeLegacyHashMutation(fromUrl: URL, toUrl: URL): boolean {
     toUrl.hash !== fromUrl.hash
   );
 }
+
+const APPROVED_IDENTITY_TTL_MS = 500;
 
 export function useDirtyNavigationGuard(enabled: boolean, message: string) {
   useLayoutEffect(() => {
@@ -62,8 +69,26 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
     let restoringTargetHref = '';
     let restoringNeedsHashChange = false;
     let restoringClearTimer: number | null = null;
-    // 经由 `jovemail:before-page-change` 或 `popstate` 已确认放行的规范目标身份（消费一次），防止双弹窗
+    // 经由 `jovemail:before-page-change` 或 `popstate` 已确认放行的规范目标身份（消费一次且限期自动失效），
+    // 既防止同步双弹窗，又避免异步离页（如登出接口失败）未卸载时永久豁免后续确认。
     let approvedIdentity: string | null = null;
+    let approvedClearTimer: number | null = null;
+
+    const clearApproved = () => {
+      approvedIdentity = null;
+      if (approvedClearTimer !== null) {
+        window.clearTimeout(approvedClearTimer);
+        approvedClearTimer = null;
+      }
+    };
+
+    const approveIdentity = (identity: string) => {
+      clearApproved();
+      approvedIdentity = identity;
+      approvedClearTimer = window.setTimeout(() => {
+        clearApproved();
+      }, APPROVED_IDENTITY_TTL_MS);
+    };
 
     const clearRestoring = () => {
       restoring = false;
@@ -119,7 +144,7 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
         return true;
       }
       if (approvedIdentity && approvedIdentity === toId) {
-        approvedIdentity = null;
+        clearApproved();
         if (options.rememberLastUrl) lastUrl = toUrl;
         return true;
       }
@@ -130,8 +155,12 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
 
     // 真实 TanStack Router 运行期：仅在 router 真正提交新位置后更新 lastUrl 与历史长度基线
     const unsubscribeRouter = routerBridge?.history.subscribe(({ location }) => {
-      lastUrl = new URL(location.href, window.location.origin);
+      const committedUrl = new URL(location.href, window.location.origin);
+      lastUrl = committedUrl;
       lastHistoryLength = window.history.length;
+      if (approvedIdentity && normalizePathname(committedUrl.pathname) === approvedIdentity) {
+        clearApproved();
+      }
     });
 
     // 接入 router.history.block，直接比较 currentLocation 与 nextLocation，彻底拦住 Back/Forward/<Link>/navigate
@@ -148,7 +177,7 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
               rememberLastUrl: false,
             });
             if (allowed && runtimeHashChange) {
-              approvedIdentity = canonicalRouteIdentity(nextUrl, true);
+              approveIdentity(canonicalRouteIdentity(nextUrl, true));
             }
             return !allowed;
           },
@@ -217,7 +246,7 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
           }
           event.stopImmediatePropagation();
           if (confirmBetween(fromUrl, nextUrl, { runtimeHashChange: true, rememberLastUrl: false })) {
-            approvedIdentity = canonicalRouteIdentity(nextUrl, true);
+            approveIdentity(canonicalRouteIdentity(nextUrl, true));
             return;
           }
           rollbackRuntimeHashMutation(fromUrl, routerBridge.history.location.state, true);
@@ -226,7 +255,7 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
 
         if (confirmBetween(fromUrl, nextUrl, { runtimeHashChange: isHashChange, rememberLastUrl: false })) {
           if (request || isHashChange) {
-            approvedIdentity = canonicalRouteIdentity(nextUrl, isHashChange);
+            approveIdentity(canonicalRouteIdentity(nextUrl, isHashChange));
           }
           return;
         }
@@ -279,6 +308,7 @@ export function useDirtyNavigationGuard(enabled: boolean, message: string) {
     for (const type of events) window.addEventListener(type, handleNavigation, true);
 
     return () => {
+      clearApproved();
       clearRestoring();
       unblockRouter?.();
       unsubscribeRouter?.();

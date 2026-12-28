@@ -138,6 +138,15 @@ func assertRouterSPABoundaries(t *testing.T, router http.Handler, wantIndex, wan
 			t.Fatalf("GET /assets/nonexistent.js fell back to SPA index HTML")
 		}
 	})
+	t.Run("missing_asset_post_hits_noroute_404", func(t *testing.T) {
+		postAssetRec := doRequest(router, http.MethodPost, "/assets/nonexistent.js")
+		if postAssetRec.Code != http.StatusNotFound {
+			t.Fatalf("POST /assets/nonexistent.js status=%d, want 404; body=%q", postAssetRec.Code, postAssetRec.Body.String())
+		}
+		if strings.Contains(postAssetRec.Body.String(), wantIndex) || strings.Contains(strings.ToLower(postAssetRec.Header().Get("Content-Type")), "text/html") {
+			t.Fatalf("POST /assets/nonexistent.js fell back to SPA HTML: content-type=%q body=%q", postAssetRec.Header().Get("Content-Type"), postAssetRec.Body.String())
+		}
+	})
 
 	staticRec := doRequest(router, http.MethodGet, "/brand-logo.svg")
 	if staticRec.Code != http.StatusOK || !strings.Contains(staticRec.Body.String(), wantStatic) {
@@ -191,6 +200,72 @@ func assertRouterSPABoundaries(t *testing.T, router http.Handler, wantIndex, wan
 	}
 	if callbackRec.Code == http.StatusNotFound {
 		t.Fatalf("GET /api/callbacks/payments/epay unexpectedly returned 404: %s", callbackRec.Body.String())
+	}
+}
+
+// TestRouterSPAAssetsNoRoute404WithoutAssetsDir 在无 assets 子目录的磁盘与嵌入式模式下，
+// 真实命中 NoRoute 的 /assets/ 404 分支，验证缺失资产不回退 SPA HTML。
+func TestRouterSPAAssetsNoRoute404WithoutAssetsDir(t *testing.T) {
+	t.Run("disk_mode_without_assets_dir", func(t *testing.T) {
+		dist := t.TempDir()
+		writeTestFile(t, filepath.Join(dist, "index.html"), "<!doctype html><html><body>no-assets-disk-index</body></html>")
+
+		router := NewRouter(&Handler{
+			DB: billingHTTPTestDB(t),
+			Config: config.Config{
+				DevMode:       true,
+				PublicBaseURL: "https://mail.example.com",
+				FrontendDist:  dist,
+			},
+		})
+		if routeRegistered(router, http.MethodGet, "/assets/*filepath") {
+			t.Fatal("disk mode without assets dir must not register StaticFS /assets/*filepath")
+		}
+		assertNoAssetsDirNoRoute404(t, router, "no-assets-disk-index")
+	})
+
+	t.Run("embedded_mode_without_assets_dir", func(t *testing.T) {
+		embedded := fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<!doctype html><html><body>no-assets-embedded-index</body></html>")},
+		}
+		router := NewRouter(&Handler{
+			DB: billingHTTPTestDB(t),
+			Config: config.Config{
+				DevMode:       true,
+				PublicBaseURL: "https://mail.example.com",
+				FrontendDist:  filepath.Join(t.TempDir(), "nonexistent-dist"),
+			},
+		})
+		if _, hasEmbedded := frontend.Embedded(); hasEmbedded {
+			t.Skip("binary built with embed_frontend tag; skipping synthetic fstest embedded mount")
+		}
+		if !mountFrontendFS(router, embedded) {
+			t.Fatal("mountFrontendFS returned false for valid embedded FS without assets dir")
+		}
+		if routeRegistered(router, http.MethodGet, "/assets/*filepath") {
+			t.Fatal("embedded mode without assets dir must not register StaticFS /assets/*filepath")
+		}
+		assertNoAssetsDirNoRoute404(t, router, "no-assets-embedded-index")
+	})
+}
+
+func assertNoAssetsDirNoRoute404(t *testing.T, router http.Handler, wantIndex string) {
+	t.Helper()
+
+	// 先确认 SPA 首页仍走 NoRoute 返回 200，避免因前端未挂载导致的伪通过。
+	indexRec := doRequest(router, http.MethodGet, "/")
+	if indexRec.Code != http.StatusOK || !strings.Contains(indexRec.Body.String(), wantIndex) {
+		t.Fatalf("GET / status=%d body=%q, want 200 SPA index %q", indexRec.Code, indexRec.Body.String(), wantIndex)
+	}
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		rec := doRequest(router, method, "/assets/nonexistent.js")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s /assets/nonexistent.js status=%d, want 404; body=%q", method, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), wantIndex) || strings.Contains(strings.ToLower(rec.Header().Get("Content-Type")), "text/html") {
+			t.Fatalf("%s /assets/nonexistent.js fell back to SPA HTML: content-type=%q body=%q", method, rec.Header().Get("Content-Type"), rec.Body.String())
+		}
 	}
 }
 

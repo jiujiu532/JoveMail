@@ -9,6 +9,7 @@ import {
 } from './api';
 import App from './App';
 import { createAppQueryClient } from './lib/queryClient';
+import { navigateViaRouter } from './lib/routerBridge';
 import { clearPrivateSearchSlotsForUser, setSearchPrivacyUserId } from './lib/searchPrivacy';
 import { useAppStore } from './store';
 
@@ -565,5 +566,134 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
     });
     await waitFor(() => (window.location.pathname === '/app/batch-review/new' ? true : null));
     expect(window.location.pathname).toBe('/app/batch-review/new');
+  });
+
+  it('T02-M1/T02-H1: disables row checkboxes on AdminDomainsPage during scope pause while keeping WebhooksTable single-row controls enabled', async () => {
+    const rootUser = makeUser({ id: 55, role: 'admin', is_root: true });
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requests.push({ method: init?.method || 'GET', url });
+      if (url.includes('/api/auth/me')) return ok({ installed: true, user: rootUser });
+      if (url.includes('/api/install/status')) return ok({ installed: true });
+      if (url.includes('/api/version')) return ok({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      if (url.includes('/api/user/onboarding')) return ok({ enabled: false });
+      if (url.includes('/api/mail-planes')) return ok({ domain_enabled: true, advanced_enabled: true });
+      if (url.includes('/api/admin/stats')) {
+        return ok({ total_domains: 40, verified_domains: 40, failed_domains: 0, stale_domains: 0 });
+      }
+      if (url.includes('/api/admin/domain-health')) {
+        return ok({
+          items: [
+            {
+              id: 201,
+              domain: 'alpha.example.com',
+              mode: 'public',
+              active: true,
+              severity: 'ok',
+              mx_status: 'verified',
+              mailbox_count: 3,
+              message_count: 10,
+              created_at: '2026-01-01T00:00:00Z',
+            },
+          ],
+          total: 40,
+          page: 1,
+          page_size: 20,
+          total_pages: 2,
+        });
+      }
+      if (url.includes('/api/webhooks')) {
+        return ok({
+          items: [
+            {
+              id: 301,
+              name: 'Hook Alpha',
+              url: 'https://example.test/hook',
+              scope: 'all',
+              enabled: true,
+              failure_count: 0,
+              created_at: '2026-01-01T00:00:00Z',
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 10,
+          total_pages: 1,
+        });
+      }
+      return ok({});
+    });
+
+    // 1. AdminDomainsPage 缺词暂停态：全选与行级复选框均禁用，且翻页不抹掉 has_q=1
+    await mountAt('/admin/domains/health?has_q=1');
+    const rowCheckbox = await waitFor(() =>
+      container.querySelector<HTMLInputElement>('input[aria-label="选择域名 alpha.example.com"]')
+    );
+    expect(rowCheckbox.disabled).toBe(true);
+    const nextPageBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.getAttribute('aria-label')?.includes('下一页') || btn.textContent?.includes('下一页')
+    );
+    expect(nextPageBtn).toBeDefined();
+    await act(async () => {
+      nextPageBtn!.click();
+    });
+    await waitFor(() => (window.location.search.includes('healthPage=2') ? true : null));
+    expect(window.location.search).toContain('has_q=1');
+    expect(container.querySelector('[data-search-scope-notice="true"]')).not.toBeNull();
+    expect(rowCheckbox.disabled).toBe(true);
+
+    // 2. WebhooksTable 缺词暂停态：仅禁用勾选与批量动作，不误禁单行开关、编辑、测试、轮换与删除
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mountAt('/app/webhooks?has_q=1');
+    const hookRowCheckbox = await waitFor(() =>
+      container.querySelector<HTMLInputElement>('input[aria-label="选择 Webhook Hook Alpha"]')
+    );
+    expect(hookRowCheckbox.disabled).toBe(true);
+    const hookSelectAll = container.querySelector<HTMLInputElement>('input[aria-label="全选 Webhook 端点"]')!;
+    expect(hookSelectAll.disabled).toBe(true);
+
+    const rowSwitch = container.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+    expect(rowSwitch.disabled).toBe(false);
+    const actionBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('.table-actions button'));
+    expect(actionBtns.length).toBeGreaterThanOrEqual(4);
+    expect(actionBtns.every((btn) => !btn.disabled)).toBe(true);
+
+    // 3. WebhooksFeature 批量删除确认弹窗已打开后进入缺词暂停态：确认按钮必须禁用，点击不得发起 DELETE 请求
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mountAt('/app/webhooks');
+    const selectableCheckbox = await waitFor(() =>
+      container.querySelector<HTMLInputElement>('input[aria-label="选择 Webhook Hook Alpha"]')
+    );
+    expect(selectableCheckbox.disabled).toBe(false);
+    await act(async () => {
+      selectableCheckbox.click();
+    });
+    const dockDeleteBtn = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>('.bulk-dock-btn.is-danger')
+    );
+    await act(async () => {
+      dockDeleteBtn.click();
+    });
+    const confirmDialog = await waitFor(() =>
+      document.body.querySelector<HTMLElement>('[role="alertdialog"]')
+    );
+    const confirmBtn = confirmDialog.querySelector<HTMLButtonElement>('.confirm-dialog-btn.btn-danger')!;
+    expect(confirmBtn.disabled).toBe(false);
+
+    // 弹窗开启期间 URL 进入缺词暂停态（/app/webhooks?has_q=1）-> 立即禁用确认按钮并阻断批量删除
+    await act(async () => {
+      navigateViaRouter('/app/webhooks?has_q=1', { replace: true, ignoreBlocker: true });
+    });
+    await waitFor(() => (confirmBtn.disabled ? true : null));
+    expect(confirmBtn.disabled).toBe(true);
+
+    const deleteCountBefore = requests.filter((r) => r.method === 'DELETE' && r.url.includes('/api/webhooks/')).length;
+    await act(async () => {
+      confirmBtn.click();
+    });
+    const deleteCountAfter = requests.filter((r) => r.method === 'DELETE' && r.url.includes('/api/webhooks/')).length;
+    expect(deleteCountAfter).toBe(deleteCountBefore);
   });
 });

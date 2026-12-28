@@ -211,8 +211,9 @@ const safeAwayIncrement = (value: number | null | undefined) => {
   return Math.floor(value);
 };
 
-// 仅更新目标视角的落点，页面和记忆在同一次状态变更中生效。
-function pageState(page: Page) {
+// 仅更新目标视角的落点，页面和记忆在同一次状态变更中生效；updateLastPage=false 时仅更新当前投影页。
+function pageState(page: Page, updateLastPage = true) {
+  if (!updateLastPage) return { page };
   return isAdminConsolePage(page) ? { page, lastAdminPage: page } : { page, lastWorkspacePage: page };
 }
 
@@ -220,9 +221,15 @@ function pageState(page: Page) {
  * 供 TanStack Router 单向同步当前路由到 Zustand 投影状态。
  * 绝不反写浏览器 URL 或 Hash，确保位置所有权唯一归属路由器。
  */
-export function syncProjectedPageFromRoute(page: Page): void {
-  if (useAppStore.getState().page !== page) {
-    useAppStore.setState(pageState(page));
+export function syncProjectedPageFromRoute(
+  page: Page,
+  options?: { updateLastPage?: boolean }
+): void {
+  const updateLastPage = options?.updateLastPage ?? true;
+  const current = useAppStore.getState();
+  const lastKey = isAdminConsolePage(page) ? 'lastAdminPage' : 'lastWorkspacePage';
+  if (current.page !== page || (updateLastPage && current[lastKey] !== page)) {
+    useAppStore.setState(pageState(page, updateLastPage));
   }
 }
 
@@ -240,20 +247,30 @@ export const useAppStore = create<AppState>((set, get) => ({
   awayAnnouncementCount: 0,
   setPage: (page) => {
     const targetPath = pageToStandardPath(page);
+    const routerBridge = typeof window !== 'undefined' ? getAppRouterBridge() : null;
+    const currentPath =
+      typeof window !== 'undefined'
+        ? normalizePathname(
+            routerBridge ? routerBridge.history.location.pathname : window.location.pathname
+          )
+        : targetPath;
     // 先走草稿离页守卫，取消时保持 URL、路由与 store 状态一致，严禁写旧 Hash
-    const pathDiffers =
-      typeof window !== 'undefined' &&
-      normalizePathname(window.location.pathname) !== targetPath;
+    const pathDiffers = typeof window !== 'undefined' && currentPath !== targetPath;
     if (typeof window !== 'undefined' && (get().page !== page || pathDiffers)) {
       if (!requestPageChange(targetPath)) return;
     }
+    const hasRouter = Boolean(routerBridge);
     if (typeof window !== 'undefined') {
-      const hasRouter = Boolean(getAppRouterBridge());
       if (!hasRouter) trackHistoryPosition();
       navigateViaRouter(targetPath, { ignoreBlocker: true });
       if (!hasRouter) trackHistoryPosition();
     }
-    if (get().page !== page) set(pageState(page));
+    // T02-M3：真实路由器激活且目标为管理页时不提前抢写 lastAdminPage，交由通过权限校验的 _admin.tsx 同步写回
+    const updateLastPage = !(hasRouter && isAdminConsolePage(page));
+    const lastKey = isAdminConsolePage(page) ? 'lastAdminPage' : 'lastWorkspacePage';
+    if (get().page !== page || (updateLastPage && get()[lastKey] !== page)) {
+      set(pageState(page, updateLastPage));
+    }
   },
   switchConsoleMode: (mode) => {
     const { setPage, lastWorkspacePage, lastAdminPage } = get();

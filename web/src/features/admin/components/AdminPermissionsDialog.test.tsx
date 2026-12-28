@@ -62,10 +62,20 @@ describe('AdminPermissionsDialog', () => {
     vi.unstubAllGlobals();
   });
 
-  function render(actor: User, target: User) {
+  function render(
+    actor: User,
+    target: User,
+    options?: { onReloadTarget?: () => Promise<User | null | void> }
+  ) {
     act(() => root.render(
       <QueryClientProvider client={client}>
-        <AdminPermissionsDialog actor={actor} target={target} onClose={vi.fn()} onSaved={onSaved} />
+        <AdminPermissionsDialog
+          actor={actor}
+          target={target}
+          onClose={vi.fn()}
+          onSaved={onSaved}
+          onReloadTarget={options?.onReloadTarget}
+        />
       </QueryClientProvider>
     ));
   }
@@ -140,15 +150,25 @@ describe('AdminPermissionsDialog', () => {
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
-  it('preserves the draft and reports revision conflict on 409', async () => {
+  it('invalidates users, blocks stale revision resubmission, and reloads latest state on 409 VERSION_CONFLICT', async () => {
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    const latestMember: User = {
+      ...member,
+      role: 'admin',
+      authz_revision: 6,
+      admin_permissions: ['orders']
+    };
+    const onReloadTarget = vi.fn(async () => latestMember);
+
     request
       .mockResolvedValueOnce(Response.json({ success: false, error: 'authorization changed, reload before editing', code: 'VERSION_CONFLICT' }, { status: 409 }))
       .mockResolvedValueOnce(Response.json({ success: true, data: {} }));
-    render(owner, member);
+    render(owner, member, { onReloadTarget });
+
     const audit = switchByLabel('审计日志')!;
     act(() => audit.click());
 
-    const expected = {
+    expect(await submit()).toEqual({
       path: '/api/admin/users/2/authorization',
       method: 'PUT',
       contractHeader: CONSOLE_CONTRACT_VERSION,
@@ -158,14 +178,149 @@ describe('AdminPermissionsDialog', () => {
         expected_authz_revision: 5,
         confirm_demote: false
       }
-    };
-    expect(await submit()).toEqual(expected);
+    });
+
+    // 冲突后立即失效 ['users']，保留草稿，禁用旧修订号直接重提，并展示重载按钮。
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['users'] });
     const alert = document.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('修订号冲突');
     expect(audit.getAttribute('aria-checked')).toBe('true');
+    expect(save().disabled).toBe(true);
     expect(onSaved).not.toHaveBeenCalled();
 
-    expect(await submit()).toEqual(expected);
+    // 尝试再次点击保存按钮或触发 submit，零新增网络请求。
+    await act(async () => save().click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(request).toHaveBeenCalledTimes(1);
+
+    // 点击「重新加载最新状态」后，同步最新权限与修订号并重置错误态。
+    const reloadBtn = document.querySelector<HTMLButtonElement>('[data-reload-target="true"]')!;
+    expect(reloadBtn).not.toBeNull();
+    expect(reloadBtn.textContent).toContain('重新加载最新状态');
+
+    await act(async () => reloadBtn.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(onReloadTarget).toHaveBeenCalledOnce();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(switchByLabel('订单审核')?.getAttribute('aria-checked')).toBe('true');
+    expect(switchByLabel('审计日志')?.getAttribute('aria-checked')).toBe('false');
+    expect(save().disabled).toBe(true);
+
+    // 核对最新状态后增勾审计日志，携带新修订号 6 提交成功。
+    act(() => switchByLabel('审计日志')!.click());
+    expect(save().disabled).toBe(false);
+    expect(await submit()).toEqual({
+      path: '/api/admin/users/2/authorization',
+      method: 'PUT',
+      contractHeader: CONSOLE_CONTRACT_VERSION,
+      body: {
+        role: 'admin',
+        admin_permissions: ['orders', 'audit'],
+        expected_authz_revision: 6,
+        confirm_demote: false
+      }
+    });
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('distinguishes non-VERSION_CONFLICT 409 from revision conflict and keeps submit retryable', async () => {
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    request
+      .mockResolvedValueOnce(Response.json({ success: false, error: 'account locked', code: 'ACCOUNT_LOCKED' }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: {} }));
+    render(owner, member);
+
+    const audit = switchByLabel('审计日志')!;
+    act(() => audit.click());
+    await submit();
+
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).not.toContain('修订号冲突');
+    expect(document.querySelector('[data-reload-target="true"]')).toBeNull();
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['users'] });
+    expect(save().disabled).toBe(false);
+
+    await submit();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('syncs updated target prop when reloading without onReloadTarget callback and handles missing/failed reload', async () => {
+    request
+      .mockResolvedValueOnce(Response.json({ success: false, error: 'stale', code: 'VERSION_CONFLICT' }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: {} }));
+    render(owner, member);
+    act(() => switchByLabel('审计日志')!.click());
+    await submit();
+    expect(save().disabled).toBe(true);
+
+    // 父组件刷新列表传入新修订号，但弹窗在用户未点击重载前仍保留冲突告警与草稿不闪丢。
+    const refreshedMember: User = { ...member, authz_revision: 7, admin_permissions: [] };
+    render(owner, refreshedMember);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('修订号冲突');
+    expect(save().disabled).toBe(true);
+
+    // 用户点击「重新加载最新状态」后吃进最新 prop 修订号 7 并允许重新勾选保存。
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-reload-target="true"]')!.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+
+    act(() => switchByLabel('审计日志')!.click());
+    expect(await submit()).toEqual({
+      path: '/api/admin/users/2/authorization',
+      method: 'PUT',
+      contractHeader: CONSOLE_CONTRACT_VERSION,
+      body: {
+        role: 'admin',
+        admin_permissions: ['audit'],
+        expected_authz_revision: 7,
+        confirm_demote: false
+      }
+    });
+    expect(onSaved).toHaveBeenCalledOnce();
+
+    // 当 onReloadTarget 返回 null 时，提示账号不存在且保持禁止提交旧修订号。
+    onSaved.mockReset();
+    request.mockReset();
+    request.mockResolvedValueOnce(Response.json({ success: false, error: 'stale', code: 'VERSION_CONFLICT' }, { status: 409 }));
+    render(owner, { ...member, id: 9, authz_revision: 4 }, { onReloadTarget: async () => null });
+    act(() => switchByLabel('审计日志')!.click());
+    await submit();
+    expect(save().disabled).toBe(true);
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-reload-target="true"]')!.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('未找到该账号的最新状态');
+    expect(save().disabled).toBe(true);
+  });
+
+  it('silently syncs latest target snapshot for an untouched regular user dialog, but preserves draft once edited', async () => {
+    request.mockResolvedValueOnce(Response.json({ success: true, data: {} }));
+    render(owner, { ...member, enabled: false, email_verified: false, authz_revision: 5 });
+    expect(switchByLabel('审计日志')).toBeNull();
+
+    // 尚未改动任何开关时，后台更新启用/邮箱验证与修订号应静默同步。
+    render(owner, { ...member, enabled: true, email_verified: true, authz_revision: 6 });
+    const audit = switchByLabel('审计日志')!;
+    expect(audit).not.toBeNull();
+
+    // 一旦用户勾选权限形成草稿，后续 prop 刷新不得冲掉用户草稿。
+    act(() => audit.click());
+    expect(audit.getAttribute('aria-checked')).toBe('true');
+    render(owner, { ...member, enabled: true, email_verified: true, authz_revision: 7, admin_permissions: [] });
+    expect(switchByLabel('审计日志')?.getAttribute('aria-checked')).toBe('true');
+
+    expect(await submit()).toEqual({
+      path: '/api/admin/users/2/authorization',
+      method: 'PUT',
+      contractHeader: CONSOLE_CONTRACT_VERSION,
+      body: {
+        role: 'admin',
+        admin_permissions: ['audit'],
+        expected_authz_revision: 6,
+        confirm_demote: false
+      }
+    });
     expect(onSaved).toHaveBeenCalledOnce();
   });
 

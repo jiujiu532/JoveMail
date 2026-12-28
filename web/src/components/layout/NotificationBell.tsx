@@ -18,6 +18,7 @@ import type { AppNotification, Announcement } from '../../api';
 import { api, patchJSON, postJSON } from '../../api';
 import { useText } from '../../locales';
 import { queryKeys } from '../../lib/queryKeys';
+import { clearAdminQueryCache } from '../../lib/queryClient';
 import { relativeTime } from '../../lib/display';
 import { sseStream } from '../../lib/sse';
 import { useAppStore, type MailNotification } from '../../store';
@@ -100,6 +101,7 @@ export function NotificationBell() {
       try {
         for await (const notification of sseStream<AppNotification>('/api/notification-stream', { signal: controller.signal })) {
           if (notification.type === 'authz_changed') {
+            clearAdminQueryCache(queryClient);
             queryClient.invalidateQueries({ queryKey: ['me'] });
             continue;
           }

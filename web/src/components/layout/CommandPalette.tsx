@@ -19,6 +19,8 @@ import type { User } from '../../api';
 import { mailPlaneNavFlags, useMailPlanes } from '../../hooks/useMailPlanes';
 import { isMobileNavigationViewport } from '../../lib/navigationBreakpoint';
 import { nextLanguage } from '../../lib/publicHeader';
+import { normalizePathname, pageToStandardPath } from '../../lib/routeCatalog';
+import { getAppRouterBridge } from '../../lib/routerBridge';
 import { animateThemeSwitch } from '../../lib/theme';
 import { useText } from '../../locales';
 import enUS from '../../locales/en-US';
@@ -53,6 +55,12 @@ type CommandGroup = {
 function matchesQuery(searchText: string, tokens: string[]) {
   if (tokens.length === 0) return true;
   return tokens.every((token) => searchText.includes(token));
+}
+
+function currentRoutePathname(): string {
+  if (typeof window === 'undefined') return '/';
+  const bridge = getAppRouterBridge();
+  return normalizePathname(bridge ? bridge.history.location.pathname : window.location.pathname);
 }
 
 export function CommandPalette({ open, onClose, user, onOpenShortcuts }: CommandPaletteProps) {
@@ -138,8 +146,15 @@ export function CommandPalette({ open, onClose, user, onOpenShortcuts }: Command
           other?.label, other?.groupTitle, other?.hubLabel
         ].join(' ').toLowerCase(),
         onSelect: () => {
-          if (page !== item.page) setPage(item.page);
-          if (useAppStore.getState().page !== item.page) return;
+          const targetPath = pageToStandardPath(item.page);
+          const alreadyAtTarget = page === item.page && currentRoutePathname() === targetPath;
+          if (!alreadyAtTarget) setPage(item.page);
+          if (
+            useAppStore.getState().page !== item.page ||
+            currentRoutePathname() !== targetPath
+          ) {
+            return;
+          }
           if (isMobileNavigationViewport()) closeMobileSidebar();
           onClose();
         }

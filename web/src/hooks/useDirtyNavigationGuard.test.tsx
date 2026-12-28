@@ -1,7 +1,9 @@
+import { createMemoryHistory } from '@tanstack/history';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handlePublicSpaClick, navigatePublic, PUBLIC_NAV_EVENT } from '../lib/publicNav';
+import { handlePublicSpaClick, navigatePublic, PUBLIC_NAV_EVENT, requestPageChange } from '../lib/publicNav';
+import { registerAppRouterBridge } from '../lib/routerBridge';
 import { useAppStore } from '../store';
 import { useDirtyNavigationGuard } from './useDirtyNavigationGuard';
 
@@ -309,5 +311,35 @@ describe('useDirtyNavigationGuard', () => {
     useAppStore.getState().setPage('announcements');
     expect(confirm).not.toHaveBeenCalled();
     expect(useAppStore.getState().page).toBe('announcements');
+  });
+
+  it('T02-M4: expires approvedIdentity when an approved navigation fails to complete (e.g. failed logout)', () => {
+    vi.useFakeTimers();
+    const memoryHistory = createMemoryHistory({ initialEntries: ['/app/api-keys'] });
+    registerAppRouterBridge({
+      history: memoryHistory,
+      navigateHref: (href, opts) => {
+        if (opts?.replace) memoryHistory.replace(href, opts.state, { ignoreBlocker: opts.ignoreBlocker });
+        else memoryHistory.push(href, opts?.state, { ignoreBlocker: opts?.ignoreBlocker });
+      },
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true).mockReturnValueOnce(false);
+    try {
+      act(() => root.render(<Draft />));
+
+      // 首次点击登出并确认，但模拟后端登出接口失败——页面未跳转也未卸载
+      expect(requestPageChange('/login')).toBe(true);
+      expect(confirm).toHaveBeenCalledTimes(1);
+
+      // 超过 500ms 过期窗口后，approvedIdentity 自动清空，后续同目标离开必须重新弹窗确认
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(requestPageChange('/login')).toBe(false);
+      expect(confirm).toHaveBeenCalledTimes(2);
+    } finally {
+      registerAppRouterBridge(null);
+      vi.useRealTimers();
+    }
   });
 });

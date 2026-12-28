@@ -222,6 +222,7 @@ export function AdminWebhooksPanel() {
   }, [allVisibleSelected, list, scopeActionsPaused]);
 
   const toggleSelectRow = (id: number) => {
+    if (scopeActionsPaused) return;
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
@@ -445,7 +446,7 @@ export function AdminWebhooksPanel() {
                     <input
                       type="checkbox"
                       checked={selectedIdSet.has(endpoint.id)}
-                      disabled={rowPending}
+                      disabled={rowPending || scopeActionsPaused}
                       onChange={() => toggleSelectRow(endpoint.id)}
                       aria-label={isZh ? `选择 Webhook ${endpoint.name}` : `Select webhook ${endpoint.name}`}
                     />
@@ -506,6 +507,7 @@ export function AdminWebhooksPanel() {
         onClear={() => setSelectedIds([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
         disabled={isBulkDisabled}
+        clearDisabled={isBulkBusy}
       >
         <button
           type="button"
@@ -551,9 +553,12 @@ export function AdminWebhooksPanel() {
         confirmText={isZh ? '停用' : 'Disable'}
         cancelText={text.common.cancel}
         danger
-        confirmDisabled={selectedEnabledWebhooks.length === 0}
+        confirmDisabled={selectedEnabledWebhooks.length === 0 || scopeActionsPaused}
         confirmLoading={bulkDisable.isPending}
-        onConfirm={() => selectedEnabledWebhooks.length > 0 ? bulkDisable.mutateAsync(selectedEnabledWebhooks) : undefined}
+        onConfirm={() => {
+          if (scopeActionsPaused) return;
+          return selectedEnabledWebhooks.length > 0 ? bulkDisable.mutateAsync(selectedEnabledWebhooks) : undefined;
+        }}
         onCancel={() => {
           if (!bulkDisable.isPending) setBulkDisableOpen(false);
         }}
@@ -569,9 +574,12 @@ export function AdminWebhooksPanel() {
         confirmText={text.common.delete}
         cancelText={text.common.cancel}
         danger
-        confirmDisabled={selectedWebhooks.length === 0}
+        confirmDisabled={selectedWebhooks.length === 0 || scopeActionsPaused}
         confirmLoading={bulkDelete.isPending}
-        onConfirm={() => selectedWebhooks.length > 0 ? bulkDelete.mutateAsync(selectedWebhooks) : undefined}
+        onConfirm={() => {
+          if (scopeActionsPaused) return;
+          return selectedWebhooks.length > 0 ? bulkDelete.mutateAsync(selectedWebhooks) : undefined;
+        }}
         onCancel={() => {
           if (!bulkDelete.isPending) setBulkDeleteOpen(false);
         }}

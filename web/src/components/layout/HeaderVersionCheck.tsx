@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, ExternalLink, RefreshCw, Sparkles } from 'lucide-react';
 import type { User } from '../../api';
 import { api } from '../../api';
+import { isSiteRoot } from '../../features/admin/permissions';
 import { getVersionInfo } from '../../lib/openapiClient';
 import { useText } from '../../locales';
 
@@ -18,21 +19,22 @@ export function HeaderVersionCheck({ user }: { user?: User }) {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateCheckFailed, setUpdateCheckFailed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const isAdmin = user?.role === 'admin';
+  // /api/version/check 仅对站长 Root 开放，普通管理员不可展示与请求。
+  const canCheckVersion = Boolean(user && isSiteRoot(user));
   const currentVersion = versionInfo?.version || updateInfo?.currentVersion;
   const currentVersionLabel = currentVersion ? `v${currentVersion}` : '...';
   const latestVersionLabel = updateInfo?.latestVersion ? `v${updateInfo.latestVersion}` : '';
   const updateStatus = updateCheckFailed ? 'error' : updateInfo?.updateAvailable ? 'available' : updateInfo ? 'current' : 'idle';
 
   useEffect(() => {
-    if (!isAdmin || versionInfo) return;
+    if (!canCheckVersion || versionInfo) return;
     getVersionInfo()
       .then(setVersionInfo)
       .catch(() => {});
-  }, [isAdmin, versionInfo]);
+  }, [canCheckVersion, versionInfo]);
 
   const checkUpdate = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!canCheckVersion) return;
     setCheckingUpdate(true);
     setUpdateCheckFailed(false);
     try {
@@ -43,9 +45,9 @@ export function HeaderVersionCheck({ user }: { user?: User }) {
     } finally {
       setCheckingUpdate(false);
     }
-  }, [isAdmin]);
+  }, [canCheckVersion]);
 
-  if (!isAdmin) return null;
+  if (!canCheckVersion) return null;
 
   return (
     <div className="header-account-version" role="group" aria-label={text.settings.version}>

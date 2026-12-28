@@ -258,6 +258,7 @@ export function ShareLinksPage() {
   }, [allVisibleSelected, list, scopeActionsPaused]);
 
   const toggleSelectRow = (id: number) => {
+    if (scopeActionsPaused) return;
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
@@ -605,7 +606,7 @@ export function ShareLinksPage() {
                         <input
                           type="checkbox"
                           checked={selectedIdSet.has(link.id)}
-                          disabled={rowActionsDisabled}
+                          disabled={rowActionsDisabled || scopeActionsPaused}
                           onChange={() => toggleSelectRow(link.id)}
                           aria-label={`${isZh ? '选择分享链接' : 'Select share link'} ${link.token_prefix}`}
                         />
@@ -782,6 +783,7 @@ export function ShareLinksPage() {
         onClear={() => setSelectedIds([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
         disabled={bulkActionPending || scopeActionsPaused}
+        clearDisabled={bulkActionPending}
       >
         <button
           type="button"
@@ -815,8 +817,12 @@ export function ShareLinksPage() {
         danger
         confirmText={text.common.delete}
         cancelText={text.common.cancel}
+        confirmDisabled={selectedIds.length === 0 || scopeActionsPaused}
         confirmLoading={bulkDeleteLinks.isPending}
-        onConfirm={() => bulkDeleteLinks.mutate({ ids: selectedIds })}
+        onConfirm={() => {
+          if (scopeActionsPaused) return;
+          bulkDeleteLinks.mutate({ ids: selectedIds });
+        }}
         onCancel={() => setBulkDeleteOpen(false)}
       />
 
@@ -827,8 +833,12 @@ export function ShareLinksPage() {
         danger
         confirmText={text.shareLinks.cleanInactive}
         cancelText={text.common.cancel}
+        confirmDisabled={scopeActionsPaused}
         confirmLoading={bulkDeleteLinks.isPending}
-        onConfirm={() => bulkDeleteLinks.mutate({ inactive_only: true })}
+        onConfirm={() => {
+          if (scopeActionsPaused) return;
+          bulkDeleteLinks.mutate({ inactive_only: true });
+        }}
         onCancel={() => setCleanInactiveOpen(false)}
       />
     </div>

@@ -1,9 +1,14 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CONSOLE_CONTRACT_VERSION, resetConsoleContractMismatch } from './api';
+import {
+  CONSOLE_CONTRACT_VERSION,
+  markConsoleContractMismatch,
+  resetConsoleContractMismatch,
+  type User
+} from './api';
 import App from './App';
 import { navigatePublic } from './lib/publicNav';
 import { createAppQueryClient } from './lib/queryClient';
@@ -123,5 +128,208 @@ describe('App navigation', () => {
     await submit();
     await waitForElement('.mail-row-select');
     expect(attempts).toBe(2);
+  });
+
+  it('refetches me on window focus and clears admin/DNS caches when role demotes, permissions shrink, or authz_revision changes', async () => {
+    let currentUser: User = {
+      id: 9,
+      email: 'ops@example.test',
+      nickname: 'Ops',
+      role: 'admin',
+      is_root: false,
+      enabled: true,
+      authz_revision: 1,
+      admin_permissions: ['users', 'orders', 'dns'],
+      daily_limit: 100,
+      total_limit: 1000,
+      used_today: 0,
+      total_used: 0,
+      public_mailbox_created: 0,
+      public_mailbox_today: 0,
+      private_mailbox_created: 0,
+      created_at: '2026-01-01T00:00:00Z'
+    };
+    let meCalls = 0;
+
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/auth/me')) {
+        meCalls += 1;
+        return success({ installed: true, user: currentUser });
+      }
+      if (url.includes('/api/install/status')) {
+        return success({ installed: true });
+      }
+      if (url.includes('/api/version')) {
+        return success({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      }
+      return success({});
+    });
+
+    await renderAt('/app/dashboard');
+    await waitForElement('#console');
+    expect(meCalls).toBe(1);
+
+    const seedCaches = () => {
+      client.setQueryData(['admin-stats'], { total: 10 });
+      client.setQueryData(['users', 9, false, 1, 20, '', 'all', 'all', 'all'], { items: [] });
+      client.setQueryData(['dns-providers'], [{ id: 1 }]);
+      client.setQueryData(['admin-remote-inventory', 'outlook', 1, 20, null], { items: [] });
+      client.setQueryData(['emails', 'ops@example.test', 1, ''], { items: [{ id: '1' }] });
+      client.setQueryData(['mailboxes', '', '', 1], { items: [{ id: 1 }] });
+      client.setQueryData(['remote-connections', 'gmail'], [{ id: 5 }]);
+    };
+
+    const triggerFocusRefetch = async (expectedCalls: number) => {
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      const deadline = Date.now() + 2500;
+      while (Date.now() < deadline && meCalls < expectedCalls) {
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+      }
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    };
+
+    // 1. 权限收缩（无流事件，仅靠窗口聚焦重拉 me）：管理与 DNS 缓存清零，个人工作台保留
+    seedCaches();
+    currentUser = { ...currentUser, admin_permissions: ['orders'] };
+    await triggerFocusRefetch(2);
+    expect(meCalls).toBeGreaterThanOrEqual(2);
+    expect(client.getQueryData(['admin-stats'])).toBeUndefined();
+    expect(client.getQueryData(['users', 9, false, 1, 20, '', 'all', 'all', 'all'])).toBeUndefined();
+    expect(client.getQueryData(['dns-providers'])).toBeUndefined();
+    expect(client.getQueryData(['admin-remote-inventory', 'outlook', 1, 20, null])).toBeUndefined();
+    expect(client.getQueryData(['emails', 'ops@example.test', 1, ''])).toEqual({ items: [{ id: '1' }] });
+    expect(client.getQueryData(['mailboxes', '', '', 1])).toEqual({ items: [{ id: 1 }] });
+    expect(client.getQueryData(['remote-connections', 'gmail'])).toEqual([{ id: 5 }]);
+
+    // 2. authz_revision 变更：清理管理缓存
+    seedCaches();
+    currentUser = { ...currentUser, authz_revision: 2 };
+    await triggerFocusRefetch(meCalls + 1);
+    expect(client.getQueryData(['admin-stats'])).toBeUndefined();
+    expect(client.getQueryData(['dns-providers'])).toBeUndefined();
+    expect(client.getQueryData(['emails', 'ops@example.test', 1, ''])).toEqual({ items: [{ id: '1' }] });
+
+    // 3. 角色降级为普通用户：清理管理缓存
+    seedCaches();
+    currentUser = { ...currentUser, role: 'user', admin_permissions: [] };
+    await triggerFocusRefetch(meCalls + 1);
+    expect(client.getQueryData(['admin-stats'])).toBeUndefined();
+    expect(client.getQueryData(['users', 9, false, 1, 20, '', 'all', 'all', 'all'])).toBeUndefined();
+    expect(client.getQueryData(['mailboxes', '', '', 1])).toEqual({ items: [{ id: 1 }] });
+  });
+
+  it('does not refetch me on window focus when signed out and preserves cached public/plan queries', async () => {
+    let meCalls = 0;
+    client.setQueryData(['plans'], [{ id: 1, code: 'pro' }]);
+
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/auth/me')) {
+        meCalls += 1;
+        return success({ installed: true, user: null });
+      }
+      if (url.includes('/api/install/status')) {
+        return success({ installed: true });
+      }
+      return success({});
+    });
+
+    await renderAt('/login');
+    await waitForElement('#finish-login');
+    expect(meCalls).toBe(1);
+
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+    expect(meCalls).toBe(1);
+    expect(client.getQueryData(['plans'])).toEqual([{ id: 1, code: 'pro' }]);
+  });
+
+  it('syncs --contract-banner-height with rendered banner height and resets to 0px on unmount', async () => {
+    let mockedBannerHeight = 47.2;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb;
+      }
+      observe() {}
+      disconnect() {
+        resizeCallback = null;
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-contract-mismatch') === 'true') {
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 1280,
+          bottom: mockedBannerHeight,
+          width: 1280,
+          height: mockedBannerHeight,
+          toJSON: () => ({})
+        } as DOMRect;
+      }
+      return {
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        width: 0,
+        height: 0,
+        toJSON: () => ({})
+      } as DOMRect;
+    });
+
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/version')) {
+        return success({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      }
+      return success({ installed: true, user: { id: 1, role: 'user' } });
+    });
+
+    await renderAt('/app/dashboard');
+    await waitForElement('#console');
+    expect(document.documentElement.style.getPropertyValue('--contract-banner-height')).toBe('0px');
+
+    await act(async () => {
+      markConsoleContractMismatch({
+        clientVersion: CONSOLE_CONTRACT_VERSION,
+        serverVersion: '2025.0',
+        source: 'response'
+      });
+    });
+
+    const banner = await waitForElement('[data-contract-mismatch="true"]');
+    expect(banner.getAttribute('role')).toBe('alert');
+    expect(banner.classList.contains('sticky')).toBe(true);
+    expect(banner.classList.contains('top-0')).toBe(true);
+    expect(banner.classList.contains('z-[80]')).toBe(true);
+    expect(banner.classList.contains('fixed')).toBe(false);
+    expect(document.documentElement.style.getPropertyValue('--contract-banner-height')).toBe('48px');
+
+    // 窄屏换行导致横幅变高时，ResizeObserver 实时更新 CSS 变量
+    mockedBannerHeight = 72.1;
+    await act(async () => {
+      resizeCallback?.([], {} as ResizeObserver);
+    });
+    expect(document.documentElement.style.getPropertyValue('--contract-banner-height')).toBe('73px');
+
+    // 卸载后重置为 0px
+    act(() => root.unmount());
+    expect(document.documentElement.style.getPropertyValue('--contract-banner-height')).toBe('0px');
+    rectSpy.mockRestore();
   });
 });

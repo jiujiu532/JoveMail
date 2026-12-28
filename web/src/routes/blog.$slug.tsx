@@ -11,7 +11,7 @@ export const Route = createFileRoute('/blog/$slug')({
 function BlogArticleRouteComponent() {
   const { slug } = Route.useParams();
   const runtime = useAppRouteRuntime();
-  if (!isValidSingleSegmentParam(slug)) {
+  if (!isValidSingleSegmentParam(slug, { alreadyDecoded: true })) {
     return <RouteNotFoundView pathname={`/blog/${slug}`} signedIn={runtime.signedIn} />;
   }
   return (

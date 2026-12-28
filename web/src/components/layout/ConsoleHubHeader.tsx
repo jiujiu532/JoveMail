@@ -1,8 +1,16 @@
 import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { normalizePathname, pageToStandardPath } from '../../lib/routeCatalog';
+import { getAppRouterBridge } from '../../lib/routerBridge';
 import { useAppStore, type Page } from '../../store';
 import type { NavHub } from './navArchitecture';
 import '../../styles/console-hub.css';
+
+function currentRoutePathname(): string {
+  if (typeof window === 'undefined') return '/';
+  const bridge = getAppRouterBridge();
+  return normalizePathname(bridge ? bridge.history.location.pathname : window.location.pathname);
+}
 
 type ConsoleHubHeaderProps = {
   hub: NavHub;
@@ -40,10 +48,13 @@ export function ConsoleHubHeader({ hub, activePage }: ConsoleHubHeaderProps) {
   }, [activePage, reduceMotion]);
 
   function selectTab(page: Page) {
-    if (page === activePage) return;
+    const targetPath = pageToStandardPath(page);
+    if (page === activePage && currentRoutePathname() === targetPath) return;
     setPage(page);
     // 草稿守卫取消了跳转时，点击产生的焦点也要回到原页签。
-    if (useAppStore.getState().page !== page) activeRef.current?.focus();
+    if (useAppStore.getState().page !== page || currentRoutePathname() !== targetPath) {
+      activeRef.current?.focus();
+    }
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {

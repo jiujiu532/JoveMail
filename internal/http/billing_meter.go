@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/billing"
@@ -14,14 +13,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
-
-func unmeteredPath(path string) bool {
-	switch path {
-	case "/api/health", "/api/version", "/api/public-stats", "/api/plans", "/api/robots.txt", "/api/sitemap.xml":
-		return true
-	}
-	return !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/billing/") || strings.HasPrefix(path, "/api/install/") || strings.HasPrefix(path, "/api/callbacks/")
-}
 
 var errKeyOperationDenied = errors.New("operation not delegated to this api key")
 

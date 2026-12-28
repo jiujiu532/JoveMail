@@ -52,7 +52,7 @@ export function syncSearchPrivacyUserIdQuietly(nextUserId: number | null): void 
   activeUserId = nextUserId;
 }
 
-/** 同步当前已登录账号 ID 并可靠通知所有订阅方；换号或登出时清理上一账号的私密搜索槽。 */
+/** 同步当前已登录账号 ID 并可靠通知所有订阅方；换号或登出时清理上一账号槽，确认登录有效账号时顺带清理残留 anon: 槽。 */
 export function setSearchPrivacyUserId(nextUserId: number | null): void {
   const prevNotified = lastNotifiedUserId;
   activeUserId = nextUserId;
@@ -60,6 +60,9 @@ export function setSearchPrivacyUserId(nextUserId: number | null): void {
   lastNotifiedUserId = nextUserId;
   if (prevNotified !== null && prevNotified !== nextUserId) {
     clearPrivateSearchSlotsForUser(prevNotified);
+  }
+  if (nextUserId !== null) {
+    clearPrivateSearchSlotsForUser(null);
   }
   notifyUserIdListeners();
 }

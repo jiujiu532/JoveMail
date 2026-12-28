@@ -183,4 +183,113 @@ describe('useTableUrlState Q7 search privacy & history recovery', () => {
     expect(window.location.search).not.toContain('status=bogus');
     expect(window.location.search).not.toContain('pageSize=999');
   });
+
+  it('T02-H1: preserves has_q=1 and scopeActionsPaused across pagination, pageSize, filter changes, and empty setSearch', () => {
+    window.history.replaceState(null, '', '/admin/users?has_q=1');
+    act(() => root.render(<Harness />));
+
+    expect(latest.missingSearchKeyword).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+
+    // 翻页不得抹掉 has_q=1 或解除暂停
+    act(() => latest.setPage(2));
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).toContain('page=2');
+    expect(latest.missingSearchKeyword).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+
+    // 调整每页条数不得抹掉 has_q=1 或解除暂停
+    act(() => latest.setPageSize(50));
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).toContain('pageSize=50');
+    expect(latest.missingSearchKeyword).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+
+    // 切换下拉筛选不得抹掉 has_q=1 或解除暂停
+    act(() => latest.setFilter('status', 'active'));
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).toContain('status=active');
+    expect(latest.missingSearchKeyword).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+
+    // 批量设筛选或空关键词搜索均不得解除缺词暂停
+    act(() => latest.setFilters({ status: 'disabled' }));
+    expect(window.location.search).toContain('has_q=1');
+    expect(latest.missingSearchKeyword).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+
+    act(() => latest.setSearch(''));
+    expect(window.location.search).toContain('has_q=1');
+    expect(latest.missingSearchKeyword).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+
+    // 仅重输非空关键词才解除缺词态
+    act(() => latest.setSearch('alice'));
+    expect(latest.search).toBe('alice');
+    expect(latest.missingSearchKeyword).toBe(false);
+    expect(latest.scopeActionsPaused).toBe(false);
+  });
+
+  it('T02-H1: preserves invalid filter/pageSize across unrelated pagination and filters until explicitly repaired or confirmed', () => {
+    type MultiFilters = { status: 'all' | 'active' | 'disabled'; mode: 'all' | 'public' | 'private' };
+    let multiLatest!: UseTableUrlStateResult<MultiFilters>;
+    function MultiHarness() {
+      multiLatest = useTableUrlState<MultiFilters>({
+        defaultPageSize: 20,
+        defaultFilters: { status: 'all', mode: 'all' },
+        filterOptions: {
+          status: ['all', 'active', 'disabled'] as const,
+          mode: ['all', 'public', 'private'] as const,
+        },
+        pageSizeOptions: [10, 20, 50],
+      });
+      return null;
+    }
+
+    window.history.replaceState(null, '', '/admin/users?status=bogus&pageSize=999&has_q=1');
+    act(() => root.render(<MultiHarness />));
+
+    expect(multiLatest.missingSearchKeyword).toBe(true);
+    expect(multiLatest.queryScopeDegraded).toBe(true);
+    expect(multiLatest.scopeActionsPaused).toBe(true);
+
+    // 翻页保留非法 status、非法 pageSize 与 has_q=1
+    act(() => multiLatest.setPage(3));
+    expect(window.location.search).toContain('page=3');
+    expect(window.location.search).toContain('status=bogus');
+    expect(window.location.search).toContain('pageSize=999');
+    expect(window.location.search).toContain('has_q=1');
+    expect(multiLatest.queryScopeDegraded).toBe(true);
+    expect(multiLatest.scopeActionsPaused).toBe(true);
+
+    // 修改无关筛选键 mode 仍保留 status=bogus 与 pageSize=999
+    act(() => multiLatest.setFilter('mode', 'public'));
+    expect(window.location.search).toContain('mode=public');
+    expect(window.location.search).toContain('status=bogus');
+    expect(window.location.search).toContain('pageSize=999');
+    expect(multiLatest.queryScopeDegraded).toBe(true);
+    expect(multiLatest.scopeActionsPaused).toBe(true);
+
+    // 仅重输搜索词只解除缺词态，因降级态仍在故 scopeActionsPaused 仍为 true
+    act(() => multiLatest.setSearch('alice'));
+    expect(multiLatest.missingSearchKeyword).toBe(false);
+    expect(multiLatest.queryScopeDegraded).toBe(true);
+    expect(multiLatest.scopeActionsPaused).toBe(true);
+
+    // 显式修复 pageSize 后，status=bogus 仍使降级态保持
+    act(() => multiLatest.setPageSize(50));
+    expect(window.location.search).toContain('pageSize=50');
+    expect(window.location.search).not.toContain('pageSize=999');
+    expect(window.location.search).toContain('status=bogus');
+    expect(multiLatest.queryScopeDegraded).toBe(true);
+    expect(multiLatest.scopeActionsPaused).toBe(true);
+
+    // 显式修复 status 后降级态解除且保留刚输入的有效搜索词
+    act(() => multiLatest.setFilter('status', 'active'));
+    expect(window.location.search).toContain('status=active');
+    expect(window.location.search).not.toContain('status=bogus');
+    expect(multiLatest.queryScopeDegraded).toBe(false);
+    expect(multiLatest.scopeActionsPaused).toBe(false);
+    expect(multiLatest.search).toBe('alice');
+  });
 });

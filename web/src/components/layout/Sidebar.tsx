@@ -4,7 +4,14 @@ import { CircleHelp, LayoutGrid, PanelLeftClose, PanelLeftOpen, Shield } from 'l
 import { useShallow } from 'zustand/react/shallow';
 import { useText } from '../../locales';
 import { clearPendingGetRequests, type User } from '../../api';
-import { navigatePublic } from '../../lib/publicNav';
+import { navigatePublic, requestPageChange } from '../../lib/publicNav';
+import {
+  firstPermittedAdminPath,
+  hasAnyAdminAccess,
+  normalizePathname,
+  pageToStandardPath,
+} from '../../lib/routeCatalog';
+import { getAppRouterBridge, navigateViaRouter } from '../../lib/routerBridge';
 import { useAppStore, type Page } from '../../store';
 import { mailPlaneNavFlags, useMailPlanes } from '../../hooks/useMailPlanes';
 import { AppLogo } from '../shared/AppLogo';
@@ -20,6 +27,12 @@ import { canOpenAdminPage } from '../../features/admin/permissions';
 import { firstAdminPage } from './navArchitecture';
 
 const modes: ConsoleMode[] = ['workspace', 'admin'];
+
+function currentRoutePathname(): string {
+  if (typeof window === 'undefined') return '/';
+  const bridge = getAppRouterBridge();
+  return normalizePathname(bridge ? bridge.history.location.pathname : window.location.pathname);
+}
 
 export function Sidebar({
   user,
@@ -60,10 +73,31 @@ export function Sidebar({
     ? null
     : (findHubByPage(visiblePage, text, user)?.tabs[0]?.page ?? visiblePage);
   const adminHome = firstAdminPage(user);
+  const fallbackAdminPath = firstPermittedAdminPath(user);
+  const canSwitchToAdmin = Boolean(adminHome) || hasAnyAdminAccess(user);
   const homePage: Page = mode === 'admin' && adminHome ? adminHome : 'dashboard';
+  const navigateToPath = (targetPath: string) => {
+    if (currentRoutePathname() !== targetPath) {
+      if (!requestPageChange(targetPath)) return;
+      navigateViaRouter(targetPath, { ignoreBlocker: true });
+    }
+    if (mobileSidebarOpen && currentRoutePathname() === targetPath) {
+      closeMobileSidebar();
+    }
+  };
   const changeMode = (next: ConsoleMode) => {
-    if (next === 'admin' && adminHome && !canOpenAdminPage(user, useAppStore.getState().lastAdminPage)) {
-      setPage(adminHome);
+    if (next === 'admin') {
+      if (adminHome) {
+        if (!canOpenAdminPage(user, useAppStore.getState().lastAdminPage)) {
+          setPage(adminHome);
+          return;
+        }
+        switchConsoleMode('admin');
+        return;
+      }
+      if (fallbackAdminPath) {
+        navigateToPath(fallbackAdminPath);
+      }
       return;
     }
     switchConsoleMode(next);
@@ -136,8 +170,13 @@ export function Sidebar({
         type="button"
         data-nav-page={page}
         onClick={() => {
-          if (forbiddenRoute || page !== visiblePage) setPage(page);
-          else if (mobileSidebarOpen) closeMobileSidebar();
+          const targetPath = pageToStandardPath(page);
+          if (forbiddenRoute || page !== visiblePage || currentRoutePathname() !== targetPath) {
+            setPage(page);
+            if (mobileSidebarOpen && currentRoutePathname() === targetPath) closeMobileSidebar();
+          } else if (mobileSidebarOpen) {
+            closeMobileSidebar();
+          }
         }}
         title={visuallyCollapsed ? label : undefined}
         aria-label={visuallyCollapsed ? label : undefined}
@@ -197,8 +236,27 @@ export function Sidebar({
                     className="sidebar-brand"
                     aria-label="JoveMail"
                     onClick={() => {
-                      if (forbiddenRoute || homePage !== visiblePage) setPage(homePage);
-                      else if (mobileSidebarOpen) closeMobileSidebar();
+                      if (mode === 'admin' && !adminHome && fallbackAdminPath) {
+                        if (forbiddenRoute || currentRoutePathname() !== fallbackAdminPath) {
+                          navigateToPath(fallbackAdminPath);
+                        } else if (mobileSidebarOpen) {
+                          closeMobileSidebar();
+                        }
+                        return;
+                      }
+                      const homePath = pageToStandardPath(homePage);
+                      if (
+                        forbiddenRoute ||
+                        homePage !== visiblePage ||
+                        currentRoutePathname() !== homePath
+                      ) {
+                        setPage(homePage);
+                        if (mobileSidebarOpen && currentRoutePathname() === homePath) {
+                          closeMobileSidebar();
+                        }
+                      } else if (mobileSidebarOpen) {
+                        closeMobileSidebar();
+                      }
                     }}
                   >
                     <span className="sidebar-brand-mark" aria-hidden="true">
@@ -219,7 +277,7 @@ export function Sidebar({
               )}
             </div>
             <LayoutGroup id="console-sidebar-nav">
-              {adminHome && (
+              {canSwitchToAdmin && (
                 <div className="sidebar-mode-switcher" data-mode={mode}>
                   {renderModeControl()}
                 </div>

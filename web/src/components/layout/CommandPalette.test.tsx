@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { User } from '../../api';
+import { useDirtyNavigationGuard } from '../../hooks/useDirtyNavigationGuard';
 import { queryKeys } from '../../lib/queryKeys';
 import { useAppStore } from '../../store';
 import { CommandPalette } from './CommandPalette';
@@ -193,5 +194,51 @@ describe('CommandPalette', () => {
       backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('T02-H3: navigates from D01 detail route back to canonical list on selecting matching page item and stays open when dirty guard blocks', async () => {
+    window.history.replaceState(null, '', '/app/batch-review/new');
+    useAppStore.setState({ page: 'batch-review', language: 'zh-CN' });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const onClose = vi.fn();
+
+    function GuardedPalette() {
+      useDirtyNavigationGuard(true, 'Discard draft?');
+      return (
+        <CommandPalette
+          open
+          user={regularUser}
+          onClose={onClose}
+          onOpenShortcuts={vi.fn()}
+        />
+      );
+    }
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <GuardedPalette />
+        </QueryClientProvider>
+      );
+    });
+
+    const target = document.getElementById('cmdk-item-page:batch-review')!;
+    expect(target).not.toBeNull();
+
+    // 首次点击被草稿守卫拦截：URL 保持 /app/batch-review/new，面板不关闭
+    await act(async () => {
+      target.click();
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/app/batch-review/new');
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 二次点击确认离开：返回主列表 /app/batch-review 并关闭命令面板
+    await act(async () => {
+      target.click();
+    });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(window.location.pathname).toBe('/app/batch-review');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -136,7 +136,8 @@ export function WebhooksTable({
   );
   const testDisabledHint = isZh ? '请先启用此端点再测试' : 'Enable this endpoint before testing';
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const bulkBusy = bulkDeletePending || bulkActionPending || scopeActionsPaused;
+  const isBulkBusy = bulkDeletePending || bulkActionPending;
+  const isBulkDisabled = isBulkBusy || scopeActionsPaused;
   const selectedEndpoints = useMemo(
     () => endpoints.filter((endpoint) => selectedIdSet.has(endpoint.id)),
     [endpoints, selectedIdSet]
@@ -169,6 +170,7 @@ export function WebhooksTable({
   }, [allVisibleSelected, filteredEndpoints, onSelectedIdsChange, scopeActionsPaused, selectedIds]);
 
   const toggleSelectRow = (id: number) => {
+    if (scopeActionsPaused) return;
     onSelectedIdsChange(selectedIds.includes(id) ? selectedIds.filter((item) => item !== id) : [...selectedIds, id]);
   };
 
@@ -186,7 +188,7 @@ export function WebhooksTable({
             ref={(input) => {
               if (input) input.indeterminate = someVisibleSelected;
             }}
-            disabled={filteredEndpoints.length === 0 || bulkBusy}
+            disabled={filteredEndpoints.length === 0 || isBulkDisabled}
             onChange={toggleSelectAll}
             aria-label={isZh ? '全选 Webhook 端点' : 'Select all webhook endpoints'}
           />
@@ -203,7 +205,7 @@ export function WebhooksTable({
     { key: 'created', header: text.common.createdAt, width: '6rem', mobilePriority: 4 },
     { key: 'secret', header: text.webhooks.secret, width: '7rem', mobilePriority: 5 },
     { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '12.25rem', hideable: false }
-  ], [allVisibleSelected, bulkBusy, filteredEndpoints.length, isZh, someVisibleSelected, text, toggleSelectAll]);
+  ], [allVisibleSelected, filteredEndpoints.length, isBulkDisabled, isZh, someVisibleSelected, text, toggleSelectAll]);
 
   const isFilteredEmpty = hasActiveFilter && endpoints.length > 0;
 
@@ -388,7 +390,7 @@ export function WebhooksTable({
                 <input
                   type="checkbox"
                   checked={selectedIdSet.has(endpoint.id)}
-                  disabled={isActionPending(endpoint, 'delete') || bulkBusy}
+                  disabled={isActionPending(endpoint, 'delete') || isBulkDisabled}
                   onChange={() => toggleSelectRow(endpoint.id)}
                   aria-label={`${isZh ? '选择 Webhook' : 'Select webhook'} ${endpoint.name}`}
                 />
@@ -400,7 +402,7 @@ export function WebhooksTable({
                 size="sm"
                 checked={isWebhookEnabled(endpoint)}
                 onCheckedChange={() => onToggleEnabled(endpoint)}
-                disabled={isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkBusy}
+                disabled={isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || isBulkBusy}
                 pending={isActionPending(endpoint, 'toggle')}
                 aria-label={`${text.webhooks.enabled} · ${endpoint.name}`}
               />,
@@ -413,7 +415,7 @@ export function WebhooksTable({
                 <IconButton
                   title={text.webhooks.edit}
                   onClick={() => onEdit(endpoint)}
-                  disabled={isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkBusy}
+                  disabled={isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || isBulkBusy}
                 >
                   <Edit3 size={14} />
                 </IconButton>
@@ -421,7 +423,7 @@ export function WebhooksTable({
                   <IconButton
                     title={isWebhookEnabled(endpoint) ? text.webhooks.test : testDisabledHint}
                     onClick={() => onTest(endpoint)}
-                    disabled={!isWebhookEnabled(endpoint) || isActionPending(endpoint, 'test') || isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkBusy}
+                    disabled={!isWebhookEnabled(endpoint) || isActionPending(endpoint, 'test') || isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || isBulkBusy}
                   >
                     <Play size={14} />
                   </IconButton>
@@ -432,14 +434,14 @@ export function WebhooksTable({
                 <IconButton
                   title={text.webhooks.rotateSecret}
                   onClick={() => onRotateSecret(endpoint)}
-                  disabled={isActionPending(endpoint, 'rotateSecret') || isActionPending(endpoint, 'delete') || bulkBusy}
+                  disabled={isActionPending(endpoint, 'rotateSecret') || isActionPending(endpoint, 'delete') || isBulkBusy}
                 >
                   <RefreshCw size={14} />
                 </IconButton>
                 <IconButton
                   title={text.webhooks.delete}
                   onClick={() => onDelete(endpoint)}
-                  disabled={isActionPending(endpoint, 'delete') || bulkBusy}
+                  disabled={isActionPending(endpoint, 'delete') || isBulkBusy}
                 >
                   <Trash2 size={14} />
                 </IconButton>
@@ -453,12 +455,13 @@ export function WebhooksTable({
         count={selectedIds.length}
         onClear={() => onSelectedIdsChange([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
-        disabled={bulkBusy}
+        disabled={isBulkDisabled}
+        clearDisabled={isBulkBusy}
       >
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={bulkBusy || disabledSelectedEndpoints.length === 0 || !onRequestBulkEnable}
+          disabled={isBulkDisabled || disabledSelectedEndpoints.length === 0 || !onRequestBulkEnable}
           onClick={() => onRequestBulkEnable?.(disabledSelectedEndpoints)}
         >
           <CheckCircle2 size={13} aria-hidden="true" />
@@ -467,7 +470,7 @@ export function WebhooksTable({
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={bulkBusy || enabledSelectedEndpoints.length === 0 || !onRequestBulkDisable}
+          disabled={isBulkDisabled || enabledSelectedEndpoints.length === 0 || !onRequestBulkDisable}
           onClick={() => onRequestBulkDisable?.(enabledSelectedEndpoints)}
         >
           <PauseCircle size={13} aria-hidden="true" />
@@ -476,7 +479,7 @@ export function WebhooksTable({
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={bulkBusy || enabledSelectedEndpoints.length === 0 || !onRequestBulkTest}
+          disabled={isBulkDisabled || enabledSelectedEndpoints.length === 0 || !onRequestBulkTest}
           onClick={() => onRequestBulkTest?.(enabledSelectedEndpoints)}
         >
           <Play size={13} aria-hidden="true" />
@@ -486,7 +489,7 @@ export function WebhooksTable({
         <button
           type="button"
           className="bulk-dock-btn is-danger"
-          disabled={bulkBusy}
+          disabled={isBulkDisabled}
           onClick={onRequestBulkDelete}
         >
           <Trash2 size={13} aria-hidden="true" />

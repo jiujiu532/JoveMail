@@ -23,6 +23,11 @@ type HistoryMode = 'push' | 'replace';
 type HashSearchSetter = (params: URLSearchParams) => void;
 type TableFilterValues = Record<string, string>;
 type Updater<T> = T | ((current: T) => T);
+type ExplicitStateChanges<TFilters extends TableFilterValues> = {
+  search?: boolean;
+  pageSize?: boolean;
+  filters?: ReadonlyArray<keyof TFilters>;
+};
 
 const HASH_SEARCH_CHANGE_EVENT = 'jovemail:hash-search-change';
 const EMPTY_FILTER_VALUES = {} as TableFilterValues;
@@ -161,7 +166,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       pageSizeOptions
     );
 
-    let invalidFilter = false;
+    const invalidFilterKeys = new Set<keyof TFilters>();
     const filters = Object.keys(defaultFilters).reduce<TFilters>((result, filterKey) => {
       const key = filterKey as keyof TFilters;
       const param = filterParams[key] || filterKey;
@@ -174,7 +179,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       }
       const value = raw as TFilters[typeof key];
       if (allowedValues && !allowedValues.includes(value)) {
-        invalidFilter = true;
+        invalidFilterKeys.add(key);
         result[key] = defaultValue;
         return result;
       }
@@ -202,7 +207,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       }
     }
 
-    const queryScopeDegraded = invalidFilter || invalidPageSize;
+    const queryScopeDegraded = invalidFilterKeys.size > 0 || invalidPageSize;
 
     return {
       page,
@@ -211,6 +216,8 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       filters,
       missingSearchKeyword,
       queryScopeDegraded,
+      invalidPageSize,
+      invalidFilterKeys,
     };
   }, [
     defaultFilters,
@@ -238,17 +245,29 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   const writeState = useCallback(
     (
       nextState: Pick<typeof state, 'page' | 'pageSize' | 'search' | 'filters'>,
-      mode: HistoryMode = historyMode
+      mode: HistoryMode = historyMode,
+      explicitChanges?: ExplicitStateChanges<TFilters>
     ) => {
       const normalizedSearch = nextState.search.trim();
+      const hasEffectiveSearch = Boolean(normalizedSearch) && normalizedSearch !== defaultSearch;
+      const explicitNonEmptySearch = Boolean(explicitChanges?.search) && hasEffectiveSearch;
+      // T02-H1：未确认的缺词态下，翻页/切每页条数/切下拉筛选或空搜索不得静默抹掉 has_q=1，
+      // 仅允许用户重输非空关键词或显式点击「确认放宽范围」解除缺词警示。
+      const preserveMissingMarker = missingSearchKeyword && !explicitNonEmptySearch;
+      const preserveInvalidPageSize =
+        queryScopeDegraded && state.invalidPageSize && !explicitChanges?.pageSize;
+      const explicitFilterSet = explicitChanges?.filters
+        ? new Set<keyof TFilters>(explicitChanges.filters)
+        : null;
+
       // H7：在写入历史之前先确定本次 entryKey 并写入 sessionStorage，消除 push/replace 后的瞬态缺词闪烁
       const targetEntryKey =
         mode === 'push' ? createHistoryEntryKey() : ensureCurrentHistoryEntryKey();
 
-      if (normalizedSearch && normalizedSearch !== defaultSearch) {
+      if (hasEffectiveSearch) {
         clearAllPrivateSearchSlotsForEntry(pathname, searchParam, targetEntryKey, privacyUserId);
         savePrivateSearchKeyword(pathname, searchParam, nextState.search, targetEntryKey, privacyUserId);
-      } else {
+      } else if (!preserveMissingMarker) {
         clearAllPrivateSearchSlotsForEntry(pathname, searchParam, targetEntryKey, privacyUserId);
       }
 
@@ -256,9 +275,11 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
         (nextParams) => {
           stripPrivateSearchParams(nextParams, [searchParam]);
           setOptionalParam(nextParams, pageParam, String(nextState.page), String(defaultPage));
-          setOptionalParam(nextParams, pageSizeParam, String(nextState.pageSize), String(defaultPageSize));
+          if (!preserveInvalidPageSize) {
+            setOptionalParam(nextParams, pageSizeParam, String(nextState.pageSize), String(defaultPageSize));
+          }
 
-          if (normalizedSearch && normalizedSearch !== defaultSearch) {
+          if (hasEffectiveSearch || preserveMissingMarker) {
             nextParams.set(HAS_SEARCH_MARKER_PARAM, HAS_SEARCH_MARKER_VALUE);
           } else {
             nextParams.delete(HAS_SEARCH_MARKER_PARAM);
@@ -266,6 +287,13 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
 
           for (const filterKey of Object.keys(defaultFilters)) {
             const key = filterKey as keyof TFilters;
+            if (
+              queryScopeDegraded &&
+              state.invalidFilterKeys.has(key) &&
+              !explicitFilterSet?.has(key)
+            ) {
+              continue;
+            }
             const param = filterParams[key] || filterKey;
             setOptionalParam(nextParams, param, nextState.filters[key], defaultFilters[key]);
           }
@@ -284,22 +312,30 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       defaultSearch,
       filterParams,
       historyMode,
+      missingSearchKeyword,
       pageParam,
       pageSizeParam,
       pathname,
       privacyUserId,
+      queryScopeDegraded,
       searchParam,
       setParams,
+      state.invalidFilterKeys,
+      state.invalidPageSize,
     ]
   );
 
   const confirmBroadenedScope = useCallback(() => {
     const resolvedEntryKey = ensureCurrentHistoryEntryKey();
-    clearAllPrivateSearchSlotsForEntry(pathname, searchParam, resolvedEntryKey, privacyUserId);
+    if (state.missingSearchKeyword) {
+      clearAllPrivateSearchSlotsForEntry(pathname, searchParam, resolvedEntryKey, privacyUserId);
+    }
     setParams(
       (nextParams) => {
-        stripPrivateSearchParams(nextParams, [searchParam]);
-        nextParams.delete(HAS_SEARCH_MARKER_PARAM);
+        if (state.missingSearchKeyword) {
+          stripPrivateSearchParams(nextParams, [searchParam]);
+          nextParams.delete(HAS_SEARCH_MARKER_PARAM);
+        }
         if (state.queryScopeDegraded) {
           setOptionalParam(nextParams, pageSizeParam, String(state.pageSize), String(defaultPageSize));
           for (const filterKey of Object.keys(defaultFilters)) {
@@ -325,6 +361,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     searchParam,
     setParams,
     state.filters,
+    state.missingSearchKeyword,
     state.pageSize,
     state.queryScopeDegraded,
   ]);
@@ -339,12 +376,16 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
 
   const setPageSize = useCallback(
     (pageSize: Updater<number>, mode?: HistoryMode) => {
-      const nextPageSize = normalizePageSizeWithStatus(
+      const parsed = normalizePageSizeWithStatus(
         resolveUpdater(pageSize, state.pageSize),
         defaultPageSize,
         pageSizeOptions
-      ).value;
-      writeState({ ...state, page: defaultPage, pageSize: nextPageSize }, mode);
+      );
+      writeState(
+        { ...state, page: defaultPage, pageSize: parsed.value },
+        mode,
+        parsed.invalid ? undefined : { pageSize: true }
+      );
     },
     [defaultPage, defaultPageSize, pageSizeOptions, state, writeState]
   );
@@ -352,7 +393,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   const setSearch = useCallback(
     (search: Updater<string>, mode?: HistoryMode) => {
       const nextSearch = resolveUpdater(search, state.search);
-      writeState({ ...state, page: defaultPage, search: nextSearch }, mode);
+      writeState({ ...state, page: defaultPage, search: nextSearch }, mode, { search: true });
     },
     [defaultPage, state, writeState]
   );
@@ -360,14 +401,25 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   const setFilters = useCallback(
     (filters: Updater<TFilters>, mode?: HistoryMode) => {
       const nextFilters = resolveUpdater(filters, state.filters);
-      writeState({ ...state, page: defaultPage, filters: nextFilters }, mode);
+      const changedFilterKeys = (Object.keys(defaultFilters) as Array<keyof TFilters>).filter((key) => {
+        if (nextFilters[key] === state.filters[key]) return false;
+        const allowedValues = filterOptions[key];
+        return !allowedValues || allowedValues.includes(nextFilters[key]);
+      });
+      writeState(
+        { ...state, page: defaultPage, filters: nextFilters },
+        mode,
+        changedFilterKeys.length > 0 ? { filters: changedFilterKeys } : undefined
+      );
     },
-    [defaultPage, state, writeState]
+    [defaultFilters, defaultPage, filterOptions, state, writeState]
   );
 
   const setFilter = useCallback(
     <K extends keyof TFilters>(key: K, value: Updater<TFilters[K]>, mode?: HistoryMode) => {
       const nextValue = resolveUpdater(value, state.filters[key]);
+      const allowedValues = filterOptions[key];
+      const validNext = !allowedValues || allowedValues.includes(nextValue);
       writeState(
         {
           ...state,
@@ -377,10 +429,11 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
             [key]: nextValue,
           },
         },
-        mode
+        mode,
+        validNext ? { filters: [key] } : undefined
       );
     },
-    [defaultPage, state, writeState]
+    [defaultPage, filterOptions, state, writeState]
   );
 
   return {

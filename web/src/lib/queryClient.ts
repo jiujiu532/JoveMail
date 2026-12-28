@@ -5,6 +5,7 @@ import { clearStoredRequestHistory } from '../hooks/useRequestHistory';
 import { useAppStore } from '../store';
 import type { MeResponse } from '../types';
 import { captureException } from './monitoring';
+import { buildLoginRedirectHref } from './legacyRouteAdapter';
 import { navigatePublic } from './publicNav';
 
 const SESSION_EXPIRED_MESSAGE = 'Session expired. Please sign in again.';
@@ -30,6 +31,21 @@ const PUBLIC_QUERY_ROOTS = new Set([
   'api-openapi-json',
   'api-docs-md',
   'public-stats'
+]);
+
+/**
+ * 非 `admin-` / `dns-` 前缀但归属管理端或 DNS 管理的 query root 集合。
+ * 权限回收、降级或收到 authz_changed 时随 `admin-*` / `dns-*` 一并移除，不误伤个人工作台与公共缓存。
+ */
+const ADMIN_QUERY_ROOTS = new Set([
+  'users',
+  'user-api-keys',
+  'dns-providers',
+  'dns-change-sets',
+  'dns-provider-zones',
+  'dns-provider-records',
+  'remote-inventory',
+  'remote-pools'
 ]);
 
 let sessionExpiredNotified = false;
@@ -102,7 +118,9 @@ export function expireUserSession(queryClient: QueryClient) {
 
   if (typeof window !== 'undefined' && !isAuthPathname(window.location.pathname)) {
     // 公共页用 pathname；#/login 写在 /faq 上会被公共短路吃掉，登录打不开。
-    navigatePublic('/login', { sessionEnded: true });
+    // 复用 buildLoginRedirectHref 保留 401 过期前的受保护深链（公开页自动回落为 /login），replace 避免污染历史栈。
+    const loginHref = buildLoginRedirectHref(`${window.location.pathname}${window.location.search}`);
+    navigatePublic(loginHref, { sessionEnded: true, replace: true });
   }
 }
 
@@ -132,6 +150,18 @@ export function clearUserQueryCache(queryClient: QueryClient, options: { keepAut
       return !PUBLIC_QUERY_ROOTS.has(root);
     }
   });
+}
+
+export function clearAdminQueryCache(queryClient: QueryClient) {
+  queryClient.removeQueries({
+    predicate: (query) => isAdminQueryKey(query.queryKey)
+  });
+}
+
+function isAdminQueryKey(queryKey: readonly unknown[]) {
+  const [root] = queryKey;
+  if (typeof root !== 'string') return false;
+  return root.startsWith('admin-') || root.startsWith('dns-') || ADMIN_QUERY_ROOTS.has(root);
 }
 
 function notifySessionExpired() {

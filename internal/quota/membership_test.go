@@ -108,6 +108,54 @@ func TestAdminFloorAndPersonalOverrideNeverGrantPermissions(t *testing.T) {
 	check(b, DimMailboxesTotal, 0)
 }
 
+func TestAdminFloorRequiresBusinessAdminPermission(t *testing.T) {
+	db := openQuotaTestDB(t)
+	seedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":10,"domain_mailbox_daily":5,"api_call_daily":200}`)
+	seedPlan(t, db, models.PlanCodePlus, `{"mailboxes_total":100,"domain_mailbox_daily":50,"api_call_daily":5000}`)
+
+	emptyPermAdmin := quotaUser(t, db, func(u *models.User) {
+		u.Email = "empty-perm-admin@example.test"
+		u.Role = models.UserRoleAdmin
+		u.AdminPermissions = models.AdminPermissions{}
+	})
+	exportsOnlyAdmin := quotaUser(t, db, func(u *models.User) {
+		u.Email = "exports-only-admin@example.test"
+		u.Role = models.UserRoleAdmin
+		u.AdminPermissions = models.AdminPermissions{models.AdminExports}
+	})
+	businessAdmin := quotaUser(t, db, func(u *models.User) {
+		u.Email = "business-admin@example.test"
+		u.Role = models.UserRoleAdmin
+		u.AdminPermissions = models.AdminPermissions{models.AdminTransactions, models.AdminExports}
+	})
+
+	assertLimits := func(label string, userID uint, wantBoxes, wantDaily, wantAPIDaily int64) {
+		t.Helper()
+		for _, tc := range []struct {
+			dim  Dimension
+			want int64
+		}{
+			{DimMailboxesTotal, wantBoxes},
+			{DimDomainMailboxDaily, wantDaily},
+			{DimAPICallDaily, wantAPIDaily},
+		} {
+			eff, err := ResolveDimension(db, userID, tc.dim)
+			if err != nil {
+				t.Fatalf("%s resolve %s: %v", label, tc.dim, err)
+			}
+			if eff.Limit != tc.want {
+				t.Fatalf("%s %s = %d, want %d", label, tc.dim, eff.Limit, tc.want)
+			}
+		}
+	}
+
+	// 空权限与仅 exports 的脏管理员账号不得享有 Plus 保底，维持 Free 档上限。
+	assertLimits("empty-perm-admin", emptyPermAdmin.ID, 10, 5, 200)
+	assertLimits("exports-only-admin", exportsOnlyAdmin.ID, 10, 5, 200)
+	// 拥有业务管理权限的管理员照常享有 Plus 保底。
+	assertLimits("business-admin", businessAdmin.ID, 100, 50, 5000)
+}
+
 func TestPaidTierPriorityAndFreeFallback(t *testing.T) {
 	db := openQuotaTestDB(t)
 	now := time.Date(2026, 12, 31, 20, 0, 0, 0, time.Local)

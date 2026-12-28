@@ -285,19 +285,29 @@ export function isValidPositiveIntParam(raw: string): boolean {
   return Number.isSafeInteger(num) && num > 0;
 }
 
+export type ParamValidationOptions = {
+  /** 调用方传入的参数已由路由器（如 TanStack Router `Route.useParams()`）完成单次解码，禁止二次 `decodeURIComponent`。 */
+  alreadyDecoded?: boolean;
+};
+
 /**
  * 校验 D04 单段安全 zoneRef：
- * - 单次解码成功
+ * - raw 模式下要求单次解码成功；`alreadyDecoded: true` 时直接校验已解码值，避免含字面 `%` 的合法参数二次解码抛错
  * - 非空、不含路径分隔符或相对段、不含控制字符或空白
  * - 不携带凭据样式前缀
  */
-export function isValidZoneRefParam(raw: string): boolean {
+export function isValidZoneRefParam(
+  raw: string,
+  options: ParamValidationOptions = {}
+): boolean {
   if (!raw || raw.length > 255) return false;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return false;
+  let decoded = raw;
+  if (!options.alreadyDecoded) {
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      return false;
+    }
   }
   if (!decoded || decoded.length > 255) return false;
   if (decoded === '.' || decoded === '..' || decoded.includes('..')) return false;
@@ -309,13 +319,18 @@ export function isValidZoneRefParam(raw: string): boolean {
 }
 
 /** 校验单段路径参数（如 blog slug、share token）。 */
-export function isValidSingleSegmentParam(raw: string): boolean {
+export function isValidSingleSegmentParam(
+  raw: string,
+  options: ParamValidationOptions = {}
+): boolean {
   if (!raw || raw.length > 255) return false;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return false;
+  let decoded = raw;
+  if (!options.alreadyDecoded) {
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      return false;
+    }
   }
   if (
     !decoded ||

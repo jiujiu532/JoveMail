@@ -336,4 +336,35 @@ describe('ConsoleHubHeader', () => {
       }
     }
   );
+
+  it('T02-H3: returns from D03/D04 detail pathname to canonical tab when clicking the active tab and restores focus if dirty guard blocks', () => {
+    const confirm = vi
+      .spyOn(window, 'confirm')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+
+    window.history.replaceState(null, '', '/admin/dns-providers/9');
+    useAppStore.setState({ page: 'dns-providers', language: 'zh-CN' });
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <Hub>
+            <Draft />
+          </Hub>
+        </QueryClientProvider>
+      )
+    );
+
+    // 即使 activePage 已经是 dns-providers，点击该页签仍需触发跳回 /admin/dns-providers 并受草稿守卫保护
+    const otherTab = tab('admin-dns');
+    otherTab.focus();
+    act(() => tab('dns-providers').click());
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/admin/dns-providers/9');
+    expect(document.activeElement).toBe(tab('dns-providers'));
+
+    act(() => tab('dns-providers').click());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(window.location.pathname).toBe('/admin/dns-providers');
+  });
 });

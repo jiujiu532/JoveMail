@@ -81,7 +81,15 @@ const adminSectionByPage = new Map<AdminPageId, AdminSection>(
   adminSections.map((section) => [section.page, section])
 );
 const adminElementByPage = new Map<AdminPageId, ReactElement>(
-  adminSections.map((section) => [section.page, createElement(section.component)])
+  adminSections.map((section) => {
+    if (section.page === 'admin-mail-planes') {
+      return [section.page, createElement(AdminMailSupplyPage, { tab: 'channels' })];
+    }
+    if (section.page === 'admin-remote-pools') {
+      return [section.page, createElement(AdminMailSupplyPage, { tab: 'inventory' })];
+    }
+    return [section.page, createElement(section.component)];
+  })
 );
 
 export const adminPageSet = new Set<AdminPageId>(adminPageIds);
