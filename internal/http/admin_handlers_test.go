@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"jovemail/internal/models"
-
-	"github.com/gin-gonic/gin"
 )
 
 func TestDomainCheckRejectsRetiredProbeSetting(t *testing.T) {
@@ -93,13 +91,13 @@ func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 	}
 
 	handler := &Handler{DB: db}
-	gin.SetMode(gin.ReleaseMode)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?page=99&per_page=8", nil)
-	c.Set(userContext, &admin)
-
-	handler.adminQuotaAlerts(c)
+	recorder := serveMatchedRoute(
+		http.MethodGet,
+		"/api/admin/quota-alerts",
+		&admin,
+		handler.adminQuotaAlerts,
+		httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?page=99&per_page=8", nil),
+	)
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
@@ -153,12 +151,13 @@ func TestAdminQuotaAlertsUserUsesDomainMailboxLedgerNotAPIDaily(t *testing.T) {
 	}
 
 	handler := &Handler{DB: db}
-	gin.SetMode(gin.ReleaseMode)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?page=1&per_page=20", nil)
-	c.Set(userContext, &admin)
-	handler.adminQuotaAlerts(c)
+	recorder := serveMatchedRoute(
+		http.MethodGet,
+		"/api/admin/quota-alerts",
+		&admin,
+		handler.adminQuotaAlerts,
+		httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?page=1&per_page=20", nil),
+	)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}

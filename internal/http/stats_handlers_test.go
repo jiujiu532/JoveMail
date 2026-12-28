@@ -659,14 +659,11 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 		t.Fatalf("admin single day = %+v", singleParsed.Data)
 	}
 
-	// 校验 400（直接调 handler 避免测试限流误伤）
+	// 校验 400（直接走单路由匹配避免测试限流误伤）
 	directHandler := &Handler{DB: db}
 	for _, query := range []string{"start=" + endStr + "&end=" + startStr, "start=invalid", "end=2026-02-30", "start=2024-01-01&end=2026-01-01"} {
-		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
-		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/stats/timeseries?"+query, nil)
-		c.Set(userContext, &admin)
-		directHandler.adminStatsTimeseries(c)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/stats/timeseries?"+query, nil)
+		rec := serveMatchedRoute(http.MethodGet, "/api/admin/stats/timeseries", &admin, directHandler.adminStatsTimeseries, req)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("admin query %q status = %d, want 400: %s", query, rec.Code, rec.Body.String())
 		}

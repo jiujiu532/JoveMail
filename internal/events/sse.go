@@ -14,12 +14,13 @@ type MessageEvent struct {
 }
 
 type NotificationEvent struct {
-	ID        uint   `json:"id"`
-	Type      string `json:"type"`
-	Message   string `json:"message"`
-	DomainID  *uint  `json:"domain_id,omitempty"`
-	Read      bool   `json:"read"`
-	CreatedAt string `json:"created_at"`
+	ID            uint   `json:"id"`
+	Type          string `json:"type"`
+	Message       string `json:"message"`
+	DomainID      *uint  `json:"domain_id,omitempty"`
+	AuthzRevision int64  `json:"authz_revision,omitempty"`
+	Read          bool   `json:"read"`
+	CreatedAt     string `json:"created_at"`
 }
 
 const maxSubscribersPerEmail = 64

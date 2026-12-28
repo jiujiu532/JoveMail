@@ -180,6 +180,7 @@ type UserDTO struct {
 	Role                  string     `json:"role"`
 	IsRoot                bool       `json:"is_root"`
 	AdminPermissions      []string   `json:"admin_permissions"`
+	AuthzRevision         int64      `json:"authz_revision"`
 	Enabled               bool       `json:"enabled"`
 	DailyLimit            int64      `json:"daily_limit"`
 	TotalLimit            int64      `json:"total_limit"`
@@ -292,6 +293,10 @@ func webhookMessagePayloadDTO(msg models.Message, attachments []AttachmentMetada
 }
 
 func userDTO(user models.User) UserDTO {
+	authzRevision := user.AuthzRevision
+	if authzRevision < 1 {
+		authzRevision = 1
+	}
 	return UserDTO{
 		ID:                    user.ID,
 		Email:                 user.Email,
@@ -300,6 +305,7 @@ func userDTO(user models.User) UserDTO {
 		Role:                  user.Role,
 		IsRoot:                user.IsRoot,
 		AdminPermissions:      append([]string{}, user.AdminPermissions...),
+		AuthzRevision:         authzRevision,
 		Enabled:               user.Enabled,
 		DailyLimit:            user.DailyLimit,
 		TotalLimit:            user.TotalLimit,

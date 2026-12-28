@@ -146,9 +146,10 @@ func Schemas() map[string]Schema {
 			"time":       stringSchema("date-time"),
 		}),
 		"VersionData": objectSchema([]string{"version", "commit", "buildTime"}, map[string]any{
-			"version":   stringSchema(""),
-			"commit":    stringSchema(""),
-			"buildTime": stringSchema(""),
+			"version":          stringSchema(""),
+			"commit":           stringSchema(""),
+			"buildTime":        stringSchema(""),
+			"console_contract": Schema{"type": "string", "description": "控制台前端与服务端配套契约版本标识。"},
 		}),
 		"AvailableDomain": objectSchema([]string{"id", "domain", "mode", "message_count"}, map[string]any{
 			"id":                 integerSchema("uint64"),

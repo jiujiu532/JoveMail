@@ -13,8 +13,8 @@
     "lint": "eslint .",
     "test": "vitest run --environment jsdom",
     "gen:api:snapshot": "node scripts/generate-openapi-snapshot.cjs",
-    "gen:api": "npm run gen:api:snapshot && openapi-typescript ../openapi-snapshot.json -o src/types/generated.ts",
-    "check:api": "npm run gen:api && git diff --exit-code -- ../openapi-snapshot.json src/types/generated.ts",
+    "gen:api": "npm run gen:api:snapshot && openapi-typescript ../openapi-snapshot.json -o src/types/generated.ts && openapi-typescript ../console-contract-snapshot.json -o src/types/internal.generated.ts",
+    "check:api": "npm run gen:api && git diff --exit-code -- ../openapi-snapshot.json ../console-contract-snapshot.json src/types/generated.ts src/types/internal.generated.ts",
     "format": "prettier --check .",
     "format:write": "prettier --write .",
     "preview": "vite preview --host 0.0.0.0"

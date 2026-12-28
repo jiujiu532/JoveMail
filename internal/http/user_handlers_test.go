@@ -335,11 +335,13 @@ func TestAdminOnboardingCanBeRequiredWithoutAPIKey(t *testing.T) {
 		t.Fatalf("new admin onboarding_required = false, want true: %+v", createdPayload.Data)
 	}
 
-	promote := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(createdPayload.Data.ID), map[string]any{
-		"role": models.UserRoleAdmin, "admin_permissions": []string{models.AdminOverview},
+	promote := perform(router, http.MethodPut, "/api/admin/users/"+uintPath(createdPayload.Data.ID)+"/authorization", map[string]any{
+		"role":                    models.UserRoleAdmin,
+		"admin_permissions":       []string{models.AdminOverview},
+		"expected_authz_revision": createdPayload.Data.AuthzRevision,
 	}, adminHeaders)
 	if promote.Code != http.StatusOK {
-		t.Fatalf("appoint admin = %d", promote.Code)
+		t.Fatalf("appoint admin = %d: %s", promote.Code, promote.Body.String())
 	}
 	newAdminLogin := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
 		"email":    "onboarding-admin@example.com",

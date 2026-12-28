@@ -72,6 +72,7 @@ func TestPostgresDomainCatalogBatch(t *testing.T) {
 				"payment_mode":"combined","expected_covered":1,"expected_unit_cents":25,"expected_cents":25}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req.Header.Set(httpapi.ConsoleContractHeader, httpapi.ConsoleContractVersion)
 			req.AddCookie(&http.Cookie{Name: "jovemail_session", Value: token})
 			res := httptest.NewRecorder()
 			httpapi.NewRouter(h).ServeHTTP(res, req)

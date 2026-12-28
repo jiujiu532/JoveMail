@@ -26,15 +26,14 @@ func (p manualMXProbe) CheckMX(_ context.Context, host, _ string, _ domain.Check
 
 func invokeManualMX(t *testing.T, h *Handler, d models.Domain, admin bool) domain.CheckResult {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
+	var rec *httptest.ResponseRecorder
 	if admin {
 		id := strconv.FormatUint(uint64(d.ID), 10)
-		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/domains/"+id+"/check-mx", nil)
-		c.Params = gin.Params{{Key: "id", Value: id}}
-		c.Set(userContext, &models.User{ID: 99, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true})
-		h.adminCheckDomainMX(c)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/domains/"+id+"/check-mx", nil)
+		rec = serveMatchedRoute(http.MethodPost, "/api/admin/domains/:id/check-mx", &models.User{ID: 99, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}, h.adminCheckDomainMX, req)
 	} else {
+		rec = httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/domains/check-mx", strings.NewReader(`{"domain":"`+d.Domain+`"}`))
 		c.Set(userContext, &models.User{ID: *d.OwnerID, Role: models.UserRoleUser, Enabled: true})
 		h.checkMX(c)

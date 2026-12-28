@@ -16,9 +16,10 @@ import (
 
 func (h *Handler) versionInfo(c *gin.Context) {
 	ok(c, gin.H{
-		"version":   version.Version,
-		"commit":    version.Commit,
-		"buildTime": version.BuildTime,
+		"version":          version.Version,
+		"commit":           version.Commit,
+		"buildTime":        version.BuildTime,
+		"console_contract": ConsoleContractVersion,
 	})
 }
 

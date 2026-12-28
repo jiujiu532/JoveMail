@@ -189,7 +189,7 @@ func classifyAuditAction(action string) auditProfile {
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityInfo, targetType: "api_key"}
 	case "user.delete":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityCritical, targetType: "user"}
-	case "user.create", "user.patch":
+	case "user.create", "user.patch", "user.authorization":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "user"}
 	case "domain.delete":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "domain"}

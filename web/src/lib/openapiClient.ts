@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch';
 
-import { ApiError } from '../api';
+import { ApiError, checkServerConsoleContract } from '../api';
 import type { components, paths } from '../types/generated';
 
 export type ApiPath = keyof paths;
@@ -53,9 +53,11 @@ export async function getStats(signal?: AbortSignal) {
 }
 
 export async function getVersionInfo() {
-  return unwrapOpenApiResult<ApiSchema<'EnvelopeVersion'>>(
+  const data = unwrapOpenApiResult<ApiSchema<'EnvelopeVersion'>>(
     await openapiClient.GET('/api/version')
   );
+  checkServerConsoleContract(data);
+  return data;
 }
 
 export function unwrapApiEnvelope<TEnvelope extends EnvelopeShape<unknown>>(

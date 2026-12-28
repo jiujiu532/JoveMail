@@ -312,6 +312,9 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := BackfillUserNicknameDefaults(db); err != nil {
 		return err
 	}
+	if err := BackfillUserAuthzRevision(db); err != nil {
+		return err
+	}
 	if err := BackfillDomainBoolDefaults(db); err != nil {
 		return err
 	}
@@ -561,6 +564,15 @@ func BackfillUserNicknameDefaults(db *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// BackfillUserAuthzRevision 确保历史用户在新增 authz_revision 列后均持有不小于 1 的合法修订号。
+func BackfillUserAuthzRevision(db *gorm.DB) error {
+	ok, err := hasTableColumns(db, "users", "authz_revision")
+	if err != nil || !ok {
+		return err
+	}
+	return db.Table("users").Where("authz_revision IS NULL OR authz_revision < 1").Update("authz_revision", 1).Error
 }
 
 func BackfillExistingUsersEmailVerified(db *gorm.DB, hadPendingRegistrationTable bool) error {

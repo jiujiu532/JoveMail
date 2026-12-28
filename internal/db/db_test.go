@@ -1460,3 +1460,83 @@ func assertSQLiteIndexColumns(t *testing.T, database *gorm.DB, indexName string,
 		t.Fatalf("index %s columns = %v, want %v", indexName, got, want)
 	}
 }
+
+func TestAutoMigrateUserAuthzRevision(t *testing.T) {
+	// 1. 全新空库幂等迁移两次。
+	database := openSQLiteTestDB(t)
+	for pass := 1; pass <= 2; pass++ {
+		if err := AutoMigrate(database); err != nil {
+			t.Fatalf("pass %d AutoMigrate failed: %v", pass, err)
+		}
+		var row struct {
+			Version uint64
+			Name    string
+			Count   int64
+		}
+		if err := database.Raw(
+			"SELECT version, name, COUNT(*) AS count FROM schema_migrations WHERE version = 25 GROUP BY version, name",
+		).Scan(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.Version != 25 || row.Name != "user_authz_revision" || row.Count != 1 {
+			t.Fatalf("pass %d schema_migrations 25 = %+v, want version=25 name=user_authz_revision count=1", pass, row)
+		}
+		assertNotNullColumns(t, database, "users", "authz_revision")
+	}
+
+	// 2. 模拟老库升级：先在真实表结构中插入老用户并移除 authz_revision 列与 25 号迁移记录，再重跑 AutoMigrate。
+	legacy := openSQLiteTestDB(t)
+	if err := AutoMigrate(legacy); err != nil {
+		t.Fatalf("seed legacy schema failed: %v", err)
+	}
+	if err := legacy.Create(&models.User{
+		Email: "legacy@example.test", PasswordHash: "hash", Role: models.UserRoleUser, Enabled: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Exec("ALTER TABLE users DROP COLUMN authz_revision").Error; err != nil {
+		t.Fatalf("drop authz_revision for upgrade simulation failed: %v", err)
+	}
+	if err := legacy.Exec("DELETE FROM schema_migrations WHERE version = 25").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrate(legacy); err != nil {
+		t.Fatalf("legacy AutoMigrate failed: %v", err)
+	}
+	var rev int64
+	if err := legacy.Raw("SELECT authz_revision FROM users WHERE email = 'legacy@example.test'").Scan(&rev).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rev != 1 {
+		t.Fatalf("legacy user authz_revision = %d, want 1", rev)
+	}
+	// 验证异常 0 值行在 BackfillUserAuthzRevision 后恢复为 1。
+	if err := legacy.Exec("UPDATE users SET authz_revision = 0 WHERE email = 'legacy@example.test'").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := BackfillUserAuthzRevision(legacy); err != nil {
+		t.Fatalf("BackfillUserAuthzRevision failed: %v", err)
+	}
+	if err := legacy.Raw("SELECT authz_revision FROM users WHERE email = 'legacy@example.test'").Scan(&rev).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rev != 1 {
+		t.Fatalf("backfilled user authz_revision = %d, want 1", rev)
+	}
+
+	// 3. 校验 PostgreSQL 双轨迁移 000025 SQL 幂等与空库保护语句（遵循当前 search_path）。
+	pgSQLBytes, err := fs.ReadFile(migrationFiles.FS, "postgres/000025_user_authz_revision.up.sql")
+	if err != nil {
+		t.Fatalf("missing postgres migration 25: %v", err)
+	}
+	pgSQL := string(pgSQLBytes)
+	for _, want := range []string{
+		"to_regclass('users')",
+		"ALTER TABLE users ADD COLUMN IF NOT EXISTS authz_revision BIGINT NOT NULL DEFAULT 1",
+		"UPDATE users SET authz_revision = 1 WHERE authz_revision IS NULL OR authz_revision < 1",
+	} {
+		if !strings.Contains(pgSQL, want) {
+			t.Fatalf("postgres migration 25 missing %q: %s", want, pgSQL)
+		}
+	}
+}

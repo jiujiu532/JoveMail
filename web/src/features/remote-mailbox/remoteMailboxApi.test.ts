@@ -1,9 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, clearPendingGetRequests } from '../../api';
+import {
+  ApiError,
+  CLIENT_VERSION_MISMATCH_CODE,
+  CONSOLE_CONTRACT_HEADER,
+  CONSOLE_CONTRACT_VERSION,
+  clearPendingGetRequests,
+  isClientVersionMismatchError,
+  isConsoleContractMismatched,
+  resetConsoleContractMismatch
+} from '../../api';
 import { partialImportCount } from './syncOutcome';
 import {
   createRemoteRefreshJob,
   deleteAdminRemoteInventoryMessage,
+  exportSelectedRemoteConnections,
   getRemoteRefreshJob,
   listAdminRemoteInventory,
   listRemoteRefreshJobs,
@@ -57,11 +67,13 @@ describe('remoteMailboxKeys', () => {
 describe('remote refresh wrappers send family', () => {
   beforeEach(() => {
     clearPendingGetRequests();
+    resetConsoleContractMismatch();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     clearPendingGetRequests();
+    resetConsoleContractMismatch();
   });
 
   it('preserves an explicitly empty selection so the server can reject it', async () => {
@@ -205,11 +217,13 @@ describe('remote refresh wrappers send family', () => {
 describe('advanced purchase / pull-all / admin inventory', () => {
   beforeEach(() => {
     clearPendingGetRequests();
+    resetConsoleContractMismatch();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     clearPendingGetRequests();
+    resetConsoleContractMismatch();
   });
 
   it('posts outlook purchase without secrets in the body', async () => {
@@ -283,5 +297,28 @@ describe('advanced purchase / pull-all / admin inventory', () => {
     expect(urls[1]).toBe('/api/admin/remote-inventory/4/messages/m1');
     expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE');
     expect(String(fetchMock.mock.calls[1][1]?.body)).toBe(JSON.stringify({ delete_provider: true }));
+  });
+
+  it('sends X-Console-Contract on exportSelectedRemoteConnections and blocks retries after 409 CLIENT_VERSION_MISMATCH', async () => {
+    const fetchMock = vi.fn<Window['fetch']>().mockResolvedValueOnce(
+      jsonResponse(
+        { success: false, data: null, error: 'client version mismatch', code: CLIENT_VERSION_MISMATCH_CODE },
+        { status: 409 }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(exportSelectedRemoteConnections('gmail', [1, 2], 'tok-once')).rejects.toSatisfy(
+      (err: unknown) => isClientVersionMismatchError(err) && err.status === 409
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get(CONSOLE_CONTRACT_HEADER)).toBe(CONSOLE_CONTRACT_VERSION);
+    expect(isConsoleContractMismatched()).toBe(true);
+
+    // 失配态下二次调用必须零网络请求直接抛错，防止重复触发写入。
+    await expect(exportSelectedRemoteConnections('gmail', [1, 2], 'tok-once')).rejects.toSatisfy(
+      (err: unknown) => isClientVersionMismatchError(err) && err.status === 409
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

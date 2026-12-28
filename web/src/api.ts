@@ -451,6 +451,7 @@ export type User = {
   role: 'user' | 'admin';
   is_root?: boolean;
   admin_permissions?: string[];
+  authz_revision?: number;
   enabled: boolean;
   daily_limit: number;
   total_limit: number;
@@ -760,6 +761,7 @@ export type ApiErrorKind = 'http' | 'business' | 'parse' | 'timeout' | 'abort';
 type ApiErrorOptions = {
   httpStatus?: number;
   kind?: ApiErrorKind;
+  code?: string;
   error?: unknown;
   data?: unknown;
   quota?: QuotaExhaustedInfo;
@@ -769,6 +771,7 @@ export class ApiError extends Error {
   status: number;
   httpStatus: number;
   kind: ApiErrorKind;
+  code?: string;
   error?: unknown;
   // 错误回执仅供调用方判断部分成功，不随异常对象序列化。
   readonly #data: unknown;
@@ -783,6 +786,7 @@ export class ApiError extends Error {
     this.status = status;
     this.httpStatus = options.httpStatus ?? status;
     this.kind = options.kind ?? 'http';
+    this.code = options.code;
     this.error = options.error;
     this.#data = options.data;
     this.quota = options.quota;
@@ -791,6 +795,85 @@ export class ApiError extends Error {
 
 export function isQuotaExhaustedError(error: unknown): error is ApiError & { quota: QuotaExhaustedInfo } {
   return error instanceof ApiError && error.quota != null;
+}
+
+export const CONSOLE_CONTRACT_HEADER = 'X-Console-Contract';
+export const CONSOLE_CONTRACT_VERSION = '2026.1';
+export const CLIENT_VERSION_MISMATCH_CODE = 'CLIENT_VERSION_MISMATCH';
+export const CONTRACT_MISMATCH_EVENT = 'jovemail:contract-mismatch';
+
+export type ConsoleContractMismatchInfo = {
+  clientVersion: string;
+  serverVersion?: string | null;
+  source: 'response' | 'version_probe';
+};
+
+let consoleContractMismatch: ConsoleContractMismatchInfo | null = null;
+
+export function getConsoleContractMismatch(): ConsoleContractMismatchInfo | null {
+  return consoleContractMismatch;
+}
+
+export function isConsoleContractMismatched(): boolean {
+  return consoleContractMismatch !== null;
+}
+
+export function resetConsoleContractMismatch(): void {
+  consoleContractMismatch = null;
+}
+
+export function isClientVersionMismatchError(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === CLIENT_VERSION_MISMATCH_CODE;
+}
+
+export function markConsoleContractMismatch(info: ConsoleContractMismatchInfo): void {
+  consoleContractMismatch = info;
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(CONTRACT_MISMATCH_EVENT, { detail: info }));
+  }
+}
+
+export function checkServerConsoleContract(
+  versionPayload: { console_contract?: string | null } | null | undefined
+): boolean {
+  const serverVersion = typeof versionPayload?.console_contract === 'string'
+    ? versionPayload.console_contract.trim()
+    : '';
+  if (!serverVersion || serverVersion !== CONSOLE_CONTRACT_VERSION) {
+    markConsoleContractMismatch({
+      clientVersion: CONSOLE_CONTRACT_VERSION,
+      serverVersion: serverVersion || null,
+      source: 'version_probe'
+    });
+    return false;
+  }
+  return true;
+}
+
+function isUnsafeHttpMethod(method: string | undefined): boolean {
+  const normalized = (method || 'GET').toUpperCase();
+  return normalized === 'POST' || normalized === 'PUT' || normalized === 'PATCH' || normalized === 'DELETE';
+}
+
+function stripQueryAndHash(path: string): string {
+  return path.split(/[?#]/, 1)[0];
+}
+
+function isContractMismatchExemptWritePath(path: string): boolean {
+  const normalized = stripQueryAndHash(path);
+  return normalized === '/api/auth/logout';
+}
+
+export function createContractMismatchError(): ApiError {
+  return new ApiError(
+    'Client version mismatch. Please refresh the page to continue.',
+    409,
+    {
+      httpStatus: 409,
+      kind: 'http',
+      code: CLIENT_VERSION_MISMATCH_CODE
+    }
+  );
 }
 
 const DEFAULT_TIMEOUT = 30000;
@@ -840,6 +923,16 @@ async function runApiRequest<T>(
   retries: number,
   retryDelay: number
 ): Promise<T> {
+  // 客户端已处于版本失配态时，阻止后续内部写提交（保留本地草稿、不自动刷新或重放），但允许退出登录。
+  if (
+    consoleContractMismatch !== null &&
+    !apiKey &&
+    isUnsafeHttpMethod(fetchOptions.method) &&
+    !isContractMismatchExemptWritePath(path)
+  ) {
+    throw createContractMismatchError();
+  }
+
   let lastError = new Error('request failed');
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
@@ -883,17 +976,27 @@ async function runApiRequest<T>(
         const businessFailure = response.ok && !envelope.success;
         const quotaInfo = readQuotaExhaustedInfo(envelope);
         if (quotaInfo) notifyQuotaExhausted(quotaInfo);
+        if (response.status === 409 && envelope.code === CLIENT_VERSION_MISMATCH_CODE) {
+          markConsoleContractMismatch({
+            clientVersion: CONSOLE_CONTRACT_VERSION,
+            source: 'response'
+          });
+        }
         throw new ApiError(
           String(envelope.error || response.statusText || `HTTP ${response.status}`),
           businessFailure ? BUSINESS_ERROR_STATUS : response.status,
           {
             httpStatus: response.status,
             kind: businessFailure ? 'business' : 'http',
+            code: envelope.code,
             error: envelope.error,
             data: envelope.data,
             quota: quotaInfo ?? undefined
           }
         );
+      }
+      if (stripQueryAndHash(path) === '/api/version' && !apiKey) {
+        checkServerConsoleContract(envelope.data as { console_contract?: string | null } | null);
       }
       return envelope.data;
     } catch (err) {
@@ -1033,7 +1136,11 @@ function buildRequestHeaders(headersInit: HeadersInit | undefined, body: Request
   if (!headers.has('Content-Type') && isJSONBody(body)) {
     headers.set('Content-Type', 'application/json');
   }
-  if (apiKey) headers.set('X-API-Key', apiKey);
+  if (apiKey) {
+    headers.set('X-API-Key', apiKey);
+  } else if (!headers.has(CONSOLE_CONTRACT_HEADER)) {
+    headers.set(CONSOLE_CONTRACT_HEADER, CONSOLE_CONTRACT_VERSION);
+  }
   return headers;
 }
 
@@ -1066,4 +1173,8 @@ export function postJSON<T>(path: string, body: unknown, options?: RequestOption
 
 export function patchJSON<T>(path: string, body: unknown, options?: RequestOptions) {
   return api<T>(path, { ...options, method: 'PATCH', headers: jsonHeaders(options?.headers), body: JSON.stringify(body) });
+}
+
+export function putJSON<T>(path: string, body: unknown, options?: RequestOptions) {
+  return api<T>(path, { ...options, method: 'PUT', headers: jsonHeaders(options?.headers), body: JSON.stringify(body) });
 }

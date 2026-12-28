@@ -101,7 +101,17 @@ func NewRouter(h *Handler) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	router := gin.New()
-	router.Use(h.requestID(), h.httpMetrics(), gin.Recovery(), h.securityHeaders(), h.cors(), h.loadSession(), h.optionalAPIKey(), h.requireSameOriginSessionWrite())
+	router.Use(
+		h.requestID(),
+		h.httpMetrics(),
+		gin.Recovery(),
+		h.securityHeaders(),
+		h.cors(),
+		h.loadSession(),
+		h.optionalAPIKey(),
+		h.requireSameOriginSessionWrite(),
+		h.requireConsoleContract(),
+	)
 
 	if h.Config.MetricsEnabled {
 		router.GET("/metrics", h.perIPRateLimit(0.5, 2), gin.WrapH(promhttp.Handler()))
@@ -111,6 +121,29 @@ func NewRouter(h *Handler) *gin.Engine {
 	router.GET("/sitemap.xml", h.perIPRateLimit(1, 10), h.sitemapXML)
 
 	api := router.Group("/api")
+	h.registerPublicRoutes(api)
+	h.registerAuthUserRoutes(api)
+	h.registerFirstPartyMailRoutes(api)
+	h.registerRemoteMailRoutes(api)
+	h.registerDomainRoutes(api)
+	h.registerIntegrationRoutes(api)
+	h.registerCommunicationRoutes(api)
+	billingGroup := h.registerBillingRoutes(api)
+	h.registerDNSProviderRoutes(api)
+
+	adminGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminSessionMiddleware())
+	h.registerWalletRoutes(billingGroup, adminGroup)
+	h.registerAdminDomainRoutes(adminGroup)
+	h.registerAdminCommercialRoutes(adminGroup)
+	h.registerAdminGovernanceRoutes(adminGroup)
+
+	embeddedFrontend, hasEmbeddedFrontend := frontend.Embedded()
+	mountFrontend(router, h.Config.FrontendDist, embeddedFrontend, hasEmbeddedFrontend)
+	return router
+}
+
+// registerPublicRoutes 注册公开元数据、安装向导、匿名认证、文档、公开分享与外部回调路由。
+func (h *Handler) registerPublicRoutes(api *gin.RouterGroup) {
 	api.GET("/health", h.perIPRateLimit(2, 5), h.health)
 	api.GET("/version", h.perIPRateLimit(0.5, 5), h.versionInfo)
 	api.GET("/version/check", h.perIPRateLimit(1.0/12, 2), h.versionCheck)
@@ -140,10 +173,12 @@ func NewRouter(h *Handler) *gin.Engine {
 	api.GET("/public-stats", h.perIPRateLimit(1.0/3, 3), h.publicStats)
 	// 支付网关回调：匿名可达（网关无会话/API Key），鉴权靠 epay 协议验签。
 	// 全局中间件链对无 cookie、无 X-API-Key 的请求全部直通，requireSameOriginSessionWrite
-	// 仅约束已登录写请求，因此无需移出本段即可服务服务器间回调。
+	// 与 requireConsoleContract 均不约束外部协议回调，因此可直接服务服务器间回调。
 	api.GET("/callbacks/payments/epay", h.perIPRateLimit(2, 10), h.epayPaymentCallback)
+}
 
-	h.registerBatchRoutes(api)
+// registerAuthUserRoutes 注册个人会话、身份设置、工作台统计、CDK、工单与捐域个人路由。
+func (h *Handler) registerAuthUserRoutes(api *gin.RouterGroup) {
 	h.registerIdentityRoutes(api)
 	authAPI := api.Group("", h.perAPIRateLimit(2, 10))
 	authAPI.POST("/auth/logout", h.logout)
@@ -172,7 +207,11 @@ func NewRouter(h *Handler) *gin.Engine {
 	authAPI.POST("/feedback/tickets/:id/replies", h.replyFeedbackTicket)
 	authAPI.GET("/donate-rewards/me", h.donateRewardsMe)
 	authAPI.POST("/donate-rewards/draws", h.donateRewardDraw)
+}
 
+// registerFirstPartyMailRoutes 注册第一方本地域名邮箱、收件箱、事件流与批量核对路由。
+func (h *Handler) registerFirstPartyMailRoutes(api *gin.RouterGroup) {
+	h.registerBatchRoutes(api)
 	mailGroup := api.Group("", h.perAPIRateLimit(2, 20))
 	mailGroup.GET("/emails", h.listEmails)
 	mailGroup.GET("/emails/next", h.nextEmail)
@@ -182,19 +221,76 @@ func NewRouter(h *Handler) *gin.Engine {
 	mailGroup.PATCH("/email/:id/read", h.markEmailRead)
 	mailGroup.DELETE("/email/:id", h.deleteEmail)
 	mailGroup.DELETE("/emails/clear", h.clearEmails)
-	// Remote mail automation (API Key or session). Resolves by address/local alias; never first-party authorizeInbox.
-	mailGroup.GET("/remote-mail", h.listRemoteMail)
-	mailGroup.GET("/remote-mail/next", h.nextRemoteMail)
-	mailGroup.GET("/remote-mail/accounts", h.listRemoteMailAccounts)
-	mailGroup.GET("/remote-mail/messages/:message_id", h.getRemoteMailMessage)
 	mailGroup.POST("/domain-catalog/purchase", h.purchaseDomainCatalog)
 	mailGroup.GET("/mailboxes", h.listMailboxes)
 	mailGroup.GET("/mailboxes/stats", h.mailboxStats)
 	mailGroup.DELETE("/mailboxes/:id", h.deleteMailbox)
 	api.GET("/inbox-stream", h.perAPIRateLimit(1.0/6, 3), h.inboxStream)
-
 	api.POST("/generate-email", h.perAPIRateLimit(1, 10), h.generateEmail)
+}
 
+// registerRemoteMailRoutes 注册远程外部邮箱平面（自动化取信与控制台连接管理，与第一方彻底隔离）。
+func (h *Handler) registerRemoteMailRoutes(api *gin.RouterGroup) {
+	// 远程取信自动化面（API Key 或会话）；仅按地址/本地别名解析，严禁走第一方 authorizeInbox。
+	remoteFetchGroup := api.Group("", h.perAPIRateLimit(2, 20))
+	remoteFetchGroup.GET("/remote-mail", h.listRemoteMail)
+	remoteFetchGroup.GET("/remote-mail/next", h.nextRemoteMail)
+	remoteFetchGroup.GET("/remote-mail/accounts", h.listRemoteMailAccounts)
+	remoteFetchGroup.GET("/remote-mail/messages/:message_id", h.getRemoteMailMessage)
+
+	// 远程连接控制台管理面（仅本人会话，管理调用须携带 family=gmail|outlook）。
+	remoteMgmtGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
+	remoteMgmtGroup.GET("/remote-connections", h.listRemoteConnections)
+	remoteMgmtGroup.POST("/remote-connections", h.createRemoteConnection)
+	remoteMgmtGroup.POST("/remote-connections/batch", h.batchImportRemoteConnections)
+	remoteMgmtGroup.POST("/remote-connections/bulk-sync", h.bulkSyncRemoteConnections)
+	remoteMgmtGroup.POST("/remote-connections/bulk-delete", h.bulkDeleteRemoteConnections)
+	remoteMgmtGroup.POST("/remote-connections/bulk-meta", h.bulkPatchRemoteConnectionMeta)
+	remoteMgmtGroup.POST("/remote-connections/export/verify", h.verifyRemoteExportPassword)
+	remoteMgmtGroup.POST("/remote-connections/export-selected", h.exportSelectedRemoteConnections)
+	remoteMgmtGroup.POST("/remote-connections/import-jobs", h.createRemoteImportJob)
+	remoteMgmtGroup.GET("/remote-connections/import-jobs", h.listRemoteImportJobs)
+	remoteMgmtGroup.GET("/remote-connections/import-jobs/:id", h.getRemoteImportJob)
+	remoteMgmtGroup.POST("/remote-connections/import-jobs/:id/stop", h.stopRemoteImportJob)
+	remoteMgmtGroup.GET("/remote-connections/import-jobs/:id/stream", h.streamRemoteImportJob)
+	remoteMgmtGroup.GET("/remote-connections/import-logs", h.listRemoteImportLogs)
+	remoteMgmtGroup.POST("/remote-connections/refresh-jobs", h.createRemoteRefreshJob)
+	remoteMgmtGroup.GET("/remote-connections/refresh-jobs", h.listRemoteRefreshJobs)
+	remoteMgmtGroup.GET("/remote-connections/refresh-jobs/:id", h.getRemoteRefreshJob)
+	remoteMgmtGroup.POST("/remote-connections/refresh-jobs/:id/stop", h.stopRemoteRefreshJob)
+	remoteMgmtGroup.GET("/remote-connections/refresh-jobs/:id/stream", h.streamRemoteRefreshJob)
+	remoteMgmtGroup.GET("/remote-connections/refresh-logs", h.listRemoteRefreshLogs)
+	remoteMgmtGroup.PATCH("/remote-connections/:id", h.patchRemoteConnectionMeta)
+	remoteMgmtGroup.DELETE("/remote-connections/:id", h.deleteRemoteConnection)
+	remoteMgmtGroup.POST("/remote-connections/:id/sync", h.syncRemoteConnection)
+	remoteMgmtGroup.POST("/remote-connections/:id/pull-all", h.pullAllRemoteMessages)
+	remoteMgmtGroup.GET("/remote-connections/:id/messages", h.listRemoteMessages)
+	remoteMgmtGroup.POST("/remote-connections/:id/messages/bulk-read", h.bulkMarkRemoteMessagesRead)
+	remoteMgmtGroup.GET("/remote-connections/:id/live-messages", h.listRemoteLiveMessages)
+	remoteMgmtGroup.GET("/remote-connections/:id/live-messages/:provider_message_id/attachments", h.listRemoteLiveAttachments)
+	remoteMgmtGroup.GET("/remote-connections/:id/live-messages/:provider_message_id/attachments/:attachment_id", h.downloadRemoteLiveAttachment)
+	remoteMgmtGroup.GET("/remote-connections/:id/live-messages/:provider_message_id/raw", h.downloadRemoteLiveMIME)
+	remoteMgmtGroup.POST("/remote-connections/:id/live-messages/:provider_message_id/read", h.markRemoteLiveMessageRead)
+	remoteMgmtGroup.GET("/remote-connections/:id/messages/:message_id", h.getRemoteMessage)
+	remoteMgmtGroup.POST("/remote-connections/:id/messages/:message_id/read", h.markRemoteMessageRead)
+	remoteMgmtGroup.DELETE("/remote-connections/:id/messages/:message_id", h.deleteRemoteMessage)
+	remoteMgmtGroup.GET("/remote-connections/:id/messages/:message_id/raw", h.downloadRemoteMessageRaw)
+	remoteMgmtGroup.GET("/remote-connections/:id/messages/:message_id/attachments/:attachment_id", h.downloadRemoteMessageAttachment)
+	remoteMgmtGroup.GET("/remote-connections/:id/messages/:message_id/attachments/download-all", h.downloadRemoteMessageAttachmentsZip)
+	remoteMgmtGroup.GET("/remote-connections/:id/aliases", h.listRemoteAliases)
+	remoteMgmtGroup.PUT("/remote-connections/:id/aliases", h.replaceRemoteAliases)
+	remoteMgmtGroup.POST("/remote-connections/:id/credentials", h.updateRemoteCredentials)
+	remoteMgmtGroup.GET("/remote-connection-groups", h.listRemoteGroups)
+	remoteMgmtGroup.POST("/remote-connection-groups", h.createRemoteGroup)
+	remoteMgmtGroup.PATCH("/remote-connection-groups/:id", h.patchRemoteGroup)
+	remoteMgmtGroup.DELETE("/remote-connection-groups/:id", h.deleteRemoteGroup)
+	remoteMgmtGroup.GET("/remote-connection-tags", h.listRemoteTags)
+	remoteMgmtGroup.POST("/remote-connection-tags", h.createRemoteTag)
+	remoteMgmtGroup.DELETE("/remote-connection-tags/:id", h.deleteRemoteTag)
+}
+
+// registerDomainRoutes 注册个人域名申请、MX 检查与捐域路由。
+func (h *Handler) registerDomainRoutes(api *gin.RouterGroup) {
 	domainGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
 	domainGroup.POST("/domains/request", h.requestDomain)
 	domainGroup.POST("/domains/batch-request", h.batchRequestDomain)
@@ -207,7 +303,10 @@ func NewRouter(h *Handler) *gin.Engine {
 	domainGroup.POST("/domains/:id/donate", h.donateDomain)
 	domainGroup.POST("/domains/:id/leave-pool", h.leavePoolDomain)
 	domainGroup.DELETE("/domains/:id", h.deleteDomain)
+}
 
+// registerIntegrationRoutes 注册 API Key、分享链接、Webhook 与抽取规则路由。
+func (h *Handler) registerIntegrationRoutes(api *gin.RouterGroup) {
 	apiKeyGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
 	apiKeyGroup.GET("/api-keys", h.listAPIKeys)
 	apiKeyGroup.GET("/api-keys/resources", h.listAPIKeyResources)
@@ -246,63 +345,10 @@ func NewRouter(h *Handler) *gin.Engine {
 	extGroup.PATCH("/extractor-rules/:id", h.patchExtractorRule)
 	extGroup.DELETE("/extractor-rules/:id", h.deleteExtractorRule)
 	extGroup.GET("/messages/:id/extractions", h.listMessageExtractions)
-	extGroup.GET("/remote-connections", h.listRemoteConnections)
-	extGroup.POST("/remote-connections", h.createRemoteConnection)
-	extGroup.POST("/remote-connections/batch", h.batchImportRemoteConnections)
-	extGroup.POST("/remote-connections/bulk-sync", h.bulkSyncRemoteConnections)
-	extGroup.POST("/remote-connections/bulk-delete", h.bulkDeleteRemoteConnections)
-	extGroup.POST("/remote-connections/bulk-meta", h.bulkPatchRemoteConnectionMeta)
-	extGroup.POST("/remote-connections/export/verify", h.verifyRemoteExportPassword)
-	extGroup.POST("/remote-connections/export-selected", h.exportSelectedRemoteConnections)
-	extGroup.POST("/remote-connections/import-jobs", h.createRemoteImportJob)
-	extGroup.GET("/remote-connections/import-jobs", h.listRemoteImportJobs)
-	extGroup.GET("/remote-connections/import-jobs/:id", h.getRemoteImportJob)
-	extGroup.POST("/remote-connections/import-jobs/:id/stop", h.stopRemoteImportJob)
-	extGroup.GET("/remote-connections/import-jobs/:id/stream", h.streamRemoteImportJob)
-	extGroup.GET("/remote-connections/import-logs", h.listRemoteImportLogs)
-	extGroup.POST("/remote-connections/refresh-jobs", h.createRemoteRefreshJob)
-	extGroup.GET("/remote-connections/refresh-jobs", h.listRemoteRefreshJobs)
-	extGroup.GET("/remote-connections/refresh-jobs/:id", h.getRemoteRefreshJob)
-	extGroup.POST("/remote-connections/refresh-jobs/:id/stop", h.stopRemoteRefreshJob)
-	extGroup.GET("/remote-connections/refresh-jobs/:id/stream", h.streamRemoteRefreshJob)
-	extGroup.GET("/remote-connections/refresh-logs", h.listRemoteRefreshLogs)
-	extGroup.PATCH("/remote-connections/:id", h.patchRemoteConnectionMeta)
-	extGroup.DELETE("/remote-connections/:id", h.deleteRemoteConnection)
-	extGroup.POST("/remote-connections/:id/sync", h.syncRemoteConnection)
-	extGroup.POST("/remote-connections/:id/pull-all", h.pullAllRemoteMessages)
-	extGroup.GET("/remote-connections/:id/messages", h.listRemoteMessages)
-	extGroup.POST("/remote-connections/:id/messages/bulk-read", h.bulkMarkRemoteMessagesRead)
-	extGroup.GET("/remote-connections/:id/live-messages", h.listRemoteLiveMessages)
-	extGroup.GET("/remote-connections/:id/live-messages/:provider_message_id/attachments", h.listRemoteLiveAttachments)
-	extGroup.GET("/remote-connections/:id/live-messages/:provider_message_id/attachments/:attachment_id", h.downloadRemoteLiveAttachment)
-	extGroup.GET("/remote-connections/:id/live-messages/:provider_message_id/raw", h.downloadRemoteLiveMIME)
-	extGroup.POST("/remote-connections/:id/live-messages/:provider_message_id/read", h.markRemoteLiveMessageRead)
-	extGroup.GET("/remote-connections/:id/messages/:message_id", h.getRemoteMessage)
-	extGroup.POST("/remote-connections/:id/messages/:message_id/read", h.markRemoteMessageRead)
-	extGroup.DELETE("/remote-connections/:id/messages/:message_id", h.deleteRemoteMessage)
-	extGroup.GET("/remote-connections/:id/messages/:message_id/raw", h.downloadRemoteMessageRaw)
-	extGroup.GET("/remote-connections/:id/messages/:message_id/attachments/:attachment_id", h.downloadRemoteMessageAttachment)
-	extGroup.GET("/remote-connections/:id/messages/:message_id/attachments/download-all", h.downloadRemoteMessageAttachmentsZip)
-	extGroup.GET("/remote-connections/:id/aliases", h.listRemoteAliases)
-	extGroup.PUT("/remote-connections/:id/aliases", h.replaceRemoteAliases)
-	extGroup.POST("/remote-connections/:id/credentials", h.updateRemoteCredentials)
-	extGroup.GET("/remote-connection-groups", h.listRemoteGroups)
-	extGroup.POST("/remote-connection-groups", h.createRemoteGroup)
-	extGroup.PATCH("/remote-connection-groups/:id", h.patchRemoteGroup)
-	extGroup.DELETE("/remote-connection-groups/:id", h.deleteRemoteGroup)
-	extGroup.GET("/remote-connection-tags", h.listRemoteTags)
-	extGroup.POST("/remote-connection-tags", h.createRemoteTag)
-	extGroup.DELETE("/remote-connection-tags/:id", h.deleteRemoteTag)
-	dnsGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminSessionMiddleware())
-	dnsGroup.GET("/dns-providers", h.listDNSProviders)
-	dnsGroup.POST("/dns-providers", h.createDNSProvider)
-	dnsGroup.POST("/dns-providers/:id/validate", h.validateDNSProvider)
-	dnsGroup.GET("/dns-providers/:id/zones", h.listDNSProviderZones)
-	dnsGroup.GET("/dns-providers/:id/records", h.listDNSProviderRecords)
-	dnsGroup.POST("/dns-providers/:id/change-sets", h.createDNSChangeSet)
-	dnsGroup.POST("/dns-change-sets/:id/apply", h.applyDNSChangeSet)
-	dnsGroup.GET("/dns-change-sets", h.listDNSChangeSets)
+}
 
+// registerCommunicationRoutes 注册个人通知、公告及实时事件流路由。
+func (h *Handler) registerCommunicationRoutes(api *gin.RouterGroup) {
 	notificationGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
 	notificationGroup.GET("/notifications", h.listNotifications)
 	notificationGroup.GET("/notifications/unread-count", h.unreadNotificationCount)
@@ -315,7 +361,10 @@ func NewRouter(h *Handler) *gin.Engine {
 	announcementGroup.GET("/announcements/unread-count", h.unreadAnnouncementCount)
 	announcementGroup.PATCH("/announcements/:id/read", h.markAnnouncementRead)
 	api.GET("/announcement-stream", h.perAPIRateLimit(1.0/6, 3), h.announcementStream)
+}
 
+// registerBillingRoutes 注册个人订单、余额、人工认领与账单时间线路由。
+func (h *Handler) registerBillingRoutes(api *gin.RouterGroup) *gin.RouterGroup {
 	billingGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
 	billingGroup.POST("/billing/checkout", h.createBillingCheckout)
 	billingGroup.GET("/billing/orders", h.listBillingOrders)
@@ -323,17 +372,27 @@ func NewRouter(h *Handler) *gin.Engine {
 	billingGroup.POST("/billing/manual-claim", h.createManualClaim)
 	// 统一账单流水支持搜索、筛选与分页交互，采用与 authAPI 列表读接口一致的限流额度避免正常操作触发 429。
 	api.GET("/billing/timeline", h.perAPIRateLimit(2, 10), h.getBillingTimeline)
+	return billingGroup
+}
 
-	adminGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminSessionMiddleware())
-	h.registerWalletRoutes(billingGroup, adminGroup)
+// registerDNSProviderRoutes 注册需 dns 管理权限且按本人隔离的 DNS 服务商管理路由。
+func (h *Handler) registerDNSProviderRoutes(api *gin.RouterGroup) {
+	dnsGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminSessionMiddleware())
+	dnsGroup.GET("/dns-providers", h.listDNSProviders)
+	dnsGroup.POST("/dns-providers", h.createDNSProvider)
+	dnsGroup.POST("/dns-providers/:id/validate", h.validateDNSProvider)
+	dnsGroup.GET("/dns-providers/:id/zones", h.listDNSProviderZones)
+	dnsGroup.GET("/dns-providers/:id/records", h.listDNSProviderRecords)
+	dnsGroup.POST("/dns-providers/:id/change-sets", h.createDNSChangeSet)
+	dnsGroup.POST("/dns-change-sets/:id/apply", h.applyDNSChangeSet)
+	dnsGroup.GET("/dns-change-sets", h.listDNSChangeSets)
+}
+
+// registerAdminDomainRoutes 注册后台运营概览、域池与巡检、供给开关、号池库存及捐域管理路由。
+func (h *Handler) registerAdminDomainRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.GET("/admin/stats", h.adminStats)
 	adminGroup.GET("/admin/stats/timeseries", h.adminStatsTimeseries)
-	adminGroup.GET("/admin/users", h.listUsers)
-	adminGroup.POST("/admin/users", h.createUser)
-	adminGroup.GET("/admin/users/:id/api-keys", h.listUserAPIKeys)
-	adminGroup.POST("/admin/users/:id/api-keys/:key_id/reveal", h.revealUserAPIKey)
-	adminGroup.PATCH("/admin/users/:id", h.patchUser)
-	adminGroup.DELETE("/admin/users/:id", h.deleteUser)
+	adminGroup.GET("/admin/quota-alerts", h.adminQuotaAlerts)
 	adminGroup.GET("/admin/domain-health", h.adminDomainHealth)
 	adminGroup.POST("/admin/domains/:id/check-mx", h.adminCheckDomainMX)
 	adminGroup.PATCH("/admin/domains/:id", h.patchAdminDomain)
@@ -343,15 +402,27 @@ func NewRouter(h *Handler) *gin.Engine {
 	adminGroup.POST("/admin/domain-check-runs", h.createAdminDomainCheckRun)
 	adminGroup.GET("/admin/domain-check-runs", h.listAdminDomainCheckRuns)
 	adminGroup.GET("/admin/domain-check-runs/:id", h.getAdminDomainCheckRun)
-	adminGroup.GET("/admin/oauth/providers", h.adminListOAuthProviders)
-	adminGroup.PATCH("/admin/oauth/providers/:provider", h.adminUpdateOAuthProvider)
-	adminGroup.GET("/admin/quota-alerts", h.adminQuotaAlerts)
-	adminGroup.GET("/admin/login-settings", h.adminLoginSettings)
-	adminGroup.PATCH("/admin/login-settings", h.patchAdminLoginSettings)
-	adminGroup.POST("/admin/login-settings/test-email", h.testAdminLoginSettingsEmail)
-	adminGroup.GET("/admin/quota-settings", h.adminQuotaSettings)
-	adminGroup.PATCH("/admin/quota-settings", h.patchAdminQuotaSettings)
+	adminGroup.GET("/admin/site-domains", h.listAdminSiteDomains)
+	adminGroup.POST("/admin/site-domains/:id/kick", h.kickAdminSiteDomain)
 	adminGroup.PATCH("/admin/mail-planes", h.patchAdminMailPlanes)
+	adminGroup.GET("/admin/remote-pools", h.listAdminRemotePools)
+	adminGroup.POST("/admin/remote-pools", h.createAdminRemotePool)
+	adminGroup.GET("/admin/remote-inventory", h.listAdminRemoteInventory)
+	adminGroup.POST("/admin/remote-inventory", h.importAdminRemoteInventory)
+	adminGroup.POST("/admin/remote-inventory/:id/assign", h.assignAdminRemoteInventory)
+	adminGroup.POST("/admin/remote-inventory/:id/return", h.returnAdminRemoteInventory)
+	adminGroup.POST("/admin/remote-inventory/:id/revoke", h.revokeAdminRemoteInventory)
+	adminGroup.POST("/admin/remote-inventory/:id/release", h.releaseAdminRemoteInventory)
+	adminGroup.GET("/admin/remote-inventory/:id/messages", h.listAdminRemoteInventoryMessages)
+	adminGroup.DELETE("/admin/remote-inventory/:id/messages/:message_id", h.deleteAdminRemoteInventoryMessage)
+	adminGroup.GET("/admin/donate-rewards/settings", h.getAdminDonateRewardSettings)
+	adminGroup.PUT("/admin/donate-rewards/settings", h.putAdminDonateRewardSettings)
+	adminGroup.GET("/admin/donate-rewards/ledgers", h.listAdminDonateLedgers)
+	adminGroup.POST("/admin/donate-rewards/users/:id/unblock", h.unblockDonateUser)
+}
+
+// registerAdminCommercialRoutes 注册后台套餐目录、订单审核、计费配置与兑换码路由。
+func (h *Handler) registerAdminCommercialRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.GET("/admin/plans", h.adminListPlans)
 	adminGroup.POST("/admin/plans", h.adminCreatePlan)
 	adminGroup.PATCH("/admin/plans/:id", h.adminPatchPlan)
@@ -359,6 +430,27 @@ func NewRouter(h *Handler) *gin.Engine {
 	adminGroup.POST("/admin/orders/:id/manual-approve", h.adminApproveOrderManually)
 	adminGroup.GET("/admin/billing-settings", h.adminBillingSettings)
 	adminGroup.PATCH("/admin/billing-settings", h.adminPatchBillingSettings)
+	adminGroup.POST("/admin/cdks", h.createAdminCDKs)
+	adminGroup.GET("/admin/cdks", h.listAdminCDKs)
+	adminGroup.POST("/admin/cdks/:id/void", h.voidAdminCDK)
+}
+
+// registerAdminGovernanceRoutes 注册后台账号管理与授权任免、站点设置、治理与工单路由。
+func (h *Handler) registerAdminGovernanceRoutes(adminGroup *gin.RouterGroup) {
+	adminGroup.GET("/admin/users", h.listUsers)
+	adminGroup.POST("/admin/users", h.createUser)
+	adminGroup.GET("/admin/users/:id/api-keys", h.listUserAPIKeys)
+	adminGroup.POST("/admin/users/:id/api-keys/:key_id/reveal", h.revealUserAPIKey)
+	adminGroup.PATCH("/admin/users/:id", h.patchUser)
+	adminGroup.PUT("/admin/users/:id/authorization", h.putUserAuthorization)
+	adminGroup.DELETE("/admin/users/:id", h.deleteUser)
+	adminGroup.GET("/admin/oauth/providers", h.adminListOAuthProviders)
+	adminGroup.PATCH("/admin/oauth/providers/:provider", h.adminUpdateOAuthProvider)
+	adminGroup.GET("/admin/login-settings", h.adminLoginSettings)
+	adminGroup.PATCH("/admin/login-settings", h.patchAdminLoginSettings)
+	adminGroup.POST("/admin/login-settings/test-email", h.testAdminLoginSettingsEmail)
+	adminGroup.GET("/admin/quota-settings", h.adminQuotaSettings)
+	adminGroup.PATCH("/admin/quota-settings", h.patchAdminQuotaSettings)
 	adminGroup.GET("/admin/share-links", h.listAdminShareLinks)
 	adminGroup.POST("/admin/share-links/:id/revoke", h.revokeAdminShareLink)
 	adminGroup.DELETE("/admin/share-links/:id", h.deleteAdminShareLink)
@@ -371,33 +463,10 @@ func NewRouter(h *Handler) *gin.Engine {
 	adminGroup.GET("/admin/announcements", h.adminListAnnouncements)
 	adminGroup.POST("/admin/announcements", h.adminCreateAnnouncement)
 	adminGroup.DELETE("/admin/announcements/:id", h.adminDeleteAnnouncement)
-	adminGroup.GET("/admin/remote-pools", h.listAdminRemotePools)
-	adminGroup.POST("/admin/remote-pools", h.createAdminRemotePool)
-	adminGroup.GET("/admin/remote-inventory", h.listAdminRemoteInventory)
-	adminGroup.POST("/admin/remote-inventory", h.importAdminRemoteInventory)
-	adminGroup.POST("/admin/remote-inventory/:id/assign", h.assignAdminRemoteInventory)
-	adminGroup.POST("/admin/remote-inventory/:id/return", h.returnAdminRemoteInventory)
-	adminGroup.POST("/admin/remote-inventory/:id/revoke", h.revokeAdminRemoteInventory)
-	adminGroup.POST("/admin/remote-inventory/:id/release", h.releaseAdminRemoteInventory)
-	adminGroup.GET("/admin/remote-inventory/:id/messages", h.listAdminRemoteInventoryMessages)
-	adminGroup.DELETE("/admin/remote-inventory/:id/messages/:message_id", h.deleteAdminRemoteInventoryMessage)
-	adminGroup.POST("/admin/cdks", h.createAdminCDKs)
-	adminGroup.GET("/admin/cdks", h.listAdminCDKs)
-	adminGroup.POST("/admin/cdks/:id/void", h.voidAdminCDK)
 	adminGroup.GET("/admin/feedback/tickets", h.listAdminFeedbackTickets)
 	adminGroup.GET("/admin/feedback/tickets/:id", h.getAdminFeedbackTicket)
 	adminGroup.POST("/admin/feedback/tickets/:id/replies", h.replyAdminFeedbackTicket)
 	adminGroup.POST("/admin/feedback/tickets/:id/close", h.closeAdminFeedbackTicket)
-	adminGroup.GET("/admin/site-domains", h.listAdminSiteDomains)
-	adminGroup.POST("/admin/site-domains/:id/kick", h.kickAdminSiteDomain)
-	adminGroup.GET("/admin/donate-rewards/settings", h.getAdminDonateRewardSettings)
-	adminGroup.PUT("/admin/donate-rewards/settings", h.putAdminDonateRewardSettings)
-	adminGroup.GET("/admin/donate-rewards/ledgers", h.listAdminDonateLedgers)
-	adminGroup.POST("/admin/donate-rewards/users/:id/unblock", h.unblockDonateUser)
-
-	embeddedFrontend, hasEmbeddedFrontend := frontend.Embedded()
-	mountFrontend(router, h.Config.FrontendDist, embeddedFrontend, hasEmbeddedFrontend)
-	return router
 }
 
 func mountFrontend(router *gin.Engine, dist string, embedded fs.FS, hasEmbedded bool) {

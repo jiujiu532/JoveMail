@@ -10,6 +10,7 @@ import (
 
 	"jovemail/internal/config"
 	"jovemail/internal/db"
+	"jovemail/internal/models"
 
 	"gorm.io/gorm"
 )
@@ -80,18 +81,55 @@ func TestPostgresInstallAndReopen(t *testing.T) {
 		conn := connectPostgres(t, name)
 		requirePG(t, db.AutoMigrate(conn))
 		var applied int
-		requirePG(t, conn.Raw("SELECT COUNT(DISTINCT version) FROM schema_migrations WHERE version BETWEEN 1 AND 21").Scan(&applied).Error)
-		if applied != 21 {
-			t.Fatalf("pass %d: applied %d of the first 21 migrations", pass, applied)
+		requirePG(t, conn.Raw("SELECT COUNT(DISTINCT version) FROM schema_migrations WHERE version BETWEEN 1 AND 25").Scan(&applied).Error)
+		if applied != 25 {
+			t.Fatalf("pass %d: applied %d of the first 25 migrations", pass, applied)
 		}
 		var valid bool
 		requirePG(t, conn.Raw(`SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'idx_messages_remote_provider_key'::regclass AND indisunique AND indisvalid AND indpred IS NOT NULL)
-			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='inbound_spool_items' AND column_name='reserved_bytes' AND is_nullable='NO')`).Scan(&valid).Error)
+			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='inbound_spool_items' AND column_name='reserved_bytes' AND is_nullable='NO')
+			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='users' AND column_name='authz_revision' AND is_nullable='NO' AND data_type='bigint' AND column_default IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 25 AND name = 'user_authz_revision')`).Scan(&valid).Error)
 		if !valid {
-			t.Fatalf("pass %d: missing partial index or spool reservation column", pass)
+			t.Fatalf("pass %d: missing partial index, spool reservation column, or user authz_revision bigint column/default", pass)
 		}
 		pool, err := conn.DB()
 		requirePG(t, err)
 		requirePG(t, pool.Close())
+	}
+}
+
+func TestPostgresUserAuthzRevisionUpgradeMigration(t *testing.T) {
+	conn := openPostgres(t)
+	legacyUser := models.User{
+		Email:        "pg-legacy-authz@example.test",
+		PasswordHash: "hash",
+		Role:         models.UserRoleUser,
+		Enabled:      true,
+	}
+	requirePG(t, conn.Create(&legacyUser).Error)
+
+	// 模拟存量老库升级：删除 authz_revision 列与 25 号迁移记录，再重跑完整 AutoMigrate。
+	requirePG(t, conn.Exec("ALTER TABLE users DROP COLUMN authz_revision").Error)
+	requirePG(t, conn.Exec("DELETE FROM schema_migrations WHERE version = 25").Error)
+	requirePG(t, db.AutoMigrate(conn))
+
+	var rev int64
+	requirePG(t, conn.Raw("SELECT authz_revision FROM users WHERE id = ?", legacyUser.ID).Scan(&rev).Error)
+	if rev != 1 {
+		t.Fatalf("upgraded legacy user authz_revision = %d, want 1", rev)
+	}
+	var count int64
+	requirePG(t, conn.Table("schema_migrations").Where("version = ? AND name = ?", 25, "user_authz_revision").Count(&count).Error)
+	if count != 1 {
+		t.Fatalf("schema_migrations version 25 count = %d, want 1", count)
+	}
+
+	// 验证非法 0 值行经 BackfillUserAuthzRevision 可恢复为 1。
+	requirePG(t, conn.Exec("UPDATE users SET authz_revision = 0 WHERE id = ?", legacyUser.ID).Error)
+	requirePG(t, db.BackfillUserAuthzRevision(conn))
+	requirePG(t, conn.Raw("SELECT authz_revision FROM users WHERE id = ?", legacyUser.ID).Scan(&rev).Error)
+	if rev != 1 {
+		t.Fatalf("backfilled user authz_revision = %d, want 1", rev)
 	}
 }

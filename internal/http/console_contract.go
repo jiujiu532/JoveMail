@@ -1,0 +1,105 @@
+package httpapi
+
+import (
+	"net/http"
+	"strings"
+
+	"jovemail/internal/apispec"
+
+	"github.com/gin-gonic/gin"
+)
+
+const (
+	// ConsoleContractHeader 是控制台内部请求携带的版本握手头。
+	ConsoleContractHeader = apispec.ConsoleContractHeader
+	// ConsoleContractVersion 是当前服务端要求的控制台配套契约版本。
+	ConsoleContractVersion = apispec.ConsoleContractVersion
+	// ErrorCodeClientVersionMismatch 是错版或缺头时的标准机器可读错误码。
+	ErrorCodeClientVersionMismatch = apispec.ErrorCodeClientVersionMismatch
+	// ErrorCodeVersionConflict 是授权或配置并发修订冲突时的标准错误码。
+	ErrorCodeVersionConflict = apispec.ErrorCodeVersionConflict
+)
+
+const consoleContractMismatchMessage = "client version mismatch, please refresh the page"
+
+func matchesConsoleContract(c *gin.Context) bool {
+	return strings.TrimSpace(c.GetHeader(ConsoleContractHeader)) == ConsoleContractVersion
+}
+
+func failConsoleContractMismatch(c *gin.Context) {
+	failWithCode(c, http.StatusConflict, ErrorCodeClientVersionMismatch, consoleContractMismatchMessage)
+}
+
+// requireConsoleContract 为控制台内部写请求及已登录会话的共享写请求提供版本握手保护：
+//   - 绝不拦截公开元数据、公开分享、外部回调、匿名登录/注册/安装入口、登出以及任意 API Key 请求；
+//   - 对管理与个人内部写端点，先按既有规则完成权限隐匿(404)/登录校验(401)，
+//     再于任何业务副作用前校验 X-Console-Contract，缺头或错版一律返回 409 CLIENT_VERSION_MISMATCH；
+//   - 对已登录会话访问共享写端点，同样强制校验 X-Console-Contract（封堵旧控制台缺头绕过），
+//     而未登录或携带有效 API Key 的公开调用不受影响。
+func (h *Handler) requireConsoleContract() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !isUnsafeMethod(c.Request.Method) {
+			c.Next()
+			return
+		}
+		fullPath := c.FullPath()
+		if fullPath == "" || !strings.HasPrefix(fullPath, "/api/") {
+			c.Next()
+			return
+		}
+		// API Key 自动化与任务 Key 请求永不附加控制台版本门槛。
+		if currentAPIKey(c) != nil {
+			c.Next()
+			return
+		}
+		contract, declared := lookupRouteContract(c.Request.Method, fullPath)
+		if !declared {
+			// 未声明的管理/DNS 写路径先隐匿 404，绝不早于管理门禁暴露 409。
+			if strings.HasPrefix(fullPath, "/api/admin/") || strings.HasPrefix(fullPath, "/api/dns-") {
+				apiRouteNotFound(c)
+				c.Abort()
+				return
+			}
+			// 其余未声明写路径按 fail-closed 保护已登录会话。
+			if currentUser(c) != nil && !matchesConsoleContract(c) {
+				failConsoleContractMismatch(c)
+				c.Abort()
+				return
+			}
+			c.Next()
+			return
+		}
+		if !contract.RequireConsoleContract {
+			c.Next()
+			return
+		}
+
+		user := currentUser(c)
+		switch contract.Surface {
+		case SurfaceConsoleAdmin:
+			if !canManageRoute(user, c.Request.Method, fullPath) {
+				apiRouteNotFound(c)
+				c.Abort()
+				return
+			}
+		case SurfaceConsoleSession:
+			if user == nil {
+				fail(c, http.StatusUnauthorized, "login required")
+				c.Abort()
+				return
+			}
+		case SurfaceSharedConsolePublic:
+			if user == nil {
+				c.Next()
+				return
+			}
+		}
+
+		if !matchesConsoleContract(c) {
+			failConsoleContractMismatch(c)
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}

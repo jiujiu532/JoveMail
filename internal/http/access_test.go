@@ -25,6 +25,7 @@ import (
 	"jovemail/internal/models"
 	"jovemail/internal/webhook"
 
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -1774,7 +1775,11 @@ func TestSessionDailyLimitIsSharedAcrossDomainSources(t *testing.T) {
 	for _, cookie := range login.Result().Cookies() {
 		cookies = append(cookies, cookie.Name+"="+cookie.Value)
 	}
-	headers := map[string]string{"Cookie": strings.Join(cookies, "; "), "Sec-Fetch-Site": "same-origin"}
+	headers := map[string]string{
+		"Cookie":              strings.Join(cookies, "; "),
+		"Sec-Fetch-Site":      "same-origin",
+		ConsoleContractHeader: ConsoleContractVersion,
+	}
 
 	firstPublic := perform(router, http.MethodPost, "/api/generate-email", map[string]any{
 		"terms_version": domainTermsVersion,
@@ -4925,13 +4930,33 @@ func sessionHeaders(response *httptest.ResponseRecorder) map[string]string {
 		cookies = append(cookies, cookie.Name+"="+cookie.Value)
 	}
 	return map[string]string{
-		"Cookie":         strings.Join(cookies, "; "),
-		"Sec-Fetch-Site": "same-origin",
+		"Cookie":              strings.Join(cookies, "; "),
+		"Sec-Fetch-Site":      "same-origin",
+		ConsoleContractHeader: ConsoleContractVersion,
 	}
 }
 
 func markSameOrigin(request *http.Request) {
 	request.Header.Set("Sec-Fetch-Site", "same-origin")
+	if request.Header.Get(ConsoleContractHeader) == "" {
+		request.Header.Set(ConsoleContractHeader, ConsoleContractVersion)
+	}
+}
+
+// serveMatchedRoute 在单测直调管理 handler 时通过最小 Gin 引擎绑定真实路径模板，
+// 保证 c.FullPath() 非空且严格经过声明式 fail-closed 鉴权。
+func serveMatchedRoute(method, pattern string, user *models.User, handler gin.HandlerFunc, req *http.Request) *httptest.ResponseRecorder {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.Handle(method, pattern, func(c *gin.Context) {
+		if user != nil {
+			c.Set(userContext, user)
+		}
+		handler(c)
+	})
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	return rec
 }
 
 func assertStatsCounts(t *testing.T, body []byte, want map[string]int64) {

@@ -40,7 +40,10 @@ func purchaseSessionHeaders(t *testing.T, handler *Handler, user models.User) ma
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]string{"Cookie": sessionCookieName + "=" + token}
+	return map[string]string{
+		"Cookie":              sessionCookieName + "=" + token,
+		ConsoleContractHeader: ConsoleContractVersion,
+	}
 }
 
 func seedPurchaseOutlookInventory(t *testing.T, db *gorm.DB, adminID, userID uint) {

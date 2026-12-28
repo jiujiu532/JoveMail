@@ -1,5 +1,11 @@
 import {
   api,
+  CLIENT_VERSION_MISMATCH_CODE,
+  CONSOLE_CONTRACT_HEADER,
+  CONSOLE_CONTRACT_VERSION,
+  createContractMismatchError,
+  isConsoleContractMismatched,
+  markConsoleContractMismatch,
   postJSON,
   type AdvancedCatalogItem,
   type AdvancedPurchaseResult,
@@ -117,25 +123,42 @@ export async function exportSelectedRemoteConnections(
   ids: number[],
   verifyToken: string
 ): Promise<string> {
+  if (isConsoleContractMismatched()) {
+    throw createContractMismatchError();
+  }
   const response = await fetch(
     `/api/remote-connections/export-selected?family=${encodeURIComponent(family)}`,
     {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        [CONSOLE_CONTRACT_HEADER]: CONSOLE_CONTRACT_VERSION
+      },
       body: JSON.stringify({ ids, verify_token: verifyToken })
     }
   );
   const raw = await response.text();
   if (!response.ok) {
     let message = `${currentText().remoteMailbox.exportFailed} (HTTP ${response.status})`;
+    let contractMismatch = false;
     try {
-      const envelope = JSON.parse(raw) as { error?: unknown; success?: boolean };
+      const envelope = JSON.parse(raw) as { error?: unknown; success?: boolean; code?: string };
+      if (response.status === 409 && envelope?.code === CLIENT_VERSION_MISMATCH_CODE) {
+        markConsoleContractMismatch({
+          clientVersion: CONSOLE_CONTRACT_VERSION,
+          source: 'response'
+        });
+        contractMismatch = true;
+      }
       if (envelope && envelope.error != null) {
         message = String(envelope.error);
       }
     } catch {
       // non-JSON error body
+    }
+    if (contractMismatch) {
+      throw createContractMismatchError();
     }
     throw new Error(message);
   }

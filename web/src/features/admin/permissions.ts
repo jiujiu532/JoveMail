@@ -12,15 +12,45 @@ export const adminPermissions = {
   donations: ['捐域奖励与信用', 'Donation rewards and credit'],
   plans: ['会员套餐', 'Membership plans'],
   orders: ['订单审核', 'Order review'],
+  transactions: ['查看资金流水', 'View financial transactions'],
   codes: ['兑换码', 'Redemption codes'],
   feedback: ['反馈工单', 'Support tickets'],
   announcements: ['公告发布', 'Announcements'],
   shares: ['分享链接治理', 'Shared link management'],
   webhooks: ['Webhook 治理', 'Webhook management'],
-  audit: ['审计日志', 'Audit log']
+  audit: ['审计日志', 'Audit log'],
+  exports: ['数据导出', 'Data exports']
 } as const;
 
 export type AdminPermission = keyof typeof adminPermissions;
+
+export type BusinessAdminPermission = Exclude<AdminPermission, 'exports'>;
+
+export function isAdminPermission(permission: string): permission is AdminPermission {
+  return Object.prototype.hasOwnProperty.call(adminPermissions, permission);
+}
+
+// exports 属于附属能力，不能独立构成管理员身份，须配合至少一项业务管理权限共同授予。
+export function isBusinessAdminPermission(permission: string): permission is BusinessAdminPermission {
+  return isAdminPermission(permission) && permission !== 'exports';
+}
+
+export function hasBusinessAdminPermission(permissions: readonly string[] | null | undefined): boolean {
+  return Array.isArray(permissions) && permissions.some((permission) => isBusinessAdminPermission(permission));
+}
+
+export function sanitizeAdminPermissions(permissions: readonly string[]): AdminPermission[] {
+  const unique: AdminPermission[] = [];
+  for (const permission of permissions) {
+    if (isAdminPermission(permission) && !unique.includes(permission)) {
+      unique.push(permission);
+    }
+  }
+  if (!hasBusinessAdminPermission(unique)) {
+    return [];
+  }
+  return unique;
+}
 
 const pagePermissions: Partial<Record<Page, AdminPermission>> = {
   'admin-overview': 'overview',

@@ -1067,8 +1067,9 @@ func cookieHeaders(cookies []*http.Cookie) map[string]string {
 		values = append(values, cookie.Name+"="+cookie.Value)
 	}
 	return map[string]string{
-		"Cookie":         strings.Join(values, "; "),
-		"Sec-Fetch-Site": "same-origin",
+		"Cookie":              strings.Join(values, "; "),
+		"Sec-Fetch-Site":      "same-origin",
+		ConsoleContractHeader: ConsoleContractVersion,
 	}
 }
 

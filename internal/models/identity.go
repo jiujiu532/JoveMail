@@ -18,19 +18,61 @@ const (
 	AdminDonations     = "donations"
 	AdminPlans         = "plans"
 	AdminOrders        = "orders"
+	AdminTransactions  = "transactions"
 	AdminCodes         = "codes"
 	AdminFeedback      = "feedback"
 	AdminAnnouncements = "announcements"
 	AdminShares        = "shares"
 	AdminWebhooks      = "webhooks"
 	AdminAudit         = "audit"
+	AdminExports       = "exports"
 )
+
+// AllAdminPermissions 返回全部已定义的管理权限常量（固定顺序，禁止通配符）。
+func AllAdminPermissions() []string {
+	return []string{
+		AdminOverview,
+		AdminUsers,
+		AdminDomains,
+		AdminDNS,
+		AdminSupply,
+		AdminInventory,
+		AdminDonations,
+		AdminPlans,
+		AdminOrders,
+		AdminTransactions,
+		AdminCodes,
+		AdminFeedback,
+		AdminAnnouncements,
+		AdminShares,
+		AdminWebhooks,
+		AdminAudit,
+		AdminExports,
+	}
+}
 
 func ValidAdminPermission(permission string) bool {
 	switch permission {
 	case AdminOverview, AdminUsers, AdminDomains, AdminDNS, AdminSupply, AdminInventory, AdminDonations,
-		AdminPlans, AdminOrders, AdminCodes, AdminFeedback, AdminAnnouncements, AdminShares, AdminWebhooks, AdminAudit:
+		AdminPlans, AdminOrders, AdminTransactions, AdminCodes, AdminFeedback, AdminAnnouncements, AdminShares,
+		AdminWebhooks, AdminAudit, AdminExports:
 		return true
+	}
+	return false
+}
+
+// IsBusinessAdminPermission 判断权限是否为可独立访问的业务管理权限。
+// exports 仅能配合至少一项业务管理权限共同授予，不可独立构成管理员身份。
+func IsBusinessAdminPermission(permission string) bool {
+	return ValidAdminPermission(permission) && permission != AdminExports
+}
+
+// HasBusinessAdminPermission 判断权限集合中是否包含至少一项业务管理权限。
+func HasBusinessAdminPermission(perms AdminPermissions) bool {
+	for _, permission := range perms {
+		if IsBusinessAdminPermission(permission) {
+			return true
+		}
 	}
 	return false
 }

@@ -3,65 +3,139 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"jovemail/internal/billing"
 	"jovemail/internal/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// 只匹配 Gin 注册的完整方法与路径。登录配置、账号任免、支付配置及未明确开放的新动作归 Root。
-func canManageRoute(user *models.User, method, path string) bool {
+// canManageRoute 严格按声明式路由注册表执行 fail-closed 鉴权：
+// 未在 route_registry.go 声明为管理面（SurfaceConsoleAdmin）的路由，即使对站长 Root 也一律拒绝。
+func canManageRoute(user *models.User, method, routePath string) bool {
+	if user == nil || !user.Enabled || user.Role != models.UserRoleAdmin {
+		return false
+	}
+	contract, ok := lookupRouteContract(method, routePath)
+	if !ok || contract.Surface != SurfaceConsoleAdmin {
+		return false
+	}
 	if user.IsSiteRoot() {
 		return true
 	}
-	var permission string
-	switch method + " " + path {
-	case "GET /api/admin/stats", "GET /api/admin/stats/timeseries", "GET /api/admin/quota-alerts":
-		permission = models.AdminOverview
-	case "GET /api/admin/users", "PATCH /api/admin/users/:id":
-		permission = models.AdminUsers
-	case "GET /api/admin/domain-health", "POST /api/admin/domains/:id/check-mx", "PATCH /api/admin/domains/:id",
-		"GET /api/admin/domain-check-settings", "PATCH /api/admin/domain-check-settings", "POST /api/admin/domain-check-runs",
-		"GET /api/admin/domain-check-runs", "GET /api/admin/domain-check-runs/:id", "GET /api/admin/site-domains", "POST /api/admin/site-domains/:id/kick":
-		permission = models.AdminDomains
-	case "GET /api/dns-providers", "POST /api/dns-providers", "POST /api/dns-providers/:id/validate", "GET /api/dns-providers/:id/zones",
-		"GET /api/dns-providers/:id/records", "POST /api/dns-providers/:id/change-sets", "GET /api/dns-change-sets", "POST /api/dns-change-sets/:id/apply":
-		permission = models.AdminDNS
-	case "PATCH /api/admin/mail-planes":
-		permission = models.AdminSupply
-	case "GET /api/admin/remote-pools", "POST /api/admin/remote-pools", "GET /api/admin/remote-inventory", "POST /api/admin/remote-inventory",
-		"POST /api/admin/remote-inventory/:id/assign", "POST /api/admin/remote-inventory/:id/return", "POST /api/admin/remote-inventory/:id/revoke",
-		"POST /api/admin/remote-inventory/:id/release", "GET /api/admin/remote-inventory/:id/messages", "DELETE /api/admin/remote-inventory/:id/messages/:message_id":
-		permission = models.AdminInventory
-	case "GET /api/admin/donate-rewards/settings", "PUT /api/admin/donate-rewards/settings", "GET /api/admin/donate-rewards/ledgers",
-		"POST /api/admin/donate-rewards/users/:id/unblock":
-		permission = models.AdminDonations
-	case "GET /api/admin/plans", "POST /api/admin/plans", "PATCH /api/admin/plans/:id":
-		permission = models.AdminPlans
-	case "GET /api/admin/orders", "POST /api/admin/orders/:id/manual-approve", "POST /api/admin/orders/:id/manual-reject":
-		permission = models.AdminOrders
-	case "GET /api/admin/cdks", "POST /api/admin/cdks", "POST /api/admin/cdks/:id/void":
-		permission = models.AdminCodes
-	case "GET /api/admin/feedback/tickets", "GET /api/admin/feedback/tickets/:id", "POST /api/admin/feedback/tickets/:id/replies", "POST /api/admin/feedback/tickets/:id/close":
-		permission = models.AdminFeedback
-	case "GET /api/admin/announcements", "POST /api/admin/announcements", "DELETE /api/admin/announcements/:id":
-		permission = models.AdminAnnouncements
-	case "GET /api/admin/share-links", "POST /api/admin/share-links/:id/revoke", "DELETE /api/admin/share-links/:id", "GET /api/admin/share-links/:id/access-logs":
-		permission = models.AdminShares
-	case "GET /api/admin/webhooks", "POST /api/admin/webhooks/:id/disable", "DELETE /api/admin/webhooks/:id", "GET /api/admin/webhooks/:id/deliveries":
-		permission = models.AdminWebhooks
-	case "GET /api/admin/audit-logs":
-		permission = models.AdminAudit
-	default:
+	if contract.AdminRootOnly || contract.AdminPermission == "" {
 		return false
 	}
-	return user.HasAdminPermission(permission)
+	return user.HasAdminPermission(contract.AdminPermission)
+}
+
+var errAuthzRevisionConflict = errors.New("authorization changed, reload before editing")
+
+type userAuthorizationInput struct {
+	Role                  string   `json:"role"`
+	AdminPermissions      []string `json:"admin_permissions"`
+	ExpectedAuthzRevision int64    `json:"expected_authz_revision"`
+	ConfirmDemote         bool     `json:"confirm_demote"`
+}
+
+// 校验 PUT /api/admin/users/:id/authorization 的静态输入合法性（不含并发修订号比对）。
+func normalizeUserAuthorizationInput(actor, target *models.User, input userAuthorizationInput) (string, models.AdminPermissions, error) {
+	if actor == nil || !actor.IsSiteRoot() {
+		return "", nil, errors.New("only the site owner can change roles and permissions")
+	}
+	if target.IsRoot || target.ID == actor.ID {
+		return "", nil, errors.New("cannot manage the site owner or your own account")
+	}
+	if input.ExpectedAuthzRevision <= 0 {
+		return "", nil, errors.New("expected_authz_revision must be a positive integer")
+	}
+	role := strings.TrimSpace(input.Role)
+	if role != models.UserRoleUser && role != models.UserRoleAdmin {
+		return "", nil, errors.New("invalid role")
+	}
+	permissions := make(models.AdminPermissions, 0, len(input.AdminPermissions))
+	for _, raw := range input.AdminPermissions {
+		permission := strings.TrimSpace(raw)
+		if !models.ValidAdminPermission(permission) || slices.Contains(permissions, permission) {
+			return "", nil, errors.New("invalid or duplicate administrator permission")
+		}
+		permissions = append(permissions, permission)
+	}
+	if role == models.UserRoleUser {
+		if len(permissions) != 0 {
+			return "", nil, errors.New("ordinary users cannot have administrative permissions")
+		}
+		return models.UserRoleUser, models.AdminPermissions{}, nil
+	}
+	// 严禁授予仅含 exports 或空业务权限的管理员身份，整单拒绝且不隐式降级。
+	if !models.HasBusinessAdminPermission(permissions) {
+		return "", nil, errors.New("administrator must have at least one business permission in addition to exports")
+	}
+	return models.UserRoleAdmin, permissions, nil
+}
+
+// applyUserAuthorization 在单事务内锁定并比对 authz_revision，原子写入新角色与权限并递增修订号。
+func applyUserAuthorization(tx *gorm.DB, targetID uint, nextRole string, nextPermissions models.AdminPermissions, expectedRevision int64, confirmDemote bool) (models.User, error) {
+	var current models.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", targetID).Error; err != nil {
+		return models.User{}, err
+	}
+	if current.IsRoot {
+		return models.User{}, httpStatusError{Status: http.StatusBadRequest, Message: "cannot manage the site owner or your own account"}
+	}
+	currentRevision := current.AuthzRevision
+	if currentRevision < 1 {
+		currentRevision = 1
+	}
+	if currentRevision != expectedRevision {
+		return models.User{}, errAuthzRevisionConflict
+	}
+	if nextRole == models.UserRoleUser {
+		if current.Role != models.UserRoleAdmin {
+			return models.User{}, httpStatusError{Status: http.StatusBadRequest, Message: "target account is already an ordinary user"}
+		}
+		if !confirmDemote {
+			return models.User{}, httpStatusError{Status: http.StatusBadRequest, Message: "confirm_demote is required to revoke administrator role and permissions"}
+		}
+	} else {
+		if !current.Enabled || !current.EmailVerified {
+			return models.User{}, httpStatusError{Status: http.StatusBadRequest, Message: "only active verified accounts can be granted permissions"}
+		}
+	}
+	encoded, err := json.Marshal(nextPermissions)
+	if err != nil {
+		return models.User{}, err
+	}
+	query := tx.Model(&models.User{}).Where("id = ? AND is_root = ? AND authz_revision = ?", current.ID, false, current.AuthzRevision)
+	if nextRole == models.UserRoleAdmin {
+		query = query.Where("enabled = ? AND email_verified = ?", true, true)
+	}
+	result := query.Updates(map[string]any{
+		"role":              nextRole,
+		"admin_permissions": string(encoded),
+		"authz_revision":    currentRevision + 1,
+	})
+	if result.Error != nil {
+		return models.User{}, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return models.User{}, errAuthzRevisionConflict
+	}
+	var updated models.User
+	if err := tx.First(&updated, "id = ?", current.ID).Error; err != nil {
+		return models.User{}, err
+	}
+	return updated, nil
 }
 
 // 即使有账号管理权限，也不能对自己、其他管理员、Root 或他人的登录凭据执行管理写入。
+// PATCH /api/admin/users/:id 明确禁止携带 role 或 admin_permissions 字段，
+// 强制改走带并发修订号保护的 PUT /api/admin/users/:id/authorization。
 func validateAccountChange(actor, target *models.User, input userPatchInput) error {
 	if target.IsRoot || target.ID == actor.ID {
 		return errors.New("cannot manage the site owner or your own account")
@@ -69,55 +143,31 @@ func validateAccountChange(actor, target *models.User, input userPatchInput) err
 	if input.IsRoot != nil || input.Password != "" || (input.Email != "" && input.Email != target.Email) {
 		return errors.New("login credentials and site ownership cannot be changed here")
 	}
+	if input.Role != "" || input.AdminPermissions != nil {
+		return errors.New("role and admin_permissions cannot be modified via PATCH; use PUT /api/admin/users/:id/authorization")
+	}
 	if !actor.IsSiteRoot() && (target.Role != models.UserRoleUser || input.Enabled == nil ||
-		input.Role != "" || input.AdminPermissions != nil || input.Nickname != nil || input.Email != "" ||
+		input.Nickname != nil || input.Email != "" ||
 		input.PlanID != nil || input.PlanExpiresAt != nil || input.DailyLimit != nil || input.TotalLimit != nil || input.QuotaOverrides != nil) {
-		return errors.New("only the site owner can change roles, permissions or entitlements")
+		return errors.New("only the site owner can change profile, quotas or entitlements")
 	}
-	if input.Role != "" && input.Role != models.UserRoleUser && input.Role != models.UserRoleAdmin {
-		return errors.New("invalid role")
-	}
-	if input.AdminPermissions == nil && (input.Role == "" || input.Role == target.Role) {
-		return nil
-	}
-	if input.Role == models.UserRoleUser {
-		if input.AdminPermissions != nil && len(*input.AdminPermissions) != 0 {
-			return errors.New("ordinary users cannot have administrative permissions")
-		}
-		target.Role, target.AdminPermissions = models.UserRoleUser, nil
-		return nil
-	}
-	if input.Role != models.UserRoleAdmin || input.AdminPermissions == nil || len(*input.AdminPermissions) == 0 {
-		return errors.New("select an administrator and at least one permission")
-	}
-	if !target.Enabled || !target.EmailVerified || (input.Enabled != nil && !*input.Enabled) {
-		return errors.New("only active verified accounts can be granted permissions")
-	}
-	var permissions models.AdminPermissions
-	for _, permission := range *input.AdminPermissions {
-		if !models.ValidAdminPermission(permission) || slices.Contains(permissions, permission) {
-			return errors.New("invalid or duplicate administrator permission")
-		}
-		permissions = append(permissions, permission)
-	}
-	target.Role, target.AdminPermissions = models.UserRoleAdmin, permissions
 	return nil
 }
 
-// 权限和角色同一条条件更新，避免普通编辑或旧请求把刚撤销的权限写回来。
-func updateManagedUser(tx *gorm.DB, target models.User, previousRole string, input userPatchInput, updates map[string]any) error {
-	if input.AdminPermissions != nil || target.Role != previousRole {
-		encoded, err := json.Marshal(target.AdminPermissions)
-		if err != nil {
+// 按角色与非 Root 条件更新允许的账号资料/状态字段，不触碰 role、admin_permissions 与 authz_revision。
+func updateManagedUser(tx *gorm.DB, target models.User, previousRole string, updates map[string]any) error {
+	if len(updates) == 0 {
+		// 仅修改 quota_overrides 等外部关联表时仍校验目标未被并发改角或置 Root。
+		var count int64
+		if err := tx.Model(&models.User{}).Where("id = ? AND role = ? AND is_root = ?", target.ID, previousRole, false).Count(&count).Error; err != nil {
 			return err
 		}
-		updates["admin_permissions"], updates["role"] = string(encoded), target.Role
+		if count != 1 {
+			return errors.New("account changed, reload before editing")
+		}
+		return nil
 	}
-	query := tx.Model(&models.User{}).Where("id = ? AND role = ? AND is_root = ?", target.ID, previousRole, false)
-	if input.AdminPermissions != nil && target.Role == models.UserRoleAdmin {
-		query = query.Where("enabled = ? AND email_verified = ?", true, true)
-	}
-	result := query.Updates(updates)
+	result := tx.Model(&models.User{}).Where("id = ? AND role = ? AND is_root = ?", target.ID, previousRole, false).Updates(updates)
 	if result.Error != nil {
 		return result.Error
 	}

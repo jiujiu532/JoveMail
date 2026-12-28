@@ -172,6 +172,9 @@ func TestCORSDoesNotAllowAdminTokenHeader(t *testing.T) {
 	if !strings.Contains(headers, "X-API-Key") {
 		t.Fatalf("allowed headers missing X-API-Key: %q", headers)
 	}
+	if !strings.Contains(headers, ConsoleContractHeader) {
+		t.Fatalf("allowed headers missing %s: %q", ConsoleContractHeader, headers)
+	}
 	if strings.Contains(headers, "X-Admin-Token") {
 		t.Fatalf("X-Admin-Token must not be allowed in %q", headers)
 	}

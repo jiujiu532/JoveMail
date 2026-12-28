@@ -400,7 +400,7 @@ func (h *Handler) cors() gin.HandlerFunc {
 }
 
 func (h *Handler) corsAllowedHeaders() string {
-	return "Content-Type, X-API-Key"
+	return "Content-Type, X-API-Key, " + ConsoleContractHeader
 }
 
 func (h *Handler) requireSameOriginSessionWrite() gin.HandlerFunc {

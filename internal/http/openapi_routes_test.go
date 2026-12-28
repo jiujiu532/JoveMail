@@ -60,11 +60,30 @@ func TestOpenAPISpecMatchesRoutes(t *testing.T) {
 // exact map entries as a true non-public boundary: anything already in apispec must not
 // also appear as an exact exemption (prefix/suffix policy may still match).
 func TestAllowlistExactEntriesDoNotDuplicateRegisteredRoutes(t *testing.T) {
+	router := NewRouter(&Handler{
+		Config: config.Config{
+			FrontendDist: t.TempDir(),
+		},
+	})
+	ginRoutes := map[routeKey]bool{}
+	for _, route := range router.Routes() {
+		ginRoutes[routeKey{method: route.Method, path: normalizeGinRoutePath(route.Path)}] = true
+	}
+
 	exactAllowlist := undocumentedExactAllowlistEntries()
 	for _, route := range apispec.RegisteredRoutes() {
 		key := routeKey{method: route.Method, path: route.Path}
 		if exactAllowlist[key] {
 			t.Errorf("exact allowlist still lists registered OpenAPI route %s %s (%s)", key.method, key.path, route.ID)
+		}
+	}
+	// 每条精确豁免必须对应真实 Gin 路由且已登记在声明式 routeContracts 中，防止陈旧豁免残留。
+	for key := range exactAllowlist {
+		if !ginRoutes[key] {
+			t.Errorf("stale exact allowlist entry not registered in Gin: %s %s", key.method, key.path)
+		}
+		if _, declared := lookupRouteContract(key.method, key.path); !declared {
+			t.Errorf("exact allowlist entry missing from routeContracts: %s %s", key.method, key.path)
 		}
 	}
 }

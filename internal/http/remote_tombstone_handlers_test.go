@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -245,12 +247,9 @@ func TestAdminRemoteMessageCopyOnlyDoesNotCallGraph(t *testing.T) {
 			return nil
 		}
 	}
-	context, recorder := remoteContext(http.MethodDelete, "/", []byte(`{"delete_provider":false}`), admin)
-	context.Params = gin.Params{
-		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
-		{Key: "message_id", Value: msg.ID},
-	}
-	handler.deleteAdminRemoteInventoryMessage(context)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/admin/remote-inventory/"+strconv.FormatUint(uint64(conn.ID), 10)+"/messages/"+msg.ID, bytes.NewReader([]byte(`{"delete_provider":false}`)))
+	req.Header.Set("Content-Type", "application/json")
+	recorder := serveMatchedRoute(http.MethodDelete, "/api/admin/remote-inventory/:id/messages/:message_id", admin, handler.deleteAdminRemoteInventoryMessage, req)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
@@ -306,12 +305,9 @@ func TestAdminRemoteMessageProviderFailureKeepsLocal(t *testing.T) {
 			return &remotesync.GraphAPIError{StatusCode: http.StatusBadGateway, Body: "token=secret-value", Op: "graph delete"}
 		}
 	}
-	context, recorder := remoteContext(http.MethodDelete, "/", []byte(`{"delete_provider":true}`), admin)
-	context.Params = gin.Params{
-		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
-		{Key: "message_id", Value: msg.ID},
-	}
-	handler.deleteAdminRemoteInventoryMessage(context)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/admin/remote-inventory/"+strconv.FormatUint(uint64(conn.ID), 10)+"/messages/"+msg.ID, bytes.NewReader([]byte(`{"delete_provider":true}`)))
+	req.Header.Set("Content-Type", "application/json")
+	recorder := serveMatchedRoute(http.MethodDelete, "/api/admin/remote-inventory/:id/messages/:message_id", admin, handler.deleteAdminRemoteInventoryMessage, req)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
@@ -350,12 +346,9 @@ func TestAdminRemoteMessageIMAPProviderDeleteRejected(t *testing.T) {
 	if err := handler.DB.Create(&msg).Error; err != nil {
 		t.Fatal(err)
 	}
-	context, recorder := remoteContext(http.MethodDelete, "/", []byte(`{"delete_provider":true}`), admin)
-	context.Params = gin.Params{
-		{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)},
-		{Key: "message_id", Value: msg.ID},
-	}
-	handler.deleteAdminRemoteInventoryMessage(context)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/admin/remote-inventory/"+strconv.FormatUint(uint64(conn.ID), 10)+"/messages/"+msg.ID, bytes.NewReader([]byte(`{"delete_provider":true}`)))
+	req.Header.Set("Content-Type", "application/json")
+	recorder := serveMatchedRoute(http.MethodDelete, "/api/admin/remote-inventory/:id/messages/:message_id", admin, handler.deleteAdminRemoteInventoryMessage, req)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
@@ -405,9 +398,8 @@ func TestAdminRemoteInventoryMessagesListsAllGenerations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	context, recorder := remoteContext(http.MethodGet, "/?page=1&per_page=20", nil, admin)
-	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
-	handler.listAdminRemoteInventoryMessages(context)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/remote-inventory/"+strconv.FormatUint(uint64(conn.ID), 10)+"/messages?page=1&per_page=20", nil)
+	recorder := serveMatchedRoute(http.MethodGet, "/api/admin/remote-inventory/:id/messages", admin, handler.listAdminRemoteInventoryMessages, req)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("admin list status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
@@ -416,9 +408,8 @@ func TestAdminRemoteInventoryMessagesListsAllGenerations(t *testing.T) {
 		t.Fatalf("admin list should include both generations: %s", body)
 	}
 
-	context, recorder = remoteContext(http.MethodGet, "/", nil, assignee)
-	context.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(conn.ID), 10)}}
-	handler.listAdminRemoteInventoryMessages(context)
+	assigneeReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/remote-inventory/"+strconv.FormatUint(uint64(conn.ID), 10)+"/messages", nil)
+	recorder = serveMatchedRoute(http.MethodGet, "/api/admin/remote-inventory/:id/messages", assignee, handler.listAdminRemoteInventoryMessages, assigneeReq)
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("assignee list status=%d body=%s", recorder.Code, recorder.Body.String())
 	}

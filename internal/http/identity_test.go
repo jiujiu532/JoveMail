@@ -235,16 +235,30 @@ func TestIdentityDelegationAndRevocation(t *testing.T) {
 	router := testRouter(t, db)
 	headers := purchaseSessionHeaders(t, h, manager)
 	headers["Sec-Fetch-Site"] = "same-origin"
+	headers[ConsoleContractHeader] = ConsoleContractVersion
 	rootHeaders := adminLoginHeaders(t, router)
 	patch := func(target uint, session map[string]string, request map[string]any, expected int) {
 		t.Helper()
 		res := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(target), request, session)
 		if res.Code != expected {
-			t.Fatalf("target %d returned %d, want %d", target, res.Code, expected)
+			t.Fatalf("target %d PATCH returned %d, want %d: %s", target, res.Code, expected, res.Body.String())
 		}
 	}
-	grant := map[string]any{"role": "admin", "admin_permissions": []string{"users", "feedback"}}
-	patch(manager.ID, rootHeaders, grant, http.StatusOK)
+	putAuthz := func(target uint, session map[string]string, request map[string]any, expected int) {
+		t.Helper()
+		res := perform(router, http.MethodPut, "/api/admin/users/"+uintPath(target)+"/authorization", request, session)
+		if res.Code != expected {
+			t.Fatalf("target %d PUT authorization returned %d, want %d: %s", target, res.Code, expected, res.Body.String())
+		}
+	}
+	// 旧 PATCH 携带 role 或 admin_permissions 必须零副作用拒绝。
+	patch(manager.ID, rootHeaders, map[string]any{"role": "admin", "admin_permissions": []string{"users", "feedback"}}, http.StatusBadRequest)
+	var untouched models.User
+	if err := db.First(&untouched, manager.ID).Error; err != nil || untouched.Role != models.UserRoleUser || len(untouched.AdminPermissions) != 0 {
+		t.Fatalf("legacy PATCH mutated authorization: role=%q perms=%v err=%v", untouched.Role, untouched.AdminPermissions, err)
+	}
+	grant := map[string]any{"role": "admin", "admin_permissions": []string{"users", "feedback"}, "expected_authz_revision": 1}
+	putAuthz(manager.ID, rootHeaders, grant, http.StatusOK)
 	check := func(path string, want int) {
 		t.Helper()
 		if res := perform(router, http.MethodGet, path, nil, headers); res.Code != want {
@@ -255,19 +269,19 @@ func TestIdentityDelegationAndRevocation(t *testing.T) {
 	check("/api/admin/login-settings", http.StatusNotFound)
 	check("/api/admin/remote-inventory", http.StatusNotFound)
 	patch(root.ID, headers, map[string]any{"enabled": false}, http.StatusBadRequest)
-	patch(manager.ID, headers, grant, http.StatusBadRequest)
-	patch(member.ID, headers, grant, http.StatusBadRequest)
+	patch(manager.ID, headers, map[string]any{"enabled": false}, http.StatusBadRequest)
+	putAuthz(member.ID, headers, grant, http.StatusNotFound)
 	patch(member.ID, headers, map[string]any{"daily_limit": 0}, http.StatusBadRequest)
 	patch(member.ID, headers, map[string]any{"enabled": false}, http.StatusOK)
-	patch(manager.ID, rootHeaders, map[string]any{"role": "admin", "admin_permissions": []string{"inventory", "invalid"}}, http.StatusBadRequest)
-	patch(manager.ID, rootHeaders, map[string]any{"role": "admin", "admin_permissions": []string{"overview"}}, http.StatusOK)
+	putAuthz(manager.ID, rootHeaders, map[string]any{"role": "admin", "admin_permissions": []string{"inventory", "invalid"}, "expected_authz_revision": 2}, http.StatusBadRequest)
+	putAuthz(manager.ID, rootHeaders, map[string]any{"role": "admin", "admin_permissions": []string{"overview"}, "expected_authz_revision": 2}, http.StatusOK)
 	check("/api/admin/feedback/tickets", http.StatusNotFound)
 	check("/api/admin/stats", http.StatusOK)
-	patch(manager.ID, rootHeaders, map[string]any{"role": "user"}, http.StatusOK)
+	putAuthz(manager.ID, rootHeaders, map[string]any{"role": "user", "admin_permissions": []string{}, "expected_authz_revision": 3, "confirm_demote": true}, http.StatusOK)
 	check("/api/admin/stats", http.StatusNotFound)
 	var updated models.User
-	if err := db.First(&updated, manager.ID).Error; err != nil || updated.IsRoot || updated.Role != models.UserRoleUser || len(updated.AdminPermissions) != 0 {
-		t.Fatal("revocation did not remove permissions")
+	if err := db.First(&updated, manager.ID).Error; err != nil || updated.IsRoot || updated.Role != models.UserRoleUser || len(updated.AdminPermissions) != 0 || updated.AuthzRevision != 4 {
+		t.Fatalf("revocation did not remove permissions or advance revision: %+v", updated)
 	}
 }
 

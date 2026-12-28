@@ -40,12 +40,9 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 		"count":    2,
 		"batch":    "spring",
 	})
-	createdRec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(createdRec)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(createBody))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(userContext, &admin)
-	h.createAdminCDKs(c)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(createBody))
+	req.Header.Set("Content-Type", "application/json")
+	createdRec := serveMatchedRoute(http.MethodPost, "/api/admin/cdks", &admin, h.createAdminCDKs, req)
 	if createdRec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", createdRec.Code, createdRec.Body.String())
 	}
@@ -69,11 +66,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 		t.Fatalf("created code missing prefix")
 	}
 
-	listRec := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(listRec)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/cdks", nil)
-	c.Set(userContext, &admin)
-	h.listAdminCDKs(c)
+	listRec := serveMatchedRoute(http.MethodGet, "/api/admin/cdks", &admin, h.listAdminCDKs, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/cdks", nil))
 	if listRec.Code != http.StatusOK {
 		t.Fatalf("list = %d %s", listRec.Code, listRec.Body.String())
 	}
@@ -84,58 +77,38 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 		t.Fatal("admin list included code field")
 	}
 
-	over := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(over)
 	overBody, _ := json.Marshal(map[string]any{
 		"type":     "balance",
 		"payload":  map[string]any{"cents": 1},
 		"max_uses": 1,
 		"count":    51,
 	})
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(overBody))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(userContext, &admin)
-	h.createAdminCDKs(c)
+	overReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(overBody))
+	overReq.Header.Set("Content-Type", "application/json")
+	over := serveMatchedRoute(http.MethodPost, "/api/admin/cdks", &admin, h.createAdminCDKs, overReq)
 	if over.Code != http.StatusBadRequest {
 		t.Fatalf("over limit = %d %s", over.Code, over.Body.String())
 	}
 
-	forbidden := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(forbidden)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(createBody))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(userContext, &user)
-	h.createAdminCDKs(c)
+	forbiddenReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(createBody))
+	forbiddenReq.Header.Set("Content-Type", "application/json")
+	forbidden := serveMatchedRoute(http.MethodPost, "/api/admin/cdks", &user, h.createAdminCDKs, forbiddenReq)
 	if forbidden.Code != http.StatusNotFound {
 		t.Fatalf("non-admin = %d, want 404", forbidden.Code)
 	}
 
 	id := createdEnv.Data.Items[0].ID
 	idStr := strconv.FormatUint(uint64(id), 10)
-	voidRec := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(voidRec)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/"+idStr+"/void", nil)
-	c.Params = gin.Params{{Key: "id", Value: idStr}}
-	c.Set(userContext, &admin)
-	h.voidAdminCDK(c)
+	voidRec := serveMatchedRoute(http.MethodPost, "/api/admin/cdks/:id/void", &admin, h.voidAdminCDK, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/"+idStr+"/void", nil))
 	if voidRec.Code != http.StatusOK {
 		t.Fatalf("void = %d %s", voidRec.Code, voidRec.Body.String())
 	}
-	again := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(again)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/"+idStr+"/void", nil)
-	c.Params = gin.Params{{Key: "id", Value: idStr}}
-	c.Set(userContext, &admin)
-	h.voidAdminCDK(c)
+	again := serveMatchedRoute(http.MethodPost, "/api/admin/cdks/:id/void", &admin, h.voidAdminCDK, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/"+idStr+"/void", nil))
 	if again.Code != http.StatusOK {
 		t.Fatalf("void idempotent = %d %s", again.Code, again.Body.String())
 	}
 
-	afterVoid := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(afterVoid)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/cdks", nil)
-	c.Set(userContext, &admin)
-	h.listAdminCDKs(c)
+	afterVoid := serveMatchedRoute(http.MethodGet, "/api/admin/cdks", &admin, h.listAdminCDKs, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/cdks", nil))
 	if afterVoid.Code != http.StatusOK {
 		t.Fatalf("list after void = %d %s", afterVoid.Code, afterVoid.Body.String())
 	}
@@ -149,12 +122,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 		t.Fatal("voided code missing void status in list")
 	}
 
-	missing := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(missing)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/99999/void", nil)
-	c.Params = gin.Params{{Key: "id", Value: "99999"}}
-	c.Set(userContext, &admin)
-	h.voidAdminCDK(c)
+	missing := serveMatchedRoute(http.MethodPost, "/api/admin/cdks/:id/void", &admin, h.voidAdminCDK, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/99999/void", nil))
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing = %d, want 404", missing.Code)
 	}
@@ -182,12 +150,9 @@ func TestAdminCDKRejectsAddonIssue(t *testing.T) {
 		},
 		"max_uses": 1,
 	})
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(body))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(userContext, &admin)
-	h.createAdminCDKs(c)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := serveMatchedRoute(http.MethodPost, "/api/admin/cdks", &admin, h.createAdminCDKs, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("addon create = %d %s, want 400", rec.Code, rec.Body.String())
 	}

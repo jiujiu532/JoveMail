@@ -62,6 +62,7 @@ type User struct {
 	Role                  string           `gorm:"size:20;index;not null" json:"role"`
 	IsRoot                bool             `gorm:"not null;default:false;<-:create;uniqueIndex:idx_users_single_root,where:is_root = true;check:chk_users_root_admin,NOT is_root OR (role = 'admin' AND enabled)" json:"is_root"`
 	AdminPermissions      AdminPermissions `gorm:"type:text;serializer:json" json:"-"`
+	AuthzRevision         int64            `gorm:"not null;default:1" json:"authz_revision"`
 	Enabled               bool             `gorm:"index;not null" json:"enabled"`
 	DailyLimit            int64            `gorm:"not null" json:"daily_limit"`
 	TotalLimit            int64            `gorm:"not null" json:"total_limit"`

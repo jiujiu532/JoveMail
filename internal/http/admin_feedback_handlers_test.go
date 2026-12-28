@@ -53,20 +53,12 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 	}
 	ticketID := createdEnv.Data.ID
 
-	forbidden := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(forbidden)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets", nil)
-	c.Set(userContext, &other)
-	h.listAdminFeedbackTickets(c)
+	forbidden := serveMatchedRoute(http.MethodGet, "/api/admin/feedback/tickets", &other, h.listAdminFeedbackTickets, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets", nil))
 	if forbidden.Code != http.StatusNotFound {
 		t.Fatalf("non-admin list = %d, want 404", forbidden.Code)
 	}
 
-	listRec := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(listRec)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets", nil)
-	c.Set(userContext, &admin)
-	h.listAdminFeedbackTickets(c)
+	listRec := serveMatchedRoute(http.MethodGet, "/api/admin/feedback/tickets", &admin, h.listAdminFeedbackTickets, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets", nil))
 	if listRec.Code != http.StatusOK {
 		t.Fatalf("admin list = %d %s", listRec.Code, listRec.Body.String())
 	}
@@ -74,28 +66,17 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 		t.Fatalf("admin list missing owner ticket: %s", listRec.Body.String())
 	}
 
-	waitingRec := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(waitingRec)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets?waiting=admin", nil)
-	c.Set(userContext, &admin)
-	h.listAdminFeedbackTickets(c)
+	waitingRec := serveMatchedRoute(http.MethodGet, "/api/admin/feedback/tickets", &admin, h.listAdminFeedbackTickets, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets?waiting=admin", nil))
 	if waitingRec.Code != http.StatusOK || !strings.Contains(waitingRec.Body.String(), "MX 未生效") {
 		t.Fatalf("waiting=admin = %d %s", waitingRec.Code, waitingRec.Body.String())
 	}
 
-	searchRec := httptest.NewRecorder()
-	c, _ = gin.CreateTestContext(searchRec)
-	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets?q=alice@example.test", nil)
-	c.Set(userContext, &admin)
-	h.listAdminFeedbackTickets(c)
+	searchRec := serveMatchedRoute(http.MethodGet, "/api/admin/feedback/tickets", &admin, h.listAdminFeedbackTickets, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets?q=alice@example.test", nil))
 	if searchRec.Code != http.StatusOK || !strings.Contains(searchRec.Body.String(), "MX 未生效") {
 		t.Fatalf("search = %d %s", searchRec.Code, searchRec.Body.String())
 	}
 
-	detailRec := httptest.NewRecorder()
-	c = feedbackIDContext(detailRec, http.MethodGet, "/api/admin/feedback/tickets/", ticketID, nil)
-	c.Set(userContext, &admin)
-	h.getAdminFeedbackTicket(c)
+	detailRec := serveMatchedRoute(http.MethodGet, "/api/admin/feedback/tickets/:id", &admin, h.getAdminFeedbackTicket, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets/"+itoa(ticketID), nil))
 	if detailRec.Code != http.StatusOK {
 		t.Fatalf("admin get = %d %s", detailRec.Code, detailRec.Body.String())
 	}
@@ -103,10 +84,7 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 		t.Fatalf("admin detail missing user_email: %s", detailRec.Body.String())
 	}
 
-	emptyClose := httptest.NewRecorder()
-	c = feedbackIDContext(emptyClose, http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", ticketID, nil)
-	c.Set(userContext, &admin)
-	h.closeAdminFeedbackTicket(c)
+	emptyClose := serveMatchedRoute(http.MethodPost, "/api/admin/feedback/tickets/:id/close", &admin, h.closeAdminFeedbackTicket, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", nil))
 	if emptyClose.Code != http.StatusBadRequest {
 		t.Fatalf("empty close = %d, want 400: %s", emptyClose.Code, emptyClose.Body.String())
 	}
@@ -121,12 +99,10 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 		t.Fatalf("empty close mutated status = %s", stillOpen.Status)
 	}
 
-	replyRec := httptest.NewRecorder()
-	c = feedbackIDContext(replyRec, http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/replies", ticketID, map[string]any{
-		"body": "请再等 DNS 缓存",
-	})
-	c.Set(userContext, &admin)
-	h.replyAdminFeedbackTicket(c)
+	replyBody, _ := json.Marshal(map[string]any{"body": "请再等 DNS 缓存"})
+	replyReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/replies", bytes.NewReader(replyBody))
+	replyReq.Header.Set("Content-Type", "application/json")
+	replyRec := serveMatchedRoute(http.MethodPost, "/api/admin/feedback/tickets/:id/replies", &admin, h.replyAdminFeedbackTicket, replyReq)
 	if replyRec.Code != http.StatusCreated {
 		t.Fatalf("admin reply = %d %s", replyRec.Code, replyRec.Body.String())
 	}
@@ -146,37 +122,26 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 		t.Fatalf("owner thread leaked emails: %s", ownerGet.Body.String())
 	}
 
-	closeRec := httptest.NewRecorder()
-	c = feedbackIDContext(closeRec, http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", ticketID, nil)
-	c.Set(userContext, &admin)
-	h.closeAdminFeedbackTicket(c)
+	closeRec := serveMatchedRoute(http.MethodPost, "/api/admin/feedback/tickets/:id/close", &admin, h.closeAdminFeedbackTicket, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", nil))
 	if closeRec.Code != http.StatusOK {
 		t.Fatalf("close = %d %s", closeRec.Code, closeRec.Body.String())
 	}
 	assertFeedbackNotificationType(t, db, models.NotificationTypeFeedbackClosed)
 
-	again := httptest.NewRecorder()
-	c = feedbackIDContext(again, http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", ticketID, nil)
-	c.Set(userContext, &admin)
-	h.closeAdminFeedbackTicket(c)
+	again := serveMatchedRoute(http.MethodPost, "/api/admin/feedback/tickets/:id/close", &admin, h.closeAdminFeedbackTicket, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", nil))
 	if again.Code != http.StatusOK {
 		t.Fatalf("close idempotent = %d %s", again.Code, again.Body.String())
 	}
 
-	closedReply := httptest.NewRecorder()
-	c = feedbackIDContext(closedReply, http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/replies", ticketID, map[string]any{
-		"body": "关单后再回",
-	})
-	c.Set(userContext, &admin)
-	h.replyAdminFeedbackTicket(c)
+	closedBody, _ := json.Marshal(map[string]any{"body": "关单后再回"})
+	closedReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/replies", bytes.NewReader(closedBody))
+	closedReq.Header.Set("Content-Type", "application/json")
+	closedReply := serveMatchedRoute(http.MethodPost, "/api/admin/feedback/tickets/:id/replies", &admin, h.replyAdminFeedbackTicket, closedReq)
 	if closedReply.Code != http.StatusConflict {
 		t.Fatalf("closed admin reply = %d, want 409", closedReply.Code)
 	}
 
-	userClose := httptest.NewRecorder()
-	c = feedbackIDContext(userClose, http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", ticketID, nil)
-	c.Set(userContext, &owner)
-	h.closeAdminFeedbackTicket(c)
+	userClose := serveMatchedRoute(http.MethodPost, "/api/admin/feedback/tickets/:id/close", &owner, h.closeAdminFeedbackTicket, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/feedback/tickets/"+itoa(ticketID)+"/close", nil))
 	if userClose.Code != http.StatusNotFound {
 		t.Fatalf("user close = %d, want 404", userClose.Code)
 	}

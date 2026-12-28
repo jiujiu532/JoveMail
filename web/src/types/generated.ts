@@ -5336,6 +5336,8 @@ export interface components {
         VersionData: {
             buildTime: string;
             commit: string;
+            /** @description 控制台前端与服务端配套契约版本标识。 */
+            console_contract?: string;
             version: string;
         };
         WebhookDelivery: {

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/events"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 	"jovemail/internal/remotepool"
@@ -287,6 +288,7 @@ func (h *Handler) createUser(c *gin.Context) {
 		PasswordHash:  hash,
 		EmailVerified: true,
 		Role:          role,
+		AuthzRevision: 1,
 		Enabled:       true,
 		DailyLimit:    input.DailyLimit,
 		TotalLimit:    input.TotalLimit,
@@ -451,7 +453,7 @@ func (h *Handler) patchUser(c *gin.Context) {
 		if planAssigned {
 			updates["plan_expires_at"] = user.PlanExpiresAt
 		}
-		if err := updateManagedUser(tx, user, previousRole, input, updates); err != nil {
+		if err := updateManagedUser(tx, user, previousRole, updates); err != nil {
 			return err
 		}
 		// QuotaOverrides 指针语义：字段缺省 = 不动现有 override；
@@ -469,9 +471,6 @@ func (h *Handler) patchUser(c *gin.Context) {
 	if planAssigned {
 		h.audit("user.plan_assign", actor(c), user.Email, fmt.Sprintf("plan_id=%s expires_at=%s", planIDLabel(user.PlanID), planExpiresLabel(user.PlanExpiresAt)))
 	}
-	if input.AdminPermissions != nil || previousRole != user.Role {
-		h.audit("user.permissions", actor(c), user.Email, user.Role+" "+strings.Join(user.AdminPermissions, ","))
-	}
 	h.audit("user.patch", actor(c), user.Email, "")
 	var freshOverrides []models.UserQuotaOverride
 	if err := h.DB.Where("user_id = ?", user.ID).Order("dimension ASC").Find(&freshOverrides).Error; err != nil {
@@ -479,6 +478,77 @@ func (h *Handler) patchUser(c *gin.Context) {
 		return
 	}
 	ok(c, h.userWithMembership(user).WithQuotaOverrides(freshOverrides))
+}
+
+// putUserAuthorization 是 Root 专属的管理员角色与模块权限原子写入入口，
+// 通过 expected_authz_revision 防止并发覆盖，并阻止仅 exports 身份与未确认的降级操作。
+func (h *Handler) putUserAuthorization(c *gin.Context) {
+	manager, allowed := h.requireAdminSession(c)
+	if !allowed {
+		return
+	}
+	if !manager.IsSiteRoot() {
+		apiRouteNotFound(c)
+		return
+	}
+	id, err := auth.ParseUintID(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	var target models.User
+	if err := h.DB.First(&target, "id = ?", id).Error; err != nil {
+		fail(c, http.StatusNotFound, "user not found")
+		return
+	}
+	var input userAuthorizationInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	nextRole, nextPermissions, err := normalizeUserAuthorizationInput(manager, &target, input)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	var updated models.User
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var txErr error
+		updated, txErr = applyUserAuthorization(tx, target.ID, nextRole, nextPermissions, input.ExpectedAuthzRevision, input.ConfirmDemote)
+		return txErr
+	}); err != nil {
+		if errors.Is(err, errAuthzRevisionConflict) {
+			failWithCode(c, http.StatusConflict, ErrorCodeVersionConflict, err.Error())
+			return
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "user not found")
+			return
+		}
+		var httpErr httpStatusError
+		if errors.As(err, &httpErr) {
+			fail(c, httpErr.Status, httpErr.Message)
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.audit("user.authorization", actor(c), updated.Email, fmt.Sprintf("role=%s rev=%d perms=%s", updated.Role, updated.AuthzRevision, strings.Join(updated.AdminPermissions, ",")))
+	if h.Hub != nil {
+		// 仅发送结构化轻量身份变化事件（Message 留空，避免 NotificationBell 弹出原始文本警告），
+		// 前端据此重读 /api/auth/me 并清理管理缓存。
+		h.Hub.PublishNotification([]string{notificationUserKey(updated.ID)}, events.NotificationEvent{
+			Type:          "authz_changed",
+			AuthzRevision: updated.AuthzRevision,
+			CreatedAt:     time.Now().UTC().Format(time.RFC3339),
+		})
+	}
+	var freshOverrides []models.UserQuotaOverride
+	if err := h.DB.Where("user_id = ?", updated.ID).Order("dimension ASC").Find(&freshOverrides).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, h.userWithMembership(updated).WithQuotaOverrides(freshOverrides))
 }
 
 func (h *Handler) patchUserProfile(c *gin.Context) {
