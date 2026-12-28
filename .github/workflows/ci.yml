@@ -5,7 +5,7 @@ name: CI
 # still triggers a full run, even if README is also modified in the same commit.
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, 'feat/**', 'fix/**', 'refactor/**']
     paths-ignore:
       - '**/*.md'
       - '**/*.sh'
