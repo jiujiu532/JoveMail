@@ -29,7 +29,7 @@ func New(root string) (*Store, error) {
 	if root == "" {
 		root = "storage/mail"
 	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
+	if err := os.MkdirAll(root, 0o750); err != nil {
 		return nil, fmt.Errorf("mailstore mkdir: %w", err)
 	}
 	abs, err := filepath.Abs(root)
@@ -68,7 +68,7 @@ func (s *Store) Read(key string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(path)
+	return os.ReadFile(path) //nolint:gosec // G304: 路径已通过 s.resolve 校验并限制在根目录内
 }
 
 // Delete removes a stored object by key. Missing objects are treated as success
@@ -202,7 +202,7 @@ func (s *Store) write(key string, data []byte) error {
 		return err
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	// 与目标同目录，独占创建并沿用正式文件的权限和 umask。失败时仅清理自己的临时文件。
@@ -224,7 +224,7 @@ func (s *Store) write(key string, data []byte) error {
 }
 
 func createWriteTemp(dir string) (*os.File, error) {
-	return os.OpenFile(filepath.Join(dir, writeTempPrefix+rand.Text()), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	return os.OpenFile(filepath.Join(dir, writeTempPrefix+rand.Text()), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 }
 
 func (s *Store) resolve(key string) (string, error) {

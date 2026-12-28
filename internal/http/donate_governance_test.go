@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -83,7 +84,7 @@ func donationRequest(t *testing.T, h *Handler) func(*models.User, string, string
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(method, path, bytes.NewReader(data))
+		req := httptest.NewRequestWithContext(context.Background(), method, path, bytes.NewReader(data))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)

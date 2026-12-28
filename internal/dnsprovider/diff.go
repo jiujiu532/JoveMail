@@ -268,7 +268,7 @@ func normalizeName(name string) string {
 }
 
 func recordsSameIdentity(a, b Record) bool {
-	if strings.ToUpper(a.Type) != strings.ToUpper(b.Type) || normalizeName(a.Name) != normalizeName(b.Name) {
+	if !strings.EqualFold(a.Type, b.Type) || normalizeName(a.Name) != normalizeName(b.Name) {
 		return false
 	}
 	if !strings.EqualFold(strings.TrimSuffix(a.Content, "."), strings.TrimSuffix(b.Content, ".")) {

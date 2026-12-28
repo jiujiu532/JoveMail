@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -296,7 +297,10 @@ func IsInsecureSecret(secret string) bool {
 
 func loadEnvFiles(paths ...string) {
 	for _, path := range paths {
-		file, err := os.Open(path)
+		if strings.TrimSpace(path) == "" {
+			continue
+		}
+		file, err := os.Open(filepath.Clean(path)) //nolint:gosec // G304: 加载启动期指定的本地 .env 配置文件
 		if err != nil {
 			continue
 		}

@@ -35,7 +35,7 @@ func LookupDomainExpiry(ctx context.Context, domainName string) (*time.Time, err
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("rdap status %d", response.StatusCode)
 	}

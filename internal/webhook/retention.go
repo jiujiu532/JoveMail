@@ -27,7 +27,7 @@ type redactedPayload struct {
 	RedactedReason string `json:"redacted_reason"`
 }
 
-func RedactMessageDeliveriesForQuery(tx *gorm.DB, messageQuery *gorm.DB, now time.Time, reason string) error {
+func RedactMessageDeliveriesForQuery(tx *gorm.DB, messageQuery *gorm.DB, _ time.Time, reason string) error {
 	if tx == nil || messageQuery == nil || !tx.Migrator().HasTable(&models.WebhookDelivery{}) {
 		return nil
 	}
@@ -36,7 +36,7 @@ func RedactMessageDeliveriesForQuery(tx *gorm.DB, messageQuery *gorm.DB, now tim
 	}
 	return redactDeliveries(tx, func(query *gorm.DB) *gorm.DB {
 		return query.Where("message_id IN (?)", messageSubquery())
-	}, now, reason)
+	}, reason)
 }
 
 func RedactMessageDeliveriesForDomainQuery(tx *gorm.DB, domainQuery *gorm.DB, now time.Time, reason string) error {
@@ -50,19 +50,16 @@ func RedactMessageDeliveriesForDomainQuery(tx *gorm.DB, domainQuery *gorm.DB, no
 	return RedactMessageDeliveriesForQuery(tx, messageQuery, now, reason)
 }
 
-func RedactMessageDeliveriesByID(tx *gorm.DB, messageID string, now time.Time, reason string) error {
+func RedactMessageDeliveriesByID(tx *gorm.DB, messageID string, _ time.Time, reason string) error {
 	if tx == nil || messageID == "" || !tx.Migrator().HasTable(&models.WebhookDelivery{}) {
 		return nil
 	}
 	return redactDeliveries(tx, func(query *gorm.DB) *gorm.DB {
 		return query.Where("message_id = ?", messageID)
-	}, now, reason)
+	}, reason)
 }
 
-func redactDeliveries(tx *gorm.DB, scope func(*gorm.DB) *gorm.DB, now time.Time, reason string) error {
-	if now.IsZero() {
-		now = time.Now()
-	}
+func redactDeliveries(tx *gorm.DB, scope func(*gorm.DB) *gorm.DB, reason string) error {
 	payload := redactedPayloadJSON(reason)
 	if err := scope(tx.Model(&models.WebhookDelivery{})).Updates(map[string]any{
 		"payload_json":  payload,

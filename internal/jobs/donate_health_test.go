@@ -133,7 +133,7 @@ func TestDomainHealthWaitForAccountDoesNotRecountGrowth(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := settled.Add(-time.Second)
-	db.Config.NowFunc = func() time.Time { return now }
+	db.NowFunc = func() time.Time { return now }
 	if err := db.Callback().Query().After("gorm:query").Register("test:account_locked", func(tx *gorm.DB) {
 		if _, ok := tx.Statement.Dest.(*models.DonateAccount); ok {
 			now = settled
@@ -169,7 +169,7 @@ func TestDomainHealthMixedFailureAndRecoveryClocks(t *testing.T) {
 			const day = 24 * time.Hour
 			entry := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 			now := entry
-			db.Config.NowFunc = func() time.Time { return now }
+			db.NowFunc = func() time.Time { return now }
 			owner := uint(7)
 			d := models.Domain{Domain: "example.com", OwnerID: &owner, Mode: models.DomainModePublic, Active: true,
 				MXVerified: true, WildcardEnabled: true, LastMXRecords: "mx.example.test", LastHealthStatus: DomainHealthStatusHealthy,
@@ -257,7 +257,7 @@ func TestDomainHealthManualAndScheduledIgnoreSupersededDonation(t *testing.T) {
 	db := domainHealthPoolTestDB(t)
 	// 写入时间按数据库精度可能相同，也要识别不同轮次的结果。
 	now := time.Date(2026, 3, 5, 9, 0, 0, 0, time.UTC)
-	db.Config.NowFunc = func() time.Time { return now }
+	db.NowFunc = func() time.Time { return now }
 	owner := uint(7)
 	d := models.Domain{Domain: "overlap.test", OwnerID: &owner, Active: true, Mode: models.DomainModePublic,
 		MXVerified: true, WildcardEnabled: true, LastHealthStatus: DomainHealthStatusHealthy,
@@ -302,7 +302,7 @@ func TestDomainHealthThresholdRecoveryNoDuplicateAndGrace(t *testing.T) {
 	db := domainHealthPoolTestDB(t)
 	now := time.Date(2026, 5, 15, 9, 0, 0, 0, time.UTC)
 	entry := now.Add(-24 * time.Hour)
-	db.Config.NowFunc = func() time.Time { return now }
+	db.NowFunc = func() time.Time { return now }
 	user := models.User{Email: "u@example.test", Enabled: true, Role: models.UserRoleUser}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)

@@ -67,7 +67,7 @@ func TestPostgresDomainCatalogBatch(t *testing.T) {
 			h := &httpapi.Handler{DB: db, Sessions: auth.NewSessionService("", db), APIKeys: auth.APIKeyService{DB: db}}
 			token, err := h.Sessions.Create(buyer.ID, buyer.Role, time.Hour)
 			requirePG(t, err)
-			req := httptest.NewRequest(http.MethodPost, "/api/domain-catalog/purchase", strings.NewReader(`{
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/domain-catalog/purchase", strings.NewReader(`{
 				"domain":"pool.test","count":2,"prefix":"chosen","request_id":"batch","terms_version":"domain-v1",
 				"payment_mode":"combined","expected_covered":1,"expected_unit_cents":25,"expected_cents":25}`))
 			req.Header.Set("Content-Type", "application/json")

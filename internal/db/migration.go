@@ -68,13 +68,14 @@ func runMigrations(db *gorm.DB, migrationFS fs.FS) error {
 }
 
 func migrationDialect(db *gorm.DB) string {
-	switch strings.ToLower(db.Dialector.Name()) {
+	name := strings.ToLower(db.Name())
+	switch name {
 	case "postgres", "postgresql":
 		return "postgres"
 	case "sqlite", "sqlite3":
 		return "sqlite"
 	default:
-		return strings.ToLower(db.Dialector.Name())
+		return name
 	}
 }
 
@@ -159,7 +160,7 @@ func appliedMigrationVersions(db *gorm.DB) (map[uint64]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	applied := map[uint64]bool{}
 	for rows.Next() {

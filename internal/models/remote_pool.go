@@ -46,7 +46,7 @@ func (a RemotePoolAssignment) Matches(c RemoteConnection) bool {
 // ScopeActivePoolAssignments 用同一时点约束列表和地址解析。SQLite 带偏移的时间文本需按绝对时间比较。
 func ScopeActivePoolAssignments(db *gorm.DB, now time.Time) *gorm.DB {
 	q := db.Model(&RemotePoolAssignment{}).Where("status = ? AND returned_at IS NULL", RemoteAssignmentStatusActive)
-	if db.Dialector.Name() == "sqlite" {
+	if db.Name() == "sqlite" {
 		return q.Where("julianday(assigned_at) > julianday('0001-01-01') AND julianday(assigned_at) <= julianday(?) AND julianday(expires_at) > julianday(?)", now, now)
 	}
 	return q.Where("assigned_at > ? AND assigned_at <= ? AND expires_at > ?", time.Time{}, now, now)

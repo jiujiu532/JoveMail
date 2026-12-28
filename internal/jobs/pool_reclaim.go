@@ -21,7 +21,7 @@ func RunExpiredPoolLeaseReclaim(db *gorm.DB, now time.Time) error {
 	for {
 		var rows []models.RemotePoolAssignment
 		q := db.Select("id", "expires_at").Where("id > ? AND status = ? AND expires_at IS NOT NULL", lastID, models.RemoteAssignmentStatusActive)
-		if db.Dialector.Name() == "sqlite" {
+		if db.Name() == "sqlite" {
 			// SQLite 文本可能有不同的时区偏移，先粗筛，再由 Go 精确比较到期时刻。
 			q = q.Where("julianday(expires_at) <= julianday(?)", now)
 		} else {

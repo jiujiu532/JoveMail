@@ -112,7 +112,7 @@ func runCleanup(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore, 
 	})
 	run("storage_warnings", func() error { return RunStorageWarnNotifications(db, now) })
 	// 孤儿清理仍是尽力补偿。引用查询失败时只记录告警，不能改走按后缀清理。
-	runMaintenanceStep("orphan_blobs", func() error {
+	_ = runMaintenanceStep("orphan_blobs", func() error {
 		_, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge)
 		return err
 	})
@@ -178,7 +178,7 @@ func RunExpiredMessageCleanupWithStore(db *gorm.DB, now time.Time, store BlobSto
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		// 原信的保留期限可能来自站点本地时区或邮箱的 UTC 到期时间。
 		expiredMessages := tx.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL")
-		if tx.Dialector.Name() == "sqlite" {
+		if tx.Name() == "sqlite" {
 			expiredMessages = expiredMessages.Where("julianday(expires_at) < julianday(?)", now.UTC())
 		} else {
 			expiredMessages = expiredMessages.Where("expires_at < ?", now.UTC())

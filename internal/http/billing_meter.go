@@ -132,7 +132,7 @@ func (w *meteredWriter) pending() {
 	w.Header().Del("Content-Length")
 	w.Header().Del("Content-Disposition")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.ResponseWriter.WriteHeader(http.StatusInternalServerError)
+	w.WriteHeader(http.StatusInternalServerError)
 	_, _ = w.ResponseWriter.WriteString(`{"success":false,"data":null,"error":"call settlement pending"}`)
 }
 

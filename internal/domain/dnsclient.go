@@ -338,9 +338,7 @@ func parseResolverEndpoint(value string) (resolverEndpoint, error) {
 	if value == "" {
 		return resolverEndpoint{}, fmt.Errorf("empty resolver")
 	}
-	if strings.HasSuffix(value, ".") {
-		value = strings.TrimSuffix(value, ".")
-	}
+	value = strings.TrimSuffix(value, ".")
 	if host, port, err := net.SplitHostPort(value); err == nil {
 		return cleanResolverEndpoint(host, port)
 	}

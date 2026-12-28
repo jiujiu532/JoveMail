@@ -22,7 +22,7 @@ func TestHealthReportsSMTPReadinessWithoutChangingLiveness(t *testing.T) {
 	ctx := httpapi.WithSMTPReadiness(t.Context(), ready.Load)
 	for i, want := range []bool{false, false, true, false, true} {
 		ready.Store(want)
-		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/health", nil)
 		if i != 0 {
 			req = req.WithContext(ctx)
 		}

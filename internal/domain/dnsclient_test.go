@@ -62,13 +62,14 @@ func TestResolverTargetsKeepOnlyPublicResolvedAddresses(t *testing.T) {
 }
 
 func TestExchangeDNSRejectsLoopbackResolverWithoutDialing(t *testing.T) {
-	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	udpConn, err := lc.ListenPacket(t.Context(), "udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer udpConn.Close()
 
-	tcpListener, err := net.Listen("tcp", udpConn.LocalAddr().String())
+	tcpListener, err := lc.Listen(t.Context(), "tcp", udpConn.LocalAddr().String())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ func HasOutstandingBusiness(tx *gorm.DB, userID uint, now time.Time) (bool, erro
 	}
 	// 已过期的易支付订单在补偿期内仍可能完成履约。
 	late := "expire_at > ?"
-	if tx.Dialector.Name() == "sqlite" {
+	if tx.Name() == "sqlite" {
 		late = "julianday(expire_at) > julianday(?)"
 	}
 	for _, q := range []*gorm.DB{

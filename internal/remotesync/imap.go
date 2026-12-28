@@ -123,12 +123,16 @@ func (f *IMAPFetch) walk(ctx context.Context, limit int, visit func([]IMAPMessag
 		if dialer.Timeout <= 0 {
 			return context.DeadlineExceeded
 		}
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config:    &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+		}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(deadline)
 	r := bufio.NewReader(conn)
 	if _, err := readLine(r); err != nil { // greeting

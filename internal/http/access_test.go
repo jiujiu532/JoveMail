@@ -92,7 +92,7 @@ func TestPrivateDomainAccessRequiresToken(t *testing.T) {
 	if login.Code != http.StatusOK {
 		t.Fatalf("login response = %d: %s", login.Code, login.Body.String())
 	}
-	ownerRequest := httptest.NewRequest(http.MethodGet, "/api/emails?email=demo@private.test", nil)
+	ownerRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/emails?email=demo@private.test", nil)
 	for _, cookie := range login.Result().Cookies() {
 		ownerRequest.AddCookie(cookie)
 	}
@@ -110,7 +110,7 @@ func TestPrivateDomainAccessRequiresToken(t *testing.T) {
 	if nonOwnerLogin.Code != http.StatusOK {
 		t.Fatalf("non-owner login = %d: %s", nonOwnerLogin.Code, nonOwnerLogin.Body.String())
 	}
-	nonOwnerRequest := httptest.NewRequest(http.MethodGet, "/api/emails?email=demo@private.test", nil)
+	nonOwnerRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/emails?email=demo@private.test", nil)
 	for _, cookie := range nonOwnerLogin.Result().Cookies() {
 		nonOwnerRequest.AddCookie(cookie)
 	}
@@ -338,7 +338,7 @@ func TestAPIKeyResponsesRedactStoredSecret(t *testing.T) {
 		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
 	}
 
-	create := httptest.NewRequest(http.MethodPost, "/api/api-keys", bytes.NewReader([]byte(`{"name":"redacted","daily_limit":10,"total_limit":0}`)))
+	create := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/api-keys", bytes.NewReader([]byte(`{"name":"redacted","daily_limit":10,"total_limit":0}`)))
 	create.Header.Set("Content-Type", "application/json")
 	markSameOrigin(create)
 	for _, cookie := range login.Result().Cookies() {
@@ -366,7 +366,7 @@ func TestAPIKeyResponsesRedactStoredSecret(t *testing.T) {
 	}
 	id := int(created.Data.APIKey["id"].(float64))
 
-	list := httptest.NewRequest(http.MethodGet, "/api/api-keys", nil)
+	list := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/api-keys", nil)
 	for _, cookie := range login.Result().Cookies() {
 		list.AddCookie(cookie)
 	}
@@ -379,7 +379,7 @@ func TestAPIKeyResponsesRedactStoredSecret(t *testing.T) {
 		t.Fatalf("list response exposed plain key: %s", listResponse.Body.String())
 	}
 
-	patch := httptest.NewRequest(http.MethodPatch, "/api/api-keys/"+strconv.Itoa(id), bytes.NewReader([]byte(`{"enabled":false}`)))
+	patch := httptest.NewRequestWithContext(context.Background(), http.MethodPatch, "/api/api-keys/"+strconv.Itoa(id), bytes.NewReader([]byte(`{"enabled":false}`)))
 	patch.Header.Set("Content-Type", "application/json")
 	markSameOrigin(patch)
 	for _, cookie := range login.Result().Cookies() {
@@ -2730,7 +2730,7 @@ func TestAvailableDomainsRequiresActorAndSeparatesModes(t *testing.T) {
 		"email":    "owner@example.com",
 		"password": "password123",
 	}, nil)
-	cookieRequest := httptest.NewRequest(http.MethodGet, "/api/domains/available", nil)
+	cookieRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/domains/available", nil)
 	for _, cookie := range login.Result().Cookies() {
 		cookieRequest.AddCookie(cookie)
 	}
@@ -2899,7 +2899,7 @@ func TestMarkEmailReadSetsSeen(t *testing.T) {
 		"email":    "owner@example.com",
 		"password": "password123",
 	}, nil)
-	sessionDetailRequest := httptest.NewRequest(http.MethodGet, "/api/email/message-read", nil)
+	sessionDetailRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/email/message-read", nil)
 	for _, cookie := range login.Result().Cookies() {
 		sessionDetailRequest.AddCookie(cookie)
 	}
@@ -3004,7 +3004,7 @@ func TestInboxStreamRequiresSessionCookie(t *testing.T) {
 		t.Fatalf("cross-site cookie stream response = %d, want 403: %s", crossSite.Code, crossSite.Body.String())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	request := httptest.NewRequest(http.MethodGet, "/api/inbox-stream?email=demo@stream.test", nil).WithContext(ctx)
+	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/inbox-stream?email=demo@stream.test", nil)
 	request.Header.Set("Origin", "http://example.com")
 	for _, cookie := range login.Result().Cookies() {
 		request.AddCookie(cookie)
@@ -3623,7 +3623,7 @@ func TestListDomainsShowsOnlyOwnedDomains(t *testing.T) {
 		"email":    "owner@example.com",
 		"password": "password123",
 	}, nil)
-	ownerRequest := httptest.NewRequest(http.MethodGet, "/api/domains", nil)
+	ownerRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/domains", nil)
 	for _, cookie := range ownerLogin.Result().Cookies() {
 		ownerRequest.AddCookie(cookie)
 	}
@@ -3655,7 +3655,7 @@ func TestListDomainsShowsOnlyOwnedDomains(t *testing.T) {
 		"email":    "admin@example.com",
 		"password": "password123",
 	}, nil)
-	adminRequest := httptest.NewRequest(http.MethodGet, "/api/domains", nil)
+	adminRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/domains", nil)
 	for _, cookie := range adminLogin.Result().Cookies() {
 		adminRequest.AddCookie(cookie)
 	}
@@ -4083,7 +4083,7 @@ func TestDeleteUserPreservesPersonalResources(t *testing.T) {
 	if login.Code != http.StatusOK {
 		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
 	}
-	request := httptest.NewRequest(http.MethodDelete, "/api/admin/users/"+strconv.Itoa(int(victim.ID)), nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/admin/users/"+strconv.Itoa(int(victim.ID)), nil)
 	markSameOrigin(request)
 	for _, cookie := range login.Result().Cookies() {
 		request.AddCookie(cookie)
@@ -4273,7 +4273,7 @@ func TestInstallLoginAndAdminGate(t *testing.T) {
 	if login.Code != http.StatusOK {
 		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/admin/stats", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/stats", nil)
 	for _, cookie := range login.Result().Cookies() {
 		request.AddCookie(cookie)
 	}
@@ -4283,7 +4283,7 @@ func TestInstallLoginAndAdminGate(t *testing.T) {
 		t.Fatalf("admin stats = %d: %s", response.Code, response.Body.String())
 	}
 	for _, path := range []string{"/api/admin/domain-health", "/api/admin/quota-alerts", "/api/admin/audit-logs"} {
-		adminRequest := httptest.NewRequest(http.MethodGet, path, nil)
+		adminRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
 		for _, cookie := range login.Result().Cookies() {
 			adminRequest.AddCookie(cookie)
 		}
@@ -4293,7 +4293,7 @@ func TestInstallLoginAndAdminGate(t *testing.T) {
 			t.Fatalf("%s = %d: %s", path, adminResponse.Code, adminResponse.Body.String())
 		}
 	}
-	selfDisable := httptest.NewRequest(http.MethodPatch, "/api/admin/users/1", bytes.NewReader([]byte(`{"enabled":false}`)))
+	selfDisable := httptest.NewRequestWithContext(context.Background(), http.MethodPatch, "/api/admin/users/1", bytes.NewReader([]byte(`{"enabled":false}`)))
 	selfDisable.Header.Set("Content-Type", "application/json")
 	markSameOrigin(selfDisable)
 	for _, cookie := range login.Result().Cookies() {
@@ -4304,7 +4304,7 @@ func TestInstallLoginAndAdminGate(t *testing.T) {
 	if selfDisableResponse.Code != http.StatusBadRequest {
 		t.Fatalf("self disable = %d: %s", selfDisableResponse.Code, selfDisableResponse.Body.String())
 	}
-	createUser := httptest.NewRequest(http.MethodPost, "/api/admin/users", bytes.NewReader([]byte(`{"email":"user@example.com","nickname":"Console User","password":"password123","role":"user","daily_limit":5}`)))
+	createUser := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/users", bytes.NewReader([]byte(`{"email":"user@example.com","nickname":"Console User","password":"password123","role":"user","daily_limit":5}`)))
 	createUser.Header.Set("Content-Type", "application/json")
 	markSameOrigin(createUser)
 	for _, cookie := range login.Result().Cookies() {
@@ -4327,7 +4327,7 @@ func TestInstallLoginAndAdminGate(t *testing.T) {
 	if register.Code != http.StatusOK {
 		t.Fatalf("register = %d: %s", register.Code, register.Body.String())
 	}
-	registeredMe := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	registeredMe := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/auth/me", nil)
 	for _, cookie := range register.Result().Cookies() {
 		registeredMe.AddCookie(cookie)
 	}
@@ -4340,7 +4340,7 @@ func TestInstallLoginAndAdminGate(t *testing.T) {
 		"email":    "user@example.com",
 		"password": "password123",
 	}, nil)
-	userAdminRequest := httptest.NewRequest(http.MethodGet, "/api/admin/stats", nil)
+	userAdminRequest := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/stats", nil)
 	for _, cookie := range userLogin.Result().Cookies() {
 		userAdminRequest.AddCookie(cookie)
 	}
@@ -4423,7 +4423,7 @@ func TestInstallStatusRedactsInstalledAnonymousInternalResponse(t *testing.T) {
 	if login.Code != http.StatusOK {
 		t.Fatalf("login = %d: %s", login.Code, login.Body.String())
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/install/status", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/install/status", nil)
 	for _, cookie := range login.Result().Cookies() {
 		request.AddCookie(cookie)
 	}
@@ -4734,7 +4734,7 @@ func TestLogoutRevokesSession(t *testing.T) {
 		t.Fatal("login did not set session cookie")
 	}
 
-	me := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	me := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/auth/me", nil)
 	me.AddCookie(sessionCookie)
 	meResponse := httptest.NewRecorder()
 	router.ServeHTTP(meResponse, me)
@@ -4742,7 +4742,7 @@ func TestLogoutRevokesSession(t *testing.T) {
 		t.Fatalf("me before logout = %d: %s", meResponse.Code, meResponse.Body.String())
 	}
 
-	logout := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+	logout := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/auth/logout", nil)
 	markSameOrigin(logout)
 	logout.AddCookie(sessionCookie)
 	logoutResponse := httptest.NewRecorder()
@@ -4751,7 +4751,7 @@ func TestLogoutRevokesSession(t *testing.T) {
 		t.Fatalf("logout = %d: %s", logoutResponse.Code, logoutResponse.Body.String())
 	}
 
-	replay := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	replay := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/auth/me", nil)
 	replay.AddCookie(sessionCookie)
 	replayResponse := httptest.NewRecorder()
 	router.ServeHTTP(replayResponse, replay)
@@ -4907,7 +4907,7 @@ func perform(handler http.Handler, method, path string, body any, headers map[st
 	} else {
 		payload = bytes.NewReader(nil)
 	}
-	request := httptest.NewRequest(method, path, payload)
+	request := httptest.NewRequestWithContext(context.Background(), method, path, payload)
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -5005,7 +5005,7 @@ func assertTimeseriesLastFields(t *testing.T, body []byte, want map[string]int64
 }
 
 func deleteDomainRequest(handler http.Handler, login *httptest.ResponseRecorder, id uint) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodDelete, "/api/domains/"+strconv.Itoa(int(id)), nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/domains/"+strconv.Itoa(int(id)), nil)
 	markSameOrigin(request)
 	for _, cookie := range login.Result().Cookies() {
 		request.AddCookie(cookie)

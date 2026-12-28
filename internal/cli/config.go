@@ -65,7 +65,10 @@ func defaultConfigPathFromDir(dir string) string {
 }
 
 func loadConfigFile(path string) (ConfigFile, error) {
-	data, err := os.ReadFile(path)
+	if strings.TrimSpace(path) == "" {
+		return normalizedConfigFile(ConfigFile{}), nil
+	}
+	data, err := os.ReadFile(filepath.Clean(path)) //nolint:gosec // G304: 读取本地 CLI 配置文件路径
 	if err != nil {
 		if os.IsNotExist(err) {
 			return normalizedConfigFile(ConfigFile{}), nil

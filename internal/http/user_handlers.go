@@ -73,9 +73,10 @@ func (h *Handler) listUsers(c *gin.Context) {
 	if role == models.UserRoleAdmin || role == models.UserRoleUser {
 		db = db.Where("role = ?", role)
 	}
-	if status == "enabled" {
+	switch status {
+	case "enabled":
 		db = db.Where("enabled = ?", true)
-	} else if status == "disabled" {
+	case "disabled":
 		db = db.Where("enabled = ?", false)
 	}
 	now := time.Now()

@@ -137,7 +137,7 @@ func AllowWrite(db *gorm.DB, userID uint, extraBytes int64) error {
 // lockStorageOwner 在写事务中串行化同账号的 SMTP 和自绑副本准入。
 // SQLite 忽略 FOR UPDATE，须在读取用量前先取得写锁。
 func lockStorageOwner(tx *gorm.DB, userID uint) error {
-	if tx.Dialector.Name() == "sqlite" {
+	if tx.Name() == "sqlite" {
 		res := tx.Exec("UPDATE users SET id = id WHERE id = ?", userID)
 		if res.Error != nil {
 			return res.Error

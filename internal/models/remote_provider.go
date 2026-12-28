@@ -45,12 +45,12 @@ var remoteProviderCatalog = []RemoteProviderCapability{
 		SecretKind: "app_password", DefaultIMAPPort: 993,
 		ReadOnly: true, SyncImplemented: true, LiveImplemented: true,
 	},
-	{
+	{ //nolint:gosec // G101: 凭据类型枚举常量标识，非硬编码密钥
 		Kind: "microsoft_graph", Family: RemoteFamilyOutlook, Transport: RemoteTransportGraph,
 		SecretKind: "oauth_refresh",
 		ReadOnly:   true, SyncImplemented: true, LiveImplemented: true, ProviderDelete: true,
 	},
-	{
+	{ //nolint:gosec // G101: 凭据类型枚举常量标识，非硬编码密钥
 		Kind: "microsoft_imap", Family: RemoteFamilyOutlook, Transport: RemoteTransportIMAP,
 		SecretKind: "oauth_refresh", DefaultIMAPHost: "outlook.office365.com", DefaultIMAPPort: 993,
 		ReadOnly: true, SyncImplemented: true, LiveImplemented: true,

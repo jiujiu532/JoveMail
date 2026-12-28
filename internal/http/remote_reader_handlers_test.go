@@ -80,11 +80,11 @@ func newRemoteHandlerTest(t *testing.T) (*Handler, *models.User, *models.User) {
 func remoteContext(method, path string, body []byte, user *models.User) (*gin.Context, *httptest.ResponseRecorder) {
 	gin.SetMode(gin.ReleaseMode)
 	recorder := httptest.NewRecorder()
-	context, _ := gin.CreateTestContext(recorder)
-	context.Request = httptest.NewRequest(method, path, bytes.NewReader(body))
-	context.Request.Header.Set("Content-Type", "application/json")
-	context.Set(userContext, user)
-	return context, recorder
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequestWithContext(context.Background(), method, path, bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(userContext, user)
+	return c, recorder
 }
 
 func seedAssignedPoolConnection(t *testing.T, h *Handler, inventoryOwner, assignee *models.User, conn models.RemoteConnection, generation uint) (models.RemoteConnection, models.RemotePoolAssignment) {

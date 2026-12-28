@@ -71,7 +71,7 @@ func inRange(at *time.Time, v *models.BatchTarget, r *models.BatchRound, now tim
 
 // SQLite 先按绝对时间缩小范围，保留两端的同毫秒记录，由 inRange 精确判定。
 func arrivalPage(q *gorm.DB, from, through time.Time) *gorm.DB {
-	if q.Dialector.Name() == "sqlite" {
+	if q.Name() == "sqlite" {
 		return q.Where("julianday(accepted_at) BETWEEN julianday(?) AND julianday(?)", from.UTC(), through.UTC())
 	}
 	return q.Where("accepted_at BETWEEN ? AND ?", from, through)
@@ -79,7 +79,7 @@ func arrivalPage(q *gorm.DB, from, through time.Time) *gorm.DB {
 
 // 只扫描时间列，发现第一条区间内记录就返回。列名仅来自内部固定调用。
 func hasArrival(q *gorm.DB, column string, v *models.BatchTarget, r *models.BatchRound, now time.Time) (bool, error) {
-	if q.Dialector.Name() == "sqlite" {
+	if q.Name() == "sqlite" {
 		q = q.Where("julianday("+column+") BETWEEN julianday(?) AND julianday(?)", v.EvidenceFrom.UTC(), r.Deadline.UTC())
 	} else {
 		q = q.Where(column+" >= ? AND "+column+" < ?", v.EvidenceFrom, r.Deadline)
@@ -92,7 +92,7 @@ func anyTime(q *gorm.DB, column string, matches func(time.Time) bool) (bool, err
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var at time.Time
 		if err := rows.Scan(&at); err != nil {
@@ -263,7 +263,7 @@ func inspect(tx *gorm.DB, t *models.BatchTask, v *models.BatchTarget, r *models.
 	}
 	var uncertain int64
 	q := source(tx, t.OwnerID, v).Unscoped().Where("accepted_at IS NULL")
-	if tx.Dialector.Name() == "sqlite" {
+	if tx.Name() == "sqlite" {
 		q = q.Where("julianday(created_at) >= julianday(?)", v.EvidenceFrom.UTC())
 	} else {
 		q = q.Where("created_at >= ?", v.EvidenceFrom)
@@ -275,7 +275,7 @@ func inspect(tx *gorm.DB, t *models.BatchTask, v *models.BatchTarget, r *models.
 	if !e.unavailable {
 		// 这里再查持久证据，涵盖已清理的队列项以及扫描期间被硬删的原信。
 		messages := source(tx, t.OwnerID, v).Select("1").Where("messages.id = delivery_evidences.message_id")
-		if tx.Dialector.Name() == "sqlite" {
+		if tx.Name() == "sqlite" {
 			messages = messages.Where("julianday(messages.accepted_at) = julianday(delivery_evidences.accepted_at)")
 		} else {
 			messages = messages.Where("messages.accepted_at = delivery_evidences.accepted_at")

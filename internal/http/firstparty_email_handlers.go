@@ -700,7 +700,7 @@ func (h *Handler) inboxStream(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
-	fmt.Fprint(c.Writer, ": connected\n\n")
+	_, _ = fmt.Fprint(c.Writer, ": connected\n\n")
 	flusher.Flush()
 	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()
@@ -709,7 +709,7 @@ func (h *Handler) inboxStream(c *gin.Context) {
 		case <-c.Request.Context().Done():
 			return
 		case <-ticker.C:
-			fmt.Fprint(c.Writer, ": heartbeat\n\n")
+			_, _ = fmt.Fprint(c.Writer, ": heartbeat\n\n")
 			flusher.Flush()
 		case event, open := <-ch:
 			// 地址可以重新分配；已建立的流也必须仍然对应原邮箱。

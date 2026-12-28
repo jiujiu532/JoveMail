@@ -235,7 +235,7 @@ func TestNextEmailConcurrentClaimIsUnique(t *testing.T) {
 	}
 	close(release)
 	first, second := <-results, <-results
-	if !(first == "claimed" && second == "empty" || first == "empty" && second == "claimed") {
+	if (first != "claimed" || second != "empty") && (first != "empty" || second != "claimed") {
 		t.Fatalf("claim outcomes: %s, %s", first, second)
 	}
 }

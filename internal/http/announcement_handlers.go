@@ -234,7 +234,7 @@ func (h *Handler) announcementStream(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
-	fmt.Fprint(c.Writer, ": connected\n\n")
+	_, _ = fmt.Fprint(c.Writer, ": connected\n\n")
 	flusher.Flush()
 	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()

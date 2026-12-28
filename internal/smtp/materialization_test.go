@@ -56,7 +56,7 @@ func TestAcceptedAttachmentsSurviveWorkerPolicyChange(t *testing.T) {
 				t.Fatal(err)
 			}
 			router := httpapi.NewRouter(&httpapi.Handler{DB: db, Resolver: session.service.Resolver, Sessions: sessions, MailStore: store})
-			req := httptest.NewRequest(http.MethodGet, "/api/email/"+att.MessageID+"/attachments/"+att.ID, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/email/"+att.MessageID+"/attachments/"+att.ID, nil)
 			req.AddCookie(&http.Cookie{Name: "jovemail_session", Value: cookie})
 			resp := httptest.NewRecorder()
 			router.ServeHTTP(resp, req)

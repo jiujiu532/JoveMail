@@ -333,7 +333,7 @@ func fetchBrandIconHTML(ctx context.Context, home *url.URL) ([]byte, *url.URL, b
 	if err != nil {
 		return nil, nil, false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, nil, false
@@ -374,7 +374,7 @@ func fetchBrandIcon(ctx context.Context, candidate brandIconCandidate) (brandIco
 	if err != nil {
 		return brandIconPayload{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return brandIconPayload{}, fmt.Errorf("icon status %d", resp.StatusCode)

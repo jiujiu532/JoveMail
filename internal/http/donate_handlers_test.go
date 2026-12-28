@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -96,7 +97,7 @@ func TestDonateDrawRejectsClientPrizeAndNoDraws(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	body := []byte(`{"ledger_id":` + strconv.FormatUint(uint64(ledger.ID), 10) + `,"prize_id":"credit_100"}`)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/donate-rewards/draws", bytes.NewReader(body))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/donate-rewards/draws", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(userContext, &user)
 	handler.donateRewardDraw(c)
@@ -127,7 +128,7 @@ func TestSiteDomainKickDoesNotIncrementExitCount(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/site-domains/1/kick", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/site-domains/1/kick", nil)
 	c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(d.ID), 10)}}
 	c.Set(userContext, &admin)
 	r := gin.New()
@@ -167,7 +168,7 @@ func TestPutDonateSettingsRejectsIllegalPrize(t *testing.T) {
 		"machine_json": `{"base_draws":1,"levels":[{"name":"one","days":0,"factor_bps":10000}],"prizes":[{"id":"admin","kind":"role","weight":10}]}`,
 	}
 	raw, _ := json.Marshal(payload)
-	c.Request = httptest.NewRequest(http.MethodPut, "/api/admin/donate-rewards/settings", bytes.NewReader(raw))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/admin/donate-rewards/settings", bytes.NewReader(raw))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(userContext, &admin)
 	r := gin.New()
@@ -193,7 +194,7 @@ func TestPatchInPoolPrivateRejected(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPatch, "/api/domains/1", bytes.NewReader([]byte(`{"mode":"private"}`)))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPatch, "/api/domains/1", bytes.NewReader([]byte(`{"mode":"private"}`)))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(d.ID), 10)}}
 	c.Set(userContext, &user)
@@ -296,7 +297,7 @@ func invokeDonate(t *testing.T, db *gorm.DB, user *models.User, domainID uint) *
 	gin.SetMode(gin.ReleaseMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/domains/1/donate", bytes.NewBufferString(`{"offer":{}}`))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/domains/1/donate", bytes.NewBufferString(`{"offer":{}}`))
 	c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(domainID), 10)}}
 	c.Set(userContext, user)
 	handler.donateDomain(c)

@@ -48,7 +48,7 @@ func openSQLite(dsn string, gormConfig *gorm.Config) (*gorm.DB, error) {
 		return nil, err
 	}
 	dir := filepath.Dir(dsn)
-	if err := os.MkdirAll(dir, 0o755); err != nil && dir != "." {
+	if err := os.MkdirAll(dir, 0o750); err != nil && dir != "." {
 		return nil, err
 	}
 
@@ -823,7 +823,7 @@ func BackfillMessageDailyStats(db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	counts := map[string]int64{}
 	for rows.Next() {

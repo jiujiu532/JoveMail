@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -723,7 +724,7 @@ func TestGenerateEmailMailboxSharePublicAccessAndDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4321/api/generate-email", bytes.NewReader(requestBody))
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://127.0.0.1:4321/api/generate-email", bytes.NewReader(requestBody))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-API-Key", plainAPIKey)
 	response := httptest.NewRecorder()

@@ -57,7 +57,7 @@ func startSMTP(ctx context.Context, service Service, listen listenFunc, limiter 
 	go func() {
 		stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 		defer stop()
-		defer listener.Close()
+		defer func() { _ = listener.Close() }()
 		if err := server.Serve(throttled); err != nil && listenCtx.Err() == nil {
 			slog.Error("smtp server stopped", "error", err)
 		}

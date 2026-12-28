@@ -84,9 +84,10 @@ func RemoteAliasCandidates(address string) []string {
 		}
 	}
 	domains := []string{domain}
-	if domain == "gmail.com" {
+	switch domain {
+	case "gmail.com":
 		domains = append(domains, "googlemail.com")
-	} else if domain == "googlemail.com" {
+	case "googlemail.com":
 		domains = append(domains, "gmail.com")
 	}
 	candidates := make([]string, 0, len(locals)*len(domains))

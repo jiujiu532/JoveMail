@@ -39,11 +39,11 @@ func (nfs noDirFS) Open(name string) (http.File, error) {
 	}
 	stat, err := f.Stat()
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, err
 	}
 	if stat.IsDir() {
-		f.Close()
+		_ = f.Close()
 		return nil, os.ErrNotExist
 	}
 	return f, nil
@@ -482,7 +482,7 @@ func serveFrontendFSFile(c *gin.Context, fileSystem http.FileSystem, name string
 		c.Status(http.StatusNotFound)
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	info, err := file.Stat()
 	if err != nil || info.IsDir() {

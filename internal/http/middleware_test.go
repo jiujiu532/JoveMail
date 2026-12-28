@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,7 +56,7 @@ func TestRequestIDMiddlewareSetsResponseHeader(t *testing.T) {
 	})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	request.Header.Set(requestIDHeader, "edge-request-id")
 	router.ServeHTTP(recorder, request)
 
@@ -67,7 +68,7 @@ func TestRequestIDMiddlewareSetsResponseHeader(t *testing.T) {
 	}
 
 	recorder = httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
 	if got := recorder.Header().Get(requestIDHeader); got == "" {
 		t.Fatal("expected generated response request id")
 	}
@@ -104,7 +105,7 @@ func TestSecurityHeadersAllowTurnstile(t *testing.T) {
 	})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	router.ServeHTTP(recorder, request)
 
 	csp := recorder.Header().Get("Content-Security-Policy")
@@ -143,7 +144,7 @@ func TestRequireAdminRejectsAdminTokenHeader(t *testing.T) {
 	})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/admin-only", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/admin-only", nil)
 	request.Header.Set("X-Admin-Token", "test-admin-token")
 	router.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusNotFound {
@@ -161,7 +162,7 @@ func TestCORSDoesNotAllowAdminTokenHeader(t *testing.T) {
 	})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodOptions, "/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodOptions, "/", nil)
 	request.Header.Set("Origin", "https://app.example")
 	router.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusNoContent {
@@ -199,7 +200,7 @@ func TestSecurityHeadersNoIndexSensitivePaths(t *testing.T) {
 		"/?api_key=secret",
 	} {
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil))
 		if got := recorder.Header().Get("X-Robots-Tag"); got != noIndexRobotsTag {
 			t.Fatalf("%s X-Robots-Tag = %q, want %q", target, got, noIndexRobotsTag)
 		}
@@ -230,7 +231,7 @@ func TestSecurityHeadersKeepPublicIndexingPaths(t *testing.T) {
 		"/brand-logo.svg",
 	} {
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil))
 		if got := recorder.Header().Get("X-Robots-Tag"); got != "" {
 			t.Fatalf("%s X-Robots-Tag = %q, want empty", target, got)
 		}
@@ -256,7 +257,7 @@ func TestSecurityHeadersPublicIndexingNoneNoIndexesContent(t *testing.T) {
 		"/dashboard",
 	} {
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil))
 		if got := recorder.Header().Get("X-Robots-Tag"); got != noIndexRobotsTag {
 			t.Fatalf("%s X-Robots-Tag = %q, want %q", target, got, noIndexRobotsTag)
 		}
@@ -270,7 +271,7 @@ func TestSecurityHeadersPublicIndexingNoneNoIndexesContent(t *testing.T) {
 		"/brand-logo.svg",
 	} {
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil))
 		if got := recorder.Header().Get("X-Robots-Tag"); got != "" {
 			t.Fatalf("%s X-Robots-Tag = %q, want empty", target, got)
 		}
@@ -302,7 +303,7 @@ func TestSecurityHeadersPublicIndexingDocsAllowsPublicDocsAndStatus(t *testing.T
 		"/api/health",
 	} {
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil))
 		if got := recorder.Header().Get("X-Robots-Tag"); got != "" {
 			t.Fatalf("%s X-Robots-Tag = %q, want empty", target, got)
 		}
@@ -317,7 +318,7 @@ func TestSecurityHeadersPublicIndexingDocsAllowsPublicDocsAndStatus(t *testing.T
 		"/api/health?api_key=share-key",
 	} {
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil))
 		if got := recorder.Header().Get("X-Robots-Tag"); got != noIndexRobotsTag {
 			t.Fatalf("%s X-Robots-Tag = %q, want %q", target, got, noIndexRobotsTag)
 		}

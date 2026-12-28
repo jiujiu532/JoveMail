@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -55,7 +56,7 @@ func TestStatsHeldDomainMailboxesIncludesEmptyAndExcludesExpiredAndForfeited(t *
 	}
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/stats", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/stats", nil)
 	c.Set(userContext, &user)
 	(&Handler{DB: db}).stats(c)
 	if recorder.Code != http.StatusOK {
@@ -77,7 +78,7 @@ func TestStatsHeldDomainMailboxesCountFailureIsNotZero(t *testing.T) {
 	}
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/stats", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/stats", nil)
 	c.Set(userContext, &models.User{ID: 1, Role: models.UserRoleUser, Enabled: true})
 	(&Handler{DB: db}).stats(c)
 	if recorder.Code != http.StatusInternalServerError || strings.Contains(recorder.Body.String(), "mailbox count failed") {
@@ -108,7 +109,7 @@ func TestStatsExcludesRemoteMessages(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/stats", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/stats", nil)
 	c.Set(userContext, &user)
 
 	handler.stats(c)
@@ -179,7 +180,7 @@ func TestDomainMessageCountsExcludeRemoteMessages(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/domains", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/domains", nil)
 	c.Set(userContext, &user)
 	handler.listDomains(c)
 	if recorder.Code != http.StatusOK {
@@ -460,7 +461,7 @@ func TestStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	for _, query := range []string{"start=2026-99-99&end=" + endStr, "start=" + startStr + "&end=bad-date", "start=2024-01-01&end=2026-01-01"} {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
-		c.Request = httptest.NewRequest(http.MethodGet, "/api/stats/timeseries?"+query, nil)
+		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/stats/timeseries?"+query, nil)
 		c.Set(userContext, &user)
 		directHandler.statsTimeseries(c)
 		if rec.Code != http.StatusBadRequest {
@@ -471,7 +472,7 @@ func TestStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	// 4b. 仅传 start（省略 end 默认今天）与仅传 end（省略 start 默认回推 30 天）
 	onlyStartRec := httptest.NewRecorder()
 	cStart, _ := gin.CreateTestContext(onlyStartRec)
-	cStart.Request = httptest.NewRequest(http.MethodGet, "/api/stats/timeseries?start="+dayThree.Format("2006-01-02"), nil)
+	cStart.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/stats/timeseries?start="+dayThree.Format("2006-01-02"), nil)
 	cStart.Set(userContext, &user)
 	directHandler.statsTimeseries(cStart)
 	if onlyStartRec.Code != http.StatusOK {
@@ -487,7 +488,7 @@ func TestStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 
 	onlyEndRec := httptest.NewRecorder()
 	cEnd, _ := gin.CreateTestContext(onlyEndRec)
-	cEnd.Request = httptest.NewRequest(http.MethodGet, "/api/stats/timeseries?end="+endStr, nil)
+	cEnd.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/stats/timeseries?end="+endStr, nil)
 	cEnd.Set(userContext, &user)
 	directHandler.statsTimeseries(cEnd)
 	if onlyEndRec.Code != http.StatusOK {
@@ -663,7 +664,7 @@ func TestAdminStatsTimeseriesDateRangeAndValidation(t *testing.T) {
 	for _, query := range []string{"start=" + endStr + "&end=" + startStr, "start=invalid", "end=2026-02-30", "start=2024-01-01&end=2026-01-01"} {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
-		c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/stats/timeseries?"+query, nil)
+		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/stats/timeseries?"+query, nil)
 		c.Set(userContext, &admin)
 		directHandler.adminStatsTimeseries(c)
 		if rec.Code != http.StatusBadRequest {

@@ -135,7 +135,7 @@ func (c *GraphClient) RefreshAccessToken(ctx context.Context, clientID, refreshT
 	if err != nil {
 		return TokenRefreshResult{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var out graphTokenResponse
 	_ = json.Unmarshal(raw, &out)
@@ -238,7 +238,7 @@ func (c *GraphClient) listMessagePage(ctx context.Context, accessToken string, q
 	if err != nil {
 		return graphMessageList{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := readGraphBody(resp.Body, 4<<20)
 	if err != nil {
 		return graphMessageList{}, err
@@ -298,7 +298,7 @@ func (c *GraphClient) ListMessageAttachments(ctx context.Context, accessToken, m
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := readGraphBody(resp.Body, 2<<20)
 	if err != nil {
 		return nil, err
@@ -325,7 +325,7 @@ func (c *GraphClient) GetMessageAttachmentBytes(ctx context.Context, accessToken
 	if err != nil {
 		return nil, "", "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := readGraphBody(resp.Body, 8<<20)
 	if err != nil {
 		return nil, "", "", err
@@ -352,7 +352,7 @@ func (c *GraphClient) MarkMessageRead(ctx context.Context, accessToken, messageI
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
 		return &GraphAPIError{StatusCode: resp.StatusCode, Body: string(raw), Op: "graph mark-read"}
@@ -377,7 +377,7 @@ func (c *GraphClient) DeleteMessage(ctx context.Context, accessToken, messageID 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusNotFound {
 		return nil
@@ -400,7 +400,7 @@ func (c *GraphClient) GetMessageMIME(ctx context.Context, accessToken, messageID
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := readGraphBody(resp.Body, 12<<20)
 	if err != nil {
 		return nil, err
@@ -423,7 +423,7 @@ func (c *GraphClient) messageReceipt(ctx context.Context, token, id string) (tim
 	if err != nil {
 		return time.Time{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := readGraphBody(resp.Body, 64<<10)
 	if err != nil {
 		return time.Time{}, err

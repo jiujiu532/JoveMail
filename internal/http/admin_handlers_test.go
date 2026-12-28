@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -95,7 +96,7 @@ func TestAdminQuotaAlertsOutOfRangePageReturnsEmptyItems(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/quota-alerts?page=99&per_page=8", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?page=99&per_page=8", nil)
 	c.Set(userContext, &admin)
 
 	handler.adminQuotaAlerts(c)
@@ -155,7 +156,7 @@ func TestAdminQuotaAlertsUserUsesDomainMailboxLedgerNotAPIDaily(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/quota-alerts?page=1&per_page=20", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/quota-alerts?page=1&per_page=20", nil)
 	c.Set(userContext, &admin)
 	handler.adminQuotaAlerts(c)
 	if recorder.Code != http.StatusOK {

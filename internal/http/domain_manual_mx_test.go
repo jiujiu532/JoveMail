@@ -30,12 +30,12 @@ func invokeManualMX(t *testing.T, h *Handler, d models.Domain, admin bool) domai
 	c, _ := gin.CreateTestContext(rec)
 	if admin {
 		id := strconv.FormatUint(uint64(d.ID), 10)
-		c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/domains/"+id+"/check-mx", nil)
+		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/domains/"+id+"/check-mx", nil)
 		c.Params = gin.Params{{Key: "id", Value: id}}
 		c.Set(userContext, &models.User{ID: 99, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true})
 		h.adminCheckDomainMX(c)
 	} else {
-		c.Request = httptest.NewRequest(http.MethodPost, "/api/domains/check-mx", strings.NewReader(`{"domain":"`+d.Domain+`"}`))
+		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/domains/check-mx", strings.NewReader(`{"domain":"`+d.Domain+`"}`))
 		c.Set(userContext, &models.User{ID: *d.OwnerID, Role: models.UserRoleUser, Enabled: true})
 		h.checkMX(c)
 	}
@@ -60,7 +60,7 @@ func TestManualMXDonationHealthAcrossOwnerAndAdmin(t *testing.T) {
 	entry := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	eligible, commitment := entry.Add(7*day), entry.Add(30*day)
 	now := eligible
-	db.Config.NowFunc = func() time.Time { return now }
+	db.NowFunc = func() time.Time { return now }
 	owner := uint(7)
 	prior := models.DomainCheckRun{StartedAt: entry, Status: jobs.DomainCheckStatusSuccess, Trigger: jobs.DomainCheckTriggerSchedule}
 	if err := db.Create(&prior).Error; err != nil {

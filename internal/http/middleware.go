@@ -23,7 +23,7 @@ import (
 )
 
 const userContext = "user"
-const apiKeyUserContext = "api_key_user"
+const apiKeyUserContext = "api_key_user" //nolint:gosec // G101: Gin 上下文键名常量，非凭据
 const noIndexRobotsTag = "noindex, nofollow, noarchive"
 const requestIDContext = "request_id"
 const requestIDHeader = "X-Request-ID"

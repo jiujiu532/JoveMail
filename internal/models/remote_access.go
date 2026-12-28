@@ -111,7 +111,7 @@ func ScopeAccessibleRemoteMessages(db *gorm.DB, ctx *RemoteAccessContext) *gorm.
 // 列表、计数、领取与批量更新均在分页前应用相同判断。
 func scopePoolReceipt(q *gorm.DB, a *RemotePoolAssignment) *gorm.DB {
 	start, end := a.AssignedAt.UTC().Format(RemoteReceiptFormat), a.ExpiresAt.UTC().Format(RemoteReceiptFormat)
-	if q.Dialector.Name() == "sqlite" {
+	if q.Name() == "sqlite" {
 		// json_each 只展开指定数组。标量没有下标，多项数组不能作为单封信的时间证据。
 		return q.Where(`EXISTS (
 			SELECT 1 FROM json_each(CASE WHEN json_valid(headers_json) THEN headers_json END, '$."x-jovemail-received-at"') AS receipt

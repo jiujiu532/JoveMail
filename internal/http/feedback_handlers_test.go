@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,7 @@ func TestFeedbackCreateListGetIsolation(t *testing.T) {
 
 	listRec := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(listRec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/feedback/tickets", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/feedback/tickets", nil)
 	c.Set(userContext, &owner)
 	h.listFeedbackTickets(c)
 	if listRec.Code != http.StatusOK {
@@ -85,7 +86,7 @@ func TestFeedbackCreateListGetIsolation(t *testing.T) {
 
 	otherList := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(otherList)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/feedback/tickets", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/feedback/tickets", nil)
 	c.Set(userContext, &other)
 	h.listFeedbackTickets(c)
 	if otherList.Code != http.StatusOK {
@@ -143,7 +144,7 @@ func TestFeedbackUnauthorizedAndOpenCap(t *testing.T) {
 
 	unauth := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(unauth)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/feedback/tickets", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/feedback/tickets", nil)
 	h.listFeedbackTickets(c)
 	if unauth.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth list = %d, want 401", unauth.Code)

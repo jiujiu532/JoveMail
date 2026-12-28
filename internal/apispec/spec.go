@@ -2089,14 +2089,7 @@ func openAPIParameters(params []Parameter) []OpenAPIParameter {
 	}
 	out := make([]OpenAPIParameter, 0, len(params))
 	for _, param := range params {
-		out = append(out, OpenAPIParameter{
-			Name:        param.Name,
-			In:          param.In,
-			Required:    param.Required,
-			Description: param.Description,
-			Schema:      param.Schema,
-			Example:     param.Example,
-		})
+		out = append(out, OpenAPIParameter(param))
 	}
 	return out
 }

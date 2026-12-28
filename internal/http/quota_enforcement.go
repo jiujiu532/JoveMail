@@ -46,7 +46,7 @@ func (h *Handler) quotaDimensionAllowedQuiet(userID uint, dim quota.Dimension) b
 	if err != nil {
 		return false
 	}
-	return !(eff.Limit > 0 && eff.Remaining <= 0)
+	return eff.Limit <= 0 || eff.Remaining > 0
 }
 
 // 管理权限不授予个人额度豁免。涉及站点供给的判断沿用会话边界。

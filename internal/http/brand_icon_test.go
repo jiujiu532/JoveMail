@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -115,7 +116,7 @@ func TestBrandIconRouteIsPublicImageResource(t *testing.T) {
 
 	router := NewRouter(&Handler{})
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/api/brand-icon?domain=openai.com", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/brand-icon?domain=openai.com", nil)
 	request.Header.Set("X-API-Key", "invalid-key")
 	router.ServeHTTP(recorder, request)
 

@@ -281,7 +281,7 @@ func (h *Handler) createRemoteImportJob(c *gin.Context) {
 		secretKind := strings.TrimSpace(item.SecretKind)
 		if secretKind == "" {
 			if kind == "microsoft_graph" || kind == "microsoft_imap" {
-				secretKind = "oauth_refresh"
+				secretKind = "oauth_refresh" //nolint:gosec // G101: 凭据类型枚举值，非硬编码密钥
 			} else {
 				secretKind = "app_password"
 			}

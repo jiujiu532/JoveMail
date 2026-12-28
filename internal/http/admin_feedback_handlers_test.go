@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +55,7 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 
 	forbidden := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(forbidden)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/feedback/tickets", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets", nil)
 	c.Set(userContext, &other)
 	h.listAdminFeedbackTickets(c)
 	if forbidden.Code != http.StatusNotFound {
@@ -63,7 +64,7 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 
 	listRec := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(listRec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/feedback/tickets", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets", nil)
 	c.Set(userContext, &admin)
 	h.listAdminFeedbackTickets(c)
 	if listRec.Code != http.StatusOK {
@@ -75,7 +76,7 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 
 	waitingRec := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(waitingRec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/feedback/tickets?waiting=admin", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets?waiting=admin", nil)
 	c.Set(userContext, &admin)
 	h.listAdminFeedbackTickets(c)
 	if waitingRec.Code != http.StatusOK || !strings.Contains(waitingRec.Body.String(), "MX 未生效") {
@@ -84,7 +85,7 @@ func TestAdminFeedbackListReplyClose(t *testing.T) {
 
 	searchRec := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(searchRec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/feedback/tickets?q=alice@example.test", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/feedback/tickets?q=alice@example.test", nil)
 	c.Set(userContext, &admin)
 	h.listAdminFeedbackTickets(c)
 	if searchRec.Code != http.StatusOK || !strings.Contains(searchRec.Body.String(), "MX 未生效") {
@@ -200,7 +201,7 @@ func feedbackJSONContext(rec *httptest.ResponseRecorder, method, path string, bo
 	} else {
 		payload = bytes.NewReader(nil)
 	}
-	c.Request = httptest.NewRequest(method, path, payload)
+	c.Request = httptest.NewRequestWithContext(context.Background(), method, path, payload)
 	if body != nil {
 		c.Request.Header.Set("Content-Type", "application/json")
 	}
@@ -243,7 +244,7 @@ func assertUserListStillIsolated(t *testing.T, h *Handler, user models.User, sub
 	t.Helper()
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/feedback/tickets", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/feedback/tickets", nil)
 	c.Set(userContext, &user)
 	h.listFeedbackTickets(c)
 	if rec.Code != http.StatusOK {

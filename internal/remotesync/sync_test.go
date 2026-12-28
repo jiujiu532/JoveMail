@@ -384,7 +384,7 @@ func TestGraphClientUsesConnectionProxy(t *testing.T) {
 	if !ok || transport.Proxy == nil {
 		t.Fatal("expected http.Transport with Proxy")
 	}
-	req, _ := http.NewRequest(http.MethodGet, "https://graph.microsoft.com", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://graph.microsoft.com", nil)
 	proxyURL, err := transport.Proxy(req)
 	if err != nil || proxyURL == nil {
 		t.Fatalf("proxy resolve err=%v url=%v", err, proxyURL)

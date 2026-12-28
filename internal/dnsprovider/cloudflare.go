@@ -107,7 +107,7 @@ func (c *CloudflareClient) doJSON(ctx context.Context, method, path string, body
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("cloudflare status %d: %s", resp.StatusCode, string(raw))

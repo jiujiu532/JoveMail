@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -518,7 +519,7 @@ func TestWalletHTTPAdminHasFloorButOnlyRootExempt(t *testing.T) {
 			}
 		}
 		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/domains/request", nil)
+		ctx.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/domains/request", nil)
 		if allowed := h.domainQuotaAllowsNew(ctx, &u, "extra.test"); allowed != u.IsSiteRoot() {
 			t.Fatalf("domain cap user %d allowed=%v", u.ID, allowed)
 		}

@@ -47,17 +47,19 @@ func ParseCredentials(plain string) (CredentialBundle, error) {
 	return bundle, nil
 }
 
-func EncodeCloudflareToken(token string) string {
-	b, _ := json.Marshal(CredentialBundle{Kind: "token", Token: strings.TrimSpace(token)})
+func encodeCredentialBundle(bundle CredentialBundle) string {
+	b, _ := json.Marshal(bundle) //nolint:gosec // G117: 仅用于 AES-GCM 加密落库前序列化，绝不对外输出
 	return string(b)
+}
+
+func EncodeCloudflareToken(token string) string {
+	return encodeCredentialBundle(CredentialBundle{Kind: "token", Token: strings.TrimSpace(token)})
 }
 
 func EncodeCloudflareAPIKey(apiKey, email string) string {
-	b, _ := json.Marshal(CredentialBundle{Kind: "api_key", APIKey: strings.TrimSpace(apiKey), Email: strings.TrimSpace(email)})
-	return string(b)
+	return encodeCredentialBundle(CredentialBundle{Kind: "api_key", APIKey: strings.TrimSpace(apiKey), Email: strings.TrimSpace(email)})
 }
 
 func EncodeSpaceship(apiKey, apiSecret string) string {
-	b, _ := json.Marshal(CredentialBundle{Kind: "spaceship", APIKey: strings.TrimSpace(apiKey), APISecret: strings.TrimSpace(apiSecret)})
-	return string(b)
+	return encodeCredentialBundle(CredentialBundle{Kind: "spaceship", APIKey: strings.TrimSpace(apiKey), APISecret: strings.TrimSpace(apiSecret)})
 }

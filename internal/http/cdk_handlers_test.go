@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +62,7 @@ func TestRedeemCDKAlreadyVersusFull(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		body, _ := json.Marshal(map[string]string{"code": code})
-		c.Request = httptest.NewRequest(http.MethodPost, "/api/cdk/redeem", bytes.NewReader(body))
+		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/cdk/redeem", bytes.NewReader(body))
 		c.Request.Header.Set("Content-Type", "application/json")
 		c.Set(userContext, user)
 		h.redeemCDK(c)
@@ -94,7 +95,7 @@ func TestRedeemCDKAlreadyVersusFull(t *testing.T) {
 
 	list := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(list)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/cdk/redemptions", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/cdk/redemptions", nil)
 	c.Set(userContext, &userA)
 	h.listCDKRedemptions(c)
 	if list.Code != http.StatusOK {
@@ -114,7 +115,7 @@ func TestRedeemCDKRequiresLogin(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/cdk/redeem", bytes.NewReader([]byte(`{"code":"x"}`)))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/cdk/redeem", bytes.NewReader([]byte(`{"code":"x"}`)))
 	c.Request.Header.Set("Content-Type", "application/json")
 	h.redeemCDK(c)
 	if recorder.Code != http.StatusUnauthorized {

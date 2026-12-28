@@ -58,7 +58,7 @@ func (terms membershipTerms) add(id uint, until *time.Time, now time.Time) {
 // SQLite 存储的时间文本可能混用 UTC 与站点偏移，需先转为同一时间轴比较。
 // 列名只使用下方固定的模型字段。
 func activeUntil(db *gorm.DB, column string) string {
-	if db.Dialector.Name() == "sqlite" {
+	if db.Name() == "sqlite" {
 		return "(" + column + " IS NULL OR julianday(" + column + ") > julianday(?))"
 	}
 	return "(" + column + " IS NULL OR " + column + " > ?)"

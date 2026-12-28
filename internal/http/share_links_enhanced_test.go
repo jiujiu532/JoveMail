@@ -1541,7 +1541,7 @@ func TestRevealShareLinksEncryptionFallbackIsolationAndZeroLeak(t *testing.T) {
 	}
 	defenseRec := httptest.NewRecorder()
 	defenseCtx, _ := gin.CreateTestContext(defenseRec)
-	defenseCtx.Request = httptest.NewRequest(http.MethodPost, "/api/share-links/reveal", strings.NewReader(`{"ids":[`+uintPath(mbShare.ID)+`]}`))
+	defenseCtx.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/share-links/reveal", strings.NewReader(`{"ids":[`+uintPath(mbShare.ID)+`]}`))
 	defenseCtx.Request.Header.Set("Content-Type", "application/json")
 	defenseCtx.Set(userContext, &owner)
 	defenseCtx.Set(apiKeyContext, apiKeyModel)

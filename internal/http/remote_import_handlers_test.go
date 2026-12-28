@@ -981,7 +981,7 @@ func TestBulkPatchRemoteConnectionMetaGroupTagsModesAndIsolation(t *testing.T) {
 		{name: "anonymous", apiKey: ""},
 		{name: "valid_api_key", apiKey: validPlainKey},
 	} {
-		req := httptest.NewRequest(http.MethodPost, "/api/remote-connections/bulk-meta?family=gmail", bytes.NewReader(req4))
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/remote-connections/bulk-meta?family=gmail", bytes.NewReader(req4))
 		req.Header.Set("Content-Type", "application/json")
 		if tc.apiKey != "" {
 			req.Header.Set("X-API-Key", tc.apiKey)

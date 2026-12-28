@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -41,7 +42,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 	})
 	createdRec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(createdRec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/cdks", bytes.NewReader(createBody))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(createBody))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(userContext, &admin)
 	h.createAdminCDKs(c)
@@ -70,7 +71,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 
 	listRec := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(listRec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/cdks", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/cdks", nil)
 	c.Set(userContext, &admin)
 	h.listAdminCDKs(c)
 	if listRec.Code != http.StatusOK {
@@ -91,7 +92,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 		"max_uses": 1,
 		"count":    51,
 	})
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/cdks", bytes.NewReader(overBody))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(overBody))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(userContext, &admin)
 	h.createAdminCDKs(c)
@@ -101,7 +102,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 
 	forbidden := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(forbidden)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/cdks", bytes.NewReader(createBody))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(createBody))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(userContext, &user)
 	h.createAdminCDKs(c)
@@ -113,7 +114,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 	idStr := strconv.FormatUint(uint64(id), 10)
 	voidRec := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(voidRec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/cdks/"+idStr+"/void", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/"+idStr+"/void", nil)
 	c.Params = gin.Params{{Key: "id", Value: idStr}}
 	c.Set(userContext, &admin)
 	h.voidAdminCDK(c)
@@ -122,7 +123,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 	}
 	again := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(again)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/cdks/"+idStr+"/void", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/"+idStr+"/void", nil)
 	c.Params = gin.Params{{Key: "id", Value: idStr}}
 	c.Set(userContext, &admin)
 	h.voidAdminCDK(c)
@@ -132,7 +133,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 
 	afterVoid := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(afterVoid)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/admin/cdks", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/admin/cdks", nil)
 	c.Set(userContext, &admin)
 	h.listAdminCDKs(c)
 	if afterVoid.Code != http.StatusOK {
@@ -150,7 +151,7 @@ func TestAdminCDKCreateListVoid(t *testing.T) {
 
 	missing := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(missing)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/cdks/99999/void", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks/99999/void", nil)
 	c.Params = gin.Params{{Key: "id", Value: "99999"}}
 	c.Set(userContext, &admin)
 	h.voidAdminCDK(c)
@@ -183,7 +184,7 @@ func TestAdminCDKRejectsAddonIssue(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/cdks", bytes.NewReader(body))
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/admin/cdks", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(userContext, &admin)
 	h.createAdminCDKs(c)

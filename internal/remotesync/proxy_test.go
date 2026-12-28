@@ -71,7 +71,7 @@ func TestHTTPClientForProxyDirectAndHTTP(t *testing.T) {
 	if !ok || transport.Proxy == nil {
 		t.Fatalf("expected transport with Proxy")
 	}
-	req, _ := http.NewRequest(http.MethodGet, "https://example.com", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com", nil)
 	proxyURL, err := transport.Proxy(req)
 	if err != nil || proxyURL == nil || proxyURL.Host != "proxy.example:8080" {
 		t.Fatalf("proxy url = %v err=%v", proxyURL, err)
@@ -114,11 +114,14 @@ func TestDialTLSForProxySOCKS5ReturnsDialer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dial == nil {
-		t.Fatal("expected dialer")
+	// 拨号器会因无代理而连接失败，这里验证返回的拨号函数签名可用且非空。
+	assertDialer := func(fn func(network, addr string) (net.Conn, error)) {
+		t.Helper()
+		if fn == nil {
+			t.Fatal("expected dialer")
+		}
 	}
-	// Dial will fail (no proxy), but function type must be usable.
-	var _ func(network, addr string) (net.Conn, error) = dial
+	assertDialer(dial)
 }
 
 func TestExpandProxyURLPreservesUserinfoWithMail(t *testing.T) {

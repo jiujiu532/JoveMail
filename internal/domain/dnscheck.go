@@ -423,7 +423,7 @@ func classifyPropagation(probes []DNSProbe) propagationResult {
 			recursiveHasMismatch = true
 		}
 	}
-	status := DNSStatusError
+	var status string
 	verified := false
 	switch {
 	case authorityVerified:

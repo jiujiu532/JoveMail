@@ -170,7 +170,7 @@ func sendSMTP(ctx context.Context, settings Settings, message Message) error {
 		_ = conn.Close()
 		return err
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	helo := normalizeHost(settings.MailHostname)
 	if helo == "" {
@@ -205,7 +205,7 @@ func deliverSMTP(ctx context.Context, conn net.Conn, helo, from string, message 
 		_ = conn.Close()
 		return err
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	recordStage(ctx, "ehlo", "sending EHLO "+helo)
 	if err := client.Hello(helo); err != nil {
 		return err

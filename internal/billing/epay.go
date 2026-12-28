@@ -1,7 +1,8 @@
 package billing
 
 import (
-	"crypto/md5"
+	"context"
+	"crypto/md5" //nolint:gosec // G501: 易支付协议规定使用 MD5 签名
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -103,14 +104,22 @@ func (p EpayProvider) QueryOrder(order models.Order) (OrderQuery, error) {
 	query.Set("out_trade_no", order.OrderNo)
 	endpoint := strings.TrimRight(p.GatewayURL, "/") + "/api.php?" + query.Encode()
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(endpoint)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		// 请求 URL 携带明文 key，*url.Error 的 Error() 会原样带出；
 		// 只向上暴露错误类别，绝不落含 URL 的错误（review F2/H-sec1）。
 		return OrderQuery{}, fmt.Errorf("billing: epay query order failed: %s", DescribeQueryError(err))
 	}
-	defer resp.Body.Close()
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		// 请求 URL 携带明文 key，*url.Error 的 Error() 会原样带出；
+		// 只向上暴露错误类别，绝不落含 URL 的错误（review F2/H-sec1）。
+		return OrderQuery{}, fmt.Errorf("billing: epay query order failed: %s", DescribeQueryError(err))
+	}
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return OrderQuery{}, fmt.Errorf("billing: epay query order http %d", resp.StatusCode)
 	}
@@ -162,7 +171,7 @@ func SignParams(params map[string]string, key string) string {
 	for _, name := range names {
 		pairs = append(pairs, name+"="+filtered[name])
 	}
-	sum := md5.Sum([]byte(strings.Join(pairs, "&") + key))
+	sum := md5.Sum([]byte(strings.Join(pairs, "&") + key)) //nolint:gosec // G401: 易支付协议规定使用 MD5 签名
 	return hex.EncodeToString(sum[:])
 }
 

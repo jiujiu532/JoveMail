@@ -2,9 +2,10 @@ package emaildelivery
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"math/rand"
+	"math/big"
 	"net"
 	"strings"
 	"time"
@@ -277,7 +278,10 @@ func nextRetryDelay(attempt int) time.Duration {
 		index = len(retryDelays) - 1
 	}
 	delay := retryDelays[index]
-	jitter := time.Duration(rand.Int63n(int64(delay/5 + 1)))
+	var jitter time.Duration
+	if n, err := rand.Int(rand.Reader, big.NewInt(int64(delay/5+1))); err == nil {
+		jitter = time.Duration(n.Int64())
+	}
 	return delay + jitter
 }
 

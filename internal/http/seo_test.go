@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,7 +21,7 @@ func TestSEOFilesUseConfiguredPublicBaseURL(t *testing.T) {
 	})
 
 	robots := httptest.NewRecorder()
-	router.ServeHTTP(robots, httptest.NewRequest(http.MethodGet, "/robots.txt", nil))
+	router.ServeHTTP(robots, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/robots.txt", nil))
 	if robots.Code != http.StatusOK {
 		t.Fatalf("robots status = %d, want %d; body: %s", robots.Code, http.StatusOK, robots.Body.String())
 	}
@@ -45,7 +46,7 @@ func TestSEOFilesUseConfiguredPublicBaseURL(t *testing.T) {
 	}
 
 	sitemap := httptest.NewRecorder()
-	router.ServeHTTP(sitemap, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
+	router.ServeHTTP(sitemap, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/sitemap.xml", nil))
 	if sitemap.Code != http.StatusOK {
 		t.Fatalf("sitemap status = %d, want %d; body: %s", sitemap.Code, http.StatusOK, sitemap.Body.String())
 	}
@@ -89,7 +90,7 @@ func TestSEOFilesDefaultLandingIndexing(t *testing.T) {
 	})
 
 	robots := httptest.NewRecorder()
-	router.ServeHTTP(robots, httptest.NewRequest(http.MethodGet, "/robots.txt", nil))
+	router.ServeHTTP(robots, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/robots.txt", nil))
 	if robots.Code != http.StatusOK {
 		t.Fatalf("robots status = %d, want %d; body: %s", robots.Code, http.StatusOK, robots.Body.String())
 	}
@@ -114,7 +115,7 @@ func TestSEOFilesDefaultLandingIndexing(t *testing.T) {
 	}
 
 	sitemap := httptest.NewRecorder()
-	router.ServeHTTP(sitemap, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
+	router.ServeHTTP(sitemap, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/sitemap.xml", nil))
 	if sitemap.Code != http.StatusOK {
 		t.Fatalf("sitemap status = %d, want %d; body: %s", sitemap.Code, http.StatusOK, sitemap.Body.String())
 	}
@@ -155,7 +156,7 @@ func TestSEOFilesPublicIndexingNone(t *testing.T) {
 	})
 
 	robots := httptest.NewRecorder()
-	router.ServeHTTP(robots, httptest.NewRequest(http.MethodGet, "/robots.txt", nil))
+	router.ServeHTTP(robots, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/robots.txt", nil))
 	if robots.Code != http.StatusOK {
 		t.Fatalf("robots status = %d, want %d; body: %s", robots.Code, http.StatusOK, robots.Body.String())
 	}
@@ -175,7 +176,7 @@ func TestSEOFilesPublicIndexingNone(t *testing.T) {
 	}
 
 	sitemap := httptest.NewRecorder()
-	router.ServeHTTP(sitemap, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
+	router.ServeHTTP(sitemap, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/sitemap.xml", nil))
 	if sitemap.Code != http.StatusOK {
 		t.Fatalf("sitemap status = %d, want %d; body: %s", sitemap.Code, http.StatusOK, sitemap.Body.String())
 	}
@@ -192,7 +193,7 @@ func TestSEOFilesFallbackToRequestOrigin(t *testing.T) {
 		},
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/sitemap.xml", nil)
 	request.Host = "request.example.test"
 	request.Header.Set("X-Forwarded-Proto", "https")
 	response := httptest.NewRecorder()

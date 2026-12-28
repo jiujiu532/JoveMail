@@ -245,7 +245,7 @@ func (w *Worker) deliver(ctx context.Context, delivery *models.WebhookDelivery) 
 	if err != nil {
 		return w.finishFailure(ctx, delivery, now, publicDeliveryError(err), nil, "", isRetryableError(err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, w.responseBodyLimit()+1))
 	responseBody := string(body)
 	if int64(len(body)) > w.responseBodyLimit() {

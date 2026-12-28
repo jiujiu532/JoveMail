@@ -271,7 +271,7 @@ func (h *Handler) login(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.verifyTurnstileIfEnabled(input.TurnstileToken); err != nil {
+	if err := h.verifyTurnstileIfEnabledContext(c.Request.Context(), input.TurnstileToken); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -382,7 +382,7 @@ func (h *Handler) register(c *gin.Context) {
 		return
 	}
 	if settings.TurnstileEnabled {
-		if err := verifyTurnstileTokenString(input.TurnstileToken, settings.TurnstileSecretKey); err != nil {
+		if err := verifyTurnstileTokenString(c.Request.Context(), input.TurnstileToken, settings.TurnstileSecretKey); err != nil {
 			fail(c, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -1040,7 +1040,7 @@ func (i installDNSCheckInput) validate(serverDevMode bool) error {
 	if i.ExpectedMX == "" || !strings.Contains(i.ExpectedMX, ".") {
 		return fmt.Errorf("MX target is required for DNS verification")
 	}
-	if strings.TrimSpace(i.ServerIP) == "" && !(serverDevMode && i.DevMode && strings.HasSuffix(i.Domain, ".test")) {
+	if strings.TrimSpace(i.ServerIP) == "" && (!serverDevMode || !i.DevMode || !strings.HasSuffix(i.Domain, ".test")) {
 		return fmt.Errorf("server ip is required for DNS A/AAAA verification")
 	}
 	return nil
@@ -1120,7 +1120,7 @@ func buildEnvFileContent(input installInput) string {
 }
 
 func writeEnvFile(path string, content string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil && filepath.Dir(path) != "." {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil && filepath.Dir(path) != "." {
 		return err
 	}
 	return os.WriteFile(path, []byte(content), 0o600)
@@ -1259,7 +1259,7 @@ func isContainerRuntime() bool {
 		return true
 	}
 	for _, path := range []string{"/proc/1/cgroup", "/proc/self/cgroup"} {
-		content, err := os.ReadFile(path)
+		content, err := os.ReadFile(path) //nolint:gosec // G304: 仅读取固定容器探测白名单路径
 		if err != nil {
 			continue
 		}
@@ -1300,42 +1300,49 @@ func (h *Handler) decryptLoginSettings(settings *models.LoginSettings) *models.L
 }
 
 func (h *Handler) verifyTurnstileIfEnabled(token string) error {
+	return h.verifyTurnstileIfEnabledContext(context.Background(), token)
+}
+
+func (h *Handler) verifyTurnstileIfEnabledContext(ctx context.Context, token string) error {
 	settings := h.decryptLoginSettings(h.loginSettingsOrNil())
 	if settings == nil || !settings.TurnstileEnabled {
 		return nil
 	}
-	return verifyTurnstileTokenString(token, settings.TurnstileSecretKey)
+	return verifyTurnstileTokenString(ctx, token, settings.TurnstileSecretKey)
 }
 
-func verifyTurnstileTokenString(token, secretKey string) error {
+func verifyTurnstileTokenString(ctx context.Context, token, secretKey string) error {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return fmt.Errorf("turnstile verification required")
 	}
-	if err := verifyTurnstileToken(token, secretKey); err != nil {
+	if err := verifyTurnstileToken(ctx, token, secretKey); err != nil {
 		return fmt.Errorf("turnstile verification failed: %w", err)
 	}
 	return nil
 }
 
-func verifyTurnstileToken(token, secretKey string) error {
+func verifyTurnstileToken(parentCtx context.Context, token, secretKey string) error {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	body := map[string]string{
 		"secret":   secretKey,
 		"response": token,
 	}
 	payload, _ := json.Marshal(body)
-	req, err := http.NewRequest("POST", "https://challenges.cloudflare.com/turnstile/v0/siteverify", bytes.NewReader(payload))
+	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://challenges.cloudflare.com/turnstile/v0/siteverify", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	resp, err := oauthHTTPClient.Do(req.WithContext(ctx))
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var result struct {
 		Success    bool     `json:"success"`
 		ErrorCodes []string `json:"error-codes"`

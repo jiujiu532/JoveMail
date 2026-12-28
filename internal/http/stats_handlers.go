@@ -39,7 +39,7 @@ func (h *Handler) versionCheck(c *gin.Context) {
 		req.Header.Set("User-Agent", "jovemail-version-check")
 		resp, fetchErr := http.DefaultClient.Do(req)
 		if fetchErr == nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode == 200 {
 				var release struct {
 					TagName string `json:"tag_name"`

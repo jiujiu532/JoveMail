@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -48,7 +49,7 @@ func TestMountFrontendExternalDirOverridesEmbeddedAssets(t *testing.T) {
 func assertFrontendResponse(t *testing.T, router http.Handler, target string, wantStatus int, wantBody string) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, target, nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
 	router.ServeHTTP(recorder, request)
 	if recorder.Code != wantStatus {
 		t.Fatalf("%s status = %d, want %d; body: %s", target, recorder.Code, wantStatus, recorder.Body.String())

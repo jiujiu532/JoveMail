@@ -161,7 +161,9 @@ func DialTLSForProxy(proxyURL string, timeout time.Duration) (func(network, addr
 				host = addr
 			}
 			tlsConn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
-			if err := tlsConn.Handshake(); err != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			if err := tlsConn.HandshakeContext(ctx); err != nil {
 				_ = raw.Close()
 				return nil, err
 			}
@@ -177,6 +179,8 @@ func DialTLSForProxy(proxyURL string, timeout time.Duration) (func(network, addr
 }
 
 func dialTLSViaHTTPProxy(proxyURL *url.URL, targetAddr string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	proxyAddr := proxyURL.Host
 	if !strings.Contains(proxyAddr, ":") {
 		if strings.EqualFold(proxyURL.Scheme, "https") {
@@ -189,12 +193,16 @@ func dialTLSViaHTTPProxy(proxyURL *url.URL, targetAddr string, timeout time.Dura
 	var raw net.Conn
 	var err error
 	if strings.EqualFold(proxyURL.Scheme, "https") {
-		raw, err = tls.DialWithDialer(dialer, "tcp", proxyAddr, &tls.Config{
-			ServerName: proxyURL.Hostname(),
-			MinVersion: tls.VersionTLS12,
-		})
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config: &tls.Config{
+				ServerName: proxyURL.Hostname(),
+				MinVersion: tls.VersionTLS12,
+			},
+		}
+		raw, err = tlsDialer.DialContext(ctx, "tcp", proxyAddr)
 	} else {
-		raw, err = dialer.Dial("tcp", proxyAddr)
+		raw, err = dialer.DialContext(ctx, "tcp", proxyAddr)
 	}
 	if err != nil {
 		return nil, err
@@ -234,7 +242,7 @@ func dialTLSViaHTTPProxy(proxyURL *url.URL, targetAddr string, timeout time.Dura
 		host = targetAddr
 	}
 	tlsConn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
-	if err := tlsConn.Handshake(); err != nil {
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
 		return nil, err
 	}

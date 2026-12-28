@@ -76,7 +76,7 @@ func (c *SpaceshipClient) do(ctx context.Context, method, path string, query map
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	return raw, resp.StatusCode, nil
 }
