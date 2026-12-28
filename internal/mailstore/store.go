@@ -224,7 +224,7 @@ func (s *Store) write(key string, data []byte) error {
 }
 
 func createWriteTemp(dir string) (*os.File, error) {
-	return os.OpenFile(filepath.Join(dir, writeTempPrefix+rand.Text()), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	return os.OpenFile(filepath.Join(dir, writeTempPrefix+rand.Text()), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: dir 已由 s.resolve 限制在存储根目录内，临时文件名由 crypto/rand 生成
 }
 
 func (s *Store) resolve(key string) (string, error) {
