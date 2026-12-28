@@ -1,11 +1,11 @@
 name: CI
 
 # Skip CI when the commit only touches docs / license / shell helpers.
-# Any change under code paths (cmd/, internal/, web/, go.*, openapi-snapshot, Dockerfile, …)
+# Any change under code paths (cmd/, internal/, web/, go.*, openapi-snapshot, Dockerfile, .github/workflows, …)
 # still triggers a full run, even if README is also modified in the same commit.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     paths-ignore:
       - '**/*.md'
       - '**/*.sh'
@@ -16,7 +16,7 @@ on:
       - '.editorconfig'
       - 'docs/**'
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths-ignore:
       - '**/*.md'
       - '**/*.sh'
@@ -27,13 +27,16 @@ on:
       - '.editorconfig'
       - 'docs/**'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   backend:
-    name: Go test & build
+    name: Go test, race & build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,14 +46,98 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Test backend packages
-        run: go test ./cmd/... ./internal/... -count=1
+      - name: Test backend packages (with race detector)
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race ./cmd/... ./internal/... -count=1
 
       - name: Vet backend packages
         run: go vet ./cmd/... ./internal/...
 
       - name: Build server & worker
         run: go build ./cmd/server ./cmd/worker
+
+  golangci-lint:
+    name: Go lint (golangci-lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16
+
+  pgtest:
+    name: PostgreSQL 16 integration & race
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install native PostgreSQL 16 binaries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+
+      - name: Start disposable PostgreSQL 16 instance
+        run: |
+          set -euo pipefail
+          PG_PORT=15432
+          PG_DATA="$RUNNER_TEMP/pg16-data"
+          PG_SOCK="$RUNNER_TEMP/pg16-sock"
+          PG_PASS_FILE="$RUNNER_TEMP/jm_test.pgpass"
+          PG_SECRET="$(openssl rand -hex 24)"
+          echo "::add-mask::$PG_SECRET"
+
+          rm -rf "$PG_DATA" "$PG_SOCK" "$PG_PASS_FILE"
+          mkdir -p "$PG_SOCK"
+
+          initdb -D "$PG_DATA" --username=postgres --encoding=UTF8 --locale=C.UTF-8 --auth-local=trust --auth-host=scram-sha-256
+          pg_ctl -D "$PG_DATA" -l "$RUNNER_TEMP/pg16.log" -o "-h 127.0.0.1 -p $PG_PORT -k $PG_SOCK" start
+
+          psql -h "$PG_SOCK" -p "$PG_PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 <<SQL
+          CREATE ROLE jm_test LOGIN CREATEDB PASSWORD '$PG_SECRET';
+          CREATE DATABASE jm_test OWNER jm_test;
+          SQL
+
+          printf '127.0.0.1:%s:*:jm_test:%s\n' "$PG_PORT" "$PG_SECRET" > "$PG_PASS_FILE"
+          chmod 600 "$PG_PASS_FILE"
+
+          echo "JOVEMAIL_TEST_PG_PORT=$PG_PORT" >> "$GITHUB_ENV"
+          echo "PGPASSFILE=$PG_PASS_FILE" >> "$GITHUB_ENV"
+          echo "PG_DATA=$PG_DATA" >> "$GITHUB_ENV"
+
+      - name: Run PostgreSQL integration & race tests (zero skips allowed)
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          set -euo pipefail
+          unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGPASSWORD
+          go test -v -race -count=1 -timeout=10m ./internal/pgtest | tee "$RUNNER_TEMP/pgtest.log"
+          if grep -q -- '--- SKIP:' "$RUNNER_TEMP/pgtest.log"; then
+            echo "ERROR: internal/pgtest unexpectedly skipped one or more tests"
+            exit 1
+          fi
+
+      - name: Stop & remove disposable PostgreSQL 16 instance
+        if: always()
+        run: |
+          if [ -n "${PG_DATA:-}" ] && [ -d "$PG_DATA" ]; then
+            pg_ctl -D "$PG_DATA" stop -m fast || true
+            rm -rf "$PG_DATA"
+          fi
+          rm -f "${PGPASSFILE:-}"
 
   frontend:
     name: Web test & build
@@ -72,6 +159,9 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Lint test setup
+        run: npx eslint --no-ignore scripts/test-setup.ts
 
       - name: Unit tests
         run: npm test
