@@ -27,7 +27,7 @@ const (
 	AuthModeAnonymous         RouteAuthMode = "anonymous"
 	AuthModeExternalSignature RouteAuthMode = "external_signature"
 	AuthModeSession           RouteAuthMode = "session"
-	AuthModeSessionOrAPIKey   RouteAuthMode = "session_or_api_key"
+	AuthModeSessionOrAPIKey   RouteAuthMode = "session_or_api_key" //nolint:gosec // G101: 路由认证模式枚举常量，非凭据
 	AuthModeBatchTaskKey      RouteAuthMode = "batch_task_key"
 	AuthModeAdminSession      RouteAuthMode = "admin_session"
 )
