@@ -268,7 +268,7 @@ func parseConsolePositiveInt64(raw string) (int64, bool) {
 }
 
 func isPostgresDialector(tx *gorm.DB) bool {
-	return tx != nil && tx.Dialector != nil && tx.Dialector.Name() == "postgres"
+	return tx != nil && tx.Dialector != nil && tx.Name() == "postgres"
 }
 
 // sqliteCanonicalUTCTimestampExpr 将 SQLite 文本时间戳（可能混存 +08:00、-05:00、+00:00、Z 与不同小数位）

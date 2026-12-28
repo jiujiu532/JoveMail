@@ -449,15 +449,21 @@ func TestPostgresAdminOrdersServerQueriesAndExplain(t *testing.T) {
 		vars []any
 	}
 	var captured []capturedSQL
-	const cbName = "pgtest:t06_capture_explain"
-	requirePG(t, db.Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+	const cbQueryName = "pgtest:t06_capture_explain_query"
+	const cbRowName = "pgtest:t06_capture_explain_row"
+	captureCallback := func(tx *gorm.DB) {
 		sqlText := strings.TrimSpace(tx.Statement.SQL.String())
 		if strings.Contains(sqlText, `FROM "orders"`) || strings.Contains(sqlText, "FROM orders") {
 			varsCopy := append([]any(nil), tx.Statement.Vars...)
 			captured = append(captured, capturedSQL{sql: sqlText, vars: varsCopy})
 		}
-	}))
-	t.Cleanup(func() { _ = db.Callback().Query().Remove(cbName) })
+	}
+	requirePG(t, db.Callback().Query().After("gorm:query").Register(cbQueryName, captureCallback))
+	requirePG(t, db.Callback().Row().After("gorm:row").Register(cbRowName, captureCallback))
+	t.Cleanup(func() {
+		_ = db.Callback().Query().Remove(cbQueryName)
+		_ = db.Callback().Row().Remove(cbRowName)
+	})
 
 	explainPath := fmt.Sprintf("/api/admin/orders?status=paid&q=pg-win&created_from=%s&created_before=%s&per_page=50&page=1",
 		url.QueryEscape("2026-05-01T12:00:00Z"), url.QueryEscape("2026-05-01T12:00:01Z"))
@@ -465,7 +471,8 @@ func TestPostgresAdminOrdersServerQueriesAndExplain(t *testing.T) {
 	if explainRes.Code != http.StatusOK {
 		t.Fatalf("explain target query status=%d body=%s", explainRes.Code, explainRes.Body.String())
 	}
-	requirePG(t, db.Callback().Query().Remove(cbName))
+	requirePG(t, db.Callback().Query().Remove(cbQueryName))
+	requirePG(t, db.Callback().Row().Remove(cbRowName))
 
 	var groupQuery, pageQuery *capturedSQL
 	for i := range captured {
@@ -633,9 +640,14 @@ func TestPostgresAdminQuotaAlertsServerQueries(t *testing.T) {
 	if usageDesc.Items[0].Label != "pg-alert-key-001" || usageDesc.Items[0].Reason != "total_exceeded" {
 		t.Fatalf("PG sort=usage desc first = %+v, want pg-alert-key-001 total_exceeded", usageDesc.Items[0])
 	}
-	tail := decodePGQuotaAlertPage(t, pgAdminGETOK(t, h, router, token, "/api/admin/quota-alerts?q=zzz-pg-tail-user").Body.Bytes())
-	if tail.Total != 1 || len(tail.Items) != 1 || tail.Items[0].Label != "zzz-pg-tail-user@example.test" {
-		t.Fatalf("PG alerts q search mismatch: %+v", tail)
+	// zzz-pg-tail-user 同时是用户告警与 pg-alert-key-060 的 owner，因此不限 kind 应命中 2 条（1 user + 1 api_key），限定 kind=user 应命中 1 条。
+	tailAll := decodePGQuotaAlertPage(t, pgAdminGETOK(t, h, router, token, "/api/admin/quota-alerts?q=zzz-pg-tail-user").Body.Bytes())
+	if tailAll.Total != 2 || len(tailAll.Items) != 2 || tailAll.Summary["user"] != 1 || tailAll.Summary["api_key"] != 1 {
+		t.Fatalf("PG alerts q search (all kinds) mismatch: %+v", tailAll)
+	}
+	tailUser := decodePGQuotaAlertPage(t, pgAdminGETOK(t, h, router, token, "/api/admin/quota-alerts?q=zzz-pg-tail-user&kind=user").Body.Bytes())
+	if tailUser.Total != 1 || len(tailUser.Items) != 1 || tailUser.Items[0].Label != "zzz-pg-tail-user@example.test" {
+		t.Fatalf("PG alerts q search (kind=user) mismatch: %+v", tailUser)
 	}
 	lastUsedAsc := decodePGQuotaAlertPage(t, pgAdminGETOK(t, h, router, token, "/api/admin/quota-alerts?sort=last-used&direction=asc&per_page=10").Body.Bytes())
 	if lastUsedAsc.Items[0].LastUsedAt != nil {
