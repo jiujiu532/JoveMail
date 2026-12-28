@@ -18,8 +18,10 @@ import {
   subscribeSearchPrivacyUserId,
 } from '../lib/searchPrivacy';
 import { getAppRouterBridge } from '../lib/routerBridge';
+import { isValidIsoTimeRange, type TimeRangeIsoValue } from '../lib/timeRange';
 
 type HistoryMode = 'push' | 'replace';
+type SortDirection = 'asc' | 'desc';
 type HashSearchSetter = (params: URLSearchParams) => void;
 type TableFilterValues = Record<string, string>;
 type Updater<T> = T | ((current: T) => T);
@@ -27,26 +29,53 @@ type ExplicitStateChanges<TFilters extends TableFilterValues> = {
   search?: boolean;
   pageSize?: boolean;
   filters?: ReadonlyArray<keyof TFilters>;
+  sort?: boolean;
+  direction?: boolean;
+  timeRange?: boolean;
+  resetAll?: boolean;
 };
 
 const HASH_SEARCH_CHANGE_EVENT = 'jovemail:hash-search-change';
 const EMPTY_FILTER_VALUES = {} as TableFilterValues;
 const EMPTY_FILTER_PARAMS = {} as Partial<Record<string, string>>;
 const EMPTY_FILTER_OPTIONS = {} as Partial<Record<string, readonly string[]>>;
+const SORT_DIRECTIONS: readonly SortDirection[] = ['asc', 'desc'];
 
 export type UseTableUrlStateOptions<TFilters extends TableFilterValues = Record<string, never>> = {
   defaultPage?: number;
   defaultPageSize?: number;
   defaultSearch?: string;
   defaultFilters?: TFilters;
+  defaultSort?: string;
+  defaultDirection?: SortDirection;
   pageParam?: string;
   pageSizeParam?: string;
   searchParam?: string;
+  sortParam?: string;
+  directionParam?: string;
+  sortOptions?: readonly string[];
+  createdFromParam?: string;
+  createdBeforeParam?: string;
   filterParams?: Partial<Record<keyof TFilters, string>>;
   filterOptions?: Partial<{ [K in keyof TFilters]: readonly TFilters[K][] }>;
   pageSizeOptions?: readonly number[];
   historyMode?: HistoryMode;
 };
+
+export type ResetTableUrlStateOptions = {
+  /** 重置条件时默认保留当前每页条数（T05.1 / UX Q7），传 false 时恢复 defaultPageSize */
+  keepPageSize?: boolean;
+  /** 重置条件时默认保留当前排序，传 true 时恢复默认排序 */
+  resetSort?: boolean;
+  mode?: HistoryMode;
+};
+
+export type SetSortOptions =
+  | HistoryMode
+  | {
+      mode?: HistoryMode;
+      resetPage?: boolean;
+    };
 
 export type UseTableUrlStateResult<TFilters extends TableFilterValues> = {
   page: number;
@@ -58,9 +87,25 @@ export type UseTableUrlStateResult<TFilters extends TableFilterValues> = {
   filters: TFilters;
   setFilters: (filters: Updater<TFilters>, mode?: HistoryMode) => void;
   setFilter: <K extends keyof TFilters>(key: K, value: Updater<TFilters[K]>, mode?: HistoryMode) => void;
+  /** 可选 URL 同步排序键（未配置 sortParam 时返回 defaultSort） */
+  sort: string;
+  /** 可选 URL 同步排序方向 */
+  direction: SortDirection;
+  setSort: (sort: string, direction?: SortDirection, options?: SetSortOptions) => void;
+  /** 可选秒级创建时间范围起点 ISO（仅当配置 createdFromParam 时同步到 URL） */
+  createdFrom: string;
+  /** 可选秒级创建时间范围排他上界 ISO（仅当配置 createdBeforeParam 时同步到 URL） */
+  createdBefore: string;
+  /** 便捷组合对象：当且仅当起止均非空时非 null */
+  timeRange: TimeRangeIsoValue | null;
+  setTimeRange: (range: TimeRangeIsoValue | null, mode?: HistoryMode) => void;
+  /** 一键重置搜索词（含私密槽与 has_q=1）、全部下拉筛选与时间范围，回第 1 页并默认保留每页条数 */
+  resetAll: (options?: ResetTableUrlStateOptions) => void;
+  /** 越界页码纠回最后有效页（使用 replace，不污染浏览器历史） */
+  clampPage: (totalPages: number) => void;
   /** Q7：URL 带 `has_q=1` 但当前标签页/账号/历史项未能恢复私密搜索词。 */
   missingSearchKeyword: boolean;
-  /** Q7：URL 含非法筛选值或不支持的分页容量导致结果范围可能变宽。 */
+  /** Q7：URL 含非法筛选值、非法时间或不支持的分页容量导致结果范围可能变宽。 */
   queryScopeDegraded: boolean;
   /** Q7：缺词或范围降级且尚未获用户明确确认前，必须暂停依赖筛选范围的批量/范围动作。 */
   scopeActionsPaused: boolean;
@@ -116,9 +161,16 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   const defaultPageSize = options.defaultPageSize ?? 10;
   const defaultSearch = options.defaultSearch ?? '';
   const defaultFilters = (options.defaultFilters ?? EMPTY_FILTER_VALUES) as TFilters;
+  const defaultSort = options.defaultSort ?? '';
+  const defaultDirection: SortDirection = options.defaultDirection ?? 'desc';
   const pageParam = options.pageParam ?? 'page';
   const pageSizeParam = options.pageSizeParam ?? 'pageSize';
   const searchParam = options.searchParam ?? 'search';
+  const sortParam = options.sortParam;
+  const directionParam = options.directionParam;
+  const sortOptions = options.sortOptions;
+  const createdFromParam = options.createdFromParam;
+  const createdBeforeParam = options.createdBeforeParam;
   const filterParams = (options.filterParams ?? EMPTY_FILTER_PARAMS) as Partial<Record<keyof TFilters, string>>;
   const filterOptions = (options.filterOptions ?? EMPTY_FILTER_OPTIONS) as Partial<{ [K in keyof TFilters]: readonly TFilters[K][] }>;
   const pageSizeOptions = options.pageSizeOptions;
@@ -187,6 +239,52 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       return result;
     }, { ...defaultFilters });
 
+    // 可选排序参数解析
+    let sort = defaultSort;
+    let invalidSort = false;
+    if (sortParam) {
+      const rawSort = params.get(sortParam);
+      if (rawSort !== null && rawSort.trim() !== '') {
+        const trimmed = rawSort.trim();
+        if (sortOptions && !sortOptions.includes(trimmed)) {
+          invalidSort = true;
+        } else {
+          sort = trimmed;
+        }
+      }
+    }
+
+    let direction: SortDirection = defaultDirection;
+    let invalidDirection = false;
+    if (directionParam) {
+      const rawDirection = params.get(directionParam);
+      if (rawDirection !== null && rawDirection.trim() !== '') {
+        const trimmed = rawDirection.trim() as SortDirection;
+        if (!SORT_DIRECTIONS.includes(trimmed)) {
+          invalidDirection = true;
+        } else {
+          direction = trimmed;
+        }
+      }
+    }
+
+    // 可选秒级时间范围参数解析（created_from / created_before）
+    let createdFrom = '';
+    let createdBefore = '';
+    let invalidTimeRange = false;
+    if (createdFromParam && createdBeforeParam) {
+      const rawFrom = (params.get(createdFromParam) ?? '').trim();
+      const rawBefore = (params.get(createdBeforeParam) ?? '').trim();
+      if (rawFrom || rawBefore) {
+        if (isValidIsoTimeRange(rawFrom, rawBefore)) {
+          createdFrom = rawFrom;
+          createdBefore = rawBefore;
+        } else {
+          invalidTimeRange = true;
+        }
+      }
+    }
+
     const transientPlaintext = readTransientPlaintext(params, searchParam);
     const marked = hasSearchMarker(params);
     const storedKeyword =
@@ -207,23 +305,40 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       }
     }
 
-    const queryScopeDegraded = invalidFilterKeys.size > 0 || invalidPageSize;
+    const queryScopeDegraded =
+      invalidFilterKeys.size > 0 ||
+      invalidPageSize ||
+      invalidSort ||
+      invalidDirection ||
+      invalidTimeRange;
 
     return {
       page,
       pageSize,
       search,
       filters,
+      sort,
+      direction,
+      createdFrom,
+      createdBefore,
       missingSearchKeyword,
       queryScopeDegraded,
       invalidPageSize,
       invalidFilterKeys,
+      invalidSort,
+      invalidDirection,
+      invalidTimeRange,
     };
   }, [
+    createdBeforeParam,
+    createdFromParam,
+    defaultDirection,
     defaultFilters,
     defaultPage,
     defaultPageSize,
     defaultSearch,
+    defaultSort,
+    directionParam,
     entryKey,
     filterOptions,
     filterParams,
@@ -235,6 +350,8 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     privacyUserId,
     privateVersion,
     searchParam,
+    sortOptions,
+    sortParam,
   ]);
 
   const confirmedCurrent = broadenedConfirmedForKey === scopeSnapshotKey;
@@ -244,25 +361,35 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
 
   const writeState = useCallback(
     (
-      nextState: Pick<typeof state, 'page' | 'pageSize' | 'search' | 'filters'>,
+      nextState: Pick<
+        typeof state,
+        'page' | 'pageSize' | 'search' | 'filters' | 'sort' | 'direction' | 'createdFrom' | 'createdBefore'
+      >,
       mode: HistoryMode = historyMode,
       explicitChanges?: ExplicitStateChanges<TFilters>
     ) => {
+      const isResetAll = Boolean(explicitChanges?.resetAll);
       const normalizedSearch = nextState.search.trim();
       const hasEffectiveSearch = Boolean(normalizedSearch) && normalizedSearch !== defaultSearch;
       const explicitNonEmptySearch = Boolean(explicitChanges?.search) && hasEffectiveSearch;
-      // T02-H1：未确认的缺词态下，翻页/切每页条数/切下拉筛选或空搜索不得静默抹掉 has_q=1，
-      // 仅允许用户重输非空关键词或显式点击「确认放宽范围」解除缺词警示。
-      const preserveMissingMarker = missingSearchKeyword && !explicitNonEmptySearch;
+      // T02-H1：未确认的缺词态下，翻页/切每页条数/切下拉筛选或空搜索不得静默抹掉 has_q=1；
+      // 仅允许用户重输非空关键词、显式点击「确认放宽范围」或显式执行全量「重置」解除缺词警示。
+      const preserveMissingMarker = !isResetAll && missingSearchKeyword && !explicitNonEmptySearch;
       const preserveInvalidPageSize =
-        queryScopeDegraded && state.invalidPageSize && !explicitChanges?.pageSize;
+        !isResetAll && queryScopeDegraded && state.invalidPageSize && !explicitChanges?.pageSize;
+      const preserveInvalidSort =
+        !isResetAll && queryScopeDegraded && state.invalidSort && !explicitChanges?.sort;
+      const preserveInvalidDirection =
+        !isResetAll && queryScopeDegraded && state.invalidDirection && !explicitChanges?.direction;
+      const preserveInvalidTimeRange =
+        !isResetAll && queryScopeDegraded && state.invalidTimeRange && !explicitChanges?.timeRange;
       const explicitFilterSet = explicitChanges?.filters
         ? new Set<keyof TFilters>(explicitChanges.filters)
         : null;
 
       // H7：在写入历史之前先确定本次 entryKey 并写入 sessionStorage，消除 push/replace 后的瞬态缺词闪烁
       const targetEntryKey =
-        mode === 'push' ? createHistoryEntryKey() : ensureCurrentHistoryEntryKey();
+        mode === 'push' ? createHistoryEntryKey() : (entryKey ?? ensureCurrentHistoryEntryKey());
 
       if (hasEffectiveSearch) {
         clearAllPrivateSearchSlotsForEntry(pathname, searchParam, targetEntryKey, privacyUserId);
@@ -288,6 +415,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
           for (const filterKey of Object.keys(defaultFilters)) {
             const key = filterKey as keyof TFilters;
             if (
+              !isResetAll &&
               queryScopeDegraded &&
               state.invalidFilterKeys.has(key) &&
               !explicitFilterSet?.has(key)
@@ -296,6 +424,17 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
             }
             const param = filterParams[key] || filterKey;
             setOptionalParam(nextParams, param, nextState.filters[key], defaultFilters[key]);
+          }
+
+          if (sortParam && !preserveInvalidSort) {
+            setOptionalParam(nextParams, sortParam, nextState.sort, defaultSort);
+          }
+          if (directionParam && !preserveInvalidDirection) {
+            setOptionalParam(nextParams, directionParam, nextState.direction, defaultDirection);
+          }
+          if (createdFromParam && createdBeforeParam && !preserveInvalidTimeRange) {
+            setOptionalParam(nextParams, createdFromParam, nextState.createdFrom, '');
+            setOptionalParam(nextParams, createdBeforeParam, nextState.createdBefore, '');
           }
         },
         mode,
@@ -306,10 +445,16 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       setPrivateVersion((v) => v + 1);
     },
     [
+      createdBeforeParam,
+      createdFromParam,
+      defaultDirection,
       defaultFilters,
       defaultPage,
       defaultPageSize,
       defaultSearch,
+      defaultSort,
+      directionParam,
+      entryKey,
       filterParams,
       historyMode,
       missingSearchKeyword,
@@ -320,13 +465,17 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       queryScopeDegraded,
       searchParam,
       setParams,
+      sortParam,
+      state.invalidDirection,
       state.invalidFilterKeys,
       state.invalidPageSize,
+      state.invalidSort,
+      state.invalidTimeRange,
     ]
   );
 
   const confirmBroadenedScope = useCallback(() => {
-    const resolvedEntryKey = ensureCurrentHistoryEntryKey();
+    const resolvedEntryKey = entryKey ?? ensureCurrentHistoryEntryKey();
     if (state.missingSearchKeyword) {
       clearAllPrivateSearchSlotsForEntry(pathname, searchParam, resolvedEntryKey, privacyUserId);
     }
@@ -343,6 +492,16 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
             const param = filterParams[key] || filterKey;
             setOptionalParam(nextParams, param, state.filters[key], defaultFilters[key]);
           }
+          if (sortParam) {
+            setOptionalParam(nextParams, sortParam, state.sort, defaultSort);
+          }
+          if (directionParam) {
+            setOptionalParam(nextParams, directionParam, state.direction, defaultDirection);
+          }
+          if (createdFromParam && createdBeforeParam) {
+            setOptionalParam(nextParams, createdFromParam, state.createdFrom, '');
+            setOptionalParam(nextParams, createdBeforeParam, state.createdBefore, '');
+          }
         }
       },
       'replace',
@@ -351,8 +510,14 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     setBroadenedConfirmedForKey(scopeSnapshotKey);
     setPrivateVersion((v) => v + 1);
   }, [
+    createdBeforeParam,
+    createdFromParam,
+    defaultDirection,
     defaultFilters,
     defaultPageSize,
+    defaultSort,
+    directionParam,
+    entryKey,
     filterParams,
     pageSizeParam,
     pathname,
@@ -360,10 +525,15 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     scopeSnapshotKey,
     searchParam,
     setParams,
+    sortParam,
+    state.createdBefore,
+    state.createdFrom,
+    state.direction,
     state.filters,
     state.missingSearchKeyword,
     state.pageSize,
     state.queryScopeDegraded,
+    state.sort,
   ]);
 
   const setPage = useCallback(
@@ -436,6 +606,105 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     [defaultPage, filterOptions, state, writeState]
   );
 
+  const setSort = useCallback(
+    (nextSort: string, nextDirection?: SortDirection, sortCallOptions?: SetSortOptions) => {
+      const resolvedMode = typeof sortCallOptions === 'string' ? sortCallOptions : sortCallOptions?.mode;
+      const shouldResetPage =
+        typeof sortCallOptions === 'object' && sortCallOptions !== null && Boolean(sortCallOptions.resetPage);
+      const hasExplicitDirection = nextDirection !== undefined;
+      const resolvedDirection = hasExplicitDirection ? nextDirection : state.direction;
+      const validSort = !sortOptions || sortOptions.includes(nextSort);
+      const validDirection = hasExplicitDirection && SORT_DIRECTIONS.includes(resolvedDirection);
+      writeState(
+        {
+          ...state,
+          page: shouldResetPage ? defaultPage : state.page,
+          sort: validSort ? nextSort : defaultSort,
+          direction: hasExplicitDirection
+            ? validDirection
+              ? resolvedDirection
+              : defaultDirection
+            : state.direction,
+        },
+        resolvedMode,
+        { sort: validSort, direction: validDirection }
+      );
+    },
+    [defaultDirection, defaultPage, defaultSort, sortOptions, state, writeState]
+  );
+
+  const setTimeRange = useCallback(
+    (range: TimeRangeIsoValue | null, mode?: HistoryMode) => {
+      const nextFrom = range?.createdFrom?.trim() ?? '';
+      const nextBefore = range?.createdBefore?.trim() ?? '';
+      if (!isValidIsoTimeRange(nextFrom, nextBefore)) return;
+      writeState(
+        {
+          ...state,
+          page: defaultPage,
+          createdFrom: nextFrom,
+          createdBefore: nextBefore,
+        },
+        mode,
+        { timeRange: true }
+      );
+    },
+    [defaultPage, state, writeState]
+  );
+
+  const resetAll = useCallback(
+    (resetOptions?: ResetTableUrlStateOptions) => {
+      const keepPageSize = resetOptions?.keepPageSize ?? true;
+      const resetSort = resetOptions?.resetSort ?? false;
+      const mode = resetOptions?.mode ?? historyMode;
+      writeState(
+        {
+          page: defaultPage,
+          pageSize: keepPageSize ? state.pageSize : defaultPageSize,
+          search: defaultSearch,
+          filters: { ...defaultFilters },
+          sort: resetSort ? defaultSort : state.sort,
+          direction: resetSort ? defaultDirection : state.direction,
+          createdFrom: '',
+          createdBefore: '',
+        },
+        mode,
+        { resetAll: true }
+      );
+    },
+    [
+      defaultDirection,
+      defaultFilters,
+      defaultPage,
+      defaultPageSize,
+      defaultSearch,
+      defaultSort,
+      historyMode,
+      state.direction,
+      state.pageSize,
+      state.sort,
+      writeState,
+    ]
+  );
+
+  const clampPage = useCallback(
+    (totalPages: number) => {
+      const safeTotal = Math.max(1, Math.floor(totalPages || 1));
+      if (state.page > safeTotal) {
+        writeState({ ...state, page: safeTotal }, 'replace');
+      }
+    },
+    [state, writeState]
+  );
+
+  const timeRange = useMemo<TimeRangeIsoValue | null>(
+    () =>
+      state.createdFrom && state.createdBefore
+        ? { createdFrom: state.createdFrom, createdBefore: state.createdBefore }
+        : null,
+    [state.createdBefore, state.createdFrom]
+  );
+
   return {
     page: state.page,
     setPage,
@@ -446,6 +715,15 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     filters: state.filters,
     setFilters,
     setFilter,
+    sort: state.sort,
+    direction: state.direction,
+    setSort,
+    createdFrom: state.createdFrom,
+    createdBefore: state.createdBefore,
+    timeRange,
+    setTimeRange,
+    resetAll,
+    clampPage,
     missingSearchKeyword,
     queryScopeDegraded,
     scopeActionsPaused,

@@ -1,38 +1,66 @@
-import { useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Search, ShieldCheck } from 'lucide-react';
+import type { PaginatedResponse } from '../../../api';
 import { useText } from '../../../locales';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
+import { useSessionUser } from '../../../hooks/useSessionUser';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
+import { useTableViewPreferences } from '../../../hooks/useTableViewPreferences';
 import {
+  DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
   DataTableViewOptions,
-  IconButton,
+  DataWorkbenchToolbar,
   InfoTip,
   PaginationControls,
-  SearchScopeNotice,
-  SelectDropdown
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SelectDropdown,
 } from '../../../components/shared';
-import type { DataTableColumn, DataTableSortState } from '../../../components/shared';
+import type { DataTableColumn, DataTableSortState, DataWorkbenchStatItem } from '../../../components/shared';
 import { Button } from '../../../components/ui';
 import type { AdminQuotaAlert } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import '../../../styles/automation.css';
+import '../../../styles/data-workspace.css';
 import { SeverityPill } from '../components/SeverityPill';
 import {
   queryErrorMessage,
   quotaReasonLabel,
-  quotaSummary
+  quotaSummary,
 } from '../utils/adminFormatting';
-import { useAdminQuotaAlertsQuery } from '../hooks/useAdminQueries';
-
-const QUOTA_ALERT_PAGE_SIZE_OPTIONS = [8, 20, 50] as const;
+import { fetchAdminQuotaAlerts } from '../services/adminService';
 
 type SeverityFilter = 'all' | 'critical' | 'warning';
 type KindFilter = 'all' | 'user' | 'api_key';
-type AlertSortOption = 'severity' | 'recent' | 'label';
+type AlertSortKey = 'severity' | 'last-used' | 'usage' | 'target';
+
+type QuotaAlertFilters = {
+  severity: SeverityFilter;
+  kind: KindFilter;
+};
+
+type AdminQuotaAlertsResponse = PaginatedResponse<AdminQuotaAlert> & {
+  summary?: {
+    critical?: number;
+    user?: number;
+    api_key?: number;
+  };
+};
+
+const DEFAULT_ALERT_FILTERS: QuotaAlertFilters = {
+  severity: 'all',
+  kind: 'all',
+};
+
+const ALERT_FILTER_OPTIONS = {
+  severity: ['all', 'critical', 'warning'] as const,
+  kind: ['all', 'user', 'api_key'] as const,
+};
+
+const ALERT_SORT_KEYS: readonly AlertSortKey[] = ['severity', 'last-used', 'usage', 'target'];
 
 /** 计算配额占比（取日用量与总用量比例的较大值，供用量列排序） */
 function quotaUsageRatio(alert: AdminQuotaAlert): number {
@@ -49,35 +77,80 @@ function severityRank(severity: AdminQuotaAlert['severity']): number {
 export function AdminQuotaAlertsPage() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
-  const queryClient = useQueryClient();
-  const quotaAlertsUrlState = useTableUrlState({
-    defaultPageSize: 8,
+  const user = useSessionUser();
+  const accountScope = user?.id != null ? `u${user.id}` : 'anon';
+  const [resetVersion, setResetVersion] = useState(0);
+
+  // A13 接入统一工作台与 Q7 隐私搜索：严格不提供虚构创建时间选择器
+  const urlState = useTableUrlState<QuotaAlertFilters>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
     pageParam: 'quotaPage',
     pageSizeParam: 'quotaPageSize',
-    pageSizeOptions: QUOTA_ALERT_PAGE_SIZE_OPTIONS
+    searchParam: 'q',
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    defaultFilters: DEFAULT_ALERT_FILTERS,
+    filterOptions: ALERT_FILTER_OPTIONS,
+    sortParam: 'sort',
+    directionParam: 'direction',
+    defaultSort: 'severity',
+    defaultDirection: 'desc',
+    sortOptions: ALERT_SORT_KEYS,
   });
-  const quotaAlerts = useAdminQuotaAlertsQuery(quotaAlertsUrlState.page, quotaAlertsUrlState.pageSize);
+
+  // 按账号隔离查询键且不使用跨页/跨账号 keepPreviousData，保留 queryKeys.admin.quotaAlertsRoot 前缀失效兼容
+  const quotaAlerts = useQuery<AdminQuotaAlertsResponse>({
+    queryKey: [...queryKeys.admin.quotaAlerts(urlState.page, urlState.pageSize), accountScope],
+    queryFn: () => fetchAdminQuotaAlerts(urlState.page, urlState.pageSize) as Promise<AdminQuotaAlertsResponse>,
+    retry: false,
+    staleTime: 30_000,
+  });
   const quotaPage = quotaAlerts.data;
 
-  // 本地筛选、排序与显隐列状态
-  const [search, setSearch] = useState('');
-  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('all');
-  const [kindFilter, setKindFilter] = useState<KindFilter>('all');
-  const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
-  const [sortState, setSortState] = useState<DataTableSortState>({
-    key: 'severity',
-    direction: 'desc'
-  });
+  // 越界页码自动用 replace 纠回最后有效页（排除占位过渡态）
+  useEffect(() => {
+    if (quotaAlerts.isFetching || quotaAlerts.isError || quotaAlerts.isPlaceholderData || !quotaPage) {
+      return;
+    }
+    const lastValidPage = Math.max(1, quotaPage.total_pages || 1);
+    if (urlState.page > lastValidPage) {
+      urlState.clampPage(lastValidPage);
+    }
+  }, [quotaAlerts.isError, quotaAlerts.isFetching, quotaAlerts.isPlaceholderData, quotaPage, urlState]);
 
-  const refreshQuotaAlerts = () => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.admin.quotaAlertsRoot });
-  };
+  const severityFilter = urlState.filters.severity;
+  const kindFilter = urlState.filters.kind;
+  const sortState: DataTableSortState = useMemo(
+    () => ({
+      key: urlState.sort || 'severity',
+      direction: urlState.direction,
+    }),
+    [urlState.direction, urlState.sort]
+  );
 
   const rawItems = useMemo(() => quotaPage?.items ?? [], [quotaPage?.items]);
-  const quotaTotal = quotaPage?.total ?? rawItems.length;
+  const normalizedSearch = urlState.search.trim().toLowerCase();
+  const hasClientFilter =
+    Boolean(normalizedSearch) || severityFilter !== 'all' || kindFilter !== 'all';
+  const hasActiveFilter =
+    hasClientFilter || urlState.missingSearchKeyword || urlState.queryScopeDegraded;
 
-  // 统计胶囊数据（严格只读展示）
-  const stats = useMemo(() => {
+  const statsUnavailable =
+    quotaAlerts.isError || quotaAlerts.isPlaceholderData || (quotaAlerts.isLoading && !quotaPage);
+  const isRefreshing = quotaAlerts.isFetching && !quotaAlerts.isLoading && Boolean(quotaPage);
+  const hasServerSummary = Boolean(quotaPage?.summary);
+  const isCompleteUnfilteredSinglePage = Boolean(
+    quotaPage &&
+      !statsUnavailable &&
+      (quotaPage.page || urlState.page) === 1 &&
+      (quotaPage.total_pages || 1) <= 1 &&
+      rawItems.length === quotaPage.total &&
+      !hasClientFilter
+  );
+  // Q23b / T05.2：仅当服务端提供全量 summary 或已证实单页即为完整无过滤全集时展示分项数值，绝不用单页切片冒充全集
+  const canShowCompleteBreakdown = !statsUnavailable && (hasServerSummary || isCompleteUnfilteredSinglePage);
+
+  // 统计胶囊数据（严格只读展示，中英文全部明确带单位；失败/不可用或单页切片时显式标「—」）
+  const statItems = useMemo<DataWorkbenchStatItem[]>(() => {
     let criticalCount = 0;
     let userCount = 0;
     let apiKeyCount = 0;
@@ -86,40 +159,81 @@ export function AdminQuotaAlertsPage() {
       if (item.kind === 'user') userCount += 1;
       else if (item.kind === 'api_key') apiKeyCount += 1;
     }
-    return { criticalCount, userCount, apiKeyCount };
-  }, [rawItems]);
+    const quotaTotal = statsUnavailable ? null : (quotaPage?.total ?? null);
+    const criticalValue = !canShowCompleteBreakdown
+      ? null
+      : hasServerSummary
+        ? (quotaPage?.summary?.critical ?? null)
+        : criticalCount;
+    const userValue = !canShowCompleteBreakdown
+      ? null
+      : hasServerSummary
+        ? (quotaPage?.summary?.user ?? null)
+        : userCount;
+    const apiKeyValue = !canShowCompleteBreakdown
+      ? null
+      : hasServerSummary
+        ? (quotaPage?.summary?.api_key ?? null)
+        : apiKeyCount;
 
-  const normalizedSearch = search.trim().toLowerCase();
-  const hasActiveFilter =
-    Boolean(normalizedSearch) || severityFilter !== 'all' || kindFilter !== 'all';
+    return [
+      {
+        key: 'total',
+        label: isZh ? '当前预警' : 'Alerts',
+        value: quotaTotal,
+        tone: quotaTotal && quotaTotal > 0 ? 'warn' : 'good',
+        unit: isZh ? '项' : 'alerts',
+      },
+      {
+        key: 'critical',
+        label: isZh ? '严重超限' : 'Critical',
+        value: criticalValue,
+        tone: criticalValue && criticalValue > 0 ? 'bad' : 'neutral',
+        unit: isZh ? '项' : 'alerts',
+      },
+      {
+        key: 'user',
+        label: isZh ? '用户对象' : 'Users',
+        value: userValue,
+        tone: 'primary',
+        unit: isZh ? '人' : 'users',
+      },
+      {
+        key: 'api_key',
+        label: isZh ? 'API 密钥' : 'API keys',
+        value: apiKeyValue,
+        tone: 'neutral',
+        unit: isZh ? '个' : 'keys',
+      },
+    ];
+  }, [
+    canShowCompleteBreakdown,
+    hasServerSummary,
+    isZh,
+    quotaPage?.summary,
+    quotaPage?.total,
+    rawItems,
+    statsUnavailable,
+  ]);
 
-  const resetFilters = () => {
-    setSearch('');
-    setSeverityFilter('all');
-    setKindFilter('all');
+  const handleResetAll = () => {
+    urlState.resetAll({ keepPageSize: true });
+    setResetVersion((v) => v + 1);
   };
 
-  // 工具栏排序下拉值与表头排序联动
-  const sortSelectValue: AlertSortOption | '' =
-    sortState.key === 'severity'
-      ? 'severity'
-      : sortState.key === 'last-used'
-        ? 'recent'
-        : sortState.key === 'target'
-          ? 'label'
-          : '';
-
   const handleSortSelect = (next: string) => {
-    if (next === 'recent') {
-      setSortState({ key: 'last-used', direction: 'desc' });
-    } else if (next === 'label') {
-      setSortState({ key: 'target', direction: 'asc' });
+    if (next === 'last-used') {
+      urlState.setSort('last-used', 'desc');
+    } else if (next === 'usage') {
+      urlState.setSort('usage', 'desc');
+    } else if (next === 'target') {
+      urlState.setSort('target', 'asc');
     } else {
-      setSortState({ key: 'severity', direction: 'desc' });
+      urlState.setSort('severity', 'desc');
     }
   };
 
-  // 客户端筛选与排序已加载预警
+  // 客户端在当前页按筛选条件与排序规则展示（服务端尚未提供过滤参数前保持当前能力）
   const filteredItems = useMemo(() => {
     const matched = rawItems.filter((alert) => {
       if (severityFilter !== 'all' && alert.severity !== severityFilter) return false;
@@ -155,7 +269,6 @@ export function AdminQuotaAlertsPage() {
     });
   }, [kindFilter, normalizedSearch, rawItems, severityFilter, sortState]);
 
-  // 均衡四列宽度与移动端卡片元信息，避免宽屏中间留白断层
   const columns = useMemo<DataTableColumn[]>(
     () => [
       {
@@ -166,7 +279,7 @@ export function AdminQuotaAlertsPage() {
         minWidth: '14rem',
         hideable: false,
         sortable: true,
-        mobileTitle: true
+        mobileTitle: true,
       },
       {
         key: 'severity',
@@ -177,7 +290,7 @@ export function AdminQuotaAlertsPage() {
         minWidth: '9rem',
         hideable: true,
         sortable: true,
-        mobileBadge: true
+        mobileBadge: true,
       },
       {
         key: 'usage',
@@ -189,7 +302,7 @@ export function AdminQuotaAlertsPage() {
         hideable: true,
         sortable: true,
         cellClassName: 'tabular-nums',
-        mobilePriority: 1
+        mobilePriority: 1,
       },
       {
         key: 'last-used',
@@ -201,67 +314,66 @@ export function AdminQuotaAlertsPage() {
         hideable: true,
         sortable: true,
         cellClassName: 'tabular-nums',
-        mobilePriority: 2
-      }
+        mobilePriority: 2,
+      },
     ],
     [text]
   );
 
-  const isFilteredEmpty = rawItems.length > 0 && filteredItems.length === 0;
+  const viewPrefs = useTableViewPreferences({
+    tableId: 'admin-quota-alerts',
+    mode: 'admin',
+    userId: user?.id ?? null,
+    schemaVersion: 1,
+    columns,
+    defaultDensity: 'compact',
+  });
+
+  const isFilteredEmpty = hasActiveFilter && filteredItems.length === 0;
+  const isSinglePageFilteredEmpty =
+    isFilteredEmpty && Boolean(quotaPage) && (quotaPage?.total_pages || 1) <= 1;
+
+  const effectivePage =
+    quotaAlerts.isError || isSinglePageFilteredEmpty ? 1 : (quotaPage?.page || urlState.page);
+  const effectiveTotalPages =
+    quotaAlerts.isError || isSinglePageFilteredEmpty ? 1 : (quotaPage?.total_pages || 1);
+  const effectiveTotalItems = quotaAlerts.isError
+    ? undefined
+    : isSinglePageFilteredEmpty
+      ? 0
+      : quotaPage?.total;
 
   return (
     <AdminPageFrame title={text.page['admin-quota-alerts']}>
-      <div className="admin-ledger-stack" id="admin-quota-alerts">
-        <SearchScopeNotice
-          missingSearchKeyword={quotaAlertsUrlState.missingSearchKeyword}
-          queryScopeDegraded={quotaAlertsUrlState.queryScopeDegraded}
-          onConfirmBroadenedScope={quotaAlertsUrlState.confirmBroadenedScope}
-        />
-        <div
-          className="console-list-toolbar"
-          role="toolbar"
-          aria-label={text.admin.quotaAlerts.title}
-        >
-          {/* Row 1：左侧搜索与多维筛选，右侧排序 */}
-          <div className="console-list-toolbar-row">
-            <div className="console-list-toolbar-left">
-              <label className="table-toolbar-search console-list-toolbar-search">
-                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder={
-                    isZh
-                      ? '搜索对象、所属用户或原因...'
-                      : 'Search target, owner, or reason...'
-                  }
-                  aria-label={
-                    isZh ? '搜索配额预警对象或原因' : 'Search quota alerts'
-                  }
-                />
-                {search ? (
-                  <button
-                    type="button"
-                    className="table-toolbar-search-clear"
-                    onClick={() => setSearch('')}
-                    aria-label={text.common.clear}
-                    title={text.common.clear}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </label>
+      <div className="admin-ledger-stack dwb-workspace" id="admin-quota-alerts">
+        <DataWorkbenchToolbar
+          ariaLabel={text.admin.quotaAlerts.title}
+          scopeNotice={{
+            missingSearchKeyword: urlState.missingSearchKeyword,
+            queryScopeDegraded: urlState.queryScopeDegraded,
+            onConfirmBroadenedScope: urlState.confirmBroadenedScope,
+          }}
+          search={{
+            value: urlState.search,
+            onSubmit: (nextKeyword) => urlState.setSearch(nextKeyword),
+            resetVersion,
+            placeholder: isZh
+              ? '搜索对象、所属用户或原因...'
+              : 'Search target, owner, or reason...',
+            ariaLabel: isZh ? '搜索配额预警对象或原因' : 'Search quota alerts',
+          }}
+          filters={
+            <>
               <SelectDropdown
                 size="sm"
                 className={`console-toolbar-select${severityFilter !== 'all' ? ' is-active' : ''}`}
                 value={severityFilter}
                 ariaLabel={isZh ? '按严重级别筛选' : 'Filter by severity'}
-                onChange={(next) => setSeverityFilter(next as SeverityFilter)}
+                onChange={(next) => urlState.setFilter('severity', next as SeverityFilter)}
                 options={[
                   { value: 'all', label: isZh ? '全部级别' : 'All severities' },
                   { value: 'critical', label: isZh ? '严重超限' : 'Critical' },
-                  { value: 'warning', label: isZh ? '接近上限' : 'Warning' }
+                  { value: 'warning', label: isZh ? '接近上限' : 'Warning' },
                 ]}
               />
               <SelectDropdown
@@ -269,105 +381,88 @@ export function AdminQuotaAlertsPage() {
                 className={`console-toolbar-select${kindFilter !== 'all' ? ' is-active' : ''}`}
                 value={kindFilter}
                 ariaLabel={isZh ? '按对象类型筛选' : 'Filter by target kind'}
-                onChange={(next) => setKindFilter(next as KindFilter)}
+                onChange={(next) => urlState.setFilter('kind', next as KindFilter)}
                 options={[
                   { value: 'all', label: isZh ? '全部对象' : 'All targets' },
                   { value: 'user', label: isZh ? '用户账号' : 'Users' },
-                  { value: 'api_key', label: isZh ? 'API 密钥' : 'API keys' }
+                  { value: 'api_key', label: isZh ? 'API 密钥' : 'API keys' },
                 ]}
               />
-              {hasActiveFilter ? (
-                <button
-                  type="button"
-                  className="console-toolbar-reset"
-                  onClick={resetFilters}
-                >
-                  {text.common.reset}
-                </button>
-              ) : null}
-            </div>
-            <div className="console-list-toolbar-right">
-              <SelectDropdown
-                size="sm"
-                align="end"
-                className={`console-toolbar-select${sortSelectValue !== 'severity' ? ' is-active' : ''}`}
-                value={sortSelectValue}
-                placeholder={isZh ? '按用量排序' : 'By usage'}
-                ariaLabel={isZh ? '预警排序方式' : 'Sort quota alerts'}
-                onChange={handleSortSelect}
-                options={[
-                  { value: 'severity', label: isZh ? '按严重度' : 'By severity' },
-                  { value: 'recent', label: isZh ? '按最近活跃' : 'Most recent' },
-                  { value: 'label', label: isZh ? '按名称' : 'By name' }
-                ]}
-              />
-            </div>
-          </div>
-
-          {/* Row 2：无横向分割线，左侧彩色竖条只读统计胶囊，右侧帮助 + 视图 + 刷新 */}
-          <div className="toolbar-selection-row">
-            <div
-              className="batch-stat-pills"
-              aria-label={isZh ? '配额预警统计摘要' : 'Quota alerts summary'}
-            >
-              <span className={`batch-stat-pill ${quotaTotal > 0 ? 'is-warn' : 'is-good'}`}>
-                <span>{isZh ? '当前预警' : 'Alerts'}</span>
-                <span className="batch-stat-pill-value">{quotaTotal}</span>
-              </span>
-              <span className={`batch-stat-pill ${stats.criticalCount > 0 ? 'is-bad' : ''}`}>
-                <span>{isZh ? '严重超限' : 'Critical'}</span>
-                <span className="batch-stat-pill-value">{stats.criticalCount}</span>
-              </span>
-              <span className="batch-stat-pill is-primary">
-                <span>{isZh ? '用户' : 'Users'}</span>
-                <span className="batch-stat-pill-value">{stats.userCount}</span>
-              </span>
-              <span className="batch-stat-pill">
-                <span>{isZh ? 'API 密钥' : 'API keys'}</span>
-                <span className="batch-stat-pill-value">{stats.apiKeyCount}</span>
-              </span>
-              {hasActiveFilter ? (
+            </>
+          }
+          hasActiveFilters={hasActiveFilter}
+          onReset={handleResetAll}
+          resetLabel={text.common.reset}
+          stats={statItems}
+          statsAriaLabel={isZh ? '配额预警统计摘要' : 'Quota alerts summary'}
+          statsUnavailable={statsUnavailable}
+          statsUnavailableLabel={isZh ? '预警统计不可用' : 'Alert stats unavailable'}
+          statsExtra={
+            <>
+              {!statsUnavailable && hasClientFilter ? (
                 <span className="text-xs text-[var(--muted)] tabular-nums">
                   {isZh
-                    ? `已匹配 ${filteredItems.length} / ${rawItems.length}`
-                    : `Showing ${filteredItems.length} / ${rawItems.length}`}
+                    ? `本页匹配 ${filteredItems.length} / ${rawItems.length}`
+                    : `Matched ${filteredItems.length} / ${rawItems.length}`}
                 </span>
               ) : null}
-            </div>
-            <div className="console-list-toolbar-utils">
               <InfoTip
                 wide
                 text={
                   isZh
-                    ? '监控接近或触发配额上限的用户与域名。'
-                    : 'Monitor users and domains approaching or exceeding quota limits.'
+                    ? '实时监控接近或触发配额上限的用户与密钥（当前状态无告警创建时间）。'
+                    : 'Real-time monitor for users and API keys approaching or exceeding quota limits.'
                 }
               />
-              <DataTableViewOptions
-                columns={columns}
-                hiddenColumnKeys={hiddenColumnKeys}
-                onHiddenColumnKeysChange={setHiddenColumnKeys}
-                label={text.common.view}
-                menuLabel={text.common.toggleColumns}
-                resetLabel={text.common.reset}
-                emptyLabel={text.common.noToggleColumns}
-              />
-              <IconButton
-                title={text.admin.refresh}
-                onClick={refreshQuotaAlerts}
-                disabled={quotaAlerts.isFetching}
-                className={quotaAlerts.isFetching ? 'is-pending' : ''}
-              >
-                <RefreshCw size={15} />
-              </IconButton>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+          refreshing={isRefreshing}
+          sortControl={
+            <SelectDropdown
+              size="sm"
+              align="end"
+              className={`console-toolbar-select${sortState.key !== 'severity' ? ' is-active' : ''}`}
+              value={sortState.key}
+              ariaLabel={isZh ? '预警排序方式' : 'Sort quota alerts'}
+              onChange={handleSortSelect}
+              options={[
+                { value: 'severity', label: isZh ? '按严重度' : 'By severity' },
+                { value: 'usage', label: isZh ? '按用量占比' : 'By usage' },
+                { value: 'last-used', label: isZh ? '按最近活跃' : 'Most recent' },
+                { value: 'target', label: isZh ? '按名称' : 'By name' },
+              ]}
+            />
+          }
+          viewOptions={
+            <DataTableViewOptions
+              size="sm"
+              columns={columns}
+              hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+              onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+              columnOrder={viewPrefs.columnOrder}
+              onMoveColumn={viewPrefs.moveColumn}
+              columnWidths={viewPrefs.columnWidths}
+              onColumnWidthChange={viewPrefs.setColumnWidth}
+              density={viewPrefs.density}
+              onDensityChange={viewPrefs.setDensity}
+              isCustomized={viewPrefs.isCustomized}
+              onResetView={viewPrefs.resetView}
+              label={text.common.view}
+              menuLabel={text.common.toggleColumns}
+              emptyLabel={text.common.noToggleColumns}
+            />
+          }
+          onRefresh={() => {
+            void quotaAlerts.refetch();
+          }}
+          refreshDisabled={quotaAlerts.isLoading}
+          refreshLabel={text.admin.refresh}
+        />
 
         <div className="console-list-table-box">
           <DataTable
             ariaLabel={text.admin.quotaAlerts.title}
-            density="compact"
+            density={viewPrefs.density}
             emptyLabel={
               isFilteredEmpty
                 ? isZh
@@ -389,54 +484,62 @@ export function AdminQuotaAlertsPage() {
                   ? '尝试调整搜索关键词、严重级别或对象类型。'
                   : 'Try adjusting the search query, severity, or target filter.'
                 : isZh
-                  ? '当前所有用户与域名均在安全配额内。'
-                  : 'All users and domains are currently within safe quota limits.'
+                  ? '当前所有用户与密钥均在安全配额内。'
+                  : 'All users and API keys are currently within safe quota limits.'
             }
             emptyAction={
               isFilteredEmpty ? (
-                <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
+                <Button type="button" size="sm" variant="secondary" onClick={handleResetAll}>
                   {text.common.reset}
                 </Button>
               ) : undefined
             }
             loading={quotaAlerts.isLoading}
+            refreshing={isRefreshing}
             loadingLabel={text.common.loading}
             error={quotaAlerts.isError}
             errorLabel={queryErrorMessage(quotaAlerts.error, text.admin.quotaAlerts.empty)}
             retryLabel={text.common.retry}
-            onRetry={() => quotaAlerts.refetch()}
+            onRetry={() => {
+              void quotaAlerts.refetch();
+            }}
             retryPending={quotaAlerts.isFetching}
             columns={columns}
-            hiddenColumnKeys={hiddenColumnKeys}
-            onHiddenColumnKeysChange={setHiddenColumnKeys}
+            columnOrder={viewPrefs.columnOrder}
+            columnWidths={viewPrefs.columnWidths}
+            hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+            onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
             hiddenLabel={text.common.noColumnsSelected}
             showAllColumnsLabel={text.common.showAllColumns}
             sortState={sortState}
-            onSortChange={(nextSort) => setSortState(nextSort)}
+            onSortChange={(nextSort) => urlState.setSort(nextSort.key, nextSort.direction)}
             rows={filteredItems.map((alert) => ({
               key: `${alert.kind}-${alert.id}`,
               cells: [
-                <div className="admin-domain-cell">
+                <div className="admin-domain-cell" key="target">
                   <b>{alert.label}</b>
                   <small>{quotaAlertKindLabel(alert.kind, alert.owner, text)}</small>
                 </div>,
-                <SeverityPill severity={alert.severity}>{quotaReasonLabel(alert)}</SeverityPill>,
+                <SeverityPill key="severity" severity={alert.severity}>
+                  {quotaReasonLabel(alert)}
+                </SeverityPill>,
                 quotaSummary(alert),
-                relativeTime(alert.last_used_at)
-              ]
+                relativeTime(alert.last_used_at),
+              ],
             }))}
           />
         </div>
 
         <div className="console-list-pager-bar">
           <PaginationControls
-            page={quotaPage?.page || quotaAlertsUrlState.page}
-            totalPages={quotaPage?.total_pages || 1}
-            totalItems={quotaPage?.total}
-            onPageChange={quotaAlertsUrlState.setPage}
-            rowsPerPage={quotaAlertsUrlState.pageSize}
-            rowsPerPageOptions={[...QUOTA_ALERT_PAGE_SIZE_OPTIONS]}
-            onRowsPerPageChange={quotaAlertsUrlState.setPageSize}
+            page={effectivePage}
+            totalPages={effectiveTotalPages}
+            totalItems={effectiveTotalItems}
+            disabled={quotaAlerts.isError}
+            onPageChange={urlState.setPage}
+            rowsPerPage={urlState.pageSize}
+            rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={urlState.setPageSize}
             rowsPerPageLabel={text.common.rowsPerPage}
           />
         </div>

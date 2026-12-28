@@ -22,6 +22,11 @@ export type DataTableColumn = {
   headerClassName?: string;
   cellClassName?: string;
   hideable?: boolean;
+  /** 是否锁定列顺序（配合 useTableViewPreferences / DataTableViewOptions） */
+  lockedOrder?: boolean;
+  /** 允许的最小/最大自定义列宽（px） */
+  minWidthPx?: number;
+  maxWidthPx?: number;
   sortable?: boolean;
   sortLabel?: string;
   mobileTitle?: boolean;
@@ -58,6 +63,8 @@ export type DataTableProps = {
   hiddenLabel?: ReactNode;
   showAllColumnsLabel?: ReactNode;
   loading?: boolean;
+  /** 后台或手动刷新中（保留已有行不退回骨架，同时对外标示刷新态） */
+  refreshing?: boolean;
   loadingLabel?: ReactNode;
   loadingRowCount?: number;
   error?: boolean;
@@ -73,6 +80,10 @@ export type DataTableProps = {
   stickyLastColumn?: boolean;
   hiddenColumnKeys?: readonly string[];
   onHiddenColumnKeysChange?: (hiddenColumnKeys: string[]) => void;
+  /** 可选列展示顺序（由 useTableViewPreferences 提供，自动保持行单元格对齐） */
+  columnOrder?: readonly string[];
+  /** 可选列宽覆盖（px，由 useTableViewPreferences 提供） */
+  columnWidths?: Readonly<Record<string, number>>;
   sortState?: DataTableSortState | null;
   onSortChange?: (sortState: DataTableSortState, column: DataTableColumn) => void;
 };
@@ -88,6 +99,7 @@ export function DataTable({
   hiddenLabel,
   showAllColumnsLabel,
   loading = false,
+  refreshing = false,
   loadingLabel,
   loadingRowCount = 5,
   error = false,
@@ -103,6 +115,8 @@ export function DataTable({
   stickyLastColumn = false,
   hiddenColumnKeys = [],
   onHiddenColumnKeysChange,
+  columnOrder,
+  columnWidths,
   sortState,
   onSortChange
 }: DataTableProps) {
@@ -110,13 +124,13 @@ export function DataTable({
   const resolvedHiddenLabel = hiddenLabel ?? text.common.noColumnsSelected;
   const resolvedShowAllColumnsLabel = showAllColumnsLabel ?? text.common.showAllColumns;
   const hiddenColumnSet = new Set(hiddenColumnKeys);
-  const visibleColumns = columns
-    .map((column, index) => ({ column, index }))
-    .filter(({ column }) => !hiddenColumnSet.has(column.key));
+  const orderedColumns = orderIndexedColumns(columns, columnOrder);
+  const visibleColumns = orderedColumns.filter(({ column }) => !hiddenColumnSet.has(column.key));
   const visibleColumnCount = Math.max(visibleColumns.length, 1);
   const state = error ? 'error' : loading ? 'loading' : null;
   const isEmptyData = !state && visibleColumns.length > 0 && rows.length === 0;
   const isNonDataBody = visibleColumns.length === 0 || state === 'error' || isEmptyData;
+  const isRefreshingRows = !state && !isNonDataBody && refreshing;
   const mobileListRole = state === 'loading' || (!state && rows.length > 0) ? 'list' : undefined;
   const lastColumn = visibleColumns[visibleColumns.length - 1]?.column;
   const shouldStickLastColumn =
@@ -173,8 +187,16 @@ export function DataTable({
   })();
 
   return (
-    <div className={shellClassName}>
-      <table className={tableClassName} aria-label={ariaLabel} aria-busy={loading ? 'true' : undefined}>
+    <div
+      className={shellClassName}
+      data-density={density}
+      data-refreshing={isRefreshingRows ? 'true' : undefined}
+    >
+      <table
+        className={tableClassName}
+        aria-label={ariaLabel}
+        aria-busy={loading || isRefreshingRows ? 'true' : undefined}
+      >
         <thead>
           <tr>
             {visibleColumns.length > 0 ? visibleColumns.map(({ column }) => {
@@ -190,7 +212,7 @@ export function DataTable({
                   data-sortable={column.sortable ? 'true' : undefined}
                   data-sort-state={columnSortDirection || undefined}
                   aria-sort={ariaSortValue(column, columnSortDirection)}
-                  style={columnStyle(column, isNonDataBody)}
+                  style={columnStyle(column, isNonDataBody, columnWidths)}
                   scope="col"
                 >
                   {renderHeader(column, columnSortDirection, onSortChange, text)}
@@ -204,7 +226,7 @@ export function DataTable({
         {!isNonDataBody ? (
           <tbody>
             {state === 'loading'
-              ? renderLoadingRows(visibleColumns, visibleColumnCount, loadingRowCount, loadingLabel ?? text.common.loading)
+              ? renderLoadingRows(visibleColumns, visibleColumnCount, loadingRowCount, loadingLabel ?? text.common.loading, columnWidths)
               : rows.map((row) => (
                 <tr
                   key={row.key}
@@ -212,7 +234,7 @@ export function DataTable({
                   data-row-key={String(row.key)}
                   data-selected={row.selected ? 'true' : undefined}
                 >
-                  {renderRowCells(row, visibleColumns)}
+                  {renderRowCells(row, visibleColumns, columnWidths)}
                 </tr>
               ))}
           </tbody>
@@ -261,6 +283,26 @@ export function DataTable({
       </div>
     </div>
   );
+}
+
+function orderIndexedColumns(
+  columns: DataTableColumn[],
+  columnOrder: readonly string[] | undefined
+): Array<{ column: DataTableColumn; index: number }> {
+  const indexed = columns.map((column, index) => ({ column, index }));
+  if (!columnOrder?.length) return indexed;
+  const rankMap = new Map<string, number>();
+  columnOrder.forEach((key, rank) => {
+    if (!rankMap.has(key)) rankMap.set(key, rank);
+  });
+  return [...indexed].sort((a, b) => {
+    const rankA = rankMap.get(a.column.key);
+    const rankB = rankMap.get(b.column.key);
+    if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+    if (rankA !== undefined) return -1;
+    if (rankB !== undefined) return 1;
+    return a.index - b.index;
+  });
 }
 
 function renderMobileRows({
@@ -330,7 +372,8 @@ function renderLoadingRows(
   visibleColumns: Array<{ column: DataTableColumn; index: number }>,
   visibleColumnCount: number,
   rowCount: number,
-  label: ReactNode
+  label: ReactNode,
+  columnWidths?: Readonly<Record<string, number>>
 ) {
   const count = Math.min(Math.max(rowCount, 1), 8);
   return Array.from({ length: count }, (_, rowIndex) => (
@@ -341,7 +384,7 @@ function renderLoadingRows(
           data-align={column.align || 'left'}
           data-column-key={column.key}
           data-column-role={isActionColumn(column) ? 'actions' : undefined}
-          style={columnStyle(column)}
+          style={columnStyle(column, false, columnWidths)}
         >
           {rowIndex === 0 && columnIndex === 0 ? (
             <span className="sr-only" role="status" aria-live="polite">{label}</span>
@@ -403,10 +446,31 @@ function skeletonWidth(rowIndex: number, columnIndex: number, columnCount: numbe
   return `${48 + seed}%`;
 }
 
+function findFullRowSpanCell(row: DataTableRow): DataTableCell | null {
+  if (row.cells.length !== 1) return null;
+  const normalized = normalizeCell(row.cells[0]);
+  return (normalized.colSpan ?? 1) > 1 ? normalized : null;
+}
+
 function renderMobileCard(
   row: DataTableRow,
   visibleColumns: Array<{ column: DataTableColumn; index: number }>
 ) {
+  const fullRowSpanCell = findFullRowSpanCell(row);
+  if (fullRowSpanCell) {
+    return (
+      <article
+        className={['data-table-mobile-card', 'data-table-mobile-card-span', row.className || ''].filter(Boolean).join(' ')}
+        data-row-key={String(row.key)}
+        data-selected={row.selected ? 'true' : undefined}
+        key={row.key}
+        role="listitem"
+      >
+        <div className={fullRowSpanCell.className}>{fullRowSpanCell.content}</div>
+      </article>
+    );
+  }
+
   const items = visibleColumns.map(({ column, index }, visibleIndex) => {
     const cell = normalizeCell(row.cells[index]);
     return {
@@ -504,8 +568,25 @@ function renderMobileCard(
 
 function renderRowCells(
   row: DataTableRow,
-  visibleColumns: Array<{ column: DataTableColumn; index: number }>
+  visibleColumns: Array<{ column: DataTableColumn; index: number }>,
+  columnWidths?: Readonly<Record<string, number>>
 ) {
+  // 全行单格跨列行（如展开详情行）优先绕过列索引映射，确保列重排或隐藏第 0 列时不错位、不消失
+  const fullRowSpanCell = findFullRowSpanCell(row);
+  if (fullRowSpanCell) {
+    return [
+      <td
+        key={visibleColumns[0]?.column.key ?? 'span'}
+        className={fullRowSpanCell.className || undefined}
+        data-align={fullRowSpanCell.align || 'left'}
+        title={fullRowSpanCell.title}
+        colSpan={Math.max(1, visibleColumns.length)}
+      >
+        {fullRowSpanCell.content}
+      </td>
+    ];
+  }
+
   const cells: ReactNode[] = [];
   for (let visibleIndex = 0; visibleIndex < visibleColumns.length; visibleIndex += 1) {
     const { column, index } = visibleColumns[visibleIndex];
@@ -513,7 +594,7 @@ function renderRowCells(
     const align = cell.align || column.align || 'left';
     const classNames = [column.className, column.cellClassName, cell.className].filter(Boolean).join(' ');
     const colSpan = Math.max(1, Math.min(cell.colSpan || 1, visibleColumns.length - visibleIndex));
-    const style = colSpan === 1 ? columnStyle(column) : undefined;
+    const style = colSpan === 1 ? columnStyle(column, false, columnWidths) : undefined;
     const columnRole = colSpan === 1 && isActionColumn(column) ? 'actions' : undefined;
     cells.push(
       <td
@@ -546,13 +627,25 @@ function normalizeCell(cell: ReactNode | DataTableCell | undefined): DataTableCe
   return { content: cell ?? '' };
 }
 
-function columnStyle(column: DataTableColumn, compactForEmpty = false): CSSProperties | undefined {
+function columnStyle(
+  column: DataTableColumn,
+  compactForEmpty = false,
+  columnWidths?: Readonly<Record<string, number>>
+): CSSProperties | undefined {
   const isAction = isActionColumn(column);
   if (compactForEmpty) {
     // 空态下仅保留窄勾选列与操作列紧致宽度，去掉宽列 minWidth，避免表头溢出和横向滚动条
     if (column.key === 'select' && column.width) return { width: column.width };
     if (isAction) return { width: '1%' };
     return undefined;
+  }
+  const customWidthPx = columnWidths?.[column.key];
+  if (typeof customWidthPx === 'number' && Number.isFinite(customWidthPx) && customWidthPx > 0) {
+    const px = `${Math.round(customWidthPx)}px`;
+    return {
+      width: px,
+      minWidth: px
+    };
   }
   if (!column.width && !column.minWidth && !isAction) return undefined;
   return {

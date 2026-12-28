@@ -292,4 +292,182 @@ describe('useTableUrlState Q7 search privacy & history recovery', () => {
     expect(multiLatest.scopeActionsPaused).toBe(false);
     expect(multiLatest.search).toBe('alice');
   });
+
+  it('T05.1/T05.2: supports sort, second-precision timeRange, clampPage, and resetAll keeping pageSize without ever restoring old search keyword', () => {
+    let workbench!: UseTableUrlStateResult<DemoFilters>;
+    function WorkbenchHarness() {
+      workbench = useTableUrlState<DemoFilters>({
+        defaultPageSize: 50,
+        pageSizeOptions: [50, 200, 500],
+        searchParam: 'q',
+        defaultFilters: { status: 'all' },
+        filterOptions: { status: ['all', 'active', 'disabled'] as const },
+        sortParam: 'sort',
+        directionParam: 'direction',
+        defaultSort: 'created_at',
+        defaultDirection: 'desc',
+        sortOptions: ['created_at', 'amount'] as const,
+        createdFromParam: 'created_from',
+        createdBeforeParam: 'created_before',
+      });
+      return null;
+    }
+
+    window.history.replaceState(null, '', '/admin/orders');
+    act(() => root.render(<WorkbenchHarness />));
+
+    act(() => workbench.setPageSize(200));
+    act(() => workbench.setFilter('status', 'active'));
+    act(() => workbench.setSearch('secret-order-47'));
+    act(() =>
+      workbench.setTimeRange({
+        createdFrom: '2026-05-01T00:00:00.000Z',
+        createdBefore: '2026-05-02T00:00:00.000Z',
+      })
+    );
+    act(() => workbench.setSort('amount', 'asc'));
+    act(() => workbench.setPage(4));
+
+    expect(workbench.page).toBe(4);
+    expect(workbench.pageSize).toBe(200);
+    expect(workbench.search).toBe('secret-order-47');
+    expect(workbench.filters.status).toBe('active');
+    expect(workbench.sort).toBe('amount');
+    expect(workbench.direction).toBe('asc');
+    expect(workbench.timeRange).toEqual({
+      createdFrom: '2026-05-01T00:00:00.000Z',
+      createdBefore: '2026-05-02T00:00:00.000Z',
+    });
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).not.toContain('secret-order-47');
+
+    // 越界纠页：回最后有效页 2，使用 replace 不增历史栈
+    const historyLenBefore = window.history.length;
+    act(() => workbench.clampPage(2));
+    expect(workbench.page).toBe(2);
+    expect(window.history.length).toBe(historyLenBefore);
+
+    // 切页容量回第 1 页并保留生效筛选、搜索、排序与时间范围
+    act(() => workbench.setPageSize(500));
+    expect(workbench.page).toBe(1);
+    expect(workbench.pageSize).toBe(500);
+    expect(workbench.search).toBe('secret-order-47');
+    expect(workbench.filters.status).toBe('active');
+    expect(workbench.sort).toBe('amount');
+    expect(workbench.timeRange).not.toBeNull();
+
+    // T05.1：resetAll 一键清空搜索词、私密槽、has_q=1、筛选、时间，回第 1 页并保留 pageSize=500
+    act(() => workbench.setPage(3));
+    act(() => workbench.resetAll({ keepPageSize: true }));
+
+    expect(workbench.page).toBe(1);
+    expect(workbench.pageSize).toBe(500);
+    expect(workbench.search).toBe('');
+    expect(workbench.filters.status).toBe('all');
+    expect(workbench.createdFrom).toBe('');
+    expect(workbench.createdBefore).toBe('');
+    expect(workbench.timeRange).toBeNull();
+    expect(window.location.search).not.toContain('has_q=1');
+    expect(window.location.search).not.toContain('status=');
+    expect(window.location.search).not.toContain('created_from=');
+    expect(window.location.search).toContain('pageSize=500');
+
+    // 重置后模拟页面刷新重挂载与翻页：绝不恢复旧搜索词
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => root.render(<WorkbenchHarness />));
+    expect(workbench.search).toBe('');
+    expect(workbench.missingSearchKeyword).toBe(false);
+    expect(workbench.pageSize).toBe(500);
+
+    act(() => workbench.setPage(2));
+    expect(workbench.search).toBe('');
+    expect(window.location.search).not.toContain('has_q=1');
+  });
+
+  it('T05.2: flags queryScopeDegraded when URL contains malformed time range or invalid sort key', () => {
+    let workbench!: UseTableUrlStateResult<DemoFilters>;
+    function WorkbenchHarness() {
+      workbench = useTableUrlState<DemoFilters>({
+        defaultPageSize: 50,
+        pageSizeOptions: [50, 200, 500],
+        defaultFilters: { status: 'all' },
+        sortParam: 'sort',
+        directionParam: 'direction',
+        defaultSort: 'created_at',
+        defaultDirection: 'desc',
+        sortOptions: ['created_at', 'amount'] as const,
+        createdFromParam: 'created_from',
+        createdBeforeParam: 'created_before',
+      });
+      return null;
+    }
+
+    window.history.replaceState(
+      null,
+      '',
+      '/admin/orders?sort=hacked&created_from=2026-05-05T00:00:00Z&created_before=2026-05-01T00:00:00Z'
+    );
+    act(() => root.render(<WorkbenchHarness />));
+
+    expect(workbench.sort).toBe('created_at');
+    expect(workbench.timeRange).toBeNull();
+    expect(workbench.queryScopeDegraded).toBe(true);
+    expect(workbench.scopeActionsPaused).toBe(true);
+
+    act(() => workbench.resetAll({ keepPageSize: true }));
+    expect(workbench.queryScopeDegraded).toBe(false);
+    expect(workbench.scopeActionsPaused).toBe(false);
+  });
+
+  it('R1-M3 & R1-H2: preserves invalid direction when setSort omits direction, and degrades on non-RFC3339 URL time params', () => {
+    let workbench!: UseTableUrlStateResult<DemoFilters>;
+    function WorkbenchHarness() {
+      workbench = useTableUrlState<DemoFilters>({
+        defaultPageSize: 50,
+        pageSizeOptions: [50, 200, 500],
+        defaultFilters: { status: 'all' },
+        sortParam: 'sort',
+        directionParam: 'direction',
+        defaultSort: 'created_at',
+        defaultDirection: 'desc',
+        sortOptions: ['created_at', 'amount'] as const,
+        createdFromParam: 'created_from',
+        createdBeforeParam: 'created_before',
+      });
+      return null;
+    }
+
+    // URL 含非法 direction=sideways 与非 RFC 3339 时间参数
+    window.history.replaceState(
+      null,
+      '',
+      '/admin/orders?direction=sideways&created_from=1&created_before=2'
+    );
+    act(() => root.render(<WorkbenchHarness />));
+
+    expect(workbench.timeRange).toBeNull();
+    expect(workbench.queryScopeDegraded).toBe(true);
+    expect(workbench.scopeActionsPaused).toBe(true);
+
+    // 仅调用 setSort('amount') 省略 direction：不得静默清除未确认的 direction=sideways
+    act(() => workbench.setSort('amount'));
+    expect(window.location.search).toContain('sort=amount');
+    expect(window.location.search).toContain('direction=sideways');
+    expect(workbench.queryScopeDegraded).toBe(true);
+
+    // 显式修复合法 direction 与合法 RFC3339 时间范围后才解除降级态
+    act(() => workbench.setSort('amount', 'asc'));
+    expect(window.location.search).toContain('direction=asc');
+    expect(workbench.queryScopeDegraded).toBe(true); // 非法时间仍在
+
+    act(() =>
+      workbench.setTimeRange({
+        createdFrom: '2026-05-01T00:00:00.000Z',
+        createdBefore: '2026-05-02T00:00:00.000Z',
+      })
+    );
+    expect(workbench.queryScopeDegraded).toBe(false);
+    expect(workbench.scopeActionsPaused).toBe(false);
+  });
 });

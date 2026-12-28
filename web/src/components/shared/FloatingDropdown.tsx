@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useCallback, useLayoutEffect, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 
 type FloatingDropdownProps<TAnchor extends HTMLElement = HTMLElement> = {
   open: boolean;
@@ -13,6 +13,8 @@ type FloatingDropdownProps<TAnchor extends HTMLElement = HTMLElement> = {
   labelledBy?: string;
   width?: number;
   matchAnchorWidth?: boolean;
+  /** 浮层实际挂载到 document.body 后触发（可用于设置弹窗初始焦点） */
+  onPortalMounted?: () => void;
 };
 
 type DropdownPlacement = 'bottom' | 'top';
@@ -51,7 +53,8 @@ export function FloatingDropdown<TAnchor extends HTMLElement = HTMLElement>({
   role,
   labelledBy,
   width,
-  matchAnchorWidth = false
+  matchAnchorWidth = false,
+  onPortalMounted
 }: FloatingDropdownProps<TAnchor>) {
   const [position, setPosition] = useState<FloatingPosition | null>(null);
 
@@ -176,6 +179,14 @@ export function FloatingDropdown<TAnchor extends HTMLElement = HTMLElement>({
     observer.observe(menuEl);
     return () => observer.disconnect();
   }, [open, mounted, menuRef, updatePosition]);
+
+  // 浮层实际挂载后触发一次初始聚焦回调（仅在首次从关闭 -> 挂载时执行，避免重定位反复抢焦点）
+  const onPortalMountedRef = useRef(onPortalMounted);
+  onPortalMountedRef.current = onPortalMounted;
+  useEffect(() => {
+    if (!open || !mounted) return;
+    onPortalMountedRef.current?.();
+  }, [mounted, open]);
 
   if (!open || typeof document === 'undefined' || !position) return null;
 

@@ -6,6 +6,13 @@ export { DataTable } from './DataTable';
 export type { DataTableColumn, DataTableProps, DataTableRow, DataTableSortDirection, DataTableSortState } from './DataTable';
 export { DataTableToolbar, DataTableViewOptions } from './DataTableToolbar';
 export type { DataTableToolbarProps, DataTableViewOptionsProps } from './DataTableToolbar';
+export { DataWorkbenchToolbar } from './DataWorkbenchToolbar';
+export type {
+  DataWorkbenchScopeAction,
+  DataWorkbenchSearchConfig,
+  DataWorkbenchStatItem,
+  DataWorkbenchToolbarProps
+} from './DataWorkbenchToolbar';
 export { FloatingDropdown } from './FloatingDropdown';
 export { SegmentedTabs } from './SegmentedTabs';
 export type { SegmentedTabItem, SegmentedTabsProps } from './SegmentedTabs';
@@ -22,6 +29,10 @@ export { LoadingIndicator, LoadingState } from './LoadingIndicator';
 export { ErrorBoundary } from './ErrorBoundary';
 export { PaginationControls } from './PaginationControls';
 export type { PaginationControlsProps } from './PaginationControls';
+export {
+  DEFAULT_STANDARD_PAGE_SIZE,
+  STANDARD_PAGE_SIZE_OPTIONS
+} from './paginationConstants';
 export { ConfirmModal } from './ConfirmModal';
 export { DialogShell } from './DialogShell';
 export { QuotaThermometer } from './QuotaThermometer';
@@ -42,6 +53,10 @@ export { DateRangePicker } from './DateRangePicker';
 export type { DateRangePickerProps } from './DateRangePicker';
 export { DateTimePicker } from './DateTimePicker';
 export type { DateTimePickerProps } from './DateTimePicker';
+export { DateTimeRangePicker } from './DateTimeRangePicker';
+export type { DateTimeRangePickerProps } from './DateTimeRangePicker';
+export { getWorkbenchCopy, useWorkbenchCopy } from './workbenchCopy';
+export type { WorkbenchCopy } from './workbenchCopy';
 export {
   countDateRangeDays,
   createCurrentMonthDateRange,
@@ -50,3 +65,25 @@ export {
   parseLocalDate,
   type DateRangeValue
 } from '../../lib/dateRange';
+export {
+  createSecondRangePreset,
+  formatExclusiveRangeToLocalDraft,
+  formatLocalWallDateTime,
+  formatOffsetMinutes,
+  getLocalTimeZoneInfo,
+  isValidIsoTimeRange,
+  matchesTimeRange,
+  parseLocalWallDateTime,
+  parseStrictRfc3339Ms,
+  resolveLocalWallDateTime,
+  validateLocalDateTimeRange,
+  type LocalDateTimeRangeValidation,
+  type LocalTimeRangeDraft,
+  type LocalTimeZoneInfo,
+  type LocalWallDateTime,
+  type ResolvedWallInstant,
+  type TimeRangeIsoValue,
+  type TimeRangePresetKey,
+  type TimeZoneResolverOptions,
+  type WallTimeResolution
+} from '../../lib/timeRange';

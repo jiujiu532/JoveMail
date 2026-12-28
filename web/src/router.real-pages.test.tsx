@@ -783,7 +783,8 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
 
     await mountAt('/admin/billing/orders');
     await waitFor(() => (requests.some((r) => r.url.includes('/api/admin/orders')) ? true : null));
-    await waitFor(() => (client.getQueryData(['admin-orders', 'all', 1, 20]) ? true : null));
+    const ordersQueryKey = ['admin-orders', 'u77', 'all', 1, 50, '', '', ''] as const;
+    await waitFor(() => (client.getQueryData(ordersQueryKey) ? true : null));
 
     // 预置仍在权模块缓存与个人缓存
     client.setQueryData(['users', 77, false, 1, 20], { items: [{ id: 88 }] });
@@ -798,7 +799,7 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
     expect(window.location.pathname).toBe('/admin/billing/orders');
     expect(container.querySelector('[data-route-status="403"]')).toBeNull();
     expect(client.getQueryData(['admin-exports'])).toBeUndefined();
-    expect(client.getQueryData(['admin-orders', 'all', 1, 20])).toBeDefined();
+    expect(client.getQueryData(ordersQueryKey)).toBeDefined();
     expect(client.getQueryData(['users', 77, false, 1, 20])).toEqual({ items: [{ id: 88 }] });
     expect(client.getQueryData(['emails', 'ops@example.test', 1, ''])).toEqual({ items: [{ id: 'm1' }] });
 
@@ -817,7 +818,8 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
     expect(window.location.pathname).toBe('/admin/billing/orders');
     expect(container.querySelector('button[data-nav-path="/admin/users"]')).not.toBeNull();
     expect(container.querySelector('button[data-nav-path="/admin/billing/orders"]')).toBeNull();
-    expect(client.getQueryData(['admin-orders', 'all', 1, 20])).toBeUndefined();
+    expect(client.getQueryData(ordersQueryKey)).toBeUndefined();
+    expect(client.getQueriesData({ queryKey: ['admin-orders'] }).every(([, data]) => data === undefined)).toBe(true);
     // 仍有权的 users 与个人工作台缓存完整保留
     expect(client.getQueryData(['users', 77, false, 1, 20])).toEqual({ items: [{ id: 88 }] });
     expect(client.getQueryData(['emails', 'ops@example.test', 1, ''])).toEqual({ items: [{ id: 'm1' }] });
@@ -829,13 +831,14 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
           items: [{ id: 999, order_no: 'STALE-LEAK', status: 'paid', amount_cents: 100 }],
           total: 1,
           page: 1,
-          page_size: 20,
+          page_size: 50,
           total_pages: 1,
         })
       );
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    expect(client.getQueryData(['admin-orders', 'all', 1, 20])).toBeUndefined();
+    expect(client.getQueryData(ordersQueryKey)).toBeUndefined();
+    expect(client.getQueriesData({ queryKey: ['admin-orders'] }).every(([, data]) => data === undefined)).toBe(true);
 
     // 3. 全部撤销管理权限：自动离开 /admin/* 回到 /app/dashboard，隐藏视角切换器，清除全部管理缓存，保留个人缓存
     activeUser = { ...activeUser, role: 'user', admin_permissions: [], authz_revision: 4 };
