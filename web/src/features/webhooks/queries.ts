@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import type { UseMutationOptions } from '@tanstack/react-query';
 import { api, patchJSON, postJSON } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
@@ -102,6 +102,7 @@ export function useWebhooksQuery(page: number, perPage = WEBHOOKS_PER_PAGE) {
   return useQuery({
     queryKey: webhookKeys.list(page, perPage),
     queryFn: ({ signal }) => fetchWebhooks(page, perPage, signal),
+    placeholderData: keepPreviousData,
     retry: false
   });
 }
@@ -111,6 +112,8 @@ export function useWebhookDeliveriesQuery(endpointId: number, page: number) {
   return useQuery({
     queryKey: webhookKeys.deliveries(endpointId, page),
     queryFn: ({ signal }) => fetchWebhookDeliveries(endpointId, page, WEBHOOK_DELIVERIES_PER_PAGE, signal),
+    // 仅在同一端点内翻页时保留上一页，切换端点时不串显旧端点投递日志
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === endpointId ? prev : undefined),
     retry: false,
     refetchInterval: ({ state }) => state.status === 'success' && state.data?.items.some((row) =>
       row.status === 'pending' || row.status === 'retry' || row.status === 'delivering'
@@ -122,6 +125,7 @@ export function useAdminWebhooksQuery(query: string) {
   return useQuery({
     queryKey: queryKeys.admin.webhooks(query),
     queryFn: () => fetchAdminWebhooks(query),
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000
   });
@@ -131,6 +135,8 @@ export function useAdminWebhookDeliveriesQuery(endpointId: number, page: number)
   return useQuery({
     queryKey: queryKeys.admin.webhookDeliveries(endpointId, page),
     queryFn: () => fetchAdminWebhookDeliveries(endpointId, page),
+    // 仅在同一端点内翻页时保留上一页，切换端点时不串显旧端点投递日志
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === endpointId ? prev : undefined),
     retry: false
   });
 }

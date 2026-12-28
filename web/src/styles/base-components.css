@@ -472,6 +472,7 @@
 .btn-ghost:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+  box-shadow: none;
 }
 
 @media (pointer: coarse), (max-width: 640px) {
@@ -540,7 +541,7 @@
 .metric-value {
   margin-top: 0.12rem;
   color: var(--foreground);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 1.5rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1013,7 +1014,7 @@ h1 .info-tip-glyph,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
 }
@@ -1032,7 +1033,7 @@ h1 .info-tip-glyph,
 .quota-thermo-pct {
   flex: 0 0 auto;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.68rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1059,6 +1060,11 @@ h1 .info-tip-glyph,
 
 .quota-thermo-track .quota-thermo-fill.has-value {
   min-width: 6px;
+}
+
+/* 已有微量消耗（0 < pct < 1%）使用琥珀色提示非零 */
+.quota-thermo-track .quota-thermo-fill.is-fractional {
+  background: var(--warn);
 }
 
 .quota-thermo-warning .quota-thermo-used,
@@ -1101,7 +1107,7 @@ h1 .info-tip-glyph,
 }
 
 .quota-badge-value {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1970,13 +1976,14 @@ h1 .info-tip-glyph,
    将 .btn-* 映射到新系统的属性值
    ============================================ */
 
-/* 统一disabled opacity到新系统值 */
+/* 统一disabled opacity与扁平无阴影到新系统值 */
 .btn-primary:disabled,
 .btn-secondary:disabled,
 .btn-ghost:disabled,
 .btn-danger:disabled,
 .icon-btn:disabled {
   opacity: 0.55;
+  box-shadow: none;
 }
 
 /* 确保icon-btn在hover时有背景变化 */
@@ -1988,6 +1995,193 @@ h1 .info-tip-glyph,
 @media (pointer: coarse), (max-width: 640px) {
   .btn-ghost {
     padding-inline: 0.75rem;
+  }
+}
+
+/* SegmentedTabs 换档瞬间果冻微弹：使用独立 scale 属性与内联 translate3d 合成不冲突 */
+@keyframes segmented-tab-hop {
+  0% {
+    scale: 1 1;
+  }
+
+  40% {
+    scale: 1.045 0.95;
+  }
+
+  75% {
+    scale: 0.99 1.015;
+  }
+
+  100% {
+    scale: 1 1;
+  }
+}
+
+.segmented-tabs-slider-hopping {
+  animation: segmented-tab-hop 260ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+/* DawmUI v4.3 抬高至分页线上方的底部轻浮层批量操作条（0px 表格跳动、不压分页线） */
+@keyframes bulk-dock-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.bulk-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 4.75rem;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.38rem 0.45rem 0.38rem 0.42rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.75rem;
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+  animation: bulk-dock-enter 200ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.dark .bulk-dock {
+  background: #22252c;
+  border-color: rgba(242, 243, 247, 0.16);
+}
+
+.bulk-dock-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 1.85rem;
+  padding: 0 0.55rem;
+  border-radius: 0.45rem;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.bulk-dock-count-num {
+  font-weight: 700;
+}
+
+.bulk-dock-count-text {
+  font-weight: 500;
+}
+
+.bulk-dock-sep {
+  width: 1px;
+  height: 1.125rem;
+  flex: none;
+  background: var(--border);
+}
+
+.bulk-dock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.bulk-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 2rem;
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.bulk-dock-btn:hover:not(:disabled) {
+  background: var(--soft);
+}
+
+.bulk-dock-btn:focus-visible,
+.bulk-dock-close:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.bulk-dock-btn:disabled,
+.bulk-dock-close:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.bulk-dock-btn.is-danger {
+  color: var(--bad);
+}
+
+.bulk-dock-btn.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+
+.bulk-dock-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 2rem;
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.bulk-dock-close:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--foreground);
+}
+
+.bulk-dock-esc {
+  padding: 0.12rem 0.32rem;
+  border: 1px solid var(--border);
+  border-radius: 0.28rem;
+  background: color-mix(in srgb, var(--soft) 72%, transparent);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1;
+}
+
+@media (max-width: 639px) {
+  .bulk-dock {
+    bottom: 4.25rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0.3rem;
+    padding: 0.45rem 0.5rem;
+  }
+
+  .bulk-dock-esc {
+    display: none;
   }
 }
 
@@ -2003,7 +2197,8 @@ h1 .info-tip-glyph,
   .key-switch,
   .key-switch-knob,
   .segment-choice,
-  .install-step {
+  .install-step,
+  .quota-thermo-track .quota-thermo-fill {
     transition: none;
   }
 
@@ -2025,7 +2220,9 @@ h1 .info-tip-glyph,
   .modal-backdrop,
   .modal-panel,
   .success-burst-label,
-  .info-tip-popup.info-tip-surface {
+  .info-tip-popup.info-tip-surface,
+  .segmented-tabs-slider-hopping,
+  .bulk-dock {
     animation: none;
   }
 

@@ -12,7 +12,10 @@ export const queryKeys = {
     ordersRoot: ['billing-orders'] as const,
     orders: (page: number, perPage: number) => ['billing-orders', page, perPage] as const,
     balanceRoot: ['billing-balance'] as const,
-    balance: (page: number, perPage: number) => ['billing-balance', page, perPage] as const
+    balance: (page: number, perPage: number) => ['billing-balance', page, perPage] as const,
+    timelineRoot: ['billing-timeline'] as const,
+    timeline: (page: number, perPage: number, category: string, status: string, q: string) =>
+      ['billing-timeline', page, perPage, category, status, q] as const
   },
   cdk: {
     redemptionsRoot: ['cdk-redemptions'] as const,

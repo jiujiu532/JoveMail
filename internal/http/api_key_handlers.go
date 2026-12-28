@@ -149,7 +149,7 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 		Name       string              `json:"name"`
 		DailyLimit *int64              `json:"daily_limit"`
 		TotalLimit *int64              `json:"total_limit"`
-		ExpiresAt  string              `json:"expires_at"`
+		ExpiresAt  *string             `json:"expires_at"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
@@ -158,8 +158,13 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 	if input.Enabled != nil {
 		key.Enabled = *input.Enabled
 	}
-	if strings.TrimSpace(input.Name) != "" {
-		key.Name = strings.TrimSpace(input.Name)
+	trimmedName := strings.TrimSpace(input.Name)
+	if trimmedName != "" {
+		if len([]rune(trimmedName)) > 120 {
+			fail(c, http.StatusBadRequest, "name must be 120 characters or fewer")
+			return
+		}
+		key.Name = trimmedName
 	}
 	if input.DailyLimit != nil {
 		key.DailyLimit = *input.DailyLimit
@@ -171,13 +176,21 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid key limit, wallet authorization or budget")
 		return
 	}
-	if strings.TrimSpace(input.ExpiresAt) != "" {
-		expiresAt, err := parseAPIKeyExpiresAt(input.ExpiresAt)
-		if err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
-			return
+	// 用指针区分未提交与显式清空：传空串改为永不过期，省略保持原值。
+	var nextExpiresAt *time.Time
+	updateExpiresAt := input.ExpiresAt != nil
+	if updateExpiresAt {
+		if strings.TrimSpace(*input.ExpiresAt) == "" {
+			nextExpiresAt = nil
+		} else {
+			expiresAt, err := parseAPIKeyExpiresAt(*input.ExpiresAt)
+			if err != nil {
+				fail(c, http.StatusBadRequest, err.Error())
+				return
+			}
+			nextExpiresAt = expiresAt
 		}
-		key.ExpiresAt = expiresAt
+		key.ExpiresAt = nextExpiresAt
 	}
 	// 只更新本人本次提交的配置，不能把读表时的过期调用计数写回。
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
@@ -191,7 +204,7 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 		if input.Enabled != nil {
 			fresh.Enabled = *input.Enabled
 		}
-		if strings.TrimSpace(input.Name) != "" {
+		if trimmedName != "" {
 			fresh.Name = key.Name
 		}
 		if input.DailyLimit != nil {
@@ -200,8 +213,8 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 		if input.TotalLimit != nil {
 			fresh.TotalLimit = key.TotalLimit
 		}
-		if strings.TrimSpace(input.ExpiresAt) != "" {
-			fresh.ExpiresAt = key.ExpiresAt
+		if updateExpiresAt {
+			fresh.ExpiresAt = nextExpiresAt
 		}
 		if fresh.BatchTaskID != nil && (input.Scope != nil || input.AllowMailboxSpend != nil && *input.AllowMailboxSpend) {
 			return httpStatusError{Status: http.StatusBadRequest, Message: "task delegation cannot be expanded"}

@@ -23,6 +23,7 @@ import { ConfirmModal, IconButton, SegmentedTabs, SelectDropdown, SenderBrandAva
 import { Button } from '../../components/ui';
 import { copy } from '../../lib/clipboard';
 import { extractCode, relativeTime } from '../../lib/display';
+import { runDeleteRowsEffect } from '../../lib/feedback';
 import { isSelfBoundConnection } from '../../lib/remoteFamilies';
 import { VerificationCodeCopyButton } from '../../lib/VerificationCodeCopyButton';
 import { useText } from '../../locales';
@@ -126,11 +127,13 @@ export function ConnectionMessagePanel({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
+  const [deleteRetryNotice, setDeleteRetryNotice] = useState<string | null>(null);
   const [sourceMode, setSourceMode] = useState<'imported' | 'live'>('imported');
   const [folder, setFolder] = useState<'all' | 'inbox' | 'junk'>('all');
   const [searchQ, setSearchQ] = useState('');
   const debouncedSearch = useDebouncedValue(searchQ);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const mailListRef = useRef<HTMLDivElement>(null);
 
   // 渲染期同步重置选中态，避免连接切换时残留旧 selectedId 闪现一帧并触发无效详情请求
   const connectionKey = `${family}:${connection.id}:${connection.access_mode}:${connection.expires_at ?? ''}`;
@@ -147,6 +150,7 @@ export function ConnectionMessagePanel({
     setSelectedId(null);
     setCheckedIds(new Set());
     setPendingDeleteIds(null);
+    setDeleteRetryNotice(null);
   }
 
   const listKey = [...remoteMailboxKeys.messages(connection.id), connectionKey, sourceMode] as const;
@@ -292,12 +296,29 @@ export function ConnectionMessagePanel({
     }
   });
 
+  const scopeKeyRef = useRef(scopeKey);
+  const selectedIdRef = useRef(selectedId);
+  useLayoutEffect(() => {
+    scopeKeyRef.current = scopeKey;
+    selectedIdRef.current = selectedId;
+  }, [scopeKey, selectedId]);
+
+  type BatchMutationInput = {
+    action: 'read' | 'delete';
+    ids: string[];
+    requestScopeKey: string;
+    requestListKey: readonly unknown[];
+    requestSourceMode: 'imported' | 'live';
+    requestConnectionId: number;
+    requestConnectionKey: string;
+  };
+
   const batch = useMutation({
     mutationKey: ['remote-message-batch', scopeKey],
-    mutationFn: async ({ action, ids }: { action: 'read' | 'delete'; ids: string[] }) => {
+    mutationFn: async ({ action, ids, requestSourceMode, requestConnectionId }: BatchMutationInput) => {
       const done = new Set<string>();
-      if (action === 'read' && sourceMode === 'imported') {
-        const result = await bulkMarkRemoteMessagesRead(family, connection.id, ids);
+      if (action === 'read' && requestSourceMode === 'imported') {
+        const result = await bulkMarkRemoteMessagesRead(family, requestConnectionId, ids);
         for (const id of ids) {
           if (result.updated_ids.includes(id) && !result.failed_ids.includes(id)) done.add(id);
         }
@@ -305,8 +326,8 @@ export function ConnectionMessagePanel({
         // 删除保持串行。单项失败不打断其余已确认的操作，重试只提交未完成项。
         for (const id of ids) {
           try {
-            if (action === 'delete') await deleteRemoteMessage(family, connection.id, id);
-            else await markRemoteLiveMessageRead(family, connection.id, id);
+            if (action === 'delete') await deleteRemoteMessage(family, requestConnectionId, id);
+            else await markRemoteLiveMessageRead(family, requestConnectionId, id);
             done.add(id);
           } catch {
             continue;
@@ -315,13 +336,93 @@ export function ConnectionMessagePanel({
       }
       return { done, failed: ids.filter((id) => !done.has(id)) };
     },
-    onSuccess: ({ done }, { action }) => {
-      if (done.size === 0) return;
-      void queryClient.invalidateQueries({ queryKey: listKey });
-      if (sourceMode !== 'imported') return;
-      for (const id of done) {
-        if (action === 'delete') queryClient.removeQueries({ queryKey: detailKey(id) });
-        else void queryClient.invalidateQueries({ queryKey: detailKey(id) });
+    onSuccess: async ({ done, failed }, variables) => {
+      const {
+        action,
+        requestScopeKey,
+        requestListKey,
+        requestSourceMode,
+        requestConnectionId,
+        requestConnectionKey
+      } = variables;
+      const sameScope = () => scopeKeyRef.current === requestScopeKey;
+      const requestDetailKey = (id: string) =>
+        [...remoteMailboxKeys.message(requestConnectionId, id), requestConnectionKey] as const;
+      const partialMessage = isZh
+        ? `已完成 ${done.size} 封，另有 ${failed.length} 封未完成，请重试`
+        : `${done.size} completed. Retry the ${failed.length} remaining messages.`;
+
+      if (action === 'delete') {
+        if (sameScope()) {
+          if (done.size > 0) {
+            setCheckedIds((prev) => new Set([...prev].filter((id) => !done.has(id))));
+          }
+          if (failed.length > 0) {
+            // 部分失败时保留确认弹窗并直接收敛为未完成项，不先关窗再延迟突弹
+            setPendingDeleteIds(failed);
+            setDeleteRetryNotice(partialMessage);
+            toast.error(partialMessage);
+            if (done.size > 0) {
+              await runDeleteRowsEffect(Array.from(done), {
+                scope: mailListRef.current,
+                waitForModalExit: false
+              });
+            }
+          } else {
+            // 全部删除成功才关闭确认弹窗并播行级消散动效
+            setDeleteRetryNotice(null);
+            setPendingDeleteIds(null);
+            if (done.size > 0) {
+              await runDeleteRowsEffect(Array.from(done), { scope: mailListRef.current });
+            }
+            if (sameScope() && done.size > 0) {
+              toast.success(
+                done.size === 1
+                  ? text.placeholders.deleteLocalCopyDone
+                  : isZh
+                    ? `已删除 ${done.size} 封本地副本`
+                    : `Deleted ${done.size} local copies`
+              );
+            }
+          }
+          if (done.size > 0 && sameScope() && selectedIdRef.current && done.has(selectedIdRef.current)) {
+            setSelectedId(null);
+            onMobileStageChange('list');
+          }
+        }
+        if (done.size > 0) {
+          void queryClient.invalidateQueries({ queryKey: requestListKey });
+          if (requestSourceMode === 'imported') {
+            for (const id of done) {
+              queryClient.removeQueries({ queryKey: requestDetailKey(id) });
+            }
+          }
+        }
+        return;
+      }
+
+      if (sameScope()) {
+        if (done.size > 0) {
+          setCheckedIds((prev) => new Set([...prev].filter((id) => !done.has(id))));
+        }
+        if (failed.length > 0) {
+          toast.error(partialMessage);
+        } else if (done.size > 0) {
+          toast.success(isZh ? `已将 ${done.size} 封邮件标为已读` : `Marked ${done.size} as read`);
+        }
+      }
+      if (done.size > 0) {
+        void queryClient.invalidateQueries({ queryKey: requestListKey });
+        if (requestSourceMode === 'imported') {
+          for (const id of done) {
+            void queryClient.invalidateQueries({ queryKey: requestDetailKey(id) });
+          }
+        }
+      }
+    },
+    onError: (err, variables) => {
+      if (scopeKeyRef.current === variables.requestScopeKey) {
+        toast.error(err.message);
       }
     }
   });
@@ -333,28 +434,14 @@ export function ConnectionMessagePanel({
   function submitBatch(action: 'read' | 'delete', ids: string[]) {
     if (batch.isPending || !ids.length || ids.length > REMOTE_BATCH_MAX) return;
     if (action === 'read' ? !canMarkRead : !canManage || sourceMode !== 'imported') return;
-    batch.mutate({ action, ids }, {
-      onSuccess: ({ done, failed }) => {
-        setCheckedIds((prev) => new Set([...prev].filter((id) => !done.has(id))));
-        if (action === 'delete') {
-          setPendingDeleteIds(failed.length ? failed : null);
-          if (selectedId && done.has(selectedId)) {
-            setSelectedId(null);
-            onMobileStageChange('list');
-          }
-        }
-        if (failed.length) {
-          toast.error(isZh
-            ? `已完成 ${done.size} 封，另有 ${failed.length} 封未完成，请重试`
-            : `${done.size} completed. Retry the ${failed.length} remaining messages.`);
-        } else if (action === 'delete') {
-          toast.success(done.size === 1 ? text.placeholders.deleteLocalCopyDone
-            : isZh ? `已删除 ${done.size} 封本地副本` : `Deleted ${done.size} local copies`);
-        } else {
-          toast.success(isZh ? `已将 ${done.size} 封邮件标为已读` : `Marked ${done.size} as read`);
-        }
-      },
-      onError: (err) => toast.error(err.message)
+    batch.mutate({
+      action,
+      ids,
+      requestScopeKey: scopeKey,
+      requestListKey: listKey,
+      requestSourceMode: sourceMode,
+      requestConnectionId: connection.id,
+      requestConnectionKey: connectionKey
     });
   }
 
@@ -559,7 +646,10 @@ export function ConnectionMessagePanel({
             ? remoteMessageAttachmentsZipUrl(family, connection.id, importedDetail.id)
             : undefined
         }
-        onDelete={canManage ? () => setPendingDeleteIds([importedDetail.id]) : undefined}
+        onDelete={canManage ? () => {
+          setDeleteRetryNotice(null);
+          setPendingDeleteIds([importedDetail.id]);
+        } : undefined}
         deleteTitle={text.placeholders.deleteLocalCopy}
         deleteDisabled={batch.isPending}
         emptyBodyLabel={rm.noBody}
@@ -750,7 +840,10 @@ export function ConnectionMessagePanel({
                   type="button"
                   className="remote-mail-bulk-btn is-danger"
                   disabled={batch.isPending || overLimit}
-                  onClick={() => setPendingDeleteIds(visibleIds)}
+                  onClick={() => {
+                    setDeleteRetryNotice(null);
+                    setPendingDeleteIds(visibleIds);
+                  }}
                 >
                   <Trash2 size={13} aria-hidden="true" />
                   <span>{text.common.delete}</span>
@@ -773,6 +866,7 @@ export function ConnectionMessagePanel({
           ) : (
             /* 统一采用与域名邮箱一致的紧凑两行条形列表（仅左侧多一枚轻量复选框） */
             <div
+              ref={mailListRef}
               className="mail-list inbox-scroll-list"
               role="list"
               onScroll={handleListScroll}
@@ -799,6 +893,7 @@ export function ConnectionMessagePanel({
                 return (
                   <div
                     key={id}
+                    data-row-key={isLive ? undefined : id}
                     className={`mail-row mail-row-remote ${isActive ? 'mail-row-active' : ''} ${isChecked ? 'is-checked' : ''}`}
                     role="listitem"
                   >
@@ -910,13 +1005,21 @@ export function ConnectionMessagePanel({
         cancelText={text.common.cancel}
         danger
         confirmLoading={batch.isPending}
-        onCancel={() => setPendingDeleteIds(null)}
+        onCancel={() => {
+          if (batch.isPending) return;
+          setPendingDeleteIds(null);
+          setDeleteRetryNotice(null);
+        }}
         onConfirm={() => {
           if (pendingDeleteIds && pendingDeleteIds.length > 0) {
             submitBatch('delete', pendingDeleteIds);
           }
         }}
-      />
+      >
+        {deleteRetryNotice ? (
+          <p className="field-error m-0" role="alert">{deleteRetryNotice}</p>
+        ) : null}
+      </ConfirmModal>
     </section>
   );
 }

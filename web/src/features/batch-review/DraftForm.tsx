@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { ArrowLeft, ListChecks, Mail, X } from 'lucide-react';
-import { IconButton, SegmentedTabs } from '../../components/shared';
-import { Button, Input, Panel } from '../../components/ui';
+import { IconButton, InfoTip, SegmentedTabs } from '../../components/shared';
+import { Badge, Button, Input, Panel } from '../../components/ui';
 import { useDirtyNavigationGuard } from '../../hooks/useDirtyNavigationGuard';
 import { createDraft, isRejection } from './api';
 import { MailboxPicker } from './MailboxPicker';
@@ -73,7 +73,7 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="batch-detail-bar">
         <Button
           variant="ghost"
           size="sm"
@@ -94,8 +94,17 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
       </div>
       <fieldset disabled={save.isPending} className="grid min-w-0 gap-4">
         <Panel className="grid min-w-0 gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold">{t('核对条件', 'Review criteria')}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+            <div className="title-with-help">
+              <h2 className="font-semibold">{t('核对条件', 'Review criteria')}</h2>
+              <InfoTip
+                label={t('核对模式说明', 'Mode details')}
+                text={t(
+                  '精准核对：核对本轮指定通知，预期值全留空时需人工确认，补充轮可回查至首次开轮。\n快速收信：仅等待该地址本轮启动后符合条件的新信，不做跨轮回查。',
+                  'Precise: verify a specific notification; all-blank expected values require manual confirmation and follow-ups can look back to the first start.\nQuick: wait only for new matching mail received after each address starts.'
+                )}
+              />
+            </div>
             <SegmentedTabs<Mode>
               size="sm"
               variant="solid"
@@ -108,28 +117,32 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
               ]}
             />
           </div>
-          <p className="text-sm text-[var(--muted)]">
+          <p className="batch-notice-inset m-0">
             {mode === 'precise'
               ? t(
-                  '核对本轮指定通知。预期值全部留空也能启动，届时需要人工确认。',
-                  'Verify a specific notification. Leave all expected values blank to start with manual confirmation.'
+                  '核对本轮指定通知；预期值全留空也能启动，届时需要人工确认。',
+                  'Verify a specific notification. Blank expected values start with manual confirmation.'
                 )
               : t(
-                  '只等该地址本轮启动后符合条件的新信，无法确认是否属于某次业务。',
-                  'Wait for matching mail received after each address starts. This cannot verify a specific event.'
+                  '只等待该地址本轮启动后符合条件的新信，不校验是否属于特定业务。',
+                  'Wait only for matching mail received after each address starts.'
                 )}
           </p>
-          <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
-            <label className="grid min-w-0 gap-1">
-              {t('任务名称', 'Task name')}
+          <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_12.5rem]">
+            <label className="grid min-w-0 gap-1.5">
+              <span className="text-xs font-medium text-[var(--muted)]">
+                {t('任务名称', 'Task name')}
+              </span>
               <Input
                 aria-label={t('任务名称', 'Task name')}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
-            <label className="grid min-w-0 gap-1">
-              {t('时长（分钟）', 'Duration (minutes)')}
+            <label className="grid min-w-0 gap-1.5">
+              <span className="text-xs font-medium text-[var(--muted)]">
+                {t('时长（分钟）', 'Duration (minutes)')}
+              </span>
               <Input
                 type="number"
                 min={1}
@@ -145,8 +158,8 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
           </div>
           <div className="grid min-w-0 gap-3 sm:grid-cols-3">
             {(['sender', 'subject', 'contains'] as const).map((key) => (
-              <label key={key} className="grid min-w-0 gap-1">
-                {labels[key]}
+              <label key={key} className="grid min-w-0 gap-1.5">
+                <span className="text-xs font-medium text-[var(--muted)]">{labels[key]}</span>
                 <Input
                   aria-label={labels[key]}
                   value={conditions[key]}
@@ -161,11 +174,14 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
             ))}
           </div>
         </Panel>
-        <Panel className="grid min-w-0 gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold">
-              {t('域名邮箱清单', 'Domain mailboxes')} · {targets.length}
-            </h2>
+        <Panel className="grid min-w-0 gap-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-semibold">{t('域名邮箱清单', 'Domain mailboxes')}</h2>
+              <Badge size="sm" variant="secondary" className="font-mono tabular-nums">
+                {targets.length}
+              </Badge>
+            </div>
             <Button
               variant="secondary"
               size="sm"
@@ -180,17 +196,20 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
             <MailboxPicker userId={userId} selected={selected} onChange={setSelected} />
           )}
           {selected.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>
-                {t('已选', 'Selected')} {selected.length}
+            <div className="batch-notice-inset flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-[var(--foreground)]">
+                {t('已选', 'Selected')}{' '}
+                <span className="font-mono tabular-nums">{selected.length}</span>
               </span>
               <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
                 {t('取消全部选择', 'Clear selection')}
               </Button>
             </div>
           )}
-          <label className="grid min-w-0 gap-1">
-            <span>{t('粘贴清单', 'Paste list')}</span>
+          <label className="grid min-w-0 gap-1.5">
+            <span className="text-xs font-medium text-[var(--foreground)]">
+              {t('粘贴清单', 'Paste list')}
+            </span>
             <span className="text-xs text-[var(--muted)]">
               {selected.length
                 ? t(
@@ -203,7 +222,7 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
                   )}
             </span>
             <textarea
-              className="ui-input ui-input-md min-h-24 resize-y"
+              className="ui-input ui-input-md mono-input min-h-24 resize-y"
               aria-label={t('粘贴清单', 'Paste list')}
               spellCheck={false}
               value={sheet}
@@ -214,7 +233,7 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
           {mode === 'precise' &&
             targets.some((row) => row.expected) &&
             targets.some((row) => !row.expected) && (
-              <p className="text-xs text-[var(--muted)]">
+              <p className="batch-notice-inset m-0">
                 {t(
                   '已填写部分预期值。未填预期值的地址不能启动，可在预览后补齐。',
                   'Some expected values are missing. Add them in the preview before starting those addresses.'
@@ -222,7 +241,10 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
               </p>
             )}
           {!!issues.length && (
-            <ul role="alert" className="max-h-36 overflow-y-auto text-xs text-[var(--bad)]">
+            <ul
+              role="alert"
+              className="batch-alert-banner m-0 grid max-h-36 list-none gap-1 overflow-y-auto"
+            >
               {issues.map(({ line, type }) => (
                 <li key={line}>
                   {t(`第 ${line} 行`, `Line ${line}`)} · {problems[type]}
@@ -231,28 +253,41 @@ export function DraftForm({ userId, initialEmails, onCreated, onBack }: Props) {
             </ul>
           )}
           {!!targets.length && (
-            <ul className="max-h-60 divide-y divide-[var(--border)] overflow-y-auto">
+            <ul className="batch-draft-preview-list divide-y divide-[var(--border)]">
               {targets.map(({ email, expected }) => (
-                <li className="flex flex-wrap items-center gap-2 py-2" key={email}>
-                  <span className="min-w-0 flex-1 basis-36">{email}</span>
-                  <span className="min-w-0 text-xs text-[var(--muted)]">
-                    {expected || t('未填预期值', 'No expected value')}
+                <li
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                  key={email}
+                >
+                  <span className="min-w-0 flex-1 basis-40 truncate font-mono text-xs font-medium text-[var(--foreground)]">
+                    {email}
                   </span>
-                  {selected.length > 0 && (
-                    <IconButton
-                      title={`${t('取消选择', 'Deselect')} ${email}`}
-                      onClick={() => setSelected(selected.filter((item) => item !== email))}
-                    >
-                      <X size={14} />
-                    </IconButton>
-                  )}
+                  <span className="flex items-center gap-2">
+                    {expected ? (
+                      <Badge size="sm" variant="outline" className="font-mono">
+                        {expected}
+                      </Badge>
+                    ) : (
+                      <span className="text-xs text-[var(--muted)]">
+                        {t('未填预期值', 'No expected value')}
+                      </span>
+                    )}
+                    {selected.length > 0 && (
+                      <IconButton
+                        title={`${t('取消选择', 'Deselect')} ${email}`}
+                        onClick={() => setSelected(selected.filter((item) => item !== email))}
+                      >
+                        <X size={14} />
+                      </IconButton>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
           )}
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border)] pt-3">
             {save.error && (
-              <span role="alert" className="min-w-0 flex-1 text-[var(--bad)]">
+              <span role="alert" className="batch-alert-banner min-w-0 flex-1">
                 {writeError(save.error)}
               </span>
             )}

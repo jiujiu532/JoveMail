@@ -1,4 +1,4 @@
-import { Calendar, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, List, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Calendar, ChevronDown, ChevronLeft, ChevronRight, Clock, List, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatLocalDate, parseLocalDate } from '../../lib/dateRange';
 import { cn } from '../../lib/utils';
@@ -910,7 +910,7 @@ export function DateTimePicker({
                   aria-label={copy.incHour}
                   onClick={() => applyHour(draftHour + 1)}
                 >
-                  <ChevronUp size={10} aria-hidden="true" />
+                  <ArrowUp size={10} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -918,7 +918,7 @@ export function DateTimePicker({
                   aria-label={copy.decHour}
                   onClick={() => applyHour(draftHour - 1)}
                 >
-                  <ChevronDown size={10} aria-hidden="true" />
+                  <ArrowDown size={10} aria-hidden="true" />
                 </button>
               </span>
             </div>
@@ -955,7 +955,7 @@ export function DateTimePicker({
                   aria-label={copy.incMinute}
                   onClick={() => applyMinute(draftMinute + 1)}
                 >
-                  <ChevronUp size={10} aria-hidden="true" />
+                  <ArrowUp size={10} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -963,7 +963,7 @@ export function DateTimePicker({
                   aria-label={copy.decMinute}
                   onClick={() => applyMinute(draftMinute - 1)}
                 >
-                  <ChevronDown size={10} aria-hidden="true" />
+                  <ArrowDown size={10} aria-hidden="true" />
                 </button>
               </span>
             </div>

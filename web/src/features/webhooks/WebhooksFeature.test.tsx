@@ -11,7 +11,7 @@ import { WebhookDeliveriesDialog } from './components/WebhookDeliveriesDialog';
 import { testWebhook } from './queries';
 import type { WebhookEndpointDTO } from './types';
 
-vi.mock('sonner', () => ({ toast: { message: vi.fn(), success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { message: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 
 const endpoint: WebhookEndpointDTO = {
   id: 15, name: 'Updates', enabled: true, events: ['message.received'], scope: 'all',
@@ -36,6 +36,7 @@ describe('Webhook test deliveries', () => {
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockReset();
     vi.clearAllMocks();
+    window.location.hash = '';
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -47,6 +48,7 @@ describe('Webhook test deliveries', () => {
     act(() => root.unmount());
     client.clear();
     container.remove();
+    window.location.hash = '';
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -112,6 +114,9 @@ describe('Webhook test deliveries', () => {
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledTimes(1);
     expect(container.textContent).not.toContain('untrusted');
+    expect(container.querySelector('.table-summary-strip')).toBeNull();
+    expect(container.querySelectorAll('.external-stat-pill')).toHaveLength(0);
+    expect(container.textContent).not.toContain('Consecutive failures');
     expect(container.textContent).not.toContain('No current failures');
     expect(container.textContent).toContain(enUS.common.retry);
     await act(async () => button('.empty-state-action button').click());
@@ -136,7 +141,11 @@ describe('Webhook test deliveries', () => {
       .mockResolvedValueOnce(history('succeeded'))
       .mockResolvedValueOnce(page(endpoint));
     await render(<WebhooksFeature />);
-    expect(container.textContent).toContain('1 affected');
+    const initialFailurePill = Array.from(container.querySelectorAll<HTMLElement>('.external-stat-pill'))
+      .find((pill) => pill.textContent?.includes('Consecutive failures'));
+    expect(initialFailurePill?.textContent).toContain('1');
+    expect(initialFailurePill?.textContent).toContain('1 affected');
+    expect(initialFailurePill?.querySelector('.external-stat-bar.is-bad')).toBeTruthy();
     await act(async () => button(`button[title="${enUS.webhooks.test}"]`).click());
     await settle();
     expect(vi.mocked(toast.message).mock.calls[0][1]?.action).toMatchObject({ label: enUS.webhooks.deliveries });
@@ -150,7 +159,11 @@ describe('Webhook test deliveries', () => {
     expect(document.body.textContent).toContain(enUS.webhooks.deliveryStatus.failed);
     await act(async () => button(`.automation-log-modal button[title="${enUS.common.close}"]`).click());
     await settle();
-    expect(container.textContent).toContain('No current failures on this page');
+    const recoveredFailurePill = Array.from(container.querySelectorAll<HTMLElement>('.external-stat-pill'))
+      .find((pill) => pill.textContent?.includes('Consecutive failures'));
+    expect(recoveredFailurePill?.textContent).toBe('Consecutive failures0');
+    expect(recoveredFailurePill?.getAttribute('title')).toBe('No current failures on this page');
+    expect(recoveredFailurePill?.querySelector('.external-stat-bar.is-neutral')).toBeTruthy();
     expect(container.textContent).not.toContain('1 affected');
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/test'))).toHaveLength(1);
   });
@@ -233,5 +246,218 @@ describe('Webhook test deliveries', () => {
     expect(document.body.textContent).not.toContain('HTTP 503');
     await advance(15000);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('renders the 2-row quadrant toolbar with read-only stat pills, bulk dock separator, and clears selection on filter/reset/pagination', async () => {
+    useAppStore.setState({ language: 'zh-CN' });
+    const items: WebhookEndpointDTO[] = [
+      { ...endpoint, id: 15, name: 'Orders', url: 'https://notify.example.test/orders', enabled: true, scope: 'all', failure_count: 2 },
+      { ...endpoint, id: 16, name: 'Domain Hook', url: 'https://notify.example.test/domains', enabled: false, disabled_at: '2026-01-01T10:00:00Z', scope: 'domain', domain_id: 3, failure_count: 0 },
+      { ...endpoint, id: 17, name: 'Mailbox Hook', url: 'https://notify.example.test/mailboxes', enabled: true, scope: 'mailbox', mailbox_id: 9, failure_count: 0 }
+    ];
+    fetchMock
+      .mockResolvedValueOnce(success({ items, total: 12, page: 1, total_pages: 2 }))
+      .mockResolvedValueOnce(success({ items: [items[0]], total: 12, page: 2, total_pages: 2 }))
+      .mockResolvedValueOnce(success({ items, total: 12, page: 1, total_pages: 1 }));
+
+    await render(<WebhooksFeature />);
+
+    // 顶部 4 张大卡片已移除，改用四象限双行工具栏
+    expect(container.querySelector('.table-summary-strip')).toBeNull();
+    const toolbar = container.querySelector('.console-list-toolbar.is-quadrant');
+    expect(toolbar).toBeTruthy();
+
+    // Row 2 左只读统计胶囊与 Row 2 右维护控件
+    const row2 = toolbar!.querySelector('.external-toolbar-row-secondary')!;
+    expect(row2).toBeTruthy();
+    expect(row2.querySelectorAll('.external-stat-pill button')).toHaveLength(0);
+    const pills = Array.from(row2.querySelectorAll<HTMLElement>('.external-stat-pill'));
+    expect(pills.map((el) => el.textContent?.trim())).toEqual([
+      '全部12',
+      '启用2',
+      '连续失败2(1 异常)',
+      '全域1'
+    ]);
+    expect(pills[1].getAttribute('title')).toBe('已停用 1 个');
+    expect(pills[2].querySelector('.external-stat-bar.is-bad')).toBeTruthy();
+    expect(pills[3].getAttribute('title')).toBe('域 1 · 箱 1');
+    const maint = row2.querySelector('.external-toolbar-maint')!;
+    expect(maint.querySelector('.data-table-view-trigger')).toBeTruthy();
+    expect(maint.querySelector(`button[title="${zhCN.common.refresh}"]`)).toBeTruthy();
+
+    // 勾选后浮条在「发送测试」和「删除」间包含分隔线
+    const getFirstRowCheckbox = () =>
+      container.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!;
+    await act(async () => {
+      getFirstRowCheckbox().click();
+    });
+    const dockActions = container.querySelector('.bulk-dock-actions');
+    expect(dockActions).toBeTruthy();
+    const dockChildren = Array.from(dockActions!.children);
+    const testBtnIdx = dockChildren.findIndex((el) => el.textContent?.includes('发送测试'));
+    const deleteBtnIdx = dockChildren.findIndex((el) => el.textContent?.includes(zhCN.common.delete));
+    expect(testBtnIdx).toBeGreaterThanOrEqual(0);
+    expect(deleteBtnIdx).toBe(testBtnIdx + 2);
+    expect(dockChildren[testBtnIdx + 1].classList.contains('bulk-dock-sep')).toBe(true);
+
+    // 搜索关键词变化清空勾选并展示匹配提示
+    const searchInput = container.querySelector<HTMLInputElement>('.console-list-toolbar-search input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, 'Orders');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+    expect(row2.querySelector('.external-toolbar-match-meta')?.textContent?.trim()).toBe('已匹配 1 / 3');
+
+    // 再次勾选后点击重置，清空筛选与勾选
+    await act(async () => {
+      getFirstRowCheckbox().click();
+    });
+    expect(container.querySelector('.bulk-dock')).toBeTruthy();
+    await act(async () => {
+      button('.console-toolbar-reset').click();
+    });
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+    expect(row2.querySelector('.external-toolbar-match-meta')).toBeNull();
+
+    // 再次勾选后切换状态下拉，清空勾选
+    await act(async () => {
+      getFirstRowCheckbox().click();
+    });
+    expect(container.querySelector('.bulk-dock')).toBeTruthy();
+    await act(async () => {
+      button('.console-toolbar-select button').click();
+    });
+    const enabledOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      .find((option) => option.textContent?.includes('启用'));
+    expect(enabledOption).toBeTruthy();
+    await act(async () => {
+      enabledOption!.click();
+    });
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+
+    // 重置回全部后勾选并翻页，清空勾选
+    await act(async () => {
+      button('.console-toolbar-reset').click();
+    });
+    await act(async () => {
+      getFirstRowCheckbox().click();
+    });
+    expect(container.querySelector('.bulk-dock')).toBeTruthy();
+    const page2Btn = Array.from(container.querySelectorAll<HTMLButtonElement>('.pagination-page'))
+      .find((btn) => btn.textContent?.trim() === '2');
+    expect(page2Btn).toBeTruthy();
+    await act(async () => {
+      page2Btn!.click();
+    });
+    await settle();
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+
+    // 再次勾选后修改每页条数，清空勾选
+    await act(async () => {
+      getFirstRowCheckbox().click();
+    });
+    expect(container.querySelector('.bulk-dock')).toBeTruthy();
+    await act(async () => {
+      button('.pagination-page-size-select button').click();
+    });
+    const perPage20Option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      .find((option) => option.textContent?.trim() === '20');
+    expect(perPage20Option).toBeTruthy();
+    await act(async () => {
+      perPage20Option!.click();
+    });
+    await settle();
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+  });
+
+  it('renders a centered, non-overflowing empty stage without duplicate create button and with unclipped headers when no webhooks exist', async () => {
+    useAppStore.setState({ language: 'zh-CN' });
+    fetchMock.mockResolvedValueOnce(success({ items: [], total: 0, page: 1, total_pages: 1 }));
+
+    await render(<WebhooksFeature />);
+
+    const shell = container.querySelector('.data-table-shell');
+    expect(shell?.classList.contains('data-table-shell-empty')).toBe(true);
+    const table = container.querySelector('table.data-table');
+    expect(table?.classList.contains('data-table-empty')).toBe(true);
+    // 空态禁用右侧粘滞操作列并去掉宽列 minWidth，防止表头溢出裁切与横向滚动条
+    expect(table?.classList.contains('data-table-sticky-last')).toBe(false);
+    const headers = Array.from(container.querySelectorAll<HTMLTableCellElement>('thead th'));
+    expect(headers.map((th) => th.textContent?.trim())).toContain('创建时间');
+    expect(headers.map((th) => th.textContent?.trim())).toContain('签名密钥');
+    expect(headers.every((th) => !th.style.minWidth)).toBe(true);
+
+    const stage = container.querySelector('.data-table-empty-stage');
+    expect(stage).toBeTruthy();
+    expect(stage?.textContent).toContain(zhCN.webhooks.empty);
+    expect(stage?.textContent).toContain(zhCN.webhooks.emptyDesc);
+
+    // 工具栏右上角已有创建按钮，空态不再重复渲染新建 CTA
+    expect(stage?.querySelector('.empty-state-action')).toBeNull();
+    const createInToolbar = Array.from(container.querySelectorAll<HTMLButtonElement>('.console-list-toolbar-right button')).find(
+      (btn) => btn.textContent?.includes(zhCN.webhooks.createButton)
+    );
+    expect(createInToolbar).toBeTruthy();
+    await act(async () => {
+      createInToolbar!.click();
+    });
+    expect(document.body.textContent).toContain(zhCN.webhooks.createTitle);
+  });
+
+  it('shows error toast, preserves selection, and disables row actions when bulk delete fails for all selected endpoints', async () => {
+    useAppStore.setState({ language: 'zh-CN' });
+    const items: WebhookEndpointDTO[] = [
+      { ...endpoint, id: 15, name: 'Orders', url: 'https://notify.example.test/orders' },
+      { ...endpoint, id: 16, name: 'Alerts', url: 'https://notify.example.test/alerts' }
+    ];
+    let rejectFirstDelete!: (value: Response) => void;
+    fetchMock
+      .mockResolvedValueOnce(success({ items, total: 2, page: 1, total_pages: 1 }))
+      .mockImplementationOnce(() => new Promise((resolve) => { rejectFirstDelete = resolve; }))
+      .mockResolvedValueOnce(Response.json({ success: false, error: 'delete failed' }, { status: 500 }))
+      .mockResolvedValueOnce(success({ items, total: 2, page: 1, total_pages: 1 }));
+
+    await render(<WebhooksFeature />);
+
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('tbody input[type="checkbox"]'));
+    await act(async () => {
+      checkboxes[0].click();
+      checkboxes[1].click();
+    });
+    expect(container.querySelector('.bulk-dock-count-num')?.textContent).toBe('2');
+
+    // 点击批量删除并确认
+    const bulkDeleteBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.bulk-dock-btn'))
+      .find((btn) => btn.classList.contains('is-danger'))!;
+    await act(async () => bulkDeleteBtn.click());
+    await settle();
+
+    const confirmBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'))
+      .find((btn) => btn.textContent === zhCN.common.delete)!;
+    await act(async () => confirmBtn.click());
+    await settle();
+
+    // 批量删除进行中（bulkBusy）：行的编辑、轮换密钥、删除按钮均被禁用
+    const firstRow = container.querySelector<HTMLTableRowElement>('tbody tr[data-row-key="15"]')!;
+    expect(firstRow.querySelector<HTMLButtonElement>(`button[title="${zhCN.webhooks.edit}"]`)?.disabled).toBe(true);
+    expect(firstRow.querySelector<HTMLButtonElement>(`button[title="${zhCN.webhooks.rotateSecret}"]`)?.disabled).toBe(true);
+    expect(firstRow.querySelector<HTMLButtonElement>(`button[title="${zhCN.webhooks.delete}"]`)?.disabled).toBe(true);
+
+    // 全部删除请求失败后：弹出错误 toast 且保留勾选态
+    await act(async () => {
+      rejectFirstDelete(Response.json({ success: false, error: 'delete failed' }, { status: 500 }));
+    });
+    await settle();
+    await settle();
+
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
+    expect(container.querySelector('.bulk-dock')).toBeTruthy();
+    expect(container.querySelector('.bulk-dock-count-num')?.textContent).toBe('2');
+    const checkedAfter = Array.from(container.querySelectorAll<HTMLInputElement>('tbody input[type="checkbox"]'))
+      .filter((input) => input.checked);
+    expect(checkedAfter).toHaveLength(2);
   });
 });

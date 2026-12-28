@@ -1,4 +1,4 @@
-export type CDKCodeType = 'balance' | 'plan' | 'addon';
+export type CDKCodeType = 'balance' | 'plan';
 export type CDKStatus = 'active' | 'void';
 
 export type CDKRedemptionDTO = {

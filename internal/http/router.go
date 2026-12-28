@@ -77,13 +77,14 @@ type Handler struct {
 	RemoteRefreshLocks *remotesync.RefreshCoordinator
 
 	rateLimiterOnce sync.Once
+	importStartMu   sync.Mutex
+	importCancelMu  sync.Mutex
+	importCancels   map[uint]context.CancelFunc
 	// remoteSyncRunnerHook is an optional same-package test hook to inject
 	// provider/runner failures without real network I/O.
 	remoteSyncRunnerHook func(*remotesync.Runner)
-	// autoAuthExtractHook overrides ExtractGraphRefreshToken in tests.
-	autoAuthExtractHook func(ctx context.Context, email, password string, opts remotesync.ExtractGraphOptions) (remotesync.ExtractGraphTokenResult, error)
-	// autoAuthSkipRefreshTest skips post-extract RefreshAccessToken validation (unit tests).
-	autoAuthSkipRefreshTest bool
+	// remoteImportSyncFunc 为同包测试钩子，用于覆盖后台导入验活拉信调用。
+	remoteImportSyncFunc func(ctx context.Context, connID, ownerID uint) (remotesync.Result, error)
 
 	publicStatsMu       sync.Mutex
 	publicStatsCached   gin.H
@@ -218,6 +219,9 @@ func NewRouter(h *Handler) *gin.Engine {
 	shareLinkGroup := api.Group("", h.perAPIRateLimit(0.5, 5))
 	shareLinkGroup.POST("/share-links", h.createShareLink)
 	shareLinkGroup.GET("/share-links", h.listShareLinks)
+	shareLinkGroup.POST("/share-links/bulk-create", h.bulkCreateShareLinks)
+	shareLinkGroup.POST("/share-links/bulk-delete", h.bulkDeleteShareLinks)
+	shareLinkGroup.POST("/share-links/reveal", h.revealShareLinks)
 	shareLinkGroup.GET("/share-links/:id", h.getShareLink)
 	shareLinkGroup.PATCH("/share-links/:id", h.patchShareLink)
 	shareLinkGroup.DELETE("/share-links/:id", h.deleteShareLink)
@@ -247,18 +251,21 @@ func NewRouter(h *Handler) *gin.Engine {
 	extGroup.POST("/remote-connections/batch", h.batchImportRemoteConnections)
 	extGroup.POST("/remote-connections/bulk-sync", h.bulkSyncRemoteConnections)
 	extGroup.POST("/remote-connections/bulk-delete", h.bulkDeleteRemoteConnections)
+	extGroup.POST("/remote-connections/bulk-meta", h.bulkPatchRemoteConnectionMeta)
 	extGroup.POST("/remote-connections/export/verify", h.verifyRemoteExportPassword)
 	extGroup.POST("/remote-connections/export-selected", h.exportSelectedRemoteConnections)
+	extGroup.POST("/remote-connections/import-jobs", h.createRemoteImportJob)
+	extGroup.GET("/remote-connections/import-jobs", h.listRemoteImportJobs)
+	extGroup.GET("/remote-connections/import-jobs/:id", h.getRemoteImportJob)
+	extGroup.POST("/remote-connections/import-jobs/:id/stop", h.stopRemoteImportJob)
+	extGroup.GET("/remote-connections/import-jobs/:id/stream", h.streamRemoteImportJob)
+	extGroup.GET("/remote-connections/import-logs", h.listRemoteImportLogs)
 	extGroup.POST("/remote-connections/refresh-jobs", h.createRemoteRefreshJob)
 	extGroup.GET("/remote-connections/refresh-jobs", h.listRemoteRefreshJobs)
 	extGroup.GET("/remote-connections/refresh-jobs/:id", h.getRemoteRefreshJob)
 	extGroup.POST("/remote-connections/refresh-jobs/:id/stop", h.stopRemoteRefreshJob)
 	extGroup.GET("/remote-connections/refresh-jobs/:id/stream", h.streamRemoteRefreshJob)
 	extGroup.GET("/remote-connections/refresh-logs", h.listRemoteRefreshLogs)
-	extGroup.POST("/remote-connections/auto-auth-jobs", h.createRemoteAutoAuthJob)
-	extGroup.GET("/remote-connections/auto-auth-jobs", h.listRemoteAutoAuthJobs)
-	extGroup.GET("/remote-connections/auto-auth-jobs/:id", h.getRemoteAutoAuthJob)
-	extGroup.POST("/remote-connections/auto-auth-jobs/:id/stop", h.stopRemoteAutoAuthJob)
 	extGroup.PATCH("/remote-connections/:id", h.patchRemoteConnectionMeta)
 	extGroup.DELETE("/remote-connections/:id", h.deleteRemoteConnection)
 	extGroup.POST("/remote-connections/:id/sync", h.syncRemoteConnection)
@@ -314,6 +321,8 @@ func NewRouter(h *Handler) *gin.Engine {
 	billingGroup.GET("/billing/orders", h.listBillingOrders)
 	billingGroup.GET("/billing/balance", h.getBillingBalance)
 	billingGroup.POST("/billing/manual-claim", h.createManualClaim)
+	// 统一账单流水支持搜索、筛选与分页交互，采用与 authAPI 列表读接口一致的限流额度避免正常操作触发 429。
+	api.GET("/billing/timeline", h.perAPIRateLimit(2, 10), h.getBillingTimeline)
 
 	adminGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminSessionMiddleware())
 	h.registerWalletRoutes(billingGroup, adminGroup)

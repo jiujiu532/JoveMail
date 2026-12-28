@@ -1,6 +1,7 @@
 package extractor
 
 import (
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -29,6 +30,44 @@ const (
 	TargetText    TargetField = "text"
 	TargetHTML    TargetField = "html"
 )
+
+// ParseTargetFields 解析数据库中存储的目标字段，同时兼容逗号分隔与历史 JSON 字符串数组格式。
+func ParseTargetFields(raw string) []TargetField {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var parts []string
+	parsedJSON := false
+	if strings.HasPrefix(trimmed, "[") {
+		var arr []string
+		if err := json.Unmarshal([]byte(trimmed), &arr); err == nil {
+			parts = arr
+			parsedJSON = true
+		}
+	}
+	if !parsedJSON {
+		parts = strings.Split(trimmed, ",")
+	}
+	out := make([]TargetField, 0, len(parts))
+	seen := make(map[TargetField]bool, len(parts))
+	for _, part := range parts {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		field := TargetField(p)
+		if seen[field] {
+			continue
+		}
+		seen[field] = true
+		out = append(out, field)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 type ResultMode string
 

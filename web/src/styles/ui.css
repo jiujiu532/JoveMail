@@ -92,6 +92,37 @@
   border-color: color-mix(in srgb, var(--bad) 88%, var(--foreground));
 }
 
+/* 轻危险「透红」按钮：用于清理/清空/低频重置等工具栏或辅助破坏性动作 */
+.ui-button-danger-soft {
+  border-color: color-mix(in srgb, var(--bad) 24%, var(--border));
+  background: color-mix(in srgb, var(--bad) 6%, var(--panel));
+  color: color-mix(in srgb, var(--bad) 84%, var(--foreground));
+  box-shadow: none;
+}
+
+.ui-button-danger-soft:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--bad) 44%, var(--border));
+  background: color-mix(in srgb, var(--bad) 12%, var(--panel));
+  color: color-mix(in srgb, var(--bad) 84%, var(--foreground));
+}
+
+.ui-button-danger-soft:active:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 17%, var(--panel));
+  color: color-mix(in srgb, var(--bad) 84%, var(--foreground));
+}
+
+.dark .ui-button-danger-soft:not(:disabled),
+.dark .ui-button-danger-soft:hover:not(:disabled),
+.dark .ui-button-danger-soft:active:not(:disabled) {
+  color: color-mix(in srgb, var(--bad) 82%, var(--foreground));
+}
+
+.ui-button-danger-soft:disabled {
+  border-color: var(--border);
+  background: var(--panel);
+  color: var(--muted);
+}
+
 .ui-button:hover:not(:disabled) {
   transform: translateY(-1px);
 }
@@ -124,6 +155,11 @@
 .ui-switch:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+/* 禁用态按钮扁平化，去除阴影以清晰区分可交互态 */
+.ui-button:disabled {
+  box-shadow: none;
 }
 
 .ui-button-loading {
@@ -193,14 +229,14 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 16%, transparent);
 }
 
-/* 精密物理拉伸开关（机制复刻 DawnUI 04-18 + 07-29，单阶段弹簧零回弹抖动） */
+/* 真版 04-18 双边异步蠕虫拉伸开关：left + right 双边锚定异步过渡，中段自然拉长绝不压扁 */
 .ui-switch {
-  --sw-w: 42px;
+  --sw-w: 44px;
   --sw-h: 24px;
   --sw-pad: 3px;
   --sw-knob: 18px;
   --sw-stretch: 3px;
-  --sw-travel: calc(var(--sw-w) - var(--sw-knob) - var(--sw-pad) * 2);
+  --sw-far: calc(var(--sw-w) - var(--sw-pad) - var(--sw-knob));
 
   position: relative;
   display: inline-flex;
@@ -218,12 +254,12 @@
   cursor: pointer;
   vertical-align: middle;
   transition:
-    background-color 200ms var(--ease-snap, cubic-bezier(0.4, 0, 0.2, 1)),
-    box-shadow 200ms var(--ease-snap, cubic-bezier(0.4, 0, 0.2, 1));
+    background-color 220ms var(--ease-snap, cubic-bezier(0.4, 0, 0.2, 1)),
+    box-shadow 220ms var(--ease-snap, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
 .ui-switch-md {
-  --sw-w: 42px;
+  --sw-w: 44px;
   --sw-h: 24px;
   --sw-pad: 3px;
   --sw-knob: 18px;
@@ -340,12 +376,12 @@
   transform: translateY(-50%) scale(0.5);
 }
 
-/* 滑块：单阶段 GPU transform + width 弹簧位移，杜绝多阶段反复抖动 */
+/* 滑块：双边 left + right 锚定异步拉伸，高度锁定 --sw-knob 绝不压扁 */
 .ui-switch-thumb {
   position: absolute;
   top: var(--sw-pad);
   left: var(--sw-pad);
-  width: var(--sw-knob);
+  right: var(--sw-far);
   height: var(--sw-knob);
   border-radius: 999px;
   background: #fdfbf7;
@@ -353,13 +389,13 @@
     0 1px 2px rgba(34, 26, 18, 0.22),
     0 2px 4px -1px rgba(34, 26, 18, 0.14),
     inset 0 1px 0 rgba(255, 252, 245, 0.85);
-  transform: translateX(0);
+  /* 关态（开 → 关）：left 前导边 240ms 先冲刺，right 后随边延迟 90ms 以 460ms 弹簧追回 */
   transition:
-    transform 230ms cubic-bezier(0.22, 1.18, 0.36, 1),
-    width 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 240ms cubic-bezier(0.2, 0.9, 0.3, 1) 0ms,
+    right 460ms cubic-bezier(0.34, 1.42, 0.64, 1) 90ms,
     background-color 180ms ease,
     box-shadow 180ms ease;
-  will-change: transform, width;
+  will-change: left, right;
 }
 
 .dark .ui-switch-thumb {
@@ -370,17 +406,33 @@
 }
 
 .ui-switch-checked .ui-switch-thumb {
-  transform: translateX(var(--sw-travel));
+  left: var(--sw-far);
+  right: var(--sw-pad);
+  /* 开态（关 → 开）：right 前导边 240ms 先冲刺，left 后随边延迟 90ms 以 460ms 弹簧追回 */
+  transition:
+    right 240ms cubic-bezier(0.2, 0.9, 0.3, 1) 0ms,
+    left 460ms cubic-bezier(0.34, 1.42, 0.64, 1) 90ms,
+    background-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
-/* 温和按压弹性预伸（锚定当前侧不漂移，抬手瞬间单段回弹到位） */
-.ui-switch:active:not(:disabled) .ui-switch-thumb {
-  width: calc(var(--sw-knob) + var(--sw-stretch));
+/* 按压瞬间沿前导边微探伸（与 left/right 双边锚定同轴，无 width 冲突） */
+.ui-switch:active:not(:disabled):not(.ui-switch-checked) .ui-switch-thumb {
+  right: calc(var(--sw-far) - var(--sw-stretch));
+  transition:
+    right 140ms cubic-bezier(0.2, 0.9, 0.3, 1) 0ms,
+    left 140ms ease 0ms,
+    background-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 .ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-  transform: translateX(calc(var(--sw-travel) - var(--sw-stretch)));
-  width: calc(var(--sw-knob) + var(--sw-stretch));
+  left: calc(var(--sw-far) - var(--sw-stretch));
+  transition:
+    left 140ms cubic-bezier(0.2, 0.9, 0.3, 1) 0ms,
+    right 140ms ease 0ms,
+    background-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 /* 慢保存（>300ms）轻脉动呼吸态，取代瞬间变灰闪屏 */
@@ -534,6 +586,10 @@
 }
 
 .ui-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
   min-width: 0;
   margin-bottom: 1rem;
 }
@@ -552,7 +608,16 @@
 }
 
 .ui-page-header-title {
-  font-size: 1.1rem;
+  font-size: var(--console-page-title-size, 1.25rem);
+  font-weight: var(--console-page-title-weight, 700);
+  line-height: var(--console-page-title-line-height, 1.3);
+  letter-spacing: var(--console-page-title-tracking, -0.015em);
+}
+
+h2.ui-page-header-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .ui-page-header-description {
@@ -602,6 +667,7 @@
   .ui-panel-footer,
   .ui-page-header {
     flex-direction: column;
+    align-items: stretch;
   }
 
   .ui-page-header-actions {
@@ -622,7 +688,8 @@
   .ui-switch-mark-on,
   .ui-switch-mark-off,
   .ui-switch-checked .ui-switch-thumb,
-  .ui-switch:active:not(:disabled) .ui-switch-thumb {
+  .ui-switch:active:not(:disabled):not(.ui-switch-checked) .ui-switch-thumb,
+  .ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
     transition: none;
     animation: none;
   }
@@ -632,12 +699,11 @@
     transform: none;
   }
 
-  .ui-switch:active:not(:disabled) .ui-switch-thumb,
-  .ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-    width: var(--sw-knob);
+  .ui-switch:active:not(:disabled):not(.ui-switch-checked) .ui-switch-thumb {
+    right: var(--sw-far);
   }
 
   .ui-switch-checked:active:not(:disabled) .ui-switch-thumb {
-    transform: translateX(var(--sw-travel));
+    left: var(--sw-far);
   }
 }

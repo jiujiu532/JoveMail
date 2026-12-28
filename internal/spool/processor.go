@@ -385,7 +385,7 @@ func runExtractors(tx *gorm.DB, msg models.Message) error {
 		HTML:    msg.HTMLContent,
 	}
 	for _, rule := range rules {
-		fields := parseTargetFields(rule.TargetFieldsJSON)
+		fields := extractor.ParseTargetFields(rule.TargetFieldsJSON)
 		matches, err := extractor.Evaluate(extractor.RuleInput{
 			Name:              rule.Name,
 			Label:             rule.Label,
@@ -415,22 +415,6 @@ func runExtractors(tx *gorm.DB, msg models.Message) error {
 		}
 	}
 	return nil
-}
-
-func parseTargetFields(raw string) []extractor.TargetField {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]extractor.TargetField, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, extractor.TargetField(p))
-		}
-	}
-	return out
 }
 
 func localPart(addr string) string {

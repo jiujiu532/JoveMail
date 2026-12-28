@@ -2245,6 +2245,167 @@
         "x-jovemail-auth": "cookie/session"
       }
     },
+    "/api/billing/timeline": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "统一账务时间线",
+        "description": "网页登录会话端点。合并返回当前登录用户的订单、钱包流水与按本地自然日及 API Key 自动汇总的调用扣减记录；选择 category=api_calls 时展开逐条调用扣减明细。支持按分类、状态、关键词检索与分页，并返回全量汇总指标。",
+        "operationId": "getBillingTimeline",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "分页页码。",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页数量。",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "example": 20
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "账务分类过滤：all（默认，含汇总）、orders（订单）、wallet（余额与次数变动）、api_calls（展开逐条调用扣减明细）。",
+            "schema": {
+              "enum": [
+                "all",
+                "orders",
+                "wallet",
+                "api_calls"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "状态过滤：all（默认）、pending（待支付）、manual_review（待审核）、completed（已完成或已支付）、cancelled（已取消或已过期）。",
+            "schema": {
+              "enum": [
+                "all",
+                "pending",
+                "manual_review",
+                "completed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "按订单号、套餐名、引用号、备注、API Key 名称或编号、原因、支付通道及驳回原因检索（最多 120 字符）。",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "example": "JM2026"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeBillingTimelinePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
     "/api/callbacks/payments/epay": {
       "get": {
         "tags": [
@@ -2457,7 +2618,7 @@
           "网页登录会话 API"
         ],
         "summary": "我的兑换记录",
-        "description": "网页登录会话端点。分页列出当前用户已兑换码的前缀与类型，不含完整码。",
+        "description": "网页登录会话端点。分页列出当前用户已兑换码的前缀与类型（不含完整码），支持按兑换码前缀与类型跨页筛选，并附带全部兑换记录汇总统计。",
         "operationId": "listCDKRedemptions",
         "security": [
           {
@@ -2484,6 +2645,30 @@
               "type": "integer"
             },
             "example": 20
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "按兑换码前缀搜索（最多 120 字符）。",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "example": "cdk-jovemail-"
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "按兑换码类型筛选：all（默认，全部）、balance（余额）或 plan（套餐）。",
+            "schema": {
+              "enum": [
+                "all",
+                "balance",
+                "plan"
+              ],
+              "type": "string"
+            },
+            "example": "all"
           }
         ],
         "responses": {
@@ -8331,498 +8516,6 @@
         "x-jovemail-auth": "cookie/session"
       }
     },
-    "/api/remote-connections/auto-auth-jobs": {
-      "get": {
-        "tags": [
-          "网页登录会话 API"
-        ],
-        "summary": "自动授权任务列表",
-        "description": "owner+family=outlook；不返回密文。",
-        "operationId": "listRemoteAutoAuthJobs",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "family",
-            "in": "query",
-            "required": true,
-            "description": "必须为 outlook。",
-            "schema": {
-              "$ref": "#/components/schemas/RemoteFamily"
-            },
-            "example": "outlook"
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "返回条数，默认 20，最大 100。",
-            "schema": {
-              "format": "int",
-              "type": "integer"
-            },
-            "example": 20
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeRemoteAutoAuthJobList"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "无权限",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "未找到",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "资源已失效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "请求过于频繁",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "服务器内部错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "cookie/session"
-      },
-      "post": {
-        "tags": [
-          "网页登录会话 API"
-        ],
-        "summary": "创建 Outlook 密码自动授权任务",
-        "description": "Session 管理面。query family 必须为 outlook；批量 items 最大 50；邮箱登录密码仅用于换 refresh_token，响应不回传密文/token。",
-        "operationId": "createRemoteAutoAuthJob",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "family",
-            "in": "query",
-            "required": true,
-            "description": "必须为 outlook。",
-            "schema": {
-              "$ref": "#/components/schemas/RemoteFamily"
-            },
-            "example": "outlook"
-          }
-        ],
-        "requestBody": {
-          "description": "邮箱+mailbox_password 列表；client_id/proxy_url 可选。示例不含真实 secret。",
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RemoteAutoAuthJobCreateRequest"
-              },
-              "example": {
-                "concurrency": 5,
-                "items": [
-                  {
-                    "client_id": "",
-                    "email": "user@outlook.com",
-                    "mailbox_password": "\u003credacted\u003e",
-                    "proxy_url": ""
-                  }
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "已创建",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeRemoteAutoAuthJob"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "无权限",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "未找到",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "资源已失效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "请求过于频繁",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "服务器内部错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "cookie/session"
-      }
-    },
-    "/api/remote-connections/auto-auth-jobs/{id}": {
-      "get": {
-        "tags": [
-          "网页登录会话 API"
-        ],
-        "summary": "自动授权任务详情",
-        "description": "含 items 状态与公开错误；无 secret/token。",
-        "operationId": "getRemoteAutoAuthJob",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "任务 ID。",
-            "schema": {
-              "format": "uint64",
-              "type": "integer"
-            },
-            "example": 1
-          },
-          {
-            "name": "family",
-            "in": "query",
-            "required": true,
-            "description": "必须为 outlook。",
-            "schema": {
-              "$ref": "#/components/schemas/RemoteFamily"
-            },
-            "example": "outlook"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeRemoteAutoAuthJob"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "无权限",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "未找到",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "资源已失效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "请求过于频繁",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "服务器内部错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "cookie/session"
-      }
-    },
-    "/api/remote-connections/auto-auth-jobs/{id}/stop": {
-      "post": {
-        "tags": [
-          "网页登录会话 API"
-        ],
-        "summary": "停止自动授权任务",
-        "description": "仅 running 且 owner+family 匹配。",
-        "operationId": "stopRemoteAutoAuthJob",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "任务 ID。",
-            "schema": {
-              "format": "uint64",
-              "type": "integer"
-            },
-            "example": 1
-          },
-          {
-            "name": "family",
-            "in": "query",
-            "required": true,
-            "description": "必须为 outlook。",
-            "schema": {
-              "$ref": "#/components/schemas/RemoteFamily"
-            },
-            "example": "outlook"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeRemoteAutoAuthStop"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "无权限",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "未找到",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "资源已失效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "请求过于频繁",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "服务器内部错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "cookie/session"
-      }
-    },
     "/api/remote-connections/batch": {
       "post": {
         "tags": [
@@ -8991,6 +8684,139 @@
                   1,
                   2
                 ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRemoteBulkResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/bulk-meta": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "批量修改远程连接分组与标签",
+        "description": "网页登录会话端点。必须 query family + 显式 connection_ids（最多 50 条）；按 owner+family 重载自绑连接并排除号池，事务内更新分组或按 keep/add/replace/remove 模式更新标签。",
+        "operationId": "bulkPatchRemoteConnectionMeta",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          }
+        ],
+        "requestBody": {
+          "description": "连接 ID 列表及分组/标签变更配置。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteBulkMetaRequest"
+              },
+              "example": {
+                "connection_ids": [
+                  1,
+                  2
+                ],
+                "group_id": 12,
+                "tag_ids": [
+                  1,
+                  2
+                ],
+                "tag_mode": "add"
               }
             }
           }
@@ -9370,6 +9196,789 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EnvelopeRemoteExportVerify"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/import-jobs": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "导入任务列表",
+        "description": "网页登录会话端点。按 owner+family 过滤后再 limit；family 必填。",
+        "operationId": "listRemoteImportJobs",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "返回条数，默认 20，最大 100。",
+            "schema": {
+              "format": "int",
+              "type": "integer"
+            },
+            "example": 20
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRemoteImportJobs"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      },
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "创建远程邮箱大批量后台导入任务",
+        "description": "网页登录会话端点。单次最多 10000 条、请求体最大 10 MiB，同一用户同时仅允许 1 个运行中导入任务（冲突返回 409）。支持可选 verify_live 验活拉信并自动剔除明确凭据失效账号、即时回收套餐名额；凭据在主线程加密，零明文落盘；进度见 import-jobs stream。",
+        "operationId": "createRemoteImportJob",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "family 与 connections 必填。可选 verify_live、group_id、tag_ids、note、concurrency（默认 10，最大 20）。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteImportJobCreateRequest"
+              },
+              "example": {
+                "concurrency": 10,
+                "connections": [
+                  {
+                    "address": "user@outlook.com",
+                    "line": 1,
+                    "provider_kind": "microsoft_graph",
+                    "secret": "REFRESH_TOKEN"
+                  }
+                ],
+                "family": "outlook",
+                "verify_live": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRemoteImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "当前用户已有运行中的导入任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 10 MiB 上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/import-jobs/{id}": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "导入任务详情",
+        "description": "网页登录会话端点。owner+family 作用域；跨用户或 family 不匹配返回 404。",
+        "operationId": "getRemoteImportJob",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "导入任务 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRemoteImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/import-jobs/{id}/stop": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "停止后台导入任务",
+        "description": "网页登录会话端点。仅 running 且 owner+family 匹配时可请求停止。",
+        "operationId": "stopRemoteImportJob",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "导入任务 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRemoteImportJobStop"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/import-jobs/{id}/stream": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "导入进度事件流",
+        "description": "网页登录会话端点。text/event-stream，event: job|log|done；query family 必填且须与任务一致。按编号升序排尽终态日志后才发送最终 job 与 done。断流时可查询导入日志补读。",
+        "operationId": "streamRemoteImportJob",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "导入任务 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "text/event-stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/remote-connections/import-logs": {
+      "get": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "导入日志",
+        "description": "网页登录会话端点。family 必填，job_id 须属同一 family，否则返回 404。支持 status 与 only_issues 过滤及 before_id 游标分页。",
+        "operationId": "listRemoteImportLogs",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "query",
+            "required": true,
+            "description": "产品族，必填。",
+            "schema": {
+              "$ref": "#/components/schemas/RemoteFamily"
+            },
+            "example": "outlook"
+          },
+          {
+            "name": "job_id",
+            "in": "query",
+            "description": "导入任务 ID。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "日志状态过滤。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "rejected_invalid"
+          },
+          {
+            "name": "only_issues",
+            "in": "query",
+            "description": "传 true 时过滤掉 created，仅返回跳过/失效/异常等条目。",
+            "schema": {
+              "type": "boolean"
+            },
+            "example": true
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "description": "仅返回编号小于此值的日志。",
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 151
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "返回条数，默认 100，最大 500。",
+            "schema": {
+              "format": "int",
+              "type": "integer"
+            },
+            "example": 100
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRemoteImportLogs"
                 }
               }
             }
@@ -13401,7 +14010,7 @@
           "网页登录会话 API"
         ],
         "summary": "分享链接列表",
-        "description": "网页登录会话端点。列出当前登录用户的分享链接。",
+        "description": "网页登录会话端点。分页列出当前登录用户的分享链接，支持按关键词、资源类型与状态跨页筛选，并附带全部自有链接的汇总统计。",
         "operationId": "listShareLinks",
         "security": [
           {
@@ -13428,6 +14037,43 @@
               "type": "integer"
             },
             "example": 20
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "搜索关键词，匹配域名邮箱地址、外部邮箱地址、备注、token 前缀或正整数资源 ID。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "verify@example.com"
+          },
+          {
+            "name": "resource_type",
+            "in": "query",
+            "description": "按资源类型筛选：all（全部）、mailbox 或 remote_connection。",
+            "schema": {
+              "enum": [
+                "all",
+                "mailbox",
+                "remote_connection"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按链接状态筛选：all（全部）、active（生效中）或 inactive（已过期或已撤销）。",
+            "schema": {
+              "enum": [
+                "all",
+                "active",
+                "inactive"
+              ],
+              "type": "string"
+            },
+            "example": "all"
           }
         ],
         "responses": {
@@ -13519,7 +14165,7 @@
           "网页登录会话 API"
         ],
         "summary": "创建分享链接",
-        "description": "网页登录会话端点。为当前登录用户创建邮箱分享链接。",
+        "description": "网页登录会话端点。为当前登录用户创建域名邮箱或自绑外部邮箱分享链接，支持自动 8 位短提取码、自定义提取码或免提取码，并支持备注。",
         "operationId": "createShareLink",
         "security": [
           {
@@ -13535,7 +14181,9 @@
                 "$ref": "#/components/schemas/CreateShareLinkRequest"
               },
               "example": {
+                "access_key_mode": "auto",
                 "mailbox_id": 45,
+                "note": "合作测试",
                 "resource_type": "mailbox"
               }
             }
@@ -13548,6 +14196,365 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EnvelopeShareLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/share-links/bulk-create": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "批量创建分享链接",
+        "description": "网页登录会话端点。按选中的域名邮箱或自绑外部邮箱批量一对一创建分享链接（去重后最多 100 条），支持统一设置过期时间、备注与提取码模式。",
+        "operationId": "bulkCreateShareLinks",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "批量创建参数：按 resource_type 传入对应资源 ID 列表及共享设置。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkCreateShareLinksRequest"
+              },
+              "example": {
+                "access_key_mode": "auto",
+                "mailbox_ids": [
+                  45,
+                  46
+                ],
+                "note": "批量分发",
+                "resource_type": "mailbox"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "所有目标均不可创建，返回失败明细",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeBulkCreateShareLinks"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "已批量创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeBulkCreateShareLinks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/share-links/bulk-delete": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "批量删除分享链接",
+        "description": "网页登录会话端点。按指定 ID 列表批量删除当前用户的分享链接（去重后最多 100 条），或设置 inactive_only=true 清理全部已过期/已撤销的分享链接，并级联删除对应访问日志。",
+        "operationId": "bulkDeleteShareLinks",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "批量删除参数：传入 ids 列表，或传 inactive_only=true 清理已失效链接。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkDeleteShareLinksRequest"
+              },
+              "example": {
+                "ids": [
+                  1,
+                  2
+                ],
+                "inactive_only": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeBulkDeleteShareLinks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "资源已失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "cookie/session"
+      }
+    },
+    "/api/share-links/reveal": {
+      "post": {
+        "tags": [
+          "网页登录会话 API"
+        ],
+        "summary": "按需取出分享链接副本",
+        "description": "网页登录会话端点（拒绝 API Key）。本人按 ID 批量取出已加密保存的分享链接与提取码副本用于再复制或导出；未保存副本的历史链接返回 recoverable=false。",
+        "operationId": "revealShareLinks",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "待取出副本的分享链接 ID 列表（去重后最多 100 条）。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevealShareLinksRequest"
+              },
+              "example": {
+                "ids": [
+                  1,
+                  2
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeRevealShareLinks"
                 }
               }
             }
@@ -13850,7 +14857,7 @@
           "网页登录会话 API"
         ],
         "summary": "更新分享链接",
-        "description": "网页登录会话端点。更新一个邮箱分享链接的过期时间。",
+        "description": "网页登录会话端点。更新一个分享链接的过期时间、备注或提取码模式（auto / custom / none）。",
         "operationId": "patchShareLink",
         "security": [
           {
@@ -13871,14 +14878,17 @@
           }
         ],
         "requestBody": {
-          "description": "邮箱分享链接更新内容。",
+          "description": "分享链接更新内容。",
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PatchShareLinkRequest"
               },
               "example": {
-                "expires_at": "2026-06-01T00:00:00Z"
+                "access_key": "TEAM2026",
+                "access_key_mode": "custom",
+                "expires_at": "2026-06-01T00:00:00Z",
+                "note": "合作测试"
               }
             }
           }
@@ -14327,7 +15337,7 @@
           "网页登录会话 API"
         ],
         "summary": "重新生成完整分享链接",
-        "description": "网页登录会话端点。重新生成邮箱分享的公开 token；邮箱分享会同时轮换访问 key，并只在本次响应返回完整 access_url。",
+        "description": "网页登录会话端点。重新生成分享的公开 token；原链接设有提取码时会同时轮换 8 位随机提取码，免提取码链接保持免提取码。",
         "operationId": "rotateShareLinkToken",
         "security": [
           {
@@ -14438,7 +15448,7 @@
           "公开分享 API"
         ],
         "summary": "读取分享邮箱",
-        "description": "邮箱分享 token 的公开端点。没有 key 时返回锁定元数据，带 key 时返回邮箱元数据。",
+        "description": "邮箱分享 token 的公开端点。设了提取码且未传入 key 时返回锁定元数据，免提取码或传入正确 key 时返回邮箱元数据。",
         "operationId": "getSharedLink",
         "parameters": [
           {
@@ -14454,11 +15464,11 @@
           {
             "name": "key",
             "in": "query",
-            "description": "邮箱分享访问 key，传入后可解锁邮箱分享。",
+            "description": "邮箱分享提取码，设了提取码时需传入以解锁。",
             "schema": {
               "type": "string"
             },
-            "example": "sharekey-jovemail_xxx"
+            "example": "A3K7M9P2"
           }
         ],
         "responses": {
@@ -14552,7 +15562,7 @@
           "公开分享 API"
         ],
         "summary": "分享邮箱邮件列表",
-        "description": "列出邮箱分享中的邮件。必须在 key 查询参数中提供分享访问 key。",
+        "description": "列出邮箱分享中的邮件。设了提取码时需在 key 查询参数中提供分享提取码；免提取码链接可直接访问。",
         "operationId": "listSharedMailboxMessages",
         "parameters": [
           {
@@ -14568,12 +15578,11 @@
           {
             "name": "key",
             "in": "query",
-            "required": true,
-            "description": "邮箱分享访问 key。",
+            "description": "邮箱分享提取码，设了提取码时需传入。",
             "schema": {
               "type": "string"
             },
-            "example": "sharekey-jovemail_xxx"
+            "example": "A3K7M9P2"
           },
           {
             "name": "page",
@@ -14687,7 +15696,7 @@
           "公开分享 API"
         ],
         "summary": "读取分享邮箱邮件",
-        "description": "从邮箱分享中读取一封邮件。必须提供分享访问 key，且只返回属于该分享邮箱的邮件。",
+        "description": "从邮箱分享中读取一封邮件。设了提取码时需提供分享提取码，且只返回属于该分享邮箱的邮件。",
         "operationId": "getSharedMailboxMessage",
         "parameters": [
           {
@@ -14713,12 +15722,11 @@
           {
             "name": "key",
             "in": "query",
-            "required": true,
-            "description": "邮箱分享访问 key。",
+            "description": "邮箱分享提取码，设了提取码时需传入。",
             "schema": {
               "type": "string"
             },
-            "example": "sharekey-jovemail_xxx"
+            "example": "A3K7M9P2"
           }
         ],
         "responses": {
@@ -16883,6 +17891,336 @@
         ],
         "type": "object"
       },
+      "BillingTimelineItem": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "api_key_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "api_key_name": {
+            "type": "string"
+          },
+          "call_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "description": "归属分类：orders / wallet / api_calls。",
+            "enum": [
+              "orders",
+              "wallet",
+              "api_calls"
+            ],
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "delta_calls": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "delta_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration": {
+            "type": "string"
+          },
+          "expire_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "operation_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "order_kind": {
+            "type": "string"
+          },
+          "order_no": {
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "plan_name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "record_type": {
+            "description": "记录来源类型：order（订单）、ledger（独立流水或逐条调用明细）、api_call_summary（按本地日与 API Key 汇总的调用扣减）。",
+            "enum": [
+              "order",
+              "ledger",
+              "api_call_summary"
+            ],
+            "type": "string"
+          },
+          "ref_id": {
+            "type": "string"
+          },
+          "rejection_reason": {
+            "type": "string"
+          },
+          "status": {
+            "description": "记录状态：pending / manual_review / paid / cancelled / expired / completed。",
+            "enum": [
+              "pending",
+              "manual_review",
+              "paid",
+              "cancelled",
+              "expired",
+              "completed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "record_type",
+          "category",
+          "reason",
+          "status",
+          "amount_cents",
+          "delta_cents",
+          "delta_calls",
+          "call_count",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "BillingTimelinePage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BillingTimelineItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/BillingTimelineSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "BillingTimelineSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "api_calls_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "credit_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "debit_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_action": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "pending_action",
+          "credit_count",
+          "debit_count",
+          "api_calls_total"
+        ],
+        "type": "object"
+      },
+      "BulkCreateShareLinkFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "BulkCreateShareLinksData": {
+        "additionalProperties": false,
+        "properties": {
+          "created_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/BulkCreateShareLinkFailure"
+            },
+            "type": "array"
+          },
+          "failed_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShareLink"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "failed",
+          "created_count",
+          "failed_count"
+        ],
+        "type": "object"
+      },
+      "BulkCreateShareLinksRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "access_key": {
+            "description": "当 access_key_mode 为 custom 时必填，4~32 个非空白字符且 UTF-8 编码不超过 72 字节。",
+            "maxLength": 32,
+            "minLength": 4,
+            "type": "string"
+          },
+          "access_key_mode": {
+            "description": "提取码模式：auto（默认每条独立生成 8 位短码）、custom（整批共用自定义提取码）或 none（免提取码）。",
+            "enum": [
+              "auto",
+              "custom",
+              "none"
+            ],
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mailbox_ids": {
+            "description": "当 resource_type 为 mailbox 时必填，去重后最多 100 条。",
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "note": {
+            "description": "分享备注，最多 100 个字符。",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "remote_connection_ids": {
+            "description": "当 resource_type 为 remote_connection 时必填，去重后最多 100 条。",
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "resource_type": {
+            "description": "分享资源类型：mailbox（默认，需要 mailbox_ids）或 remote_connection（需要 remote_connection_ids）。",
+            "enum": [
+              "mailbox",
+              "remote_connection"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "BulkDeleteShareLinksData": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "BulkDeleteShareLinksRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "description": "待删除的分享链接 ID 列表；当 inactive_only 为 false 时必填，去重后最多 100 条。",
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "inactive_only": {
+            "description": "为 true 时批量清理当前用户全部已过期或已撤销的分享链接。",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "CDKRedeemRequest": {
         "additionalProperties": false,
         "properties": {
@@ -16938,6 +18276,9 @@
             "format": "int32",
             "type": "integer"
           },
+          "summary": {
+            "$ref": "#/components/schemas/CDKRedemptionSummary"
+          },
           "total": {
             "format": "int64",
             "type": "integer"
@@ -16952,7 +18293,31 @@
           "page",
           "per_page",
           "total",
-          "total_pages"
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "CDKRedemptionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "balance_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "plan_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "balance_count",
+          "plan_count"
         ],
         "type": "object"
       },
@@ -17030,6 +18395,21 @@
       "CreateShareLinkRequest": {
         "additionalProperties": false,
         "properties": {
+          "access_key": {
+            "description": "当 access_key_mode 为 custom 时必填，4~32 个非空白字符且 UTF-8 编码不超过 72 字节。",
+            "maxLength": 32,
+            "minLength": 4,
+            "type": "string"
+          },
+          "access_key_mode": {
+            "description": "提取码模式：auto（默认自动 8 位短码）、custom（自定义提取码）或 none（免提取码）。",
+            "enum": [
+              "auto",
+              "custom",
+              "none"
+            ],
+            "type": "string"
+          },
           "expires_at": {
             "format": "date-time",
             "type": "string"
@@ -17038,6 +18418,11 @@
             "description": "当 resource_type 为 mailbox 时必填。",
             "format": "uint64",
             "type": "integer"
+          },
+          "note": {
+            "description": "分享备注，最多 100 个字符。",
+            "maxLength": 100,
+            "type": "string"
           },
           "remote_connection_id": {
             "description": "当 resource_type 为 remote_connection 时必填。",
@@ -17959,6 +19344,129 @@
           },
           "data": {
             "$ref": "#/components/schemas/BillingOrderPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeBillingTimelinePage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BillingTimelinePage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeBulkCreateShareLinks": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BulkCreateShareLinksData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeBulkDeleteShareLinks": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BulkDeleteShareLinksData"
           },
           "error": {
             "nullable": true,
@@ -19607,145 +21115,6 @@
         ],
         "type": "object"
       },
-      "EnvelopeRemoteAutoAuthJob": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
-            "type": "string"
-          },
-          "data": {
-            "$ref": "#/components/schemas/RemoteAutoAuthJob"
-          },
-          "error": {
-            "nullable": true,
-            "type": "string"
-          },
-          "quota": {
-            "$ref": "#/components/schemas/QuotaDimensionUsage",
-            "nullable": true
-          },
-          "reset_at": {
-            "format": "date-time",
-            "nullable": true,
-            "type": "string"
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "upgrade": {
-            "$ref": "#/components/schemas/QuotaUpgrade",
-            "nullable": true
-          },
-          "usage": {
-            "$ref": "#/components/schemas/Usage"
-          }
-        },
-        "required": [
-          "success",
-          "data",
-          "error"
-        ],
-        "type": "object"
-      },
-      "EnvelopeRemoteAutoAuthJobList": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
-            "type": "string"
-          },
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/RemoteAutoAuthJob"
-            },
-            "type": "array"
-          },
-          "error": {
-            "nullable": true,
-            "type": "string"
-          },
-          "quota": {
-            "$ref": "#/components/schemas/QuotaDimensionUsage",
-            "nullable": true
-          },
-          "reset_at": {
-            "format": "date-time",
-            "nullable": true,
-            "type": "string"
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "upgrade": {
-            "$ref": "#/components/schemas/QuotaUpgrade",
-            "nullable": true
-          },
-          "usage": {
-            "$ref": "#/components/schemas/Usage"
-          }
-        },
-        "required": [
-          "success",
-          "data",
-          "error"
-        ],
-        "type": "object"
-      },
-      "EnvelopeRemoteAutoAuthStop": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
-            "type": "string"
-          },
-          "data": {
-            "additionalProperties": false,
-            "properties": {
-              "ok": {
-                "type": "boolean"
-              },
-              "stop_requested": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "ok",
-              "stop_requested"
-            ],
-            "type": "object"
-          },
-          "error": {
-            "nullable": true,
-            "type": "string"
-          },
-          "quota": {
-            "$ref": "#/components/schemas/QuotaDimensionUsage",
-            "nullable": true
-          },
-          "reset_at": {
-            "format": "date-time",
-            "nullable": true,
-            "type": "string"
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "upgrade": {
-            "$ref": "#/components/schemas/QuotaUpgrade",
-            "nullable": true
-          },
-          "usage": {
-            "$ref": "#/components/schemas/Usage"
-          }
-        },
-        "required": [
-          "success",
-          "data",
-          "error"
-        ],
-        "type": "object"
-      },
       "EnvelopeRemoteBatchImport": {
         "additionalProperties": false,
         "properties": {
@@ -20087,6 +21456,176 @@
           "data": {
             "items": {
               "$ref": "#/components/schemas/RemoteConnectionGroup"
+            },
+            "type": "array"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeRemoteImportJob": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RemoteImportJob"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeRemoteImportJobStop": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RemoteImportJobStopData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeRemoteImportJobs": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteImportJob"
+            },
+            "type": "array"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeRemoteImportLogs": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteImportLog"
             },
             "type": "array"
           },
@@ -20467,6 +22006,47 @@
               "$ref": "#/components/schemas/RemoteConnectionTag"
             },
             "type": "array"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaDimensionUsage",
+            "nullable": true
+          },
+          "reset_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/QuotaUpgrade",
+            "nullable": true
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeRevealShareLinks": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RevealShareLinksData"
           },
           "error": {
             "nullable": true,
@@ -21785,8 +23365,28 @@
       "PatchShareLinkRequest": {
         "additionalProperties": false,
         "properties": {
+          "access_key": {
+            "description": "当 access_key_mode 为 custom 时必填，4~32 个非空白字符且 UTF-8 编码不超过 72 字节。",
+            "maxLength": 32,
+            "minLength": 4,
+            "type": "string"
+          },
+          "access_key_mode": {
+            "description": "修改提取码模式：auto（新生成 8 位短码）、custom（自定义）或 none（改为免提取码）。",
+            "enum": [
+              "auto",
+              "custom",
+              "none"
+            ],
+            "type": "string"
+          },
           "expires_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "note": {
+            "description": "分享备注，最多 100 个字符，传空字符串可清空。",
+            "maxLength": 100,
             "type": "string"
           }
         },
@@ -22452,173 +24052,6 @@
         ],
         "type": "object"
       },
-      "RemoteAutoAuthItem": {
-        "additionalProperties": false,
-        "properties": {
-          "client_id": {
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "email": {
-            "format": "email",
-            "type": "string"
-          },
-          "id": {
-            "format": "uint64",
-            "type": "integer"
-          },
-          "job_id": {
-            "format": "uint64",
-            "type": "integer"
-          },
-          "owner_id": {
-            "format": "uint64",
-            "type": "integer"
-          },
-          "proxy_url_set": {
-            "type": "boolean"
-          },
-          "public_error": {
-            "type": "string"
-          },
-          "remote_connection_id": {
-            "format": "uint64",
-            "type": "integer"
-          },
-          "status": {
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "job_id",
-          "email",
-          "status"
-        ],
-        "type": "object"
-      },
-      "RemoteAutoAuthItemInput": {
-        "additionalProperties": false,
-        "properties": {
-          "client_id": {
-            "type": "string"
-          },
-          "email": {
-            "format": "email",
-            "type": "string"
-          },
-          "mailbox_password": {
-            "type": "string",
-            "writeOnly": true
-          },
-          "proxy_url": {
-            "type": "string",
-            "writeOnly": true
-          }
-        },
-        "required": [
-          "email",
-          "mailbox_password"
-        ],
-        "type": "object"
-      },
-      "RemoteAutoAuthJob": {
-        "additionalProperties": false,
-        "properties": {
-          "concurrency": {
-            "format": "int",
-            "type": "integer"
-          },
-          "created_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "failed": {
-            "format": "int",
-            "type": "integer"
-          },
-          "family": {
-            "$ref": "#/components/schemas/RemoteFamily"
-          },
-          "finished_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "id": {
-            "format": "uint64",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/RemoteAutoAuthItem"
-            },
-            "type": "array"
-          },
-          "owner_id": {
-            "format": "uint64",
-            "type": "integer"
-          },
-          "started_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "stop_requested": {
-            "type": "boolean"
-          },
-          "succeeded": {
-            "format": "int",
-            "type": "integer"
-          },
-          "total": {
-            "format": "int",
-            "type": "integer"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "owner_id",
-          "family",
-          "status",
-          "total",
-          "succeeded",
-          "failed",
-          "concurrency"
-        ],
-        "type": "object"
-      },
-      "RemoteAutoAuthJobCreateRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "concurrency": {
-            "format": "int",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/RemoteAutoAuthItemInput"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
       "RemoteBatchImportData": {
         "additionalProperties": false,
         "properties": {
@@ -22718,6 +24151,51 @@
         "required": [
           "connection_id",
           "status"
+        ],
+        "type": "object"
+      },
+      "RemoteBulkMetaRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_group": {
+            "type": "boolean"
+          },
+          "connection_ids": {
+            "description": "显式连接 ID 列表，单批最多 50 条；服务端按 owner+family 重载并排除号池。",
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          "group_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "tag_ids": {
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "tag_mode": {
+            "description": "标签变更模式：keep（保持不变）/ add（追加）/ replace（替换）/ remove（移除）。",
+            "enum": [
+              "",
+              "keep",
+              "add",
+              "replace",
+              "remove"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_ids"
         ],
         "type": "object"
       },
@@ -23388,6 +24866,281 @@
         ],
         "type": "object"
       },
+      "RemoteImportItemRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "format": "email",
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "line": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "provider_kind": {
+            "$ref": "#/components/schemas/RemoteProviderKind"
+          },
+          "proxy_url": {
+            "description": "可选出站代理 URL 模板（http/https/socks5，可含 {mail}）。仅加密存储，永不回显。",
+            "type": "string",
+            "writeOnly": true
+          },
+          "resource": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "string"
+          },
+          "secret": {
+            "description": "写入凭据（Gmail 应用密码 / Outlook refresh_token / IMAP 密码）。仅加密入库，绝不落盘明文、永不回显。",
+            "type": "string",
+            "writeOnly": true
+          },
+          "secret_kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_kind",
+          "address",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "RemoteImportJob": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "created": {
+            "description": "已入库连接总数（已包含 degraded 与 storage_stopped 子集，与二者非互斥，请勿直接相加）。",
+            "format": "int32",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "degraded": {
+            "description": "已入库但验活遇临时异常而标记为 degraded 的连接数（为 created 的子集，勿与 created 重复相加）。",
+            "format": "int32",
+            "type": "integer"
+          },
+          "failed": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "family": {
+            "$ref": "#/components/schemas/RemoteFamily"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "owner_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "processed": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "rejected": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "skipped": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "completed",
+              "stopped",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "stop_requested": {
+            "type": "boolean"
+          },
+          "storage_stopped": {
+            "description": "已入库但因本地存储上限提前停止首次拉信的连接数（为 created 的子集，勿与 created 重复相加）。",
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "verify_live": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "family",
+          "status",
+          "verify_live",
+          "total",
+          "processed",
+          "created",
+          "skipped",
+          "rejected",
+          "degraded",
+          "failed",
+          "storage_stopped",
+          "concurrency",
+          "stop_requested",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "RemoteImportJobCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "connections": {
+            "description": "最多 10000 条外部邮箱连接；请求体最大 10 MiB。",
+            "items": {
+              "$ref": "#/components/schemas/RemoteImportItemRequest"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "family": {
+            "$ref": "#/components/schemas/RemoteFamily"
+          },
+          "group_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "tag_ids": {
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "verify_live": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "family",
+          "connections"
+        ],
+        "type": "object"
+      },
+      "RemoteImportJobStopData": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "stop_requested": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "stop_requested"
+        ],
+        "type": "object"
+      },
+      "RemoteImportLog": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "connection_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "imported_messages": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "job_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "line": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "owner_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "created",
+              "skipped",
+              "rejected_invalid",
+              "degraded",
+              "storage_exhausted",
+              "quota_exceeded",
+              "error"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "owner_id",
+          "line",
+          "address",
+          "status",
+          "imported_messages",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "RemoteLiveMessage": {
         "additionalProperties": false,
         "properties": {
@@ -23683,6 +25436,108 @@
         ],
         "type": "object"
       },
+      "RevealShareLinksData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RevealedShareLink"
+            },
+            "type": "array"
+          },
+          "unrecoverable_count": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "unrecoverable_count"
+        ],
+        "type": "object"
+      },
+      "RevealShareLinksRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "description": "待取出副本的分享链接 ID 列表，去重后最多 100 条。",
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "RevealedShareLink": {
+        "additionalProperties": false,
+        "properties": {
+          "access_key": {
+            "type": "string"
+          },
+          "access_url": {
+            "format": "uri",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "key_set": {
+            "type": "boolean"
+          },
+          "mailbox_email": {
+            "format": "email",
+            "type": "string"
+          },
+          "mailbox_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "recoverable": {
+            "type": "boolean"
+          },
+          "remote_connection_address": {
+            "format": "email",
+            "type": "string"
+          },
+          "remote_connection_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "resource_type": {
+            "type": "string"
+          },
+          "share_url": {
+            "format": "uri",
+            "type": "string"
+          },
+          "token_prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "resource_type",
+          "token_prefix",
+          "key_set",
+          "recoverable"
+        ],
+        "type": "object"
+      },
       "ShareLink": {
         "additionalProperties": false,
         "properties": {
@@ -23696,6 +25551,9 @@
           "access_url": {
             "format": "uri",
             "type": "string"
+          },
+          "can_copy": {
+            "type": "boolean"
           },
           "created_at": {
             "format": "date-time",
@@ -23723,6 +25581,9 @@
           "mailbox_id": {
             "format": "uint64",
             "type": "integer"
+          },
+          "note": {
+            "type": "string"
           },
           "remote_connection": {
             "$ref": "#/components/schemas/ShareLinkRemoteConnection"
@@ -23762,6 +25623,7 @@
           "resource_type",
           "token_prefix",
           "key_set",
+          "can_copy",
           "access_count",
           "created_at",
           "updated_at"
@@ -23866,6 +25728,9 @@
             "format": "int32",
             "type": "integer"
           },
+          "summary": {
+            "$ref": "#/components/schemas/ShareLinkSummary"
+          },
           "total": {
             "format": "int64",
             "type": "integer"
@@ -23880,7 +25745,8 @@
           "page",
           "per_page",
           "total",
-          "total_pages"
+          "total_pages",
+          "summary"
         ],
         "type": "object"
       },
@@ -23906,6 +25772,39 @@
           "id",
           "address",
           "provider_kind"
+        ],
+        "type": "object"
+      },
+      "ShareLinkSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "inactive": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key_set": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_accesses": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "active",
+          "inactive",
+          "total_accesses",
+          "key_set"
         ],
         "type": "object"
       },
@@ -24563,6 +26462,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/remote-connections/bulk-meta",
+      "auth": "session",
+      "requestPath": "/api/remote-connections/bulk-meta",
+      "queryTemplate": "family=outlook",
+      "bodyTemplate": "{\n  \"connection_ids\": [1, 2],\n  \"group_id\": 12,\n  \"tag_mode\": \"add\",\n  \"tag_ids\": [1, 2]\n}",
+      "title": "批量修改分组/标签",
+      "description": "显式 ID + family，单批 ≤50。"
+    },
+    {
+      "method": "POST",
       "path": "/api/remote-connections/bulk-sync",
       "auth": "session",
       "requestPath": "/api/remote-connections/bulk-sync",
@@ -24760,27 +26669,27 @@
       "path": "/api/shared/:token",
       "auth": "public",
       "requestPath": "/api/shared/share-jovemail_xxx",
-      "queryTemplate": "key=sharekey-jovemail_xxx",
+      "queryTemplate": "key=A3K7M9P2",
       "title": "读取分享邮箱",
-      "description": "打开分享 token；邮箱分享可用 key 解锁。"
+      "description": "打开分享 token；设了提取码的分享可传入 key 解锁。"
     },
     {
       "method": "GET",
       "path": "/api/shared/:token/messages",
       "auth": "public",
       "requestPath": "/api/shared/share-jovemail_xxx/messages",
-      "queryTemplate": "key=sharekey-jovemail_xxx\u0026page=1\u0026per_page=20",
+      "queryTemplate": "key=A3K7M9P2\u0026page=1\u0026per_page=20",
       "title": "分享邮箱邮件列表",
-      "description": "列出带 key 的邮箱分享中的邮件。"
+      "description": "列出邮箱分享中的邮件（设了提取码时需携带 key）。"
     },
     {
       "method": "GET",
       "path": "/api/shared/:token/messages/:message_id",
       "auth": "public",
       "requestPath": "/api/shared/share-jovemail_xxx/messages/msg-uuid",
-      "queryTemplate": "key=sharekey-jovemail_xxx",
+      "queryTemplate": "key=A3K7M9P2",
       "title": "读取分享邮箱邮件",
-      "description": "从带 key 的邮箱分享中读取一封邮件。"
+      "description": "从邮箱分享中读取一封邮件（设了提取码时需携带 key）。"
     },
     {
       "method": "GET",

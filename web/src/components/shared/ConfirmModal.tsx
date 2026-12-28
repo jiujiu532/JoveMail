@@ -46,6 +46,8 @@ export function ConfirmModal({
   const cancelButtonRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
   const shouldReduceMotion = useReducedMotion()
 
   const isConfirmPending = confirmLoading || promisePending
@@ -53,9 +55,13 @@ export function ConfirmModal({
 
   useEffect(() => {
     if (open) {
+      // 打开时记录当前焦点元素，关闭后恢复焦点以满足无障碍键盘导航
+      if (!wasOpenRef.current) {
+        previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        wasOpenRef.current = true
+      }
       setInputValue('')
-      // Focus the first focusable element when opened
-      setTimeout(() => {
+      const timer = window.setTimeout(() => {
         if (requireType) {
           inputRef.current?.focus()
         } else if (cancelButtonRef.current) {
@@ -64,8 +70,31 @@ export function ConfirmModal({
           confirmButtonRef.current?.focus()
         }
       }, 50)
+      return () => window.clearTimeout(timer)
+    }
+
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false
+      const target = previousFocusRef.current
+      previousFocusRef.current = null
+      if (target && target.isConnected) {
+        target.focus()
+      }
     }
   }, [open, requireType])
+
+  useEffect(() => {
+    return () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false
+        const target = previousFocusRef.current
+        previousFocusRef.current = null
+        if (target && target.isConnected) {
+          target.focus()
+        }
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!open) setPromisePending(false)
@@ -83,18 +112,28 @@ export function ConfirmModal({
 
       if (event.key !== 'Tab') return
 
-      const focusableElements = panelRef.current?.querySelectorAll<HTMLElement>(
-        'button, input, [tabindex]:not([tabindex="-1"])'
-      )
-      if (!focusableElements || focusableElements.length === 0) return
+      // 仅收集未禁用且可见的可聚焦元素，避免确认按钮禁用时导致 Tab 逃逸或 Shift+Tab 卡死。
+      const focusableElements = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])'
+        ) ?? []
+      ).filter((el) => !el.hasAttribute('disabled') && el.getAttribute('aria-disabled') !== 'true')
+      if (focusableElements.length === 0) return
 
       const first = focusableElements[0]
       const last = focusableElements[focusableElements.length - 1]
+      const activeElement = document.activeElement
 
-      if (event.shiftKey && document.activeElement === first) {
+      if (activeElement instanceof Node && !panelRef.current?.contains(activeElement)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+        return
+      }
+
+      if (event.shiftKey && activeElement === first) {
         event.preventDefault()
         last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && activeElement === last) {
         event.preventDefault()
         first.focus()
       }
@@ -123,7 +162,7 @@ export function ConfirmModal({
     <AnimatePresence initial={!shouldReduceMotion}>
       {open && (
         <motion.div
-          className="fixed inset-0 z-[90] flex items-center justify-center"
+          className="fixed inset-0 z-[90] flex items-center justify-center p-4"
           initial={shouldReduceMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -139,100 +178,93 @@ export function ConfirmModal({
             aria-hidden="true"
           />
 
-          {/* Modal Panel */}
+          {/* Modal Panel：复用全站 DawmUI v4.3 .modal-panel 视觉底盘，三段对齐 + 独立底栏 */}
           <motion.div
             ref={panelRef}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="confirm-modal-title"
             aria-describedby="confirm-modal-desc"
-            className="relative z-10 w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-[var(--shadow-lg)]"
-            initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.95 }}
-            animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95 }}
-            transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.2, ease: 'easeOut' }}
+            className={`modal-panel confirm-dialog-panel${danger ? ' is-danger' : ''}`}
+            initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.96, y: 6 }}
+            animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 6 }}
+            transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           >
-            {/* Close button */}
-            <button
-              ref={closeButtonRef}
-              onClick={onCancel}
-              disabled={isConfirmPending}
-              className="absolute right-4 top-4 rounded-md p-1 text-[var(--muted)] transition-colors hover:bg-[var(--soft)] hover:text-[var(--foreground)]"
-              aria-label={text.common.close}
-            >
-              <X size={18} />
-            </button>
-
-            {/* Header */}
-            <div className="mb-4 flex items-center gap-3 pr-8">
+            <div className={`confirm-dialog-body${danger ? ' has-badge' : ''}`}>
               {danger && (
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--bad)]/10">
-                  <AlertTriangle size={20} className="text-[var(--bad)]" />
+                <div className="confirm-dialog-badge" aria-hidden="true">
+                  <AlertTriangle size={18} strokeWidth={1.85} />
                 </div>
               )}
-              <div>
-                <h2
-                  id="confirm-modal-title"
-                  className="text-lg font-semibold text-[var(--foreground)]"
-                >
-                  {title}
-                </h2>
+
+              <div className="confirm-dialog-main">
+                <div className="confirm-dialog-head">
+                  <h2 id="confirm-modal-title" className="confirm-dialog-title">
+                    {title}
+                  </h2>
+                  <button
+                    ref={closeButtonRef}
+                    type="button"
+                    onClick={onCancel}
+                    disabled={isConfirmPending}
+                    className="icon-btn modal-close-btn confirm-dialog-close"
+                    aria-label={text.common.close}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <p id="confirm-modal-desc" className="confirm-dialog-desc">
+                  {description}
+                </p>
+
+                {requireType && (
+                  <div className="confirm-dialog-type-box">
+                    <label htmlFor="confirm-modal-type-input" className="confirm-dialog-type-label">
+                      <span>{confirmPrefix}</span>
+                      <code className="confirm-dialog-type-token">{requireType}</code>
+                      {confirmSuffix ? <span>{confirmSuffix}</span> : null}
+                    </label>
+                    <input
+                      id="confirm-modal-type-input"
+                      ref={inputRef}
+                      type="text"
+                      value={inputValue}
+                      onChange={(e) => setInputValue(e.target.value)}
+                      disabled={isConfirmPending}
+                      className="input confirm-dialog-input"
+                      placeholder={requireType}
+                      autoComplete="off"
+                    />
+                  </div>
+                )}
+
+                {children ? (
+                  <div className="confirm-dialog-extra">{children}</div>
+                ) : null}
               </div>
             </div>
 
-            {/* Description */}
-            <p
-              id="confirm-modal-desc"
-              className="mb-6 text-sm leading-relaxed text-[var(--muted)]"
-            >
-              {description}
-            </p>
-
-            {/* Require type input */}
-            {requireType && (
-              <div className="mb-6">
-                <label className="mb-2 block text-sm text-[var(--muted)]">
-                  {confirmPrefix}
-                  <span className="font-medium text-[var(--foreground)]">{requireType}</span>
-                  {confirmSuffix}
-                </label>
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={inputValue}
-                  onChange={(e) => setInputValue(e.target.value)}
-                  disabled={isConfirmPending}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)] outline-none transition-colors focus:border-[var(--focus)] focus:ring-1 focus:ring-[var(--focus)]"
-                  placeholder={requireType}
-                />
-              </div>
-            )}
-
-            {/* Extra content (e.g. payment claim evidence) */}
-            {children}
-
-            {/* Actions */}
-            <div className="flex items-center justify-end gap-3">
+            <div className="modal-footer confirm-dialog-footer">
               <button
                 ref={cancelButtonRef}
+                type="button"
                 onClick={onCancel}
                 disabled={isConfirmPending}
-                className="rounded-lg border border-[var(--border)] bg-[var(--soft)] px-4 py-2 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--border)]"
+                className="btn-secondary confirm-dialog-btn"
               >
                 {resolvedCancelText}
               </button>
               <button
                 ref={confirmButtonRef}
+                type="button"
                 onClick={handleConfirm}
                 disabled={!canConfirm}
                 aria-busy={isConfirmPending ? 'true' : undefined}
-                className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-[var(--accent-foreground)] transition-colors ${
-                  danger
-                    ? 'bg-[var(--bad)] hover:bg-[var(--bad)]/90 disabled:bg-[var(--bad)]/40'
-                    : 'bg-[var(--good)] hover:bg-[var(--good)]/90 disabled:bg-[var(--good)]/40'
-                } disabled:cursor-not-allowed`}
+                className={`${danger ? 'btn-danger' : 'btn-primary'} inline-flex confirm-dialog-btn`}
               >
-                {isConfirmPending && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}
+                {isConfirmPending && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
                 {resolvedConfirmText}
               </button>
             </div>

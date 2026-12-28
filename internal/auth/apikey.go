@@ -2,7 +2,10 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
@@ -28,6 +31,7 @@ var (
 
 const apiKeyPrefixLength = 24
 const defaultHashCost = 12
+const sha256HashPrefix = "sha256:"
 
 var hashCost atomic.Int32
 
@@ -67,7 +71,17 @@ func HashSecret(secret string) (string, error) {
 	return string(hash), err
 }
 
+// HashToken 对高熵随机令牌做 SHA-256 摘要，避免批量签发时的 bcrypt CPU 放大。
+func HashToken(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return sha256HashPrefix + hex.EncodeToString(sum[:])
+}
+
 func VerifySecret(hash, secret string) bool {
+	if strings.HasPrefix(hash, sha256HashPrefix) {
+		expected := HashToken(secret)
+		return subtle.ConstantTimeCompare([]byte(hash), []byte(expected)) == 1
+	}
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(secret)) == nil
 }
 

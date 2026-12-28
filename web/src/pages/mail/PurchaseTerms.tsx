@@ -1,8 +1,11 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, FileText, ShieldCheck, X } from 'lucide-react';
 import { api } from '../../api';
-import { ConfirmModal } from '../../components/shared';
+import { ConfirmModal, DialogShell, IconButton } from '../../components/shared';
+import { Button } from '../../components/ui';
 import { termsVersions } from '../../features/billing/contracts';
+import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 
 type Category = keyof typeof termsVersions;
@@ -54,14 +57,15 @@ type Consent = { category: Category; version: string; accepted: boolean; accepte
 const path = '/api/user/purchase-consents';
 
 export function AutomationPurchaseConsent({ userId }: { userId: number }) {
+  const text = useText();
   const zh = useAppStore((state) => state.language) === 'zh-CN';
-  const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
   const queryKey = ['purchase-consents', userId] as const;
   const consents = useQuery({
     queryKey,
     queryFn: () => api<{ items: Consent[] }>(path),
-    enabled: expanded,
+    enabled: open,
     retry: false
   });
   const update = useMutation({
@@ -74,26 +78,117 @@ export function AutomationPurchaseConsent({ userId }: { userId: number }) {
   });
   const current = consents.data?.items.find((item) => item.category === 'domain');
   const valid = current?.version === termsVersions.domain && typeof current.accepted === 'boolean';
+  const title = zh ? 'API 新建域名邮箱协议' : 'API domain mailbox terms';
+
   return (
-    <details className="py-2 text-sm" onToggle={(e) => setExpanded(e.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{zh ? 'API 新建域名邮箱协议' : 'API domain mailbox terms'}</summary>
-      <div className="grid max-w-2xl gap-2 py-3">
-        <p>{termsText('domain', zh)}</p>
-        <p className="text-[var(--muted)]">{zh ? '对本人账号下获准建箱的密钥生效。付款另行授权。撤销不影响已有邮箱。协议变更后需重新确认。' : 'Applies to your keys with mailbox creation access. Payment needs separate permission. Revoking preserves existing mailboxes. Changed terms require confirmation.'}</p>
-        {consents.isLoading ? <span role="status">{zh ? '正在核对…' : 'Checking…'}</span>
-          : consents.isError || !valid ? (
-            <div role="alert">{zh ? '无法核对当前版本，请刷新页面。' : 'Could not verify the current terms. Reload the page.'}</div>
+    <>
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        leadingIcon={<FileText size={14} aria-hidden="true" />}
+        onClick={() => {
+          update.reset();
+          setOpen(true);
+        }}
+      >
+        {zh ? '建箱协议' : 'Mailbox terms'}
+      </Button>
+
+      <DialogShell
+        open={open}
+        onClose={() => {
+          if (!update.isPending) setOpen(false);
+        }}
+        closeOnBackdrop={!update.isPending}
+        closeOnEscape={!update.isPending}
+        className="modal-panel consent-review-dialog"
+        titleId="automation-consent-title"
+        ariaLabel={title}
+      >
+        <div className="modal-header">
+          <div>
+            <h2 id="automation-consent-title" className="consent-review-title">
+              <span>{title}</span>
+              <span className="consent-version-pill">{termsVersions.domain}</span>
+            </h2>
+            <p>
+              {zh
+                ? '审阅并确认后，名下获准建箱的 API 密钥方可调用接口新建域名邮箱。'
+                : 'Review and confirm before keys with mailbox creation scope can create domain mailboxes via API.'}
+            </p>
+          </div>
+          <IconButton
+            className="modal-close-btn"
+            title={text.common.close}
+            ariaLabel={text.common.close}
+            disabled={update.isPending}
+            onClick={() => setOpen(false)}
+          >
+            <X size={16} />
+          </IconButton>
+        </div>
+
+        <div className="modal-body consent-review-body">
+          <div className="consent-terms-card">
+            <p className="consent-terms-main">{termsText('domain', zh)}</p>
+            <p className="consent-terms-note">
+              {zh
+                ? '对本人账号下获准建箱的密钥生效。付款另行授权。撤销不影响已有邮箱。协议变更后需重新确认。'
+                : 'Applies to your keys with mailbox creation access. Payment needs separate permission. Revoking preserves existing mailboxes. Changed terms require confirmation.'}
+            </p>
+          </div>
+
+          {consents.isLoading ? (
+            <div role="status" className="consent-status-bar">
+              <span>{zh ? '正在核对当前协议状态…' : 'Checking current consent status…'}</span>
+            </div>
+          ) : consents.isError || !valid ? (
+            <div role="alert" className="field-error">
+              {zh ? '无法核对当前版本，请刷新页面。' : 'Could not verify the current terms. Reload the page.'}
+            </div>
           ) : (
-            <div className="flex flex-wrap items-center gap-3">
-              <span role="status">{current.accepted ? (zh ? '已预确认' : 'Accepted') : (zh ? '尚未确认' : 'Not accepted')} · {current.version}</span>
-              <button className="btn-secondary" type="button" disabled={update.isPending || consents.isFetching}
-                onClick={() => update.mutate(!current.accepted)}>
-                {current.accepted ? (zh ? '撤销预确认' : 'Revoke consent') : (zh ? '本人已阅读并同意' : 'I have read and agree')}
-              </button>
+            <div className="consent-status-bar" role="status">
+              <span className={`status-pill ${current.accepted ? 'status-ok' : ''}`}>
+                {current.accepted ? <CheckCircle2 size={13} aria-hidden="true" /> : <ShieldCheck size={13} aria-hidden="true" />}
+                <span>{current.accepted ? (zh ? '已预确认' : 'Accepted') : (zh ? '尚未确认' : 'Not accepted')}</span>
+              </span>
+              <span className="consent-status-meta">{current.version}</span>
             </div>
           )}
-        {update.isError && <p role="alert" className="field-error">{zh ? '保存结果未确认，请刷新后核对。' : 'Could not confirm the change. Refresh to check.'}</p>}
-      </div>
-    </details>
+
+          {update.isError && (
+            <p role="alert" className="field-error">
+              {zh ? '保存结果未确认，请刷新后核对。' : 'Could not confirm the change. Refresh to check.'}
+            </p>
+          )}
+        </div>
+
+        <div className="modal-footer consent-review-footer">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={update.isPending}
+            onClick={() => setOpen(false)}
+          >
+            {text.common.close}
+          </Button>
+          {valid ? (
+            <Button
+              type="button"
+              variant={current.accepted ? 'secondary' : 'primary'}
+              size="sm"
+              loading={update.isPending}
+              disabled={update.isPending || consents.isFetching}
+              data-consent-action="toggle"
+              onClick={() => update.mutate(!current.accepted)}
+            >
+              {current.accepted ? (zh ? '撤销预确认' : 'Revoke consent') : (zh ? '本人已阅读并同意' : 'I have read and agree')}
+            </Button>
+          ) : null}
+        </div>
+      </DialogShell>
+    </>
   );
 }

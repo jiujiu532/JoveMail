@@ -2,23 +2,28 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { DialogShell, IconButton, InfoTip } from '../../components/shared';
+import { DialogShell, IconButton, InfoTip, SelectDropdown } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { remoteFamilyLabel } from '../../lib/remoteFamilies';
 import { useText } from '../../locales';
+import { useAppStore } from '../../store';
 import { ConnectionCreateForm } from './ConnectionCreateForm';
 import { defaultScopesFor, isProviderAllowed, localizeFamily, secretKindFor } from './familyConfig';
 import { createRemoteConnection } from './remoteMailboxApi';
-import type { FamilyConfig, ProviderKind } from './types';
+import type { FamilyConfig, ProviderKind, RemoteFamily } from './types';
 
 type Props = {
   open: boolean;
   config: FamilyConfig;
+  availableFamilies?: RemoteFamily[];
+  onFamilyChange?: (family: RemoteFamily) => void;
   onClose: () => void;
 };
 
-export function ConnectionCreateDialog({ open, config, onClose }: Props) {
+export function ConnectionCreateDialog({ open, config, availableFamilies, onFamilyChange, onClose }: Props) {
   const text = useText();
   const copy = text.remoteMailbox;
+  const zh = useAppStore((state) => state.language) === 'zh-CN';
   const family = localizeFamily(config, text);
   const queryClient = useQueryClient();
   const [providerKind, setProviderKind] = useState<ProviderKind>(config.defaultProvider);
@@ -47,7 +52,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
     setScopes(defaultScopesFor(config.defaultProvider));
     setResource('');
     setProxyUrl('');
-  }, [config.defaultProvider, open]);
+  }, [config.defaultProvider, config.family, open]);
 
   const createConnection = useMutation({
     mutationFn: () => {
@@ -76,6 +81,7 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
 
   if (!open) return null;
 
+  const canSwitchFamily = Boolean(availableFamilies && availableFamilies.length > 1 && onFamilyChange);
   const createDisabled =
     createConnection.isPending ||
     !address.trim() ||
@@ -104,6 +110,24 @@ export function ConnectionCreateDialog({ open, config, onClose }: Props) {
       </div>
 
       <div className="modal-body remote-dialog-body">
+        {canSwitchFamily && availableFamilies && onFamilyChange ? (
+          <div className="remote-dialog-family-bar">
+            <span className="remote-dialog-family-label">{zh ? '目标服务商' : 'Provider'}</span>
+            <SelectDropdown
+              size="sm"
+              className="remote-dialog-family-select"
+              value={config.family}
+              ariaLabel={zh ? '选择目标服务商' : 'Select provider'}
+              disabled={createConnection.isPending}
+              onChange={(value) => onFamilyChange(value as RemoteFamily)}
+              options={availableFamilies.map((itemFamily) => ({
+                value: itemFamily,
+                label: remoteFamilyLabel(itemFamily, text)
+              }))}
+            />
+          </div>
+        ) : null}
+
         <ConnectionCreateForm
           config={config}
           providerKind={providerKind}

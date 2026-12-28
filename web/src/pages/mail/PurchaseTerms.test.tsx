@@ -14,7 +14,8 @@ describe('AutomationPurchaseConsent', () => {
   let root: Root;
   let client: QueryClient;
   const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
-  const action = () => container.querySelector('button')!;
+  const trigger = () => container.querySelector<HTMLButtonElement>('button')!;
+  const action = () => document.querySelector<HTMLButtonElement>('[data-consent-action="toggle"]');
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -41,12 +42,10 @@ describe('AutomationPurchaseConsent', () => {
     await act(async () => root.render(
       <QueryClientProvider client={client}><AutomationPurchaseConsent userId={userId} /></QueryClientProvider>
     ));
-    const details = container.querySelector('details')!;
-    if (!details.open) {
+    if (!document.querySelector('[role="dialog"]')) {
       expect(request).not.toHaveBeenCalled();
       await act(async () => {
-        details.open = true;
-        details.dispatchEvent(new Event('toggle'));
+        trigger().click();
       });
     }
     await settle();
@@ -60,16 +59,16 @@ describe('AutomationPurchaseConsent', () => {
       return success({ ...domain, accepted });
     });
     await render(17);
-    expect(action().textContent).toBe('本人已阅读并同意');
+    expect(action()?.textContent).toBe('本人已阅读并同意');
     for (const value of [true, false]) {
-      await act(async () => action().click());
+      await act(async () => action()!.click());
       await settle();
       const [url, init] = request.mock.calls.at(-2)!;
       expect(url).toBe(`${path}/domain`);
       expect(init.method).toBe('PUT');
       expect(JSON.parse(String(init.body))).toEqual({ version: 'domain-v1', accepted: value });
       expect(request.mock.calls.at(-1)?.[0]).toBe(path);
-      expect(action().textContent).toBe(value ? '撤销预确认' : '本人已阅读并同意');
+      expect(action()?.textContent).toBe(value ? '撤销预确认' : '本人已阅读并同意');
     }
     expect(request).toHaveBeenCalledTimes(5);
   });
@@ -81,9 +80,9 @@ describe('AutomationPurchaseConsent', () => {
         { ...domain, version: 'domain-v2', accepted: true }
       ] }));
     await render(17);
-    expect(action().textContent).toBe('撤销预确认');
+    expect(action()?.textContent).toBe('撤销预确认');
     await render(18);
-    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull();
     expect(action()).toBeNull();
     expect(request.mock.calls.map(([url]) => url)).toEqual([path, path]);
   });
@@ -91,10 +90,10 @@ describe('AutomationPurchaseConsent', () => {
   it('does not report acceptance or retry when the write result is unknown', async () => {
     request.mockResolvedValueOnce(success({ items: [domain] })).mockRejectedValueOnce(new Error('offline'));
     await render(17);
-    await act(async () => action().click());
+    await act(async () => action()!.click());
     await settle();
-    expect(container.textContent).toContain('保存结果未确认');
-    expect(container.textContent).not.toContain('已预确认');
+    expect(document.body.textContent).toContain('保存结果未确认');
+    expect(document.body.textContent).not.toContain('已预确认');
     expect(request).toHaveBeenCalledTimes(2);
   });
 });

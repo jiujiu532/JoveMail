@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Inbox, Layers, Mail, MousePointerClick } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowUpRight, ChevronDown, Inbox, Layers, Mail, MousePointerClick, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import type { MailPlaneFamily, MailPlanes, MessageSummary, PaginatedResponse } from '../../../api';
 import { patchJSON } from '../../../api';
@@ -10,6 +10,7 @@ import { useAdvancedCatalog, useMailPlanes } from '../../../hooks/useMailPlanes'
 import { useSessionUser } from '../../../hooks/useSessionUser';
 import { hasAdminPermission, isSiteRoot } from '../permissions';
 import { AdminRemotePoolsManager, InventoryActions, InventoryConfirmation, InventoryStatus, type InventoryChange } from '../components/AdminRemotePoolsManager';
+import { runDeleteRowsEffect } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
 import { isHostedRemoteFamily, PURCHASABLE_FAMILY, remoteFamilyLabel } from '../../../lib/remoteFamilies';
 import { useText } from '../../../locales';
@@ -131,6 +132,8 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
     message: MessageSummary;
     deleteProvider: boolean;
   } | null>(null);
+  const messagesSectionRef = useRef<HTMLElement | null>(null);
+  const deleteRowRef = useRef<HTMLElement | null>(null);
 
   // 只覆盖手动修改的字段。刷新后即使类型顺序变化，也保留草稿并采用其余新值。
   function edit<K extends keyof FamilyDraft>(saved: MailPlaneFamily, key: K, value: MailPlaneFamily[K]) {
@@ -185,6 +188,7 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
     setInventoryPage(1);
     setSelectedId(null);
     setPendingAction(null);
+    deleteRowRef.current = null;
     setPendingDelete(null);
   }
 
@@ -196,6 +200,7 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
   const inventory = useQuery({
     queryKey: remoteMailboxKeys.adminInventory(filters),
     queryFn: () => listAdminRemoteInventory(filters),
+    placeholderData: keepPreviousData,
     enabled: canInventory
   });
   const inventoryItems = canInventory && Array.isArray(inventory.data?.items) ? inventory.data.items.filter((row) =>
@@ -209,6 +214,9 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
   const messages = useQuery({
     queryKey: remoteMailboxKeys.adminInventoryMessages(selectedId ?? 0, messagePage),
     queryFn: () => listAdminRemoteInventoryMessages(selectedId ?? 0, { page: messagePage, perPage: MESSAGE_PAGE_SIZE }),
+    // 仅在同一库存账号内翻页时保留上一页，切换账号时清空加载避免闪现旧账号邮件
+    placeholderData: (prev, prevQuery) =>
+      selectedId != null && prevQuery?.queryKey[1] === selectedId ? prev : undefined,
     enabled: canInventory && Boolean(selected)
   });
   const messagePageData = normalizeAdminMessages(messages.data);
@@ -218,14 +226,18 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
       deleteAdminRemoteInventoryMessage(input.connectionId, input.messageId, {
         delete_provider: input.deleteProvider
       }),
-    onSuccess: async () => {
-      toast.success(text.adminPlaceholders.deleteFreed);
+    onSuccess: async (_, variables) => {
+      const targetRow = deleteRowRef.current;
+      deleteRowRef.current = null;
       setPendingDelete(null);
-      if (selectedId) {
-        await queryClient.invalidateQueries({
-          queryKey: ['admin-remote-inventory-messages', selectedId]
-        });
-      }
+      await runDeleteRowsEffect([variables.messageId], {
+        singleTarget: targetRow,
+        scope: messagesSectionRef.current
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ['admin-remote-inventory-messages', variables.connectionId]
+      });
+      toast.success(text.adminPlaceholders.deleteFreed);
     },
     onError: (error: Error) => toast.error(queryErrorMessage(error, isZh
       ? '邮件删除结果未确认，请刷新列表后核对。' : 'Deletion unconfirmed. Refresh the message list to verify.'))
@@ -388,34 +400,53 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
               {invalidLease && <p role="alert" className="field-error">
                 {isZh ? 'Outlook 固定租期须为 1 至 2,562,047 之间的整数小时。' : 'Set an Outlook lease of 1 to 2,562,047 whole hours.'}
               </p>}
-              {outlook && hasRange && (
-                <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border)] py-3 text-sm">
-                  <strong>{isZh ? '每次租用数量' : 'Per lease request'}</strong>
-                  {(['advanced_buy_min', 'advanced_buy_max'] as const).map((key) => (
-                    <label key={key} className="inline-flex items-center gap-2">
-                      {key === 'advanced_buy_min' ? (isZh ? '最少' : 'Minimum') : (isZh ? '最多' : 'Maximum')}
-                      <Input className="supply-family-number" type="number" controlSize="sm" min={1} step={1}
-                        disabled={save.isPending} invalid={invalidRange}
-                        value={key === 'advanced_buy_min' ? draftMin : draftMax}
-                        onChange={(event) => setRange({ ...range, [key]: event.target.value })} />
-                    </label>
-                  ))}
-                  <Button size="sm" variant="ghost" disabled={save.isPending}
-                    onClick={() => setRange({ advanced_buy_min: '1', advanced_buy_max: '1' })}>
-                    {isZh ? '填入单只租用' : 'Fill single-mailbox limits'}
-                  </Button>
-                  {(patch.advanced_buy_min != null || patch.advanced_buy_max != null) && <span className="ops-draft-badge">{labels.draftUnsaved}</span>}
-                  {invalidRange && <span role="alert" className="field-error">
-                    {isZh ? '请填写正整数，最大数量不得小于最小数量。' : 'Enter whole numbers with 1 ≤ minimum ≤ maximum.'}
-                  </span>}
+              {outlook && (
+                <div className="supply-lease-bar">
+                  {hasRange && (
+                    <div className="supply-lease-controls">
+                      <strong>{isZh ? '每次租用数量' : 'Per lease request'}</strong>
+                      {(['advanced_buy_min', 'advanced_buy_max'] as const).map((key) => (
+                        <label key={key} className="inline-flex items-center gap-2">
+                          {key === 'advanced_buy_min' ? (isZh ? '最少' : 'Minimum') : (isZh ? '最多' : 'Maximum')}
+                          <Input className="supply-family-number" type="number" controlSize="sm" min={1} step={1}
+                            disabled={save.isPending} invalid={invalidRange}
+                            value={key === 'advanced_buy_min' ? draftMin : draftMax}
+                            onChange={(event) => setRange({ ...range, [key]: event.target.value })} />
+                        </label>
+                      ))}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        leadingIcon={<SlidersHorizontal size={13} aria-hidden="true" />}
+                        disabled={save.isPending}
+                        onClick={() => setRange({ advanced_buy_min: '1', advanced_buy_max: '1' })}
+                      >
+                        {isZh ? '填入单只租用' : 'Fill single-mailbox limits'}
+                      </Button>
+                      {(patch.advanced_buy_min != null || patch.advanced_buy_max != null) && <span className="ops-draft-badge">{labels.draftUnsaved}</span>}
+                      {invalidRange && <span role="alert" className="field-error">
+                        {isZh ? '请填写正整数，最大数量不得小于最小数量。' : 'Enter whole numbers with 1 ≤ minimum ≤ maximum.'}
+                      </span>}
+                    </div>
+                  )}
+                  <div className="supply-lease-meta">
+                    <span>{isZh ? '按类型随机分配，到期自动收回，不续租。单次租金由站长在订单管理中设置。'
+                      : 'Random assignment by type. Leases end without renewal. The site owner sets prices in Orders.'}</span>
+                    {user && isSiteRoot(user) && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="text-[var(--accent)]"
+                        trailingIcon={<ArrowUpRight size={13} aria-hidden="true" />}
+                        disabled={save.isPending || hasChanges}
+                        onClick={() => useAppStore.getState().setPage('admin-orders')}
+                      >
+                        {isZh ? '前往订单管理' : 'Go to orders'}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
-              {outlook && <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                <span>{isZh ? '按类型随机分配，到期自动收回，不续租。单次租金由站长在订单管理中设置。'
-                  : 'Random assignment by type. Leases end without renewal. The site owner sets prices in Orders.'}</span>
-                {user && isSiteRoot(user) && <Button variant="ghost" size="sm" disabled={save.isPending || hasChanges}
-                  onClick={() => useAppStore.getState().setPage('admin-orders')}>{isZh ? '前往订单管理' : 'Go to orders'}</Button>}
-              </div>}
 
               {presetFamilies.length > 0 ? (
                 <div className="supply-presets-drawer">
@@ -490,6 +521,11 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
           density="compact"
           emptyLabel={text.adminPlaceholders.inventoryEmpty}
           emptyIcon={<Layers size={18} strokeWidth={1.65} />}
+          emptyDescription={
+            isZh
+              ? '可在右上角「管理号池」中创建号池并导入库存账号。'
+              : 'Use "Manage pools" above to create a pool and import inventory accounts.'
+          }
           loading={inventory.isLoading}
           loadingLabel={text.common.loading}
           error={inventory.isError}
@@ -540,12 +576,12 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
           page={inventory.data?.page || inventoryPage}
           totalPages={inventory.data?.total_pages || 1}
           totalItems={inventory.data?.total}
-          onPageChange={(next) => { setInventoryPage(next); setSelectedId(null); setPendingDelete(null); }}
+          onPageChange={(next) => { setInventoryPage(next); setSelectedId(null); deleteRowRef.current = null; setPendingDelete(null); }}
         />
       </section>
 
       {selected ? (
-        <section className="panel admin-table-panel">
+        <section className="panel admin-table-panel" ref={messagesSectionRef}>
           <div className="panel-header admin-panel-header">
             <div>
               <h2>{text.adminPlaceholders.screenDelete}</h2>
@@ -585,21 +621,26 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => setPendingDelete({ message, deleteProvider: false })}
+                        disabled={removeMessage.isPending}
+                        onClick={(event) => {
+                          deleteRowRef.current = event.currentTarget.closest('tr, .data-table-mobile-card') as HTMLElement | null;
+                          setPendingDelete({ message, deleteProvider: false });
+                        }}
                       >
                         {text.adminPlaceholders.deleteCopy}
                       </Button>
                       <Button
                         variant="danger"
                         size="sm"
-                        disabled={!canDeleteProvider(selected.provider_kind)}
+                        disabled={!canDeleteProvider(selected.provider_kind) || removeMessage.isPending}
                         title={
                           canDeleteProvider(selected.provider_kind)
                             ? undefined
                             : text.adminPlaceholders.deleteProviderDisabled
                         }
-                        onClick={() => {
+                        onClick={(event) => {
                           if (!canDeleteProvider(selected.provider_kind)) return;
+                          deleteRowRef.current = event.currentTarget.closest('tr, .data-table-mobile-card') as HTMLElement | null;
                           setPendingDelete({ message, deleteProvider: true });
                         }}
                       >
@@ -639,10 +680,14 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
         cancelText={text.common.cancel}
         danger
         confirmLoading={removeMessage.isPending}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => {
+          if (removeMessage.isPending) return;
+          deleteRowRef.current = null;
+          setPendingDelete(null);
+        }}
         onConfirm={() => {
           if (!pendingDelete || !selected) return;
-          removeMessage.mutate({
+          return removeMessage.mutateAsync({
             connectionId: selected.id,
             messageId: pendingDelete.message.id,
             deleteProvider: pendingDelete.deleteProvider

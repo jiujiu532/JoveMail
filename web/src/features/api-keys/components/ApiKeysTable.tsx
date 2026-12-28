@@ -1,28 +1,70 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Loader2, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { CheckCircle2, KeyRound, Loader2, PauseCircle, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { KeyPolicyDialog } from './KeyPolicyDialog';
 import { toast } from 'sonner';
-import { DataTable, DataTableViewOptions, IconButton, PaginationControls, QuotaThermometer, SegmentedTabs } from '../../../components/shared';
-import type { DataTableColumn, DataTableSortState, SegmentedTabItem } from '../../../components/shared';
+import { BulkActionDock, DataTable, DataTableViewOptions, IconButton, PaginationControls, QuotaThermometer, SelectDropdown } from '../../../components/shared';
+import type { DataTableColumn, DataTableSortState } from '../../../components/shared';
 import { Button, Switch } from '../../../components/ui';
 import { formatAPIKeyExpiry, relativeTime } from '../../../lib/display';
 import { notifySuccess } from '../../../lib/feedback';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
 import { apiKeysQueryKey, setApiKeyEnabled } from '../queries';
-import type { APIKey } from '../types';
+import type { APIKey, KeyScope } from '../types';
 
 type ApiKeyStatusFilter = 'all' | 'enabled' | 'disabled';
 
 const API_KEY_PAGE_SIZE_OPTIONS = [10, 20, 50];
+
+// 仅包含查询/下载/读取类操作；含其余修改或建箱操作则归类为「读写」
+const READ_ONLY_SCOPE_OPERATIONS = new Set<string>([
+  'listMailboxes',
+  'listEmails',
+  'getEmail',
+  'downloadEmailAttachment',
+  'downloadEmailRaw',
+  'stats',
+  'availableDomains',
+  'listRemoteMailAccounts',
+  'listRemoteMail',
+  'getRemoteMailMessage',
+  'nextRemoteMail'
+]);
+
+export function formatScopeSummary(scope: KeyScope | undefined, isZh: boolean): string {
+  if (!scope || !Array.isArray(scope.operations) || scope.operations.length === 0) {
+    return isZh ? '未配置权限范围' : 'No permissions configured';
+  }
+  const count = scope.operations.length;
+  const hasWriteOp = scope.operations.some((op) => !READ_ONLY_SCOPE_OPERATIONS.has(op));
+  const categoryLabel = hasWriteOp
+    ? (isZh ? `读写 · ${count} 项` : `Read/Write · ${count} ops`)
+    : (isZh ? `只读 · ${count} 项` : `Read-only · ${count} ops`);
+  const resourceLabel = scope.all_resources
+    ? (isZh ? '全部资源' : 'All resources')
+    : (isZh ? '指定资源' : 'Selected resources');
+  const leaseCount = scope.assignment_ids?.length ?? 0;
+  const leaseSuffix = leaseCount > 0
+    ? (isZh ? ` · ${leaseCount} 份租约` : ` · ${leaseCount} ${leaseCount === 1 ? 'lease' : 'leases'}`)
+    : '';
+  return `${categoryLabel} · ${resourceLabel}${leaseSuffix}`;
+}
+
+export type ApiKeyMailboxUsage = {
+  known: boolean;
+  today?: number;
+  limit?: number;
+  remaining?: number;
+};
 
 type ApiKeysTableProps = {
   keys: APIKey[];
   isLoading: boolean;
   isRefreshing?: boolean;
   onRefresh?: () => void;
+  mailboxUsage?: ApiKeyMailboxUsage;
   selectedKeyIds: number[];
   onSelectedKeyIdsChange: Dispatch<SetStateAction<number[]>>;
   deletePending: boolean;
@@ -30,6 +72,11 @@ type ApiKeysTableProps = {
   deleteTriggerRef?: RefObject<HTMLButtonElement | null>;
   onRequestDelete: (targets: APIKey[], targetElement: HTMLElement | null) => void;
   onRequestBulkDelete: () => void;
+  bulkTogglePending?: boolean;
+  onRequestBulkEnable?: (targets: APIKey[]) => void;
+  onRequestBulkDisable?: (targets: APIKey[]) => void;
+  toolbarExtra?: ReactNode;
+  primaryAction?: ReactNode;
 };
 
 export function ApiKeysTable({
@@ -37,13 +84,19 @@ export function ApiKeysTable({
   isLoading,
   isRefreshing = false,
   onRefresh,
+  mailboxUsage,
   selectedKeyIds,
   onSelectedKeyIdsChange,
   deletePending,
   deletingKeyIds = [],
   deleteTriggerRef,
   onRequestDelete,
-  onRequestBulkDelete
+  onRequestBulkDelete,
+  bulkTogglePending = false,
+  onRequestBulkEnable,
+  onRequestBulkDisable,
+  toolbarExtra,
+  primaryAction
 }: ApiKeysTableProps) {
   const text = useText();
   const isZh = useAppStore((s) => s.language) === 'zh-CN';
@@ -55,17 +108,31 @@ export function ApiKeysTable({
   const [pageSize, setPageSize] = useState(10);
   const [editing, setEditing] = useState<APIKey | null>(null);
 
-  const statusCounts = useMemo(() => {
+  const summary = useMemo(() => {
     let enabled = 0;
+    let todayCalls = 0;
+    let totalCalls = 0;
     for (const key of keys) {
       if (key.enabled) enabled += 1;
+      todayCalls += key.used_today || 0;
+      totalCalls += key.total_used || 0;
     }
     return {
       all: keys.length,
       enabled,
-      disabled: keys.length - enabled
+      disabled: keys.length - enabled,
+      todayCalls,
+      totalCalls
     };
   }, [keys]);
+
+  const boxToday = mailboxUsage?.today;
+  const boxLimit = mailboxUsage?.limit;
+  const boxRemaining = mailboxUsage?.remaining;
+  const usageKnown = Boolean(mailboxUsage?.known) && boxToday != null && boxLimit != null && boxRemaining != null;
+  const quotaBarClass = usageKnown && boxLimit > 0
+    ? (boxRemaining === 0 ? 'is-bad' : boxRemaining <= boxLimit * 0.2 ? 'is-warn' : 'is-neutral')
+    : 'is-neutral';
 
   const normalizedSearch = searchTerm.trim().toLowerCase();
   const filteredKeys = useMemo(() => (
@@ -84,13 +151,16 @@ export function ApiKeysTable({
   const resetFilters = () => {
     setSearchTerm('');
     setStatusFilter('all');
+    setPage(1);
+    onSelectedKeyIdsChange([]);
   };
 
-  const statusTabs = useMemo<Array<SegmentedTabItem<ApiKeyStatusFilter>>>(() => [
-    { value: 'all', label: isZh ? '全部' : 'All', badge: statusCounts.all },
-    { value: 'enabled', label: isZh ? '启用' : text.common.enabled, badge: statusCounts.enabled },
-    { value: 'disabled', label: isZh ? '停用' : text.common.disabled, badge: statusCounts.disabled }
-  ], [isZh, statusCounts.all, statusCounts.disabled, statusCounts.enabled, text.common.disabled, text.common.enabled]);
+  // 工具栏状态筛选下拉选项（含启用/停用计数，替换分段 Tabs）
+  const statusOptions = useMemo(() => [
+    { value: 'all', label: isZh ? `全部状态 (${summary.all})` : `All (${summary.all})` },
+    { value: 'enabled', label: isZh ? `启用 (${summary.enabled})` : `${text.common.enabled} (${summary.enabled})` },
+    { value: 'disabled', label: isZh ? `停用 (${summary.disabled})` : `${text.common.disabled} (${summary.disabled})` }
+  ], [isZh, summary.all, summary.disabled, summary.enabled, text.common.disabled, text.common.enabled]);
 
   const sortedKeys = useMemo(
     () => sortApiKeys(filteredKeys, sortState),
@@ -105,7 +175,12 @@ export function ApiKeysTable({
   );
 
   const visibleKeyIds = useMemo(() => pagedKeys.map((key) => key.id), [pagedKeys]);
-  const selectedVisibleCount = visibleKeyIds.filter((id) => selectedKeyIds.includes(id)).length;
+  const selectedKeyIdSet = useMemo(() => new Set(selectedKeyIds), [selectedKeyIds]);
+  const selectedVisibleCount = visibleKeyIds.filter((id) => selectedKeyIdSet.has(id)).length;
+  const selectedKeys = useMemo(() => keys.filter((key) => selectedKeyIdSet.has(key.id)), [keys, selectedKeyIdSet]);
+  const disabledSelectedKeys = useMemo(() => selectedKeys.filter((key) => !key.enabled), [selectedKeys]);
+  const enabledSelectedKeys = useMemo(() => selectedKeys.filter((key) => key.enabled), [selectedKeys]);
+  const bulkBusy = deletePending || bulkTogglePending;
   const deletingKeyIdSet = useMemo(() => new Set(deletingKeyIds), [deletingKeyIds]);
   const allKeysSelected = visibleKeyIds.length > 0 && selectedVisibleCount === visibleKeyIds.length;
   const someKeysSelected = selectedVisibleCount > 0 && !allKeysSelected;
@@ -139,7 +214,7 @@ export function ApiKeysTable({
           <input
             type="checkbox"
             checked={allKeysSelected}
-            disabled={visibleKeyIds.length === 0 || deletePending}
+            disabled={visibleKeyIds.length === 0 || bulkBusy}
             ref={(node) => {
               if (node) node.indeterminate = someKeysSelected;
             }}
@@ -155,38 +230,22 @@ export function ApiKeysTable({
     { key: 'enabled', header: text.apiKeys.enabled, align: 'center', width: '4.75rem', sortable: true, sortLabel: String(text.apiKeys.enabled), mobileBadge: true },
     { key: 'today', header: text.apiKeys.today, align: 'center', width: '6.75rem', sortable: true, sortLabel: String(text.apiKeys.today), mobilePriority: 1 },
     { key: 'total', header: text.apiKeys.total, align: 'center', width: '7.25rem', sortable: true, sortLabel: String(text.apiKeys.total), mobilePriority: 2 },
-    { key: 'expires', header: text.apiKeys.expires, width: '5.5rem', sortable: true, sortLabel: String(text.apiKeys.expires), mobilePriority: 3 },
+    { key: 'expires', header: text.apiKeys.expires, width: '7.5rem', sortable: true, sortLabel: String(text.apiKeys.expires), mobilePriority: 3 },
     { key: 'created', header: text.common.createdAt, width: '5.5rem', sortable: true, sortLabel: String(text.common.createdAt), mobilePriority: 4 },
     { key: 'last-used', header: text.apiKeys.lastUsed, width: '5.5rem', sortable: true, sortLabel: String(text.apiKeys.lastUsed), mobilePriority: 5 },
     { key: 'actions', role: 'actions', header: text.apiKeys.actions, align: 'right', width: '6rem', hideable: false }
-  ], [allKeysSelected, deletePending, visibleKeyIds.length, someKeysSelected, text, toggleSelectAllKeys, pageSelectionLabel]);
+  ], [allKeysSelected, bulkBusy, visibleKeyIds.length, someKeysSelected, text, toggleSelectAllKeys, pageSelectionLabel]);
 
-  const emptyContent = hasActiveFilter && keys.length > 0 ? (
-    <div className="external-empty-stage is-compact" role="status" aria-live="polite">
-      <p className="external-empty-title">
-        {isZh ? '没有匹配的 API 密钥' : 'No matching API keys'}
-      </p>
-      <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
-        {text.common.reset}
-      </Button>
-    </div>
-  ) : (
-    <div className="external-empty-stage" role="status" aria-live="polite">
-      <span className="external-empty-badge" aria-hidden="true">
-        <KeyRound size={18} />
-      </span>
-      <p className="external-empty-title">{text.apiKeys.empty}</p>
-      <p className="external-empty-desc">{text.apiKeys.quotaHint}</p>
-    </div>
-  );
+  const isFilteredEmpty = hasActiveFilter && keys.length > 0;
 
   return (
     <>
       <div
-        className={`console-list-toolbar ${selectedKeyIds.length > 0 ? 'is-selection-mode' : ''}`}
+        className="console-list-toolbar is-quadrant"
         role="toolbar"
         aria-label={isZh ? 'API 密钥筛选与操作工具栏' : 'API keys toolbar'}
       >
+        {/* Row 1：左搜索 + 状态筛选 + 重置 | 右建箱协议 + 创建密钥 */}
         <div className="console-list-toolbar-row">
           <div className="console-list-toolbar-left">
             <label className="table-toolbar-search console-list-toolbar-search">
@@ -197,6 +256,7 @@ export function ApiKeysTable({
                 onChange={(event) => {
                   setSearchTerm(event.target.value);
                   setPage(1);
+                  onSelectedKeyIdsChange([]);
                 }}
                 placeholder={isZh ? '搜索密钥名称或前缀...' : 'Search key name or prefix...'}
                 aria-label={isZh ? '搜索密钥名称或前缀' : 'Search key name or prefix'}
@@ -208,6 +268,7 @@ export function ApiKeysTable({
                   onClick={() => {
                     setSearchTerm('');
                     setPage(1);
+                    onSelectedKeyIdsChange([]);
                   }}
                   aria-label={text.common.clear}
                   title={text.common.clear}
@@ -216,92 +277,110 @@ export function ApiKeysTable({
                 </button>
               ) : null}
             </label>
-            <SegmentedTabs
+            <SelectDropdown
               size="sm"
-              className="table-toolbar-filter-tabs"
+              className={`console-toolbar-select${statusFilter !== 'all' ? ' is-active' : ''}`}
               value={statusFilter}
-              items={statusTabs}
-              onValueChange={(next) => {
-                setStatusFilter(next);
+              options={statusOptions}
+              onChange={(next) => {
+                setStatusFilter(next as ApiKeyStatusFilter);
                 setPage(1);
+                onSelectedKeyIdsChange([]);
               }}
               ariaLabel={isZh ? '按状态筛选 API 密钥' : 'Filter API keys by status'}
             />
+            {hasActiveFilter ? (
+              <button
+                type="button"
+                className="console-toolbar-reset"
+                onClick={resetFilters}
+              >
+                {text.common.reset}
+              </button>
+            ) : null}
           </div>
           <div className="console-list-toolbar-right">
-            <div className="console-list-toolbar-utils">
-              <DataTableViewOptions
-                columns={columns}
-                hiddenColumnKeys={hiddenColumnKeys}
-                onHiddenColumnKeysChange={setHiddenColumnKeys}
-                label={text.common.view}
-                menuLabel={isZh ? '显示列' : 'Visible columns'}
-                resetLabel={text.common.reset}
-                emptyLabel={text.common.noToggleColumns}
-              />
-              {onRefresh ? (
-                <IconButton
-                  title={text.common.refresh}
-                  onClick={onRefresh}
-                  disabled={isRefreshing}
-                  className={isRefreshing ? 'is-pending' : ''}
-                >
-                  <RefreshCw size={15} />
-                </IconButton>
-              ) : null}
+            <div className="external-toolbar-ops">
+              {toolbarExtra}
+              {primaryAction}
             </div>
           </div>
         </div>
-        <div className="toolbar-selection-row">
-          <div className="toolbar-selection-left">
-            <span className="toolbar-selection-status">
-              <span className="toolbar-selection-dot" aria-hidden="true" />
-              <span>
-                {isZh
-                  ? `已选 ${selectedKeyIds.length} 项（本页 ${selectedVisibleCount} 项）`
-                  : `${selectedKeyIds.length} selected (${selectedVisibleCount} on this page)`}
-              </span>
-            </span>
-            <span className="toolbar-selection-divider" aria-hidden="true" />
-            <div className="toolbar-selection-actions">
-              <button
-                type="button"
-                className="toolbar-sel-btn is-danger"
-                ref={deleteTriggerRef}
-                disabled={selectedKeyIds.length === 0 || deletePending}
-                onClick={onRequestBulkDelete}
-              >
-                <Trash2 size={13} aria-hidden="true" />
-                <span>
-                  {selectedKeyIds.length > 0
-                    ? `${text.apiKeys.deleteSelected} (${selectedKeyIds.length})`
-                    : text.apiKeys.deleteSelected}
-                </span>
-              </button>
-            </div>
-          </div>
-          <div className="toolbar-selection-right">
-            <button
-              type="button"
-              className="toolbar-sel-toggle"
-              disabled={visibleKeyIds.length === 0 || deletePending}
-              onClick={toggleSelectAllKeys}
+
+        {/* Row 2：左只读竖条统计胶囊 + 匹配提示 | 右视图列显隐 + 刷新 */}
+        <div className="external-toolbar-row-secondary">
+          <div className="external-stat-pills" aria-label={isZh ? 'API 密钥指标概览' : 'API keys summary'}>
+            <span
+              className="external-stat-pill"
+              title={isZh ? `已停用 ${summary.disabled} 个` : `${summary.disabled} disabled`}
             >
-              {allKeysSelected && <X size={13} aria-hidden="true" />}
-              <span>{allKeysSelected
-                ? (isZh ? '取消选择当前页' : 'Deselect page')
-                : pageSelectionLabel}</span>
-            </button>
-            {selectedKeyIds.length > selectedVisibleCount && (
-              <button
-                type="button"
-                className="toolbar-sel-toggle"
-                disabled={deletePending}
-                onClick={() => onSelectedKeyIdsChange([])}
+              <span className="external-stat-bar is-neutral" aria-hidden="true" />
+              <span>{isZh ? '全部' : 'Total'}</span>
+              <strong className="external-stat-value">{summary.all}</strong>
+            </span>
+            <span className="external-stat-pill">
+              <span className="external-stat-bar is-good" aria-hidden="true" />
+              <span>{isZh ? '启用' : 'Enabled'}</span>
+              <strong className="external-stat-value">{summary.enabled}</strong>
+            </span>
+            <span
+              className="external-stat-pill"
+              title={isZh ? `累计调用 ${summary.totalCalls} 次` : `${summary.totalCalls} total calls`}
+            >
+              <span className="external-stat-bar is-warn" aria-hidden="true" />
+              <span>{isZh ? '今日调用' : 'Calls today'}</span>
+              <strong className="external-stat-value">{summary.todayCalls}</strong>
+            </span>
+            <span
+              className="external-stat-pill"
+              title={
+                isZh
+                  ? `公共与私有域名共用${usageKnown && boxLimit > 0 ? ` · 剩余 ${boxRemaining}` : ''}`
+                  : `Public and private domains combined${usageKnown && boxLimit > 0 ? ` · ${boxRemaining} left` : ''}`
+              }
+            >
+              <span className={`external-stat-bar ${quotaBarClass}`} aria-hidden="true" />
+              <span>{isZh ? '今日建箱' : 'Boxes today'}</span>
+              <strong className="external-stat-value">
+                {usageKnown ? `${boxToday} / ${boxLimit > 0 ? boxLimit : text.apiKeys.unlimitedShort}` : '—'}
+              </strong>
+              {usageKnown && boxLimit > 0 ? (
+                <span className="sr-only">
+                  {isZh ? `，剩余 ${boxRemaining}` : `, ${boxRemaining} left`}
+                </span>
+              ) : null}
+            </span>
+            {hasActiveFilter ? (
+              <span className="external-toolbar-match-meta">
+                {isZh
+                  ? `已匹配 ${filteredKeys.length} / ${keys.length}`
+                  : `Matched ${filteredKeys.length} / ${keys.length}`}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="external-toolbar-maint">
+            <DataTableViewOptions
+              size="sm"
+              columns={columns}
+              hiddenColumnKeys={hiddenColumnKeys}
+              onHiddenColumnKeysChange={setHiddenColumnKeys}
+              label={text.common.view}
+              menuLabel={text.common.toggleColumns}
+              resetLabel={text.common.reset}
+              emptyLabel={text.common.noToggleColumns}
+            />
+            {onRefresh ? (
+              <IconButton
+                title={text.common.refresh}
+                ariaLabel={text.common.refresh}
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                className={isRefreshing ? 'is-pending' : ''}
               >
-                <span>{isZh ? '清除所有选择' : 'Clear all selections'}</span>
-              </button>
-            )}
+                <RefreshCw size={14} />
+              </IconButton>
+            ) : null}
           </div>
         </div>
       </div>
@@ -319,7 +398,25 @@ export function ApiKeysTable({
           }}
           hiddenLabel={text.common.noColumnsSelected}
           showAllColumnsLabel={text.common.showAllColumns}
-          emptyLabel={emptyContent}
+          emptyLabel={
+            isFilteredEmpty
+              ? (isZh ? '没有匹配的 API 密钥' : 'No matching API keys')
+              : text.apiKeys.empty
+          }
+          emptyDescription={
+            isFilteredEmpty
+              ? (isZh ? '尝试调整搜索关键词或状态筛选条件。' : 'Try adjusting the search term or status filter.')
+              : text.apiKeys.quotaHint
+          }
+          emptyIcon={isFilteredEmpty ? <Search size={18} strokeWidth={1.65} /> : <KeyRound size={18} strokeWidth={1.65} />}
+          emptyTone={isFilteredEmpty ? 'neutral' : 'accent'}
+          emptyAction={
+            isFilteredEmpty ? (
+              <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
+                {text.common.reset}
+              </Button>
+            ) : undefined
+          }
           loading={isLoading}
           loadingLabel={text.common.loading}
           rows={pagedKeys.map((key) => {
@@ -333,7 +430,7 @@ export function ApiKeysTable({
               <input
                 type="checkbox"
                 checked={selectedKeyIds.includes(key.id)}
-                disabled={keyDeleting}
+                disabled={keyDeleting || bulkTogglePending}
                 onChange={() => toggleSelectedKey(key.id)}
                 aria-label={`${text.apiKeys.selectKey} ${key.name}`}
               />
@@ -343,11 +440,9 @@ export function ApiKeysTable({
               {key.batch_task_id != null && <span className="text-xs font-medium text-[var(--primary)]">
                 {isZh ? `任务 #${key.batch_task_id} 专属 · 只读` : `Task #${key.batch_task_id} only · Read-only`}
               </span>}
-              {key.batch_task_id == null && key.scope && (
+              {key.batch_task_id == null && (
                 <span className="text-xs text-[var(--muted)]">
-                  {isZh ? `${key.scope.operations?.length ?? 0} 项操作` : `${key.scope.operations?.length ?? 0} operations`}
-                  {' · '}{key.scope.all_resources ? (isZh ? '全部自有资源' : 'All owned resources') : (isZh ? '指定资源' : 'Selected resources')}
-                  {!!key.scope.assignment_ids?.length && (isZh ? ` · ${key.scope.assignment_ids.length} 份租约` : ` · Leases: ${key.scope.assignment_ids.length}`)}
+                  {formatScopeSummary(key.scope, isZh)}
                 </span>
               )}
               {(key.allow_api_wallet || key.auto_exchange || (key.allow_mailbox_spend && key.batch_task_id == null)) && (
@@ -364,7 +459,7 @@ export function ApiKeysTable({
             >
               {maskedKey}
             </code>,
-            <ApiKeySwitch key={key.id} item={key} disabled={keyDeleting} />,
+            <ApiKeySwitch key={key.id} item={key} disabled={keyDeleting || bulkTogglePending} />,
             <QuotaThermometer used={key.used_today} limit={key.daily_limit} />,
             <QuotaThermometer used={key.total_used} limit={key.total_limit} />,
             formatAPIKeyExpiry(key.expires_at),
@@ -372,7 +467,7 @@ export function ApiKeysTable({
             key.last_used_at ? relativeTime(key.last_used_at) : '-',
             <div className="table-actions" data-key-id={key.id}>
               <IconButton
-                title={`${isZh ? '权限范围、限额与消费' : 'Access, limits and spending'} · ${key.name}`}
+                title={`${isZh ? '编辑 API 密钥' : 'Edit API key'} · ${key.name}`}
                 disabled={keyDeleting || isRefreshing}
                 onClick={() => setEditing(key)}
               >
@@ -404,16 +499,57 @@ export function ApiKeysTable({
           page={safePage}
           totalPages={totalPages}
           totalItems={sortedKeys.length}
-          onPageChange={setPage}
+          onPageChange={(nextPage) => {
+            setPage(nextPage);
+            onSelectedKeyIdsChange([]);
+          }}
           rowsPerPage={pageSize}
           rowsPerPageOptions={API_KEY_PAGE_SIZE_OPTIONS}
           onRowsPerPageChange={(nextSize) => {
             setPageSize(nextSize);
             setPage(1);
+            onSelectedKeyIdsChange([]);
           }}
           rowsPerPageLabel={text.common.rowsPerPage}
         />
       </div>
+
+      <BulkActionDock
+        count={selectedKeyIds.length}
+        onClear={() => onSelectedKeyIdsChange([])}
+        clearLabel={isZh ? '取消选择' : 'Clear'}
+        disabled={bulkBusy}
+      >
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          disabled={bulkBusy || disabledSelectedKeys.length === 0 || !onRequestBulkEnable}
+          onClick={() => onRequestBulkEnable?.(disabledSelectedKeys)}
+        >
+          <CheckCircle2 size={13} aria-hidden="true" />
+          <span>{isZh ? '启用' : 'Enable'}</span>
+        </button>
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          disabled={bulkBusy || enabledSelectedKeys.length === 0 || !onRequestBulkDisable}
+          onClick={() => onRequestBulkDisable?.(enabledSelectedKeys)}
+        >
+          <PauseCircle size={13} aria-hidden="true" />
+          <span>{isZh ? '停用' : 'Disable'}</span>
+        </button>
+        <span className="bulk-dock-sep" aria-hidden="true" />
+        <button
+          type="button"
+          className="bulk-dock-btn is-danger"
+          ref={deleteTriggerRef}
+          disabled={bulkBusy}
+          onClick={onRequestBulkDelete}
+        >
+          <Trash2 size={13} aria-hidden="true" />
+          <span>{`${text.apiKeys.deleteSelected} (${selectedKeyIds.length})`}</span>
+        </button>
+      </BulkActionDock>
     </>
   );
 }

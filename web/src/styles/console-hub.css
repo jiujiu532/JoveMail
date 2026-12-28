@@ -16,20 +16,41 @@
 }
 
 .console-hub-header {
+  position: relative;
+  z-index: 2;
   flex: none;
   min-width: 0;
+  min-height: calc(var(--console-head-pad-top, 1.05rem) + var(--console-head-min-height, 2.25rem) + 0.75rem);
+  box-sizing: border-box;
   margin-right: 0;
-  padding: 1rem 1.5rem 0.75rem;
+  padding: var(--console-head-pad-top, 1.05rem) var(--console-head-pad-x, 1.5rem) 0.75rem;
   border-radius: var(--app-inset-radius) 0 0 0;
   background: var(--background);
   border: 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
   border-left: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem 1.25rem;
+}
+
+/* 底部柔和渐隐过渡，确保下方滚动区内容穿过吸顶页头下沿时边界干净利落。 */
+.console-hub-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 0.75rem;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--background) 82%, transparent),
+    transparent
+  );
 }
 
 .console-hub-title-row {
@@ -39,28 +60,13 @@
 }
 
 .console-hub-header h1 {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6rem;
   margin: 0;
-  font-size: 1.38rem;
-  font-weight: 700;
-  line-height: 1.3;
-  letter-spacing: -0.015em;
+  color: var(--foreground);
+  font-size: var(--console-page-title-size, 1.25rem);
+  font-weight: var(--console-page-title-weight, 700);
+  line-height: var(--console-page-title-line-height, 1.3);
+  letter-spacing: var(--console-page-title-tracking, -0.015em);
   overflow-wrap: anywhere;
-}
-
-.console-hub-title-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  flex: none;
-  border-radius: 0.58rem;
-  border: 1px solid color-mix(in srgb, var(--focus) 22%, var(--border));
-  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
-  color: var(--focus);
 }
 
 .console-hub-tabs-scroll {
@@ -78,10 +84,10 @@
 .console-hub-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 0.22rem;
-  padding: 0.25rem;
+  gap: 0.18rem;
+  padding: 0.16rem;
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-  border-radius: 0.75rem;
+  border-radius: 0.68rem;
   background: var(--seg-track);
   box-shadow: inset 0 1px 2px rgba(44, 34, 24, 0.05);
 }
@@ -95,15 +101,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.42rem;
+  gap: 0.38rem;
   flex: none;
-  height: 2.2rem;
+  height: 1.82rem;
   border: 0;
-  border-radius: 0.56rem;
-  padding: 0 0.9rem;
+  border-radius: 0.5rem;
+  padding: 0 0.78rem;
   background: transparent;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -128,7 +134,7 @@
 .console-hub-active-pill {
   position: absolute;
   inset: 0;
-  border-radius: 0.56rem;
+  border-radius: 0.5rem;
   border: 1px solid var(--seg-thumb-border);
   background: var(--seg-thumb);
   box-shadow:
@@ -241,8 +247,17 @@
 
 @media (max-width: 639px) {
   .console-hub-header {
-    padding: 0.75rem 1rem;
-    gap: 0.65rem;
+    min-height: auto;
+    padding: 0.75rem 1rem 0.65rem;
+    gap: 0.625rem;
+  }
+
+  .console-hub-header h1 {
+    font-size: 1.125rem;
+  }
+
+  .console-hub-tabs-scroll {
+    width: 100%;
   }
 
   .console-hub-tabs {

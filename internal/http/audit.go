@@ -183,7 +183,7 @@ func classifyAuditAction(action string) auditProfile {
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "login_settings"}
 	case "api_key.reveal", "api_key.delete":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "api_key"}
-	case "remote.export", "remote.auto_auth":
+	case "remote.export":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "remote"}
 	case "api_key.create", "api_key.patch":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityInfo, targetType: "api_key"}
@@ -195,7 +195,7 @@ func classifyAuditAction(action string) auditProfile {
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "domain"}
 	case "domain.request", "domain.patch":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityInfo, targetType: "domain"}
-	case "share_link.delete", "share_link.revoke":
+	case "share_link.delete", "share_link.revoke", "share_link.bulk_delete", "share_link.reveal":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "share_link"}
 	default:
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityInfo, targetType: auditTargetTypeFromAction(action)}

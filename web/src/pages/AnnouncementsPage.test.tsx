@@ -1,7 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import zhCN from '../locales/zh-CN';
 import enUS from '../locales/en-US';
-import { announcementErrorMessage } from './AnnouncementsPage';
+import { useAppStore } from '../store';
+import { AnnouncementsPage, announcementErrorMessage } from './AnnouncementsPage';
+
+const mockFeedback = vi.hoisted(() => ({
+  notifySuccess: vi.fn(),
+  runDeleteRowsEffect: vi.fn<(rowKeys: ReadonlyArray<string | number>, options?: Record<string, unknown>) => Promise<void>>()
+}));
+
+vi.mock('../lib/feedback', () => mockFeedback);
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 describe('announcementErrorMessage', () => {
   it('maps English API contract errors to Chinese copy', () => {
@@ -21,5 +33,119 @@ describe('announcementErrorMessage', () => {
 
   it('keeps unknown messages intact', () => {
     expect(announcementErrorMessage('rate limited', zhCN)).toBe('rate limited');
+  });
+});
+
+async function settle() {
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
+describe('AnnouncementsPage delete animation timing', () => {
+  let client: QueryClient;
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    useAppStore.setState({ language: 'zh-CN' });
+    mockFeedback.notifySuccess.mockReset();
+    mockFeedback.runDeleteRowsEffect.mockReset().mockResolvedValue(undefined);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    client.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('dissolves only after server deletion succeeds and closes ConfirmModal before removing the row', async () => {
+    const events: string[] = [];
+    let releaseDissolve!: () => void;
+    let items = [{ id: 11, title: '停机维护', content: '凌晨升级', created_at: '2026-12-24T00:00:00Z', reader_count: 3 }];
+
+    mockFeedback.runDeleteRowsEffect.mockImplementation(async (rowKeys) => {
+      events.push(`dissolve:${rowKeys.join(',')}`);
+      // 消散期间行必须仍在 DOM 中，等待动效完成后才移除缓存与刷新列表
+      expect(container.querySelector('tr[data-row-key="11"]')).not.toBeNull();
+      await new Promise<void>((resolve) => { releaseDissolve = resolve; });
+    });
+    mockFeedback.notifySuccess.mockImplementation(() => {
+      events.push('toast');
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/admin/announcements' && (!init?.method || init.method === 'GET')) {
+        events.push('fetch-list');
+        return Response.json({ success: true, data: items });
+      }
+      if (path === '/api/admin/announcements/11' && init?.method === 'DELETE') {
+        events.push('delete-api');
+        items = [];
+        return Response.json({ success: true, data: {} });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><AnnouncementsPage /></QueryClientProvider>
+    ));
+    await settle();
+
+    const rowDeleteBtn = container.querySelector<HTMLButtonElement>('[data-announcement-id="11"] button')!;
+    await act(async () => rowDeleteBtn.click());
+    await settle();
+
+    const confirmBtn = document.querySelector<HTMLButtonElement>('[role="alertdialog"] .btn-danger')!;
+    expect(confirmBtn).not.toBeNull();
+
+    // 确认删除：先调 API，再触发 runDeleteRowsEffect，此时行仍存在且尚未弹 toast
+    await act(async () => confirmBtn.click());
+    await settle();
+    expect(events).toEqual(['fetch-list', 'delete-api', 'dissolve:11']);
+    expect(mockFeedback.notifySuccess).not.toHaveBeenCalled();
+
+    // 动效完成后才移除行、刷新列表并弹成功提示
+    await act(async () => {
+      releaseDissolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+    expect(container.querySelector('tr[data-row-key="11"]')).toBeNull();
+    expect(events).toContain('toast');
+    expect(events.indexOf('delete-api')).toBeLessThan(events.indexOf('dissolve:11'));
+    expect(events.indexOf('dissolve:11')).toBeLessThan(events.indexOf('toast'));
+  });
+
+  it('does not dissolve when server deletion fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/admin/announcements' && (!init?.method || init.method === 'GET')) {
+        return Response.json({
+          success: true,
+          data: [{ id: 12, title: '失败用例', content: '不应消散', created_at: '2026-12-24T00:00:00Z', reader_count: 0 }]
+        });
+      }
+      if (path === '/api/admin/announcements/12' && init?.method === 'DELETE') {
+        return Response.json({ success: false, error: 'server error' }, { status: 500 });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><AnnouncementsPage /></QueryClientProvider>
+    ));
+    await settle();
+
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-announcement-id="12"] button')!.click());
+    await settle();
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="alertdialog"] .btn-danger')!.click());
+    await settle();
+
+    expect(mockFeedback.runDeleteRowsEffect).not.toHaveBeenCalled();
+    expect(container.querySelector('tr[data-row-key="12"]')).not.toBeNull();
   });
 });

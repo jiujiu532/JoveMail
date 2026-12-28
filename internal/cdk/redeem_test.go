@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -67,6 +68,31 @@ func issueBalance(t *testing.T, db *gorm.DB, cents int64, maxUses int) Issued {
 		t.Fatal(err)
 	}
 	return issued
+}
+
+// seedLegacyAddonCDK 直接写入历史 addon CDK 记录，验证历史加油包兼容兑入与到期语义而不走已下线的发码入口。
+func seedLegacyAddonCDK(t *testing.T, db *gorm.DB, payload json.RawMessage, maxUses int) Issued {
+	t.Helper()
+	plain, prefix, err := Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := auth.HashSecret(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := models.CDK{
+		CodeHash:    hash,
+		CodePrefix:  prefix,
+		CodeType:    models.CDKTypeAddon,
+		PayloadJSON: strings.TrimSpace(string(payload)),
+		Status:      models.CDKStatusActive,
+		MaxUses:     maxUses,
+	}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	return Issued{Row: row, Plain: plain}
 }
 
 func TestRedeemBalanceTwoUsersThenFull(t *testing.T) {
@@ -348,14 +374,8 @@ func TestAddonInsertsMultipleRowsAndStorageSum(t *testing.T) {
 		Extra:         100,
 		DeadlineHours: 24,
 	})
-	first, err := Issue(db, IssueSpec{Type: models.CDKTypeAddon, Payload: payload, MaxUses: 5})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := Issue(db, IssueSpec{Type: models.CDKTypeAddon, Payload: payload, MaxUses: 5})
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := seedLegacyAddonCDK(t, db, payload, 5)
+	second := seedLegacyAddonCDK(t, db, payload, 5)
 	if _, err := Redeem(db, user.ID, first.Plain); err != nil {
 		t.Fatal(err)
 	}
@@ -400,10 +420,7 @@ func TestStorageAddonSurvivesPaidPlanExpiry(t *testing.T) {
 		Extra:         100,
 		DeadlineHours: 24,
 	})
-	issued, err := Issue(db, IssueSpec{Type: models.CDKTypeAddon, Payload: payload, MaxUses: 5})
-	if err != nil {
-		t.Fatal(err)
-	}
+	issued := seedLegacyAddonCDK(t, db, payload, 5)
 	if _, err := Redeem(db, user.ID, issued.Plain); err != nil {
 		t.Fatal(err)
 	}
@@ -439,6 +456,29 @@ func TestIssueRejectsUnknownType(t *testing.T) {
 	_, err := Issue(db, IssueSpec{Type: "gift", Payload: []byte(`{"cents":1}`), MaxUses: 1})
 	if err == nil {
 		t.Fatal("expected unknown type error")
+	}
+}
+
+func TestIssueRejectsAddonType(t *testing.T) {
+	db := openCDKTestDB(t)
+	payload, _ := json.Marshal(addonPayload{
+		Dimension:     string(quota.DimStorageBytes),
+		Extra:         100,
+		DeadlineHours: 24,
+	})
+	_, err := Issue(db, IssueSpec{Type: models.CDKTypeAddon, Payload: payload, MaxUses: 1})
+	if err == nil {
+		t.Fatal("expected addon type error")
+	}
+	if !strings.Contains(err.Error(), "type must be balance or plan") {
+		t.Fatalf("err = %q, want containing %q", err.Error(), "type must be balance or plan")
+	}
+	var count int64
+	if err := db.Model(&models.CDK{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("cdk rows = %d, want 0", count)
 	}
 }
 

@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Clock3, Globe2, Loader2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, Clock3, Copy, Globe2, Lock, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Domain, User, UserOnboardingStatus } from '../api';
 import { api, ApiError, patchJSON, postJSON } from '../api';
@@ -8,11 +8,14 @@ import type { DomainCheckResult } from '../types';
 import { useText } from '../locales';
 import type { Language } from '../store';
 import { useAppStore } from '../store';
+import { useCopyState } from '../hooks/useCopyState';
+import { copy } from '../lib/clipboard';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { boolBadge, domainModeLabel, formatDomainExpiry } from '../lib/display';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip, PaginationControls, SegmentedTabs } from '../components/shared';
+import { BulkActionDock, ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip, PaginationControls, SegmentedTabs, SelectDropdown } from '../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../components/shared';
+import { Button } from '../components/ui';
 import { donateDomain, previewDonation, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
 import { DonationPanel } from '../features/donate/DonationPanel';
 import { offerDescription, withdrawalDescription, type DonateLedger, type DonationOffer } from '../features/donate/types';
@@ -24,12 +27,17 @@ import '../styles/domains.css';
 import '../features/donate/donate.css';
 
 const DOMAIN_PAGE_SIZE_OPTIONS = [10, 20, 50];
+type DomainModeFilter = 'all' | 'private' | 'public';
+type DomainPoolFilter = 'all' | 'in_pool' | 'self_only';
 
 export function DomainManagementPage({ user }: { user: User }) {
   const queryClient = useQueryClient();
   const text = useText();
   const language = useAppStore((state) => state.language);
   const [addOpen, setAddOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [modeFilter, setModeFilter] = useState<DomainModeFilter>('all');
+  const [poolFilter, setPoolFilter] = useState<DomainPoolFilter>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [managedHiddenColumns, setManagedHiddenColumns] = useState<string[]>([]);
   const [waitingHiddenColumns, setWaitingHiddenColumns] = useState<string[]>([]);
@@ -43,10 +51,12 @@ export function DomainManagementPage({ user }: { user: User }) {
   const [waitingPageSize, setWaitingPageSize] = useState(10);
   const [inactivePage, setInactivePage] = useState(1);
   const [inactivePageSize, setInactivePageSize] = useState(10);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [pendingModeDomainIds, setPendingModeDomainIds] = useState<number[]>([]);
   const [pendingPoolId, setPendingPoolId] = useState<number | null>(null);
   const [donateTarget, setDonateTarget] = useState<Domain | null>(null);
   const [leaveTarget, setLeaveTarget] = useState<DonateLedger | null>(null);
+  const [mxCopied, markMxCopied] = useCopyState();
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
   const domains = useQuery({ queryKey: queryKeys.domains.all, queryFn: () => api<Domain[]>('/api/domains'), retry: false, staleTime: 30_000 });
   const donateMe = useQuery({ queryKey: queryKeys.donate.me, queryFn: fetchDonateMe, retry: false, staleTime: 30_000 });
@@ -68,38 +78,62 @@ export function DomainManagementPage({ user }: { user: User }) {
   const addDomainInitialMode: Domain['mode'] = onboarding.data?.required && onboarding.data.next_step === 'domain'
     ? 'public'
     : 'private';
-  const managedDomains = (domains.data || []).filter(isReadyDomain);
-  const waitingDomains = (domains.data || []).filter((domain) => isWaitingDomain(domain) && canDeleteWaitingDomain(domain, user));
-  const inactiveDomains = (domains.data || []).filter((domain) => !domain.active && domain.owner_id === user.id);
-  const managedColumns = useMemo<DataTableColumn[]>(() => [
-    { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '14rem', hideable: false, sortable: true, mobileTitle: true },
-    { key: 'effective', header: text.domains.effective, viewLabel: text.domains.effective, align: 'center', width: '8rem', mobileBadge: true },
-    { key: 'mode', header: text.domains.mode, viewLabel: text.domains.mode, align: 'center', width: '10rem', mobilePriority: 1 },
-    { key: 'pool', header: text.donate.pool, viewLabel: text.donate.pool, align: 'center', width: '11rem', mobilePriority: 2 },
-    { key: 'expiry', header: text.domains.expiry, viewLabel: text.domains.expiry, sortLabel: text.domains.expiry, width: '8rem', sortable: true, mobilePriority: 3 },
-    { key: 'mail', header: text.domains.mail, viewLabel: text.domains.mail, sortLabel: text.domains.mail, align: 'right', width: '6rem', sortable: true, mobilePriority: 4 },
-  ], [text]);
-  const waitingColumns = useMemo<DataTableColumn[]>(() => [
-    { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '14rem', hideable: false, sortable: true, mobileTitle: true },
-    { key: 'status', header: text.domains.status, viewLabel: text.domains.status, sortLabel: text.domains.status, align: 'center', width: '12rem', sortable: true, mobileBadge: true },
-    { key: 'mode', header: text.domains.mode, viewLabel: text.domains.mode, width: '8rem', mobileSubtitle: true },
-    { key: 'autoDelete', header: text.domains.autoDelete, viewLabel: text.domains.autoDelete, sortLabel: text.domains.autoDelete, minWidth: '12rem', sortable: true, mobilePriority: 1 },
-    { key: 'actions', role: 'actions', header: text.domains.actions, viewLabel: text.domains.actions, align: 'right', minWidth: '13rem', hideable: false },
-  ], [text]);
-  const inactiveColumns = useMemo<DataTableColumn[]>(() => [
-    { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '14rem', hideable: false, sortable: true, mobileTitle: true },
-    { key: 'status', header: text.domains.status, viewLabel: text.domains.status, align: 'center', width: '8rem', mobileBadge: true },
-    { key: 'mode', header: text.domains.mode, viewLabel: text.domains.mode, width: '8rem', mobileSubtitle: true },
-    { key: 'expiry', header: text.domains.expiry, viewLabel: text.domains.expiry, sortLabel: text.domains.expiry, width: '8rem', sortable: true, mobilePriority: 1 },
-    { key: 'actions', role: 'actions', header: text.domains.actions, viewLabel: text.domains.actions, align: 'right', width: '9rem', hideable: false },
-  ], [text]);
+  const managedDomains = useMemo(() => (domains.data || []).filter(isReadyDomain), [domains.data]);
+  useEffect(() => {
+    if (!domains.data) return;
+    const validIds = new Set(managedDomains.map((domain) => domain.id));
+    setSelectedIds((current) => {
+      const next = current.filter((id) => validIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [domains.data, managedDomains]);
+  const waitingDomains = useMemo(
+    () => (domains.data || []).filter((domain) => isWaitingDomain(domain) && canDeleteWaitingDomain(domain, user)),
+    [domains.data, user]
+  );
+  const inactiveDomains = useMemo(
+    () => (domains.data || []).filter((domain) => !domain.active && domain.owner_id === user.id),
+    [domains.data, user.id]
+  );
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const hasActiveFilter = Boolean(normalizedSearch) || modeFilter !== 'all' || poolFilter !== 'all';
+  const resetFilters = () => {
+    setSearchTerm('');
+    setModeFilter('all');
+    setPoolFilter('all');
+    setManagedPage(1);
+  };
+  const domainStats = useMemo(() => {
+    let publicCount = 0;
+    let inPoolCount = 0;
+    for (const item of managedDomains) {
+      if (item.mode === 'public') publicCount += 1;
+      if (item.pool_membership === 'in' || item.pool_membership === 'suspended') inPoolCount += 1;
+    }
+    return {
+      total: managedDomains.length,
+      publicCount,
+      privateCount: managedDomains.length - publicCount,
+      inPoolCount,
+    };
+  }, [managedDomains]);
+  const filteredManagedDomains = useMemo(() => {
+    return managedDomains.filter((domain) => {
+      if (normalizedSearch && !domain.domain.toLowerCase().includes(normalizedSearch)) return false;
+      if (modeFilter !== 'all' && domain.mode !== modeFilter) return false;
+      const inPool = domain.pool_membership === 'in' || domain.pool_membership === 'suspended';
+      if (poolFilter === 'in_pool' && !inPool) return false;
+      if (poolFilter === 'self_only' && inPool) return false;
+      return true;
+    });
+  }, [managedDomains, modeFilter, normalizedSearch, poolFilter]);
   const sortedManagedDomains = useMemo(
-    () => sortDomains(managedDomains, managedSortState, {
+    () => sortDomains(filteredManagedDomains, managedSortState, {
       domain: (domain) => domain.domain,
       expiry: (domain) => dateValue(domain.domain_expires_at),
       mail: (domain) => domain.message_count ?? 0,
     }),
-    [managedDomains, managedSortState]
+    [filteredManagedDomains, managedSortState]
   );
   const sortedWaitingDomains = useMemo(
     () => sortDomains(waitingDomains, waitingSortState, {
@@ -140,6 +174,55 @@ export function DomainManagementPage({ user }: { user: User }) {
   );
 
   const zh = language === 'zh-CN';
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const visibleManagedIds = useMemo(() => pagedManagedDomains.map((domain) => domain.id), [pagedManagedDomains]);
+  const selectedVisibleCount = useMemo(
+    () => visibleManagedIds.filter((id) => selectedIdSet.has(id)).length,
+    [visibleManagedIds, selectedIdSet]
+  );
+  const allPageSelected = visibleManagedIds.length > 0 && selectedVisibleCount === visibleManagedIds.length;
+  const somePageSelected = selectedVisibleCount > 0 && !allPageSelected;
+  const selectedManagedDomains = useMemo(
+    () => managedDomains.filter((domain) => selectedIdSet.has(domain.id)),
+    [managedDomains, selectedIdSet]
+  );
+  const eligibleForPublic = useMemo(
+    () => selectedManagedDomains.filter((domain) => domain.owner_id === user.id && domain.mode === 'private'),
+    [selectedManagedDomains, user.id]
+  );
+  const eligibleForPrivate = useMemo(
+    () => selectedManagedDomains.filter(
+      (domain) => domain.owner_id === user.id && domain.mode === 'public' && domain.pool_membership !== 'in' && domain.pool_membership !== 'suspended'
+    ),
+    [selectedManagedDomains, user.id]
+  );
+  const skippedInPoolForPrivateCount = useMemo(
+    () => selectedManagedDomains.filter(
+      (domain) => domain.owner_id === user.id && domain.mode === 'public' && (domain.pool_membership === 'in' || domain.pool_membership === 'suspended')
+    ).length,
+    [selectedManagedDomains, user.id]
+  );
+
+  const toggleSelectDomain = useCallback((id: number) => {
+    setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }, []);
+
+  const toggleSelectAllPage = useCallback(() => {
+    setSelectedIds((current) => {
+      if (allPageSelected) {
+        const visibleSet = new Set(visibleManagedIds);
+        return current.filter((id) => !visibleSet.has(id));
+      }
+      return [...new Set([...current, ...visibleManagedIds])];
+    });
+  }, [allPageSelected, visibleManagedIds]);
+  // 一键复制当前站点 MX 目标主机，与 AddDomainDialog 复制语义保持一致
+  const handleCopyMx = async () => {
+    const ok = await copy(mxTarget, {
+      toastMessage: zh ? `已复制 MX 目标：${mxTarget}` : `Copied MX target: ${mxTarget}`,
+    });
+    if (ok) markMxCopied();
+  };
   const preview = useQuery({
     queryKey: ['donation-preview', user.id, donateTarget?.id],
     queryFn: () => {
@@ -177,13 +260,14 @@ export function DomainManagementPage({ user }: { user: User }) {
         ? (zh ? '站长尚未配置捐赠奖励。' : 'Donation rewards have not been configured.')
         : (zh ? '暂时无法核对捐赠资格，请刷新后再试。' : 'Unable to verify donation eligibility. Refresh and retry.');
 
-  const refreshAllDomains = useMutation({
-    mutationFn: async () => {
-      const targets = managedDomains.map((domain) => domain.domain);
+  // 批量检测所选域名 MX（分批并发 5 条，避免全量静默重刷）
+  const bulkCheckMX = useMutation({
+    mutationFn: async (targets: Domain[]) => {
+      const domainsToCheck = targets.map((domain) => domain.domain);
       const results: PromiseSettledResult<DomainCheckResult>[] = [];
       const batchSize = 5;
-      for (let i = 0; i < targets.length; i += batchSize) {
-        const batch = targets.slice(i, i + batchSize);
+      for (let i = 0; i < domainsToCheck.length; i += batchSize) {
+        const batch = domainsToCheck.slice(i, i + batchSize);
         const batchResults = await Promise.allSettled(
           batch.map((domain) => postJSON<DomainCheckResult>('/api/domains/check-mx', { domain }))
         );
@@ -191,14 +275,14 @@ export function DomainManagementPage({ user }: { user: User }) {
       }
       const rejected = results.filter((result) => result.status === 'rejected').length;
       const failed = results.filter((result) => result.status === 'rejected' || (result.status === 'fulfilled' && !isCheckReady(result.value))).length;
-      if (targets.length > 0 && rejected === targets.length) {
+      if (domainsToCheck.length > 0 && rejected === domainsToCheck.length) {
         const firstFailure = results.find((result) => result.status === 'rejected');
         if (firstFailure?.status === 'rejected' && firstFailure.reason instanceof Error) {
           throw firstFailure.reason;
         }
         throw new Error(text.domains.refreshFailed);
       }
-      return { total: targets.length, failed, success: targets.length - failed };
+      return { total: domainsToCheck.length, failed, success: domainsToCheck.length - failed };
     },
     onSuccess: ({ total, failed, success }) => {
       invalidateDomainQueries(queryClient);
@@ -216,6 +300,112 @@ export function DomainManagementPage({ user }: { user: User }) {
       toast.error(error.message);
     }
   });
+  // 批量切换所选自有域名的公开/私有模式（设为私有时自动跳过站点池域名）
+  const bulkUpdateMode = useMutation({
+    mutationFn: async ({
+      targets,
+      mode,
+      skippedInPool,
+    }: {
+      targets: Domain[];
+      mode: 'public' | 'private';
+      skippedInPool: number;
+    }) => {
+      const results = await Promise.allSettled(
+        targets.map((domain) => patchJSON(`/api/domains/${domain.id}`, { mode }))
+      );
+      let succeeded = 0;
+      let failed = 0;
+      let firstError: Error | null = null;
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          succeeded += 1;
+        } else {
+          failed += 1;
+          if (!firstError) {
+            firstError = result.reason instanceof Error ? result.reason : new Error(String(result.reason));
+          }
+        }
+      }
+      if (succeeded === 0 && failed > 0 && firstError) {
+        throw firstError;
+      }
+      return { mode, succeeded, failed, skippedInPool };
+    },
+    onSuccess: ({ mode, succeeded, failed, skippedInPool }) => {
+      invalidateDomainQueries(queryClient);
+      const modeLabel = mode === 'public' ? (zh ? '公开' : 'public') : (zh ? '私有' : 'private');
+      const skipNote = mode === 'private' && skippedInPool > 0
+        ? (zh ? `（已跳过 ${skippedInPool} 个在站点池中的域名）` : ` (skipped ${skippedInPool} in-pool domain(s))`)
+        : '';
+      if (failed > 0) {
+        toast.error(
+          zh
+            ? `已将 ${succeeded} 个域名设为${modeLabel}，${failed} 个失败${skipNote}`
+            : `Set ${succeeded} domain(s) to ${modeLabel}, ${failed} failed${skipNote}`
+        );
+      } else if (succeeded > 0) {
+        notifySuccess(
+          zh
+            ? `已将 ${succeeded} 个域名设为${modeLabel}${skipNote}`
+            : `Set ${succeeded} domain(s) to ${modeLabel}${skipNote}`,
+          { origin: feedbackOriginRef.current }
+        );
+      }
+      feedbackOriginRef.current = null;
+    },
+    onError: (error) => {
+      invalidateDomainQueries(queryClient);
+      feedbackOriginRef.current = null;
+      toast.error(error.message);
+    }
+  });
+  const bulkBusy = bulkCheckMX.isPending || bulkUpdateMode.isPending;
+
+  const managedColumns = useMemo<DataTableColumn[]>(() => [
+    {
+      key: 'select',
+      align: 'center',
+      width: '2.75rem',
+      hideable: false,
+      mobileBadge: true,
+      header: (
+        <label className="table-select">
+          <input
+            type="checkbox"
+            checked={allPageSelected}
+            disabled={visibleManagedIds.length === 0 || bulkBusy}
+            ref={(node) => {
+              if (node) node.indeterminate = somePageSelected;
+            }}
+            onChange={toggleSelectAllPage}
+            aria-label={zh ? '全选当前页域名' : 'Select all domains on page'}
+          />
+          <span className="sr-only">{zh ? '全选当前页域名' : 'Select all domains on page'}</span>
+        </label>
+      ),
+    },
+    { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '15rem', hideable: false, sortable: true, mobileTitle: true },
+    { key: 'effective', header: text.domains.effective, viewLabel: text.domains.effective, align: 'center', width: '9rem', mobileBadge: true },
+    { key: 'mode', header: text.domains.mode, viewLabel: text.domains.mode, align: 'center', width: '11rem', mobilePriority: 1 },
+    { key: 'pool', header: text.donate.pool, viewLabel: text.donate.pool, align: 'center', width: '12rem', mobilePriority: 2 },
+    { key: 'expiry', header: text.domains.expiry, viewLabel: text.domains.expiry, sortLabel: text.domains.expiry, width: '9rem', sortable: true, mobilePriority: 3 },
+    { key: 'mail', header: text.domains.mail, viewLabel: text.domains.mail, sortLabel: text.domains.mail, align: 'right', width: '6.5rem', sortable: true, mobilePriority: 4 },
+  ], [allPageSelected, bulkBusy, somePageSelected, text, toggleSelectAllPage, visibleManagedIds.length, zh]);
+  const waitingColumns = useMemo<DataTableColumn[]>(() => [
+    { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '14rem', hideable: false, sortable: true, mobileTitle: true },
+    { key: 'status', header: text.domains.status, viewLabel: text.domains.status, sortLabel: text.domains.status, align: 'center', width: '12rem', sortable: true, mobileBadge: true },
+    { key: 'mode', header: text.domains.mode, viewLabel: text.domains.mode, width: '8rem', mobileSubtitle: true },
+    { key: 'autoDelete', header: text.domains.autoDelete, viewLabel: text.domains.autoDelete, sortLabel: text.domains.autoDelete, minWidth: '12rem', sortable: true, mobilePriority: 1 },
+    { key: 'actions', role: 'actions', header: text.domains.actions, viewLabel: text.domains.actions, align: 'right', minWidth: '13rem', hideable: false },
+  ], [text]);
+  const inactiveColumns = useMemo<DataTableColumn[]>(() => [
+    { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '14rem', hideable: false, sortable: true, mobileTitle: true },
+    { key: 'status', header: text.domains.status, viewLabel: text.domains.status, align: 'center', width: '8rem', mobileBadge: true },
+    { key: 'mode', header: text.domains.mode, viewLabel: text.domains.mode, width: '8rem', mobileSubtitle: true },
+    { key: 'expiry', header: text.domains.expiry, viewLabel: text.domains.expiry, sortLabel: text.domains.expiry, width: '8rem', sortable: true, mobilePriority: 1 },
+    { key: 'actions', role: 'actions', header: text.domains.actions, viewLabel: text.domains.actions, align: 'right', width: '9rem', hideable: false },
+  ], [text]);
   const updateDomain = useMutation({
     mutationFn: ({ id, mode }: { id: number; mode: Domain['mode'] }) => patchJSON(`/api/domains/${id}`, { mode }),
     onSuccess: () => {
@@ -317,6 +507,17 @@ export function DomainManagementPage({ user }: { user: User }) {
       toast.error(error.message);
     }
   });
+  const modeFilterOptions = useMemo(() => [
+    { value: 'all', label: zh ? '全部模式' : 'All modes' },
+    { value: 'private', label: text.domains.modePrivate },
+    { value: 'public', label: text.domains.modePublic },
+  ], [text.domains.modePrivate, text.domains.modePublic, zh]);
+  const poolFilterOptions = useMemo(() => [
+    { value: 'all', label: zh ? '全部站点池' : 'All pool states' },
+    { value: 'in_pool', label: text.donate.inPool },
+    { value: 'self_only', label: text.donate.keepPrivate },
+  ], [text.donate.inPool, text.donate.keepPrivate, zh]);
+
   return (
     <>
       <div className="admin-table-page domain-management-page">
@@ -324,25 +525,140 @@ export function DomainManagementPage({ user }: { user: User }) {
           <div className="admin-table-page-title">
             <h1>{text.domains.manageTitle}</h1>
           </div>
-          <div className="admin-table-page-actions domain-management-actions">
-            <button className="btn-primary" data-onboarding-target="add-domain" onClick={() => setAddOpen(true)}>
-              <Plus size={16} />
-              {text.domains.addButton}
-            </button>
-            <IconButton title={text.domains.refreshAll} onClick={(event) => {
-              feedbackOriginRef.current = event.currentTarget;
-              refreshAllDomains.mutate();
-            }} disabled={refreshAllDomains.isPending || !managedDomains.length} className={refreshAllDomains.isPending ? 'is-pending' : ''}>
-              <RefreshCw size={16} />
-            </IconButton>
-          </div>
         </div>
 
-        <section className="panel admin-table-panel">
-          <DataTableToolbar
-            className="table-open-toolbar"
-            viewOptions={(
+        {/* 第一块：独立 DawmUI 四象限多行工具栏框（Row1 左筛选+重置 | 右复制 MX + 添加域名；Row2 左只读彩色竖条统计胶囊 | 右 28px 视图与列表刷新，行间无横线） */}
+        <div
+          className="domain-toolbar-card"
+          role="toolbar"
+          aria-label={zh ? '域名筛选与操作工具栏' : 'Domain filter and action toolbar'}
+        >
+          <div className="domain-toolbar-row">
+            <div className="domain-toolbar-left">
+              <label className="table-toolbar-search domain-toolbar-search">
+                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(event) => {
+                    setSearchTerm(event.target.value);
+                    setManagedPage(1);
+                  }}
+                  placeholder={zh ? '搜索域名…' : 'Search domains…'}
+                  aria-label={zh ? '搜索域名' : 'Search domains'}
+                />
+                {searchTerm ? (
+                  <button
+                    type="button"
+                    className="table-toolbar-search-clear"
+                    onClick={() => {
+                      setSearchTerm('');
+                      setManagedPage(1);
+                    }}
+                    aria-label={text.common.clear}
+                    title={text.common.clear}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </label>
+
+              <SelectDropdown
+                size="sm"
+                className={modeFilter !== 'all' ? 'domain-toolbar-select is-active' : 'domain-toolbar-select'}
+                value={modeFilter}
+                options={modeFilterOptions}
+                onChange={(next) => {
+                  setModeFilter(next as DomainModeFilter);
+                  setManagedPage(1);
+                }}
+                ariaLabel={zh ? '按访问模式筛选' : 'Filter by mode'}
+              />
+
+              <SelectDropdown
+                size="sm"
+                className={poolFilter !== 'all' ? 'domain-toolbar-select is-active' : 'domain-toolbar-select'}
+                value={poolFilter}
+                options={poolFilterOptions}
+                onChange={(next) => {
+                  setPoolFilter(next as DomainPoolFilter);
+                  setManagedPage(1);
+                }}
+                ariaLabel={zh ? '按站点池状态筛选' : 'Filter by pool status'}
+              />
+
+              {hasActiveFilter ? (
+                <button
+                  type="button"
+                  className="domain-toolbar-reset"
+                  onClick={resetFilters}
+                >
+                  {text.common.reset}
+                </button>
+              ) : null}
+            </div>
+
+            {/* Row 1 右侧：复制 MX 与添加域名主 CTA（行批量操作统一收进底部 BulkActionDock） */}
+            <div className="domain-toolbar-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={mxCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                title={zh ? `复制 MX 解析目标：${mxTarget}` : `Copy MX target: ${mxTarget}`}
+                onClick={() => {
+                  void handleCopyMx();
+                }}
+              >
+                {mxCopied ? text.common.copied : (zh ? '复制 MX' : 'Copy MX')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                leadingIcon={<Plus size={15} />}
+                data-onboarding-target="add-domain"
+                onClick={() => setAddOpen(true)}
+              >
+                {text.domains.addButton}
+              </Button>
+            </div>
+          </div>
+
+          <div className="domain-toolbar-stats-row">
+            <div className="domain-stat-pills" aria-label={zh ? '域名数量概览' : 'Domain count summary'}>
+              <span className="domain-stat-pill domain-section-count">
+                <span className="domain-stat-bar is-neutral" aria-hidden="true" />
+                <span>{zh ? '全部域名' : 'Total'}</span>
+                <strong className="domain-stat-value">{domainStats.total}</strong>
+              </span>
+              <span className="domain-stat-pill">
+                <span className="domain-stat-bar is-good" aria-hidden="true" />
+                <span>{text.domains.modePublic}</span>
+                <strong className="domain-stat-value">{domainStats.publicCount}</strong>
+              </span>
+              <span className="domain-stat-pill">
+                <span className="domain-stat-bar is-primary" aria-hidden="true" />
+                <span>{text.donate.inPool}</span>
+                <strong className="domain-stat-value">{domainStats.inPoolCount}</strong>
+              </span>
+              {waitingDomains.length > 0 ? (
+                <span className="domain-stat-pill">
+                  <span className="domain-stat-bar is-warn" aria-hidden="true" />
+                  <span>{text.domains.waitingTitle}</span>
+                  <strong className="domain-stat-value">{waitingDomains.length}</strong>
+                </span>
+              ) : null}
+              {hasActiveFilter ? (
+                <span className="domain-toolbar-match-meta">
+                  {zh
+                    ? `已匹配 ${filteredManagedDomains.length} / ${managedDomains.length}`
+                    : `Showing ${filteredManagedDomains.length} of ${managedDomains.length}`}
+                </span>
+              ) : null}
+            </div>
+            {/* Row 2 右侧维护控件：视图 + 纯列表刷新，与 28px 统计胶囊同高且无竖线分割 */}
+            <div className="domain-toolbar-maint">
               <DataTableViewOptions
+                size="sm"
                 columns={managedColumns}
                 hiddenColumnKeys={managedHiddenColumns}
                 onHiddenColumnKeysChange={setManagedHiddenColumns}
@@ -350,22 +666,26 @@ export function DomainManagementPage({ user }: { user: User }) {
                 menuLabel={text.common.toggleColumns}
                 resetLabel={text.common.reset}
               />
-            )}
-          >
-            <div className="admin-table-toolbar-copy domain-section-copy">
-              <span className="domain-section-count">{managedDomains.length} {text.domains.domain}</span>
+              <IconButton
+                title={text.common.refresh}
+                ariaLabel={text.common.refresh}
+                onClick={() => {
+                  void domains.refetch();
+                }}
+                disabled={domains.isFetching}
+                className={domains.isFetching ? 'is-pending' : ''}
+              >
+                <RefreshCw size={14} />
+              </IconButton>
             </div>
-          </DataTableToolbar>
-        {domains.isLoading ? (
-          <EmptyState
-            label={text.domains.domainListLoading}
-            tone="neutral"
-            icon={<Loader2 size={18} className="animate-spin" />}
-          />
-        ) : domains.isError ? (
+          </div>
+        </div>
+
+        {/* 第二块：独立数据表格圆角框（初始加载直接走 DataTable 骨架屏） */}
+        <section className="domain-table-card">
+        {domains.isError ? (
           <EmptyState label={text.domains.domainsError} tone="error" />
         ) : (
-          <>
           <DataTable
             ariaLabel={text.domains.manageTitle}
             columns={managedColumns}
@@ -376,6 +696,8 @@ export function DomainManagementPage({ user }: { user: User }) {
               setManagedSortState(nextSort);
               setManagedPage(1);
             }}
+            loading={domains.isLoading}
+            loadingLabel={text.domains.domainListLoading}
             rows={pagedManagedDomains.map((domain) => {
               const canEdit = domain.owner_id === user.id;
               const modeBusy = pendingModeDomainIds.includes(domain.id);
@@ -384,7 +706,17 @@ export function DomainManagementPage({ user }: { user: User }) {
               const ledger = inPool ? donateMe.data?.ledgers.find((l) => l.domain_id === domain.id) : undefined;
               return {
                 key: domain.id,
+                selected: selectedIdSet.has(domain.id),
                 cells: [
+                  <label className="table-select">
+                    <input
+                      type="checkbox"
+                      checked={selectedIdSet.has(domain.id)}
+                      disabled={bulkBusy}
+                      onChange={() => toggleSelectDomain(domain.id)}
+                      aria-label={`${zh ? '选择域名' : 'Select domain'} ${domain.domain}`}
+                    />
+                  </label>,
                   <span className="domain-name-cell font-medium" style={{ display: 'inline-block', maxWidth: '100%' }}>{domain.domain}</span>,
                   domainHealthBadge(domain, text),
                   <SegmentedTabs
@@ -433,30 +765,45 @@ export function DomainManagementPage({ user }: { user: User }) {
                 ],
               };
             })}
-            emptyLabel={text.domains.noDomains}
+            emptyLabel={
+              hasActiveFilter && managedDomains.length > 0
+                ? (zh ? '没有符合筛选条件的域名' : 'No domains match your filters')
+                : (zh ? '暂无已生效域名' : 'No active domains yet')
+            }
             emptyIcon={<Globe2 size={18} strokeWidth={1.65} />}
             emptyDescription={
-              language === 'zh-CN'
-                ? '点击上方按钮绑定域名并完成 MX 解析后，即可开始收信。'
-                : 'Click the button above to add a domain and complete MX verification.'
+              hasActiveFilter && managedDomains.length > 0
+                ? (zh ? '尝试清空关键词或重置模式与站点池筛选。' : 'Clear the search term or reset mode and pool filters.')
+                : (zh ? '绑定自有域名并完成 MX 解析后，即可创建域名邮箱收信。' : 'Add a domain and complete MX verification to start receiving mail.')
+            }
+            emptyAction={
+              hasActiveFilter && managedDomains.length > 0 ? (
+                <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
+                  {text.common.reset}
+                </Button>
+              ) : undefined
             }
           />
-          <PaginationControls
-            page={safeManagedPage}
-            totalPages={managedTotalPages}
-            totalItems={sortedManagedDomains.length}
-            onPageChange={setManagedPage}
-            rowsPerPage={managedPageSize}
-            rowsPerPageOptions={DOMAIN_PAGE_SIZE_OPTIONS}
-            onRowsPerPageChange={(nextSize) => {
-              setManagedPageSize(nextSize);
-              setManagedPage(1);
-            }}
-            rowsPerPageLabel={text.common.rowsPerPage}
-          />
-          </>
         )}
         </section>
+        {/* 第三块：全幅顶细线分页条，置于圆角表格卡外侧（初始加载骨架屏期间不闪烁总计 0） */}
+        {!domains.isLoading && !domains.isError && (
+          <div className="domain-table-pager">
+            <PaginationControls
+              page={safeManagedPage}
+              totalPages={managedTotalPages}
+              totalItems={sortedManagedDomains.length}
+              onPageChange={setManagedPage}
+              rowsPerPage={managedPageSize}
+              rowsPerPageOptions={DOMAIN_PAGE_SIZE_OPTIONS}
+              onRowsPerPageChange={(nextSize) => {
+                setManagedPageSize(nextSize);
+                setManagedPage(1);
+              }}
+              rowsPerPageLabel={text.common.rowsPerPage}
+            />
+          </div>
+        )}
       {!domains.isLoading && !domains.isError && waitingDomains.length > 0 && (
         <section className="panel admin-table-panel domain-waiting-panel">
           <DataTableToolbar
@@ -646,6 +993,61 @@ export function DomainManagementPage({ user }: { user: User }) {
         </button>
       )}
       </div>
+      <BulkActionDock
+        count={selectedIds.length}
+        summary={
+          selectedIds.length !== selectedVisibleCount
+            ? (zh ? `项已选（本页 ${selectedVisibleCount} 项）` : `selected (${selectedVisibleCount} on page)`)
+            : undefined
+        }
+        onClear={() => setSelectedIds([])}
+        clearLabel={zh ? '清除所有选择' : 'Clear all selections'}
+        disabled={bulkBusy}
+      >
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          disabled={bulkBusy || selectedManagedDomains.length === 0}
+          onClick={(event) => {
+            feedbackOriginRef.current = event.currentTarget;
+            bulkCheckMX.mutate(selectedManagedDomains);
+          }}
+        >
+          {bulkCheckMX.isPending
+            ? <RefreshCw size={13} className="animate-spin" aria-hidden="true" />
+            : <ShieldCheck size={13} aria-hidden="true" />}
+          <span>{zh ? '检测 MX' : 'Check MX'}</span>
+        </button>
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          disabled={bulkBusy || eligibleForPublic.length === 0}
+          onClick={(event) => {
+            feedbackOriginRef.current = event.currentTarget;
+            bulkUpdateMode.mutate({ targets: eligibleForPublic, mode: 'public', skippedInPool: 0 });
+          }}
+        >
+          <Globe2 size={13} aria-hidden="true" />
+          <span>{zh ? '设为公开' : 'Set public'}</span>
+        </button>
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          disabled={bulkBusy || eligibleForPrivate.length === 0}
+          title={eligibleForPrivate.length === 0 && skippedInPoolForPrivateCount > 0 ? text.donate.leaveBeforePrivate : undefined}
+          onClick={(event) => {
+            feedbackOriginRef.current = event.currentTarget;
+            bulkUpdateMode.mutate({
+              targets: eligibleForPrivate,
+              mode: 'private',
+              skippedInPool: skippedInPoolForPrivateCount,
+            });
+          }}
+        >
+          <Lock size={13} aria-hidden="true" />
+          <span>{zh ? '设为私有' : 'Set private'}</span>
+        </button>
+      </BulkActionDock>
       <AddDomainDialog open={addOpen} initialMode={addDomainInitialMode} onClose={() => setAddOpen(false)} />
       <ConfirmModal
         open={donateTarget != null}

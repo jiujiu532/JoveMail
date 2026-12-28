@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 const appFrameCSS = readFileSync('src/styles/app-frame.css', 'utf8');
 const indexCSS = readFileSync('src/styles/index.css', 'utf8');
 const layoutCSS = readFileSync('src/styles/layout.css', 'utf8');
+const billingWorkbenchCSS = readFileSync('src/styles/billing-workbench.css', 'utf8');
+const extendedFeaturesCSS = readFileSync('src/styles/extended-features.css', 'utf8');
+const adminCSS = readFileSync('src/styles/admin.css', 'utf8');
 
 function cssRule(source: string, selector: string) {
   const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -142,5 +145,25 @@ describe('sidebar & topbar layout CSS', () => {
     expect(combined).not.toMatch(/rgba\(\s*0\s*,\s*0\s*,\s*0\s*,/i);
     expect(combined).not.toMatch(/rgba\(\s*255\s*,\s*255\s*,\s*255\s*,/i);
     expect(combined).not.toMatch(/#(?:000000|ffffff)\b/i);
+  });
+
+  it('pins billing KPI card actions to the top-right corner across full card width', () => {
+    const kpiCard = compact(cssRule(billingWorkbenchCSS, '.billing-page .billing-kpi-card'));
+    const kpiTop = compact(cssRule(billingWorkbenchCSS, '.billing-page .billing-kpi-top'));
+
+    expect(kpiCard).toContain('grid-template-columns: minmax(0, 1fr);');
+    expect(kpiCard).toContain('justify-content: stretch;');
+    expect(kpiTop).toContain('width: 100%;');
+    expect(kpiTop).toContain('justify-content: space-between;');
+  });
+
+  it('stretches single-table billing, redeem, and admin ledger boxes to fill desktop viewport height', () => {
+    expect(appFrameCSS).toContain('.app-inset-content:has(.billing-page)');
+    expect(appFrameCSS).toContain('.app-inset-content:has(.redeem-page)');
+    expect(appFrameCSS).toContain('.app-inset-content:has(.admin-ledger-stack)');
+    expect(extendedFeaturesCSS).toContain('.billing-record-block .console-list-table-box {');
+    expect(extendedFeaturesCSS).toContain('flex: 1 1 0;');
+    expect(adminCSS).toContain('.admin-ledger-stack > .console-list-table-box {');
+    expect(adminCSS).toContain('.admin-ledger-stack > .console-list-pager-bar {');
   });
 });

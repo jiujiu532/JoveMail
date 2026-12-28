@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Layers, Plus, Radio, Webhook } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
-import type { PaginatedResponse } from '../../api';
+import { patchJSON, type PaginatedResponse } from '../../api';
 import type { WebhookEditorTarget, WebhookEndpointDTO, WebhookPendingAction, WebhookPendingTarget } from './types';
 import {
   deleteWebhook,
   isWebhookEnabled,
+  testWebhook,
   useDeleteWebhookMutation,
   useRotateWebhookSecretMutation,
   useTestWebhookMutation,
@@ -23,6 +24,7 @@ import { useAppStore } from '../../store';
 import { useTableUrlState } from '../../hooks/useTableUrlState';
 import { ConfirmModal, EmptyState, PaginationControls } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { runDeleteRowsEffect } from '../../lib/feedback';
 import '../../styles/automation.css';
 
 const WEBHOOK_ROWS_PER_PAGE_OPTIONS = [10, 20, 50, 100];
@@ -50,6 +52,7 @@ export function WebhooksFeature() {
   const [oneTimeSecret, setOneTimeSecret] = useState<WebhookEndpointDTO | null>(null);
   const [pendingTargets, setPendingTargets] = useState<WebhookPendingTarget[]>([]);
   const pendingTargetKeys = useRef(new Set<string>());
+  const tableBoxRef = useRef<HTMLDivElement | null>(null);
   const webhooks = useWebhooksQuery(page, rowsPerPage);
   const endpoints = useMemo(() => webhooks.data?.items ?? [], [webhooks.data?.items]);
   const totalCount = webhooks.data?.total ?? endpoints.length;
@@ -61,6 +64,21 @@ export function WebhooksFeature() {
       return next.length === prev.length ? prev : next;
     });
   }, [endpoints]);
+
+  // 翻页或修改每页条数时清空勾选，避免跨页误操作
+  const handlePageChange = useCallback((nextPage: number) => {
+    setSelectedIds([]);
+    setPage(nextPage);
+  }, [setPage]);
+
+  const handleRowsPerPageChange = useCallback((nextSize: number) => {
+    setSelectedIds([]);
+    setRowsPerPage(nextSize);
+  }, [setRowsPerPage]);
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [page, rowsPerPage]);
 
   const summary = useMemo(() => {
     let enabledCount = 0;
@@ -79,6 +97,7 @@ export function WebhooksFeature() {
       else scopeAllCount += 1;
     }
     return {
+      totalCount,
       enabledCount,
       disabledCount: endpoints.length - enabledCount,
       totalFailures,
@@ -87,7 +106,7 @@ export function WebhooksFeature() {
       scopeDomainCount,
       scopeMailboxCount
     };
-  }, [endpoints]);
+  }, [endpoints, totalCount]);
   const rotateConfirmPending = rotateTarget
     ? pendingTargets.some((target) => target.endpointId === rotateTarget.id && target.action === 'rotateSecret')
     : false;
@@ -140,8 +159,10 @@ export function WebhooksFeature() {
     }
   });
   const remove = useDeleteWebhookMutation({
-    onSuccess: () => {
+    onSuccess: async (_data, endpoint) => {
       setDeleteTarget(null);
+      setSelectedIds((prev) => prev.filter((id) => id !== endpoint.id));
+      await runDeleteRowsEffect([endpoint.id], { scope: tableBoxRef.current });
       queryClient.invalidateQueries({ queryKey: webhookKeys.all });
       toast.success(text.webhooks.deleted);
     },
@@ -150,29 +171,116 @@ export function WebhooksFeature() {
   const bulkDelete = useMutation({
     mutationFn: async (ids: number[]) => {
       const map = new Map(endpoints.map((item) => [item.id, item]));
-      let deleted = 0;
+      const deletedIds: number[] = [];
       let failed = 0;
       for (const id of ids) {
         const ep = map.get(id);
         if (!ep) continue;
         try {
           await deleteWebhook(ep);
-          deleted += 1;
+          deletedIds.push(ep.id);
         } catch {
           failed += 1;
         }
       }
-      return { deleted, failed };
+      return { deletedIds, failed };
     },
-    onSuccess: ({ deleted, failed }) => {
+    onSuccess: async ({ deletedIds, failed }) => {
+      const deleted = deletedIds.length;
       setBulkDeleteOpen(false);
-      setSelectedIds([]);
+      if (deleted > 0) {
+        setSelectedIds([]);
+        await runDeleteRowsEffect(deletedIds, { scope: tableBoxRef.current });
+      }
       queryClient.invalidateQueries({ queryKey: webhookKeys.all });
       if (failed === 0 && deleted > 0) {
         toast.success(isZh ? `已删除 ${deleted} 个 Webhook` : `Deleted ${deleted} webhook(s)`);
       } else if (failed > 0 && deleted > 0) {
         toast.warning(isZh ? `已删除 ${deleted} 个，${failed} 个失败` : `Deleted ${deleted}, ${failed} failed`);
+      } else if (failed > 0) {
+        toast.error(isZh ? '批量删除未确认，请刷新核对。' : 'Bulk deletion not confirmed. Refresh to check.');
       }
+    }
+  });
+  // 批量启用/停用所选 Webhook 端点
+  const bulkToggle = useMutation({
+    mutationFn: async ({ targets, enabled }: { targets: WebhookEndpointDTO[]; enabled: boolean }) => {
+      const results = await Promise.allSettled(
+        targets.map(async (ep) => {
+          const updated = await patchJSON<WebhookEndpointDTO>(`/api/webhooks/${ep.id}`, { enabled });
+          if (updated?.id !== ep.id || updated.enabled !== enabled || isWebhookEnabled(updated) !== enabled) {
+            throw new Error('unconfirmed webhook state');
+          }
+          return updated;
+        })
+      );
+      let succeeded = 0;
+      let failed = 0;
+      for (const result of results) {
+        if (result.status === 'fulfilled') succeeded += 1;
+        else failed += 1;
+      }
+      return { enabled, succeeded, failed };
+    },
+    onSuccess: ({ enabled, succeeded, failed }) => {
+      void queryClient.invalidateQueries({ queryKey: webhookKeys.all });
+      if (failed === 0 && succeeded > 0) {
+        toast.success(
+          isZh
+            ? `已${enabled ? '启用' : '停用'} ${succeeded} 个端点`
+            : `${enabled ? 'Enabled' : 'Disabled'} ${succeeded} endpoint(s)`
+        );
+      } else if (failed > 0 && succeeded > 0) {
+        toast.warning(
+          isZh
+            ? `已${enabled ? '启用' : '停用'} ${succeeded} 个，${failed} 个失败`
+            : `${enabled ? 'Enabled' : 'Disabled'} ${succeeded}, ${failed} failed`
+        );
+      } else if (failed > 0) {
+        toast.error(isZh ? '启停结果未确认，请刷新核对。' : 'State change not confirmed. Refresh to check.');
+      }
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: webhookKeys.all });
+      toast.error(isZh ? '启停结果未确认，请刷新核对。' : 'State change not confirmed. Refresh to check.');
+    }
+  });
+  // 批量向所选已启用端点入队测试事件
+  const bulkTest = useMutation({
+    mutationFn: async (targets: WebhookEndpointDTO[]) => {
+      const results = await Promise.allSettled(targets.map((ep) => testWebhook(ep)));
+      const succeededEndpoints: WebhookEndpointDTO[] = [];
+      let failed = 0;
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') {
+          succeededEndpoints.push(targets[index]);
+        } else {
+          failed += 1;
+        }
+      });
+      return { succeededEndpoints, failed };
+    },
+    onSuccess: ({ succeededEndpoints, failed }) => {
+      const succeeded = succeededEndpoints.length;
+      void queryClient.invalidateQueries({ queryKey: webhookKeys.all });
+      for (const ep of succeededEndpoints) {
+        void queryClient.invalidateQueries({ queryKey: webhookKeys.deliveriesRoot(ep.id) });
+      }
+      if (failed === 0 && succeeded > 0) {
+        toast.success(isZh ? `已为 ${succeeded} 个端点入队测试` : `Queued test for ${succeeded} endpoint(s)`);
+      } else if (failed > 0 && succeeded > 0) {
+        toast.warning(
+          isZh
+            ? `已为 ${succeeded} 个端点入队测试，${failed} 个失败`
+            : `Queued test for ${succeeded} endpoint(s), ${failed} failed`
+        );
+      } else if (failed > 0) {
+        toast.error(isZh ? '批量测试未能入队，请检查端点状态或稍后再试。' : 'Could not queue bulk tests. Check endpoint status and retry.');
+      }
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: webhookKeys.all });
+      toast.error(isZh ? '批量测试未能入队，请检查端点状态或稍后再试。' : 'Could not queue bulk tests. Check endpoint status and retry.');
     }
   });
   const runWithEndpointPending = async (
@@ -209,75 +317,10 @@ export function WebhooksFeature() {
           <div className="console-list-title">
             <h1>{text.webhooks.title}</h1>
           </div>
-          <div className="console-list-head-actions">
-            <Button variant="primary" size="sm" onClick={() => setEditorTarget('new')} leadingIcon={<Plus size={15} />}>
-              {text.webhooks.createButton}
-            </Button>
-          </div>
         </header>
 
         <div className="console-list-body">
           {oneTimeSecret && <WebhookSecretCard endpoint={oneTimeSecret} onClose={() => setOneTimeSecret(null)} />}
-          {webhooks.isSuccess && <div className="table-summary-strip" aria-label={isZh ? 'Webhooks 指标概览' : 'Webhooks summary'}>
-            <div className="table-summary-card">
-              <div className="table-summary-head">
-                <span className="table-summary-label">{isZh ? '端点总数' : 'Total Endpoints'}</span>
-                <span className="table-summary-icon" data-tone="primary" aria-hidden="true">
-                  <Webhook size={15} />
-                </span>
-              </div>
-              <div className="table-summary-value">{totalCount}</div>
-              <div className="table-summary-meta">
-                {isZh ? `当前页 ${endpoints.length} 个` : `${endpoints.length} on page`}
-              </div>
-            </div>
-            <div className="table-summary-card">
-              <div className="table-summary-head">
-                <span className="table-summary-label">{isZh ? '启用中' : 'Enabled'}</span>
-                <span className="table-summary-icon" data-tone="good" aria-hidden="true">
-                  <Radio size={15} />
-                </span>
-              </div>
-              <div className="table-summary-value" data-tone={summary.enabledCount > 0 ? 'good' : undefined}>
-                {summary.enabledCount}
-              </div>
-              <div className="table-summary-meta">
-                {isZh ? `已停用 ${summary.disabledCount} 个` : `${summary.disabledCount} disabled`}
-              </div>
-            </div>
-            <div className="table-summary-card">
-              <div className="table-summary-head">
-                <span className="table-summary-label">{isZh ? '连续失败' : 'Consecutive failures'}</span>
-                <span className="table-summary-icon" data-tone={summary.totalFailures > 0 ? 'bad' : 'good'} aria-hidden="true">
-                  <AlertTriangle size={15} />
-                </span>
-              </div>
-              <div className="table-summary-value" data-tone={summary.totalFailures > 0 ? 'bad' : undefined}>
-                {summary.totalFailures}
-              </div>
-              <div className="table-summary-meta">
-                {summary.failedEndpoints > 0
-                  ? (isZh ? `${summary.failedEndpoints} 个端点异常` : `${summary.failedEndpoints} affected`)
-                  : (isZh ? '当前页无连续失败' : 'No current failures on this page')}
-              </div>
-            </div>
-            <div className="table-summary-card">
-              <div className="table-summary-head">
-                <span className="table-summary-label">{isZh ? '覆盖范围' : 'Coverage'}</span>
-                <span className="table-summary-icon" data-tone="muted" aria-hidden="true">
-                  <Layers size={15} />
-                </span>
-              </div>
-              <div className="table-summary-value">
-                {isZh ? `全域 ${summary.scopeAllCount}` : `All ${summary.scopeAllCount}`}
-              </div>
-              <div className="table-summary-meta">
-                {isZh
-                  ? `域 ${summary.scopeDomainCount} · 箱 ${summary.scopeMailboxCount}`
-                  : `Dom ${summary.scopeDomainCount} · Box ${summary.scopeMailboxCount}`}
-              </div>
-            </div>
-          </div>}
 
           {webhooks.isError ? (
             <div className="console-list-table-box">
@@ -295,12 +338,32 @@ export function WebhooksFeature() {
           ) : (
             <WebhooksTable
               endpoints={endpoints}
+              summary={webhooks.isSuccess ? summary : null}
+              tableBoxRef={tableBoxRef}
               isLoading={webhooks.isLoading}
               isRefreshing={webhooks.isFetching}
               onRefresh={() => void webhooks.refetch()}
+              primaryAction={(
+                <Button variant="primary" size="sm" onClick={() => setEditorTarget('new')} leadingIcon={<Plus size={15} />}>
+                  {text.webhooks.createButton}
+                </Button>
+              )}
               selectedIds={selectedIds}
               onSelectedIdsChange={setSelectedIds}
               bulkDeletePending={bulkDelete.isPending}
+              bulkActionPending={bulkToggle.isPending || bulkTest.isPending}
+              onRequestBulkEnable={(targets) => {
+                if (targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
+                bulkToggle.mutate({ targets, enabled: true });
+              }}
+              onRequestBulkDisable={(targets) => {
+                if (targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
+                bulkToggle.mutate({ targets, enabled: false });
+              }}
+              onRequestBulkTest={(targets) => {
+                if (targets.length === 0 || bulkToggle.isPending || bulkTest.isPending) return;
+                bulkTest.mutate(targets);
+              }}
               onRequestBulkDelete={() => setBulkDeleteOpen(true)}
               onToggleEnabled={(endpoint) => {
                 void runWithEndpointPending(endpoint, 'toggle', () => toggle.mutateAsync(endpoint));
@@ -322,10 +385,10 @@ export function WebhooksFeature() {
             page={webhooks.data?.page || page}
             totalPages={webhooks.data?.total_pages || 1}
             totalItems={webhooks.data?.total ?? totalCount}
-            onPageChange={setPage}
+            onPageChange={handlePageChange}
             rowsPerPage={rowsPerPage}
             rowsPerPageOptions={WEBHOOK_ROWS_PER_PAGE_OPTIONS}
-            onRowsPerPageChange={setRowsPerPage}
+            onRowsPerPageChange={handleRowsPerPageChange}
             rowsPerPageLabel={text.common.rowsPerPage}
           />
         </div>

@@ -578,6 +578,9 @@ type ShareLink struct {
 	RemoteConnection   *RemoteConnection `gorm:"foreignKey:RemoteConnectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 	AccessKeyHash      string            `gorm:"type:text" json:"-"`
 	PasswordHash       string            `gorm:"type:text" json:"-"`
+	Note               string            `gorm:"size:200;not null;default:''" json:"note,omitempty"`
+	TokenCipher        string            `gorm:"type:text" json:"-"`
+	AccessKeyCipher    string            `gorm:"type:text" json:"-"`
 	ExpiresAt          *time.Time        `gorm:"index" json:"expires_at,omitempty"`
 	RevokedAt          *time.Time        `gorm:"index" json:"revoked_at,omitempty"`
 	AccessCount        int64             `gorm:"not null;default:0" json:"access_count"`
@@ -618,39 +621,41 @@ type RemoteRefreshLog struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-// RemoteAutoAuthJob tracks a bulk Outlook password→refresh_token auto-auth run.
-// Session management only; never returns secrets in JSON.
-type RemoteAutoAuthJob struct {
-	ID            uint       `gorm:"primaryKey" json:"id"`
-	OwnerID       uint       `gorm:"index;not null" json:"owner_id"`
-	Family        string     `gorm:"size:20;index;not null;default:outlook" json:"family"`
-	Status        string     `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|running|completed|stopped|failed
-	Total         int        `gorm:"not null;default:0" json:"total"`
-	Succeeded     int        `gorm:"not null;default:0" json:"succeeded"`
-	Failed        int        `gorm:"not null;default:0" json:"failed"`
-	Concurrency   int        `gorm:"not null;default:5" json:"concurrency"`
-	StopRequested bool       `gorm:"not null;default:false" json:"stop_requested"`
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	FinishedAt    *time.Time `json:"finished_at,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+// RemoteImportJob 记录大批量外部邮箱后台导入任务，零凭据落盘。
+type RemoteImportJob struct {
+	ID             uint       `gorm:"primaryKey" json:"id"`
+	OwnerID        uint       `gorm:"index;not null" json:"owner_id"`
+	Family         string     `gorm:"size:20;index;not null" json:"family"`
+	Status         string     `gorm:"size:40;index;not null;default:running" json:"status"` // running|completed|stopped|failed
+	VerifyLive     bool       `gorm:"not null;default:false" json:"verify_live"`
+	Total          int        `gorm:"not null;default:0" json:"total"`
+	Processed      int        `gorm:"not null;default:0" json:"processed"`
+	Created        int        `gorm:"not null;default:0" json:"created"`
+	Skipped        int        `gorm:"not null;default:0" json:"skipped"`
+	Rejected       int        `gorm:"not null;default:0" json:"rejected"`
+	Degraded       int        `gorm:"not null;default:0" json:"degraded"`
+	Failed         int        `gorm:"not null;default:0" json:"failed"`
+	StorageStopped int        `gorm:"not null;default:0" json:"storage_stopped"`
+	Concurrency    int        `gorm:"not null;default:10" json:"concurrency"`
+	StopRequested  bool       `gorm:"not null;default:false" json:"stop_requested"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
-// RemoteAutoAuthItem is one mailbox password auth attempt inside a job.
-// PasswordCipher / ProxyURLCipher are never serialized to API responses.
-type RemoteAutoAuthItem struct {
-	ID                 uint      `gorm:"primaryKey" json:"id"`
-	JobID              uint      `gorm:"index;not null" json:"job_id"`
-	OwnerID            uint      `gorm:"index;not null" json:"owner_id"`
-	Email              string    `gorm:"size:320;not null" json:"email"`
-	PasswordCipher     string    `gorm:"type:text" json:"-"`
-	ClientID           string    `gorm:"type:text" json:"client_id,omitempty"`
-	ProxyURLCipher     string    `gorm:"type:text" json:"-"`
-	Status             string    `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|running|succeeded|failed|skipped
-	PublicError        string    `gorm:"type:text" json:"public_error,omitempty"`
-	RemoteConnectionID *uint     `gorm:"index" json:"remote_connection_id,omitempty"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+// RemoteImportLog 记录后台导入任务的单条处理结果，不含明文凭据。
+type RemoteImportLog struct {
+	ID               uint      `gorm:"primaryKey" json:"id"`
+	JobID            uint      `gorm:"index;not null" json:"job_id"`
+	OwnerID          uint      `gorm:"index;not null" json:"owner_id"`
+	Line             int       `gorm:"not null;default:0" json:"line"`
+	Address          string    `gorm:"size:320" json:"address"`
+	Status           string    `gorm:"size:40;index;not null" json:"status"` // created|skipped|rejected_invalid|degraded|storage_exhausted|quota_exceeded|error
+	ConnectionID     *uint     `gorm:"index" json:"connection_id,omitempty"`
+	ImportedMessages int       `gorm:"not null;default:0" json:"imported_messages"`
+	Error            string    `gorm:"type:text" json:"error,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 // RemoteLiveMailClaim 本地 live 取信 claim。

@@ -965,8 +965,14 @@
   border: 1px solid var(--border);
   border-radius: 0.48rem;
   background: var(--panel);
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* 非 WebKit 引擎细滚动条回退，避免 Chromium 121+ 覆盖全局自定义滚动条 */
+@supports not selector(::-webkit-scrollbar) {
+  .datetime-wheel-list {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
 }
 
 .datetime-wheel-item {

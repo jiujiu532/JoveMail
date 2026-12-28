@@ -207,4 +207,65 @@ describe('AutomationGuide', () => {
     }
     expect(visited).toEqual(['extractor-rules', 'external-accounts', 'api-keys']);
   });
+
+  it('does not auto-open on batch-review or admin pages when not replaying', async () => {
+    window.location.hash = '#/admin-overview';
+    const { AutomationGuide, useAppStore } = await importFresh();
+    useAppStore.setState({ page: 'admin-overview' });
+
+    // 管理员先停留在管理后台，再切到批量测活表单页使 enabled 由 false 变为 true
+    await act(async () => {
+      renderWithClient(<AutomationGuide enabled={false} replayKey={0} />);
+    });
+    await flush();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => {
+      useAppStore.setState({ page: 'batch-review' });
+      renderWithClient(<AutomationGuide enabled replayKey={0} />);
+    });
+    await flush();
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(useAppStore.getState().page).toBe('batch-review');
+    expect(localStorage.getItem(AUTOMATION_GUIDE_KEY)).not.toBe('done');
+
+    // 直接在管理页启用也不应自动弹出遮挡
+    await act(async () => {
+      useAppStore.setState({ page: 'admin-dns' });
+      renderWithClient(<AutomationGuide enabled={false} replayKey={0} />);
+    });
+    await act(async () => {
+      renderWithClient(<AutomationGuide enabled replayKey={0} />);
+    });
+    await flush();
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(useAppStore.getState().page).toBe('admin-dns');
+
+    // 手动点击重播后仍可正常打开并跳转到第一步
+    await act(async () => {
+      renderWithClient(<AutomationGuide enabled replayKey={1} />);
+    });
+    await flush();
+
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(useAppStore.getState().page).toBe('extractor-rules');
+  });
+
+  it('auto-opens first-run when landing on a guide target page', async () => {
+    window.location.hash = '#/extractor-rules';
+    const { AutomationGuide, useAppStore } = await importFresh();
+    useAppStore.setState({ page: 'extractor-rules' });
+
+    await act(async () => {
+      renderWithClient(<AutomationGuide enabled replayKey={0} />);
+    });
+    await flush();
+
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('提取规则：自动抓验证码');
+    expect(useAppStore.getState().page).toBe('extractor-rules');
+  });
 });

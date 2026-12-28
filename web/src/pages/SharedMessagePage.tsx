@@ -74,12 +74,8 @@ export function SharedMessagePage({ token }: { token: string }) {
   const statusMessage = errorMessage(shared.error, text);
   const isClearingRejectedKey = Boolean(mailboxKey && isInvalidShareKeyError(shared.error));
   const unlockedInbox = data ? toSharedInboxView(data) : null;
-  const inboxNeedsKey = Boolean(unlockedInbox && !mailboxKey);
-  const lockedData = data && isLockedShare(data)
-    ? data
-    : data && inboxNeedsKey
-      ? resourceAsLocked(data)
-      : null;
+  // 后端对免提取码链接会直接返回已解锁资源（无 locked / key_required 标记），不得因未携带 key 重新锁屏
+  const lockedData = data && isLockedShare(data) ? data : null;
 
   useEffect(() => {
     if (!keyFromURL.current || !mailboxKey || !unlockedInbox) return;
@@ -493,17 +489,6 @@ function toSharedInboxView(data: PublicSharedResource): SharedInboxView | null {
     };
   }
   return null;
-}
-
-function resourceAsLocked(data: PublicSharedResource): PublicSharedLocked {
-  return {
-    resource_type: data.resource_type,
-    token_prefix: data.token_prefix || '',
-    key_required: true,
-    locked: true,
-    expires_at: data.expires_at,
-    mailbox: isSharedMailbox(data) ? data.mailbox : undefined
-  };
 }
 
 function formatRemoteProviderLabel(providerKind: string | undefined, isEn: boolean) {

@@ -8,6 +8,11 @@ import { useAppStore } from '../../store';
 import { ConnectionMessagePanel } from './ConnectionMessagePanel';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('../../lib/feedback', () => ({
+  notifySuccess: vi.fn(),
+  runDeleteEffect: vi.fn().mockResolvedValue(undefined),
+  runDeleteRowsEffect: vi.fn().mockResolvedValue(undefined)
+}));
 
 it('drops a late remote share receipt after switching connections without replaying the POST', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

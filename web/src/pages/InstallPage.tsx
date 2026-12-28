@@ -1,16 +1,19 @@
-import { useRef, useState, useEffect, useCallback, type FormEvent } from 'react';
+import { useId, useRef, useState, useEffect, useCallback, type FormEvent } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Check, Database, ExternalLink, Globe2, Lock, RefreshCw, Server, Shield } from 'lucide-react';
+import { Check, Clock3, Database, ExternalLink, Globe2, Lock, RefreshCw, Server, Shield } from 'lucide-react';
 import { toast } from 'sonner';
 import type { InstallDNSCheckResult, InstallResult, InstallStatus } from '../api';
 import { postJSON } from '../api';
+import { PublicHeaderTools } from '../components/layout/PublicHeaderTools';
 import { useText } from '../locales';
 import { notifySuccess } from '../lib/feedback';
-import { AppLogo, CodeBlock, Field, LoadingIndicator, SegmentedTabs, SelectDropdown, StatusPill } from '../components/shared';
+import { useAppStore } from '../store';
+import { AppLogo, CodeBlock, InfoTip, LoadingIndicator, SegmentedTabs, SelectDropdown, StatusPill } from '../components/shared';
 import { StepIndicator } from './InstallStepIndicator';
 import { DNSCheckDetails } from './InstallDNSVerify';
 import { installDNSMessage } from './installDNSMessage';
+import '../styles/auth.css';
 
 type InstallForm = {
   admin_email: string;
@@ -40,12 +43,14 @@ type DNSState = {
   result: InstallDNSCheckResult;
 };
 
-type InstallFieldErrors = Partial<Record<'admin_email' | 'admin_password', string>>;
+type InstallFieldErrors = Partial<Record<'admin_email' | 'admin_password' | 'public_base_url' | 'smtp_addr', string>>;
 
 const INSTALL_FORM_KEY = 'jovemail:install-form';
 
 export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone: () => void }) {
   const text = useText();
+  const language = useAppStore((state) => state.language);
+  const isZh = language === 'zh-CN';
   const installButtonRef = useRef<HTMLButtonElement>(null);
   const dnsCheckButtonRef = useRef<HTMLButtonElement>(null);
   const runtimeConfigLocked = Boolean(status?.deployment?.config_locked);
@@ -62,15 +67,19 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
 
   const databaseURL = databaseURLFor(form);
   const dnsKey = makeDNSKey(form);
-  const dnsVerified = dnsState?.key === dnsKey && dnsState.result.verified;
+  const dnsCheckedForCurrent = dnsState?.key === dnsKey;
+  const dnsVerified = Boolean(dnsCheckedForCurrent && dnsState?.result.verified);
+  const dnsFailed = Boolean(dnsCheckedForCurrent && !dnsState?.result.verified);
 
   const set = (changes: Partial<InstallForm>, dnsAffectsInstall = false) => {
     setForm((current) => ({ ...current, ...changes }));
-    if ('admin_email' in changes || 'admin_password' in changes) {
+    if ('admin_email' in changes || 'admin_password' in changes || 'public_base_url' in changes || 'smtp_addr' in changes) {
       setFieldErrors((current) => {
         const next = { ...current };
         if ('admin_email' in changes) delete next.admin_email;
         if ('admin_password' in changes) delete next.admin_password;
+        if ('public_base_url' in changes) delete next.public_base_url;
+        if ('smtp_addr' in changes) delete next.smtp_addr;
         return next;
       });
     }
@@ -86,6 +95,12 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
         next.expected_mx = host;
         next.setup_domain = current.setup_domain || rootDomainGuess(host);
       }
+      return next;
+    });
+    setFieldErrors((current) => {
+      if (!current.public_base_url) return current;
+      const next = { ...current };
+      delete next.public_base_url;
       return next;
     });
     setDNSState(null);
@@ -158,9 +173,19 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
     }
     if (form.database_driver === 'sqlite' && !form.database_url.trim()) return { message: text.install.validationDatabaseRequired, fieldErrors: nextFieldErrors };
     if (form.database_driver === 'postgres' && (!form.database_host.trim() || !form.database_name.trim() || !form.database_user.trim())) return { message: text.install.validationDatabaseRequired, fieldErrors: nextFieldErrors };
-    if (!/^https?:\/\/.+/.test(form.public_base_url.trim())) return { message: text.install.validationPublicURLFormat, fieldErrors: nextFieldErrors };
+    if (!/^https?:\/\/.+/.test(form.public_base_url.trim())) {
+      nextFieldErrors.public_base_url = text.install.validationPublicURLFormat;
+      return { message: text.install.validationPublicURLFormat, fieldErrors: nextFieldErrors, focusId: 'public-url' };
+    }
+    if (!runtimeConfigLocked && form.smtp_addr.trim() && !isValidListenAddr(form.smtp_addr)) {
+      const smtpError = isZh
+        ? 'SMTP 监听地址格式不正确，请使用 :2525 或 0.0.0.0:25 格式（端口 1-65535）'
+        : 'Invalid SMTP listen address; use :2525 or 0.0.0.0:25 (port 1-65535)';
+      nextFieldErrors.smtp_addr = smtpError;
+      return { message: smtpError, fieldErrors: nextFieldErrors, focusId: 'smtp-addr' };
+    }
     return { message: null, fieldErrors: nextFieldErrors };
-  }, [form, text]);
+  }, [form, isZh, runtimeConfigLocked, text]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -188,7 +213,7 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
   // ---- Install Complete View ----
   if (installResult) {
     return (
-      <InstallShell status={status} runtimeConfigLocked={runtimeConfigLocked} text={text}>
+      <InstallShell status={status} runtimeConfigLocked={runtimeConfigLocked} isZh={isZh} text={text}>
         <section className="panel install-complete-panel">
           <div className="panel-header">
             <div>
@@ -226,19 +251,26 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
     );
   }
 
+  const installModePill = runtimeConfigLocked
+    ? (isZh ? 'Docker 托管' : text.install.pillDocker)
+    : (isZh ? '首次安装' : text.install.pillInstall);
+  const devModeDNSHint = isZh
+    ? '开发模式配合 .test 域名（需服务端以 DEV_MODE 启动）时，点击右侧「检测 DNS」将跳过公网查询直接放行，无需填写服务器 IP。'
+    : 'With a .test domain in dev mode (when server DEV_MODE is enabled), clicking "Check DNS" skips public lookups without requiring a server IP.';
+
   // ---- Main Install Form ----
   return (
-    <InstallShell status={status} runtimeConfigLocked={runtimeConfigLocked} text={text}>
+    <InstallShell status={status} runtimeConfigLocked={runtimeConfigLocked} isZh={isZh} text={text}>
       <StepIndicator current={currentStep} text={text} />
 
-      <form className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,1fr)_25rem]" onSubmit={handleSubmit} noValidate>
+      <form className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,1fr)_24.5rem]" onSubmit={handleSubmit} noValidate>
         <section className="panel">
           <div className="panel-header">
             <div>
               <h2>{text.install.title}</h2>
               <p>{text.install.subtitle}</p>
             </div>
-            <StatusPill ok>{runtimeConfigLocked ? text.install.pillDocker : text.install.pillInstall}</StatusPill>
+            <span className="install-meta-pill">{installModePill}</span>
           </div>
           {runtimeConfigLocked && (
             <div className="install-lock-notice" role="status">
@@ -254,18 +286,21 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
             <Server size={16} />
             {text.install.sectionAdmin}
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <Field id="admin-email" required label={text.install.adminEmail} value={form.admin_email} error={fieldErrors.admin_email} onChange={(value) => set({ admin_email: value })} />
-            <Field id="admin-password" required label={text.install.adminPassword} value={form.admin_password} type="password" error={fieldErrors.admin_password} onChange={(value) => set({ admin_password: value })} />
+          <div className="grid gap-2.5 md:grid-cols-2">
+            <InstallField id="admin-email" required label={text.install.adminEmail} value={form.admin_email} error={fieldErrors.admin_email} onChange={(value) => set({ admin_email: value })} />
+            <InstallField id="admin-password" required label={text.install.adminPassword} value={form.admin_password} type="password" error={fieldErrors.admin_password} onChange={(value) => set({ admin_password: value })} />
           </div>
 
           <div className="install-section-title">
             <Database size={16} />
             {text.install.sectionDatabase}
           </div>
-          <div className="grid gap-3 md:grid-cols-2 items-start">
-            <label className="grid gap-1 text-sm">
-              <span className="text-[var(--muted)]">{text.install.databaseType}</span>
+          <div className="grid gap-2.5 md:grid-cols-2 items-start">
+            <label className="install-field">
+              <span className="install-field-label">
+                {text.install.databaseType}
+                <InfoTip text={text.install.dbTypeHint} label={text.install.databaseType} />
+              </span>
               <SelectDropdown
                 className="form-select-dropdown"
                 value={form.database_driver}
@@ -277,27 +312,28 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
                   { value: 'postgres', label: 'PostgreSQL' }
                 ]}
               />
-              {runtimeConfigLocked && <span className="text-xs leading-5 text-[var(--muted)]">{text.install.dockerManagedFieldHint}</span>}
+              {runtimeConfigLocked && <span className="install-field-hint">{text.install.dockerManagedFieldHint}</span>}
             </label>
-            <span className="install-db-type-hint">{text.install.dbTypeHint}</span>
             {form.database_driver === 'sqlite' ? (
-              <Field
+              <InstallField
                 id="sqlite-file"
                 required
                 label={text.install.sqliteFile}
                 value={form.database_url}
                 onChange={(value) => set({ database_url: value })}
                 disabled={runtimeConfigLocked}
-                hint={runtimeConfigLocked ? text.install.dockerManagedFieldHint : text.install.sqliteFileHint}
+                tip={runtimeConfigLocked ? undefined : text.install.sqliteFileHint}
+                hint={runtimeConfigLocked ? text.install.dockerManagedFieldHint : (isZh ? '本地文件路径，默认 storage/jovemail.db' : 'Local path, default storage/jovemail.db')}
               />
             ) : (
               <>
-                <Field id="db-host" required label={text.install.dbHost} value={form.database_host} onChange={(value) => set({ database_host: value })} disabled={runtimeConfigLocked} />
-                <Field id="db-port" label={text.install.dbPort} value={form.database_port} onChange={(value) => set({ database_port: value })} disabled={runtimeConfigLocked} />
-                <Field id="db-name" required label={text.install.dbName} value={form.database_name} onChange={(value) => set({ database_name: value })} disabled={runtimeConfigLocked} />
-                <Field id="db-user" required label={text.install.dbUser} value={form.database_user} onChange={(value) => set({ database_user: value })} disabled={runtimeConfigLocked} />
-                <Field id="db-password" label={text.install.dbPassword} value={form.database_password} type="password" onChange={(value) => set({ database_password: value })} disabled={runtimeConfigLocked} />
-                <Field id="db-ssl" label={text.install.dbSSLMode} value={form.database_sslmode} onChange={(value) => set({ database_sslmode: value })} disabled={runtimeConfigLocked} hint={text.install.dbSSLHint} />
+                <span className="install-db-type-hint">{text.install.dbTypeHint}</span>
+                <InstallField id="db-host" required label={text.install.dbHost} value={form.database_host} onChange={(value) => set({ database_host: value })} disabled={runtimeConfigLocked} />
+                <InstallField id="db-port" label={text.install.dbPort} value={form.database_port} onChange={(value) => set({ database_port: value })} disabled={runtimeConfigLocked} />
+                <InstallField id="db-name" required label={text.install.dbName} value={form.database_name} onChange={(value) => set({ database_name: value })} disabled={runtimeConfigLocked} />
+                <InstallField id="db-user" required label={text.install.dbUser} value={form.database_user} onChange={(value) => set({ database_user: value })} disabled={runtimeConfigLocked} />
+                <InstallField id="db-password" label={text.install.dbPassword} value={form.database_password} type="password" onChange={(value) => set({ database_password: value })} disabled={runtimeConfigLocked} />
+                <InstallField id="db-ssl" label={text.install.dbSSLMode} value={form.database_sslmode} onChange={(value) => set({ database_sslmode: value })} disabled={runtimeConfigLocked} tip={text.install.dbSSLHint} />
               </>
             )}
           </div>
@@ -312,37 +348,46 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
             <Globe2 size={16} />
             {text.install.sectionAccess}
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <Field
+          <div className="grid gap-2.5 md:grid-cols-2">
+            <InstallField
               id="public-url"
               required
               label={text.install.publicURL}
               value={form.public_base_url}
+              error={fieldErrors.public_base_url}
               onChange={setPublicURL}
               disabled={runtimeConfigLocked}
-              hint={text.install.publicURLHint}
+              tip={text.install.publicURLHint}
+              hint={isZh ? '带协议的 Web 与 API 访问地址' : 'Public Web & API base URL with scheme'}
             />
-            <Field
+            <InstallField
               id="mail-hostname"
               label={text.install.mailHostnameLabel}
               value={form.mail_hostname}
               onChange={setMailHostname}
               disabled={runtimeConfigLocked}
-              hint={text.install.mailHostnameHint2}
+              tip={text.install.mailHostnameHint2}
+              hint={isZh ? '不含 https://，MX 默认指向此主机' : 'Hostname without scheme; default MX target'}
             />
-            <Field
+            <InstallField
               id="http-addr"
               label={text.install.httpAddr}
               value={form.http_addr}
               onChange={(value) => set({ http_addr: value })}
               disabled={runtimeConfigLocked}
-              hint={text.install.httpAddrHint2}
+              tip={text.install.httpAddrHint2}
+              hint={isZh ? '默认 :3000，反代部署通常保持默认' : 'Default :3000; usually unchanged behind proxy'}
             />
-            <label className="grid gap-1 text-sm">
-              <span className="install-danger-label">{text.install.smtpAddr}</span>
-              <input className="input install-danger-input" value={form.smtp_addr} disabled={runtimeConfigLocked} onChange={(event) => set({ smtp_addr: event.target.value })} />
-              <span className="install-danger-hint">{text.install.smtpBTPanelHint}</span>
-            </label>
+            <InstallField
+              id="smtp-addr"
+              label={text.install.smtpAddr}
+              value={form.smtp_addr}
+              error={fieldErrors.smtp_addr}
+              onChange={(value) => set({ smtp_addr: value })}
+              disabled={runtimeConfigLocked}
+              tip={text.install.smtpBTPanelHint}
+              hint={isZh ? '默认 :2525，正式收信可将公网 TCP 25 转发至此' : 'Default :2525; forward public TCP 25 here for mail'}
+            />
           </div>
 
           <SegmentedTabs
@@ -351,11 +396,11 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
             fullWidth
             className="mt-3"
             value={form.dev_mode ? 'dev' : 'prod'}
-            ariaLabel="Runtime mode"
+            ariaLabel={isZh ? '运行模式' : 'Runtime mode'}
             disabled={runtimeConfigLocked}
             items={[
-              { value: 'prod', label: 'Production' },
-              { value: 'dev', label: 'Development' }
+              { value: 'prod', label: isZh ? '生产环境' : 'Production' },
+              { value: 'dev', label: isZh ? '开发模式' : 'Development' }
             ]}
             onValueChange={(next) => set({ dev_mode: next === 'dev' }, true)}
           />
@@ -369,7 +414,7 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
           <button
             ref={installButtonRef}
             type="submit"
-            className="btn-primary mt-4"
+            className="btn-primary mt-3.5"
             disabled={install.isPending || (!runtimeConfigLocked && !dnsVerified)}
           >
             {install.isPending ? <LoadingIndicator /> : <Check size={16} />}
@@ -383,20 +428,47 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
               <h2>{text.install.dnsTitle}</h2>
               <p>{text.install.dnsSubtitle}</p>
             </div>
-            <StatusPill ok={Boolean(dnsVerified)}>{dnsVerified ? text.install.pillPassed : text.install.pillPending}</StatusPill>
+            {dnsCheck.isPending ? (
+              <StatusPill loading>{isZh ? '检测中' : 'Checking'}</StatusPill>
+            ) : dnsVerified ? (
+              <StatusPill ok>{text.install.pillPassed}</StatusPill>
+            ) : dnsFailed ? (
+              <StatusPill ok={false}>{isZh ? '未通过' : 'Failed'}</StatusPill>
+            ) : (
+              <span className="status-pill install-status-pending">
+                <Clock3 size={13} aria-hidden="true" />
+                {text.install.pillPending}
+              </span>
+            )}
           </div>
-          <div className="grid gap-3 text-sm">
-            <Field id="setup-domain" label={text.install.setupDomainLabel} value={form.setup_domain} onChange={(value) => set({ setup_domain: cleanHost(value) }, true)} hint={text.install.setupDomainHint} />
-            <Field id="server-ip" label={text.install.serverIPLabel} value={form.server_ip} onChange={(value) => set({ server_ip: value.trim() }, true)} hint={text.install.serverIPHint} />
+          <div className="grid gap-2.5 text-sm">
+            <InstallField
+              id="setup-domain"
+              label={text.install.setupDomainLabel}
+              value={form.setup_domain}
+              onChange={(value) => set({ setup_domain: cleanHost(value) }, true)}
+              tip={text.install.setupDomainHint}
+              hint={isZh ? '例如收 user@xx.com 则填 xx.com' : 'e.g. xx.com for user@xx.com'}
+            />
+            <InstallField
+              id="server-ip"
+              label={text.install.serverIPLabel}
+              value={form.server_ip}
+              onChange={(value) => set({ server_ip: value.trim() }, true)}
+              tip={text.install.serverIPHint}
+              hint={form.dev_mode
+                ? (isZh ? '开发模式使用 .test 域名时可留空' : 'Optional for .test domains in dev mode')
+                : (isZh ? '用于核验主机名 A/AAAA 记录指向本机' : 'Verifies hostname A/AAAA points here')}
+            />
             <SegmentedTabs
               variant="solid"
               size="sm"
               fullWidth
               value={form.check_wildcard ? 'check' : 'skip'}
-              ariaLabel="Wildcard DNS check"
+              ariaLabel={isZh ? '泛解析检查' : 'Wildcard DNS check'}
               items={[
-                { value: 'skip', label: 'Skip Wildcard' },
-                { value: 'check', label: 'Check Wildcard' }
+                { value: 'skip', label: isZh ? '跳过泛解析' : 'Skip Wildcard' },
+                { value: 'check', label: isZh ? '检测泛解析' : 'Check Wildcard' }
               ]}
               onValueChange={(next) => set({ check_wildcard: next === 'check' }, true)}
             />
@@ -405,14 +477,22 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
             <CodeBlock>{`${form.setup_domain || 'xx.com'}. MX 10 ${form.expected_mx || form.mail_hostname || 'mail.xx.com'}.`}</CodeBlock>
             {form.check_wildcard && <CodeBlock>{`*.${form.setup_domain || 'xx.com'}. MX 10 ${form.expected_mx || form.mail_hostname || 'mail.xx.com'}.`}</CodeBlock>}
 
+            {form.dev_mode && (
+              <div className="install-dev-dns-tip" role="note">
+                <Shield size={14} aria-hidden="true" />
+                <span>{devModeDNSHint}</span>
+              </div>
+            )}
+
             <button ref={dnsCheckButtonRef} className="btn-secondary" type="button" onClick={() => dnsCheck.mutate()} disabled={dnsCheck.isPending}>
               {dnsCheck.isPending ? <LoadingIndicator /> : <RefreshCw size={16} />}
               {text.install.dnsDetectBtn}
             </button>
 
-            {dnsState?.key === dnsKey && <DNSCheckDetails result={dnsState.result} text={text} />}
-            <p className="text-xs leading-5 text-[var(--muted)]">
-              {text.install.dnsURLHint}
+            {dnsCheckedForCurrent && dnsState && <DNSCheckDetails result={dnsState.result} text={text} />}
+            <p className="install-dns-footnote">
+              <span>{isZh ? '访问地址与收信主机名有何区别？' : 'Public URL vs. receiving hostname'}</span>
+              <InfoTip wide text={text.install.dnsURLHint} label={isZh ? '访问地址与收信主机名说明' : 'Public URL vs. receiving hostname'} />
             </p>
 
             {/* Mobile install button inside DNS panel, hidden on desktop */}
@@ -431,40 +511,125 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
   );
 }
 
+function InstallField({
+  label,
+  value,
+  onChange,
+  type = 'text',
+  hint,
+  tip,
+  error,
+  disabled = false,
+  id,
+  required = false
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: string;
+  hint?: string;
+  tip?: string;
+  error?: string;
+  disabled?: boolean;
+  id?: string;
+  required?: boolean;
+}) {
+  const generatedId = useId();
+  const inputId = id || generatedId;
+  const hintId = hint ? `${inputId}-hint` : undefined;
+  const errorId = error ? `${inputId}-error` : undefined;
+  const describedBy = [hintId, errorId].filter(Boolean).join(' ');
+
+  return (
+    <label className="install-field" htmlFor={inputId}>
+      <span className="install-field-label">
+        <span>
+          {label}
+          {required && <span className="install-required" aria-hidden="true">*</span>}
+        </span>
+        {tip && <InfoTip wide text={tip} label={label} />}
+      </span>
+      <input
+        className={error ? 'input install-input-invalid' : 'input'}
+        value={value}
+        type={type}
+        disabled={disabled}
+        id={inputId}
+        required={required}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy || undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {hint && !error && <span id={hintId} className="install-field-hint">{hint}</span>}
+      {error && <span id={errorId} className="field-error" role="alert">{error}</span>}
+    </label>
+  );
+}
+
 function InstallShell({
   status,
   runtimeConfigLocked,
+  isZh,
   text,
   children
 }: {
   status?: InstallStatus;
   runtimeConfigLocked: boolean;
+  isZh: boolean;
   text: ReturnType<typeof useText>;
   children: ReactNode;
 }) {
+  const deploymentLabel = status?.deployment?.kind
+    ? formatDeploymentKind(status.deployment.kind, isZh)
+    : '';
+
   return (
-    <div className="min-h-screen bg-[var(--background)] px-4 py-8 text-[var(--foreground)]">
+    <div className="install-shell min-h-screen bg-[var(--background)] px-4 text-[var(--foreground)]">
       <div className="install-brand mx-auto max-w-6xl">
         <AppLogo />
         <div className="install-brand-copy">
           <strong>JoveMail</strong>
           <span>{runtimeConfigLocked ? text.install.installTitleDocker : text.install.installTitleDefault}</span>
         </div>
-        {status?.deployment?.kind && <StatusPill ok>{status.deployment.kind}</StatusPill>}
-        <a
-          className="install-github-link"
-          href="https://github.com/jovemail/JoveMail"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="GitHub"
-        >
-          <ExternalLink size={16} />
-          <span>GitHub</span>
-        </a>
+        {deploymentLabel && <span className="install-meta-pill">{deploymentLabel}</span>}
+        <div className="install-brand-actions">
+          <PublicHeaderTools tone="console" />
+          <a
+            className="install-github-link"
+            href="https://github.com/jovemail/JoveMail"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="GitHub"
+          >
+            <ExternalLink size={15} />
+            <span>GitHub</span>
+          </a>
+        </div>
       </div>
       {children}
     </div>
   );
+}
+
+function formatDeploymentKind(kind: string, isZh: boolean) {
+  switch (kind.trim().toLowerCase()) {
+    case 'native':
+      return isZh ? '本地二进制' : 'Native binary';
+    case 'docker':
+      return isZh ? 'Docker 容器' : 'Docker';
+    case 'systemd':
+      return isZh ? 'Systemd 服务' : 'Systemd';
+    default:
+      return kind;
+  }
+}
+
+function isValidListenAddr(value: string) {
+  const trimmed = value.trim();
+  const match = /^([^:\s]*|\[[0-9a-fA-F:]+\]):(\d{1,5})$/.exec(trimmed);
+  if (!match) return false;
+  const port = Number(match[2]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 type PersistedInstallForm = Omit<InstallForm, 'admin_password' | 'database_password'>;

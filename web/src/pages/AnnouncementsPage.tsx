@@ -5,10 +5,11 @@ import { toast } from 'sonner';
 import type { AdminAnnouncement } from '../api';
 import { api, postJSON } from '../api';
 import { relativeTime } from '../lib/display';
-import { notifySuccess, runDeleteEffect } from '../lib/feedback';
+import { notifySuccess, runDeleteRowsEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { useText } from '../locales';
 import { ConfirmModal, DataTable } from '../components/shared';
+import { Button } from '../components/ui';
 import { simpleMarkdownToHTML } from '../lib/markdown';
 import '../styles/admin.css';
 
@@ -27,6 +28,7 @@ export function AnnouncementsPage() {
   const [preview, setPreview] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ announcement: AdminAnnouncement; row: HTMLElement | null } | null>(null);
   const createButtonRef = useRef<HTMLButtonElement | null>(null);
+  const tableSectionRef = useRef<HTMLElement | null>(null);
 
   const announcements = useQuery({
     queryKey: queryKeys.admin.announcements,
@@ -56,12 +58,18 @@ export function AnnouncementsPage() {
   });
 
   const deleteAnnouncement = useMutation({
-    mutationFn: (id: number) => api(`/api/admin/announcements/${id}`, { method: 'DELETE' }),
-    onSuccess: (_, id) => {
-      queryClient.setQueryData<AdminAnnouncement[]>(queryKeys.admin.announcements, (old) =>
-        (old || []).filter((a) => a.id !== id)
-      );
+    mutationFn: (target: { announcement: AdminAnnouncement; row: HTMLElement | null }) =>
+      api(`/api/admin/announcements/${target.announcement.id}`, { method: 'DELETE' }),
+    onSuccess: async (_, target) => {
       setDeleteTarget(null);
+      await runDeleteRowsEffect([target.announcement.id], {
+        singleTarget: target.row,
+        scope: tableSectionRef.current
+      });
+      queryClient.setQueryData<AdminAnnouncement[]>(queryKeys.admin.announcements, (old) =>
+        (old || []).filter((a) => a.id !== target.announcement.id)
+      );
+      queryClient.invalidateQueries({ queryKey: queryKeys.admin.announcements });
       queryClient.invalidateQueries({ queryKey: ['announcements'] });
       queryClient.invalidateQueries({ queryKey: ['announcements-unread-count'] });
       notifySuccess(text.announcements.deleted, { burst: false });
@@ -69,12 +77,14 @@ export function AnnouncementsPage() {
     onError: (error) => toast.error(error.message)
   });
 
-  const handleDelete = (ann: AdminAnnouncement) => {
-    const row = document.querySelector(`[data-announcement-id="${ann.id}"]`)?.closest('tr, .data-table-mobile-card') as HTMLElement | null;
+  const handleDelete = (ann: AdminAnnouncement, triggerEl?: HTMLElement | null) => {
+    const row = (triggerEl?.closest('tr, .data-table-mobile-card') as HTMLElement | null)
+      ?? (tableSectionRef.current?.querySelector(`[data-announcement-id="${ann.id}"]`)?.closest('tr, .data-table-mobile-card') as HTMLElement | null)
+      ?? null;
     setDeleteTarget({ announcement: ann, row });
   };
 
-  const deletingAnnouncementId = deleteAnnouncement.isPending ? deleteAnnouncement.variables : null;
+  const deletingAnnouncementId = deleteAnnouncement.isPending ? deleteAnnouncement.variables?.announcement.id : null;
   const rows = (announcements.data || []).map((ann) => ({
     key: ann.id,
     cells: [
@@ -87,7 +97,7 @@ export function AnnouncementsPage() {
       <div className="table-actions" data-announcement-id={ann.id}>
         <button
           className="btn-ghost"
-          onClick={() => handleDelete(ann)}
+          onClick={(event) => handleDelete(ann, event.currentTarget)}
           disabled={deletingAnnouncementId === ann.id}
           aria-label={text.announcements.deleteAnnouncement}
         >
@@ -107,9 +117,10 @@ export function AnnouncementsPage() {
           </div>
         </div>
 
-        <div className="admin-announcement-form">
+        {/* 公告发布表单遵循单栏 740px 收敛宽度与唯一实心主按钮 */}
+        <div className="admin-announcement-form max-w-[46.25rem]">
           <label className="grid gap-1 text-sm">
-            <span className="text-[var(--muted)]">{text.common.create} {text.announcements.title}</span>
+            <span className="text-[var(--muted)]">{text.announcements.titlePlaceholder}</span>
             <input
               className="input"
               type="text"
@@ -139,17 +150,19 @@ export function AnnouncementsPage() {
               <Eye size={14} aria-hidden="true" />
               {text.announcements.preview}
             </button>
-            <button
+            <Button
               ref={createButtonRef}
-              className="btn-secondary"
+              variant="primary"
+              size="sm"
               type="button"
+              leadingIcon={<Megaphone size={14} aria-hidden="true" />}
+              loading={createAnnouncement.isPending}
               onClick={() => createAnnouncement.mutate()}
               disabled={!title.trim() || !content.trim() || createAnnouncement.isPending}
               aria-label={text.announcements.createAnnouncement}
             >
-              <Megaphone size={14} aria-hidden="true" />
               {createAnnouncement.isPending ? text.common.loading : text.announcements.createAnnouncement}
-            </button>
+            </Button>
           </div>
           {preview && content.trim() && (
             <div className="admin-announcement-preview">
@@ -162,7 +175,7 @@ export function AnnouncementsPage() {
         </div>
       </section>
 
-      <section className="panel">
+      <section className="panel" ref={tableSectionRef}>
         <div className="panel-header admin-panel-header">
           <div>
             <h2>{text.announcements.listTitle}</h2>
@@ -183,9 +196,9 @@ export function AnnouncementsPage() {
           onRetry={() => announcements.refetch()}
           columns={[
             { key: 'title', header: text.announcements.title, minWidth: '18rem' },
-            { key: 'created', header: text.common.refresh, width: '8rem' },
+            { key: 'created', header: text.common.createdAt, width: '8rem' },
             { key: 'readers', header: text.announcements.read, align: 'right', width: '8rem' },
-            { key: 'actions', role: 'actions', header: text.common.delete, align: 'right', width: '10rem' }
+            { key: 'actions', role: 'actions', header: text.domains.actions, align: 'right', width: '10rem' }
           ]}
           rows={rows}
         />
@@ -198,13 +211,9 @@ export function AnnouncementsPage() {
         cancelText={text.common.cancel}
         danger
         confirmLoading={deleteAnnouncement.isPending}
-        onConfirm={async () => {
+        onConfirm={() => {
           if (!deleteTarget) return;
-          const target = deleteTarget;
-          if (target.row?.isConnected) {
-            await runDeleteEffect(target.row);
-          }
-          return deleteAnnouncement.mutateAsync(target.announcement.id);
+          return deleteAnnouncement.mutateAsync(deleteTarget);
         }}
         onCancel={() => {
           if (!deleteAnnouncement.isPending) setDeleteTarget(null);

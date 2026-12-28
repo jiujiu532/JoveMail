@@ -20,6 +20,7 @@ import { ConsoleHubContext } from './ConsoleHubContext';
 import { ConsoleHubHeader } from './ConsoleHubHeader';
 import { QUOTA_DIMENSION_KEYS } from '../../lib/quotaDimensions';
 import { findHubByPage } from './navArchitecture';
+import { pageTitle } from './navGroups';
 
 let reduced = false;
 vi.mock('framer-motion', async (importOriginal) => ({
@@ -98,7 +99,11 @@ describe('ConsoleHubHeader', () => {
   it('keeps one selected route and one tab stop, with a stable tablist across panel remounts', () => {
     render('admin-dns');
     const list = container.querySelector('[role="tablist"]')!;
+    const heading = () => container.querySelector('.console-hub-header h1')!;
     const oldPanel = panel();
+    expect(container.querySelector('.console-hub-title-icon')).toBeNull();
+    expect(heading().querySelector('svg')).toBeNull();
+    expect(heading().textContent).toBe(pageTitle('admin-dns', text));
     expect(list.getAttribute('aria-label')).toBe(text.navHubs.adminDomainsDns);
     expect(list.querySelectorAll('[role="tab"]')).toHaveLength(4);
     expect(tab('admin-dns').getAttribute('aria-selected')).toBe('true');
@@ -106,12 +111,16 @@ describe('ConsoleHubHeader', () => {
     expect(window.location.hash).toBe('#/dns-providers');
     expect(oldPanel.isConnected).toBe(false);
     expect(list.isConnected).toBe(true);
+    expect(heading().textContent).toBe(pageTitle('dns-providers', text));
+    expect(list.getAttribute('aria-label')).toBe(text.navHubs.adminDomainsDns);
     expect([...list.querySelectorAll('[tabindex="0"]')]).toEqual([tab('dns-providers')]);
     expect(list.querySelector('[aria-selected="true"]')).toBe(tab('dns-providers'));
     expect(tab('dns-providers').getAttribute('aria-controls')).toBe(panel().id);
     expect(panel().getAttribute('aria-labelledby')).toBe(tab('dns-providers').id);
     act(() => useAppStore.setState({ language: 'en-US' }));
-    expect(list.getAttribute('aria-label')).toBe(currentText('en-US').navHubs.adminDomainsDns);
+    const enText = currentText('en-US');
+    expect(heading().textContent).toBe(pageTitle('dns-providers', enText));
+    expect(list.getAttribute('aria-label')).toBe(enText.navHubs.adminDomainsDns);
   });
 
   it('wraps arrow navigation, handles Home and End, and leaves browser shortcuts alone', () => {
@@ -223,7 +232,7 @@ describe('ConsoleHubHeader', () => {
 
   it.each([
     ['pricing', <PricingPage />, text.pricing.cycleMonthly],
-    ['billing', <BillingPage />, text.billing.ordersTitle],
+    ['billing', <BillingPage />, '账单流水'],
     ['redeem', <RedeemPage />, text.redeem.history],
     ['users', <UsersPage currentUser={admin} />, text.users.createTitle],
     ['dns-providers', <DNSProvidersPage />, text.dns.addAccount],

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"jovemail/internal/config"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 	"jovemail/internal/remotesync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type remoteGroupRequest struct {
@@ -47,6 +49,14 @@ type remoteBatchImportRequest struct {
 
 type remoteBulkIDsRequest struct {
 	ConnectionIDs []uint `json:"connection_ids"`
+}
+
+type remoteBulkMetaRequest struct {
+	ConnectionIDs []uint `json:"connection_ids"`
+	GroupID       *uint  `json:"group_id"`
+	ClearGroup    bool   `json:"clear_group"`
+	TagMode       string `json:"tag_mode"`
+	TagIDs        []uint `json:"tag_ids"`
 }
 
 type remoteConnectionDTO struct {
@@ -587,6 +597,134 @@ func (h *Handler) bulkDeleteRemoteConnections(c *gin.Context) {
 	ok(c, gin.H{"results": results})
 }
 
+// bulkPatchRemoteConnectionMeta 批量更新选中自绑远程连接的分组与标签，严格按 owner+family 过滤并排除号池。
+func (h *Handler) bulkPatchRemoteConnectionMeta(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	family, okFamily := requireRemoteFamilyQuery(c)
+	if !okFamily {
+		return
+	}
+	var req remoteBulkMetaRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(req.ConnectionIDs) == 0 {
+		fail(c, http.StatusBadRequest, "connection_ids required")
+		return
+	}
+	if len(req.ConnectionIDs) > models.RemoteBulkMaxItems {
+		fail(c, http.StatusBadRequest, fmt.Sprintf("connection_ids exceed max bulk size of %d", models.RemoteBulkMaxItems))
+		return
+	}
+	ids := uniqueUints(req.ConnectionIDs, 0)
+	if len(ids) == 0 {
+		fail(c, http.StatusBadRequest, "connection_ids required")
+		return
+	}
+	tagMode := strings.TrimSpace(req.TagMode)
+	switch tagMode {
+	case "", "keep":
+		tagMode = "keep"
+	case "add", "replace", "remove":
+	default:
+		fail(c, http.StatusBadRequest, "tag_mode must be keep, add, replace, or remove")
+		return
+	}
+	if !req.ClearGroup && req.GroupID != nil {
+		var group models.RemoteConnectionGroup
+		if err := h.DB.Where("id = ? AND owner_id = ?", *req.GroupID, user.ID).First(&group).Error; err != nil {
+			fail(c, http.StatusBadRequest, "group not found")
+			return
+		}
+		if group.Family != family {
+			fail(c, http.StatusBadRequest, "group family does not match provider")
+			return
+		}
+	}
+	var tagIDs []uint
+	if tagMode != "keep" && len(req.TagIDs) > 0 {
+		for _, tagID := range req.TagIDs {
+			if tagID == 0 {
+				fail(c, http.StatusBadRequest, "one or more tags not found")
+				return
+			}
+		}
+		tagIDs = uniqueUints(req.TagIDs, 100)
+		var count int64
+		if err := h.DB.Model(&models.RemoteConnectionTag{}).Where("owner_id = ? AND id IN ?", user.ID, tagIDs).Count(&count).Error; err != nil {
+			fail(c, http.StatusInternalServerError, "failed to validate tags")
+			return
+		}
+		if int(count) != len(tagIDs) {
+			fail(c, http.StatusBadRequest, "one or more tags not found")
+			return
+		}
+	}
+
+	results := make([]remoteBulkItemResult, 0, len(ids))
+	for _, id := range ids {
+		item := remoteBulkItemResult{ConnectionID: id}
+		access, err := models.LookupManagedRemoteConnection(h.DB, user.ID, id, family)
+		if err != nil {
+			item.Status = "not_found"
+			item.Error = "connection not found for owner and family"
+			results = append(results, item)
+			continue
+		}
+		if err := h.DB.Transaction(func(tx *gorm.DB) error {
+			if req.ClearGroup {
+				if err := tx.Model(&models.RemoteConnection{}).
+					Where("id = ? AND owner_id = ?", access.Connection.ID, user.ID).
+					Update("group_id", nil).Error; err != nil {
+					return err
+				}
+			} else if req.GroupID != nil {
+				if err := tx.Model(&models.RemoteConnection{}).
+					Where("id = ? AND owner_id = ?", access.Connection.ID, user.ID).
+					Update("group_id", *req.GroupID).Error; err != nil {
+					return err
+				}
+			}
+			switch tagMode {
+			case "replace":
+				return h.replaceConnectionTags(tx, user.ID, access.Connection.ID, tagIDs)
+			case "add":
+				if len(tagIDs) == 0 {
+					return nil
+				}
+				joins := make([]models.RemoteConnectionTagJoin, 0, len(tagIDs))
+				for _, tagID := range tagIDs {
+					joins = append(joins, models.RemoteConnectionTagJoin{
+						RemoteConnectionID:    access.Connection.ID,
+						RemoteConnectionTagID: tagID,
+					})
+				}
+				return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&joins).Error
+			case "remove":
+				if len(tagIDs) == 0 {
+					return nil
+				}
+				return tx.Where("remote_connection_id = ? AND remote_connection_tag_id IN ?", access.Connection.ID, tagIDs).
+					Delete(&models.RemoteConnectionTagJoin{}).Error
+			default:
+				return nil
+			}
+		}); err != nil {
+			item.Status = "error"
+			item.Error = remotePublicWriteError(err, "failed to update remote connection")
+			results = append(results, item)
+			continue
+		}
+		item.Status = "updated"
+		results = append(results, item)
+	}
+	ok(c, gin.H{"results": results})
+}
+
 // remoteClientError 表示可安全透出给客户端的校验/冲突错误；底层 DB/驱动错误不会包装为此类型。
 type remoteClientError struct {
 	message string
@@ -602,6 +740,14 @@ func remotePublicWriteError(err error, fallback string) string {
 		return clientErr.message
 	}
 	return fallback
+}
+
+func (h *Handler) defaultMicrosoftOAuthClientID() string {
+	id := strings.TrimSpace(h.Config.MicrosoftOAuthClientID)
+	if id == "" {
+		return config.DefaultMicrosoftOAuthClientID
+	}
+	return id
 }
 
 func (h *Handler) createRemoteConnectionRow(ownerID uint, family string, req remoteConnectionRequest) (*models.RemoteConnection, error) {

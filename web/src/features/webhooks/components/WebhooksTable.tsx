@@ -1,24 +1,42 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Edit3, ListChecks, Play, RefreshCw, Search, Trash2, Webhook, X } from 'lucide-react';
+import type { ReactNode, RefObject } from 'react';
+import { CheckCircle2, Edit3, ListChecks, PauseCircle, Play, RefreshCw, Search, Trash2, Webhook, X } from 'lucide-react';
 import type { WebhookEndpointDTO, WebhookPendingAction, WebhookPendingTarget } from '../types';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
 import { relativeTime } from '../../../lib/display';
-import { DataTable, DataTableViewOptions, IconButton, SegmentedTabs } from '../../../components/shared';
-import type { DataTableColumn, SegmentedTabItem } from '../../../components/shared';
+import { BulkActionDock, DataTable, DataTableViewOptions, IconButton, SelectDropdown } from '../../../components/shared';
+import type { DataTableColumn } from '../../../components/shared';
 import { Button, Switch } from '../../../components/ui';
 import { isWebhookEnabled } from '../queries';
 
 type WebhookStatusFilter = 'all' | 'enabled' | 'disabled';
 
+export type WebhooksSummary = {
+  totalCount: number;
+  enabledCount: number;
+  disabledCount: number;
+  totalFailures: number;
+  failedEndpoints: number;
+  scopeAllCount: number;
+  scopeDomainCount: number;
+  scopeMailboxCount: number;
+};
+
 type WebhooksTableProps = {
   endpoints: WebhookEndpointDTO[];
+  summary?: WebhooksSummary | null;
+  tableBoxRef?: RefObject<HTMLDivElement | null>;
   isLoading: boolean;
   isRefreshing?: boolean;
   onRefresh?: () => void;
   selectedIds: number[];
   onSelectedIdsChange: (ids: number[]) => void;
   bulkDeletePending?: boolean;
+  bulkActionPending?: boolean;
+  onRequestBulkEnable?: (targets: WebhookEndpointDTO[]) => void;
+  onRequestBulkDisable?: (targets: WebhookEndpointDTO[]) => void;
+  onRequestBulkTest?: (targets: WebhookEndpointDTO[]) => void;
   onRequestBulkDelete: () => void;
   onToggleEnabled: (endpoint: WebhookEndpointDTO) => void;
   onEdit: (endpoint: WebhookEndpointDTO) => void;
@@ -27,16 +45,23 @@ type WebhooksTableProps = {
   onRotateSecret: (endpoint: WebhookEndpointDTO) => void;
   onDelete: (endpoint: WebhookEndpointDTO) => void;
   pendingTargets?: WebhookPendingTarget[];
+  primaryAction?: ReactNode;
 };
 
 export function WebhooksTable({
   endpoints,
+  summary = null,
+  tableBoxRef,
   isLoading,
   isRefreshing = false,
   onRefresh,
   selectedIds,
   onSelectedIdsChange,
   bulkDeletePending = false,
+  bulkActionPending = false,
+  onRequestBulkEnable,
+  onRequestBulkDisable,
+  onRequestBulkTest,
   onRequestBulkDelete,
   onToggleEnabled,
   onEdit,
@@ -44,7 +69,8 @@ export function WebhooksTable({
   onShowDeliveries,
   onRotateSecret,
   onDelete,
-  pendingTargets = []
+  pendingTargets = [],
+  primaryAction
 }: WebhooksTableProps) {
   const text = useText();
   const isZh = useAppStore((s) => s.language) === 'zh-CN';
@@ -78,15 +104,29 @@ export function WebhooksTable({
   ), [endpoints, normalizedSearch, statusFilter]);
 
   const hasActiveFilter = Boolean(normalizedSearch) || statusFilter !== 'all';
-  const resetFilters = () => {
+
+  // 搜索关键词、状态筛选变化或点击重置时自动清空勾选，避免误操作隐藏行
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchTerm(value);
+    onSelectedIdsChange([]);
+  }, [onSelectedIdsChange]);
+
+  const handleStatusChange = useCallback((nextStatus: WebhookStatusFilter) => {
+    setStatusFilter(nextStatus);
+    onSelectedIdsChange([]);
+  }, [onSelectedIdsChange]);
+
+  const resetFilters = useCallback(() => {
     setSearchTerm('');
     setStatusFilter('all');
-  };
+    onSelectedIdsChange([]);
+  }, [onSelectedIdsChange]);
 
-  const statusTabs = useMemo<Array<SegmentedTabItem<WebhookStatusFilter>>>(() => [
-    { value: 'all', label: isZh ? '全部' : 'All', badge: statusCounts.all },
-    { value: 'enabled', label: isZh ? '启用' : text.common.enabled, badge: statusCounts.enabled },
-    { value: 'disabled', label: isZh ? '停用' : text.common.disabled, badge: statusCounts.disabled }
+  // 工具栏状态筛选下拉选项（含启用/停用计数，替换分段 Tabs）
+  const statusOptions = useMemo(() => [
+    { value: 'all', label: isZh ? `全部状态 (${statusCounts.all})` : `All (${statusCounts.all})` },
+    { value: 'enabled', label: isZh ? `启用 (${statusCounts.enabled})` : `${text.common.enabled} (${statusCounts.enabled})` },
+    { value: 'disabled', label: isZh ? `停用 (${statusCounts.disabled})` : `${text.common.disabled} (${statusCounts.disabled})` }
   ], [isZh, statusCounts.all, statusCounts.disabled, statusCounts.enabled, text.common.disabled, text.common.enabled]);
 
   const isActionPending = (endpoint: WebhookEndpointDTO, action: WebhookPendingAction) => (
@@ -94,6 +134,19 @@ export function WebhooksTable({
   );
   const testDisabledHint = isZh ? '请先启用此端点再测试' : 'Enable this endpoint before testing';
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const bulkBusy = bulkDeletePending || bulkActionPending;
+  const selectedEndpoints = useMemo(
+    () => endpoints.filter((endpoint) => selectedIdSet.has(endpoint.id)),
+    [endpoints, selectedIdSet]
+  );
+  const disabledSelectedEndpoints = useMemo(
+    () => selectedEndpoints.filter((endpoint) => !isWebhookEnabled(endpoint)),
+    [selectedEndpoints]
+  );
+  const enabledSelectedEndpoints = useMemo(
+    () => selectedEndpoints.filter((endpoint) => isWebhookEnabled(endpoint)),
+    [selectedEndpoints]
+  );
   const visibleSelectedCount = useMemo(
     () => filteredEndpoints.filter((endpoint) => selectedIdSet.has(endpoint.id)).length,
     [filteredEndpoints, selectedIdSet]
@@ -130,51 +183,35 @@ export function WebhooksTable({
             ref={(input) => {
               if (input) input.indeterminate = someVisibleSelected;
             }}
-            disabled={filteredEndpoints.length === 0 || bulkDeletePending}
+            disabled={filteredEndpoints.length === 0 || bulkBusy}
             onChange={toggleSelectAll}
             aria-label={isZh ? '全选 Webhook 端点' : 'Select all webhook endpoints'}
           />
         </label>
       )
     },
-    { key: 'name', header: text.webhooks.name, minWidth: '10rem', mobileTitle: true },
-    { key: 'url', header: text.webhooks.url, minWidth: '18rem', mobileSubtitle: true },
-    { key: 'scope', header: text.webhooks.scope, align: 'center', width: '8rem', mobileBadge: true },
-    { key: 'enabled', header: text.webhooks.enabled, viewLabel: text.webhooks.enabled, align: 'center', width: '7rem', mobileBadge: true },
-    { key: 'failures', header: text.webhooks.failures, align: 'right', width: '6rem', mobilePriority: 1 },
-    { key: 'last-success', header: text.webhooks.lastSuccess, width: '8rem', mobilePriority: 2 },
-    { key: 'last-failure', header: text.webhooks.lastFailure, width: '8rem', mobilePriority: 3 },
-    { key: 'created', header: text.common.createdAt, width: '8rem', mobilePriority: 4 },
-    { key: 'secret', header: text.webhooks.secret, width: '9rem', mobilePriority: 5 },
-    { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '16rem', hideable: false }
-  ], [allVisibleSelected, bulkDeletePending, filteredEndpoints.length, isZh, someVisibleSelected, text, toggleSelectAll]);
+    { key: 'name', header: text.webhooks.name, minWidth: '8.5rem', mobileTitle: true },
+    { key: 'url', header: text.webhooks.url, minWidth: '13rem', mobileSubtitle: true },
+    { key: 'scope', header: text.webhooks.scope, align: 'center', width: '6.5rem', mobileBadge: true },
+    { key: 'enabled', header: text.webhooks.enabled, viewLabel: text.webhooks.enabled, align: 'center', width: '4.75rem', mobileBadge: true },
+    { key: 'failures', header: text.webhooks.failures, align: 'right', width: '4.5rem', mobilePriority: 1 },
+    { key: 'last-success', header: text.webhooks.lastSuccess, width: '6rem', mobilePriority: 2 },
+    { key: 'last-failure', header: text.webhooks.lastFailure, width: '6rem', mobilePriority: 3 },
+    { key: 'created', header: text.common.createdAt, width: '6rem', mobilePriority: 4 },
+    { key: 'secret', header: text.webhooks.secret, width: '7rem', mobilePriority: 5 },
+    { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', minWidth: '12.25rem', hideable: false }
+  ], [allVisibleSelected, bulkBusy, filteredEndpoints.length, isZh, someVisibleSelected, text, toggleSelectAll]);
 
-  const emptyContent = hasActiveFilter && endpoints.length > 0 ? (
-    <div className="external-empty-stage is-compact" role="status" aria-live="polite">
-      <p className="external-empty-title">
-        {isZh ? '没有匹配的 Webhook 端点' : 'No matching webhook endpoints'}
-      </p>
-      <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
-        {text.common.reset}
-      </Button>
-    </div>
-  ) : (
-    <div className="external-empty-stage" role="status" aria-live="polite">
-      <span className="external-empty-badge" aria-hidden="true">
-        <Webhook size={18} />
-      </span>
-      <p className="external-empty-title">{text.webhooks.empty}</p>
-      <p className="external-empty-desc">{text.webhooks.dialogDesc}</p>
-    </div>
-  );
+  const isFilteredEmpty = hasActiveFilter && endpoints.length > 0;
 
   return (
     <>
       <div
-        className={`console-list-toolbar ${selectedIds.length > 0 ? 'is-selection-mode' : ''}`}
+        className="console-list-toolbar is-quadrant"
         role="toolbar"
         aria-label={isZh ? 'Webhooks 筛选与操作工具栏' : 'Webhooks toolbar'}
       >
+        {/* Row 1：左搜索 + 状态下拉 + 动态重置 | 右主操作 */}
         <div className="console-list-toolbar-row">
           <div className="console-list-toolbar-left">
             <label className="table-toolbar-search console-list-toolbar-search">
@@ -182,7 +219,7 @@ export function WebhooksTable({
               <input
                 type="search"
                 value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
+                onChange={(event) => handleSearchChange(event.target.value)}
                 placeholder={isZh ? '搜索名称或目标 URL...' : 'Search name or endpoint URL...'}
                 aria-label={isZh ? '搜索 Webhook 名称或目标 URL' : 'Search webhook name or endpoint URL'}
               />
@@ -190,7 +227,7 @@ export function WebhooksTable({
                 <button
                   type="button"
                   className="table-toolbar-search-clear"
-                  onClick={() => setSearchTerm('')}
+                  onClick={() => handleSearchChange('')}
                   aria-label={text.common.clear}
                   title={text.common.clear}
                 >
@@ -198,87 +235,120 @@ export function WebhooksTable({
                 </button>
               ) : null}
             </label>
-            <SegmentedTabs
+            <SelectDropdown
               size="sm"
-              className="table-toolbar-filter-tabs"
+              className={`console-toolbar-select${statusFilter !== 'all' ? ' is-active' : ''}`}
               value={statusFilter}
-              items={statusTabs}
-              onValueChange={setStatusFilter}
+              options={statusOptions}
+              onChange={(next) => handleStatusChange(next as WebhookStatusFilter)}
               ariaLabel={isZh ? '按状态筛选 Webhook 端点' : 'Filter webhook endpoints by status'}
             />
+            {hasActiveFilter ? (
+              <button
+                type="button"
+                className="console-toolbar-reset"
+                onClick={resetFilters}
+              >
+                {text.common.reset}
+              </button>
+            ) : null}
           </div>
           <div className="console-list-toolbar-right">
-            <div className="console-list-toolbar-utils">
-              <DataTableViewOptions
-                columns={columns}
-                hiddenColumnKeys={hiddenColumnKeys}
-                onHiddenColumnKeysChange={setHiddenColumnKeys}
-                label={text.common.view}
-                menuLabel={isZh ? '显示列' : 'Visible columns'}
-                resetLabel={text.common.reset}
-                emptyLabel={text.common.noToggleColumns}
-              />
-              {onRefresh ? (
-                <IconButton
-                  title={text.common.refresh}
-                  onClick={onRefresh}
-                  disabled={isRefreshing}
-                  className={isRefreshing ? 'is-pending' : ''}
-                >
-                  <RefreshCw size={15} />
-                </IconButton>
-              ) : null}
-            </div>
+            {primaryAction}
           </div>
         </div>
-        <div className="toolbar-selection-row">
-          <div className="toolbar-selection-left">
-            <span className="toolbar-selection-status">
-              <span className="toolbar-selection-dot" aria-hidden="true" />
-              <span>{isZh ? `已选 ${selectedIds.length} 项` : `${selectedIds.length} selected`}</span>
-            </span>
-            <span className="toolbar-selection-divider" aria-hidden="true" />
-            <div className="toolbar-selection-actions">
-              <button
-                type="button"
-                className="toolbar-sel-btn is-danger"
-                disabled={selectedIds.length === 0 || bulkDeletePending}
-                onClick={onRequestBulkDelete}
-              >
-                <Trash2 size={13} aria-hidden="true" />
-                <span>
-                  {selectedIds.length > 0
-                    ? `${text.common.delete} (${selectedIds.length})`
-                    : text.common.delete}
+
+        {/* Row 2：左只读竖条统计胶囊 + 匹配提示 | 右视图列显隐 + 刷新 */}
+        <div className="external-toolbar-row-secondary">
+          <div className="external-stat-pills" aria-label={isZh ? 'Webhooks 统计摘要' : 'Webhooks summary'}>
+            {summary != null ? (
+              <>
+                <span
+                  className="external-stat-pill"
+                  title={isZh ? `当前页 ${endpoints.length} 个` : `${endpoints.length} on this page`}
+                >
+                  <span className="external-stat-bar is-neutral" aria-hidden="true" />
+                  <span>{isZh ? '全部' : 'All'}</span>
+                  <strong className="external-stat-value">{summary.totalCount}</strong>
                 </span>
-              </button>
-            </div>
+                <span
+                  className="external-stat-pill"
+                  title={isZh ? `已停用 ${summary.disabledCount} 个` : `${summary.disabledCount} disabled`}
+                >
+                  <span className="external-stat-bar is-good" aria-hidden="true" />
+                  <span>{isZh ? '启用' : 'Enabled'}</span>
+                  <strong className="external-stat-value">{summary.enabledCount}</strong>
+                </span>
+                <span
+                  className="external-stat-pill"
+                  title={
+                    summary.failedEndpoints > 0
+                      ? (isZh ? `${summary.failedEndpoints} 个端点异常` : `${summary.failedEndpoints} affected`)
+                      : (isZh ? '当前页无连续失败' : 'No current failures on this page')
+                  }
+                >
+                  <span
+                    className={`external-stat-bar ${summary.totalFailures > 0 ? 'is-bad' : 'is-neutral'}`}
+                    aria-hidden="true"
+                  />
+                  <span>{isZh ? '连续失败' : 'Consecutive failures'}</span>
+                  <strong className="external-stat-value">{summary.totalFailures}</strong>
+                  {summary.failedEndpoints > 0 ? (
+                    <span>
+                      {isZh ? `(${summary.failedEndpoints} 异常)` : `(${summary.failedEndpoints} affected)`}
+                    </span>
+                  ) : null}
+                </span>
+                <span
+                  className="external-stat-pill"
+                  title={
+                    isZh
+                      ? `域 ${summary.scopeDomainCount} · 箱 ${summary.scopeMailboxCount}`
+                      : `Domain ${summary.scopeDomainCount} · Mailbox ${summary.scopeMailboxCount}`
+                  }
+                >
+                  <span className="external-stat-bar is-neutral" aria-hidden="true" />
+                  <span>{isZh ? '全域' : 'All owned'}</span>
+                  <strong className="external-stat-value">{summary.scopeAllCount}</strong>
+                </span>
+                {hasActiveFilter ? (
+                  <span className="external-toolbar-match-meta">
+                    {isZh
+                      ? `已匹配 ${filteredEndpoints.length} / ${endpoints.length}`
+                      : `Matched ${filteredEndpoints.length} / ${endpoints.length}`}
+                  </span>
+                ) : null}
+              </>
+            ) : null}
           </div>
-          <div className="toolbar-selection-right">
-            {selectedIds.length > 0 ? (
-              <button
-                type="button"
-                className="toolbar-sel-toggle"
-                onClick={() => onSelectedIdsChange([])}
+
+          <div className="external-toolbar-maint">
+            <DataTableViewOptions
+              size="sm"
+              columns={columns}
+              hiddenColumnKeys={hiddenColumnKeys}
+              onHiddenColumnKeysChange={setHiddenColumnKeys}
+              label={text.common.view}
+              menuLabel={text.common.toggleColumns}
+              resetLabel={text.common.reset}
+              emptyLabel={text.common.noToggleColumns}
+            />
+            {onRefresh ? (
+              <IconButton
+                title={text.common.refresh}
+                ariaLabel={text.common.refresh}
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                className={isRefreshing ? 'is-pending' : ''}
               >
-                <X size={13} aria-hidden="true" />
-                <span>{isZh ? '取消选择' : 'Clear'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="toolbar-sel-toggle"
-                disabled={filteredEndpoints.length === 0}
-                onClick={toggleSelectAll}
-              >
-                <span>{isZh ? '全选当前页' : 'Select page'}</span>
-              </button>
-            )}
+                <RefreshCw size={14} />
+              </IconButton>
+            ) : null}
           </div>
         </div>
       </div>
 
-      <div className="console-list-table-box">
+      <div className="console-list-table-box" ref={tableBoxRef}>
         <DataTable
           ariaLabel={text.webhooks.title}
           columns={columns}
@@ -286,7 +356,25 @@ export function WebhooksTable({
           onHiddenColumnKeysChange={setHiddenColumnKeys}
           hiddenLabel={text.common.noColumnsSelected}
           showAllColumnsLabel={text.common.showAllColumns}
-          emptyLabel={emptyContent}
+          emptyLabel={
+            isFilteredEmpty
+              ? (isZh ? '没有匹配的 Webhook 端点' : 'No matching webhook endpoints')
+              : text.webhooks.empty
+          }
+          emptyDescription={
+            isFilteredEmpty
+              ? (isZh ? '尝试调整搜索关键词或状态筛选条件。' : 'Try adjusting the search term or status filter.')
+              : text.webhooks.emptyDesc
+          }
+          emptyIcon={isFilteredEmpty ? <Search size={18} strokeWidth={1.65} /> : <Webhook size={18} strokeWidth={1.65} />}
+          emptyTone={isFilteredEmpty ? 'neutral' : 'accent'}
+          emptyAction={
+            isFilteredEmpty ? (
+              <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
+                {text.common.reset}
+              </Button>
+            ) : undefined
+          }
           loading={isLoading}
           loadingLabel={text.common.loading}
           rows={filteredEndpoints.map((endpoint) => ({
@@ -297,7 +385,7 @@ export function WebhooksTable({
                 <input
                   type="checkbox"
                   checked={selectedIdSet.has(endpoint.id)}
-                  disabled={isActionPending(endpoint, 'delete') || bulkDeletePending}
+                  disabled={isActionPending(endpoint, 'delete') || bulkBusy}
                   onChange={() => toggleSelectRow(endpoint.id)}
                   aria-label={`${isZh ? '选择 Webhook' : 'Select webhook'} ${endpoint.name}`}
                 />
@@ -309,7 +397,7 @@ export function WebhooksTable({
                 size="sm"
                 checked={isWebhookEnabled(endpoint)}
                 onCheckedChange={() => onToggleEnabled(endpoint)}
-                disabled={isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkDeletePending}
+                disabled={isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkBusy}
                 pending={isActionPending(endpoint, 'toggle')}
                 aria-label={`${text.webhooks.enabled} · ${endpoint.name}`}
               />,
@@ -319,14 +407,18 @@ export function WebhooksTable({
               relativeTime(endpoint.created_at),
               endpoint.secret_preview || '-',
               <div className="table-actions">
-                <IconButton title={text.webhooks.edit} onClick={() => onEdit(endpoint)} disabled={isActionPending(endpoint, 'toggle')}>
+                <IconButton
+                  title={text.webhooks.edit}
+                  onClick={() => onEdit(endpoint)}
+                  disabled={isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkBusy}
+                >
                   <Edit3 size={14} />
                 </IconButton>
                 <span title={isWebhookEnabled(endpoint) ? undefined : testDisabledHint}>
                   <IconButton
                     title={isWebhookEnabled(endpoint) ? text.webhooks.test : testDisabledHint}
                     onClick={() => onTest(endpoint)}
-                    disabled={!isWebhookEnabled(endpoint) || isActionPending(endpoint, 'test') || isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkDeletePending}
+                    disabled={!isWebhookEnabled(endpoint) || isActionPending(endpoint, 'test') || isActionPending(endpoint, 'toggle') || isActionPending(endpoint, 'delete') || bulkBusy}
                   >
                     <Play size={14} />
                   </IconButton>
@@ -334,10 +426,18 @@ export function WebhooksTable({
                 <IconButton title={text.webhooks.deliveries} onClick={() => onShowDeliveries(endpoint)}>
                   <ListChecks size={14} />
                 </IconButton>
-                <IconButton title={text.webhooks.rotateSecret} onClick={() => onRotateSecret(endpoint)} disabled={isActionPending(endpoint, 'rotateSecret')}>
+                <IconButton
+                  title={text.webhooks.rotateSecret}
+                  onClick={() => onRotateSecret(endpoint)}
+                  disabled={isActionPending(endpoint, 'rotateSecret') || isActionPending(endpoint, 'delete') || bulkBusy}
+                >
                   <RefreshCw size={14} />
                 </IconButton>
-                <IconButton title={text.webhooks.delete} onClick={() => onDelete(endpoint)} disabled={isActionPending(endpoint, 'delete')}>
+                <IconButton
+                  title={text.webhooks.delete}
+                  onClick={() => onDelete(endpoint)}
+                  disabled={isActionPending(endpoint, 'delete') || bulkBusy}
+                >
                   <Trash2 size={14} />
                 </IconButton>
               </div>
@@ -345,6 +445,51 @@ export function WebhooksTable({
           }))}
         />
       </div>
+
+      <BulkActionDock
+        count={selectedIds.length}
+        onClear={() => onSelectedIdsChange([])}
+        clearLabel={isZh ? '取消选择' : 'Clear'}
+        disabled={bulkBusy}
+      >
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          disabled={bulkBusy || disabledSelectedEndpoints.length === 0 || !onRequestBulkEnable}
+          onClick={() => onRequestBulkEnable?.(disabledSelectedEndpoints)}
+        >
+          <CheckCircle2 size={13} aria-hidden="true" />
+          <span>{isZh ? '启用' : 'Enable'}</span>
+        </button>
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          disabled={bulkBusy || enabledSelectedEndpoints.length === 0 || !onRequestBulkDisable}
+          onClick={() => onRequestBulkDisable?.(enabledSelectedEndpoints)}
+        >
+          <PauseCircle size={13} aria-hidden="true" />
+          <span>{isZh ? '停用' : 'Disable'}</span>
+        </button>
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          disabled={bulkBusy || enabledSelectedEndpoints.length === 0 || !onRequestBulkTest}
+          onClick={() => onRequestBulkTest?.(enabledSelectedEndpoints)}
+        >
+          <Play size={13} aria-hidden="true" />
+          <span>{isZh ? '发送测试' : 'Send test'}</span>
+        </button>
+        <span className="bulk-dock-sep" aria-hidden="true" />
+        <button
+          type="button"
+          className="bulk-dock-btn is-danger"
+          disabled={bulkBusy}
+          onClick={onRequestBulkDelete}
+        >
+          <Trash2 size={13} aria-hidden="true" />
+          <span>{`${text.common.delete} (${selectedIds.length})`}</span>
+        </button>
+      </BulkActionDock>
     </>
   );
 }

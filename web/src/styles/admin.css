@@ -35,10 +35,10 @@
 
 .admin-page-header h1 {
   margin: 0;
-  font-size: 1.45rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
+  font-size: var(--console-page-title-size, 1.25rem);
+  font-weight: var(--console-page-title-weight, 700);
+  letter-spacing: var(--console-page-title-tracking, -0.015em);
+  line-height: var(--console-page-title-line-height, 1.3);
 }
 
 .admin-page-header p {
@@ -74,8 +74,8 @@
 .admin-page-actions .btn-ghost,
 .admin-page-actions .icon-btn,
 .admin-page-actions .ui-button {
-  height: 2.375rem;
-  min-height: 2.375rem;
+  height: var(--console-head-min-height, 2.25rem);
+  min-height: var(--console-head-min-height, 2.25rem);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -84,7 +84,7 @@
 }
 
 .admin-page-actions .icon-btn {
-  width: 2.375rem;
+  width: var(--console-head-min-height, 2.25rem);
   padding: 0;
 }
 
@@ -136,18 +136,16 @@
   font-size: 0.84rem;
 }
 
-/* 概览默认 3 列，宽屏 5 列，平板 2 列，窄屏 1 列 */
+/* 桌面端（>= 1100px）升级为 5 列无缝 KPI 整条，中屏 2 列网格，手机单列 */
 .admin-dashboard-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.7rem;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0;
   min-width: 0;
-}
-
-@media (min-width: 1540px) {
-  .admin-dashboard-metrics {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--panel);
+  overflow: hidden;
 }
 
 .admin-summary-metric {
@@ -156,13 +154,17 @@
   min-width: 0;
   overflow: hidden;
   align-items: center;
-  gap: 0.72rem;
-  border: 1px solid var(--border);
-  border-radius: 0.65rem;
-  background: var(--panel);
-  padding: 0.82rem 0.88rem;
+  gap: 0.65rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.85rem 0.9rem;
   color: var(--foreground);
   text-align: left;
+}
+
+.admin-summary-metric:not(:last-child) {
+  border-right: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
 }
 
 button.admin-summary-metric {
@@ -172,22 +174,21 @@ button.admin-summary-metric {
 }
 
 .admin-summary-metric-clickable {
-  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 160ms ease;
+  cursor: pointer;
+  transition: background-color 180ms ease, box-shadow 180ms ease;
 }
 
 .admin-summary-metric-clickable:hover {
-  border-color: color-mix(in srgb, var(--focus) 34%, var(--border));
-  background: color-mix(in srgb, var(--focus) 5%, var(--panel));
+  background: var(--soft);
 }
 
 .admin-summary-metric-clickable:focus-visible {
   outline: 0;
-  border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--focus-soft);
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 
 .admin-summary-metric-clickable:active {
-  transform: scale(0.99);
+  background: color-mix(in srgb, var(--soft) 82%, var(--border));
 }
 
 .admin-summary-icon {
@@ -223,7 +224,7 @@ button.admin-summary-metric {
   min-height: 1.8rem;
   overflow: hidden;
   color: var(--foreground);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 1.75rem;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -248,7 +249,7 @@ button.admin-summary-metric {
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
   padding: 0.22rem 0.52rem;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -321,7 +322,7 @@ button.admin-summary-metric {
   background: color-mix(in srgb, var(--primary) 7%, transparent);
   color: var(--primary);
   padding: 0.26rem 0.6rem;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -444,7 +445,7 @@ button.admin-summary-metric {
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 80%, transparent);
   padding: 0.22rem 0.52rem;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -514,7 +515,7 @@ button.admin-summary-metric {
 .admin-breakdown-header span {
   flex: 0 0 auto;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -553,7 +554,7 @@ button.admin-summary-metric {
 .admin-breakdown-row b {
   flex: 0 0 auto;
   color: var(--foreground);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -598,13 +599,48 @@ button.admin-summary-metric {
 }
 
 @media (max-width: 1180px) {
-  .admin-dashboard-metrics,
   .admin-dashboard-breakdowns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .admin-dashboard-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* 中屏（< 1100px）回退为 2 列独立卡片网格 */
+@media (max-width: 1099px) {
+  .admin-dashboard-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.7rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+  }
+
+  .admin-summary-metric {
+    border: 1px solid var(--border);
+    border-radius: 0.65rem;
+    background: var(--panel);
+  }
+
+  .admin-summary-metric:not(:last-child) {
+    border-right: 1px solid var(--border);
+  }
+
+  .admin-summary-metric-clickable {
+    transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .admin-summary-metric-clickable:hover {
+    border-color: color-mix(in srgb, var(--focus) 34%, var(--border));
+    background: var(--soft);
+  }
+
+  .admin-summary-metric-clickable:focus-visible {
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px var(--focus-soft);
   }
 }
 
@@ -627,7 +663,6 @@ button.admin-summary-metric {
     flex: 1 1 0;
   }
 
-  .admin-dashboard-metrics,
   .admin-dashboard-chart-grid,
   .admin-dashboard-breakdowns {
     grid-template-columns: 1fr;
@@ -635,6 +670,13 @@ button.admin-summary-metric {
 
   .admin-dashboard-api-chip {
     width: fit-content;
+  }
+}
+
+/* 手机端（< 640px）回退为单列 */
+@media (max-width: 639px) {
+  .admin-dashboard-metrics {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -683,10 +725,10 @@ button.admin-summary-metric {
   gap: 0.35rem;
   margin: 0;
   color: var(--foreground);
-  font-size: 1.45rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
+  font-size: var(--console-page-title-size, 1.25rem);
+  font-weight: var(--console-page-title-weight, 700);
+  letter-spacing: var(--console-page-title-tracking, -0.015em);
+  line-height: var(--console-page-title-line-height, 1.3);
 }
 
 .admin-table-page-title p {
@@ -873,7 +915,7 @@ button.admin-summary-metric {
   height: 2.125rem;
   padding: 0 0.6rem;
   text-align: right;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
@@ -2175,7 +2217,7 @@ button.admin-summary-metric {
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 84%, var(--panel));
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.68rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -2240,14 +2282,17 @@ button.admin-summary-metric {
   padding: 0.95rem 1.1rem 1.05rem;
 }
 
-/* 高级号池核心厂商：单容器细线紧凑行列表（Gmail / Outlook 合计仅 ~108px，无空旷大框） */
+/* 高级号池核心厂商：桌面双列并排卡片（Gmail / Outlook 一行两列，消除宽屏中间大段留白） */
 .supply-family-list {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-  border-radius: 0.72rem;
-  background: color-mix(in srgb, var(--soft) 26%, var(--panel));
-  overflow: hidden;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 1020px) {
+  .supply-family-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .supply-family-item {
@@ -2261,8 +2306,55 @@ button.admin-summary-metric {
   transition: background-color 150ms ease, border-color 150ms ease;
 }
 
-.supply-family-list > .supply-family-item + .supply-family-item {
-  border-top: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+.supply-family-list > .supply-family-item.is-core {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: space-between;
+  gap: 0.7rem;
+  padding: 0.8rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 0.72rem;
+  background: color-mix(in srgb, var(--soft) 26%, var(--panel));
+}
+
+.supply-family-list > .supply-family-item.is-core:hover {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--panel) 84%, var(--soft));
+}
+
+.supply-family-list > .supply-family-item.is-core .supply-family-controls {
+  width: 100%;
+  justify-content: space-between;
+  gap: 0.5rem 0.85rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+}
+
+.supply-lease-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1.25rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+}
+
+.supply-lease-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.supply-lease-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 
 .supply-family-item:hover {
@@ -2487,6 +2579,49 @@ button.admin-summary-metric {
   overflow-y: visible;
 }
 
+/* 桌面端管理台单表台账占满视口剩余高度，空态居中撑满、分页栏贴底贯通 */
+@media (min-width: 1024px) {
+  .admin-page:has(> .admin-ledger-stack) > :not(.admin-ledger-stack) {
+    flex: 0 0 auto;
+  }
+
+  .admin-ledger-stack {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .admin-ledger-stack > .console-list-toolbar,
+  .admin-ledger-stack > .console-list-pager-bar {
+    flex: 0 0 auto;
+  }
+
+  .admin-ledger-stack > .console-list-table-box {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .admin-ledger-stack > .console-list-table-box .data-table-shell {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .admin-ledger-stack > .console-list-table-box .data-table-shell.data-table-shell-empty {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .admin-ledger-stack > .console-list-pager-bar {
+    margin-inline: calc(var(--inset-pad-x, 1.5rem) * -1);
+    margin-bottom: calc(var(--inset-pad-y, 1rem) * -1);
+  }
+}
+
 .admin-ledger-stack .console-list-toolbar-actions .btn-secondary {
   height: 2rem;
   padding: 0 0.75rem;
@@ -2530,42 +2665,74 @@ button.admin-summary-metric {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent);
 }
 
-.admin-dns-workbench {
-  padding: 0;
-  overflow: hidden;
+/* ---- DNS 巡检页（双卡片分离 + 策略摘要 + 常用节点快捷填入） ---- */
+
+.admin-dns-split {
+  display: grid;
+  grid-template-columns: minmax(21.5rem, 25rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
 }
 
-.admin-dns-workbench-head {
+.admin-dns-card {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.admin-dns-card-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem 1rem;
-  padding: 0.95rem 1.15rem;
+  gap: 0.7rem 0.9rem;
+  padding: 0.9rem 1.1rem;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   background: color-mix(in srgb, var(--soft) 36%, var(--panel));
 }
 
-.admin-dns-head-meta {
+.admin-dns-card-title-group {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.55rem 0.85rem;
+  align-items: flex-start;
+  gap: 0.7rem;
   min-width: 0;
+  flex: 1 1 13rem;
 }
 
-.admin-dns-head-meta h2 {
+.admin-dns-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  color: var(--accent);
+}
+
+.admin-dns-card-icon.is-runs {
+  border-color: color-mix(in srgb, var(--good) 24%, var(--border));
+  background: color-mix(in srgb, var(--good) 10%, var(--panel));
+  color: var(--good);
+}
+
+.admin-dns-card-title-group h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.95rem;
   font-weight: 700;
+  line-height: 1.3;
   color: var(--foreground);
 }
 
-.admin-dns-status-pills {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
+.admin-dns-card-title-group p {
+  margin: 0.16rem 0 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
 .admin-dns-head-actions {
@@ -2573,31 +2740,255 @@ button.admin-summary-metric {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
+  flex-shrink: 0;
 }
 
-.admin-dns-workbench-body {
-  padding: 1.1rem 1.15rem 1.15rem;
+.admin-dns-card-body {
+  padding: 0.85rem 1rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.78rem;
+  min-width: 0;
+}
+
+.admin-dns-summary-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--soft));
+}
+
+.admin-dns-summary-text {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--foreground);
+}
+
+.admin-dns-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.admin-dns-preset-label {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.admin-dns-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 1.55rem;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  background: var(--panel);
+  color: var(--foreground);
+  font-size: 0.73rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.admin-dns-preset-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  color: var(--accent);
+}
+
+.admin-dns-preset-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .admin-dns-toggle-strip {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.35rem;
-  padding: 0.55rem 0.78rem;
-  border-radius: 0.68rem;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+  display: flex;
+  flex-direction: column;
+  padding: 0.25rem 0.85rem;
+  border-radius: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  background: color-mix(in srgb, var(--soft) 42%, var(--panel));
 }
 
-.admin-dns-toggle-strip .toggle-row {
-  padding: 0.22rem 0;
+.admin-dns-toggle-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.58rem 0;
 }
 
-.admin-dns-toggle-strip .toggle-row + .toggle-row {
-  padding-top: 0.48rem;
+.admin-dns-toggle-item + .admin-dns-toggle-item {
   border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.admin-dns-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.admin-dns-toggle-copy strong {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--foreground);
+  line-height: 1.3;
+}
+
+.admin-dns-toggle-copy span {
+  font-size: 0.73rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.admin-dns-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.admin-dns-subsection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.admin-dns-subsection-head h3 {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--foreground);
+  letter-spacing: 0.01em;
+}
+
+.admin-dns-subsection-meta {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.admin-dns-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem 0.75rem;
+}
+
+.admin-dns-field-wide {
+  grid-column: 1 / -1;
+}
+
+.admin-dns-settings-card .dns-form-field {
+  gap: 0.28rem;
+}
+
+.admin-dns-settings-card .dns-form-field .dns-field-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem;
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.dns-field-unit {
+  font-size: 0.71rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dns-field-hint {
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.admin-dns-node-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.admin-dns-node-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.7rem;
+  padding: 0 0.58rem;
+  border-radius: 0.48rem;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: var(--panel);
+  color: var(--foreground);
+  font-size: 0.73rem;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.admin-dns-node-chip code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.69rem;
+  color: var(--muted);
+}
+
+.admin-dns-node-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+
+.admin-dns-node-chip.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+  background: color-mix(in srgb, var(--accent) 11%, var(--panel));
+  color: var(--accent);
+}
+
+.admin-dns-node-chip.is-selected code {
+  color: var(--accent);
+}
+
+.admin-dns-node-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.admin-dns-run-pills {
+  margin-top: 0.35rem;
+}
+
+.admin-dns-runs-body {
+  padding: 0.85rem 1rem 1rem;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.admin-dns-runs-body .data-table th,
+.admin-dns-runs-body .data-table td {
+  padding-inline: 0.62rem;
+  white-space: nowrap;
 }
 
 .admin-dns-runs-pager {
   margin-top: 0.65rem;
+}
+
+@media (max-width: 1120px) {
+  .admin-dns-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .admin-dns-fields-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

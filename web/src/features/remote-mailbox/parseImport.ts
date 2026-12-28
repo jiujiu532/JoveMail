@@ -2,6 +2,7 @@ import { defaultScopesFor, isProviderAllowed, secretKindFor } from './familyConf
 import type { CreateConnectionInput, ProviderKind, RemoteFamily } from './types';
 
 export const REMOTE_BATCH_MAX = 50;
+export const REMOTE_IMPORT_JOB_MAX = 10000;
 
 export type ImportErrorKey =
   | 'tooFewSegments'

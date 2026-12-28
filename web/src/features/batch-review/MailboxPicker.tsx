@@ -34,7 +34,7 @@ export function MailboxPicker({ userId, selected, onChange }: Props) {
     onChange([...next]);
   }
   return (
-    <div className="panel-inset grid min-w-0 gap-3 p-3">
+    <div className="panel-inset grid min-w-0 gap-3 p-3.5">
       <form
         className="flex min-w-0 items-center gap-2"
         onSubmit={(event) => {
@@ -71,36 +71,47 @@ export function MailboxPicker({ userId, selected, onChange }: Props) {
         <>
           {rows.length ? (
             <>
-              <label className="flex items-center gap-2 font-medium">
-                <input
-                  type="checkbox"
-                  checked={allSelected}
-                  ref={(node) => {
-                    if (node)
-                      node.indeterminate =
-                        !allSelected && rows.some(({ email }) => checked.has(email));
-                  }}
-                  onChange={(e) =>
-                    toggle(
-                      rows.map(({ email }) => email),
-                      e.target.checked
-                    )
-                  }
-                />
-                {t('全选当前页', 'Select this page')}
-              </label>
-              <div className="grid gap-x-4 gap-y-1 md:grid-cols-2">
-                {rows.map(({ id, email }) => (
-                  <label key={id} className="flex min-w-0 cursor-pointer items-center gap-2 py-1">
-                    <input
-                      type="checkbox"
-                      aria-label={`${t('选择', 'Select')} ${email}`}
-                      checked={checked.has(email)}
-                      onChange={(e) => toggle([email], e.target.checked)}
-                    />
-                    <span>{email}</span>
-                  </label>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    ref={(node) => {
+                      if (node)
+                        node.indeterminate =
+                          !allSelected && rows.some(({ email }) => checked.has(email));
+                    }}
+                    onChange={(e) =>
+                      toggle(
+                        rows.map(({ email }) => email),
+                        e.target.checked
+                      )
+                    }
+                  />
+                  {t('全选当前页', 'Select this page')}
+                </label>
+                <span className="font-mono text-xs tabular-nums text-[var(--muted)]">
+                  {rows.filter(({ email }) => checked.has(email)).length} / {rows.length}
+                </span>
+              </div>
+              <div className="grid gap-1.5 md:grid-cols-2">
+                {rows.map(({ id, email }) => {
+                  const isChecked = checked.has(email);
+                  return (
+                    <label
+                      key={id}
+                      className={`batch-mailbox-option${isChecked ? ' is-checked' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`${t('选择', 'Select')} ${email}`}
+                        checked={isChecked}
+                        onChange={(e) => toggle([email], e.target.checked)}
+                      />
+                      <span className="min-w-0 truncate font-mono text-xs">{email}</span>
+                    </label>
+                  );
+                })}
               </div>
             </>
           ) : (

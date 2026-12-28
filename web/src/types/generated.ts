@@ -352,6 +352,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/billing/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 统一账务时间线
+         * @description 网页登录会话端点。合并返回当前登录用户的订单、钱包流水与按本地自然日及 API Key 自动汇总的调用扣减记录；选择 category=api_calls 时展开逐条调用扣减明细。支持按分类、状态、关键词检索与分页，并返回全量汇总指标。
+         */
+        get: operations["getBillingTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/callbacks/payments/epay": {
         parameters: {
             query?: never;
@@ -401,7 +421,7 @@ export interface paths {
         };
         /**
          * 我的兑换记录
-         * @description 网页登录会话端点。分页列出当前用户已兑换码的前缀与类型，不含完整码。
+         * @description 网页登录会话端点。分页列出当前用户已兑换码的前缀与类型（不含完整码），支持按兑换码前缀与类型跨页筛选，并附带全部兑换记录汇总统计。
          */
         get: operations["listCDKRedemptions"];
         put?: never;
@@ -1308,70 +1328,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/remote-connections/auto-auth-jobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 自动授权任务列表
-         * @description owner+family=outlook；不返回密文。
-         */
-        get: operations["listRemoteAutoAuthJobs"];
-        put?: never;
-        /**
-         * 创建 Outlook 密码自动授权任务
-         * @description Session 管理面。query family 必须为 outlook；批量 items 最大 50；邮箱登录密码仅用于换 refresh_token，响应不回传密文/token。
-         */
-        post: operations["createRemoteAutoAuthJob"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/remote-connections/auto-auth-jobs/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 自动授权任务详情
-         * @description 含 items 状态与公开错误；无 secret/token。
-         */
-        get: operations["getRemoteAutoAuthJob"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/remote-connections/auto-auth-jobs/{id}/stop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 停止自动授权任务
-         * @description 仅 running 且 owner+family 匹配。
-         */
-        post: operations["stopRemoteAutoAuthJob"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/remote-connections/batch": {
         parameters: {
             query?: never;
@@ -1406,6 +1362,26 @@ export interface paths {
          * @description 网页登录会话端点。必须 query family + 显式 connection_ids；服务端按 owner+family 重载。
          */
         post: operations["bulkDeleteRemoteConnections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/bulk-meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量修改远程连接分组与标签
+         * @description 网页登录会话端点。必须 query family + 显式 connection_ids（最多 50 条）；按 owner+family 重载自绑连接并排除号池，事务内更新分组或按 keep/add/replace/remove 模式更新标签。
+         */
+        post: operations["bulkPatchRemoteConnectionMeta"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1466,6 +1442,110 @@ export interface paths {
          * @description 网页登录会话端点。校验当前用户登录口令后签发一次性 verify_token（默认 300 秒），用于随后的明文凭据导出。失败返回 need_verify。
          */
         post: operations["verifyRemoteExportPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/import-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导入任务列表
+         * @description 网页登录会话端点。按 owner+family 过滤后再 limit；family 必填。
+         */
+        get: operations["listRemoteImportJobs"];
+        put?: never;
+        /**
+         * 创建远程邮箱大批量后台导入任务
+         * @description 网页登录会话端点。单次最多 10000 条、请求体最大 10 MiB，同一用户同时仅允许 1 个运行中导入任务（冲突返回 409）。支持可选 verify_live 验活拉信并自动剔除明确凭据失效账号、即时回收套餐名额；凭据在主线程加密，零明文落盘；进度见 import-jobs stream。
+         */
+        post: operations["createRemoteImportJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/import-jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导入任务详情
+         * @description 网页登录会话端点。owner+family 作用域；跨用户或 family 不匹配返回 404。
+         */
+        get: operations["getRemoteImportJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/import-jobs/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 停止后台导入任务
+         * @description 网页登录会话端点。仅 running 且 owner+family 匹配时可请求停止。
+         */
+        post: operations["stopRemoteImportJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/import-jobs/{id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导入进度事件流
+         * @description 网页登录会话端点。text/event-stream，event: job|log|done；query family 必填且须与任务一致。按编号升序排尽终态日志后才发送最终 job 与 done。断流时可查询导入日志补读。
+         */
+        get: operations["streamRemoteImportJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-connections/import-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导入日志
+         * @description 网页登录会话端点。family 必填，job_id 须属同一 family，否则返回 404。支持 status 与 only_issues 过滤及 before_id 游标分页。
+         */
+        get: operations["listRemoteImportLogs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2017,15 +2097,75 @@ export interface paths {
         };
         /**
          * 分享链接列表
-         * @description 网页登录会话端点。列出当前登录用户的分享链接。
+         * @description 网页登录会话端点。分页列出当前登录用户的分享链接，支持按关键词、资源类型与状态跨页筛选，并附带全部自有链接的汇总统计。
          */
         get: operations["listShareLinks"];
         put?: never;
         /**
          * 创建分享链接
-         * @description 网页登录会话端点。为当前登录用户创建邮箱分享链接。
+         * @description 网页登录会话端点。为当前登录用户创建域名邮箱或自绑外部邮箱分享链接，支持自动 8 位短提取码、自定义提取码或免提取码，并支持备注。
          */
         post: operations["createShareLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share-links/bulk-create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量创建分享链接
+         * @description 网页登录会话端点。按选中的域名邮箱或自绑外部邮箱批量一对一创建分享链接（去重后最多 100 条），支持统一设置过期时间、备注与提取码模式。
+         */
+        post: operations["bulkCreateShareLinks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share-links/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量删除分享链接
+         * @description 网页登录会话端点。按指定 ID 列表批量删除当前用户的分享链接（去重后最多 100 条），或设置 inactive_only=true 清理全部已过期/已撤销的分享链接，并级联删除对应访问日志。
+         */
+        post: operations["bulkDeleteShareLinks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share-links/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 按需取出分享链接副本
+         * @description 网页登录会话端点（拒绝 API Key）。本人按 ID 批量取出已加密保存的分享链接与提取码副本用于再复制或导出；未保存副本的历史链接返回 recoverable=false。
+         */
+        post: operations["revealShareLinks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2055,7 +2195,7 @@ export interface paths {
         head?: never;
         /**
          * 更新分享链接
-         * @description 网页登录会话端点。更新一个邮箱分享链接的过期时间。
+         * @description 网页登录会话端点。更新一个分享链接的过期时间、备注或提取码模式（auto / custom / none）。
          */
         patch: operations["patchShareLink"];
         trace?: never;
@@ -2131,7 +2271,7 @@ export interface paths {
         put?: never;
         /**
          * 重新生成完整分享链接
-         * @description 网页登录会话端点。重新生成邮箱分享的公开 token；邮箱分享会同时轮换访问 key，并只在本次响应返回完整 access_url。
+         * @description 网页登录会话端点。重新生成分享的公开 token；原链接设有提取码时会同时轮换 8 位随机提取码，免提取码链接保持免提取码。
          */
         post: operations["rotateShareLinkToken"];
         delete?: never;
@@ -2149,7 +2289,7 @@ export interface paths {
         };
         /**
          * 读取分享邮箱
-         * @description 邮箱分享 token 的公开端点。没有 key 时返回锁定元数据，带 key 时返回邮箱元数据。
+         * @description 邮箱分享 token 的公开端点。设了提取码且未传入 key 时返回锁定元数据，免提取码或传入正确 key 时返回邮箱元数据。
          */
         get: operations["getSharedLink"];
         put?: never;
@@ -2169,7 +2309,7 @@ export interface paths {
         };
         /**
          * 分享邮箱邮件列表
-         * @description 列出邮箱分享中的邮件。必须在 key 查询参数中提供分享访问 key。
+         * @description 列出邮箱分享中的邮件。设了提取码时需在 key 查询参数中提供分享提取码；免提取码链接可直接访问。
          */
         get: operations["listSharedMailboxMessages"];
         put?: never;
@@ -2189,7 +2329,7 @@ export interface paths {
         };
         /**
          * 读取分享邮箱邮件
-         * @description 从邮箱分享中读取一封邮件。必须提供分享访问 key，且只返回属于该分享邮箱的邮件。
+         * @description 从邮箱分享中读取一封邮件。设了提取码时需提供分享提取码，且只返回属于该分享邮箱的邮件。
          */
         get: operations["getSharedMailboxMessage"];
         put?: never;
@@ -2667,6 +2807,123 @@ export interface components {
             /** Format: int32 */
             total_pages: number;
         };
+        BillingTimelineItem: {
+            /** Format: int64 */
+            amount_cents: number;
+            /** Format: uint64 */
+            api_key_id?: number;
+            api_key_name?: string;
+            /** Format: int64 */
+            call_count: number;
+            /**
+             * @description 归属分类：orders / wallet / api_calls。
+             * @enum {string}
+             */
+            category: "orders" | "wallet" | "api_calls";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            delta_calls: number;
+            /** Format: int64 */
+            delta_cents: number;
+            duration?: string;
+            /** Format: date-time */
+            expire_at?: string;
+            id: string;
+            note?: string;
+            /** Format: uint64 */
+            operation_id?: number;
+            /** Format: uint64 */
+            order_id?: number;
+            order_kind?: string;
+            order_no?: string;
+            /** Format: uint64 */
+            plan_id?: number;
+            plan_name?: string;
+            provider?: string;
+            reason: string;
+            /**
+             * @description 记录来源类型：order（订单）、ledger（独立流水或逐条调用明细）、api_call_summary（按本地日与 API Key 汇总的调用扣减）。
+             * @enum {string}
+             */
+            record_type: "order" | "ledger" | "api_call_summary";
+            ref_id?: string;
+            rejection_reason?: string;
+            /**
+             * @description 记录状态：pending / manual_review / paid / cancelled / expired / completed。
+             * @enum {string}
+             */
+            status: "pending" | "manual_review" | "paid" | "cancelled" | "expired" | "completed";
+        };
+        BillingTimelinePage: {
+            items: components["schemas"]["BillingTimelineItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["BillingTimelineSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        BillingTimelineSummary: {
+            /** Format: int64 */
+            api_calls_total: number;
+            /** Format: int64 */
+            credit_count: number;
+            /** Format: int64 */
+            debit_count: number;
+            /** Format: int64 */
+            pending_action: number;
+            /** Format: int64 */
+            total: number;
+        };
+        BulkCreateShareLinkFailure: {
+            /** Format: uint64 */
+            id: number;
+            reason: string;
+        };
+        BulkCreateShareLinksData: {
+            /** Format: int32 */
+            created_count: number;
+            failed: components["schemas"]["BulkCreateShareLinkFailure"][];
+            /** Format: int32 */
+            failed_count: number;
+            items: components["schemas"]["ShareLink"][];
+        };
+        BulkCreateShareLinksRequest: {
+            /** @description 当 access_key_mode 为 custom 时必填，4~32 个非空白字符且 UTF-8 编码不超过 72 字节。 */
+            access_key?: string;
+            /**
+             * @description 提取码模式：auto（默认每条独立生成 8 位短码）、custom（整批共用自定义提取码）或 none（免提取码）。
+             * @enum {string}
+             */
+            access_key_mode?: "auto" | "custom" | "none";
+            /** Format: date-time */
+            expires_at?: string;
+            /** @description 当 resource_type 为 mailbox 时必填，去重后最多 100 条。 */
+            mailbox_ids?: number[];
+            /** @description 分享备注，最多 100 个字符。 */
+            note?: string;
+            /** @description 当 resource_type 为 remote_connection 时必填，去重后最多 100 条。 */
+            remote_connection_ids?: number[];
+            /**
+             * @description 分享资源类型：mailbox（默认，需要 mailbox_ids）或 remote_connection（需要 remote_connection_ids）。
+             * @enum {string}
+             */
+            resource_type?: "mailbox" | "remote_connection";
+        };
+        BulkDeleteShareLinksData: {
+            /** Format: int64 */
+            deleted: number;
+        };
+        BulkDeleteShareLinksRequest: {
+            /** @description 待删除的分享链接 ID 列表；当 inactive_only 为 false 时必填，去重后最多 100 条。 */
+            ids?: number[];
+            /** @description 为 true 时批量清理当前用户全部已过期或已撤销的分享链接。 */
+            inactive_only?: boolean;
+        };
         CDKRedeemRequest: {
             code: string;
         };
@@ -2684,10 +2941,19 @@ export interface components {
             page: number;
             /** Format: int32 */
             per_page: number;
+            summary: components["schemas"]["CDKRedemptionSummary"];
             /** Format: int64 */
             total: number;
             /** Format: int32 */
             total_pages: number;
+        };
+        CDKRedemptionSummary: {
+            /** Format: int64 */
+            balance_count: number;
+            /** Format: int64 */
+            plan_count: number;
+            /** Format: int64 */
+            total: number;
         };
         CheckoutData: {
             /** @description 人工核销指引；仅 manual 通道返回。 */
@@ -2714,6 +2980,13 @@ export interface components {
             cleared: boolean;
         };
         CreateShareLinkRequest: {
+            /** @description 当 access_key_mode 为 custom 时必填，4~32 个非空白字符且 UTF-8 编码不超过 72 字节。 */
+            access_key?: string;
+            /**
+             * @description 提取码模式：auto（默认自动 8 位短码）、custom（自定义提取码）或 none（免提取码）。
+             * @enum {string}
+             */
+            access_key_mode?: "auto" | "custom" | "none";
             /** Format: date-time */
             expires_at?: string;
             /**
@@ -2721,6 +2994,8 @@ export interface components {
              * @description 当 resource_type 为 mailbox 时必填。
              */
             mailbox_id?: number;
+            /** @description 分享备注，最多 100 个字符。 */
+            note?: string;
             /**
              * Format: uint64
              * @description 当 resource_type 为 remote_connection 时必填。
@@ -3018,6 +3293,42 @@ export interface components {
             /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["BillingOrderPage"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeBillingTimelinePage: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["BillingTimelinePage"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeBulkCreateShareLinks: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["BulkCreateShareLinksData"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeBulkDeleteShareLinks: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["BulkDeleteShareLinksData"];
             error: string | null;
             quota?: components["schemas"]["QuotaDimensionUsage"];
             /** Format: date-time */
@@ -3496,45 +3807,6 @@ export interface components {
             upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
-        EnvelopeRemoteAutoAuthJob: {
-            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
-            code?: string;
-            data: components["schemas"]["RemoteAutoAuthJob"];
-            error: string | null;
-            quota?: components["schemas"]["QuotaDimensionUsage"];
-            /** Format: date-time */
-            reset_at?: string | null;
-            success: boolean;
-            upgrade?: components["schemas"]["QuotaUpgrade"];
-            usage?: components["schemas"]["Usage"];
-        };
-        EnvelopeRemoteAutoAuthJobList: {
-            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
-            code?: string;
-            data: components["schemas"]["RemoteAutoAuthJob"][];
-            error: string | null;
-            quota?: components["schemas"]["QuotaDimensionUsage"];
-            /** Format: date-time */
-            reset_at?: string | null;
-            success: boolean;
-            upgrade?: components["schemas"]["QuotaUpgrade"];
-            usage?: components["schemas"]["Usage"];
-        };
-        EnvelopeRemoteAutoAuthStop: {
-            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
-            code?: string;
-            data: {
-                ok: boolean;
-                stop_requested: boolean;
-            };
-            error: string | null;
-            quota?: components["schemas"]["QuotaDimensionUsage"];
-            /** Format: date-time */
-            reset_at?: string | null;
-            success: boolean;
-            upgrade?: components["schemas"]["QuotaUpgrade"];
-            usage?: components["schemas"]["Usage"];
-        };
         EnvelopeRemoteBatchImport: {
             /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -3643,6 +3915,54 @@ export interface components {
             upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
+        EnvelopeRemoteImportJob: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["RemoteImportJob"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRemoteImportJobStop: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["RemoteImportJobStopData"];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRemoteImportJobs: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["RemoteImportJob"][];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRemoteImportLogs: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["RemoteImportLog"][];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
         EnvelopeRemoteLiveResult: {
             /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -3743,6 +4063,18 @@ export interface components {
             /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["RemoteConnectionTag"][];
+            error: string | null;
+            quota?: components["schemas"]["QuotaDimensionUsage"];
+            /** Format: date-time */
+            reset_at?: string | null;
+            success: boolean;
+            upgrade?: components["schemas"]["QuotaUpgrade"];
+            usage?: components["schemas"]["Usage"];
+        };
+        EnvelopeRevealShareLinks: {
+            /** @description 机器可读错误码；配额超限时为 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["RevealShareLinksData"];
             error: string | null;
             quota?: components["schemas"]["QuotaDimensionUsage"];
             /** Format: date-time */
@@ -4151,8 +4483,17 @@ export interface components {
             ok: boolean;
         };
         PatchShareLinkRequest: {
+            /** @description 当 access_key_mode 为 custom 时必填，4~32 个非空白字符且 UTF-8 编码不超过 72 字节。 */
+            access_key?: string;
+            /**
+             * @description 修改提取码模式：auto（新生成 8 位短码）、custom（自定义）或 none（改为免提取码）。
+             * @enum {string}
+             */
+            access_key_mode?: "auto" | "custom" | "none";
             /** Format: date-time */
             expires_at?: string;
+            /** @description 分享备注，最多 100 个字符，传空字符串可清空。 */
+            note?: string;
         };
         PatchWebhookRequest: {
             /** Format: uint64 */
@@ -4384,64 +4725,6 @@ export interface components {
             /** @description JoveMail 本地查询别名整体替换；不是 Gmail sendAs / Microsoft proxyAddresses。 */
             aliases: string[];
         };
-        RemoteAutoAuthItem: {
-            client_id?: string;
-            /** Format: date-time */
-            created_at?: string;
-            /** Format: email */
-            email: string;
-            /** Format: uint64 */
-            id: number;
-            /** Format: uint64 */
-            job_id: number;
-            /** Format: uint64 */
-            owner_id?: number;
-            proxy_url_set?: boolean;
-            public_error?: string;
-            /** Format: uint64 */
-            remote_connection_id?: number;
-            status: string;
-            /** Format: date-time */
-            updated_at?: string;
-        };
-        RemoteAutoAuthItemInput: {
-            client_id?: string;
-            /** Format: email */
-            email: string;
-            mailbox_password: string;
-            proxy_url?: string;
-        };
-        RemoteAutoAuthJob: {
-            /** Format: int */
-            concurrency: number;
-            /** Format: date-time */
-            created_at?: string;
-            /** Format: int */
-            failed: number;
-            family: components["schemas"]["RemoteFamily"];
-            /** Format: date-time */
-            finished_at?: string;
-            /** Format: uint64 */
-            id: number;
-            items?: components["schemas"]["RemoteAutoAuthItem"][];
-            /** Format: uint64 */
-            owner_id: number;
-            /** Format: date-time */
-            started_at?: string;
-            status: string;
-            stop_requested?: boolean;
-            /** Format: int */
-            succeeded: number;
-            /** Format: int */
-            total: number;
-            /** Format: date-time */
-            updated_at?: string;
-        };
-        RemoteAutoAuthJobCreateRequest: {
-            /** Format: int */
-            concurrency?: number;
-            items: components["schemas"]["RemoteAutoAuthItemInput"][];
-        };
         RemoteBatchImportData: {
             results: components["schemas"]["RemoteBatchImportItem"][];
         };
@@ -4469,6 +4752,19 @@ export interface components {
             /** Format: int32 */
             imported?: number;
             status: string;
+        };
+        RemoteBulkMetaRequest: {
+            clear_group?: boolean;
+            /** @description 显式连接 ID 列表，单批最多 50 条；服务端按 owner+family 重载并排除号池。 */
+            connection_ids: number[];
+            /** Format: uint64 */
+            group_id?: number | null;
+            tag_ids?: number[];
+            /**
+             * @description 标签变更模式：keep（保持不变）/ add（追加）/ replace（替换）/ remove（移除）。
+             * @enum {string}
+             */
+            tag_mode?: "" | "keep" | "add" | "replace" | "remove";
         };
         RemoteBulkReadRequest: {
             /** @description 先检查列表长度，再去除首尾空白、空项和重复 ID。至少需要一个非空 ID。 */
@@ -4682,6 +4978,104 @@ export interface components {
             upgrade?: components["schemas"]["QuotaUpgrade"];
             usage?: components["schemas"]["Usage"];
         };
+        RemoteImportItemRequest: {
+            /** Format: email */
+            address: string;
+            client_id?: string;
+            display_name?: string;
+            /** Format: int32 */
+            line?: number;
+            provider_kind: components["schemas"]["RemoteProviderKind"];
+            /** @description 可选出站代理 URL 模板（http/https/socks5，可含 {mail}）。仅加密存储，永不回显。 */
+            proxy_url?: string;
+            resource?: string;
+            scopes?: string;
+            /** @description 写入凭据（Gmail 应用密码 / Outlook refresh_token / IMAP 密码）。仅加密入库，绝不落盘明文、永不回显。 */
+            secret: string;
+            secret_kind?: string;
+        };
+        RemoteImportJob: {
+            /** Format: int32 */
+            concurrency: number;
+            /**
+             * Format: int32
+             * @description 已入库连接总数（已包含 degraded 与 storage_stopped 子集，与二者非互斥，请勿直接相加）。
+             */
+            created: number;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: int32
+             * @description 已入库但验活遇临时异常而标记为 degraded 的连接数（为 created 的子集，勿与 created 重复相加）。
+             */
+            degraded: number;
+            /** Format: int32 */
+            failed: number;
+            family: components["schemas"]["RemoteFamily"];
+            /** Format: date-time */
+            finished_at?: string;
+            /** Format: uint64 */
+            id: number;
+            /** Format: uint64 */
+            owner_id: number;
+            /** Format: int32 */
+            processed: number;
+            /** Format: int32 */
+            rejected: number;
+            /** Format: int32 */
+            skipped: number;
+            /** Format: date-time */
+            started_at?: string;
+            /** @enum {string} */
+            status: "running" | "completed" | "stopped" | "failed";
+            stop_requested: boolean;
+            /**
+             * Format: int32
+             * @description 已入库但因本地存储上限提前停止首次拉信的连接数（为 created 的子集，勿与 created 重复相加）。
+             */
+            storage_stopped: number;
+            /** Format: int32 */
+            total: number;
+            /** Format: date-time */
+            updated_at: string;
+            verify_live: boolean;
+        };
+        RemoteImportJobCreateRequest: {
+            /** Format: int32 */
+            concurrency?: number;
+            /** @description 最多 10000 条外部邮箱连接；请求体最大 10 MiB。 */
+            connections: components["schemas"]["RemoteImportItemRequest"][];
+            family: components["schemas"]["RemoteFamily"];
+            /** Format: uint64 */
+            group_id?: number | null;
+            note?: string;
+            tag_ids?: number[];
+            verify_live?: boolean;
+        };
+        RemoteImportJobStopData: {
+            ok: boolean;
+            stop_requested: boolean;
+        };
+        RemoteImportLog: {
+            address: string;
+            /** Format: uint64 */
+            connection_id?: number;
+            /** Format: date-time */
+            created_at: string;
+            error?: string;
+            /** Format: uint64 */
+            id: number;
+            /** Format: int32 */
+            imported_messages: number;
+            /** Format: uint64 */
+            job_id: number;
+            /** Format: int32 */
+            line: number;
+            /** Format: uint64 */
+            owner_id: number;
+            /** @enum {string} */
+            status: "created" | "skipped" | "rejected_invalid" | "degraded" | "storage_exhausted" | "quota_exceeded" | "error";
+        };
         RemoteLiveMessage: {
             folder: string;
             from_address: string;
@@ -4769,12 +5163,46 @@ export interface components {
             color?: string;
             name: string;
         };
+        RevealShareLinksData: {
+            items: components["schemas"]["RevealedShareLink"][];
+            /** Format: int32 */
+            unrecoverable_count: number;
+        };
+        RevealShareLinksRequest: {
+            /** @description 待取出副本的分享链接 ID 列表，去重后最多 100 条。 */
+            ids: number[];
+        };
+        RevealedShareLink: {
+            access_key?: string;
+            /** Format: uri */
+            access_url?: string;
+            /** Format: date-time */
+            expires_at?: string;
+            /** Format: uint64 */
+            id: number;
+            key_set: boolean;
+            /** Format: email */
+            mailbox_email?: string;
+            /** Format: uint64 */
+            mailbox_id?: number;
+            note?: string;
+            recoverable: boolean;
+            /** Format: email */
+            remote_connection_address?: string;
+            /** Format: uint64 */
+            remote_connection_id?: number;
+            resource_type: string;
+            /** Format: uri */
+            share_url?: string;
+            token_prefix: string;
+        };
         ShareLink: {
             /** Format: int64 */
             access_count: number;
             access_key?: string;
             /** Format: uri */
             access_url?: string;
+            can_copy: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4788,6 +5216,7 @@ export interface components {
             mailbox_email?: string;
             /** Format: uint64 */
             mailbox_id?: number;
+            note?: string;
             remote_connection?: components["schemas"]["ShareLinkRemoteConnection"];
             /** Format: email */
             remote_connection_address?: string;
@@ -4835,6 +5264,7 @@ export interface components {
             page: number;
             /** Format: int32 */
             per_page: number;
+            summary: components["schemas"]["ShareLinkSummary"];
             /** Format: int64 */
             total: number;
             /** Format: int32 */
@@ -4847,6 +5277,18 @@ export interface components {
             /** Format: uint64 */
             id: number;
             provider_kind: components["schemas"]["RemoteProviderKind"];
+        };
+        ShareLinkSummary: {
+            /** Format: int64 */
+            active: number;
+            /** Format: int64 */
+            inactive: number;
+            /** Format: int64 */
+            key_set: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            total_accesses: number;
         };
         StatsData: {
             /** Format: int64 */
@@ -6768,6 +7210,115 @@ export interface operations {
             };
         };
     };
+    getBillingTimeline: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 分页页码。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页数量。
+                 * @example 20
+                 */
+                per_page?: number;
+                /**
+                 * @description 账务分类过滤：all（默认，含汇总）、orders（订单）、wallet（余额与次数变动）、api_calls（展开逐条调用扣减明细）。
+                 * @example all
+                 */
+                category?: "all" | "orders" | "wallet" | "api_calls";
+                /**
+                 * @description 状态过滤：all（默认）、pending（待支付）、manual_review（待审核）、completed（已完成或已支付）、cancelled（已取消或已过期）。
+                 * @example all
+                 */
+                status?: "all" | "pending" | "manual_review" | "completed" | "cancelled";
+                /**
+                 * @description 按订单号、套餐名、引用号、备注、API Key 名称或编号、原因、支付通道及驳回原因检索（最多 120 字符）。
+                 * @example JM2026
+                 */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeBillingTimelinePage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     epayPaymentCallback: {
         parameters: {
             query?: never;
@@ -6959,6 +7510,16 @@ export interface operations {
                  * @example 20
                  */
                 per_page?: number;
+                /**
+                 * @description 按兑换码前缀搜索（最多 120 字符）。
+                 * @example cdk-jovemail-
+                 */
+                q?: string;
+                /**
+                 * @description 按兑换码类型筛选：all（默认，全部）、balance（余额）或 plan（套餐）。
+                 * @example all
+                 */
+                type?: "all" | "balance" | "plan";
             };
             header?: never;
             path?: never;
@@ -11774,397 +12335,6 @@ export interface operations {
             };
         };
     };
-    listRemoteAutoAuthJobs: {
-        parameters: {
-            query: {
-                /**
-                 * @description 必须为 outlook。
-                 * @example outlook
-                 */
-                family: components["schemas"]["RemoteFamily"];
-                /**
-                 * @description 返回条数，默认 20，最大 100。
-                 * @example 20
-                 */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeRemoteAutoAuthJobList"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 无权限 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 未找到 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 资源已失效 */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 请求过于频繁 */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 服务器内部错误 */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    createRemoteAutoAuthJob: {
-        parameters: {
-            query: {
-                /**
-                 * @description 必须为 outlook。
-                 * @example outlook
-                 */
-                family: components["schemas"]["RemoteFamily"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description 邮箱+mailbox_password 列表；client_id/proxy_url 可选。示例不含真实 secret。 */
-        requestBody: {
-            content: {
-                /**
-                 * @example {
-                 *       "concurrency": 5,
-                 *       "items": [
-                 *         {
-                 *           "client_id": "",
-                 *           "email": "user@outlook.com",
-                 *           "mailbox_password": "<redacted>",
-                 *           "proxy_url": ""
-                 *         }
-                 *       ]
-                 *     }
-                 */
-                "application/json": components["schemas"]["RemoteAutoAuthJobCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description 已创建 */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeRemoteAutoAuthJob"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 无权限 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 未找到 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 资源已失效 */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 请求过于频繁 */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 服务器内部错误 */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    getRemoteAutoAuthJob: {
-        parameters: {
-            query: {
-                /**
-                 * @description 必须为 outlook。
-                 * @example outlook
-                 */
-                family: components["schemas"]["RemoteFamily"];
-            };
-            header?: never;
-            path: {
-                /**
-                 * @description 任务 ID。
-                 * @example 1
-                 */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeRemoteAutoAuthJob"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 无权限 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 未找到 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 资源已失效 */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 请求过于频繁 */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 服务器内部错误 */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    stopRemoteAutoAuthJob: {
-        parameters: {
-            query: {
-                /**
-                 * @description 必须为 outlook。
-                 * @example outlook
-                 */
-                family: components["schemas"]["RemoteFamily"];
-            };
-            header?: never;
-            path: {
-                /**
-                 * @description 任务 ID。
-                 * @example 1
-                 */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeRemoteAutoAuthStop"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 无权限 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 未找到 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 资源已失效 */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 请求过于频繁 */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description 服务器内部错误 */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     batchImportRemoteConnections: {
         parameters: {
             query: {
@@ -12295,6 +12465,114 @@ export interface operations {
                  *     }
                  */
                 "application/json": components["schemas"]["RemoteBulkIDsRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteBulkResults"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bulkPatchRemoteConnectionMeta: {
+        parameters: {
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 连接 ID 列表及分组/标签变更配置。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "connection_ids": [
+                 *         1,
+                 *         2
+                 *       ],
+                 *       "group_id": 12,
+                 *       "tag_ids": [
+                 *         1,
+                 *         2
+                 *       ],
+                 *       "tag_mode": "add"
+                 *     }
+                 */
+                "application/json": components["schemas"]["RemoteBulkMetaRequest"];
             };
         };
         responses: {
@@ -12605,6 +12883,622 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeRemoteExportVerify"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listRemoteImportJobs: {
+        parameters: {
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+                /**
+                 * @description 返回条数，默认 20，最大 100。
+                 * @example 20
+                 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteImportJobs"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createRemoteImportJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description family 与 connections 必填。可选 verify_live、group_id、tag_ids、note、concurrency（默认 10，最大 20）。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "concurrency": 10,
+                 *       "connections": [
+                 *         {
+                 *           "address": "user@outlook.com",
+                 *           "line": 1,
+                 *           "provider_kind": "microsoft_graph",
+                 *           "secret": "REFRESH_TOKEN"
+                 *         }
+                 *       ],
+                 *       "family": "outlook",
+                 *       "verify_live": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["RemoteImportJobCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteImportJob"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 当前用户已有运行中的导入任务 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求体超过 10 MiB 上限 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getRemoteImportJob: {
+        parameters: {
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 导入任务 ID。
+                 * @example 1
+                 */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteImportJob"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    stopRemoteImportJob: {
+        parameters: {
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 导入任务 ID。
+                 * @example 1
+                 */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteImportJobStop"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    streamRemoteImportJob: {
+        parameters: {
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 导入任务 ID。
+                 * @example 1
+                 */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description text/event-stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listRemoteImportLogs: {
+        parameters: {
+            query: {
+                /**
+                 * @description 产品族，必填。
+                 * @example outlook
+                 */
+                family: components["schemas"]["RemoteFamily"];
+                /**
+                 * @description 导入任务 ID。
+                 * @example 1
+                 */
+                job_id?: number;
+                /**
+                 * @description 日志状态过滤。
+                 * @example rejected_invalid
+                 */
+                status?: string;
+                /**
+                 * @description 传 true 时过滤掉 created，仅返回跳过/失效/异常等条目。
+                 * @example true
+                 */
+                only_issues?: boolean;
+                /**
+                 * @description 仅返回编号小于此值的日志。
+                 * @example 151
+                 */
+                before_id?: number;
+                /**
+                 * @description 返回条数，默认 100，最大 500。
+                 * @example 100
+                 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRemoteImportLogs"];
                 };
             };
             /** @description 请求参数错误 */
@@ -15728,6 +16622,21 @@ export interface operations {
                  * @example 20
                  */
                 per_page?: number;
+                /**
+                 * @description 搜索关键词，匹配域名邮箱地址、外部邮箱地址、备注、token 前缀或正整数资源 ID。
+                 * @example verify@example.com
+                 */
+                q?: string;
+                /**
+                 * @description 按资源类型筛选：all（全部）、mailbox 或 remote_connection。
+                 * @example all
+                 */
+                resource_type?: "all" | "mailbox" | "remote_connection";
+                /**
+                 * @description 按链接状态筛选：all（全部）、active（生效中）或 inactive（已过期或已撤销）。
+                 * @example all
+                 */
+                status?: "all" | "active" | "inactive";
             };
             header?: never;
             path?: never;
@@ -15821,7 +16730,9 @@ export interface operations {
             content: {
                 /**
                  * @example {
+                 *       "access_key_mode": "auto",
                  *       "mailbox_id": 45,
+                 *       "note": "合作测试",
                  *       "resource_type": "mailbox"
                  *     }
                  */
@@ -15836,6 +16747,307 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeShareLink"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bulkCreateShareLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 批量创建参数：按 resource_type 传入对应资源 ID 列表及共享设置。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "access_key_mode": "auto",
+                 *       "mailbox_ids": [
+                 *         45,
+                 *         46
+                 *       ],
+                 *       "note": "批量分发",
+                 *       "resource_type": "mailbox"
+                 *     }
+                 */
+                "application/json": components["schemas"]["BulkCreateShareLinksRequest"];
+            };
+        };
+        responses: {
+            /** @description 所有目标均不可创建，返回失败明细 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeBulkCreateShareLinks"];
+                };
+            };
+            /** @description 已批量创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeBulkCreateShareLinks"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bulkDeleteShareLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 批量删除参数：传入 ids 列表，或传 inactive_only=true 清理已失效链接。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "ids": [
+                 *         1,
+                 *         2
+                 *       ],
+                 *       "inactive_only": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["BulkDeleteShareLinksRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeBulkDeleteShareLinks"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未找到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源已失效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 服务器内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revealShareLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 待取出副本的分享链接 ID 列表（去重后最多 100 条）。 */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "ids": [
+                 *         1,
+                 *         2
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["RevealShareLinksRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeRevealShareLinks"];
                 };
             };
             /** @description 请求参数错误 */
@@ -16094,12 +17306,15 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description 邮箱分享链接更新内容。 */
+        /** @description 分享链接更新内容。 */
         requestBody?: {
             content: {
                 /**
                  * @example {
-                 *       "expires_at": "2026-06-01T00:00:00Z"
+                 *       "access_key": "TEAM2026",
+                 *       "access_key_mode": "custom",
+                 *       "expires_at": "2026-06-01T00:00:00Z",
+                 *       "note": "合作测试"
                  *     }
                  */
                 "application/json": components["schemas"]["PatchShareLinkRequest"];
@@ -16551,8 +17766,8 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description 邮箱分享访问 key，传入后可解锁邮箱分享。
-                 * @example sharekey-jovemail_xxx
+                 * @description 邮箱分享提取码，设了提取码时需传入以解锁。
+                 * @example A3K7M9P2
                  */
                 key?: string;
             };
@@ -16644,12 +17859,12 @@ export interface operations {
     };
     listSharedMailboxMessages: {
         parameters: {
-            query: {
+            query?: {
                 /**
-                 * @description 邮箱分享访问 key。
-                 * @example sharekey-jovemail_xxx
+                 * @description 邮箱分享提取码，设了提取码时需传入。
+                 * @example A3K7M9P2
                  */
-                key: string;
+                key?: string;
                 /**
                  * @description 分页页码。
                  * @example 1
@@ -16749,12 +17964,12 @@ export interface operations {
     };
     getSharedMailboxMessage: {
         parameters: {
-            query: {
+            query?: {
                 /**
-                 * @description 邮箱分享访问 key。
-                 * @example sharekey-jovemail_xxx
+                 * @description 邮箱分享提取码，设了提取码时需传入。
+                 * @example A3K7M9P2
                  */
-                key: string;
+                key?: string;
             };
             header?: never;
             path: {

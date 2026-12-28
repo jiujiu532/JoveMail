@@ -230,3 +230,115 @@ func TestExtractorPreviewMatchesIngestedDetailsAndDisable(t *testing.T) {
 		}
 	}
 }
+
+// 兼容历史按 JSON 数组落库的 target_fields_json：读取干净、入站可正常命中，PATCH 后归一为逗号分隔格式。
+func TestExtractorLegacyJSONTargetFieldsCompatibility(t *testing.T) {
+	db := httpTestDB(t)
+	if err := db.AutoMigrate(&models.InboundSpoolItem{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := createShareTestUser(t, db, "legacy-extractor@example.test")
+	domain := createShareTestDomain(t, db, "legacy-extractor.test", models.DomainModePrivate, &owner.ID)
+	router := testRouter(t, db)
+	headers := cookieHeaders(loginShareTestUser(t, router, owner.Email).Result().Cookies())
+
+	legacyRule := models.ExtractorRule{
+		OwnerID:           &owner.ID,
+		Name:              "legacy-code",
+		Label:             "验证码",
+		Enabled:           true,
+		Pattern:           `code (\d{6})`,
+		Flags:             "i",
+		ResultMode:        "capture_group",
+		CaptureGroupIndex: 1,
+		TargetFieldsJSON:  `["subject","text","html"]`,
+		SortOrder:         10,
+	}
+	if err := db.Create(&legacyRule).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	const path = "/api/extractor-rules"
+	listRes := perform(router, http.MethodGet, path, nil, headers)
+	if listRes.Code != http.StatusOK {
+		t.Fatalf("list status = %d", listRes.Code)
+	}
+	listed := decodeShareEnvelope[[]extractorRuleDTO](t, listRes.Body.Bytes()).Data
+	if len(listed) != 1 || listed[0].ID != legacyRule.ID || !slices.Equal(listed[0].TargetFields, []string{"subject", "text", "html"}) {
+		t.Fatalf("unexpected listed legacy rule: %+v", listed)
+	}
+
+	// 在尚未触发 PATCH 归一化前，先验证入站队列能直接用历史 JSON 数组规则提取并落库结果。
+	store, err := mailstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	processor := spool.Processor{DB: db, Store: store, Retention: time.Hour, MaxMessageBytes: 1 << 20}
+	messageID := uuid.NewString()
+	rawKey, err := store.StoreEML(messageID, []byte("From: auth@legacy-extractor.test\r\nTo: inbox@legacy-extractor.test\r\nSubject: Verify\r\nContent-Type: text/plain\r\n\r\nYour verification code 654321 expires soon."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := models.InboundSpoolItem{
+		MessageID:     messageID,
+		Recipient:     "inbox@legacy-extractor.test",
+		OwnerID:       &owner.ID,
+		DomainID:      &domain.ID,
+		RawStorageKey: rawKey,
+		Status:        models.SpoolStatusPending,
+		MaxAttempts:   8,
+	}
+	if err := db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := processor.ProcessOne(t.Context()); err != nil || !processed {
+		t.Fatalf("spool process = %v, %v", processed, err)
+	}
+	extRes := perform(router, http.MethodGet, "/api/messages/"+messageID+"/extractions", nil, headers)
+	if extRes.Code != http.StatusOK {
+		t.Fatalf("extractions status = %d", extRes.Code)
+	}
+	extractions := decodeShareEnvelope[[]models.ExtractionResult](t, extRes.Body.Bytes()).Data
+	if len(extractions) != 1 || extractions[0].RuleID != legacyRule.ID || extractions[0].RuleName != "legacy-code" ||
+		extractions[0].Label != "验证码" || extractions[0].SourceField != "text" || extractions[0].Value != "654321" {
+		t.Fatalf("unexpected extractions from legacy JSON rule: %+v", extractions)
+	}
+
+	url := path + "/" + uintPath(legacyRule.ID)
+	patchDisable := perform(router, http.MethodPatch, url, map[string]any{"enabled": false}, headers)
+	if patchDisable.Code != http.StatusOK {
+		t.Fatalf("patch disable status = %d body=%s", patchDisable.Code, patchDisable.Body.String())
+	}
+	disabledDTO := decodeShareEnvelope[extractorRuleDTO](t, patchDisable.Body.Bytes()).Data
+	if disabledDTO.Enabled || !slices.Equal(disabledDTO.TargetFields, []string{"subject", "text", "html"}) {
+		t.Fatalf("unexpected disabled dto: %+v", disabledDTO)
+	}
+	var stored models.ExtractorRule
+	if err := db.First(&stored, legacyRule.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Enabled || stored.TargetFieldsJSON != "subject,text,html" {
+		t.Fatalf("db row not normalized after disable patch: enabled=%v target_fields_json=%q", stored.Enabled, stored.TargetFieldsJSON)
+	}
+
+	patchEnable := perform(router, http.MethodPatch, url, map[string]any{"enabled": true}, headers)
+	if patchEnable.Code != http.StatusOK {
+		t.Fatalf("patch enable status = %d body=%s", patchEnable.Code, patchEnable.Body.String())
+	}
+	enabledDTO := decodeShareEnvelope[extractorRuleDTO](t, patchEnable.Body.Bytes()).Data
+	if !enabledDTO.Enabled || !slices.Equal(enabledDTO.TargetFields, []string{"subject", "text", "html"}) {
+		t.Fatalf("unexpected enabled dto: %+v", enabledDTO)
+	}
+	if err := db.First(&stored, legacyRule.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !stored.Enabled || stored.TargetFieldsJSON != "subject,text,html" {
+		t.Fatalf("db row unexpected after enable patch: enabled=%v target_fields_json=%q", stored.Enabled, stored.TargetFieldsJSON)
+	}
+
+	// API 请求体本身仍必须严格校验，不能把逗号拼接字符串当作合法目标字段。
+	invalidPatch := perform(router, http.MethodPatch, url, map[string]any{"target_fields": []string{"text,html"}}, headers)
+	if invalidPatch.Code != http.StatusBadRequest {
+		t.Fatalf("invalid target_fields patch status = %d, want 400", invalidPatch.Code)
+	}
+}

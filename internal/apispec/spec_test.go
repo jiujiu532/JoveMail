@@ -595,3 +595,38 @@ func TestRemoteManagementContractsAreTypedAndSessionOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestShareLinksListAndBulkDeleteContract(t *testing.T) {
+	doc := OpenAPIDocument(Config{Version: "test"})
+	schemas := doc.Components.Schemas
+
+	listOp, ok := doc.Paths["/api/share-links"]["get"]
+	if !ok {
+		t.Fatal("missing GET /api/share-links")
+	}
+	for _, name := range []string{"page", "per_page", "q", "resource_type", "status"} {
+		if !slices.ContainsFunc(listOp.Parameters, func(p OpenAPIParameter) bool {
+			return p.Name == name && p.In == "query" && !p.Required
+		}) {
+			t.Errorf("GET /api/share-links missing optional query param %q", name)
+		}
+	}
+	assertSchemaFields(t, schemas, "ShareLinkPage", []string{"items", "page", "per_page", "total", "total_pages", "summary"}, nil)
+	assertSchemaFields(t, schemas, "ShareLinkSummary", []string{"total", "active", "inactive", "total_accesses", "key_set"}, nil)
+
+	bulkOp, ok := doc.Paths["/api/share-links/bulk-delete"]["post"]
+	if !ok {
+		t.Fatal("missing POST /api/share-links/bulk-delete")
+	}
+	if bulkOp.OperationID != "bulkDeleteShareLinks" {
+		t.Fatalf("bulk delete operationId = %q, want bulkDeleteShareLinks", bulkOp.OperationID)
+	}
+	if bulkOp.RequestBody == nil || bulkOp.RequestBody.Content["application/json"].Schema["$ref"] != "#/components/schemas/BulkDeleteShareLinksRequest" {
+		t.Fatalf("unexpected bulk delete requestBody: %+v", bulkOp.RequestBody)
+	}
+	if bulkOp.Responses["200"].Content["application/json"].Schema["$ref"] != "#/components/schemas/EnvelopeBulkDeleteShareLinks" {
+		t.Fatalf("unexpected bulk delete response: %+v", bulkOp.Responses["200"])
+	}
+	assertSchemaFields(t, schemas, "BulkDeleteShareLinksRequest", nil, []string{"ids", "inactive_only"})
+	assertSchemaFields(t, schemas, "BulkDeleteShareLinksData", []string{"deleted"}, nil)
+}

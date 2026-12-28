@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Download, Plus, RefreshCw, SearchX, Ticket, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO } from '../../../api';
-import { api, quotaDimensionLabelKey } from '../../../api';
-import { QUOTA_DIMENSION_KEYS } from '../../../lib/quotaDimensions';
+import { api } from '../../../api';
 import {
   ConfirmModal,
   DataTable,
+  DataTableViewOptions,
   DateTimePicker,
   DialogShell,
   IconButton,
@@ -30,17 +30,9 @@ import { AdminPageFrame } from '../components/AdminPageFrame';
 import '../../../styles/automation.css';
 
 const PAGE_SIZE = 20;
-const QUOTA_DIMENSIONS = QUOTA_DIMENSION_KEYS;
 
 type TypeFilter = '' | CDKCodeType;
 type StatusFilter = '' | 'active' | 'void';
-type StorageUnit = 'B' | 'MB' | 'GB';
-
-function unitMultiplier(unit: StorageUnit) {
-  if (unit === 'GB') return 1024 * 1024 * 1024;
-  if (unit === 'MB') return 1024 * 1024;
-  return 1;
-}
 
 function downloadCodesTxt(items: AdminCDKCreatedDTO[]) {
   const content = items.map((item) => item.code).join('\n') + '\n';
@@ -65,10 +57,13 @@ export function AdminCdkPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
   const [issueOpen, setIssueOpen] = useState(false);
   const [voiding, setVoiding] = useState<number | null>(null);
+  // 控制兑换码列表的可见列配置
+  const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
 
   const list = useQuery({
     queryKey: queryKeys.admin.cdks(typeFilter, statusFilter, page, PAGE_SIZE),
-    queryFn: () => listAdminCDKs(page, PAGE_SIZE, typeFilter, statusFilter)
+    queryFn: () => listAdminCDKs(page, PAGE_SIZE, typeFilter, statusFilter),
+    placeholderData: keepPreviousData
   });
 
   const voidCode = useMutation({
@@ -84,8 +79,7 @@ export function AdminCdkPage() {
   const typeBadge = (type: string) => {
     if (type === 'balance') return <span className="status-pill status-ok">{text.adminCdk.typeBalance}</span>;
     if (type === 'plan') return <span className="status-pill status-warn">{text.adminCdk.typePlan}</span>;
-    if (type === 'addon') return <span className="status-pill">{text.adminCdk.typeAddon}</span>;
-    return <span className="status-pill">{type}</span>;
+    return <span className="status-pill">{text.adminCdk.typeLegacy}</span>;
   };
 
   const statusBadge = (status: string) => {
@@ -93,18 +87,24 @@ export function AdminCdkPage() {
     return <span className="status-pill status-ok">{text.adminCdk.statusActive}</span>;
   };
 
-  const columns: DataTableColumn[] = [
-    { key: 'prefix', header: text.adminCdk.colPrefix, minWidth: '12rem' },
+  const columns = useMemo<DataTableColumn[]>(() => [
+    { key: 'prefix', header: text.adminCdk.colPrefix, minWidth: '12rem', hideable: false },
     { key: 'type', header: text.adminCdk.colType, width: '7rem' },
     { key: 'status', header: text.adminCdk.colStatus, width: '7rem' },
     { key: 'uses', header: text.adminCdk.colUses, align: 'right', width: '9.5rem' },
     { key: 'batch', header: text.adminCdk.colBatch, width: '8rem' },
     { key: 'expires', header: text.adminCdk.colExpires, width: '9rem' },
     { key: 'created', header: text.adminCdk.colCreated, align: 'right', width: '9rem' },
-    { key: 'actions', role: 'actions', header: text.adminCdk.colAction, align: 'right', width: '7rem' }
-  ];
+    { key: 'actions', role: 'actions', header: text.adminCdk.colAction, align: 'right', width: '7rem', hideable: false }
+  ], [text]);
 
-  const rows: DataTableRow[] = (list.data?.items || []).map((row) => {
+  const items = list.data?.items || [];
+  const cdkTotal = list.data?.total ?? 0;
+  const activeCount = items.filter((item) => item.status === 'active').length;
+  const voidCount = items.filter((item) => item.status === 'void').length;
+  const exhaustedCount = items.filter((item) => item.status === 'active' && item.max_uses > 0 && item.redeem_count >= item.max_uses).length;
+
+  const rows: DataTableRow[] = items.map((row) => {
     const ratio = row.max_uses > 0 ? Math.min(100, Math.round((row.redeem_count / row.max_uses) * 100)) : 0;
     return {
       key: row.id,
@@ -147,59 +147,99 @@ export function AdminCdkPage() {
   return (
     <AdminPageFrame title={text.page['admin-cdk']}>
       <div className="admin-ledger-stack" id="admin-cdks">
-        <div className="console-list-toolbar" role="toolbar" aria-label={text.page['admin-cdk']}>
+        <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.page['admin-cdk']}>
+          {/* Row 1：左侧类型与状态筛选 + 动态重置 | 右侧生成兑换码主操作 */}
           <div className="console-list-toolbar-row">
             <div className="console-list-toolbar-left">
-              <SegmentedTabs
+              <SelectDropdown
+                size="sm"
+                className={typeFilter !== '' ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
                 value={typeFilter}
-                items={[
-                  { value: '', label: text.adminCdk.filterAll },
+                options={[
+                  { value: '', label: isZh ? `${text.adminCdk.type}：${text.adminCdk.filterAll}` : `${text.adminCdk.type}: ${text.adminCdk.filterAll}` },
                   { value: 'balance', label: text.adminCdk.typeBalance },
-                  { value: 'plan', label: text.adminCdk.typePlan },
-                  { value: 'addon', label: text.adminCdk.typeAddon }
+                  { value: 'plan', label: text.adminCdk.typePlan }
                 ]}
-                onValueChange={(value) => {
+                onChange={(value) => {
                   setTypeFilter(value as TypeFilter);
                   setPage(1);
                 }}
                 ariaLabel={text.adminCdk.type}
-                size="sm"
               />
-              <SegmentedTabs
+              <SelectDropdown
+                size="sm"
+                className={statusFilter !== '' ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
                 value={statusFilter}
-                items={[
-                  { value: '', label: text.adminCdk.filterAll },
+                options={[
+                  { value: '', label: isZh ? `${text.adminCdk.status}：${text.adminCdk.filterAll}` : `${text.adminCdk.status}: ${text.adminCdk.filterAll}` },
                   { value: 'active', label: text.adminCdk.statusActive },
                   { value: 'void', label: text.adminCdk.statusVoid }
                 ]}
-                onValueChange={(value) => {
+                onChange={(value) => {
                   setStatusFilter(value as StatusFilter);
                   setPage(1);
                 }}
                 ariaLabel={text.adminCdk.status}
-                size="sm"
               />
+              {hasActiveFilter ? (
+                <button type="button" className="console-toolbar-reset" onClick={resetFilter}>
+                  {text.common.reset}
+                </button>
+              ) : null}
             </div>
             <div className="console-list-toolbar-right">
-              <div className="console-list-toolbar-utils">
-                <span className="admin-toolbar-stat-chip">
-                  <span>{isZh ? `共 ${list.data?.total ?? 0} 个兑换码` : `${list.data?.total ?? 0} codes`}</span>
-                </span>
-                <InfoTip wide text={text.adminCdk.desc} />
-                <IconButton
-                  title={text.common.refresh}
-                  onClick={() => list.refetch()}
-                  disabled={list.isFetching}
-                  className={list.isFetching ? 'is-pending' : ''}
-                >
-                  <RefreshCw size={15} />
-                </IconButton>
-              </div>
               <div className="console-list-toolbar-actions">
                 <Button variant="primary" size="sm" leadingIcon={<Plus size={15} />} onClick={() => setIssueOpen(true)}>
                   {text.adminCdk.issue}
                 </Button>
               </div>
+            </div>
+          </div>
+
+          {/* Row 2：左侧 28px 只读彩色竖条统计胶囊 + 提示 | 右侧 28px 表格维护控件 */}
+          <div className="external-toolbar-row-secondary">
+            <div className="external-stat-pills" aria-label={isZh ? '兑换码统计摘要' : 'Redeem code summary'}>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-neutral" aria-hidden="true" />
+                <span>{isZh ? '总兑换码' : 'Total'}</span>
+                <strong className="external-stat-value">{cdkTotal}</strong>
+              </span>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-good" aria-hidden="true" />
+                <span>{isZh ? '有效' : 'Active'}</span>
+                <strong className="external-stat-value">{activeCount}</strong>
+              </span>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-bad" aria-hidden="true" />
+                <span>{isZh ? '已作废' : 'Void'}</span>
+                <strong className="external-stat-value">{voidCount}</strong>
+              </span>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-warn" aria-hidden="true" />
+                <span>{isZh ? '已用完' : 'Exhausted'}</span>
+                <strong className="external-stat-value">{exhaustedCount}</strong>
+              </span>
+              <InfoTip wide text={text.adminCdk.desc} />
+            </div>
+            <div className="external-toolbar-maint">
+              <DataTableViewOptions
+                columns={columns}
+                hiddenColumnKeys={hiddenColumnKeys}
+                onHiddenColumnKeysChange={setHiddenColumnKeys}
+                label={text.common.view}
+                menuLabel={text.common.toggleColumns}
+                resetLabel={text.common.reset}
+                emptyLabel={text.common.noToggleColumns}
+              />
+              <IconButton
+                title={text.common.refresh}
+                ariaLabel={text.common.refresh}
+                onClick={() => list.refetch()}
+                disabled={list.isFetching}
+                className={list.isFetching ? 'is-pending' : ''}
+              >
+                <RefreshCw size={14} />
+              </IconButton>
             </div>
           </div>
         </div>
@@ -231,6 +271,10 @@ export function AdminCdkPage() {
             onRetry={() => list.refetch()}
             retryPending={list.isFetching}
             columns={columns}
+            hiddenColumnKeys={hiddenColumnKeys}
+            onHiddenColumnKeysChange={setHiddenColumnKeys}
+            hiddenLabel={text.common.noColumnsSelected}
+            showAllColumnsLabel={text.common.showAllColumns}
             rows={rows}
           />
         </div>
@@ -281,10 +325,6 @@ function IssueCDKDialog({
   const [cents, setCents] = useState('100');
   const [planID, setPlanID] = useState('');
   const [durationDays, setDurationDays] = useState('30');
-  const [dimension, setDimension] = useState('storage_bytes');
-  const [extra, setExtra] = useState('100');
-  const [storageUnit, setStorageUnit] = useState<StorageUnit>('MB');
-  const [deadlineHours, setDeadlineHours] = useState('24');
   const [maxUses, setMaxUses] = useState('100');
   const [count, setCount] = useState('1');
   const [batch, setBatch] = useState('');
@@ -305,13 +345,6 @@ function IssueCDKDialog({
     [plans.data]
   );
 
-  const isStorageDimension = dimension === 'storage_bytes';
-  const resolvedExtraBytes = useMemo(() => {
-    const raw = Number(extra);
-    if (!Number.isFinite(raw) || raw <= 0) return 0;
-    return isStorageDimension ? Math.round(raw * unitMultiplier(storageUnit)) : Math.trunc(raw);
-  }, [extra, isStorageDimension, storageUnit]);
-
   const yuanHint = useMemo(() => {
     const value = Number(cents);
     if (!Number.isInteger(value) || value < 1) return '';
@@ -323,10 +356,6 @@ function IssueCDKDialog({
     setCents('100');
     setPlanID('');
     setDurationDays('30');
-    setDimension('storage_bytes');
-    setExtra('100');
-    setStorageUnit('MB');
-    setDeadlineHours('24');
     setMaxUses('100');
     setCount('1');
     setBatch('');
@@ -334,11 +363,6 @@ function IssueCDKDialog({
     setExpiresAt('');
     setCreated([]);
     setCopiedIndex(null);
-  };
-
-  const handleClose = () => {
-    resetForm();
-    onClose();
   };
 
   const buildPayload = (): CreateCDKPayload => {
@@ -351,20 +375,13 @@ function IssueCDKDialog({
       const value = Number(cents);
       if (!Number.isInteger(value) || value < 1) throw new Error(text.adminCdk.payloadInvalid);
       payload = { cents: value };
-    } else if (type === 'plan') {
+    } else {
       const id = Number(planID);
       const days = Number(durationDays);
       if (!Number.isInteger(id) || id < 1 || !Number.isInteger(days) || days < 0) {
         throw new Error(text.adminCdk.payloadInvalid);
       }
       payload = { plan_id: id, duration_days: days };
-    } else {
-      const extraValue = resolvedExtraBytes;
-      const hours = Number(deadlineHours);
-      if (!quotaDimensionLabelKey(dimension) || !Number.isInteger(extraValue) || extraValue < 1 || !Number.isInteger(hours) || hours < 1) {
-        throw new Error(text.adminCdk.payloadInvalid);
-      }
-      payload = { dimension, extra: extraValue, deadline_hours: hours };
     }
     const body: CreateCDKPayload = {
       type,
@@ -392,6 +409,12 @@ function IssueCDKDialog({
     onError: (error: Error) => toast.error(error.message)
   });
 
+  const handleClose = () => {
+    if (issue.isPending) return;
+    resetForm();
+    onClose();
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (issue.isPending) return;
@@ -412,6 +435,8 @@ function IssueCDKDialog({
       className="modal-panel"
       titleId="issue-cdk-title"
       descriptionId="issue-cdk-desc"
+      closeOnBackdrop={!issue.isPending && created.length === 0}
+      closeOnEscape={!issue.isPending && created.length === 0}
       onClose={handleClose}
     >
       <div className="modal-header">
@@ -419,7 +444,7 @@ function IssueCDKDialog({
           <h2 id="issue-cdk-title">{created.length > 0 ? text.adminCdk.createdTitle : text.adminCdk.issueTitle}</h2>
           <p id="issue-cdk-desc">{created.length > 0 ? text.adminCdk.createdHint : text.adminCdk.issueDesc}</p>
         </div>
-        <IconButton title={text.common.close} onClick={handleClose}>
+        <IconButton title={text.common.close} onClick={handleClose} disabled={issue.isPending}>
           <X size={16} />
         </IconButton>
       </div>
@@ -498,27 +523,28 @@ function IssueCDKDialog({
         </div>
       ) : (
         <form className="grid gap-3" onSubmit={submit}>
-          <label className="grid gap-1 text-sm">
+          <div className="grid gap-1 text-sm">
             <span>{text.adminCdk.type}</span>
-            <SelectDropdown
+            <SegmentedTabs
+              variant="solid"
+              size="sm"
+              fullWidth
               value={type}
-              onChange={(value) => setType(value as CDKCodeType)}
               ariaLabel={text.adminCdk.type}
-              options={[
+              items={[
                 { value: 'balance', label: text.adminCdk.typeBalance },
-                { value: 'plan', label: text.adminCdk.typePlan },
-                { value: 'addon', label: text.adminCdk.typeAddon }
+                { value: 'plan', label: text.adminCdk.typePlan }
               ]}
+              onValueChange={(value) => setType(value as CDKCodeType)}
             />
-          </label>
+          </div>
           {type === 'balance' ? (
             <label className="grid gap-1 text-sm">
               <span>{text.adminCdk.cents}</span>
               <Input type="number" min="1" step="1" value={cents} onChange={(event) => setCents(event.target.value)} required />
               {yuanHint ? <span className="text-xs text-[var(--muted)] tabular-nums">{yuanHint}</span> : null}
             </label>
-          ) : null}
-          {type === 'plan' ? (
+          ) : (
             <>
               <label className="grid gap-1 text-sm">
                 <span>{text.adminCdk.plan}</span>
@@ -538,65 +564,7 @@ function IssueCDKDialog({
                 <Input type="number" min="0" step="1" value={durationDays} onChange={(event) => setDurationDays(event.target.value)} required />
               </label>
             </>
-          ) : null}
-          {type === 'addon' ? (
-            <>
-              <label className="grid gap-1 text-sm">
-                <span>{text.adminCdk.dimension}</span>
-                <SelectDropdown
-                  value={dimension}
-                  onChange={(nextDim) => {
-                    setDimension(nextDim);
-                    if (nextDim === 'storage_bytes') {
-                      setStorageUnit('MB');
-                      setExtra('100');
-                    } else {
-                      setExtra('10');
-                    }
-                  }}
-                  ariaLabel={text.adminCdk.dimension}
-                  options={QUOTA_DIMENSIONS.map((name) => {
-                    const key = quotaDimensionLabelKey(name);
-                    return { value: name, label: key ? text.pricing.dimension[key] : name };
-                  })}
-                />
-              </label>
-              <div className="grid gap-1 text-sm">
-                <span>{text.adminCdk.extra}</span>
-                <div className={isStorageDimension ? 'grid grid-cols-[minmax(0,1fr)_auto] gap-2' : ''}>
-                  <Input
-                    type="number"
-                    min="1"
-                    step={isStorageDimension && storageUnit !== 'B' ? 'any' : '1'}
-                    value={extra}
-                    onChange={(event) => setExtra(event.target.value)}
-                    required
-                  />
-                  {isStorageDimension ? (
-                    <SelectDropdown
-                      ariaLabel={text.adminCdk.extra}
-                      value={storageUnit}
-                      onChange={(value) => setStorageUnit(value as StorageUnit)}
-                      options={[
-                        { value: 'MB', label: text.adminCdk.unitMB },
-                        { value: 'GB', label: text.adminCdk.unitGB },
-                        { value: 'B', label: text.adminCdk.unitBytes }
-                      ]}
-                    />
-                  ) : null}
-                </div>
-                {isStorageDimension && resolvedExtraBytes > 0 ? (
-                  <span className="text-xs text-[var(--muted)] tabular-nums">
-                    {text.adminCdk.bytesPreview.replace('{bytes}', resolvedExtraBytes.toLocaleString())}
-                  </span>
-                ) : null}
-              </div>
-              <label className="grid gap-1 text-sm">
-                <span>{text.adminCdk.deadlineHours}</span>
-                <Input type="number" min="1" step="1" value={deadlineHours} onChange={(event) => setDeadlineHours(event.target.value)} required />
-              </label>
-            </>
-          ) : null}
+          )}
           <div className="grid grid-cols-2 gap-2.5">
             <label className="grid gap-1 text-sm">
               <span>{text.adminCdk.maxUses}</span>
@@ -656,6 +624,5 @@ function IssueCDKDialog({
 function typeLabelFor(type: string, text: ReturnType<typeof useText>) {
   if (type === 'balance') return text.adminCdk.typeBalance;
   if (type === 'plan') return text.adminCdk.typePlan;
-  if (type === 'addon') return text.adminCdk.typeAddon;
-  return type;
+  return text.adminCdk.typeLegacy;
 }

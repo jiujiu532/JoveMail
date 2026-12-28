@@ -117,10 +117,10 @@ type CreditLedger struct {
 	OperationID uint      `gorm:"index;not null;default:0" json:"operation_id,omitempty"`
 	ActorID     uint      `json:"actor_id,omitempty"`
 	Note        string    `gorm:"size:240" json:"note,omitempty"`
-	ID          uint      `gorm:"primaryKey" json:"id"`
-	UserID      uint      `gorm:"uniqueIndex:idx_credit_user_reason_ref,priority:1" json:"user_id"`
+	ID          uint      `gorm:"primaryKey;index:idx_credit_user_reason_id,priority:3;index:idx_credit_user_reason_created_id,priority:4" json:"id"`
+	UserID      uint      `gorm:"uniqueIndex:idx_credit_user_reason_ref,priority:1;index:idx_credit_user_reason_id,priority:1;index:idx_credit_user_reason_created_id,priority:1" json:"user_id"`
 	DeltaCents  int64     `json:"delta_cents"`
-	Reason      string    `gorm:"size:60;uniqueIndex:idx_credit_user_reason_ref,priority:2" json:"reason"`
+	Reason      string    `gorm:"size:60;uniqueIndex:idx_credit_user_reason_ref,priority:2;index:idx_credit_user_reason_id,priority:2;index:idx_credit_user_reason_created_id,priority:2" json:"reason"`
 	RefID       string    `gorm:"size:64;uniqueIndex:idx_credit_user_reason_ref,priority:3" json:"ref_id"`
-	CreatedAt   time.Time `json:"created_at"`
+	CreatedAt   time.Time `gorm:"index:idx_credit_user_reason_created_id,priority:3" json:"created_at"`
 }

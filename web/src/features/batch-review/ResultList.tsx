@@ -43,10 +43,13 @@ export function ResultList({ task, editable, edits, disabled, onEdit, onReview }
   return (
     <>
       <Panel className="grid min-w-0 gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-semibold">
-            {t('逐址结果', 'Results by address')} · {visible.length}
-          </h2>
+        <div className="batch-result-header">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-semibold">{t('逐址结果', 'Results by address')}</h2>
+            <Badge size="sm" variant="secondary" className="font-mono tabular-nums">
+              {visible.length}
+            </Badge>
+          </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Input
               controlSize="sm"
@@ -83,17 +86,18 @@ export function ResultList({ task, editable, edits, disabled, onEdit, onReview }
               ended.has(row.round_id) &&
               row.status !== 'pending';
             return (
-              <li
-                key={row.id}
-                className="grid min-w-0 items-center gap-2 py-3 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto]"
-              >
-                <div className="grid min-w-0 gap-1">
-                  <strong className="font-medium">{row.email}</strong>
-                  {row.round_id && (
-                    <span className="text-xs text-[var(--muted)]">
-                      {t('轮次', 'Round')} #{row.round_id}
-                    </span>
-                  )}
+              <li key={row.id} className="batch-result-row">
+                <div className="grid min-w-0 gap-1.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <strong className="min-w-0 truncate font-mono text-xs font-semibold text-[var(--foreground)]">
+                      {row.email}
+                    </strong>
+                    {row.round_id && (
+                      <span className="font-mono text-xs text-[var(--muted)]">
+                        {t('轮次', 'Round')} #{row.round_id}
+                      </span>
+                    )}
+                  </div>
                   {editable && pending ? (
                     <Input
                       controlSize="sm"
@@ -106,30 +110,41 @@ export function ResultList({ task, editable, edits, disabled, onEdit, onReview }
                   ) : (
                     row.expected && (
                       <span className="text-xs text-[var(--muted)]">
-                        {t('预期值', 'Expected')} · {row.expected}
+                        {t('预期值', 'Expected')} ·{' '}
+                        <span className="font-mono text-[var(--foreground)]">{row.expected}</span>
                       </span>
                     )
                   )}
                 </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-                  <Badge variant={variant(row.status)}>{status[row.status]}</Badge>
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+                  <Badge size="sm" variant={variant(row.status)}>
+                    {status[row.status]}
+                  </Badge>
+                  {row.corrected && (
+                    <Badge size="sm" variant="outline">
+                      {t('已更正', 'Corrected')}
+                    </Badge>
+                  )}
                   {row.problem && (
                     <span className="text-[var(--muted)]">
                       {problems[row.problem] ?? row.problem}
                     </span>
                   )}
-                  {row.corrected && <Badge variant="outline">{t('已更正', 'Corrected')}</Badge>}
                   {row.original_status && (
-                    <span>
+                    <span className="text-[var(--muted)]">
                       {t('原结论', 'Original')} · {status[row.original_status]}
                     </span>
                   )}
                   {row.message_available === false &&
                     (row.status === 'confirmed' || row.original_status === 'confirmed') && (
-                      <span>{t('原信已不可用', 'Original unavailable')}</span>
+                      <span className="text-[var(--muted)]">
+                        {t('原信已不可用', 'Original unavailable')}
+                      </span>
                     )}
                   {row.message_available === true && (
-                    <span>{t('原信可用', 'Original available')}</span>
+                    <span className="text-[var(--muted)]">
+                      {t('原信可用', 'Original available')}
+                    </span>
                   )}
                 </div>
                 <div className="md:w-24 md:text-right">
@@ -151,18 +166,31 @@ export function ResultList({ task, editable, edits, disabled, onEdit, onReview }
         </ul>
       </Panel>
       {!!task.corrections?.length && (
-        <Panel>
-          <h2 className="font-semibold">{t('更正记录', 'Correction history')}</h2>
-          <ol className="divide-y divide-[var(--border)]">
+        <Panel className="grid min-w-0 gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">{t('更正记录', 'Correction history')}</h2>
+            <Badge size="sm" variant="secondary" className="font-mono tabular-nums">
+              {task.corrections.length}
+            </Badge>
+          </div>
+          <ol className="batch-timeline">
             {task.corrections.map((entry, index) => (
               <li
                 key={`${entry.target_id}-${entry.created_at}-${index}`}
-                className="grid gap-1 py-2"
+                className="batch-timeline-item"
               >
-                <span className="text-xs text-[var(--muted)]">
-                  {date(entry.created_at)} · {names.get(entry.target_id)} · {actions[entry.action]}
+                <span className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--muted)]">
+                  <span className="font-mono tabular-nums">{date(entry.created_at)}</span>
+                  <span>·</span>
+                  <span className="font-mono text-[var(--foreground)]">
+                    {names.get(entry.target_id)}
+                  </span>
+                  <span>·</span>
+                  <Badge size="sm" variant="outline">
+                    {actions[entry.action]}
+                  </Badge>
                 </span>
-                <span>{entry.reason}</span>
+                <span className="text-sm text-[var(--foreground)]">{entry.reason}</span>
               </li>
             ))}
           </ol>

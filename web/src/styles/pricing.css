@@ -178,8 +178,9 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--primary) 12%, transparent);
   color: var(--primary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.67rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
   transition: background-color 180ms ease, color 180ms ease;
@@ -328,8 +329,9 @@
 
 .pricing-price-currency {
   color: var(--foreground);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 1.18rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
   line-height: 1;
 }
@@ -345,7 +347,7 @@
 .pricing-price-digits {
   display: inline-flex;
   align-items: baseline;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -398,8 +400,9 @@
   border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
   background: color-mix(in srgb, var(--primary) 11%, var(--panel));
   color: var(--primary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
 }
@@ -458,7 +461,7 @@
 .pricing-quota-val {
   flex: 0 0 auto;
   color: var(--foreground);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.8rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -568,8 +571,9 @@
   border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.69rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
 }
@@ -622,8 +626,9 @@
 }
 
 .pricing-filter-count {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   color: var(--muted);
   opacity: 0.85;
@@ -670,8 +675,9 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--soft) 85%, var(--panel));
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.67rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;
 }
@@ -801,7 +807,7 @@
 
 .pricing-spec-tier-price {
   color: var(--foreground);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.94rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -908,8 +914,9 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--border) 42%, transparent);
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.67rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 
@@ -1001,7 +1008,7 @@
 
 .pricing-spec-val-num {
   color: var(--foreground);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.84rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

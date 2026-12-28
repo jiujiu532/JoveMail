@@ -3,6 +3,7 @@ import { RefreshCw, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { api } from '../../../api';
 import { DialogShell, IconButton, PaginationControls } from '../../../components/shared';
+import { Button } from '../../../components/ui';
 import { useVisibleRefetchInterval } from '../../../hooks/useVisibleRefetchInterval';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
@@ -10,6 +11,7 @@ import { useAppStore } from '../../../store';
 import type { DomainCheckRunDetail } from '../../../types';
 import { domainCheckStatusLabel } from '../utils/adminFormatting';
 import { SeverityPill } from './SeverityPill';
+import '../../../styles/automation.css';
 
 const pageSize = 20;
 
@@ -52,33 +54,46 @@ export function DomainCheckRunDialog({ runId, onClose }: { runId: number; onClos
   const interrupted = run?.error_message === 'domain check interrupted by service restart';
 
   return (
-    <DialogShell titleId={titleId} onClose={onClose} style={{ width: 'min(100%, 42rem)' }}>
+    <DialogShell open titleId={titleId} onClose={onClose} style={{ width: 'min(100%, 44rem)' }}>
       <div className="modal-header">
-        <h2 id={titleId}>{zh ? '巡检详情' : 'Check details'} #{runId}</h2>
-        <div className="flex gap-1">
-          <IconButton title={text.admin.refresh} disabled={detail.isFetching} onClick={() => detail.refetch()}>
-            <RefreshCw size={15} />
+        <div>
+          <h2 id={titleId}>{zh ? '巡检详情' : 'Check details'} <span className="font-mono text-sm font-normal text-[var(--muted)]">#{runId}</span></h2>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <IconButton className="modal-close-btn" title={text.admin.refresh} disabled={detail.isFetching} onClick={() => detail.refetch()}>
+            <RefreshCw size={15} className={detail.isFetching ? 'animate-spin' : ''} />
           </IconButton>
-          <IconButton title={text.common.close} onClick={onClose}><X size={16} /></IconButton>
+          <IconButton className="modal-close-btn" title={text.common.close} onClick={onClose}><X size={16} /></IconButton>
         </div>
       </div>
-      <div className="grid min-w-0 gap-3 text-sm" aria-busy={detail.isFetching}>
-        {detail.isLoading && <p role="status">{text.common.loading}</p>}
+      <div className="modal-body grid min-w-0 gap-3.5 text-sm" aria-busy={detail.isFetching}>
+        {detail.isLoading && <p role="status" className="m-0 text-xs text-[var(--muted)]">{text.common.loading}</p>}
         {detail.isError && (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
-            {zh ? '无法读取巡检详情。' : 'Could not load check details.'}
-            <button type="button" className="btn-ghost btn-sm" disabled={detail.isFetching} onClick={() => detail.refetch()}>
+          <div role="alert" className="batch-alert-banner">
+            <span>{zh ? '无法读取巡检详情。' : 'Could not load check details.'}</span>
+            <Button type="button" variant="secondary" size="sm" disabled={detail.isFetching} onClick={() => detail.refetch()}>
               {text.common.retry}
-            </button>
+            </Button>
           </div>
         )}
         {run && !detail.isError && (
           <>
-            <div className="flex flex-wrap items-center gap-3 tabular-nums">
-              <span>{domainCheckStatusLabel(run.status)} · {run.checked}/{run.total}</span>
-              <span>{text.admin.dnsCheck.colPassed} {run.passed}</span>
-              <span>{text.admin.dnsCheck.colFailed} {run.failed}</span>
-              <label className="flex items-center gap-2">
+            <div className="admin-check-summary-bar">
+              <div className="batch-stat-pills">
+                <span className="batch-stat-pill">
+                  <span>{domainCheckStatusLabel(run.status)}</span>
+                  <span className="batch-stat-pill-value">{run.checked}/{run.total}</span>
+                </span>
+                <span className="batch-stat-pill is-good">
+                  <span>{text.admin.dnsCheck.colPassed}</span>
+                  <span className="batch-stat-pill-value">{run.passed}</span>
+                </span>
+                <span className="batch-stat-pill is-bad">
+                  <span>{text.admin.dnsCheck.colFailed}</span>
+                  <span className="batch-stat-pill-value">{run.failed}</span>
+                </span>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--foreground)]">
                 <input type="checkbox" checked={failuresOnly} onChange={(event) => {
                   setFailuresOnly(event.target.checked);
                   setPage(1);
@@ -87,30 +102,34 @@ export function DomainCheckRunDialog({ runId, onClose }: { runId: number; onClos
               </label>
             </div>
             {(run.status === 'failed' || run.status === 'canceled') && (
-              <p role="status" className="text-[var(--muted)]">
+              <p role="status" className="batch-notice-inset m-0">
                 {interrupted
                   ? (zh ? '服务重启中断了巡检，仅显示已保存的结果。' : 'The service restarted during this check. Only saved results are shown.')
                   : (zh ? '巡检未正常完成，仅显示已保存的结果。' : 'The check did not finish normally. Only saved results are shown.')}
               </p>
             )}
-            {rows.length === 0 && <p>{zh ? '暂无符合条件的巡检结果' : 'No matching check results yet'}</p>}
+            {rows.length === 0 && <p className="m-0 py-4 text-center text-xs text-[var(--muted)]">{zh ? '暂无符合条件的巡检结果' : 'No matching check results yet'}</p>}
             <ul className="divide-y divide-[var(--border)]">
               {rows.slice((current - 1) * pageSize, current * pageSize).map((row) => {
                 const passed = row.status === 'healthy';
                 const failed = row.status === 'unhealthy';
                 return (
-                  <li key={row.id} className="grid min-w-0 gap-1 py-3 [overflow-wrap:anywhere]">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong>{row.domain}</strong>
-                      <SeverityPill severity={passed ? 'ok' : failed ? 'critical' : 'warning'}>
-                        {passed ? (zh ? '通过' : 'Passed') : failed ? (zh ? '异常' : 'Failed') : (zh ? '无法核实' : 'Inconclusive')}
-                      </SeverityPill>
-                      <span className="text-xs text-[var(--muted)]">{row.duration_ms} ms</span>
+                  <li key={row.id} className="admin-check-record-row">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="font-mono text-xs font-semibold text-[var(--foreground)]">{row.domain}</strong>
+                        <SeverityPill severity={passed ? 'ok' : failed ? 'critical' : 'warning'}>
+                          {passed ? (zh ? '通过' : 'Passed') : failed ? (zh ? '异常' : 'Failed') : (zh ? '无法核实' : 'Inconclusive')}
+                        </SeverityPill>
+                      </div>
+                      <span className="font-mono text-xs tabular-nums text-[var(--muted)]">{row.duration_ms} ms</span>
                     </div>
-                    <span>{zh ? '预期 MX' : 'Expected MX'} · {row.expected_mx || '—'}</span>
-                    <span>{zh ? '查询到的 MX' : 'Observed MX'} · {mxRecords(row.mx_records_json) || '—'}</span>
-                    {failed && !row.wildcard_ok && <span>{zh ? '泛域名 MX 未通过' : 'Wildcard MX failed'}</span>}
-                    {row.error_message && <span className="text-[var(--muted)]">{row.error_message}</span>}
+                    <div className="admin-check-record-meta">
+                      <span>{zh ? '预期 MX' : 'Expected MX'} · <span className="font-mono text-[var(--foreground)]">{row.expected_mx || '—'}</span></span>
+                      <span>{zh ? '查询到的 MX' : 'Observed MX'} · <span className="font-mono text-[var(--foreground)]">{mxRecords(row.mx_records_json) || '—'}</span></span>
+                      {failed && !row.wildcard_ok && <span className="text-[var(--bad)]">{zh ? '泛域名 MX 未通过' : 'Wildcard MX failed'}</span>}
+                      {row.error_message && <span>{row.error_message}</span>}
+                    </div>
                   </li>
                 );
               })}

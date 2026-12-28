@@ -681,4 +681,100 @@ describe('batch review workspace', () => {
       ['DELETE', `${base}/1`, undefined],
     ]);
   });
+
+  it('renders read-only stat pills on list and detail without fabricating zeros while loading', async () => {
+    let resolveList!: (res: Response) => void;
+    const pendingList = new Promise<Response>((resolve) => {
+      resolveList = resolve;
+    });
+    handle = (url) => (url === base ? pendingList : ok(done));
+    await render();
+    expect(container.querySelector('.batch-stat-pills')).toBeNull();
+    await act(async () => resolveList(ok([summary(done), summary({ ...partial, id: 3 })])));
+    await until(() => container.querySelectorAll('.batch-stat-pill').length === 4);
+    const listPills = Array.from(container.querySelectorAll('.batch-stat-pill'));
+    expect(listPills.every((el) => el.tagName !== 'BUTTON' && !el.hasAttribute('aria-pressed'))).toBe(true);
+    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('全部任务2');
+    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('进行中1');
+    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('已完成1');
+    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('草稿0');
+    await open(1);
+    await until(() => container.querySelectorAll('.batch-stat-pill').length === 4);
+    const detailPills = Array.from(container.querySelectorAll('.batch-stat-pill'));
+    expect(detailPills.every((el) => el.tagName !== 'BUTTON' && !el.hasAttribute('aria-pressed'))).toBe(true);
+    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('总地址2');
+    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('已确认1');
+    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('需人工 / 异常1');
+  });
+
+  it('places the primary create CTA in toolbar right and supports search, filters, sorting and empty states', async () => {
+    const third = {
+      ...draft,
+      id: 3,
+      name: '紧急补发',
+      mode: 'quick' as const,
+      status: 'running' as const,
+      created_at: '2026-12-19T12:00:00Z',
+      total: 5,
+      confirmed: 5,
+      pending: 0,
+    };
+    handle = (url) => (url === base ? ok([summary(done), summary(other), summary(third)]) : ok(done));
+    await render();
+    await until(() => container.querySelectorAll('.batch-task-row').length === 3);
+
+    // 页头无主按钮，主 CTA 统一位于工具栏右上侧
+    expect(container.querySelector('.ui-page-header-actions')).toBeNull();
+    const toolbarRight = container.querySelector('.console-list-toolbar-right');
+    expect(toolbarRight?.textContent).toContain('新建任务');
+
+    // 搜索按名称和 #ID 过滤，并动态显示重置按钮
+    expect(container.querySelector('.console-toolbar-reset')).toBeNull();
+    await fill('搜索核对任务', '#3');
+    expect(container.querySelectorAll('.batch-task-row')).toHaveLength(1);
+    expect(container.textContent).toContain('紧急补发');
+    expect(container.textContent).toContain('已匹配 1 / 3');
+    expect(container.querySelector('.console-toolbar-reset')).toBeTruthy();
+
+    // 无匹配结果时展示筛选空态与重置按钮
+    await fill('搜索核对任务', '不存在的任务');
+    expect(container.querySelectorAll('.batch-task-row')).toHaveLength(0);
+    expect(container.textContent).toContain('没有符合筛选条件的核对任务');
+    await click('重置', container.querySelector('.empty-state')!);
+    expect(container.querySelectorAll('.batch-task-row')).toHaveLength(3);
+    expect(container.querySelector('.console-toolbar-reset')).toBeNull();
+
+    // 按模式筛选（快速收信）
+    await click('按模式筛选任务');
+    const quickOption = Array.from(document.querySelectorAll('[role="option"]')).find(
+      (el) => el.textContent?.trim() === '快速收信'
+    ) as HTMLElement | undefined;
+    expect(quickOption).toBeTruthy();
+    await act(async () => quickOption!.click());
+    expect(container.querySelectorAll('.batch-task-row')).toHaveLength(2);
+    expect(container.textContent).not.toContain('发货 #1');
+
+    // 按进度排序：紧急补发 (5/5=100%) 应排在 第二份 (0/1=0%) 之前
+    await click('任务排序方式');
+    const progressOption = Array.from(document.querySelectorAll('[role="option"]')).find(
+      (el) => el.textContent?.trim() === '按进度排序'
+    ) as HTMLElement | undefined;
+    expect(progressOption).toBeTruthy();
+    await act(async () => progressOption!.click());
+    const orderedRows = Array.from(container.querySelectorAll('.batch-task-row')).map((el) =>
+      el.getAttribute('aria-label')
+    );
+    expect(orderedRows).toEqual(['打开任务 #3', '打开任务 #2']);
+
+    // 空列表时展示解释文案，工具栏已有「新建任务」故空态不重复放主 CTA
+    handle = () => ok([]);
+    await click('刷新');
+    await until(() => !!container.textContent?.includes('还没有核对任务'));
+    expect(container.textContent).toContain('任务专用只读 API');
+    expect(container.querySelector('.empty-state-action')).toBeNull();
+    await click('新建任务');
+    await until(() => !!field('任务名称'));
+    // 进入新建草稿视图后页头不再重复显示列表主 CTA
+    expect(container.querySelector('.ui-page-header-actions')).toBeNull();
+  });
 });

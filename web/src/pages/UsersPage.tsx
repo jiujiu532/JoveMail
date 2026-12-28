@@ -1,11 +1,11 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, CheckCircle, ChevronDown, ChevronRight, KeyRound, Pencil, Save, Search, SearchX, Trash2, UserCog, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import type { APIKey, PaginatedResponse, PlanDTO, SystemQuotaSettings, User } from '../api';
 import { api, patchJSON, postJSON } from '../api';
 import { roleText, useText } from '../locales';
-import { notifySuccess, runDeleteEffect } from '../lib/feedback';
+import { notifySuccess, runDeleteRowsEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { useAppStore } from '../store';
 import { boolBadge, formatAPIKeyExpiry, relativeTime } from '../lib/display';
@@ -108,9 +108,11 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   const [disableTarget, setDisableTarget] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [dissolveTarget, setDissolveTarget] = useState<HTMLElement | null>(null);
+  const [deletingUserId, setDeletingUserId] = useState<number | null>(null);
   const [quotaDirty, setQuotaDirty] = useState(false);
   const quotaSaveButtonRef = useRef<HTMLButtonElement | null>(null);
   const userFeedbackOriginRef = useRef<HTMLElement | null>(null);
+  const usersTableRef = useRef<HTMLElement | null>(null);
   const deleteInFlightRef = useRef(false);
   const users = useQuery({
     queryKey: ['users', currentUser.id, root, page, pageSize, deferredSearch, roleFilter, statusFilter, planFilter],
@@ -126,6 +128,11 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
       if (planFilter !== 'all') params.set('plan_id', planFilter);
       return api<PaginatedResponse<User> & { plan_options: Pick<PlanDTO, 'id' | 'code' | 'name'>[] }>(`/api/admin/users?${params.toString()}`);
     },
+    // 同操作者视角下筛选或翻页保留上一页数据，避免表格骨架屏闪烁
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === currentUser.id && previousQuery?.queryKey[2] === root
+        ? keepPreviousData(previousData)
+        : undefined,
     retry: false,
     staleTime: 30_000
   });
@@ -141,15 +148,15 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   }
   const visibleUsers = userPage?.items || [];
   const userColumns = useMemo<DataTableColumn[]>(() => [
-    { key: 'expand', header: <span className="sr-only">{text.users.apiKeysTitle}</span>, align: 'center', width: '3rem', hideable: false, mobileBadge: true },
-    { key: 'email', header: text.users.account, minWidth: '15rem', mobileTitle: true },
-    { key: 'role', header: text.users.role, width: '7rem', mobileSubtitle: true },
-    { key: 'plan', header: text.users.planColumn, width: '9rem', mobilePriority: 1 },
-    { key: 'enabled', header: text.users.enabled, align: 'center', width: '6rem', mobileBadge: true },
-    { key: 'today-usage', header: text.users.todayUsage, align: 'right', width: '8rem', mobilePriority: 2 },
-    { key: 'total-usage', header: text.users.totalUsage, align: 'right', width: '8rem', mobilePriority: 3 },
-    { key: 'last-used', header: text.users.lastUsed, width: '8rem', mobilePriority: 4 },
-    { key: 'actions', role: 'actions', header: text.users.actions, align: 'right', minWidth: '15rem', hideable: false }
+    { key: 'expand', header: <span className="sr-only">{text.users.apiKeysTitle}</span>, align: 'center', width: '2.75rem', hideable: false, mobileBadge: true },
+    { key: 'email', header: text.users.account, minWidth: '12rem', mobileTitle: true },
+    { key: 'role', header: text.users.role, width: '5.5rem', mobileSubtitle: true },
+    { key: 'plan', header: text.users.planColumn, width: '6rem', mobilePriority: 1 },
+    { key: 'enabled', header: text.users.enabled, align: 'center', width: '4.5rem', mobileBadge: true },
+    { key: 'today-usage', header: text.users.todayUsage, align: 'right', width: '5.5rem', mobilePriority: 2 },
+    { key: 'total-usage', header: text.users.totalUsage, align: 'right', width: '6.5rem', mobilePriority: 3 },
+    { key: 'last-used', header: text.users.lastUsed, width: '6.5rem', mobilePriority: 4 },
+    { key: 'actions', role: 'actions', header: text.users.actions, align: 'right', minWidth: '9.5rem', hideable: false }
   ], [text]);
 
   const toggleUserApiKeys = (userId: number) => {
@@ -265,6 +272,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   const deleteUser = useMutation({
     mutationFn: (user: User) => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })
   });
+  const deleteBusy = deleteUser.isPending || deletingUserId !== null;
 
   return (
     <>
@@ -365,14 +373,14 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 }}
               />
             </div>
-            <div className="quota-setting-tile flex-wrap min-[1280px]:col-span-3">
+            <div className="quota-setting-tile quota-setting-tile-wide">
               <span className="quota-setting-tile-label">
                 <label htmlFor={storageWarnMessageId}>{isZh ? '存储告警文案' : 'Storage alert message'}</label>
                 <InfoTip text={isZh ? '用 {percent} 插入阈值，留空使用默认文案。' : 'Use {percent} for the threshold. Leave blank for the default message.'} />
               </span>
               <input
                 id={storageWarnMessageId}
-                className="input min-w-0 flex-1 basis-44"
+                className="input min-w-0 flex-1"
                 placeholder={isZh ? '存储已超过 {percent}%' : 'Storage usage reached {percent}%'}
                 value={quotaForm.storage_warn_message}
                 onChange={(event) => {
@@ -388,7 +396,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
           </fieldset>}
         </section>}
 
-        <section className="panel admin-table-panel users-table-panel">
+        <section className="panel admin-table-panel users-table-panel" ref={usersTableRef}>
           <DataTableToolbar
             className="users-table-toolbar"
             search={(
@@ -542,7 +550,8 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                         {text.common.enabled}
                       </button>
                     )}
-                    {root && !protectedAccount && user.role === 'user' && <button className="btn-ghost" disabled={deleteUser.isPending} onClick={(e) => {
+                    {root && !protectedAccount && user.role === 'user' && <button className="btn-ghost" disabled={deleteBusy} onClick={(e) => {
+                      if (deleteBusy) return;
                       setDissolveTarget((e.currentTarget as HTMLElement).closest('tr, .data-table-mobile-card') as HTMLElement | null);
                       setDeleteTarget(user);
                     }}>
@@ -642,30 +651,39 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
           danger
           confirmText={text.users.confirmDelete}
           cancelText={text.common.cancel}
-          confirmLoading={deleteUser.isPending || deleteInFlightRef.current}
+          confirmLoading={deleteBusy}
           onConfirm={async () => {
-            if (deleteUser.isPending || deleteInFlightRef.current) return;
+            if (deleteBusy || deleteInFlightRef.current) return;
             const target = deleteTarget;
             const targetEl = dissolveTarget;
             if (!target) return;
             deleteInFlightRef.current = true;
+            setDeletingUserId(target.id);
             try {
               await deleteUser.mutateAsync(target);
               setDeleteTarget(null);
               setDissolveTarget(null);
-              await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-              if (targetEl?.isConnected) {
-                await runDeleteEffect(targetEl);
-              }
+              setExpandedUserIds((current) => current.filter((id) => id !== target.id));
+              const mainTableScope = usersTableRef.current?.querySelector(':scope > .data-table-shell') ?? usersTableRef.current;
+              await runDeleteRowsEffect([target.id], {
+                singleTarget: targetEl,
+                scope: mainTableScope,
+                excludeSelector: '.users-api-keys-detail-panel'
+              });
               invalidateUserViews();
               notifySuccess(text.toast.userDeleted, { burst: false });
             } catch (error) {
               toast.error(error instanceof Error ? error.message : text.users.errorLoading);
             } finally {
               deleteInFlightRef.current = false;
+              setDeletingUserId(null);
             }
           }}
-          onCancel={() => { setDeleteTarget(null); setDissolveTarget(null); }}
+          onCancel={() => {
+            if (deleteBusy || deleteInFlightRef.current) return;
+            setDeleteTarget(null);
+            setDissolveTarget(null);
+          }}
         />
       )}
     </>
@@ -691,6 +709,9 @@ function UserApiKeysPanel({ user }: { user: User }) {
       if (deferredSearch) params.set('search', deferredSearch);
       return api<PaginatedResponse<APIKey>>(`/api/admin/users/${user.id}/api-keys?${params.toString()}`);
     },
+    // 仅同一 user.id 翻页或搜索时保留上一页数据，避免把 A 用户的 key 留给 B 用户
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === user.id ? keepPreviousData(previousData) : undefined,
     retry: false,
     staleTime: 30_000
   });

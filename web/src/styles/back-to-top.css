@@ -1,4 +1,4 @@
-/* 长文档与长页面悬浮火箭回顶按钮（暖牛皮纸 / 黑曜石石墨自适应） */
+/* DawmUI v4.3 长文档与长页面悬浮火箭回顶按钮（暖棉纸 / 黑曜石石墨 + 实时 SVG 进度环） */
 
 .back-to-top-rocket {
   position: fixed;
@@ -11,7 +11,7 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--border-strong) 88%, transparent);
+  border: 0;
   border-radius: 999px;
   background: var(--panel);
   color: var(--foreground);
@@ -25,7 +25,6 @@
   transition:
     opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 160ms ease,
     background-color 160ms ease,
     color 160ms ease,
     box-shadow 180ms ease;
@@ -44,7 +43,6 @@
 }
 
 .back-to-top-rocket:hover {
-  border-color: color-mix(in srgb, var(--focus) 58%, var(--border-strong));
   background: color-mix(in srgb, var(--focus-soft) 45%, var(--panel));
   color: var(--focus);
   transform: translateY(-3px) scale(1.03);
@@ -68,18 +66,54 @@
   outline-offset: 2px;
 }
 
-/* 火箭图标默认朝右上 45deg，悬停竖直蓄势、点击升空 */
+/* 环形阅读进度轨：从正上方 12 点方向顺时针推进 */
+.back-to-top-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.back-to-top-ring-track {
+  stroke: color-mix(in srgb, var(--border-strong) 72%, transparent);
+}
+
+.back-to-top-ring-progress {
+  stroke: var(--primary);
+  transition: stroke-dashoffset 120ms linear, stroke 160ms ease;
+}
+
+.back-to-top-rocket:hover .back-to-top-ring-progress {
+  stroke: var(--focus);
+}
+
+/* 火箭图标默认竖直向上（Lucide Rocket 原生斜右上 45deg，故逆时针旋转 45deg） */
 .back-to-top-rocket-icon {
+  position: relative;
+  z-index: 1;
   transform: rotate(-45deg);
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes back-to-top-ignition-tilt {
+  0% {
+    transform: translateY(-1.5px) rotate(-42deg);
+  }
+  100% {
+    transform: translateY(-2.5px) rotate(-48deg);
+  }
+}
+
 .back-to-top-rocket:hover .back-to-top-rocket-icon {
-  transform: rotate(-45deg) translate(1.5px, -1.5px);
+  transform: translateY(-2px) rotate(-42deg);
+  animation: back-to-top-ignition-tilt 720ms ease-in-out infinite alternate;
 }
 
 .back-to-top-rocket.is-launching .back-to-top-rocket-icon {
-  transform: rotate(-45deg) translate(4px, -4px);
+  animation: none;
+  transform: translateY(-5px) rotate(-45deg) scale(1.06);
 }
 
 @media (max-width: 639px) {
@@ -93,7 +127,19 @@
 
 @media (prefers-reduced-motion: reduce) {
   .back-to-top-rocket,
-  .back-to-top-rocket-icon {
+  .back-to-top-rocket-icon,
+  .back-to-top-ring-progress {
     transition: none;
+  }
+
+  .back-to-top-rocket:hover,
+  .back-to-top-rocket:active {
+    transform: translateY(0) scale(1);
+  }
+
+  .back-to-top-rocket:hover .back-to-top-rocket-icon,
+  .back-to-top-rocket.is-launching .back-to-top-rocket-icon {
+    animation: none;
+    transform: rotate(-45deg);
   }
 }

@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
-  ChevronDown,
   ChevronUp,
   Cloud,
   Layers3,
+  ListChecks,
   Loader2,
   Plus,
   RefreshCw,
@@ -282,6 +282,22 @@ export function DNSProvidersPage() {
     return '';
   };
 
+  // 将变更操作和变更集状态映射为本地化文案，避免中文界面裸露英文枚举
+  const opLabel = (op: string) => {
+    if (op === 'create') return zh ? '新增' : 'Create';
+    if (op === 'update') return zh ? '更新' : 'Update';
+    if (op === 'delete') return zh ? '删除' : 'Delete';
+    return op;
+  };
+
+  const changeSetStatusLabel = (status: string) => {
+    if (status === 'applied') return zh ? '已应用' : 'Applied';
+    if (status === 'pending' || status === 'draft') return zh ? '待应用' : 'Pending';
+    if (status === 'preview' || status === 'previewed') return zh ? '已预览' : 'Previewed';
+    if (status === 'failed') return zh ? '失败' : 'Failed';
+    return status;
+  };
+
   return (
     <div className="automation-page dns-page">
       <div className="dns-workbench-stack">
@@ -355,14 +371,14 @@ export function DNSProvidersPage() {
                       onChange={setAuthType}
                       options={[
                         { value: 'token', label: 'API Token' },
-                        { value: 'api_key', label: 'Global API Key + Email' }
+                        { value: 'api_key', label: zh ? 'Global API Key + 邮箱' : 'Global API Key + Email' }
                       ]}
                     />
                   </label>
                 ) : (
                   <label className="dns-field">
                     <span>{dns.fieldAuth}</span>
-                    <div className="dns-static-value">API Key + Secret</div>
+                    <div className="dns-static-value">{zh ? 'API Key + 密钥' : 'API Key + Secret'}</div>
                   </label>
                 )}
                 <label className="dns-field">
@@ -494,7 +510,7 @@ export function DNSProvidersPage() {
                   <SelectDropdown
                     className="form-select-dropdown"
                     value={zoneId || zoneName}
-                    ariaLabel="Zone"
+                    ariaLabel={zh ? '域名区域' : 'Zone'}
                     onChange={pickZone}
                     options={[
                       {
@@ -586,7 +602,7 @@ export function DNSProvidersPage() {
                 <div className="dns-card">
                   <div className="dns-card-head">
                     <div className="dns-card-title">
-                      <ChevronDown size={15} aria-hidden />
+                      <ListChecks size={15} aria-hidden />
                       <span>{dns.desiredRecords}</span>
                     </div>
                     <div className="dns-toolbar">
@@ -739,7 +755,7 @@ export function DNSProvidersPage() {
                     <ul className="dns-diff-list">
                       {lastChanges.map((ch, i) => (
                         <li key={i} className={`dns-diff-item ${opTone(ch.operation)}`}>
-                          <span className="dns-diff-op">{ch.operation}</span>
+                          <span className="dns-diff-op">{opLabel(ch.operation)}</span>
                           <span className="dns-type-badge">{ch.after?.type || ch.before?.type}</span>
                           <code>{ch.after?.name || ch.before?.name}</code>
                           {ch.after ? (
@@ -792,14 +808,14 @@ export function DNSProvidersPage() {
                     <span className="dns-muted">{row.summary || '—'}</span>
                   </div>
                   <div className="dns-changeset-actions">
-                    <StatusPill ok={row.status === 'applied'}>{row.status}</StatusPill>
+                    <StatusPill ok={row.status === 'applied'}>{changeSetStatusLabel(row.status)}</StatusPill>
                     <Button
                       variant="secondary"
                       size="sm"
                       disabled={applyChangeSet.isPending || row.status === 'applied'}
                       onClick={() => requestApply(row)}
                     >
-                      Apply
+                      {zh ? '应用变更' : 'Apply'}
                     </Button>
                   </div>
                 </div>

@@ -122,6 +122,13 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
         signal
       ),
     enabled: Boolean(selectedJobId && activeJob),
+    // 仅在同一刷新任务 (family, selectedJobId) 内翻页或切换拉取模式时保留旧页，切换任务时清空加载
+    placeholderData: (prev, prevQuery) =>
+      selectedJobId != null &&
+      prevQuery?.queryKey[1] === family &&
+      prevQuery?.queryKey[2] === selectedJobId
+        ? prev
+        : undefined,
     gcTime: 0,
     refetchInterval: streamNeeded && streamError ? 4000 : false,
   });

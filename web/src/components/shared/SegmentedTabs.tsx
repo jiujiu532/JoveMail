@@ -56,20 +56,30 @@ export function SegmentedTabs<T extends string>({
 }: SegmentedTabsProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const hasMeasuredRef = useRef(false);
+  const prevValueRef = useRef(value);
+  const hopTimerRef = useRef<number | null>(null);
   const [slider, setSlider] = useState<SliderMetrics | null>(null);
   const [sliderAnimated, setSliderAnimated] = useState(false);
+  const [sliderHopping, setSliderHopping] = useState(false);
 
   const enabledItems = disabled ? [] : items.filter((item) => !item.disabled);
 
-  const measureSlider = useCallback(() => {
+  const clearHopTimer = useCallback(() => {
+    if (hopTimerRef.current !== null) {
+      window.clearTimeout(hopTimerRef.current);
+      hopTimerRef.current = null;
+    }
+  }, []);
+
+  const measureSlider = useCallback((): boolean => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container) return false;
 
     const activeTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
     // jsdom 或隐藏容器下无有效布局尺寸时，降级为纯 CSS 激活态
     if (!activeTab || activeTab.offsetWidth <= 0) {
       setSlider(null);
-      return;
+      return false;
     }
 
     const next: SliderMetrics = {
@@ -97,11 +107,27 @@ export function SegmentedTabs<T extends string>({
     } else {
       hasMeasuredRef.current = true;
     }
+    return true;
   }, []);
 
   useIsomorphicLayoutEffect(() => {
-    measureSlider();
-  }, [value, items, size, variant, fullWidth, measureSlider]);
+    const valueChanged = prevValueRef.current !== value;
+    prevValueRef.current = value;
+    const wasMeasured = hasMeasuredRef.current;
+    const measured = measureSlider();
+
+    // 仅在已完成首帧测量且 value 实际切换时叠加换档果冻微弹，260ms 后自动清除
+    if (valueChanged && wasMeasured && measured) {
+      clearHopTimer();
+      setSliderHopping(true);
+      hopTimerRef.current = window.setTimeout(() => {
+        setSliderHopping(false);
+        hopTimerRef.current = null;
+      }, 260);
+    }
+  }, [value, items, size, variant, fullWidth, measureSlider, clearHopTimer]);
+
+  useEffect(() => () => clearHopTimer(), [clearHopTimer]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -202,9 +228,13 @@ export function SegmentedTabs<T extends string>({
       {/* 滑轨置后确保按钮始终保持连续 nth-child 索引，同时以 z-index: 0 处于文字下方 */}
       {slider ? (
         <span
-          className="segmented-tabs-slider"
+          className={cn('segmented-tabs-slider', sliderHopping && 'segmented-tabs-slider-hopping')}
           aria-hidden="true"
           data-animated={sliderAnimated ? 'true' : undefined}
+          onAnimationEnd={() => {
+            clearHopTimer();
+            setSliderHopping(false);
+          }}
           style={{
             top: `${slider.top}px`,
             width: `${slider.width}px`,

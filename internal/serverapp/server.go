@@ -59,9 +59,13 @@ func Run(ctx context.Context) error {
 	if err := db.AutoMigrate(database); err != nil {
 		return fmt.Errorf("database migration failed: %w", err)
 	}
-	// 单站单 HTTP 进程重启后，旧刷新作业没有可重放的目标清单，保留已有进度并明确结束。
-	if err := jobs.CloseInterruptedRefreshes(database, time.Now()); err != nil {
+	// 单站单 HTTP 进程重启后，旧刷新与导入作业没有可重放的目标清单，保留已有进度并明确结束。
+	startupAt := time.Now()
+	if err := jobs.CloseInterruptedRefreshes(database, startupAt); err != nil {
 		return fmt.Errorf("recover interrupted remote refreshes: %w", err)
+	}
+	if err := jobs.CloseInterruptedImports(database, startupAt); err != nil {
+		return fmt.Errorf("recover interrupted remote imports: %w", err)
 	}
 	quota.SetStorageAddOn(cdk.SumUnexpiredStorageExtra)
 	var adminCount int64

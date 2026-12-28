@@ -280,13 +280,15 @@ func (h *Handler) insertMailboxWithAccounting(tx *gorm.DB, ownerID uint, d *mode
 	var link *models.ShareLink
 	if share != nil {
 		createdLink := models.ShareLink{
-			OwnerID:       mailbox.OwnerID,
-			TokenHash:     share.TokenHash,
-			TokenPrefix:   share.TokenPrefix,
-			ResourceType:  models.ShareResourceTypeMailbox,
-			MailboxID:     &mailbox.ID,
-			AccessKeyHash: share.AccessKeyHash,
-			ExpiresAt:     share.ExpiresAt,
+			OwnerID:         mailbox.OwnerID,
+			TokenHash:       share.TokenHash,
+			TokenPrefix:     share.TokenPrefix,
+			TokenCipher:     share.TokenCipher,
+			ResourceType:    models.ShareResourceTypeMailbox,
+			MailboxID:       &mailbox.ID,
+			AccessKeyHash:   share.AccessKeyHash,
+			AccessKeyCipher: share.AccessKeyCipher,
+			ExpiresAt:       share.ExpiresAt,
 		}
 		if err := tx.Create(&createdLink).Error; err != nil {
 			return models.Mailbox{}, nil, err

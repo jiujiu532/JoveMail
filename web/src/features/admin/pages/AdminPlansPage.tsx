@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, Plus, RefreshCw, SquarePen, X } from 'lucide-react';
+import { Layers, Plus, RefreshCw, Search, SquarePen, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanQuotaValues } from '../../../api';
 import { parseCents as yuanInputToCents, yuan as centsToYuanInput, wholeNumber as parseNonNegativeInt, type BillingPlan } from '../../billing/contracts';
@@ -13,7 +13,7 @@ import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { Button, Switch } from '../../../components/ui';
-import { DataTable, DialogShell, IconButton, InfoTip, PaginationControls } from '../../../components/shared';
+import { DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn, DataTableRow } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import '../../../styles/automation.css';
@@ -106,15 +106,26 @@ function quotaSummaryLabel(plan: BillingPlan, text: ReturnType<typeof useText>) 
   return draft ? text.admin.plans.quotaSummary.replace('{count}', String(Object.keys(draft).length)) : '-';
 }
 
-function renderPriceCell(cents: number, key: string) {
+function renderPriceCell(
+  cents: number,
+  key: string,
+  options?: { isFreePlan?: boolean; isYearly?: boolean; isZh?: boolean }
+) {
+  if (options?.isYearly && !options.isFreePlan && cents === 0) {
+    return (
+      <span key={key} className="text-xs text-[var(--muted)]">
+        {options.isZh ? '未启用' : 'Off'}
+      </span>
+    );
+  }
   const isPaid = cents > 0;
   return (
     <span
       key={key}
       className={
         isPaid
-          ? 'font-mono font-semibold tabular-nums text-[var(--foreground)]'
-          : 'font-mono tabular-nums text-[var(--muted)]'
+          ? 'font-semibold tabular-nums text-[var(--foreground)]'
+          : 'tabular-nums text-[var(--muted)]'
       }
     >
       ¥{(cents / 100).toFixed(2)}
@@ -161,6 +172,8 @@ export function AdminPlansPage() {
   const pageSize = 20;
   const [form, setForm] = useState<PlanFormState | null>(null);
   const [formErrors, setFormErrors] = useState<PlanFormErrors>({});
+  // 控制套餐配置宽表的可见列
+  const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
 
   const plans = useQuery({
     queryKey: queryKeys.admin.plansRoot,
@@ -168,6 +181,31 @@ export function AdminPlansPage() {
   });
 
   const allPlans = useMemo(() => plans.data?.plans || [], [plans.data]);
+  const [searchText, setSearchText] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const filteredPlans = useMemo(() => {
+    const keyword = searchText.trim().toLowerCase();
+    return allPlans.filter((plan) => {
+      if (statusFilter === 'active' && !plan.is_active) return false;
+      if (statusFilter === 'inactive' && plan.is_active) return false;
+      if (!keyword) return true;
+      return (
+        plan.code.toLowerCase().includes(keyword) ||
+        (plan.name || '').toLowerCase().includes(keyword) ||
+        (plan.tagline || '').toLowerCase().includes(keyword)
+      );
+    });
+  }, [allPlans, searchText, statusFilter]);
+  const activePlanCount = allPlans.filter((plan) => plan.is_active).length;
+  const inactivePlanCount = allPlans.length - activePlanCount;
+  const listedPlanCount = allPlans.filter((plan) => plan.listed !== false).length;
+  const hasActiveFilter = Boolean(searchText.trim()) || statusFilter !== 'all';
+  const resetPlanFilter = () => {
+    setSearchText('');
+    setStatusFilter('all');
+    setPage(1);
+  };
+
   const discount = form && yuanInputToCents(form.discountPercent);
   const invalidBenefits = form && (parseNonNegativeInt(form.tier) == null || parseNonNegativeInt(form.domain_free_monthly) == null ||
     discount == null || discount >= 10000);
@@ -175,8 +213,8 @@ export function AdminPlansPage() {
   const quotaValues = quotaDraft && validPlanQuota(quotaDraft) ? quotaDraft : null;
   const warnings = form?.code.trim() && !invalidBenefits && quotaValues
     ? reducedBenefits({ ...buildPlanPayload(form, quotaValues), id: form.id ?? 0 }, allPlans) : [];
-  const totalPages = Math.max(1, Math.ceil(allPlans.length / pageSize));
-  const pagedPlans = allPlans.slice((page - 1) * pageSize, page * pageSize);
+  const totalPages = Math.max(1, Math.ceil(filteredPlans.length / pageSize));
+  const pagedPlans = filteredPlans.slice((page - 1) * pageSize, page * pageSize);
 
   const mutationKey = ['admin-plan-save'];
   const save = useMutation({
@@ -226,17 +264,17 @@ export function AdminPlansPage() {
     save.mutate({ form, body: buildPlanPayload(form, quotaValues) });
   };
 
-  const columns: DataTableColumn[] = [
-    { key: 'code', header: text.admin.plans.fieldCode, minWidth: '8.5rem' },
-    { key: 'name', header: text.admin.plans.fieldName, minWidth: '13rem' },
+  const columns = useMemo<DataTableColumn[]>(() => [
+    { key: 'code', header: text.admin.plans.fieldCode, minWidth: '8.5rem', hideable: false },
+    { key: 'name', header: text.admin.plans.fieldName, minWidth: '13rem', hideable: false },
     { key: 'sort', header: text.admin.plans.fieldSort, align: 'right', width: '5.5rem' },
     { key: 'monthly', header: text.admin.plans.fieldPriceMonthly, align: 'right', width: '8.5rem' },
     { key: 'yearly', header: text.admin.plans.fieldPriceYearly, align: 'right', width: '8.5rem' },
     { key: 'active', header: text.admin.plans.fieldActive, align: 'center', width: '6.5rem' },
     { key: 'listed', header: text.admin.plans.fieldListed, align: 'center', width: '7rem' },
     { key: 'quota', header: text.admin.plans.fieldQuota, width: '8.5rem' },
-    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '6.5rem' }
-  ];
+    { key: 'actions', role: 'actions', header: text.admin.orders.colAction, align: 'right', width: '6.5rem', hideable: false }
+  ], [text]);
 
   const rows: DataTableRow[] = pagedPlans.map((plan) => {
     const quotaLabel = quotaSummaryLabel(plan, text);
@@ -265,14 +303,18 @@ export function AdminPlansPage() {
             </span>
           )}
         </div>,
-        <span className="font-mono tabular-nums text-[var(--muted)]" key="sort">{plan.sort_order}</span>,
+        <span className="tabular-nums text-[var(--muted)]" key="sort">{plan.sort_order}</span>,
         renderPriceCell(plan.price_monthly_cents, 'monthly'),
-        renderPriceCell(plan.price_yearly_cents, 'yearly'),
+        renderPriceCell(plan.price_yearly_cents, 'yearly', {
+          isFreePlan: plan.code === 'free',
+          isYearly: true,
+          isZh
+        }),
         renderStatusPill(plan.is_active, text, 'active'),
         renderStatusPill(plan.listed !== false, text, 'listed'),
         quotaLabel === '-'
           ? <span key="quota" className="text-[var(--muted)]">-</span>
-          : <span key="quota" className="mail-inline-chip font-mono tabular-nums">{quotaLabel}</span>,
+          : <span key="quota" className="mail-inline-chip tabular-nums">{quotaLabel}</span>,
         <button
           key="edit"
           type="button"
@@ -290,30 +332,109 @@ export function AdminPlansPage() {
   return (
     <AdminPageFrame title={text.page['admin-plans']}>
       <div className="admin-ledger-stack" id="admin-plans">
-        <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.plans.title}>
+        <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.admin.plans.title}>
           <div className="console-list-toolbar-row">
             <div className="console-list-toolbar-left">
-              <span className="admin-toolbar-stat-chip">
-                <span>{isZh ? `共 ${allPlans.length} 个套餐` : `${allPlans.length} plans`}</span>
-              </span>
+              <label className="table-toolbar-search console-list-toolbar-search">
+                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchText}
+                  onChange={(event) => {
+                    setSearchText(event.target.value);
+                    setPage(1);
+                  }}
+                  placeholder={isZh ? '搜索套餐名称或编码...' : 'Search plan name or code...'}
+                  aria-label={isZh ? '搜索套餐' : 'Search plans'}
+                />
+                {searchText ? (
+                  <button
+                    type="button"
+                    className="table-toolbar-search-clear"
+                    onClick={() => {
+                      setSearchText('');
+                      setPage(1);
+                    }}
+                    aria-label={text.common.clear}
+                    title={text.common.clear}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </label>
+              <SelectDropdown
+                size="sm"
+                className="console-toolbar-select"
+                value={statusFilter}
+                options={[
+                  { value: 'all', label: isZh ? '全部状态' : 'All statuses' },
+                  { value: 'active', label: isZh ? '启用中' : 'Active' },
+                  { value: 'inactive', label: isZh ? '已停用' : 'Inactive' }
+                ]}
+                onChange={(value) => {
+                  setStatusFilter(value as 'all' | 'active' | 'inactive');
+                  setPage(1);
+                }}
+                ariaLabel={text.admin.plans.fieldActive}
+              />
+              {hasActiveFilter ? (
+                <Button type="button" variant="ghost" size="sm" onClick={resetPlanFilter}>
+                  {text.common.reset}
+                </Button>
+              ) : null}
             </div>
             <div className="console-list-toolbar-right">
-              <div className="console-list-toolbar-utils">
-                <InfoTip wide text={text.admin.plans.desc} />
-                <IconButton
-                  title={text.common.refresh}
-                  onClick={() => plans.refetch()}
-                  disabled={plans.isFetching}
-                  className={plans.isFetching ? 'is-pending' : ''}
-                >
-                  <RefreshCw size={15} />
-                </IconButton>
-              </div>
               <div className="console-list-toolbar-actions">
                 <Button variant="primary" size="sm" leadingIcon={<Plus size={15} />} onClick={openCreate}>
                   {text.admin.plans.create}
                 </Button>
               </div>
+            </div>
+          </div>
+
+          <div className="external-toolbar-row-secondary">
+            <div className="external-stat-pills" aria-label={isZh ? '套餐统计摘要' : 'Plan summary'}>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-neutral" aria-hidden="true" />
+                <span>{isZh ? '总计' : 'Total'}</span>
+                <strong className="external-stat-value">{allPlans.length}</strong>
+              </span>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-good" aria-hidden="true" />
+                <span>{isZh ? '启用中' : 'Active'}</span>
+                <strong className="external-stat-value">{activePlanCount}</strong>
+              </span>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-warn" aria-hidden="true" />
+                <span>{isZh ? '已停用' : 'Inactive'}</span>
+                <strong className="external-stat-value">{inactivePlanCount}</strong>
+              </span>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-good" aria-hidden="true" />
+                <span>{isZh ? '公开展示' : 'Listed'}</span>
+                <strong className="external-stat-value">{listedPlanCount}</strong>
+              </span>
+              <InfoTip wide text={text.admin.plans.desc} />
+            </div>
+            <div className="external-toolbar-maint">
+              <DataTableViewOptions
+                columns={columns}
+                hiddenColumnKeys={hiddenColumnKeys}
+                onHiddenColumnKeysChange={setHiddenColumnKeys}
+                label={text.common.view}
+                menuLabel={text.common.toggleColumns}
+                resetLabel={text.common.reset}
+                emptyLabel={text.common.noToggleColumns}
+              />
+              <IconButton
+                title={text.common.refresh}
+                ariaLabel={text.common.refresh}
+                onClick={() => plans.refetch()}
+                disabled={plans.isFetching}
+                className={plans.isFetching ? 'is-pending' : ''}
+              >
+                <RefreshCw size={14} />
+              </IconButton>
             </div>
           </div>
         </div>
@@ -333,13 +454,23 @@ export function AdminPlansPage() {
             onRetry={() => plans.refetch()}
             retryPending={plans.isFetching}
             columns={columns}
+            hiddenColumnKeys={hiddenColumnKeys}
+            onHiddenColumnKeysChange={setHiddenColumnKeys}
+            hiddenLabel={text.common.noColumnsSelected}
+            showAllColumnsLabel={text.common.showAllColumns}
             rows={rows}
           />
         </div>
 
-        {totalPages > 1 && (
+        {/* 数据加载完成后保持分页栏展示「总计：N」，不因单页而隐藏 */}
+        {plans.data && (
           <div className="console-list-pager-bar">
-            <PaginationControls page={page} totalPages={totalPages} onPageChange={setPage} />
+            <PaginationControls
+              page={page}
+              totalPages={totalPages}
+              totalItems={filteredPlans.length}
+              onPageChange={setPage}
+            />
           </div>
         )}
       </div>

@@ -40,7 +40,7 @@ export function formatDomainExpiry(value?: string, language?: Language) {
 
 export function formatAPIKeyExpiry(value?: string, language?: Language) {
   const text = currentText(language);
-  if (!value) return text.apiKeys.unlimitedShort;
+  if (!value) return text.shareLinks.noExpiry;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '-';
   const locale = language === 'en-US' ? 'en-US' : 'zh-CN';
@@ -360,8 +360,21 @@ function normalizeCodeValue(value: string) {
 export function relativeTime(value?: string) {
   const text = currentText();
   if (!value) return '-';
-  const diff = Date.now() - new Date(value).getTime();
-  const minutes = Math.max(0, Math.floor(diff / 60000));
+  const target = new Date(value).getTime();
+  if (Number.isNaN(target)) return '-';
+  const diff = Date.now() - target;
+  // 支持未来时间（如定时巡检 next_run_at），避免被归零显示为「刚刚」。
+  if (diff < 0) {
+    const isZh = text.time.justNow === '刚刚';
+    const futureMinutes = Math.ceil(-diff / 60000);
+    if (futureMinutes < 1) return isZh ? '即将' : 'soon';
+    if (futureMinutes < 60) return isZh ? `${futureMinutes} 分钟后` : `in ${futureMinutes}m`;
+    const futureHours = Math.ceil(futureMinutes / 60);
+    if (futureHours < 24) return isZh ? `${futureHours} 小时后` : `in ${futureHours}h`;
+    const futureDays = Math.ceil(futureHours / 24);
+    return isZh ? `${futureDays} 天后` : `in ${futureDays}d`;
+  }
+  const minutes = Math.floor(diff / 60000);
   if (minutes < 1) return text.time.justNow;
   if (minutes < 60) return `${minutes} ${text.time.minutesAgo}`;
   const hours = Math.floor(minutes / 60);

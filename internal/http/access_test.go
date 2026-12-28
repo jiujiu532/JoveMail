@@ -4044,11 +4044,11 @@ func TestDeleteUserPreservesPersonalResources(t *testing.T) {
 	if err := db.Create(&models.RemoteRefreshLog{JobID: refreshJob.ID, OwnerID: victim.ID, ConnectionID: remoteID, Address: remoteConn.Address, Status: "success"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	autoJob := models.RemoteAutoAuthJob{OwnerID: victim.ID, Family: "outlook", Status: "completed", Total: 1}
-	if err := db.Create(&autoJob).Error; err != nil {
+	importJob := models.RemoteImportJob{OwnerID: victim.ID, Family: "gmail", Status: "completed", Total: 1, Processed: 1, Created: 1}
+	if err := db.Create(&importJob).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&models.RemoteAutoAuthItem{JobID: autoJob.ID, OwnerID: victim.ID, Email: "auto@example.com", PasswordCipher: "sealed-password", Status: "succeeded", RemoteConnectionID: &remoteID}).Error; err != nil {
+	if err := db.Create(&models.RemoteImportLog{JobID: importJob.ID, OwnerID: victim.ID, Line: 1, Address: remoteConn.Address, Status: "created", ConnectionID: &remoteID}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&models.ExtractorRule{OwnerID: &victim.ID, Name: "victim-rule", Pattern: `\d+`, Enabled: true, ResultMode: "first_match"}).Error; err != nil {
@@ -4094,7 +4094,7 @@ func TestDeleteUserPreservesPersonalResources(t *testing.T) {
 		t.Fatalf("delete user = %d: %s", response.Code, response.Body.String())
 	}
 	var userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount int64
-	var remoteConnCount, remoteMsgCount, aliasCount, tagCount, groupCount, refreshJobCount, refreshLogCount, autoJobCount, autoItemCount, ruleCount, dnsCount, changeSetCount, opCount int64
+	var remoteConnCount, remoteMsgCount, aliasCount, tagCount, groupCount, refreshJobCount, refreshLogCount, importJobCount, importLogCount, ruleCount, dnsCount, changeSetCount, opCount int64
 	db.Model(&models.User{}).Where("id = ?", victim.ID).Count(&userCount)
 	db.Model(&models.APIKey{}).Where("owner_id = ?", victim.ID).Count(&keyCount)
 	db.Model(&models.Mailbox{}).Where("owner_id = ?", victim.ID).Count(&mailboxCount)
@@ -4114,8 +4114,8 @@ func TestDeleteUserPreservesPersonalResources(t *testing.T) {
 	db.Model(&models.RemoteConnectionGroup{}).Where("owner_id = ?", victim.ID).Count(&groupCount)
 	db.Model(&models.RemoteRefreshJob{}).Where("owner_id = ?", victim.ID).Count(&refreshJobCount)
 	db.Model(&models.RemoteRefreshLog{}).Where("owner_id = ?", victim.ID).Count(&refreshLogCount)
-	db.Model(&models.RemoteAutoAuthJob{}).Where("owner_id = ?", victim.ID).Count(&autoJobCount)
-	db.Model(&models.RemoteAutoAuthItem{}).Where("owner_id = ?", victim.ID).Count(&autoItemCount)
+	db.Model(&models.RemoteImportJob{}).Where("owner_id = ?", victim.ID).Count(&importJobCount)
+	db.Model(&models.RemoteImportLog{}).Where("owner_id = ?", victim.ID).Count(&importLogCount)
 	db.Model(&models.ExtractorRule{}).Where("owner_id = ?", victim.ID).Count(&ruleCount)
 	db.Model(&models.DNSProviderAccount{}).Where("owner_id = ?", victim.ID).Count(&dnsCount)
 	db.Model(&models.DNSChangeSet{}).Where("provider_account_id = ?", dnsAccount.ID).Count(&changeSetCount)
@@ -4123,8 +4123,8 @@ func TestDeleteUserPreservesPersonalResources(t *testing.T) {
 	if userCount != 1 || keyCount != 1 || mailboxCount != 1 || notificationCount != 1 || domainCount != 1 || messageCount != 1 || attachmentCount != 1 || extractionCount != 1 || shareCount != 2 || shareLogCount != 2 || endpointCount != 1 || deliveryCount != 1 {
 		t.Fatalf("expected owned records to survive, got users=%d keys=%d mailboxes=%d notifications=%d domains=%d messages=%d attachments=%d extractions=%d shares=%d share_logs=%d endpoints=%d deliveries=%d", userCount, keyCount, mailboxCount, notificationCount, domainCount, messageCount, attachmentCount, extractionCount, shareCount, shareLogCount, endpointCount, deliveryCount)
 	}
-	if remoteConnCount != 1 || remoteMsgCount != 1 || aliasCount != 1 || tagCount != 1 || groupCount != 1 || refreshJobCount != 1 || refreshLogCount != 1 || autoJobCount != 1 || autoItemCount != 1 || ruleCount != 1 || dnsCount != 1 || changeSetCount != 1 || opCount != 1 {
-		t.Fatalf("expected remote/DNS owned records to survive, got conn=%d remoteMsg=%d alias=%d tag=%d group=%d refreshJob=%d refreshLog=%d autoJob=%d autoItem=%d rule=%d dns=%d changeSet=%d op=%d", remoteConnCount, remoteMsgCount, aliasCount, tagCount, groupCount, refreshJobCount, refreshLogCount, autoJobCount, autoItemCount, ruleCount, dnsCount, changeSetCount, opCount)
+	if remoteConnCount != 1 || remoteMsgCount != 1 || aliasCount != 1 || tagCount != 1 || groupCount != 1 || refreshJobCount != 1 || refreshLogCount != 1 || importJobCount != 1 || importLogCount != 1 || ruleCount != 1 || dnsCount != 1 || changeSetCount != 1 || opCount != 1 {
+		t.Fatalf("expected remote/DNS owned records to survive, got conn=%d remoteMsg=%d alias=%d tag=%d group=%d refreshJob=%d refreshLog=%d importJob=%d importLog=%d rule=%d dns=%d changeSet=%d op=%d", remoteConnCount, remoteMsgCount, aliasCount, tagCount, groupCount, refreshJobCount, refreshLogCount, importJobCount, importLogCount, ruleCount, dnsCount, changeSetCount, opCount)
 	}
 }
 
@@ -4193,13 +4193,6 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 	if err := db.Create(&dnsAccount).Error; err != nil {
 		t.Fatal(err)
 	}
-	autoJob := models.RemoteAutoAuthJob{OwnerID: victim.ID, Family: "outlook", Status: "completed", Total: 1}
-	if err := db.Create(&autoJob).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&models.RemoteAutoAuthItem{JobID: autoJob.ID, OwnerID: victim.ID, Email: "auto@example.com", PasswordCipher: "sealed-password", Status: "succeeded"}).Error; err != nil {
-		t.Fatal(err)
-	}
 	remoteMsg := models.Message{
 		ID: "victim-remote-msg", Recipient: "remote@example.com", RecipientLocal: "remote", RecipientDomain: "example.com",
 		RootDomain: "example.com", OwnerID: &victim.ID, RemoteConnectionID: &remoteID,
@@ -4232,7 +4225,7 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 		t.Fatalf("public domain owner should remain, got %v", domain.OwnerID)
 	}
 	var otherMailboxCount, otherMessageCount, otherExtractionCount, victimMailboxCount, victimMessageCount int64
-	var remoteConnCount, remoteMessageCount, aliasCount, dnsCount, autoJobCount, autoItemCount, otherRemoteCount int64
+	var remoteConnCount, remoteMessageCount, aliasCount, dnsCount, otherRemoteCount int64
 	db.Model(&models.Mailbox{}).Where("id = ?", otherMailbox.ID).Count(&otherMailboxCount)
 	db.Model(&models.Message{}).Where("id = ?", otherMsg.ID).Count(&otherMessageCount)
 	db.Model(&models.ExtractionResult{}).Where("message_id = ?", otherMsg.ID).Count(&otherExtractionCount)
@@ -4242,8 +4235,6 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 	db.Unscoped().Model(&models.Message{}).Where("id = ?", remoteMsg.ID).Count(&remoteMessageCount)
 	db.Model(&models.RemoteAlias{}).Where("owner_id = ?", victim.ID).Count(&aliasCount)
 	db.Model(&models.DNSProviderAccount{}).Where("owner_id = ?", victim.ID).Count(&dnsCount)
-	db.Model(&models.RemoteAutoAuthJob{}).Where("owner_id = ?", victim.ID).Count(&autoJobCount)
-	db.Model(&models.RemoteAutoAuthItem{}).Where("owner_id = ?", victim.ID).Count(&autoItemCount)
 	db.Model(&models.RemoteConnection{}).Where("id = ?", otherRemote.ID).Count(&otherRemoteCount)
 	if otherMailboxCount != 1 || otherMessageCount != 1 || otherExtractionCount != 1 || otherRemoteCount != 1 {
 		t.Fatalf("other owner's data was affected: mailbox=%d message=%d extraction=%d remote=%d", otherMailboxCount, otherMessageCount, otherExtractionCount, otherRemoteCount)
@@ -4251,8 +4242,8 @@ func TestDeleteUserKeepsPublicDomainAndOtherOwnersData(t *testing.T) {
 	if victimMailboxCount != 1 || victimMessageCount != 1 {
 		t.Fatalf("personal first-party data changed: mailbox=%d message=%d", victimMailboxCount, victimMessageCount)
 	}
-	if remoteConnCount != 1 || remoteMessageCount != 1 || aliasCount != 1 || dnsCount != 1 || autoJobCount != 1 || autoItemCount != 1 {
-		t.Fatalf("personal remote/DNS/autoauth data changed, got conn=%d msg=%d alias=%d dns=%d autoJob=%d autoItem=%d", remoteConnCount, remoteMessageCount, aliasCount, dnsCount, autoJobCount, autoItemCount)
+	if remoteConnCount != 1 || remoteMessageCount != 1 || aliasCount != 1 || dnsCount != 1 {
+		t.Fatalf("personal remote/DNS data changed, got conn=%d msg=%d alias=%d dns=%d", remoteConnCount, remoteMessageCount, aliasCount, dnsCount)
 	}
 }
 
@@ -4884,7 +4875,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{},
 		&models.RemoteConnectionTagJoin{}, &models.RemoteAlias{},
 		&models.RemoteRefreshJob{}, &models.RemoteRefreshLog{},
-		&models.RemoteAutoAuthJob{}, &models.RemoteAutoAuthItem{},
+		&models.RemoteImportJob{}, &models.RemoteImportLog{},
 		&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
 		&models.Plan{}, &models.UserQuotaOverride{}, &models.Order{}, &models.CreditLedger{},
 		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.SystemBillingSettings{},

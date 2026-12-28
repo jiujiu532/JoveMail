@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,47 @@ func TestAPIKeyHashVerifyAndQuota(t *testing.T) {
 	if VerifySecret(hash, "wrong") {
 		t.Fatal("wrong secret verified")
 	}
+}
+
+func TestHashTokenAndVerifySecret(t *testing.T) {
+	plain := "share-jovemail-0123456789abcdef0123456789abcdef"
+	tokenHash := HashToken(plain)
+	if !strings.HasPrefix(tokenHash, "sha256:") {
+		t.Fatalf("HashToken = %q, want sha256: prefix", tokenHash)
+	}
+	if len(tokenHash) != len("sha256:")+64 {
+		t.Fatalf("HashToken len = %d, want %d", len(tokenHash), len("sha256:")+64)
+	}
+	if !VerifySecret(tokenHash, plain) {
+		t.Fatal("VerifySecret rejected matching sha256 token")
+	}
+	if VerifySecret(tokenHash, plain+"x") {
+		t.Fatal("VerifySecret accepted tampered sha256 token")
+	}
+	if VerifySecret("sha256:short", plain) {
+		t.Fatal("VerifySecret accepted malformed sha256 hash")
+	}
+	if VerifySecret("", plain) {
+		t.Fatal("VerifySecret accepted empty hash")
+	}
+
+	// 向后兼容历史 bcrypt 哈希（$2a$/$2b$）。
+	bcryptHash, err := HashSecret(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(bcryptHash, "$2a$") && !strings.HasPrefix(bcryptHash, "$2b$") {
+		t.Fatalf("unexpected bcrypt hash prefix: %q", bcryptHash)
+	}
+	if !VerifySecret(bcryptHash, plain) {
+		t.Fatal("VerifySecret rejected valid legacy bcrypt hash")
+	}
+	if VerifySecret(bcryptHash, "wrong-token") {
+		t.Fatal("VerifySecret accepted wrong secret against bcrypt hash")
+	}
+}
+
+func TestAPIKeyCreateAuthenticateAndQuota(t *testing.T) {
 
 	db := authTestDB(t)
 	service := APIKeyService{DB: db}

@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query';
 import type { DomainAvailability, MailboxInfo, MailboxStats, MessageDetail, MessageSummary, PaginatedResponse, PublicDomainItem } from '../../api';
 import { api } from '../../api';
 import { useVisibleRefetchInterval } from '../../hooks/useVisibleRefetchInterval';
@@ -90,6 +90,12 @@ export function useInboxQueries({
       });
       if (mailboxQuery) params.set('q', mailboxQuery);
       return api<PaginatedResponse<MailboxInfo>>(`/api/mailboxes?${params.toString()}`, { apiKey });
+    },
+    // 同 apiKey 下搜索或翻页保留上一页数据避免列表闪烁；对齐请求页码防止 InboxPage 页码同步副作用将翻页拉回旧页
+    placeholderData: (previousData, previousQuery) => {
+      const kept = keepPreviousData(previousData);
+      if (!kept || previousQuery?.queryKey[1] !== apiKey) return undefined;
+      return kept.page === mailboxPage ? kept : { ...kept, page: mailboxPage };
     },
     staleTime: 10_000,
     refetchInterval: mailboxesInterval

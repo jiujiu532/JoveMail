@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DataTableColumn } from './DataTable';
+import { DataTable, type DataTableColumn } from './DataTable';
 import { DataTableViewOptions } from './DataTableToolbar';
 import { FloatingDropdown } from './FloatingDropdown';
 
@@ -228,6 +228,49 @@ describe('DataTableViewOptions & FloatingDropdown', () => {
     // 720 - 6 - 220 = 494
     expect(menu.style.top).toBe('494px');
     expect(Number.parseInt(menu.style.maxHeight, 10)).toBeGreaterThanOrEqual(600);
+  });
+
+  it('supports compact size="sm" on DataTableViewOptions and renders centered non-sticky empty stage in DataTable', () => {
+    act(() => {
+      root.render(
+        <div>
+          <DataTableViewOptions
+            size="sm"
+            columns={sampleColumns}
+            hiddenColumnKeys={[]}
+            onHiddenColumnKeysChange={vi.fn()}
+          />
+          <DataTable
+            columns={[
+              { key: 'name', header: '名称', minWidth: '18rem' },
+              { key: 'url', header: 'URL', minWidth: '24rem' },
+              { key: 'actions', role: 'actions', header: '操作', minWidth: '14rem', hideable: false },
+            ]}
+            rows={[]}
+            emptyLabel="暂无数据"
+            emptyDescription="配置第一条记录后即可展示。"
+          />
+        </div>
+      );
+    });
+
+    const viewRoot = container.querySelector('.data-table-view');
+    expect(viewRoot?.getAttribute('data-size')).toBe('sm');
+    const viewTrigger = container.querySelector('.data-table-view-trigger');
+    expect(viewTrigger?.getAttribute('data-active')).toBeNull();
+
+    const shell = container.querySelector('.data-table-shell');
+    expect(shell?.classList.contains('data-table-shell-empty')).toBe(true);
+    const table = container.querySelector('table.data-table');
+    expect(table?.classList.contains('data-table-empty')).toBe(true);
+    expect(table?.classList.contains('data-table-sticky-last')).toBe(false);
+    expect(table?.querySelector('tbody')).toBeNull();
+    const ths = Array.from(container.querySelectorAll<HTMLTableCellElement>('thead th'));
+    expect(ths).toHaveLength(3);
+    expect(ths.every((th) => !th.style.minWidth)).toBe(true);
+    const emptyStage = container.querySelector('.data-table-empty-stage');
+    expect(emptyStage?.textContent).toContain('暂无数据');
+    expect(emptyStage?.textContent).toContain('配置第一条记录后即可展示。');
   });
 
   it('enforces unified visual contract and forbids pure black/white in form-controls and data-table CSS', () => {

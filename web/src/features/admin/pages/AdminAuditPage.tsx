@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ScrollText, Search, SearchX, X } from 'lucide-react';
 import { api } from '../../../api';
@@ -64,13 +64,15 @@ const auditActionOptions = [
   'passkey.login',
   'passkey.delete',
   'remote.export',
-  'remote.auto_auth',
   'remote_inventory.import',
   'remote_inventory.assign',
   'remote_inventory.release',
   'remote_inventory.return',
   'remote_inventory.revoke',
   'remote_pool.create',
+  'share_link.bulk_create',
+  'share_link.bulk_delete',
+  'share_link.reveal',
   'share_link.delete',
   'share_link.revoke',
   'mailbox.create',
@@ -159,6 +161,7 @@ export function AdminAuditLog() {
   const auditLogs = useQuery({
     queryKey: queryKeys.admin.auditLogs(auditFilters, auditSearch, auditPage, auditPerPage),
     queryFn: () => api<AuditLogPage>(`/api/admin/audit-logs?${buildAuditLogQuery(auditFilters, auditSearch, auditPage, auditPerPage)}`),
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000
   });
@@ -170,13 +173,13 @@ export function AdminAuditLog() {
     { key: 'target', header: text.admin.auditLogs.colTarget, minWidth: '12rem', mobilePriority: 2 }
   ], [text]);
 
-  const totalEventsLabel = isZh
-    ? `共 ${auditLogs.data?.total ?? 0} 条记录`
-    : `${auditLogs.data?.total ?? 0} events`;
+  const auditItems = auditLogs.data?.items || [];
+  const auditTotal = auditLogs.data?.total ?? 0;
 
   return (
     <div className="admin-ledger-stack" id="admin-audit-logs">
-      <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.auditLogs.title}>
+      <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.admin.auditLogs.title}>
+        {/* Row 1：左侧搜索与多维枚举筛选 + 动态重置，只读台账右侧自然留白 */}
         <div className="console-list-toolbar-row">
           <div className="console-list-toolbar-left">
             <label className="table-toolbar-search console-list-toolbar-search" aria-label={text.admin.auditLogs.search}>
@@ -202,6 +205,7 @@ export function AdminAuditLog() {
             <div className="admin-domain-health-filters">
               <SelectDropdown
                 size="sm"
+                className={auditFilters.category !== auditDefaults.category ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
                 value={auditFilters.category}
                 ariaLabel={text.admin.auditLogs.filterCategory}
                 onChange={(value) => setAuditFilter('category', value)}
@@ -214,6 +218,7 @@ export function AdminAuditLog() {
               />
               <SelectDropdown
                 size="sm"
+                className={auditFilters.severity !== auditDefaults.severity ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
                 value={auditFilters.severity}
                 ariaLabel={text.admin.auditLogs.filterSeverity}
                 onChange={(value) => setAuditFilter('severity', value)}
@@ -226,6 +231,7 @@ export function AdminAuditLog() {
               />
               <SelectDropdown
                 size="sm"
+                className={auditFilters.action !== auditDefaults.action ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
                 value={auditFilters.action}
                 ariaLabel={text.admin.auditLogs.filterAction}
                 onChange={(value) => setAuditFilter('action', value)}
@@ -236,6 +242,7 @@ export function AdminAuditLog() {
               />
               <SelectDropdown
                 size="sm"
+                className={auditFilters.targetType !== auditDefaults.targetType ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
                 value={auditFilters.targetType}
                 ariaLabel={text.admin.auditLogs.filterTarget}
                 onChange={(value) => setAuditFilter('targetType', value)}
@@ -248,32 +255,49 @@ export function AdminAuditLog() {
                   { value: 'oauth_provider', label: text.admin.auditLogs.targetOAuth }
                 ]}
               />
+              {hasActiveAuditQuery ? (
+                <button type="button" className="console-toolbar-reset" onClick={resetAuditQuery}>
+                  {text.common.reset}
+                </button>
+              ) : null}
             </div>
           </div>
-          <div className="console-list-toolbar-right">
-            <div className="console-list-toolbar-utils">
-              <span className="admin-toolbar-stat-chip" title={text.admin.auditLogs.desc}>
-                <span>{totalEventsLabel}</span>
-              </span>
-              <InfoTip wide text={text.admin.auditLogs.desc} />
-              <DataTableViewOptions
-                columns={columns}
-                hiddenColumnKeys={hiddenColumnKeys}
-                onHiddenColumnKeysChange={setHiddenColumnKeys}
-                label={text.common.view}
-                menuLabel={text.common.toggleColumns}
-                resetLabel={text.common.reset}
-                emptyLabel={text.common.noToggleColumns}
-              />
-              <IconButton
-                title={text.common.refresh}
-                onClick={() => auditLogs.refetch()}
-                disabled={auditLogs.isFetching}
-                className={auditLogs.isFetching ? 'is-pending' : ''}
-              >
-                <RefreshCw size={15} />
-              </IconButton>
-            </div>
+        </div>
+
+        {/* Row 2：左侧 28px 只读彩色竖条统计胶囊 + 提示 | 右侧 28px 表格维护控件 */}
+        <div className="external-toolbar-row-secondary">
+          <div className="external-stat-pills" aria-label={isZh ? '审计日志统计摘要' : 'Audit log summary'}>
+            <span className="external-stat-pill">
+              <span className="external-stat-bar is-neutral" aria-hidden="true" />
+              <span>{isZh ? '总记录' : 'Total'}</span>
+              <strong className="external-stat-value">{auditTotal}</strong>
+            </span>
+            <span className="external-stat-pill">
+              <span className="external-stat-bar is-good" aria-hidden="true" />
+              <span>{isZh ? '本页展示' : 'On page'}</span>
+              <strong className="external-stat-value">{auditItems.length}</strong>
+            </span>
+            <InfoTip wide text={text.admin.auditLogs.desc} />
+          </div>
+          <div className="external-toolbar-maint">
+            <DataTableViewOptions
+              columns={columns}
+              hiddenColumnKeys={hiddenColumnKeys}
+              onHiddenColumnKeysChange={setHiddenColumnKeys}
+              label={text.common.view}
+              menuLabel={text.common.toggleColumns}
+              resetLabel={text.common.reset}
+              emptyLabel={text.common.noToggleColumns}
+            />
+            <IconButton
+              title={text.common.refresh}
+              ariaLabel={text.common.refresh}
+              onClick={() => auditLogs.refetch()}
+              disabled={auditLogs.isFetching}
+              className={auditLogs.isFetching ? 'is-pending' : ''}
+            >
+              <RefreshCw size={14} />
+            </IconButton>
           </div>
         </div>
       </div>
@@ -307,7 +331,7 @@ export function AdminAuditLog() {
           onHiddenColumnKeysChange={setHiddenColumnKeys}
           hiddenLabel={text.common.noColumnsSelected}
           showAllColumnsLabel={text.common.showAllColumns}
-          rows={(auditLogs.data?.items || []).map((log) => ({
+          rows={auditItems.map((log) => ({
             key: log.id,
             cells: [
               relativeTime(log.created_at),

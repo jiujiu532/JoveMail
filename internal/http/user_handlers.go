@@ -536,16 +536,16 @@ func (h *Handler) deleteUser(c *gin.Context) {
 			return err
 		}
 		// owner 级远程/DNS/抽取规则（连接级 join 已随连接清理）。
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteImportLog{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteImportJob{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteRefreshLog{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteRefreshJob{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteAutoAuthItem{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteAutoAuthJob{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("owner_id = ?", user.ID).Delete(&models.RemoteConnectionTag{}).Error; err != nil {

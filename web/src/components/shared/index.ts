@@ -34,6 +34,8 @@ export { UserAvatar } from './UserAvatar';
 export { SenderBrandAvatar } from './SenderBrandAvatar';
 export { BackToTopButton } from './BackToTopButton';
 export type { BackToTopButtonProps } from './BackToTopButton';
+export { BulkActionDock } from './BulkActionDock';
+export type { BulkActionDockProps } from './BulkActionDock';
 export { DateRangePicker } from './DateRangePicker';
 export type { DateRangePickerProps } from './DateRangePicker';
 export { DateTimePicker } from './DateTimePicker';

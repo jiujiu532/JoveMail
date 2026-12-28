@@ -153,54 +153,88 @@ export type RemoteRefreshStreamEvent =
   | { event: 'log'; data: RemoteRefreshLog }
   | { event: 'done'; data: RemoteRefreshJob };
 
-export const HEALTHY_STATUSES = new Set(['healthy', 'ok', 'ready', 'synced']);
-export const REAUTH_STATUSES = new Set(['reauthorization_required', 'reauth_required']);
-export const REFRESH_JOB_ACTIVE_STATUSES = new Set(['pending', 'running']);
-export const REFRESH_JOB_STOPPABLE_STATUSES = new Set(['running']);
+/** 后台批量导入任务状态与单行日志状态（与后端 RemoteImportJob / RemoteImportLog 对齐）。 */
+export type RemoteImportJobStatus = 'pending' | 'running' | 'completed' | 'stopped' | 'failed' | string;
 
+export type RemoteImportLogStatus =
+  | 'created'
+  | 'skipped'
+  | 'rejected_invalid'
+  | 'degraded'
+  | 'storage_exhausted'
+  | 'quota_exceeded'
+  | 'error'
+  | string;
 
-/** Outlook password auto-auth bulk job (session management only). */
-export type RemoteAutoAuthJobStatus = 'pending' | 'running' | 'completed' | 'stopped' | 'failed' | string;
-
-export type RemoteAutoAuthItem = {
-  id: number;
-  job_id: number;
-  owner_id?: number;
-  email: string;
-  client_id?: string;
-  status: string;
-  public_error?: string;
-  remote_connection_id?: number | null;
-  proxy_url_set?: boolean;
-  created_at?: string;
-  updated_at?: string;
-};
-
-export type RemoteAutoAuthJob = {
+export type RemoteImportJob = {
   id: number;
   owner_id?: number;
-  family?: RemoteFamily | string;
-  status: RemoteAutoAuthJobStatus;
+  family: RemoteFamily | string;
+  status: RemoteImportJobStatus;
+  verify_live: boolean;
   total: number;
-  succeeded: number;
+  processed: number;
+  created: number;
+  skipped: number;
+  rejected: number;
+  degraded: number;
   failed: number;
+  storage_stopped: number;
   concurrency: number;
   stop_requested?: boolean;
   started_at?: string;
   finished_at?: string;
   created_at?: string;
   updated_at?: string;
-  items?: RemoteAutoAuthItem[];
 };
 
-export type CreateRemoteAutoAuthItemInput = {
-  email: string;
-  mailbox_password: string;
-  client_id?: string;
-  proxy_url?: string;
+export type RemoteImportLog = {
+  id: number;
+  job_id: number;
+  owner_id?: number;
+  line: number;
+  address: string;
+  status: RemoteImportLogStatus;
+  connection_id?: number;
+  imported_messages: number;
+  error?: string;
+  created_at?: string;
 };
 
-export type CreateRemoteAutoAuthJobInput = {
-  items: CreateRemoteAutoAuthItemInput[];
+export type CreateRemoteImportJobItem = CreateConnectionInput & { line?: number };
+
+export type CreateRemoteImportJobInput = {
+  family: RemoteFamily;
+  verify_live: boolean;
+  group_id?: number;
+  tag_ids?: number[];
+  note?: string;
   concurrency?: number;
+  connections: CreateRemoteImportJobItem[];
 };
+
+export type RemoteImportJobStreamEvent =
+  | { event: 'job'; data: RemoteImportJob }
+  | { event: 'log'; data: RemoteImportLog }
+  | { event: 'done'; data: RemoteImportJob };
+
+export type BulkMetaRemoteConnectionsInput = {
+  connection_ids: number[];
+  group_id?: number;
+  clear_group?: boolean;
+  tag_mode?: 'keep' | 'add' | 'replace' | 'remove';
+  tag_ids?: number[];
+};
+
+export type BulkMetaRemoteConnectionResult = {
+  connection_id: number;
+  status: string;
+  error?: string;
+};
+
+export const HEALTHY_STATUSES = new Set(['healthy', 'ok', 'ready', 'synced']);
+export const REAUTH_STATUSES = new Set(['reauthorization_required', 'reauth_required']);
+export const REFRESH_JOB_ACTIVE_STATUSES = new Set(['pending', 'running']);
+export const REFRESH_JOB_STOPPABLE_STATUSES = new Set(['running']);
+export const IMPORT_JOB_ACTIVE_STATUSES = new Set(['pending', 'running']);
+export const IMPORT_JOB_STOPPABLE_STATUSES = new Set(['running']);

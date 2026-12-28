@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, SearchX, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -91,6 +91,7 @@ function AdminFeedbackPanel() {
       status: filters.status,
       waiting: filters.waiting
     }),
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000
   });
@@ -103,14 +104,15 @@ function AdminFeedbackPanel() {
     { key: 'updated', header: text.admin.feedback.colUpdated, width: '8rem', mobilePriority: 2 },
     { key: 'actions', role: 'actions', header: text.shareLinks.actions, align: 'right', width: '7rem', hideable: false }
   ], [text]);
-  const resultCount = text.admin.feedback.resultCount
-    .replace('{shown}', String(list.length))
-    .replace('{total}', String(tickets.data?.total ?? 0));
+  const feedbackTotal = tickets.data?.total ?? 0;
+  const pendingCount = list.filter((item) => item.status !== 'closed').length;
+  const closedCount = list.filter((item) => item.status === 'closed').length;
 
   return (
     <>
       <div className="admin-ledger-stack" id="admin-feedback">
-        <div className="console-list-toolbar" role="toolbar" aria-label={text.admin.feedback.title}>
+        <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.admin.feedback.title}>
+          {/* Row 1：左侧搜索与工单筛选 + 动态重置，列表只读右侧自然留白 */}
           <div className="console-list-toolbar-row">
             <div className="console-list-toolbar-left">
               <label className="table-toolbar-search console-list-toolbar-search" aria-label={text.admin.feedback.search}>
@@ -133,55 +135,77 @@ function AdminFeedbackPanel() {
                   </button>
                 ) : null}
               </label>
-              <div className="admin-domain-health-filters">
-                <SelectDropdown
-                  size="sm"
-                  value={filters.status}
-                  ariaLabel={text.admin.feedback.filterStatus}
-                  onChange={(value) => urlState.setFilter('status', value as AdminFeedbackFilters['status'])}
-                  options={[
-                    { value: 'all', label: text.admin.feedback.filterStatusAll },
-                    { value: 'open', label: text.admin.feedback.statusOpen },
-                    { value: 'closed', label: text.admin.feedback.statusClosed }
-                  ]}
-                />
-                <SelectDropdown
-                  size="sm"
-                  value={filters.waiting}
-                  ariaLabel={text.admin.feedback.filterWaiting}
-                  onChange={(value) => urlState.setFilter('waiting', value as AdminFeedbackFilters['waiting'])}
-                  options={[
-                    { value: 'all', label: text.admin.feedback.filterWaitingAll },
-                    { value: 'admin', label: text.admin.feedback.waitingAdmin },
-                    { value: 'user', label: text.admin.feedback.waitingUser }
-                  ]}
-                />
-              </div>
+              <SelectDropdown
+                size="sm"
+                className={filters.status !== DEFAULT_ADMIN_FEEDBACK_FILTERS.status ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
+                value={filters.status}
+                ariaLabel={text.admin.feedback.filterStatus}
+                onChange={(value) => urlState.setFilter('status', value as AdminFeedbackFilters['status'])}
+                options={[
+                  { value: 'all', label: text.admin.feedback.filterStatusAll },
+                  { value: 'open', label: text.admin.feedback.statusOpen },
+                  { value: 'closed', label: text.admin.feedback.statusClosed }
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                className={filters.waiting !== DEFAULT_ADMIN_FEEDBACK_FILTERS.waiting ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
+                value={filters.waiting}
+                ariaLabel={text.admin.feedback.filterWaiting}
+                onChange={(value) => urlState.setFilter('waiting', value as AdminFeedbackFilters['waiting'])}
+                options={[
+                  { value: 'all', label: text.admin.feedback.filterWaitingAll },
+                  { value: 'admin', label: text.admin.feedback.waitingAdmin },
+                  { value: 'user', label: text.admin.feedback.waitingUser }
+                ]}
+              />
+              {hasActiveFeedbackQuery ? (
+                <button type="button" className="console-toolbar-reset" onClick={resetFeedbackQuery}>
+                  {text.common.reset}
+                </button>
+              ) : null}
             </div>
-            <div className="console-list-toolbar-right">
-              <div className="console-list-toolbar-utils">
-                <span className="admin-toolbar-stat-chip" title={text.admin.feedback.desc}>
-                  <span>{resultCount}</span>
-                </span>
-                <InfoTip wide text={text.admin.feedback.desc} />
-                <DataTableViewOptions
-                  columns={columns}
-                  hiddenColumnKeys={hiddenColumnKeys}
-                  onHiddenColumnKeysChange={setHiddenColumnKeys}
-                  label={text.common.view}
-                  menuLabel={text.common.toggleColumns}
-                  resetLabel={text.common.reset}
-                  emptyLabel={text.common.noToggleColumns}
-                />
-                <IconButton
-                  title={text.common.refresh}
-                  onClick={() => tickets.refetch()}
-                  disabled={tickets.isFetching}
-                  className={tickets.isFetching ? 'is-pending' : ''}
-                >
-                  <RefreshCw size={15} />
-                </IconButton>
-              </div>
+          </div>
+
+          {/* Row 2：左侧 28px 只读彩色竖条统计胶囊 + 提示 | 右侧 28px 表格维护控件 */}
+          <div className="external-toolbar-row-secondary">
+            <div className="external-stat-pills" aria-label={isZh ? '工单统计摘要' : 'Feedback ticket summary'}>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-neutral" aria-hidden="true" />
+                <span>{isZh ? '总工单' : 'Total'}</span>
+                <strong className="external-stat-value">{feedbackTotal}</strong>
+              </span>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-warn" aria-hidden="true" />
+                <span>{isZh ? '待处理' : 'Pending'}</span>
+                <strong className="external-stat-value">{pendingCount}</strong>
+              </span>
+              <span className="external-stat-pill">
+                <span className="external-stat-bar is-good" aria-hidden="true" />
+                <span>{isZh ? '已关闭' : 'Closed'}</span>
+                <strong className="external-stat-value">{closedCount}</strong>
+              </span>
+              <InfoTip wide text={text.admin.feedback.desc} />
+            </div>
+            <div className="external-toolbar-maint">
+              <DataTableViewOptions
+                columns={columns}
+                hiddenColumnKeys={hiddenColumnKeys}
+                onHiddenColumnKeysChange={setHiddenColumnKeys}
+                label={text.common.view}
+                menuLabel={text.common.toggleColumns}
+                resetLabel={text.common.reset}
+                emptyLabel={text.common.noToggleColumns}
+              />
+              <IconButton
+                title={text.common.refresh}
+                ariaLabel={text.common.refresh}
+                onClick={() => tickets.refetch()}
+                disabled={tickets.isFetching}
+                className={tickets.isFetching ? 'is-pending' : ''}
+              >
+                <RefreshCw size={14} />
+              </IconButton>
             </div>
           </div>
         </div>
@@ -330,7 +354,7 @@ function AdminFeedbackDetailModal({
           <>
             <ol className="grid gap-3">
               {(ticket.messages ?? []).map((message) => (
-                <li key={message.id} className="rounded-lg border border-[var(--line)] px-3 py-2">
+                <li key={message.id} className="rounded-lg border border-[var(--border)] px-3 py-2">
                   <div className="mb-1 flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
                     <span>{message.author_role === 'admin' ? text.admin.feedback.adminRole : ticket.user_email}</span>
                     <span>{relativeTime(message.created_at)}</span>

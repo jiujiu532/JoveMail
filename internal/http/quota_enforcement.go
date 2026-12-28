@@ -78,24 +78,3 @@ func (h *Handler) domainQuotaAllowsNew(c *gin.Context, user *models.User, normal
 	}
 	return h.quotaDimensionAllowed(c, user.ID, quota.DimDomains)
 }
-
-// remoteConnectionQuotaExhausted 报告用户新建远程连接是否超套餐上限（仅 Root 豁免）。
-// 供后台 auto-auth 等无 gin 上下文的路径使用；解析失败按不可确认处理（fail closed）。
-func (h *Handler) remoteConnectionQuotaExhausted(ownerID uint) (bool, error) {
-	var owner models.User
-	if err := h.DB.Select("id, role, enabled, is_root").First(&owner, "id = ?", ownerID).Error; err != nil {
-		return true, err
-	}
-	if quota.IsRoot(&owner) {
-		return false, nil
-	}
-	return quotaDimensionExhausted(h.DB, ownerID, quota.DimRemoteConnections)
-}
-
-func quotaDimensionExhausted(db *gorm.DB, userID uint, dim quota.Dimension) (bool, error) {
-	eff, err := quota.ResolveDimension(db, userID, dim)
-	if err != nil {
-		return true, err
-	}
-	return eff.Limit > 0 && eff.Remaining <= 0, nil
-}

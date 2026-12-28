@@ -18,6 +18,7 @@ import {
 } from '../../remote-mailbox/remoteMailboxApi';
 
 import { AdminRemotePoolsImport } from './AdminRemotePoolsImport';
+import '../../../styles/automation.css';
 
 const family = PURCHASABLE_FAMILY;
 
@@ -57,7 +58,7 @@ export function AdminRemotePoolsManager({ onPick, onClose }: {
   const canCreate = ready && !pools.isFetching && !!name.trim() && !create.isPending && !create.isError;
   if (target) return <AdminRemotePoolsImport pool={target} onBack={() => setTarget(null)} onPick={onPick} />;
   return (
-    <DialogShell open className="modal-panel" titleId="pool-manager-title" descriptionId="pool-manager-desc"
+    <DialogShell open className="modal-panel" style={{ width: 'min(100%, 38rem)' }} titleId="pool-manager-title" descriptionId="pool-manager-desc"
       onClose={onClose} closeOnBackdrop={!create.isPending} closeOnEscape={!create.isPending}>
       <div className="modal-header">
         <div>
@@ -67,46 +68,53 @@ export function AdminRemotePoolsManager({ onPick, onClose }: {
         </div>
         <IconButton className="modal-close-btn" title={text.common.close} disabled={create.isPending} onClick={onClose}><X size={16} /></IconButton>
       </div>
-      <form className="flex min-w-0 flex-wrap items-center gap-2 py-3" onSubmit={(event) => {
-        event.preventDefault();
-        if (canCreate) create.mutate(name.trim());
-      }}>
-        <Input className="min-w-0 flex-1" controlSize="sm" value={name} disabled={create.isPending}
-          placeholder={zh ? '号池名称' : 'Pool name'} aria-label={zh ? '号池名称' : 'Pool name'}
-          onChange={(event) => { setName(event.target.value); if (create.isError) create.reset(); }} />
-        <Button type="submit" size="sm" variant="primary" leadingIcon={<Plus size={14} />} loading={create.isPending}
-          disabled={!canCreate}>{zh ? '创建号池' : 'Create pool'}</Button>
-      </form>
-      {create.isError && <p role="alert" className="field-error">{zh ? '创建结果未确认，请先刷新并核对列表。' : 'Creation unconfirmed. Refresh and check the list.'}</p>}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <strong>{zh ? 'Outlook 号池' : 'Outlook pools'}</strong>
-        <Button size="sm" variant="ghost" disabled={create.isPending} loading={pools.isFetching} onClick={async () => {
-          const result = await pools.refetch();
-          if (result.isSuccess && create.isError) create.reset();
-        }}>{text.common.refresh}</Button>
+      <div className="modal-body grid min-h-0 gap-3.5 text-sm">
+        <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={(event) => {
+          event.preventDefault();
+          if (canCreate) create.mutate(name.trim());
+        }}>
+          <Input className="min-w-0 flex-1" controlSize="sm" value={name} disabled={create.isPending}
+            placeholder={zh ? '号池名称' : 'Pool name'} aria-label={zh ? '号池名称' : 'Pool name'}
+            onChange={(event) => { setName(event.target.value); if (create.isError) create.reset(); }} />
+          <Button type="submit" size="sm" variant="primary" leadingIcon={<Plus size={14} />} loading={create.isPending}
+            disabled={!canCreate}>{zh ? '创建号池' : 'Create pool'}</Button>
+        </form>
+        {create.isError && <p role="alert" className="batch-alert-banner m-0">{zh ? '创建结果未确认，请先刷新并核对列表。' : 'Creation unconfirmed. Refresh and check the list.'}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3 text-sm">
+          <strong className="text-[var(--foreground)]">{zh ? 'Outlook 号池' : 'Outlook pools'}</strong>
+          <Button size="sm" variant="ghost" disabled={create.isPending} loading={pools.isFetching} onClick={async () => {
+            const result = await pools.refetch();
+            if (result.isSuccess && create.isError) create.reset();
+          }}>{text.common.refresh}</Button>
+        </div>
+        {pools.isPending ? <p role="status" className="m-0 text-xs text-[var(--muted)]">{text.common.loading}</p> : !ready ? (
+          <p role="alert" className="batch-alert-banner m-0">{zh ? '无法核对号池，请刷新。' : 'Could not verify pools. Refresh the list.'}</p>
+        ) : pools.data.items.length ? (
+          <ul className="min-h-0 divide-y divide-[var(--border)] overflow-y-auto rounded-lg border border-[var(--border)] px-2.5">
+            {pools.data.items.map((row) => (
+              <li key={row.id} className="admin-pool-row text-sm">
+                <div className="admin-pool-row-main">
+                  <span className="font-mono text-xs text-[var(--muted)]">#{row.id}</span>
+                  <span className="min-w-0 truncate font-medium text-[var(--foreground)]" title={row.name}>· {row.name}</span>
+                  <span className={`status-pill ${row.enabled ? 'status-ok' : 'status-warn'}`}>
+                    {row.enabled ? (zh ? '已启用' : 'Enabled') : (zh ? '已停用' : 'Disabled')}
+                  </span>
+                </div>
+                <div className="admin-pool-row-actions">
+                  <Button size="sm" variant="secondary" disabled={!row.enabled || create.isPending || pools.isFetching}
+                    onClick={() => setTarget(row)}>{zh ? '补充库存' : 'Add inventory'}</Button>
+                  <Button size="sm" variant="ghost" disabled={create.isPending || pools.isFetching}
+                    onClick={() => onPick(row)}>{zh ? '查看库存' : 'View stock'}</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <EmptyState variant="quiet" icon={<Layers size={16} />} label={zh ? '还没有号池，请先创建一个。' : 'Create your first pool.'} />}
+        {ready && pools.data.total_pages > 1 && <PaginationControls page={pools.data.page}
+          totalItems={pools.data.total} totalPages={pools.data.total_pages} onPageChange={(next) => {
+            if (!create.isPending) setPage(next);
+          }} />}
       </div>
-      {pools.isPending ? <p role="status">{text.common.loading}</p> : !ready ? (
-        <p role="alert" className="field-error">{zh ? '无法核对号池，请刷新。' : 'Could not verify pools. Refresh the list.'}</p>
-      ) : pools.data.items.length ? (
-        <ul className="min-h-0 divide-y divide-[var(--border)] overflow-y-auto">
-          {pools.data.items.map((row) => (
-            <li key={row.id} className="flex min-w-0 flex-wrap items-center gap-2 py-2 text-sm">
-              <span className="min-w-0 flex-1 basis-28 truncate" title={row.name}>#{row.id} · {row.name}</span>
-              <span className={`status-pill ${row.enabled ? 'status-ok' : 'status-warn'}`}>
-                {row.enabled ? (zh ? '已启用' : 'Enabled') : (zh ? '已停用' : 'Disabled')}
-              </span>
-              <Button size="sm" variant="secondary" disabled={!row.enabled || create.isPending || pools.isFetching}
-                onClick={() => setTarget(row)}>{zh ? '补充库存' : 'Add inventory'}</Button>
-              <Button size="sm" variant="ghost" disabled={create.isPending || pools.isFetching}
-                onClick={() => onPick(row)}>{zh ? '查看库存' : 'View stock'}</Button>
-            </li>
-          ))}
-        </ul>
-      ) : <EmptyState variant="quiet" icon={<Layers size={16} />} label={zh ? '还没有号池，请先创建一个。' : 'Create your first pool.'} />}
-      {ready && pools.data.total_pages > 1 && <PaginationControls page={pools.data.page}
-        totalItems={pools.data.total} totalPages={pools.data.total_pages} onPageChange={(next) => {
-          if (!create.isPending) setPage(next);
-        }} />}
     </DialogShell>
   );
 }

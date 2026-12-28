@@ -103,7 +103,10 @@ describe('feedback navigation', () => {
     await click('.feedback-ticket-btn');
     expect(requests).toContain('/api/feedback/tickets/1');
     await click('.feedback-mobile-back');
-    await click('[role="tab"]:last-of-type');
+    await click('.console-toolbar-select button[role="combobox"]');
+    const closedOption = document.querySelector<HTMLButtonElement>('[role="listbox"] [role="option"]:last-of-type');
+    expect(closedOption).not.toBeNull();
+    await act(async () => closedOption!.click());
     await waitForText('.pagination-total-value', '1');
     expect(container.querySelector('.pagination-total-value')?.textContent).toBe('1');
     expect(requests.some(path => path.includes('page=1&') && path.includes('status=closed'))).toBe(true);

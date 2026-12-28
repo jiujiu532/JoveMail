@@ -63,19 +63,16 @@ type Config struct {
 	DisablePendingDomainDataProtection bool
 	MailStorageRoot                    string
 	SecretEncryptionKey                string
-	// MicrosoftOAuthClientID is filled when Outlook create/auto-auth omits client_id.
+	// MicrosoftOAuthClientID is filled when Outlook connection creation omits client_id.
 	// Existing RemoteConnection.ClientID is never rewritten by this default.
 	MicrosoftOAuthClientID string
-	// MicrosoftOAuthRedirectURI is used by password auto-auth authorize/token hops.
-	MicrosoftOAuthRedirectURI string
-	GitHubOAuth               OAuthProviderConfig
-	LinuxDoOAuth              OAuthProviderConfig
+	GitHubOAuth            OAuthProviderConfig
+	LinuxDoOAuth           OAuthProviderConfig
 }
 
-// Default Microsoft public client used by outlookEmail-compatible auto-auth.
+// Default Microsoft public client used when Outlook connection creation omits client_id.
 const (
-	DefaultMicrosoftOAuthClientID    = "9e5f94bc-e8a4-4e73-b8be-63364c29d753"
-	DefaultMicrosoftOAuthRedirectURI = "http://localhost:8080"
+	DefaultMicrosoftOAuthClientID = "9e5f94bc-e8a4-4e73-b8be-63364c29d753"
 )
 
 type OAuthProviderConfig struct {
@@ -127,7 +124,6 @@ func Load() Config {
 		MailStorageRoot:                    getEnv("MAIL_STORAGE_ROOT", "storage/mail"),
 		SecretEncryptionKey:                getEnv("SECRET_ENCRYPTION_KEY", ""),
 		MicrosoftOAuthClientID:             getEnv("MICROSOFT_OAUTH_CLIENT_ID", DefaultMicrosoftOAuthClientID),
-		MicrosoftOAuthRedirectURI:          getEnv("MICROSOFT_OAUTH_REDIRECT_URI", DefaultMicrosoftOAuthRedirectURI),
 		GitHubOAuth:                        gitHubOAuth,
 		LinuxDoOAuth:                       linuxDoOAuth,
 	}

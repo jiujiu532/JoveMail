@@ -153,6 +153,8 @@ export function APIDocsPage() {
   const [showCodeGen, setShowCodeGen] = useState(false);
   const [codeGenLang, setCodeGenLang] = useState<CodeGenLang>('curl');
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  // 跨域发送 API Key 的声明式确认弹窗目标 origin，替代阻塞式 window.confirm。
+  const [pendingCrossOriginOrigin, setPendingCrossOriginOrigin] = useState<string | null>(null);
   const [endpointMenuOpen, setEndpointMenuOpen] = useState(false);
   const [tocMobileOpen, setTocMobileOpen] = useState(false);
   const endpointSelectRef = useRef<HTMLDivElement>(null);
@@ -255,6 +257,7 @@ export function APIDocsPage() {
     setQueryString(next.query);
     setRequestBody(next.body);
     setDangerConfirmed(false);
+    setPendingCrossOriginOrigin(null);
     clearResult();
   }
 
@@ -280,6 +283,7 @@ export function APIDocsPage() {
     setQueryString(entry.queryString);
     setRequestBody(entry.requestBody);
     setDangerConfirmed(false);
+    setPendingCrossOriginOrigin(null);
     clearResult();
     setShowHistory(false);
   }
@@ -306,7 +310,7 @@ export function APIDocsPage() {
     callEndpoint();
   }
 
-  async function callEndpoint() {
+  async function callEndpoint(crossOriginConfirmed = false) {
     clearResult();
 
     const url = buildRequestURL(apiBase, requestPath, queryString, browserBaseURL);
@@ -320,14 +324,10 @@ export function APIDocsPage() {
       setCallError(apiKeyError);
       return;
     }
-    if (sendsAPIKey && !isSameOriginURL(url)) {
-      const confirmed = window.confirm(
-        text.apiDocs.externalKeyConfirm.replace('{origin}', url.origin)
-      );
-      if (!confirmed) {
-        setCallError(text.apiDocs.externalKeyCanceled);
-        return;
-      }
+    if (sendsAPIKey && !isSameOriginURL(url) && !crossOriginConfirmed) {
+      // 跨域请求携带 API Key 时挂起执行并弹出声明式安全确认框。
+      setPendingCrossOriginOrigin(url.origin);
+      return;
     }
 
     const headers = new Headers({ Accept: 'application/json, text/markdown;q=0.9, text/plain;q=0.8' });
@@ -742,6 +742,24 @@ export function APIDocsPage() {
           callEndpoint();
         }}
         onCancel={() => setConfirmModalOpen(false)}
+      />
+
+      {/* 跨域发送 API Key 声明式确认弹窗 */}
+      <ConfirmModal
+        open={pendingCrossOriginOrigin !== null}
+        title={language === 'en-US' ? 'Send API Key to External Origin' : '向外部地址发送 API Key'}
+        description={text.apiDocs.externalKeyConfirm.replace('{origin}', pendingCrossOriginOrigin ?? '')}
+        danger
+        confirmText={language === 'en-US' ? 'Continue Sending' : '继续发送'}
+        cancelText={text.common.cancel}
+        onConfirm={() => {
+          setPendingCrossOriginOrigin(null);
+          void callEndpoint(true);
+        }}
+        onCancel={() => {
+          setPendingCrossOriginOrigin(null);
+          setCallError(text.apiDocs.externalKeyCanceled);
+        }}
       />
     </div>
   );

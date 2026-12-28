@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Gauge, KeyRound, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Gauge, KeyRound, ShieldAlert, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { QuotaUsageItem } from '../../../api';
 import { api } from '../../../api';
@@ -48,6 +48,8 @@ export function CreateApiKeyDialog({
   const [created, setCreated] = useState(false);
   const plainInput = useRef<HTMLInputElement>(null);
   const [createdCopied, setCreatedCopied] = useState(false);
+  // 一次性明文回执防误关确认：未勾选前锁定关闭按钮、遮罩点击与 Esc。
+  const [savedConfirmed, setSavedConfirmed] = useState(false);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const createButtonRef = useRef<HTMLButtonElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -86,8 +88,11 @@ export function CreateApiKeyDialog({
       setCreated(false);
       if (plainInput.current) plainInput.current.value = '';
       setCreatedCopied(false);
+      setSavedConfirmed(false);
       setClosing(false);
+      createKey.reset();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
@@ -99,14 +104,17 @@ export function CreateApiKeyDialog({
     };
   }, []);
 
+  const closeLocked = created && !savedConfirmed;
+
   const handleClose = () => {
-    if (closing || createKey.isPending) return;
+    if (closing || createKey.isPending || closeLocked) return;
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
     }
     setClosing(true);
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
+      setClosing(false);
       onClose();
     }, 190);
   };
@@ -151,6 +159,7 @@ export function CreateApiKeyDialog({
       if (!plainInput.current) return;
       setCreated(true);
       setCreatedCopied(false);
+      setSavedConfirmed(false);
       setDraft(keyDraft());
       setScope(defaultKeyScope());
       setName('');
@@ -198,14 +207,26 @@ export function CreateApiKeyDialog({
       titleId="create-api-key-title"
       descriptionId="create-api-key-desc"
       onClose={handleClose}
+      closeOnBackdrop={!closeLocked}
+      closeOnEscape={!closeLocked}
       initialFocusRef={nameInputRef}
     >
       <div className="modal-header">
         <div>
-          <h2 id="create-api-key-title">{text.apiKeys.createTitle}</h2>
-          <p id="create-api-key-desc">{text.apiKeys.createDesc}</p>
+          <h2 id="create-api-key-title">
+            {created ? (createdCopied ? text.apiKeys.createdCopiedTitle : text.apiKeys.createdKeyTitle) : text.apiKeys.createTitle}
+          </h2>
+          <p id="create-api-key-desc">
+            {created
+              ? (en ? 'Store this secret safely in your password manager or environment variables.' : '请立即将此明文密钥存入密码管理器或环境变量。')
+              : text.apiKeys.createDesc}
+          </p>
         </div>
-        <IconButton title={text.common.close} onClick={handleClose}>
+        <IconButton
+          title={closeLocked ? (en ? 'Confirm you have saved this key before closing' : '请先勾选确认已妥善保存此密钥') : text.common.close}
+          disabled={createKey.isPending || closeLocked}
+          onClick={handleClose}
+        >
           <X size={16} />
         </IconButton>
       </div>
@@ -337,38 +358,47 @@ export function CreateApiKeyDialog({
           </Button>
         </div>
       </form>}
+      {/* 单层平铺一次性密钥回执：琥珀提示条 + 单凹槽等宽复制栏 + 防误关保存确认勾选 */}
       <div hidden={!created}>
-        <div className="created-key-copy">
-          <span>
-            <b>{createdCopied ? text.apiKeys.createdCopiedTitle : text.apiKeys.createdKeyTitle}</b>
-            <small>{en ? 'Copy and store this key now. It cannot be shown again after closing.' : '请立即复制并妥善保存，关闭后无法再次查看明文。'}</small>
-          </span>
-          <Button
-            variant="secondary"
-            type="button"
-            leadingIcon={<Copy size={15} />}
-            onClick={(event) => {
-              if (!plainInput.current?.value) return;
-              void copy(plainInput.current.value, {
-                celebrate: true,
-                event,
-                label: text.apiKeys.copiedSecret,
-                toastMessage: text.apiKeys.copiedSecret
-              }).then(setCreatedCopied);
-            }}
-          >
-            {text.common.copy}
-          </Button>
-          <Input
-            className="created-key-value"
-            ref={plainInput}
-            readOnly
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={text.apiKeys.createdKeyTitle}
-            onFocus={(event) => event.currentTarget.select()}
-            onClick={(event) => event.currentTarget.select()}
-          />
+        <div className="created-key-copy created-key-receipt">
+          <div className="created-key-amber-notice" role="status">
+            <AlertTriangle size={15} aria-hidden="true" />
+            <p>
+              {en
+                ? 'Shown only once. Copy and store this key now—it cannot be shown again after closing.'
+                : '此明文密钥仅显示一次，请立即复制并妥善保存，关闭后无法再次查看。'}
+            </p>
+          </div>
+          <div className="created-key-trough">
+            <Input
+              className="created-key-value created-key-trough-input"
+              ref={plainInput}
+              readOnly
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={text.apiKeys.createdKeyTitle}
+              onFocus={(event) => event.currentTarget.select()}
+              onClick={(event) => event.currentTarget.select()}
+            />
+            <Button
+              variant={createdCopied ? 'secondary' : 'primary'}
+              size="sm"
+              type="button"
+              className="created-key-copy-btn"
+              leadingIcon={createdCopied ? <Check size={14} /> : <Copy size={14} />}
+              onClick={(event) => {
+                if (!plainInput.current?.value) return;
+                void copy(plainInput.current.value, {
+                  celebrate: true,
+                  event,
+                  label: text.apiKeys.copiedSecret,
+                  toastMessage: text.apiKeys.copiedSecret
+                }).then(setCreatedCopied);
+              }}
+            >
+              {createdCopied ? (en ? 'Copied' : '已复制') : text.common.copy}
+            </Button>
+          </div>
           {createdNotices.length > 0 && (
             <div className="created-key-notices">
               {createdNotices.map((notice) => (
@@ -384,6 +414,24 @@ export function CreateApiKeyDialog({
               ))}
             </div>
           )}
+          <div className="created-key-receipt-footer">
+            <label className="created-key-confirm-check">
+              <input
+                type="checkbox"
+                checked={savedConfirmed}
+                onChange={(event) => setSavedConfirmed(event.target.checked)}
+              />
+              <span>{en ? 'I have saved this key' : '我已妥善保存此密钥'}</span>
+            </label>
+            <Button
+              variant="primary"
+              type="button"
+              disabled={!savedConfirmed || closing}
+              onClick={handleClose}
+            >
+              {en ? 'Done' : '完成并关闭'}
+            </Button>
+          </div>
         </div>
       </div>
     </DialogShell>

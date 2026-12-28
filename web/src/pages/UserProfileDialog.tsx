@@ -7,7 +7,7 @@ import { api, patchJSON } from '../api';
 import type { MeResponse, OAuthProvider, PublicLoginSettings } from '../types';
 import { roleText, useText } from '../locales';
 import { DialogShell, IconButton, LoadingIndicator, UserAvatar } from '../components/shared';
-import { notifySuccess } from '../lib/feedback';
+import { notifySuccess, runDeleteRowsEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { registerPasskey, type PasskeyCredentialSummary } from '../lib/passkeys';
 import { displayName, displaySubtitle, normalizeNicknameInput, validateNicknameInput } from '../lib/userDisplay';
@@ -89,7 +89,8 @@ export function UserProfileDialog({ open, onClose, user }: { open: boolean; onCl
 
   const deletePasskey = useMutation({
     mutationFn: (id: number) => api(`/api/user/passkeys/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    onSuccess: async (_data, id) => {
+      await runDeleteRowsEffect([`passkey-${id}`]);
       queryClient.invalidateQueries({ queryKey: ['user-passkeys'] });
       notifySuccess(text.profile.passkeyDeleted, { burst: false });
     },
@@ -260,7 +261,11 @@ export function UserProfileDialog({ open, onClose, user }: { open: boolean; onCl
                     {(passkeys.data || []).map((passkey) => {
                       const busy = deletePasskey.isPending && deletePasskey.variables === passkey.id;
                       return (
-                        <div className="profile-provider-row profile-provider-bound" key={passkey.id}>
+                        <div
+                          className="profile-provider-row profile-provider-bound"
+                          key={passkey.id}
+                          data-row-key={`passkey-${passkey.id}`}
+                        >
                           <div className="profile-provider-left">
                             <Fingerprint size={18} />
                             <span>{passkey.name}</span>

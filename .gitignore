@@ -14,14 +14,18 @@ storage/
 *.db
 
 # local AI / workflow tooling (do not upload)
+.agent/
 .agents/
 .claude/
 .codegraph/
 .codex/
 .cursor/
+.dsh/
 .gitattributes
+.grok/
 .omo/
 .opencode/
+.pi/
 .playwright-cli/
 .playwright-mcp/
 .trellis/

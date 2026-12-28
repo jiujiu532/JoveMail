@@ -15,7 +15,7 @@ import (
 
 // createShareLink already switches resource types; remote branch is handled here.
 
-func (h *Handler) createRemoteConnectionShareLink(c *gin.Context, user *models.User, input createShareLinkRequest, expiresAt *time.Time) {
+func (h *Handler) createRemoteConnectionShareLink(c *gin.Context, user *models.User, input createShareLinkRequest, opts shareLinkCreateOpts) {
 	if input.RemoteConnectionID == nil || *input.RemoteConnectionID == 0 {
 		fail(c, http.StatusBadRequest, "remote_connection_id is required")
 		return
@@ -38,7 +38,7 @@ func (h *Handler) createRemoteConnectionShareLink(c *gin.Context, user *models.U
 		fail(c, http.StatusForbidden, "pool connections cannot be shared")
 		return
 	}
-	link, token, accessKey, err := h.createRemoteConnectionShare(conn, expiresAt)
+	link, token, accessKey, err := h.createRemoteConnectionShareWithOptions(conn, opts)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, "failed to create remote share")
 		return
@@ -48,11 +48,19 @@ func (h *Handler) createRemoteConnectionShareLink(c *gin.Context, user *models.U
 }
 
 func (h *Handler) createRemoteConnectionShare(conn models.RemoteConnection, expiresAt *time.Time) (*models.ShareLink, string, string, error) {
-	token, prefix, tokenHash, err := newShareToken()
+	accessKey, accessKeyHash, err := newShareAccessKey()
 	if err != nil {
 		return nil, "", "", err
 	}
-	accessKey, accessKeyHash, err := newShareAccessKey()
+	return h.createRemoteConnectionShareWithOptions(conn, shareLinkCreateOpts{
+		ExpiresAt:     expiresAt,
+		AccessKey:     accessKey,
+		AccessKeyHash: accessKeyHash,
+	})
+}
+
+func (h *Handler) createRemoteConnectionShareWithOptions(conn models.RemoteConnection, opts shareLinkCreateOpts) (*models.ShareLink, string, string, error) {
+	token, prefix, tokenHash, err := newShareToken()
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -60,18 +68,21 @@ func (h *Handler) createRemoteConnectionShare(conn models.RemoteConnection, expi
 		OwnerID:            conn.OwnerID,
 		TokenHash:          tokenHash,
 		TokenPrefix:        prefix,
+		TokenCipher:        h.sealShareCopy(token),
 		ResourceType:       models.ShareResourceTypeRemoteConnection,
 		RemoteConnectionID: &conn.ID,
-		AccessKeyHash:      accessKeyHash,
-		ExpiresAt:          expiresAt,
+		AccessKeyHash:      opts.AccessKeyHash,
+		AccessKeyCipher:    h.sealShareCopy(opts.AccessKey),
+		Note:               opts.Note,
+		ExpiresAt:          opts.ExpiresAt,
 	}
 	if err := h.DB.Create(&link).Error; err != nil {
 		return nil, "", "", err
 	}
-	return &link, token, accessKey, nil
+	return &link, token, opts.AccessKey, nil
 }
 
-// handleSharedRemoteConnectionMetadata 处理公开远程分享元数据查询：未提供 key 返回锁定态，校验通过后返回连接摘要。
+// handleSharedRemoteConnectionMetadata 处理公开远程分享元数据查询：免提取码直接解锁，设了提取码时未提供 key 返回锁定态，校验通过后返回连接摘要。
 func (h *Handler) handleSharedRemoteConnectionMetadata(c *gin.Context, link *models.ShareLink) {
 	if link.RemoteConnectionID == nil {
 		fail(c, http.StatusNotFound, "share link not found")
@@ -80,6 +91,14 @@ func (h *Handler) handleSharedRemoteConnectionMetadata(c *gin.Context, link *mod
 	var conn models.RemoteConnection
 	if err := h.DB.First(&conn, "id = ?", *link.RemoteConnectionID).Error; err != nil || !conn.IsSelfBoundAccess() || conn.OwnerID != link.OwnerID {
 		fail(c, http.StatusNotFound, "remote connection not found")
+		return
+	}
+	if strings.TrimSpace(link.AccessKeyHash) == "" {
+		if err := h.recordShareAccess(c, link, true, ""); err != nil {
+			fail(c, http.StatusInternalServerError, "failed to read remote share")
+			return
+		}
+		h.writeSharedRemoteConnectionMetadata(c, link, &conn, true)
 		return
 	}
 	key := strings.TrimSpace(c.Query("key"))
@@ -159,6 +178,9 @@ func (h *Handler) resolveRemoteShareWithKey(c *gin.Context) (*models.ShareLink, 
 	if err := h.DB.First(&conn, "id = ?", *link.RemoteConnectionID).Error; err != nil || !conn.IsSelfBoundAccess() || conn.OwnerID != link.OwnerID {
 		fail(c, http.StatusNotFound, "remote connection not found")
 		return nil, nil, false
+	}
+	if strings.TrimSpace(link.AccessKeyHash) == "" {
+		return link, &conn, true
 	}
 	key := strings.TrimSpace(c.Query("key"))
 	if key == "" {

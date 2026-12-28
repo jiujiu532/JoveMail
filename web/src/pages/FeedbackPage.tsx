@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, MessageSquare, MessageSquarePlus, MessagesSquare, RefreshCw, SearchX, Send } from 'lucide-react';
-import { EmptyState, PaginationControls, SegmentedTabs } from '../components/shared';
+import { EmptyState, IconButton, LoadingState, PaginationControls, SelectDropdown } from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { createFeedbackTicket, getFeedbackTicket, listFeedbackTickets, replyFeedbackTicket } from '../features/feedback/feedbackApi';
 import type { FeedbackTicket } from '../features/feedback/types';
@@ -53,6 +53,7 @@ export function FeedbackPage() {
   const tickets = useQuery({
     queryKey: [...queryKeys.feedback.tickets, statusFilter, page],
     queryFn: () => listFeedbackTickets({ page, per_page: 50, status: statusFilter }),
+    placeholderData: keepPreviousData,
     retry: false
   });
   const detail = useQuery({
@@ -87,43 +88,34 @@ export function FeedbackPage() {
   });
 
   const list = tickets.data?.items ?? [];
-  const showComposer = composerOpen || (tickets.isSuccess && statusFilter === 'all' && tickets.data.total === 0);
+  // 切回「全部」等待响应期间不因上一筛选的 0 条占位数据误闪新建工单表单
+  const showComposer =
+    composerOpen ||
+    (tickets.isSuccess && !tickets.isPlaceholderData && statusFilter === 'all' && tickets.data.total === 0);
   const thread = detail.isError ? undefined : detail.data;
 
   return (
     <div className="automation-page">
-      <Panel className="automation-panel">
-        <PageHeader
-          title={text.page.feedback}
-          hint={text.placeholders.feedbackDesc}
-          actions={(
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon={<RefreshCw size={14} className={tickets.isFetching ? 'animate-spin' : ''} />}
-                onClick={() => {
-                  void tickets.refetch();
-                  if (selectedId != null) void detail.refetch();
-                }}
-              >
-                {text.common.refresh}
-              </Button>
-              <Button
-                variant={showComposer ? 'secondary' : 'primary'}
-                size="sm"
-                leadingIcon={<MessageSquarePlus size={14} />}
-                onClick={() => setComposerOpen((current) => !current)}
-              >
-                {text.feedback.newTicket}
-              </Button>
-            </div>
-          )}
-        />
+      <PageHeader
+        title={text.page.feedback}
+        hint={text.placeholders.feedbackDesc}
+        actions={(
+          <Button
+            variant={showComposer ? 'secondary' : 'primary'}
+            size="sm"
+            leadingIcon={<MessageSquarePlus size={14} />}
+            onClick={() => setComposerOpen((current) => !current)}
+          >
+            {text.feedback.newTicket}
+          </Button>
+        )}
+      />
 
-        {showComposer ? (
+      {/* 仅在展开工单表单或空态引导时渲染，避免关闭状态出现空面板占位 */}
+      {showComposer ? (
+        <Panel className="automation-panel">
           <form
-            className="grid gap-3 border-t border-[var(--border)] pt-3"
+            className="grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
               const nextSubject = subject.trim();
@@ -177,28 +169,43 @@ export function FeedbackPage() {
               </Button>
             </div>
           </form>
-        ) : null}
-      </Panel>
+        </Panel>
+      ) : null}
 
       <div className="feedback-workspace" data-mobile-view={selectedId != null ? 'detail' : 'list'}>
         <Panel className="automation-panel feedback-list-panel">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-[var(--foreground)]">{text.feedback.myTickets}</h2>
-            <SegmentedTabs
-              size="sm"
-              value={statusFilter}
-              ariaLabel={text.feedback.myTickets}
-              items={[
-                { value: 'all', label: text.feedback.filterAll },
-                { value: 'open', label: text.feedback.open },
-                { value: 'closed', label: text.feedback.closed }
-              ]}
-              onValueChange={filterTickets}
-            />
+            {/* 状态筛选下拉与刷新按钮收口到工单列表工具栏 */}
+            <div className="flex items-center gap-2">
+              <SelectDropdown
+                size="sm"
+                className={`console-toolbar-select${statusFilter !== 'all' ? ' is-active' : ''}`}
+                value={statusFilter}
+                ariaLabel={text.feedback.myTickets}
+                options={[
+                  { value: 'all', label: text.feedback.filterAll },
+                  { value: 'open', label: text.feedback.open },
+                  { value: 'closed', label: text.feedback.closed }
+                ]}
+                onChange={(next) => filterTickets(next as TicketFilter)}
+              />
+              <IconButton
+                title={text.common.refresh}
+                onClick={() => {
+                  void tickets.refetch();
+                  if (selectedId != null) void detail.refetch();
+                }}
+                disabled={tickets.isFetching}
+                className={tickets.isFetching ? 'is-pending' : ''}
+              >
+                <RefreshCw size={15} />
+              </IconButton>
+            </div>
           </div>
 
           {tickets.isLoading ? (
-            <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
+            <LoadingState label={text.common.loading} />
           ) : tickets.isError ? (
             <EmptyState
               variant="box"
@@ -305,7 +312,7 @@ export function FeedbackPage() {
               </div>
 
               {detail.isLoading ? (
-                <p className="text-sm text-[var(--muted)]">{text.common.loading}</p>
+                <LoadingState label={text.common.loading} />
               ) : detail.isError ? (
                 <EmptyState variant="quiet" tone="error" label={detail.error.message} />
               ) : thread ? (

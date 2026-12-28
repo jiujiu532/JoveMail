@@ -172,13 +172,27 @@ export type AttachmentMetadata = {
   created_at: string;
 };
 
-export type ShareResourceType = 'mailbox' | (string & {});
+export type ShareResourceType = 'mailbox' | 'remote_connection' | (string & {});
+
+export type ShareAccessKeyMode = 'auto' | 'custom' | 'none';
+
+export type RemoteConnectionShareSummary = {
+  id?: number;
+  address?: string;
+  provider_kind?: string;
+  display_name?: string;
+};
 
 export type ShareLinkDTO = {
   id: number;
   resource_type: ShareResourceType;
   mailbox_id?: number;
   mailbox_email?: string;
+  remote_connection_id?: number;
+  remote_connection_address?: string;
+  remote_connection?: RemoteConnectionShareSummary;
+  note?: string;
+  can_copy?: boolean;
   token?: string;
   access_key?: string;
   token_prefix: string;
@@ -191,6 +205,83 @@ export type ShareLinkDTO = {
   last_accessed_at?: string;
   created_at: string;
   updated_at: string;
+};
+
+export type CreateShareLinkInput = {
+  resource_type: 'mailbox' | 'remote_connection';
+  mailbox_id?: number;
+  remote_connection_id?: number;
+  expires_at?: string;
+  access_key_mode?: ShareAccessKeyMode;
+  access_key?: string;
+  note?: string;
+};
+
+export type BulkCreateShareLinksInput = {
+  resource_type: 'mailbox' | 'remote_connection';
+  mailbox_ids?: number[];
+  remote_connection_ids?: number[];
+  expires_at?: string;
+  access_key_mode: ShareAccessKeyMode;
+  access_key?: string;
+  note?: string;
+};
+
+export type BulkCreateShareLinkFailure = {
+  id: number;
+  reason: string;
+};
+
+export type BulkCreateShareLinksResponse = {
+  items: ShareLinkDTO[];
+  failed: BulkCreateShareLinkFailure[];
+  created_count: number;
+  failed_count: number;
+};
+
+export type PatchShareLinkInput = {
+  expires_at?: string;
+  note?: string;
+  access_key_mode?: ShareAccessKeyMode;
+  access_key?: string;
+};
+
+export type RevealedShareLinkItem = {
+  id: number;
+  resource_type: ShareResourceType;
+  mailbox_id?: number;
+  mailbox_email?: string;
+  remote_connection_id?: number;
+  remote_connection_address?: string;
+  note?: string;
+  token_prefix: string;
+  key_set: boolean;
+  expires_at?: string;
+  share_url?: string;
+  access_url?: string;
+  access_key?: string;
+  recoverable: boolean;
+};
+
+export type RevealShareLinksResponse = {
+  items: RevealedShareLinkItem[];
+  unrecoverable_count: number;
+};
+
+export type ShareLinkSummaryDTO = {
+  total: number;
+  active: number;
+  inactive: number;
+  total_accesses: number;
+  key_set: number;
+};
+
+export type ShareLinksListResponse = PaginatedResponse<ShareLinkDTO> & {
+  summary?: ShareLinkSummaryDTO;
+};
+
+export type BulkDeleteShareLinksResponse = {
+  deleted: number;
 };
 
 export type AdminShareLinkDTO = {
@@ -448,6 +539,21 @@ export type BillingBalanceDTO = {
 export type ManualClaimInput = {
   order_no: string;
   note: string;
+};
+
+export type CDKRedemptionSummaryDTO = {
+  total: number;
+  balance_count: number;
+  plan_count: number;
+};
+
+export type CDKRedemptionPage = PaginatedResponse<{
+  id: number;
+  code_prefix: string;
+  code_type: string;
+  created_at: string;
+}> & {
+  summary?: CDKRedemptionSummaryDTO;
 };
 
 export type MailboxInfo = {

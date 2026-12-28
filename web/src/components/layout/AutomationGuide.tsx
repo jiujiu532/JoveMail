@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, CircleHelp, X } from 'lucide-react';
+import { isAdminConsolePage } from '../../features/admin/pageIds';
 import { mailPlaneNavFlags, useMailPlanes } from '../../hooks/useMailPlanes';
 import { AUTOMATION_GUIDE_KEY, automationGuideSteps } from '../../lib/automationHelp';
 import { useText } from '../../locales';
@@ -35,6 +36,13 @@ function markDone() {
   }
 }
 
+// 非手动重放的首次引导只在工作台总览或引导目标页触发，避免在管理后台或业务表单页半路遮挡操作。
+function canAutoOpenOnPage(page: Page, steps: readonly { page: Page }[]): boolean {
+  if (isAdminConsolePage(page)) return false;
+  if (page === 'dashboard') return true;
+  return steps.some((item) => item.page === page);
+}
+
 export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   const text = useText();
   const setPage = useAppStore((s) => s.setPage);
@@ -43,6 +51,7 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
   const [step, setStep] = useState(0);
   const followPages = useRef(false);
   const pinnedPage = useRef<Page | null>(null);
+  const lastHandledReplayKey = useRef(0);
 
   const mailPlanes = useMailPlanes();
   const { domainEnabled, advancedEnabled } = mailPlaneNavFlags(mailPlanes.data);
@@ -98,13 +107,14 @@ export function AutomationGuide({ enabled, replayKey = 0 }: Props) {
 
   useEffect(() => {
     if (!enabled) return;
-    if (replayKey > 0) {
+    if (replayKey > 0 && replayKey !== lastHandledReplayKey.current) {
+      lastHandledReplayKey.current = replayKey;
       pinnedPage.current = null;
       setOpen(true);
       moveToStep(0, true);
       return;
     }
-    if (!readDone()) {
+    if (replayKey === 0 && !readDone() && canAutoOpenOnPage(page, steps)) {
       pinnedPage.current = null;
       setOpen(true);
       moveToStep(0, false);

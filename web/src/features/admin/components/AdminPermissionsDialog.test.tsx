@@ -96,7 +96,11 @@ describe('AdminPermissionsDialog', () => {
     request.mockResolvedValueOnce(Response.json({ success: true, data: {} }));
     render(owner, { ...manager, enabled: false });
     expect(save().disabled).toBe(true);
+    expect(document.querySelector('.btn-primary, .btn-secondary')).toBeNull();
+    expect(document.querySelector('.danger-inline-row')).not.toBeNull();
+    expect(save().classList.contains('ui-button-primary')).toBe(true);
     act(() => document.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    expect(save().classList.contains('ui-button-danger')).toBe(true);
     expect(await submit()).toEqual({
       path: '/api/admin/users/3', method: 'PATCH', body: { role: 'user', admin_permissions: [] }
     });

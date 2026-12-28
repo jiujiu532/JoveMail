@@ -63,7 +63,11 @@ export function DialogShell({
         return;
       }
 
-      const firstFocusable = getFocusableElements(panelRef.current)[0];
+      const focusables = getFocusableElements(panelRef.current);
+      // 初始焦点跳过辅助说明问号（InfoTip），优先落到真实交互控件或关闭按钮，避免弹窗刚开就误弹说明浮层。
+      const firstFocusable =
+        focusables.find((element) => !element.classList.contains('info-tip-trigger')) ??
+        focusables[0];
       if (firstFocusable) {
         firstFocusable.focus();
         return;
@@ -93,6 +97,16 @@ export function DialogShell({
 
       if (event.key !== 'Tab') return;
 
+      const activeElement = document.activeElement;
+      // 存在更顶层的嵌套弹窗（如 ConfirmModal）时，让位给顶层弹窗的焦点陷阱，避免把焦点拉回底层被遮罩表单。
+      if (
+        activeElement instanceof HTMLElement &&
+        !panelRef.current?.contains(activeElement) &&
+        activeElement.closest('[aria-modal="true"]')
+      ) {
+        return;
+      }
+
       const focusableElements = getFocusableElements(panelRef.current);
       if (focusableElements.length === 0) {
         event.preventDefault();
@@ -102,7 +116,6 @@ export function DialogShell({
 
       const first = focusableElements[0];
       const last = focusableElements[focusableElements.length - 1];
-      const activeElement = document.activeElement;
 
       if (activeElement instanceof Node && !panelRef.current?.contains(activeElement)) {
         event.preventDefault();

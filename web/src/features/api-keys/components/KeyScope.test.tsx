@@ -328,4 +328,98 @@ describe('API key permissions', () => {
     expect(close).not.toHaveBeenCalled();
     expect(client.getQueryData(apiKeysQueryKey)).toEqual([key]);
   });
+
+  it('edits key name in KeyPolicyDialog and blocks blank names', async () => {
+    const key = { ...item, scope: defaults };
+    const writes: unknown[] = [];
+    client.setQueryData(apiKeysQueryKey, [key]);
+    await render(<KeyPolicyDialog item={key} close={close} />, async (_, init) => {
+      const payload = JSON.parse(String(init?.body));
+      writes.push(payload);
+      return response({ ...key, ...payload });
+    });
+
+    expect(get('#key-policy-title').textContent).toBe('编辑 API 密钥');
+    const nameField = get<HTMLInputElement>('#key-policy-name');
+    expect(nameField.value).toBe('reader');
+    expect(saveDisabled()).toBe(true);
+
+    input(nameField, '   ');
+    expect(nameField.getAttribute('aria-invalid')).toBe('true');
+    expect(saveDisabled()).toBe(true);
+
+    input(nameField, '  ci-renamed  ');
+    expect(saveDisabled()).toBe(false);
+    await click(submit);
+    expect(writes).toEqual([{ name: 'ci-renamed' }]);
+    expect(close).toHaveBeenCalledOnce();
+    expect(client.getQueryData<APIKey[]>(apiKeysQueryKey)?.[0].name).toBe('ci-renamed');
+  });
+
+  it('sets a future expiration via preset and accepts RFC3339 response without milliseconds', async () => {
+    useAppStore.setState({ language: 'en-US' });
+    const key = { ...item, scope: defaults };
+    const writes: Array<Record<string, unknown>> = [];
+    client.setQueryData(apiKeysQueryKey, [key]);
+    await render(<KeyPolicyDialog item={key} close={close} />, async (_, init) => {
+      const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      writes.push(payload);
+      const raw = String(payload.expires_at ?? '');
+      // 模拟 Go time.RFC3339 返回省略 .000 毫秒的时间戳
+      return response({ ...key, expires_at: raw.replace('.000Z', 'Z') });
+    });
+
+    expect(get('#key-policy-title').textContent).toBe('Edit API key');
+    const preset7d = Array.from(document.querySelectorAll<HTMLButtonElement>('.share-expiry-chip'))
+      .find(btn => btn.textContent?.trim() === '+7d');
+    expect(preset7d).toBeDefined();
+    await act(async () => preset7d!.click());
+    expect(saveDisabled()).toBe(false);
+    await click(submit);
+
+    expect(writes).toHaveLength(1);
+    expect(typeof writes[0].expires_at).toBe('string');
+    expect(Date.parse(String(writes[0].expires_at))).toBeGreaterThan(Date.now());
+    expect(close).toHaveBeenCalledOnce();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('clears expiration to never expires and accepts omitted expires_at from server', async () => {
+    const key: APIKey = { ...item, scope: defaults, expires_at: '2030-05-01T12:00:00Z' };
+    const writes: unknown[] = [];
+    client.setQueryData(apiKeysQueryKey, [key]);
+    await render(<KeyPolicyDialog item={key} close={close} />, async (_, init) => {
+      const payload = JSON.parse(String(init?.body));
+      writes.push(payload);
+      const { expires_at: _omitted, ...withoutExpiry } = key;
+      return response(withoutExpiry);
+    });
+
+    const neverChip = Array.from(document.querySelectorAll<HTMLButtonElement>('.share-expiry-chip'))
+      .find(btn => btn.textContent?.trim() === '永不过期');
+    expect(neverChip).toBeDefined();
+    await act(async () => neverChip!.click());
+    expect(saveDisabled()).toBe(false);
+    await click(submit);
+
+    expect(writes).toEqual([{ expires_at: '' }]);
+    expect(close).toHaveBeenCalledOnce();
+    expect(client.getQueryData<APIKey[]>(apiKeysQueryKey)?.[0].expires_at).toBeUndefined();
+  });
+
+  it('omits expires_at when renaming an already-expired key without editing expiration', async () => {
+    const expiredKey: APIKey = { ...item, scope: defaults, expires_at: '2020-01-01T00:00:00Z' };
+    const writes: unknown[] = [];
+    await render(<KeyPolicyDialog item={expiredKey} close={close} />, async (_, init) => {
+      const payload = JSON.parse(String(init?.body));
+      writes.push(payload);
+      return response({ ...expiredKey, ...payload });
+    });
+
+    input(get<HTMLInputElement>('#key-policy-name'), 'expired-renamed');
+    expect(saveDisabled()).toBe(false);
+    await click(submit);
+    expect(writes).toEqual([{ name: 'expired-renamed' }]);
+    expect(close).toHaveBeenCalledOnce();
+  });
 });

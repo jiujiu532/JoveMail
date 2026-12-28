@@ -6,10 +6,14 @@ import (
 )
 
 const (
-	RemoteNoteMaxLen          = 1000
-	RemoteBatchMaxItems       = 50
-	RemoteBulkMaxItems        = 50
-	RemoteBulkSyncConcurrency = 3
+	RemoteNoteMaxLen               = 1000
+	RemoteBatchMaxItems            = 50
+	RemoteBulkMaxItems             = 50
+	RemoteBulkSyncConcurrency      = 3
+	RemoteImportJobMaxItems        = 10000
+	RemoteImportMaxBodyBytes       = 10 << 20
+	RemoteImportDefaultConcurrency = 10
+	RemoteImportMaxConcurrency     = 20
 
 	RemoteAccessModeSelfBound = "self_bound"
 	RemoteAccessModePool      = "pool"

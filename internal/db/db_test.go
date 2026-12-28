@@ -1,6 +1,7 @@
 package db
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"jovemail/internal/config"
+	migrationFiles "jovemail/internal/db/migrations"
 	"jovemail/internal/models"
 
 	"gorm.io/driver/postgres"
@@ -1365,5 +1367,96 @@ func assertIndex(t *testing.T, database *gorm.DB, table, index string) {
 	t.Helper()
 	if !database.Migrator().HasIndex(table, index) {
 		t.Fatalf("%s index %s not found", table, index)
+	}
+}
+
+func TestAutoMigrateRemoteImportJobs(t *testing.T) {
+	database := openSQLiteTestDB(t)
+	for pass := 1; pass <= 2; pass++ {
+		if err := AutoMigrate(database); err != nil {
+			t.Fatalf("pass %d AutoMigrate failed: %v", pass, err)
+		}
+		var count int64
+		if err := database.Table("schema_migrations").Where("version = ?", 22).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Fatalf("pass %d schema_migrations version 22 count = %d, want 1", pass, count)
+		}
+		assertNotNullColumns(t, database, "remote_import_jobs",
+			"owner_id", "family", "status", "verify_live", "total", "processed",
+			"created", "skipped", "rejected", "degraded", "failed", "storage_stopped",
+			"concurrency", "stop_requested",
+		)
+		assertNotNullColumns(t, database, "remote_import_logs",
+			"job_id", "owner_id", "line", "status", "imported_messages",
+		)
+		assertIndex(t, database, "remote_import_jobs", "idx_remote_import_jobs_owner_id")
+		assertIndex(t, database, "remote_import_jobs", "idx_remote_import_jobs_family")
+		assertIndex(t, database, "remote_import_jobs", "idx_remote_import_jobs_status")
+		assertIndex(t, database, "remote_import_logs", "idx_remote_import_logs_job_id")
+		assertIndex(t, database, "remote_import_logs", "idx_remote_import_logs_owner_id")
+		assertIndex(t, database, "remote_import_logs", "idx_remote_import_logs_status")
+		assertIndex(t, database, "remote_import_logs", "idx_remote_import_logs_connection_id")
+	}
+}
+
+func TestAutoMigrateCreditLedgerTimelineIndexes(t *testing.T) {
+	database := openSQLiteTestDB(t)
+	for pass := 1; pass <= 2; pass++ {
+		if err := AutoMigrate(database); err != nil {
+			t.Fatalf("pass %d AutoMigrate failed: %v", pass, err)
+		}
+		var row struct {
+			Version uint64
+			Name    string
+			Count   int64
+		}
+		if err := database.Raw(
+			"SELECT version, name, COUNT(*) AS count FROM schema_migrations WHERE version = 24 GROUP BY version, name",
+		).Scan(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.Version != 24 || row.Name != "credit_ledger_timeline_indexes" || row.Count != 1 {
+			t.Fatalf("pass %d schema_migrations 24 = %+v, want version=24 name=credit_ledger_timeline_indexes count=1", pass, row)
+		}
+		assertIndex(t, database, "credit_ledgers", "idx_credit_user_reason_id")
+		assertIndex(t, database, "credit_ledgers", "idx_credit_user_reason_created_id")
+		assertSQLiteIndexColumns(t, database, "idx_credit_user_reason_id", []string{"user_id", "reason", "id"})
+		assertSQLiteIndexColumns(t, database, "idx_credit_user_reason_created_id", []string{"user_id", "reason", "created_at", "id"})
+	}
+
+	pgSQLBytes, err := fs.ReadFile(migrationFiles.FS, "postgres/000024_credit_ledger_timeline_indexes.up.sql")
+	if err != nil {
+		t.Fatalf("missing postgres migration 24: %v", err)
+	}
+	pgSQL := string(pgSQLBytes)
+	for _, want := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_credit_user_reason_id",
+		"ON credit_ledgers (user_id, reason, id)",
+		"CREATE INDEX IF NOT EXISTS idx_credit_user_reason_created_id",
+		"ON credit_ledgers (user_id, reason, created_at, id)",
+	} {
+		if !strings.Contains(pgSQL, want) {
+			t.Fatalf("postgres migration 24 missing %q: %s", want, pgSQL)
+		}
+	}
+}
+
+func assertSQLiteIndexColumns(t *testing.T, database *gorm.DB, indexName string, want []string) {
+	t.Helper()
+	var rows []struct {
+		Seqno int    `gorm:"column:seqno"`
+		Name  string `gorm:"column:name"`
+	}
+	if err := database.Raw("PRAGMA index_info(" + indexName + ")").Scan(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(rows))
+	for i, r := range rows {
+		got[i] = r.Name
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("index %s columns = %v, want %v", indexName, got, want)
 	}
 }

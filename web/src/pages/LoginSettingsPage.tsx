@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { CircleUserRound, Clipboard, ExternalLink, Github, Loader2, Mail, Pencil, Save, Send, Shield, Fingerprint, UserPlus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, patchJSON, postJSON } from '../api';
@@ -10,6 +10,7 @@ import { Switch } from '../components/ui';
 import { formatDeliveryError, isEmailDeliveryDone, isEmailDeliveryFailed, isEmailDeliveryInProgress, isEmailDeliverySucceeded } from '../lib/emailDelivery';
 import { notifySuccess } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
+import { useAppStore } from '../store';
 import { useDirtyNavigationGuard } from '../hooks/useDirtyNavigationGuard';
 import { useText } from '../locales';
 import '../styles/admin.css';
@@ -44,6 +45,8 @@ type RegistrationForm = {
 
 export function LoginSettingsPage() {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const shouldReduceMotion = useReducedMotion();
   const queryClient = useQueryClient();
   const [activeSettingsTab, setActiveSettingsTab] = useState<'oauth' | 'registration' | 'security'>('oauth');
 
@@ -468,7 +471,7 @@ export function LoginSettingsPage() {
       : text.loginSettings.desc;
 
   return (
-    <div className="admin-oauth-page grid gap-4">
+    <div className="admin-oauth-page grid w-full gap-4">
       <div className="flex min-w-0 items-center gap-2">
         <SegmentedTabs
           value={activeSettingsTab}
@@ -484,7 +487,7 @@ export function LoginSettingsPage() {
       </div>
 
       {/* --- Section 1: Third-party Login (OAuth) --- */}
-      <section className="admin-settings-section" hidden={activeSettingsTab !== 'oauth'}>
+      <section className="admin-settings-section w-full" hidden={activeSettingsTab !== 'oauth'}>
         {providers.isLoading && (
           <div className="admin-oauth-state">
             <LoadingIndicator label={text.common.loading} size={18} />
@@ -505,6 +508,12 @@ export function LoginSettingsPage() {
           {providerRows.map((provider) => {
             const callbackURL = provider.redirect_url || fallbackCallbackURL(provider);
             const Icon = provider.provider === 'github' ? Github : CircleUserRound;
+            const canTestLogin = Boolean(provider.configured && provider.enabled);
+            const testLoginDisabledReason = !provider.configured && !provider.enabled
+              ? (isZh ? '请先配置凭据并启用该登录方式后再测试' : 'Configure credentials and enable this provider before testing')
+              : !provider.configured
+                ? (isZh ? '请先配置客户端 ID 与密钥后再测试' : 'Configure client ID and secret before testing')
+                : (isZh ? '该登录方式当前已禁用，请先启用后再测试' : 'Enable this provider before testing');
             return (
               <div className="panel admin-oauth-provider" key={provider.provider}>
                 <div className="panel-header admin-panel-header">
@@ -552,9 +561,21 @@ export function LoginSettingsPage() {
                   <div className="admin-oauth-info-row">
                     <span className="admin-oauth-info-label">{text.oauth.login_entry}</span>
                     <code className="admin-oauth-info-value">{provider.auth_url}</code>
-                    <a className="btn-ghost" href={provider.auth_url} target="_blank" rel="noreferrer" aria-label={text.oauth.open_login}>
-                      <ExternalLink size={14} aria-hidden="true" />{text.oauth.open_login}
-                    </a>
+                    {canTestLogin ? (
+                      <a className="btn-ghost" href={provider.auth_url} target="_blank" rel="noreferrer" aria-label={text.oauth.open_login}>
+                        <ExternalLink size={14} aria-hidden="true" />{text.oauth.open_login}
+                      </a>
+                    ) : (
+                      <button
+                        className="btn-ghost"
+                        type="button"
+                        disabled
+                        title={testLoginDisabledReason}
+                        aria-label={text.oauth.open_login}
+                      >
+                        <ExternalLink size={14} aria-hidden="true" />{text.oauth.open_login}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -564,7 +585,7 @@ export function LoginSettingsPage() {
       </section>
 
       {/* --- Section 2: Registration Settings --- */}
-      <section className="admin-settings-section" hidden={activeSettingsTab !== 'registration'}>
+      <section className="admin-settings-section w-full" hidden={activeSettingsTab !== 'registration'}>
         {loginSettings.isLoading ? (
           <div className="admin-oauth-state"><LoadingIndicator label={text.common.loading} size={18} /></div>
         ) : loginSettings.isError ? (
@@ -730,7 +751,7 @@ export function LoginSettingsPage() {
       </section>
 
       {/* --- Section 3: Security Settings --- */}
-      <section className="admin-settings-section" hidden={activeSettingsTab !== 'security'}>
+      <section className="admin-settings-section w-full" hidden={activeSettingsTab !== 'security'}>
         {loginSettings.isLoading ? (
           <div className="admin-oauth-state"><LoadingIndicator label={text.common.loading} size={18} /></div>
         ) : loginSettings.isError ? (
@@ -763,26 +784,33 @@ export function LoginSettingsPage() {
                 />
               </div>
 
-              <AnimatePresence>
+              <AnimatePresence initial={!shouldReduceMotion}>
                 {turnstileForm.enabled && (
                   <motion.div
-                    initial={{ opacity: 0, height: 0 }}
+                    initial={shouldReduceMotion ? false : { opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    transition={{ duration: 0.2 }}
+                    exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                    transition={{ duration: shouldReduceMotion ? 0 : 0.2 }}
                     style={{ overflow: 'hidden' }}
                   >
                     <div className="login-config-fields">
                       <label className="user-form-field">
-                        <span>{text.turnstile.site_key}</span>
+                        <span className="field-label-with-tip">
+                          {text.turnstile.site_key}
+                          <InfoTip text={text.turnstile.site_key_hint} />
+                        </span>
                         <input className="input" value={turnstileForm.site_key} onChange={(e) => setTurnstileForm((f) => ({ ...f, site_key: e.target.value }))} placeholder="0x4AAAAAA..." />
-                        <InfoTip text={text.turnstile.site_key_hint} />
                       </label>
                       <label className="user-form-field">
-                        <span>{text.turnstile.secret_key}</span>
+                        <span className="field-label-with-tip">
+                          {text.turnstile.secret_key}
+                          {turnstileInitial.secret_key ? (
+                            <InfoTip text={text.turnstile.secret_stored} />
+                          ) : (
+                            <InfoTip text={text.turnstile.secret_key_hint} />
+                          )}
+                        </span>
                         <input className="input" type="password" autoComplete="new-password" value={turnstileForm.secret_key} onChange={(e) => setTurnstileForm((f) => ({ ...f, secret_key: e.target.value }))} placeholder={turnstileInitial.secret_key ? '********' : ''} />
-                        {turnstileInitial.secret_key && <InfoTip text={text.turnstile.secret_stored} />}
-                        {!turnstileInitial.secret_key && <InfoTip text={text.turnstile.secret_key_hint} />}
                       </label>
                     </div>
                   </motion.div>
@@ -811,19 +839,18 @@ export function LoginSettingsPage() {
             <section className="panel">
               <div className="panel-header admin-panel-header">
                 <div>
-                  <h2 className="admin-oauth-provider-title">
+                  <h2 className="admin-oauth-provider-title title-with-help">
                     <span className="admin-oauth-mark">
                       <Fingerprint size={18} />
                     </span>
                     {text.passkey.title}
+                    <InfoTip text={text.passkey.bindHint} />
                   </h2>
                 </div>
                 <span className={`severity-pill ${passkeyEnabled ? 'severity-ok' : 'severity-warning'}`}>
                   {passkeyEnabled ? text.passkey.enabled : text.passkey.disabled}
                 </span>
               </div>
-
-              <InfoTip text={text.passkey.bindHint} />
 
               <div className="toggle-row">
                 <span className="toggle-row-label">{text.common.enabled}</span>

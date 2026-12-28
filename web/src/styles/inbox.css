@@ -69,8 +69,6 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   padding-right: 0.2rem;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--border-strong) 72%, transparent) transparent;
 }
 
 .inbox-pane-scroll > * {
@@ -105,6 +103,17 @@
 .inbox-scroll-list::-webkit-scrollbar-thumb:hover,
 .message-rendered-text::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--muted) 58%, transparent);
+}
+
+/* 非 WebKit 引擎细滚动条回退，避免 Chromium 121+ 覆盖自定义 ::-webkit-scrollbar */
+@supports not selector(::-webkit-scrollbar) {
+  .inbox-pane-scroll,
+  .inbox-empty-stage-pane,
+  .inbox-scroll-list,
+  .message-rendered-text {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--border-strong) 72%, transparent) transparent;
+  }
 }
 
 .inbox-message-column > .empty-state-fill,
@@ -196,7 +205,7 @@
 
 .mailbox-header-stat-val {
   color: var(--foreground);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -302,8 +311,6 @@
     radial-gradient(66% 52% at 50% 22%, color-mix(in srgb, var(--primary) 9%, transparent) 0%, transparent 72%),
     radial-gradient(52% 44% at 50% 84%, color-mix(in srgb, var(--soft) 58%, transparent) 0%, transparent 72%),
     var(--panel);
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--border-strong) 72%, transparent) transparent;
 }
 
 .inbox-empty-stage-pane::-webkit-scrollbar {
@@ -820,8 +827,6 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   padding-right: 0.2rem;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--border-strong) 72%, transparent) transparent;
 }
 
 .inbox-section-heading {
@@ -1887,8 +1892,6 @@
   color: var(--foreground);
   font-size: 0.87rem;
   line-height: 1.7;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--border-strong) 72%, transparent) transparent;
 }
 
 .dark .message-frame {

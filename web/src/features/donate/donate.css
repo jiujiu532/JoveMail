@@ -1,6 +1,8 @@
 /* 捐域成长面板与小巧无套娃框机械滚轮抽奖卡（暖纸工业质感） */
 
 .donate-growth-panel {
+  display: grid;
+  gap: 0.9rem;
   margin-top: 0.9rem;
 }
 
@@ -19,10 +21,10 @@
 }
 
 .donate-growth-header-main {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.35rem 0.85rem;
+  align-items: center;
+  gap: 0.42rem;
   min-width: 0;
 }
 
@@ -32,6 +34,469 @@
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--foreground);
+}
+
+/* 4 格紧凑成长与违规摘要带 */
+.donate-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.donate-stat-card {
+  display: grid;
+  align-content: start;
+  gap: 0.28rem;
+  min-width: 0;
+  padding: 0.72rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 0.68rem;
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+}
+
+.donate-stat-card.is-highlight {
+  border-color: color-mix(in srgb, var(--focus) 36%, var(--border));
+  background: color-mix(in srgb, var(--focus-soft) 36%, var(--panel));
+}
+
+.donate-stat-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.donate-stat-value-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.45rem;
+  min-width: 0;
+}
+
+.donate-stat-value {
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.donate-stat-card.is-highlight .donate-stat-value {
+  color: var(--focus);
+}
+
+.donate-stat-factor {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.42rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--focus-soft) 60%, var(--panel));
+  color: var(--focus);
+  font-family: var(--font-sans);
+  font-size: 0.71rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.donate-stat-unit {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+
+.donate-stat-sub {
+  color: var(--muted);
+  font-size: 0.71rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+/* 单层暖石凹槽 MX 指引条 */
+.donate-mx-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.85rem;
+  padding: 0.56rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.62rem;
+  background: color-mix(in srgb, var(--background) 55%, var(--soft));
+  min-width: 0;
+}
+
+.donate-mx-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  min-width: 0;
+}
+
+.donate-mx-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.35rem;
+  padding: 0 0.48rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.donate-mx-record {
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.donate-mx-record code {
+  padding: 0.08rem 0.34rem;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 0.35rem;
+  background: var(--panel);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--foreground);
+}
+
+.donate-mx-copy-btn.ui-button-sm {
+  height: 1.75rem;
+  min-height: 1.75rem;
+  padding-inline: 0.55rem;
+  font-size: 0.74rem;
+}
+
+/* 违规明细柔和警告条 */
+.donate-violations-box {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.68rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, var(--border));
+  border-radius: 0.62rem;
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
+}
+
+.donate-violations-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  color: var(--warn);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.donate-violations-list {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.donate-violation-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.65rem;
+  font-size: 0.75rem;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.donate-violation-id {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.donate-violation-reason {
+  font-weight: 500;
+}
+
+.donate-violation-exp {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+/* 抽奖机舞台与最近中奖胶囊 */
+.donate-empty-notice {
+  padding: 0.8rem 0.95rem;
+  border: 1px dashed var(--border);
+  border-radius: 0.62rem;
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.donate-stage-area {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.donate-stage-slot-wrap {
+  max-width: 24rem;
+  width: 100%;
+}
+
+.donate-last-draw-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.38rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 52%, var(--panel));
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.donate-last-draw-pill svg {
+  color: var(--focus);
+  flex: 0 0 auto;
+}
+
+.donate-last-draw-prize {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.donate-last-draw-time {
+  color: var(--muted);
+  font-size: 0.71rem;
+}
+
+/* 活跃捐赠台账列表 */
+.donate-ledgers-section {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.donate-ledgers-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.donate-ledgers-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.donate-ledgers-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.25rem;
+  padding: 0 0.42rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.69rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.donate-ledgers-list {
+  display: grid;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.65rem;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.donate-ledger-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.9rem;
+  padding: 0.68rem 0.85rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  transition: background-color 140ms ease;
+}
+
+.donate-ledger-row:last-child {
+  border-bottom: 0;
+}
+
+.donate-ledger-row:hover {
+  background: color-mix(in srgb, var(--soft) 36%, var(--panel));
+}
+
+.donate-ledger-main {
+  display: grid;
+  gap: 0.24rem;
+  min-width: 0;
+}
+
+.donate-ledger-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.donate-ledger-domain {
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.donate-ledger-id {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.donate-ledger-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.42rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 0.69rem;
+  font-weight: 600;
+}
+
+.donate-ledger-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.48rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.donate-ledger-award {
+  color: color-mix(in srgb, var(--foreground) 85%, var(--muted));
+  font-weight: 500;
+}
+
+.donate-ledger-leave-btn {
+  flex: 0 0 auto;
+}
+
+/* 平滑折叠退池记录面板 */
+.donate-history-accordion {
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--soft) 30%, var(--panel));
+  overflow: hidden;
+}
+
+.donate-history-trigger {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.62rem 0.85rem;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.donate-history-trigger:hover {
+  background: color-mix(in srgb, var(--soft) 65%, var(--panel));
+}
+
+.donate-history-trigger-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.donate-history-chevron {
+  color: var(--muted);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.donate-history-chevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+.donate-history-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.donate-history-body[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.donate-history-body-inner {
+  overflow: hidden;
+}
+
+.donate-history-list {
+  display: grid;
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  background: var(--panel);
+}
+
+.donate-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  padding: 0.55rem 0.85rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 66%, transparent);
+  font-size: 0.77rem;
+}
+
+.donate-history-row:last-child {
+  border-bottom: 0;
+}
+
+.donate-history-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.donate-history-domain {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--foreground);
+  word-break: break-all;
 }
 
 .donate-growth-meta {
@@ -105,7 +570,56 @@
 }
 
 .donate-guide-body {
+  display: grid;
+  gap: 1.15rem;
   padding: 1rem 1.25rem 1.25rem;
+}
+
+.donate-guide-desc {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.donate-guide-section {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.donate-guide-section-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.donate-guide-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: 0.55rem;
+}
+
+.donate-guide-level-card {
+  display: grid;
+  gap: 0.22rem;
+  padding: 0.62rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+}
+
+.donate-guide-level-name {
+  color: var(--foreground);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.donate-guide-level-meta {
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.73rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .donate-guide-grid {
@@ -341,7 +855,7 @@
   align-items: center;
   gap: 0.25rem;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.68rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -700,7 +1214,7 @@
 
 .donate-slot-prizes-count {
   color: color-mix(in srgb, var(--muted) 76%, transparent);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
 }
@@ -749,7 +1263,7 @@
 
 .donate-slot-prize-pct {
   flex-shrink: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
@@ -759,9 +1273,24 @@
   margin-top: 0.7rem;
 }
 
+@media (max-width: 960px) {
+  .donate-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 640px) {
   .donate-growth {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .donate-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .donate-violation-exp {
+    margin-left: 0;
+    width: 100%;
   }
 }
 
@@ -774,7 +1303,9 @@
   .donate-slot-progress-fill,
   .donate-slot-lever.is-ready,
   .donate-slot-lever.is-ready::after,
-  .donate-slot-prizes-chevron {
+  .donate-slot-prizes-chevron,
+  .donate-history-chevron,
+  .donate-history-body {
     transition: none;
   }
 }

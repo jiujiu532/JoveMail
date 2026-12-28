@@ -14,7 +14,7 @@ export function ConsoleHubHeader({ hub, activePage }: ConsoleHubHeaderProps) {
   const reduceMotion = useReducedMotion();
   const listRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
-  const Icon = hub.icon;
+  const activeTab = hub.tabs.find((item) => item.page === activePage) ?? hub.tabs[0];
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -73,12 +73,7 @@ export function ConsoleHubHeader({ hub, activePage }: ConsoleHubHeaderProps) {
   return (
     <header className="console-hub-header">
       <div className="console-hub-title-row">
-        <h1>
-          <span className="console-hub-title-icon" aria-hidden="true">
-            <Icon size={17} />
-          </span>
-          <span>{hub.label}</span>
-        </h1>
+        <h1>{activeTab?.label ?? hub.label}</h1>
       </div>
       <LayoutGroup id={hub.id}>
         <div className="console-hub-tabs-scroll">

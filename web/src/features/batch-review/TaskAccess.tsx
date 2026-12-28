@@ -64,19 +64,25 @@ export function TaskAccess({ userId, task, disabled }: Props) {
     });
   }
   return (
-    <Panel className="grid min-w-0 gap-3">
-      <h2 className="font-semibold">{t('本任务只读授权', 'Read-only access to this task')}</h2>
-      <p className="text-xs text-[var(--muted)]">
-        {t(
-          '仅可读取本任务进度和结果。无权读取原信、访问其他任务或更正结论。',
-          'Allows reading progress and results for this task only. No access to messages, other tasks or changes.'
-        )}
-      </p>
-      <code className="text-xs">GET {taskPath(task.id)}/results</code>
+    <Panel className="grid min-w-0 gap-3.5">
+      <div className="grid gap-1">
+        <h2 className="font-semibold">{t('本任务只读授权', 'Read-only access to this task')}</h2>
+        <p className="text-xs text-[var(--muted)]">
+          {t(
+            '仅可读取本任务进度和结果。无权读取原信、访问其他任务或更正结论。',
+            'Allows reading progress and results for this task only. No access to messages, other tasks or changes.'
+          )}
+        </p>
+      </div>
+      <div className="batch-notice-inset flex flex-wrap items-center gap-2">
+        <code className="automation-code">GET {taskPath(task.id)}/results</code>
+      </div>
       <div hidden={issued}>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="grid min-w-0 flex-1 basis-44 gap-1">
-            {t('授权名称', 'Grant name')}
+        <div className="flex flex-wrap items-end gap-2.5">
+          <label className="grid min-w-0 flex-1 basis-48 gap-1.5">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              {t('授权名称', 'Grant name')}
+            </span>
             <Input
               aria-label={t('授权名称', 'Grant name')}
               value={name}
@@ -90,7 +96,7 @@ export function TaskAccess({ userId, task, disabled }: Props) {
         </div>
       </div>
       <div hidden={!issued}>
-        <div className="one-time-secret-card">
+        <div className="one-time-secret-card !mb-0">
           <div className="min-w-0">
             <strong>
               {t('密钥仅显示一次', 'This key is shown only once')} #{change.data}
@@ -121,7 +127,7 @@ export function TaskAccess({ userId, task, disabled }: Props) {
         </div>
       </div>
       {change.isError && (
-        <p role="alert" className="text-[var(--bad)]">
+        <p role="alert" className="batch-alert-banner m-0">
           {t(
             '授权操作未确认，请刷新检查。若密钥未保存，可撤销后重新生成。',
             'Refresh to check this grant. If the key was lost, revoke it before creating another.'
@@ -129,11 +135,14 @@ export function TaskAccess({ userId, task, disabled }: Props) {
         </p>
       )}
       {!!task.keys?.length && (
-        <ul className="divide-y divide-[var(--border)]">
+        <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)] pt-1">
           {task.keys.map((grant) => (
-            <li key={grant.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span>
-                {grant.name} #{grant.id}
+            <li key={grant.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <span className="text-sm font-medium text-[var(--foreground)]">
+                {grant.name}{' '}
+                <span className="font-mono text-xs font-normal text-[var(--muted)]">
+                  #{grant.id}
+                </span>
               </span>
               <Button
                 size="sm"

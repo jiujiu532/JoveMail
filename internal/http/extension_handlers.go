@@ -39,9 +39,10 @@ type extractorRuleDTO struct {
 }
 
 func extractorDTO(rule models.ExtractorRule) extractorRuleDTO {
-	fields := []string{}
-	if rule.TargetFieldsJSON != "" {
-		fields = strings.Split(rule.TargetFieldsJSON, ",")
+	parsed := extractor.ParseTargetFields(rule.TargetFieldsJSON)
+	fields := make([]string, 0, len(parsed))
+	for _, field := range parsed {
+		fields = append(fields, string(field))
 	}
 	return extractorRuleDTO{
 		ID: rule.ID, OwnerID: rule.OwnerID, CreatedAt: rule.CreatedAt, UpdatedAt: rule.UpdatedAt,

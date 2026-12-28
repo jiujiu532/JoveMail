@@ -30,5 +30,5 @@
   --font-serif: "Lora Variable", "Lora", "Noto Serif SC", "Source Han Serif SC",
     "Songti SC", Georgia, serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
-    monospace;
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", monospace;
 }

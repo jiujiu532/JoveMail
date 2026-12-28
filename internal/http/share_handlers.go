@@ -1,13 +1,21 @@
 package httpapi
 
 import (
+	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
@@ -17,7 +25,24 @@ import (
 	"gorm.io/gorm"
 )
 
-const shareTokenPrefixLength = 24
+const (
+	shareTokenPrefixLength      = 24
+	shareLinkBulkDeleteMaxIDs   = 100
+	shareLinkBulkCreateMaxItems = 100
+	shareLinkRevealMaxIDs       = 100
+
+	// 去掉易混淆字符 0/O/1/I，共 32 个无歧义字符，与单字节取模零偏差。
+	shareAccessKeyAlphabet  = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	shareAccessKeyLength    = 8
+	shareAccessKeyMinLength = 4
+	shareAccessKeyMaxLength = 32
+	shareAccessKeyMaxBytes  = 72
+	shareNoteMaxRunes       = 100
+
+	shareAccessKeyModeAuto   = "auto"
+	shareAccessKeyModeCustom = "custom"
+	shareAccessKeyModeNone   = "none"
+)
 
 type createShareLinkRequest struct {
 	ResourceType       string `json:"resource_type"`
@@ -25,10 +50,71 @@ type createShareLinkRequest struct {
 	MailboxID          *uint  `json:"mailbox_id"`
 	RemoteConnectionID *uint  `json:"remote_connection_id"`
 	ExpiresAt          string `json:"expires_at"`
+	AccessKeyMode      string `json:"access_key_mode"`
+	AccessKey          string `json:"access_key"`
+	Note               string `json:"note"`
 }
 
 type patchShareLinkRequest struct {
-	ExpiresAt *string `json:"expires_at"`
+	ExpiresAt     *string `json:"expires_at"`
+	Note          *string `json:"note"`
+	AccessKeyMode *string `json:"access_key_mode"`
+	AccessKey     *string `json:"access_key"`
+}
+
+type shareLinkCreateOpts struct {
+	ExpiresAt     *time.Time
+	Note          string
+	AccessKey     string
+	AccessKeyHash string
+}
+
+type bulkCreateShareLinksRequest struct {
+	ResourceType        string `json:"resource_type"`
+	MailboxIDs          []uint `json:"mailbox_ids"`
+	RemoteConnectionIDs []uint `json:"remote_connection_ids"`
+	ExpiresAt           string `json:"expires_at"`
+	AccessKeyMode       string `json:"access_key_mode"`
+	AccessKey           string `json:"access_key"`
+	Note                string `json:"note"`
+}
+
+type bulkCreateShareLinkFailure struct {
+	ID     uint   `json:"id"`
+	Reason string `json:"reason"`
+}
+
+type bulkCreateShareLinksResponse struct {
+	Items        []shareLinkResponseDTO       `json:"items"`
+	Failed       []bulkCreateShareLinkFailure `json:"failed"`
+	CreatedCount int                          `json:"created_count"`
+	FailedCount  int                          `json:"failed_count"`
+}
+
+type revealShareLinksRequest struct {
+	IDs []uint `json:"ids"`
+}
+
+type revealedShareLinkDTO struct {
+	ID                   uint       `json:"id"`
+	ResourceType         string     `json:"resource_type"`
+	MailboxID            *uint      `json:"mailbox_id,omitempty"`
+	MailboxEmail         string     `json:"mailbox_email,omitempty"`
+	RemoteConnectionID   *uint      `json:"remote_connection_id,omitempty"`
+	RemoteConnectionAddr string     `json:"remote_connection_address,omitempty"`
+	Note                 string     `json:"note,omitempty"`
+	TokenPrefix          string     `json:"token_prefix"`
+	KeySet               bool       `json:"key_set"`
+	ExpiresAt            *time.Time `json:"expires_at,omitempty"`
+	ShareURL             string     `json:"share_url,omitempty"`
+	AccessURL            string     `json:"access_url,omitempty"`
+	AccessKey            string     `json:"access_key,omitempty"`
+	Recoverable          bool       `json:"recoverable"`
+}
+
+type revealShareLinksResponse struct {
+	Items              []revealedShareLinkDTO `json:"items"`
+	UnrecoverableCount int                    `json:"unrecoverable_count"`
 }
 
 type publicSharedMailboxLockedDTO struct {
@@ -84,6 +170,30 @@ type shareLinkResponseDTO struct {
 	RemoteConnection *shareLinkRemoteConnectionDTO `json:"remote_connection,omitempty"`
 }
 
+// shareLinkSummaryDTO 统计当前用户全部自有分享链接的汇总数据（不受筛选与分页影响）。
+type shareLinkSummaryDTO struct {
+	Total         int64 `json:"total"`
+	Active        int64 `json:"active"`
+	Inactive      int64 `json:"inactive"`
+	TotalAccesses int64 `json:"total_accesses"`
+	KeySet        int64 `json:"key_set"`
+}
+
+// shareLinkListResponse 在分页结果之外附带当前用户全部自有链接的汇总统计。
+type shareLinkListResponse struct {
+	paginatedResponse[shareLinkResponseDTO]
+	Summary shareLinkSummaryDTO `json:"summary"`
+}
+
+type bulkDeleteShareLinksRequest struct {
+	IDs          []uint `json:"ids"`
+	InactiveOnly bool   `json:"inactive_only"`
+}
+
+type bulkDeleteShareLinksResponse struct {
+	Deleted int64 `json:"deleted"`
+}
+
 // adminShareLinkResponseDTO 在 AdminShareLinkDTO 基础上补充远程连接标识与只读摘要。
 type adminShareLinkResponseDTO struct {
 	AdminShareLinkDTO
@@ -110,27 +220,48 @@ func (h *Handler) createShareLink(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "message_id is no longer supported for share creation")
 		return
 	}
+	switch resourceType {
+	case models.ShareResourceTypeMessage:
+		fail(c, http.StatusBadRequest, "only mailbox and remote_connection sharing is supported")
+		return
+	case models.ShareResourceTypeMailbox, models.ShareResourceTypeRemoteConnection:
+	default:
+		fail(c, http.StatusBadRequest, "unsupported resource_type")
+		return
+	}
 	expiresAt, err := parseShareExpiresAt(input.ExpiresAt, true)
 	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	note, err := normalizeShareNote(input.Note)
+	if err != nil {
+		writeShareInputError(c, err)
+		return
+	}
+	accessKey, accessKeyHash, _, err := resolveShareAccessKeyInput(input.AccessKeyMode, input.AccessKey, shareAccessKeyModeAuto)
+	if err != nil {
+		writeShareInputError(c, err)
+		return
+	}
 	if !h.quotaDimensionAllowedForUser(c, user, quota.DimShareLinks) {
 		return
 	}
+	opts := shareLinkCreateOpts{
+		ExpiresAt:     expiresAt,
+		Note:          note,
+		AccessKey:     accessKey,
+		AccessKeyHash: accessKeyHash,
+	}
 	switch resourceType {
-	case models.ShareResourceTypeMessage:
-		fail(c, http.StatusBadRequest, "only mailbox and remote_connection sharing is supported")
 	case models.ShareResourceTypeMailbox:
-		h.createMailboxShareLink(c, user, input, expiresAt)
+		h.createMailboxShareLink(c, user, input, opts)
 	case models.ShareResourceTypeRemoteConnection:
-		h.createRemoteConnectionShareLink(c, user, input, expiresAt)
-	default:
-		fail(c, http.StatusBadRequest, "unsupported resource_type")
+		h.createRemoteConnectionShareLink(c, user, input, opts)
 	}
 }
 
-func (h *Handler) createMailboxShareLink(c *gin.Context, user *models.User, input createShareLinkRequest, expiresAt *time.Time) {
+func (h *Handler) createMailboxShareLink(c *gin.Context, user *models.User, input createShareLinkRequest, opts shareLinkCreateOpts) {
 	if input.MailboxID == nil || *input.MailboxID == 0 {
 		fail(c, http.StatusBadRequest, "mailbox_id is required")
 		return
@@ -148,7 +279,7 @@ func (h *Handler) createMailboxShareLink(c *gin.Context, user *models.User, inpu
 		fail(c, http.StatusForbidden, "mailbox access denied")
 		return
 	}
-	link, token, accessKey, err := h.createMailboxShare(mailbox, expiresAt)
+	link, token, accessKey, err := h.createMailboxShareWithOptions(mailbox, opts)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
@@ -162,9 +293,69 @@ func (h *Handler) listShareLinks(c *gin.Context) {
 	if !loggedIn {
 		return
 	}
+	now := time.Now()
 	page := parsePage(c.Query("page"))
 	perPage := parseLimit(c.Query("per_page"), 10, 100)
-	query := h.ownShareLinksForUser(user)
+
+	resourceType := strings.ToLower(strings.TrimSpace(c.Query("resource_type")))
+	switch resourceType {
+	case "", "all", models.ShareResourceTypeMailbox, models.ShareResourceTypeRemoteConnection:
+	default:
+		fail(c, http.StatusBadRequest, "invalid resource_type")
+		return
+	}
+
+	status := strings.ToLower(strings.TrimSpace(c.Query("status")))
+	switch status {
+	case "", "all", "active", "inactive":
+	default:
+		fail(c, http.StatusBadRequest, "invalid status")
+		return
+	}
+
+	query := h.ownShareLinksForUser(user).
+		Joins("LEFT JOIN mailboxes ON mailboxes.id = share_links.mailbox_id").
+		Joins("LEFT JOIN remote_connections ON remote_connections.id = share_links.remote_connection_id")
+
+	if resourceType != "" && resourceType != "all" {
+		query = query.Where("share_links.resource_type = ?", resourceType)
+	}
+	switch status {
+	case "active":
+		query = query.Where("share_links.revoked_at IS NULL AND (share_links.expires_at IS NULL OR share_links.expires_at > ?)", now)
+	case "inactive":
+		query = query.Where("(share_links.revoked_at IS NOT NULL OR (share_links.expires_at IS NOT NULL AND share_links.expires_at <= ?))", now)
+	}
+
+	if search := strings.ToLower(strings.TrimSpace(c.Query("q"))); search != "" {
+		like := likeContainsLiteral(search)
+		if numericID, isID := parsePositiveShareResourceID(search); isID {
+			query = query.Where(
+				"(LOWER(mailboxes.email) LIKE ?"+likeEscapeClause+
+					" OR LOWER(remote_connections.address) LIKE ?"+likeEscapeClause+
+					" OR LOWER(share_links.token_prefix) LIKE ?"+likeEscapeClause+
+					" OR LOWER(share_links.note) LIKE ?"+likeEscapeClause+
+					" OR share_links.mailbox_id = ?"+
+					" OR share_links.remote_connection_id = ?)",
+				like, like, like, like, numericID, numericID,
+			)
+		} else {
+			query = query.Where(
+				"(LOWER(mailboxes.email) LIKE ?"+likeEscapeClause+
+					" OR LOWER(remote_connections.address) LIKE ?"+likeEscapeClause+
+					" OR LOWER(share_links.token_prefix) LIKE ?"+likeEscapeClause+
+					" OR LOWER(share_links.note) LIKE ?"+likeEscapeClause+")",
+				like, like, like, like,
+			)
+		}
+	}
+
+	summary, err := h.shareLinkSummaryForUser(user, now)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -175,7 +366,10 @@ func (h *Handler) listShareLinks(c *gin.Context) {
 		page = totalPages
 	}
 	var links []models.ShareLink
-	if err := query.Order("created_at desc").
+	if err := query.Session(&gorm.Session{}).
+		Preload("Mailbox").
+		Preload("RemoteConnection").
+		Order("share_links.created_at desc, share_links.id desc").
 		Limit(perPage).
 		Offset((page - 1) * perPage).
 		Find(&links).Error; err != nil {
@@ -186,13 +380,536 @@ func (h *Handler) listShareLinks(c *gin.Context) {
 	for _, link := range links {
 		items = append(items, h.shareLinkDTO(c, link, "", ""))
 	}
-	ok(c, paginatedResponse[shareLinkResponseDTO]{
-		Items:      items,
-		Page:       page,
-		PerPage:    perPage,
-		Total:      total,
-		TotalPages: totalPages,
+	ok(c, shareLinkListResponse{
+		paginatedResponse: paginatedResponse[shareLinkResponseDTO]{
+			Items:      items,
+			Page:       page,
+			PerPage:    perPage,
+			Total:      total,
+			TotalPages: totalPages,
+		},
+		Summary: summary,
 	})
+}
+
+func (h *Handler) bulkCreateShareLinks(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	var input bulkCreateShareLinksRequest
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	resourceType := strings.ToLower(strings.TrimSpace(input.ResourceType))
+	if resourceType == "" {
+		resourceType = models.ShareResourceTypeMailbox
+	}
+
+	var targetIDs []uint
+	switch resourceType {
+	case models.ShareResourceTypeMailbox:
+		if len(input.RemoteConnectionIDs) > 0 {
+			fail(c, http.StatusBadRequest, "remote_connection_ids is not allowed when resource_type is mailbox")
+			return
+		}
+		targetIDs = uniqueUints(input.MailboxIDs, shareLinkBulkCreateMaxItems+1)
+		if len(targetIDs) == 0 {
+			fail(c, http.StatusBadRequest, "mailbox_ids required")
+			return
+		}
+		if len(targetIDs) > shareLinkBulkCreateMaxItems {
+			fail(c, http.StatusBadRequest, fmt.Sprintf("mailbox_ids exceed max bulk size of %d", shareLinkBulkCreateMaxItems))
+			return
+		}
+	case models.ShareResourceTypeRemoteConnection:
+		if len(input.MailboxIDs) > 0 {
+			fail(c, http.StatusBadRequest, "mailbox_ids is not allowed when resource_type is remote_connection")
+			return
+		}
+		targetIDs = uniqueUints(input.RemoteConnectionIDs, shareLinkBulkCreateMaxItems+1)
+		if len(targetIDs) == 0 {
+			fail(c, http.StatusBadRequest, "remote_connection_ids required")
+			return
+		}
+		if len(targetIDs) > shareLinkBulkCreateMaxItems {
+			fail(c, http.StatusBadRequest, fmt.Sprintf("remote_connection_ids exceed max bulk size of %d", shareLinkBulkCreateMaxItems))
+			return
+		}
+	default:
+		fail(c, http.StatusBadRequest, "unsupported resource_type")
+		return
+	}
+
+	expiresAt, err := parseShareExpiresAt(input.ExpiresAt, true)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	note, err := normalizeShareNote(input.Note)
+	if err != nil {
+		writeShareInputError(c, err)
+		return
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(input.AccessKeyMode))
+	if mode == "" {
+		mode = shareAccessKeyModeAuto
+	}
+	var sharedPlainKey, sharedKeyHash, sharedKeyCipher string
+	switch mode {
+	case shareAccessKeyModeAuto, shareAccessKeyModeNone:
+	case shareAccessKeyModeCustom:
+		sharedPlainKey, sharedKeyHash, _, err = resolveShareAccessKeyInput(mode, input.AccessKey, shareAccessKeyModeAuto)
+		if err != nil {
+			writeShareInputError(c, err)
+			return
+		}
+		sharedKeyCipher = h.sealShareCopy(sharedPlainKey)
+	default:
+		fail(c, http.StatusBadRequest, "invalid access_key_mode")
+		return
+	}
+
+	type bulkCreateEntry struct {
+		mailbox   *models.Mailbox
+		remote    *models.RemoteConnection
+		link      models.ShareLink
+		token     string
+		accessKey string
+	}
+
+	entries := make([]bulkCreateEntry, 0, len(targetIDs))
+	failed := make([]bulkCreateShareLinkFailure, 0)
+
+	switch resourceType {
+	case models.ShareResourceTypeMailbox:
+		var mailboxes []models.Mailbox
+		if err := h.DB.Scopes(activeMailboxScope).
+			Where("owner_id = ? AND id IN ?", user.ID, targetIDs).
+			Find(&mailboxes).Error; err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		byID := make(map[uint]models.Mailbox, len(mailboxes))
+		for _, mb := range mailboxes {
+			byID[mb.ID] = mb
+		}
+		for _, id := range targetIDs {
+			mb, ok := byID[id]
+			if !ok {
+				failed = append(failed, bulkCreateShareLinkFailure{ID: id, Reason: "mailbox not found"})
+				continue
+			}
+			mbCopy := mb
+			entries = append(entries, bulkCreateEntry{mailbox: &mbCopy})
+		}
+	case models.ShareResourceTypeRemoteConnection:
+		var conns []models.RemoteConnection
+		if err := h.DB.Where("id IN ?", targetIDs).Find(&conns).Error; err != nil {
+			fail(c, http.StatusInternalServerError, "failed to load remote connections")
+			return
+		}
+		byID := make(map[uint]models.RemoteConnection, len(conns))
+		for _, conn := range conns {
+			byID[conn.ID] = conn
+		}
+		for _, id := range targetIDs {
+			conn, ok := byID[id]
+			if !ok {
+				failed = append(failed, bulkCreateShareLinkFailure{ID: id, Reason: "remote connection not found"})
+				continue
+			}
+			access, accessErr := models.AccessContextForConnection(h.DB, user.ID, &conn)
+			if conn.IsPoolAccess() {
+				// 仅对本人或承租人返回池连接不可分享提示，非相关用户按不存在处理避免泄露。
+				if (accessErr == nil && access != nil && access.CanRead()) || conn.OwnerID == user.ID {
+					failed = append(failed, bulkCreateShareLinkFailure{ID: id, Reason: "pool connections cannot be shared"})
+				} else {
+					failed = append(failed, bulkCreateShareLinkFailure{ID: id, Reason: "remote connection not found"})
+				}
+				continue
+			}
+			if accessErr != nil || access == nil || !access.CanManage() {
+				failed = append(failed, bulkCreateShareLinkFailure{ID: id, Reason: "remote connection not found"})
+				continue
+			}
+			connCopy := conn
+			entries = append(entries, bulkCreateEntry{remote: &connCopy})
+		}
+	}
+
+	if len(entries) == 0 {
+		webOK(c, bulkCreateShareLinksResponse{
+			Items:        []shareLinkResponseDTO{},
+			Failed:       failed,
+			CreatedCount: 0,
+			FailedCount:  len(failed),
+		})
+		return
+	}
+
+	// 批量配额一次性前置校验，额度不足整批返回 429，不落半成品。
+	if !quota.IsRoot(user) {
+		eff, err := quota.ResolveDimension(h.DB, user.ID, quota.DimShareLinks)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if eff.Limit > 0 && eff.Remaining < int64(len(entries)) {
+			failQuota(c, &quota.ErrQuotaExhausted{
+				Dimension: quota.DimShareLinks,
+				Used:      eff.Used,
+				Limit:     eff.Limit,
+				ResetAt:   eff.ResetAt,
+			})
+			return
+		}
+	}
+
+	reqCtx := c.Request.Context()
+	if reqCtx.Err() != nil {
+		fail(c, http.StatusRequestTimeout, "request canceled")
+		return
+	}
+
+	buildEntry := func(i int) error {
+		token, prefix, tokenHash, err := newShareToken()
+		if err != nil {
+			return err
+		}
+		var plainKey, keyHash, keyCipher string
+		switch mode {
+		case shareAccessKeyModeAuto:
+			plainKey, keyHash, err = newShareAccessKey()
+			if err != nil {
+				return err
+			}
+			keyCipher = h.sealShareCopy(plainKey)
+		case shareAccessKeyModeCustom:
+			plainKey = sharedPlainKey
+			keyHash = sharedKeyHash
+			keyCipher = sharedKeyCipher
+		case shareAccessKeyModeNone:
+		}
+
+		link := models.ShareLink{
+			OwnerID:         user.ID,
+			TokenHash:       tokenHash,
+			TokenPrefix:     prefix,
+			TokenCipher:     h.sealShareCopy(token),
+			ResourceType:    resourceType,
+			AccessKeyHash:   keyHash,
+			AccessKeyCipher: keyCipher,
+			Note:            note,
+			ExpiresAt:       expiresAt,
+		}
+		if entries[i].mailbox != nil {
+			mbID := entries[i].mailbox.ID
+			link.MailboxID = &mbID
+		}
+		if entries[i].remote != nil {
+			rcID := entries[i].remote.ID
+			link.RemoteConnectionID = &rcID
+		}
+		entries[i].link = link
+		entries[i].token = token
+		entries[i].accessKey = plainKey
+		return nil
+	}
+
+	if mode == shareAccessKeyModeAuto && len(entries) > 1 {
+		// 批量自动提取码需逐条做 bcrypt，采用有界并发 worker 避免单线程长时间阻塞触发 WriteTimeout。
+		workers := min(runtime.NumCPU(), 4)
+		if workers < 1 {
+			workers = 1
+		}
+		if workers > len(entries) {
+			workers = len(entries)
+		}
+
+		workCtx, cancel := context.WithCancel(reqCtx)
+		defer cancel()
+
+		var (
+			nextIdx  atomic.Int64
+			errOnce  sync.Once
+			firstErr error
+			wg       sync.WaitGroup
+		)
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					if workCtx.Err() != nil {
+						return
+					}
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= len(entries) {
+						return
+					}
+					if err := buildEntry(idx); err != nil {
+						errOnce.Do(func() {
+							firstErr = err
+							cancel()
+						})
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		if reqCtx.Err() != nil {
+			fail(c, http.StatusRequestTimeout, "request canceled")
+			return
+		}
+		if firstErr != nil {
+			fail(c, http.StatusInternalServerError, firstErr.Error())
+			return
+		}
+	} else {
+		for i := range entries {
+			if reqCtx.Err() != nil {
+				fail(c, http.StatusRequestTimeout, "request canceled")
+				return
+			}
+			if err := buildEntry(i); err != nil {
+				fail(c, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+	}
+
+	if reqCtx.Err() != nil {
+		fail(c, http.StatusRequestTimeout, "request canceled")
+		return
+	}
+
+	// 落库事务内对非 root 用户加行锁并复核分享链接配额，消除并发请求下的 TOCTOU 竞态。
+	if err := h.DB.WithContext(reqCtx).Transaction(func(tx *gorm.DB) error {
+		if !quota.IsRoot(user) {
+			owner, err := quota.BilledUser(tx, user.ID)
+			if err != nil {
+				return err
+			}
+			if !quota.IsRoot(owner) {
+				eff, err := quota.ResolveDimension(tx, owner.ID, quota.DimShareLinks)
+				if err != nil {
+					return err
+				}
+				if err := quota.CheckRemaining(quota.DimShareLinks, eff.Limit, eff.Used, int64(len(entries)), eff.ResetAt); err != nil {
+					return err
+				}
+			}
+		}
+		for i := range entries {
+			if err := tx.Create(&entries[i].link).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		var exhausted *quota.ErrQuotaExhausted
+		if errors.As(err, &exhausted) {
+			failQuota(c, exhausted)
+			return
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			fail(c, http.StatusRequestTimeout, "request canceled")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	items := make([]shareLinkResponseDTO, 0, len(entries))
+	for i := range entries {
+		entries[i].link.Mailbox = entries[i].mailbox
+		entries[i].link.RemoteConnection = entries[i].remote
+		items = append(items, h.shareLinkDTO(c, entries[i].link, entries[i].token, entries[i].accessKey))
+	}
+	h.audit(
+		"share_link.bulk_create",
+		actor(c),
+		resourceType,
+		fmt.Sprintf("owner_id=%d resource_type=%s created_count=%d failed_count=%d", user.ID, resourceType, len(items), len(failed)),
+	)
+	created(c, bulkCreateShareLinksResponse{
+		Items:        items,
+		Failed:       failed,
+		CreatedCount: len(items),
+		FailedCount:  len(failed),
+	})
+}
+
+func (h *Handler) revealShareLinks(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	if currentAPIKey(c) != nil {
+		fail(c, http.StatusForbidden, "api key auth not allowed for this endpoint")
+		return
+	}
+	var input revealShareLinksRequest
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(input.IDs) == 0 {
+		fail(c, http.StatusBadRequest, "ids required")
+		return
+	}
+	ids := uniqueUints(input.IDs, shareLinkRevealMaxIDs+1)
+	if len(ids) == 0 {
+		fail(c, http.StatusBadRequest, "ids required")
+		return
+	}
+	if len(ids) > shareLinkRevealMaxIDs {
+		fail(c, http.StatusBadRequest, fmt.Sprintf("ids exceed max bulk size of %d", shareLinkRevealMaxIDs))
+		return
+	}
+
+	var links []models.ShareLink
+	if err := h.ownShareLinksForUser(user).
+		Preload("Mailbox").
+		Preload("RemoteConnection").
+		Where("share_links.id IN ?", ids).
+		Find(&links).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	linkByID := make(map[uint]models.ShareLink, len(links))
+	for _, link := range links {
+		linkByID[link.ID] = link
+	}
+
+	items := make([]revealedShareLinkDTO, 0, len(links))
+	unrecoverableCount := 0
+	for _, id := range ids {
+		link, exists := linkByID[id]
+		if !exists {
+			continue
+		}
+		dto := revealedShareLinkDTO{
+			ID:                 link.ID,
+			ResourceType:       link.ResourceType,
+			MailboxID:          link.MailboxID,
+			RemoteConnectionID: link.RemoteConnectionID,
+			Note:               link.Note,
+			TokenPrefix:        link.TokenPrefix,
+			KeySet:             strings.TrimSpace(link.AccessKeyHash) != "",
+			ExpiresAt:          link.ExpiresAt,
+		}
+		if link.Mailbox != nil && link.Mailbox.ID != 0 {
+			dto.MailboxEmail = link.Mailbox.Email
+		}
+		if link.RemoteConnection != nil && link.RemoteConnection.ID != 0 {
+			dto.RemoteConnectionAddr = link.RemoteConnection.Address
+		}
+		token, accessKey, recoverable := h.openShareLinkCopy(link)
+		if recoverable {
+			dto.Recoverable = true
+			dto.ShareURL = h.shareWebURL(c, token)
+			if accessKey != "" {
+				dto.AccessKey = accessKey
+				dto.AccessURL = shareAccessURL(dto.ShareURL, accessKey)
+			}
+		} else {
+			dto.Recoverable = false
+			unrecoverableCount++
+		}
+		items = append(items, dto)
+	}
+
+	h.audit("share_link.reveal", actor(c), "ids", fmt.Sprintf("owner_id=%d count=%d", user.ID, len(items)))
+	webOK(c, revealShareLinksResponse{
+		Items:              items,
+		UnrecoverableCount: unrecoverableCount,
+	})
+}
+
+func (h *Handler) bulkDeleteShareLinks(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	var input bulkDeleteShareLinksRequest
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	if input.InactiveOnly {
+		now := time.Now()
+		var deleted int64
+		err := h.DB.Transaction(func(tx *gorm.DB) error {
+			var ids []uint
+			if err := tx.Model(&models.ShareLink{}).
+				Where("share_links.deleted_at IS NULL AND share_links.owner_id = ?", user.ID).
+				Where("(share_links.revoked_at IS NOT NULL OR (share_links.expires_at IS NOT NULL AND share_links.expires_at <= ?))", now).
+				Pluck("share_links.id", &ids).Error; err != nil {
+				return err
+			}
+			if len(ids) == 0 {
+				return nil
+			}
+			var delErr error
+			deleted, delErr = deleteShareLinksByIDsTx(tx, user.ID, ids)
+			return delErr
+		})
+		if err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if deleted > 0 {
+			h.audit("share_link.bulk_delete", actor(c), "inactive_only", fmt.Sprintf("owner_id=%d mode=inactive_only deleted=%d", user.ID, deleted))
+		}
+		webOK(c, bulkDeleteShareLinksResponse{Deleted: deleted})
+		return
+	}
+
+	if len(input.IDs) == 0 {
+		fail(c, http.StatusBadRequest, "ids required")
+		return
+	}
+	// 先去重并截断校验上限，避免超大重复列表导致无谓内存分配。
+	ids := uniqueUints(input.IDs, shareLinkBulkDeleteMaxIDs+1)
+	if len(ids) == 0 {
+		fail(c, http.StatusBadRequest, "ids required")
+		return
+	}
+	if len(ids) > shareLinkBulkDeleteMaxIDs {
+		fail(c, http.StatusBadRequest, fmt.Sprintf("ids exceed max bulk size of %d", shareLinkBulkDeleteMaxIDs))
+		return
+	}
+
+	var deleted int64
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var ownedIDs []uint
+		if err := tx.Model(&models.ShareLink{}).
+			Where("share_links.deleted_at IS NULL AND share_links.owner_id = ? AND share_links.id IN ?", user.ID, ids).
+			Pluck("share_links.id", &ownedIDs).Error; err != nil {
+			return err
+		}
+		if len(ownedIDs) == 0 {
+			return nil
+		}
+		var delErr error
+		deleted, delErr = deleteShareLinksByIDsTx(tx, user.ID, ownedIDs)
+		return delErr
+	})
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if deleted > 0 {
+		h.audit("share_link.bulk_delete", actor(c), "ids", fmt.Sprintf("owner_id=%d mode=ids deleted=%d", user.ID, deleted))
+	}
+	webOK(c, bulkDeleteShareLinksResponse{Deleted: deleted})
 }
 
 func (h *Handler) getShareLink(c *gin.Context) {
@@ -230,6 +947,38 @@ func (h *Handler) patchShareLink(c *gin.Context) {
 		}
 		updates["expires_at"] = expiresAt
 	}
+	if input.Note != nil {
+		note, err := normalizeShareNote(*input.Note)
+		if err != nil {
+			writeShareInputError(c, err)
+			return
+		}
+		updates["note"] = note
+	}
+	newAccessKey := ""
+	if input.AccessKeyMode != nil && strings.TrimSpace(*input.AccessKeyMode) != "" {
+		if link.ResourceType != models.ShareResourceTypeMailbox && link.ResourceType != models.ShareResourceTypeRemoteConnection {
+			fail(c, http.StatusBadRequest, "share key is only supported for mailbox and remote_connection shares")
+			return
+		}
+		customKey := ""
+		if input.AccessKey != nil {
+			customKey = *input.AccessKey
+		}
+		plainKey, keyHash, resolvedMode, err := resolveShareAccessKeyInput(*input.AccessKeyMode, customKey, "")
+		if err != nil {
+			writeShareInputError(c, err)
+			return
+		}
+		if resolvedMode == shareAccessKeyModeNone {
+			updates["access_key_hash"] = ""
+			updates["access_key_cipher"] = ""
+		} else {
+			updates["access_key_hash"] = keyHash
+			updates["access_key_cipher"] = h.sealShareCopy(plainKey)
+			newAccessKey = plainKey
+		}
+	}
 	if len(updates) > 0 {
 		if err := h.DB.Model(link).Updates(updates).Error; err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
@@ -240,7 +989,7 @@ func (h *Handler) patchShareLink(c *gin.Context) {
 			return
 		}
 	}
-	webOK(c, h.shareLinkDTO(c, *link, "", ""))
+	webOK(c, h.shareLinkDTO(c, *link, "", newAccessKey))
 }
 
 func (h *Handler) deleteShareLink(c *gin.Context) {
@@ -293,12 +1042,15 @@ func (h *Handler) rotateShareLinkToken(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	tokenCipher := h.sealShareCopy(token)
 	updates := map[string]any{
 		"token_hash":   tokenHash,
 		"token_prefix": prefix,
+		"token_cipher": tokenCipher,
 	}
 	accessKey := ""
-	if link.ResourceType == models.ShareResourceTypeMailbox || link.ResourceType == models.ShareResourceTypeRemoteConnection {
+	// 原链接设有提取码时同步轮换 8 位随机码；免提取码链接保持免提取码，不意外加锁。
+	if (link.ResourceType == models.ShareResourceTypeMailbox || link.ResourceType == models.ShareResourceTypeRemoteConnection) && strings.TrimSpace(link.AccessKeyHash) != "" {
 		var accessKeyHash string
 		accessKey, accessKeyHash, err = newShareAccessKey()
 		if err != nil {
@@ -306,6 +1058,7 @@ func (h *Handler) rotateShareLinkToken(c *gin.Context) {
 			return
 		}
 		updates["access_key_hash"] = accessKeyHash
+		updates["access_key_cipher"] = h.sealShareCopy(accessKey)
 	}
 	if err := h.DB.Model(link).Updates(updates).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -313,8 +1066,12 @@ func (h *Handler) rotateShareLinkToken(c *gin.Context) {
 	}
 	link.TokenHash = tokenHash
 	link.TokenPrefix = prefix
+	link.TokenCipher = tokenCipher
 	if value, ok := updates["access_key_hash"].(string); ok {
 		link.AccessKeyHash = value
+	}
+	if value, ok := updates["access_key_cipher"].(string); ok {
+		link.AccessKeyCipher = value
 	}
 	webOK(c, h.shareLinkDTO(c, *link, token, accessKey))
 }
@@ -337,11 +1094,16 @@ func (h *Handler) rotateShareLinkKey(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := h.DB.Model(link).Update("access_key_hash", accessKeyHash).Error; err != nil {
+	accessKeyCipher := h.sealShareCopy(accessKey)
+	if err := h.DB.Model(link).Updates(map[string]any{
+		"access_key_hash":   accessKeyHash,
+		"access_key_cipher": accessKeyCipher,
+	}).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	link.AccessKeyHash = accessKeyHash
+	link.AccessKeyCipher = accessKeyCipher
 	webOK(c, h.shareLinkDTO(c, *link, "", accessKey))
 }
 
@@ -609,16 +1371,56 @@ func (h *Handler) getSharedMailboxMessage(c *gin.Context) {
 }
 
 func (h *Handler) ownShareLinksForUser(user *models.User) *gorm.DB {
-	query := h.DB.Model(&models.ShareLink{}).Preload("Mailbox").Preload("RemoteConnection")
+	query := h.DB.Model(&models.ShareLink{}).Where("share_links.deleted_at IS NULL")
 	if user == nil {
 		return query.Where("1 = 0")
 	}
-	return query.Where("owner_id = ?", user.ID)
+	return query.Where("share_links.owner_id = ?", user.ID)
+}
+
+// shareLinkSummaryForUser 统计用户全部自有分享链接的汇总计数（兼容 SQLite 与 PostgreSQL）。
+func (h *Handler) shareLinkSummaryForUser(user *models.User, now time.Time) (shareLinkSummaryDTO, error) {
+	var summary shareLinkSummaryDTO
+	err := h.ownShareLinksForUser(user).
+		Select(
+			"COUNT(*) AS total, "+
+				"COALESCE(SUM(CASE WHEN share_links.revoked_at IS NULL AND (share_links.expires_at IS NULL OR share_links.expires_at > ?) THEN 1 ELSE 0 END), 0) AS active, "+
+				"COALESCE(SUM(CASE WHEN share_links.revoked_at IS NOT NULL OR (share_links.expires_at IS NOT NULL AND share_links.expires_at <= ?) THEN 1 ELSE 0 END), 0) AS inactive, "+
+				"COALESCE(SUM(share_links.access_count), 0) AS total_accesses, "+
+				"COALESCE(SUM(CASE WHEN share_links.access_key_hash IS NOT NULL AND share_links.access_key_hash <> '' THEN 1 ELSE 0 END), 0) AS key_set",
+			now, now,
+		).
+		Scan(&summary).Error
+	if err != nil {
+		return shareLinkSummaryDTO{}, err
+	}
+	return summary, nil
+}
+
+// parsePositiveShareResourceID 判断关键词是否为正整数资源 ID（纯 ASCII 数字且大于 0）。
+func parsePositiveShareResourceID(value string) (int64, bool) {
+	if value == "" {
+		return 0, false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return 0, false
+		}
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || parsed <= 0 {
+		return 0, false
+	}
+	return parsed, true
 }
 
 func (h *Handler) findOwnShareLinkForUser(c *gin.Context, user *models.User) (*models.ShareLink, bool) {
 	var link models.ShareLink
-	err := h.ownShareLinksForUser(user).Where("id = ?", c.Param("id")).First(&link).Error
+	err := h.ownShareLinksForUser(user).
+		Preload("Mailbox").
+		Preload("RemoteConnection").
+		Where("share_links.id = ?", c.Param("id")).
+		First(&link).Error
 	if err == nil {
 		return &link, true
 	}
@@ -642,8 +1444,9 @@ func (h *Handler) adminShareLinksQuery(c *gin.Context) *gorm.DB {
 			"LOWER(users.email) LIKE ?"+likeEscapeClause+
 				" OR LOWER(mailboxes.email) LIKE ?"+likeEscapeClause+
 				" OR LOWER(remote_connections.address) LIKE ?"+likeEscapeClause+
-				" OR LOWER(share_links.token_prefix) LIKE ?"+likeEscapeClause,
-			like, like, like, like,
+				" OR LOWER(share_links.token_prefix) LIKE ?"+likeEscapeClause+
+				" OR LOWER(share_links.note) LIKE ?"+likeEscapeClause,
+			like, like, like, like, like,
 		)
 	}
 
@@ -715,6 +1518,14 @@ func (h *Handler) writeSharedMailboxMetadata(c *gin.Context, link *models.ShareL
 	if !ok {
 		return
 	}
+	if strings.TrimSpace(link.AccessKeyHash) == "" {
+		if err := h.recordShareAccess(c, link, true, ""); err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		publicOK(c, h.sharedMailboxDTO(link, mailbox))
+		return
+	}
 	key := strings.TrimSpace(c.Query("key"))
 	if key == "" {
 		if requireKey {
@@ -757,6 +1568,9 @@ func (h *Handler) resolveMailboxShareWithKey(c *gin.Context) (*models.ShareLink,
 	mailbox, ok := h.sharedMailboxForLink(c, link)
 	if !ok {
 		return nil, models.Mailbox{}, false
+	}
+	if strings.TrimSpace(link.AccessKeyHash) == "" {
+		return link, mailbox, true
 	}
 	key := strings.TrimSpace(c.Query("key"))
 	if key == "" {
@@ -862,13 +1676,16 @@ func shareLinkRemoteConnectionSummary(conn *models.RemoteConnection) *shareLinkR
 }
 
 func (h *Handler) shareLinkDTO(c *gin.Context, link models.ShareLink, token, accessKey string) shareLinkResponseDTO {
+	_, _, canCopy := h.openShareLinkCopy(link)
 	base := ShareLinkDTO{
 		ID:                 link.ID,
 		ResourceType:       link.ResourceType,
 		MailboxID:          link.MailboxID,
 		RemoteConnectionID: link.RemoteConnectionID,
 		TokenPrefix:        link.TokenPrefix,
-		KeySet:             link.AccessKeyHash != "",
+		KeySet:             strings.TrimSpace(link.AccessKeyHash) != "",
+		Note:               link.Note,
+		CanCopy:            canCopy,
 		ExpiresAt:          link.ExpiresAt,
 		RevokedAt:          link.RevokedAt,
 		AccessCount:        link.AccessCount,
@@ -907,7 +1724,8 @@ func (h *Handler) adminShareLinkDTO(c *gin.Context, link models.ShareLink) admin
 		ResourceType:   link.ResourceType,
 		MailboxID:      link.MailboxID,
 		TokenPrefix:    link.TokenPrefix,
-		KeySet:         link.AccessKeyHash != "",
+		KeySet:         strings.TrimSpace(link.AccessKeyHash) != "",
+		Note:           link.Note,
 		ExpiresAt:      link.ExpiresAt,
 		RevokedAt:      link.RevokedAt,
 		AccessCount:    link.AccessCount,
@@ -975,28 +1793,61 @@ func (h *Handler) deleteShareLinkWithLogs(link *models.ShareLink) error {
 	})
 }
 
-func (h *Handler) createMailboxShare(mailbox models.Mailbox, expiresAt *time.Time) (*models.ShareLink, string, string, error) {
-	token, prefix, tokenHash, err := newShareToken()
-	if err != nil {
-		return nil, "", "", err
+// deleteShareLinksByIDsTx 在事务内按批次先删访问日志再删指定用户的分享链接，避免触发 SQL 参数上限。
+func deleteShareLinksByIDsTx(tx *gorm.DB, ownerID uint, ids []uint) (int64, error) {
+	const chunkSize = 200
+	var deleted int64
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		batch := ids[start:end]
+		if err := tx.Where("share_link_id IN ?", batch).Delete(&models.ShareLinkAccessLog{}).Error; err != nil {
+			return 0, err
+		}
+		res := tx.Where("owner_id = ? AND id IN ?", ownerID, batch).Delete(&models.ShareLink{})
+		if res.Error != nil {
+			return 0, res.Error
+		}
+		deleted += res.RowsAffected
 	}
+	return deleted, nil
+}
+
+func (h *Handler) createMailboxShare(mailbox models.Mailbox, expiresAt *time.Time) (*models.ShareLink, string, string, error) {
 	accessKey, accessKeyHash, err := newShareAccessKey()
 	if err != nil {
 		return nil, "", "", err
 	}
-	link := models.ShareLink{
-		OwnerID:       mailbox.OwnerID,
-		TokenHash:     tokenHash,
-		TokenPrefix:   prefix,
-		ResourceType:  models.ShareResourceTypeMailbox,
-		MailboxID:     &mailbox.ID,
-		AccessKeyHash: accessKeyHash,
+	return h.createMailboxShareWithOptions(mailbox, shareLinkCreateOpts{
 		ExpiresAt:     expiresAt,
+		AccessKey:     accessKey,
+		AccessKeyHash: accessKeyHash,
+	})
+}
+
+func (h *Handler) createMailboxShareWithOptions(mailbox models.Mailbox, opts shareLinkCreateOpts) (*models.ShareLink, string, string, error) {
+	token, prefix, tokenHash, err := newShareToken()
+	if err != nil {
+		return nil, "", "", err
+	}
+	link := models.ShareLink{
+		OwnerID:         mailbox.OwnerID,
+		TokenHash:       tokenHash,
+		TokenPrefix:     prefix,
+		TokenCipher:     h.sealShareCopy(token),
+		ResourceType:    models.ShareResourceTypeMailbox,
+		MailboxID:       &mailbox.ID,
+		AccessKeyHash:   opts.AccessKeyHash,
+		AccessKeyCipher: h.sealShareCopy(opts.AccessKey),
+		Note:            opts.Note,
+		ExpiresAt:       opts.ExpiresAt,
 	}
 	if err := h.DB.Create(&link).Error; err != nil {
 		return nil, "", "", err
 	}
-	return &link, token, accessKey, nil
+	return &link, token, opts.AccessKey, nil
 }
 
 func newShareToken() (plain, prefix, hash string, err error) {
@@ -1006,24 +1857,115 @@ func newShareToken() (plain, prefix, hash string, err error) {
 	}
 	plain = "share-jovemail-" + random
 	prefix = shareTokenPrefix(plain)
-	hash, err = auth.HashSecret(plain)
-	if err != nil {
-		return "", "", "", err
-	}
+	hash = auth.HashToken(plain)
 	return plain, prefix, hash, nil
 }
 
 func newShareAccessKey() (plain, hash string, err error) {
-	random, err := randomURLToken(32)
-	if err != nil {
+	buf := make([]byte, shareAccessKeyLength)
+	if _, err = rand.Read(buf); err != nil {
 		return "", "", err
 	}
-	plain = "sharekey-jovemail-" + random
+	chars := make([]byte, shareAccessKeyLength)
+	for i, b := range buf {
+		chars[i] = shareAccessKeyAlphabet[int(b)%len(shareAccessKeyAlphabet)]
+	}
+	plain = string(chars)
 	hash, err = auth.HashSecret(plain)
 	if err != nil {
 		return "", "", err
 	}
 	return plain, hash, nil
+}
+
+func resolveShareAccessKeyInput(mode, customKey string, defaultMode string) (plain, hash, resolvedMode string, err error) {
+	resolvedMode = strings.ToLower(strings.TrimSpace(mode))
+	if resolvedMode == "" {
+		resolvedMode = strings.ToLower(strings.TrimSpace(defaultMode))
+	}
+	switch resolvedMode {
+	case shareAccessKeyModeAuto:
+		plain, hash, err = newShareAccessKey()
+		if err != nil {
+			return "", "", "", err
+		}
+		return plain, hash, shareAccessKeyModeAuto, nil
+	case shareAccessKeyModeNone:
+		return "", "", shareAccessKeyModeNone, nil
+	case shareAccessKeyModeCustom:
+		trimmed := strings.TrimSpace(customKey)
+		runeLen := utf8.RuneCountInString(trimmed)
+		if runeLen < shareAccessKeyMinLength || runeLen > shareAccessKeyMaxLength {
+			return "", "", "", httpStatusError{Status: http.StatusBadRequest, Message: "access_key must be 4 to 32 non-whitespace characters"}
+		}
+		for _, r := range trimmed {
+			if unicode.IsSpace(r) || unicode.IsControl(r) {
+				return "", "", "", httpStatusError{Status: http.StatusBadRequest, Message: "access_key must be 4 to 32 non-whitespace characters"}
+			}
+		}
+		// bcrypt 最大仅接受 72 字节输入；多字节 UTF-8 字符需显式拦截，避免触发 500。
+		if len(trimmed) > shareAccessKeyMaxBytes {
+			return "", "", "", httpStatusError{Status: http.StatusBadRequest, Message: "access_key must be at most 72 bytes"}
+		}
+		hash, err = auth.HashSecret(trimmed)
+		if err != nil {
+			return "", "", "", err
+		}
+		return trimmed, hash, shareAccessKeyModeCustom, nil
+	default:
+		return "", "", "", httpStatusError{Status: http.StatusBadRequest, Message: "invalid access_key_mode"}
+	}
+}
+
+func normalizeShareNote(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(trimmed) > shareNoteMaxRunes {
+		return "", httpStatusError{Status: http.StatusBadRequest, Message: "note must be at most 100 characters"}
+	}
+	return trimmed, nil
+}
+
+func writeShareInputError(c *gin.Context, err error) {
+	var httpErr httpStatusError
+	if errors.As(err, &httpErr) {
+		fail(c, httpErr.Status, httpErr.Message)
+		return
+	}
+	fail(c, http.StatusInternalServerError, err.Error())
+}
+
+// sealShareCopy 加密保存分享 token/提取码副本；未配置密钥且非开发模式时安全降级为空字符串，不阻断创建。
+func (h *Handler) sealShareCopy(plain string) string {
+	plain = strings.TrimSpace(plain)
+	if plain == "" {
+		return ""
+	}
+	sealed, err := h.sealSecret(plain)
+	if err != nil {
+		return ""
+	}
+	return sealed
+}
+
+func (h *Handler) openShareCopy(cipher string) string {
+	if strings.TrimSpace(cipher) == "" {
+		return ""
+	}
+	return h.openSecret(cipher)
+}
+
+func (h *Handler) openShareLinkCopy(link models.ShareLink) (token, accessKey string, recoverable bool) {
+	token = h.openShareCopy(link.TokenCipher)
+	if token == "" {
+		return "", "", false
+	}
+	if strings.TrimSpace(link.AccessKeyHash) != "" {
+		accessKey = h.openShareCopy(link.AccessKeyCipher)
+		if accessKey == "" {
+			return "", "", false
+		}
+	}
+	return token, accessKey, true
 }
 
 func shareTokenPrefix(token string) string {

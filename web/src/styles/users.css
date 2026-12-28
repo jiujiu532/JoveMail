@@ -150,7 +150,7 @@
 }
 
 .users-email-cell {
-  max-width: min(22rem, 42vw);
+  max-width: min(18rem, 36vw);
 }
 
 .users-plan-cell {
@@ -287,5 +287,71 @@
 
   .users-api-keys-heading {
     flex-wrap: wrap;
+  }
+}
+
+/* 额度设置 5 项规范网格：宽屏 3 列（上排 3 项 + 下排 1 项与跨 2 列文案框齐平），中屏 2 列，窄屏单列 */
+.users-admin-page .quota-settings-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.users-admin-page .quota-setting-tile-wide {
+  grid-column: span 2;
+  flex-wrap: nowrap;
+}
+
+.users-admin-page .quota-setting-tile-label {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.users-admin-page .quota-setting-tile-label label {
+  white-space: nowrap;
+}
+
+/* 收敛用户表列内边距与操作按钮间距，保证 1440px 视口 9 列完整展开且粘滞操作列不遮挡总用量 */
+.users-table-panel .data-table th,
+.users-table-panel .data-table td {
+  padding-inline: 0.65rem;
+}
+
+.users-table-panel .data-table .table-actions {
+  gap: 0.25rem;
+}
+
+.users-table-panel .data-table .table-actions .btn-ghost {
+  padding-inline: 0.48rem;
+  font-size: 0.8125rem;
+}
+
+@media (max-width: 1120px) {
+  .users-admin-page .quota-settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .users-admin-page .quota-setting-tile-wide {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 759px) {
+  .users-admin-page .quota-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .users-admin-page .quota-setting-tile-wide {
+    grid-column: auto;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .users-admin-page .quota-setting-tile-label {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .users-admin-page .quota-setting-tile-label label {
+    white-space: normal;
   }
 }

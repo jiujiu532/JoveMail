@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import type { UseMutationOptions } from '@tanstack/react-query';
 import type {
   AdminDomainHealth,
@@ -39,6 +39,7 @@ export function useAdminTimeseriesQuery(range: DateRangeValue) {
   return useQuery({
     queryKey: queryKeys.admin.timeseries(cacheKey),
     queryFn: () => fetchAdminTimeseries(range),
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000
   });
@@ -48,6 +49,7 @@ export function useAdminDomainHealthQuery(filters: DomainHealthFilters, search: 
   return useQuery({
     queryKey: queryKeys.admin.domainHealth(page, perPage, search, filters),
     queryFn: () => fetchAdminDomainHealth(filters, search, page, perPage),
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000
   });
@@ -57,6 +59,7 @@ export function useAdminQuotaAlertsQuery(page: number, perPage: number) {
   return useQuery({
     queryKey: queryKeys.admin.quotaAlerts(page, perPage),
     queryFn: () => fetchAdminQuotaAlerts(page, perPage),
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000
   });
@@ -76,6 +79,7 @@ export function useDomainCheckRunsQuery(page: number, perPage: number) {
   return useQuery({
     queryKey: queryKeys.admin.domainCheckRuns(page, perPage),
     queryFn: () => fetchDomainCheckRuns(page, perPage),
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,
     refetchInterval: (query) => query.state.data?.runs?.some((run: DomainCheckRun) => run.status === 'running') ? 5000 : false

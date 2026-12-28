@@ -119,7 +119,7 @@ describe('Console page lifetime', () => {
     expect(workspace().querySelector('#billing')).not.toBeNull();
     await render('users', 'admin');
     expect(container.querySelectorAll('.console-hub-header')).toHaveLength(1);
-    expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('用户与额度');
+    expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('用户管理');
     await render('billing', 'admin');
     await render('dashboard', 'admin');
     expect(container.querySelector('.console-hub-header')).toBeNull();
@@ -151,7 +151,7 @@ describe('Console page lifetime', () => {
     expect(pages()).toHaveLength(1);
     expect(workspace().querySelector('button')?.id).toBe(role === 'admin' ? 'users' : 'dashboard');
     expect(container.querySelector('.console-hub-header h1')?.textContent).toBe(
-      role === 'admin' ? '用户与额度' : undefined
+      role === 'admin' ? '用户管理' : undefined
     );
     expect(useAppStore.getState().page).toBe(role === 'admin' ? 'users' : 'dashboard');
     expect(workspace().querySelector<HTMLElement>('.page-transition-wrapper')?.style.opacity).not.toBe('0');

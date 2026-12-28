@@ -115,19 +115,26 @@ export function DataTable({
     .filter(({ column }) => !hiddenColumnSet.has(column.key));
   const visibleColumnCount = Math.max(visibleColumns.length, 1);
   const state = error ? 'error' : loading ? 'loading' : null;
+  const isEmptyData = !state && visibleColumns.length > 0 && rows.length === 0;
+  const isNonDataBody = visibleColumns.length === 0 || state === 'error' || isEmptyData;
   const mobileListRole = state === 'loading' || (!state && rows.length > 0) ? 'list' : undefined;
   const lastColumn = visibleColumns[visibleColumns.length - 1]?.column;
-  const shouldStickLastColumn = visibleColumns.length > 0 && (stickyLastColumn || (stickyActions && Boolean(lastColumn && isActionColumn(lastColumn))));
+  const shouldStickLastColumn =
+    !isNonDataBody &&
+    visibleColumns.length > 0 &&
+    (stickyLastColumn || (stickyActions && Boolean(lastColumn && isActionColumn(lastColumn))));
   const shellClassName = [
     'table-wrap',
     'data-table-shell',
-    shouldStickLastColumn ? 'data-table-shell-sticky-last' : ''
+    shouldStickLastColumn ? 'data-table-shell-sticky-last' : '',
+    isNonDataBody ? 'data-table-shell-empty' : ''
   ].filter(Boolean).join(' ');
   const tableClassName = [
     'data-table',
     `data-table-${density}`,
     stickyHeader ? 'data-table-sticky' : '',
     shouldStickLastColumn ? 'data-table-sticky-last' : '',
+    isNonDataBody ? 'data-table-empty' : '',
     visibleColumns.length === 0 ? 'data-table-all-hidden' : '',
     className || ''
   ].filter(Boolean).join(' ');
@@ -183,7 +190,7 @@ export function DataTable({
                   data-sortable={column.sortable ? 'true' : undefined}
                   data-sort-state={columnSortDirection || undefined}
                   aria-sort={ariaSortValue(column, columnSortDirection)}
-                  style={columnStyle(column)}
+                  style={columnStyle(column, isNonDataBody)}
                   scope="col"
                 >
                   {renderHeader(column, columnSortDirection, onSortChange, text)}
@@ -194,41 +201,46 @@ export function DataTable({
             )}
           </tr>
         </thead>
-        <tbody>
-          {visibleColumns.length === 0 ? (
-            <tr>
-              <td className="table-empty data-table-hidden-empty" colSpan={visibleColumnCount}>{renderHiddenState()}</td>
-            </tr>
-          ) : state === 'loading' ? (
-            renderLoadingRows(visibleColumns, visibleColumnCount, loadingRowCount, loadingLabel ?? text.common.loading)
-          ) : state === 'error' ? (
-            <tr>
-              <td className="table-empty data-table-state-cell" colSpan={visibleColumnCount}>
-                {renderErrorState({
+        {!isNonDataBody ? (
+          <tbody>
+            {state === 'loading'
+              ? renderLoadingRows(visibleColumns, visibleColumnCount, loadingRowCount, loadingLabel ?? text.common.loading)
+              : rows.map((row) => (
+                <tr
+                  key={row.key}
+                  className={row.className}
+                  data-row-key={String(row.key)}
+                  data-selected={row.selected ? 'true' : undefined}
+                >
+                  {renderRowCells(row, visibleColumns)}
+                </tr>
+              ))}
+          </tbody>
+        ) : null}
+      </table>
+      {/* 空态 / 错误态 / 全列隐藏态使用独立居中的弹性舞台，避免受宽表横向滚动宽度偏移或被粘滞操作列遮挡表头 */}
+      {isNonDataBody ? (
+        <div
+          className={[
+            'table-empty',
+            'data-table-empty-stage',
+            density === 'compact' ? 'data-table-empty-stage-compact' : '',
+            visibleColumns.length === 0 ? 'data-table-hidden-empty' : '',
+            state === 'error' ? 'data-table-state-cell' : ''
+          ].filter(Boolean).join(' ')}
+        >
+          {visibleColumns.length === 0
+            ? renderHiddenState()
+            : state === 'error'
+              ? renderErrorState({
                   label: errorLabel ?? '-',
                   retryLabel: retryLabel ?? text.common.retry,
                   onRetry,
                   retryPending
-                })}
-              </td>
-            </tr>
-          ) : rows.length > 0 ? (
-            rows.map((row) => (
-              <tr
-                key={row.key}
-                className={row.className}
-                data-selected={row.selected ? 'true' : undefined}
-              >
-                {renderRowCells(row, visibleColumns)}
-              </tr>
-            ))
-          ) : (
-            <tr>
-              <td className="table-empty" colSpan={visibleColumnCount}>{resolvedEmptyContent}</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+                })
+              : resolvedEmptyContent}
+        </div>
+      ) : null}
       <div className="data-table-mobile-list" aria-label={ariaLabel} role={mobileListRole}>
         {renderMobileRows({
           rows,
@@ -411,6 +423,7 @@ function renderMobileCard(
     return (
       <article
         className={['data-table-mobile-card', 'data-table-mobile-card-span', row.className || ''].filter(Boolean).join(' ')}
+        data-row-key={String(row.key)}
         data-selected={row.selected ? 'true' : undefined}
         key={row.key}
         role="listitem"
@@ -435,6 +448,7 @@ function renderMobileCard(
   return (
     <article
       className={['data-table-mobile-card', row.className || ''].filter(Boolean).join(' ')}
+      data-row-key={String(row.key)}
       data-selected={row.selected ? 'true' : undefined}
       key={row.key}
       role="listitem"
@@ -532,8 +546,14 @@ function normalizeCell(cell: ReactNode | DataTableCell | undefined): DataTableCe
   return { content: cell ?? '' };
 }
 
-function columnStyle(column: DataTableColumn): CSSProperties | undefined {
+function columnStyle(column: DataTableColumn, compactForEmpty = false): CSSProperties | undefined {
   const isAction = isActionColumn(column);
+  if (compactForEmpty) {
+    // 空态下仅保留窄勾选列与操作列紧致宽度，去掉宽列 minWidth，避免表头溢出和横向滚动条
+    if (column.key === 'select' && column.width) return { width: column.width };
+    if (isAction) return { width: '1%' };
+    return undefined;
+  }
   if (!column.width && !column.minWidth && !isAction) return undefined;
   return {
     width: column.width || (isAction ? '1%' : undefined),

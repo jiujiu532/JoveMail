@@ -76,6 +76,8 @@ type ShareLinkDTO struct {
 	ShareURL             string     `json:"share_url,omitempty"`
 	AccessURL            string     `json:"access_url,omitempty"`
 	KeySet               bool       `json:"key_set"`
+	Note                 string     `json:"note,omitempty"`
+	CanCopy              bool       `json:"can_copy"`
 	ExpiresAt            *time.Time `json:"expires_at,omitempty"`
 	RevokedAt            *time.Time `json:"revoked_at,omitempty"`
 	AccessCount          int64      `json:"access_count"`
@@ -90,6 +92,7 @@ type AdminShareLinkDTO struct {
 	MailboxID      *uint      `json:"mailbox_id,omitempty"`
 	TokenPrefix    string     `json:"token_prefix"`
 	KeySet         bool       `json:"key_set"`
+	Note           string     `json:"note,omitempty"`
 	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
 	AccessCount    int64      `json:"access_count"`

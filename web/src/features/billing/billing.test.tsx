@@ -11,7 +11,15 @@ import { AdminPlansPage } from '../admin/pages/AdminPlansPage';
 import { ApiKeysFeature } from '../api-keys';
 import { apiKeyMailboxStatsQueryKey, apiKeysQueryKey } from '../api-keys/queries';
 import { keyDraft, keyPolicy } from '../api-keys/keyPolicy';
-import { parseCents, wholeNumber, yuan, type BillingPlan } from './contracts';
+import {
+  parseCents,
+  wholeNumber,
+  yuan,
+  type BillingPlan,
+  type BillingTimelineItem,
+  type BillingTimelinePage,
+  type BillingTimelineSummary
+} from './contracts';
 import { effectiveTier, reducedBenefits } from './planBenefits';
 
 const user = {
@@ -35,6 +43,121 @@ const settings = {
   api_pack_cents: 150, api_pack_calls: 200, topup_cents: 500, updated_at: user.created_at
 };
 const page = <T,>(items: T[]) => ({ items, total: items.length, page: 1, per_page: 10, total_pages: 1 });
+const timelinePage = (
+  items: BillingTimelineItem[],
+  summary: Partial<BillingTimelineSummary> = {}
+): BillingTimelinePage => ({
+  ...page(items),
+  summary: {
+    total: items.length,
+    pending_action: items.filter(item => item.status === 'pending' || item.status === 'manual_review').length,
+    credit_count: items.filter(item => item.delta_cents > 0 || item.delta_calls > 0).length,
+    debit_count: items.filter(item => item.delta_cents < 0 || item.delta_calls < 0).length,
+    api_calls_total: items.reduce((acc, item) => acc + (item.call_count || 0), 0),
+    ...summary
+  }
+});
+const pendingManualOrderItem: BillingTimelineItem = {
+  id: 'order:47',
+  record_type: 'order',
+  category: 'orders',
+  reason: 'plan_order',
+  status: 'pending',
+  amount_cents: 995,
+  delta_cents: 0,
+  delta_calls: 0,
+  call_count: 0,
+  order_id: 47,
+  order_no: 'JM-test47',
+  order_kind: 'plan',
+  plan_id: 3,
+  plan_name: 'Plus',
+  duration: 'monthly',
+  provider: 'manual',
+  expire_at: '2099-01-01T00:00:00Z',
+  created_at: user.created_at
+};
+const autoExchangeItem: BillingTimelineItem = {
+  id: 'ledger:1',
+  record_type: 'ledger',
+  category: 'wallet',
+  reason: 'auto_exchange',
+  status: 'completed',
+  amount_cents: 0,
+  delta_cents: -150,
+  delta_calls: 200,
+  call_count: 0,
+  api_key_id: 2,
+  api_key_name: 'Scheduler',
+  ref_id: 'exchange-1',
+  created_at: user.created_at
+};
+const externalPaidPlanItem: BillingTimelineItem = {
+  id: 'order:52',
+  record_type: 'order',
+  category: 'orders',
+  reason: 'plan_order',
+  status: 'paid',
+  amount_cents: 1900,
+  delta_cents: 0,
+  delta_calls: 0,
+  call_count: 0,
+  order_id: 52,
+  order_no: 'JM-epay52',
+  order_kind: 'plan',
+  plan_id: 4,
+  plan_name: 'Pro',
+  duration: 'monthly',
+  provider: 'epay',
+  created_at: user.created_at
+};
+const apiCallSummaryItem: BillingTimelineItem = {
+  id: 'api_call_summary:2:2026-04-19',
+  record_type: 'api_call_summary',
+  category: 'api_calls',
+  reason: 'api_call',
+  status: 'completed',
+  amount_cents: 0,
+  delta_cents: 0,
+  delta_calls: -300,
+  call_count: 300,
+  api_key_id: 2,
+  api_key_name: 'Scheduler',
+  ref_id: '2026-04-19',
+  created_at: user.created_at
+};
+const rawApiCallItems: BillingTimelineItem[] = [
+  {
+    id: 'ledger:901',
+    record_type: 'ledger',
+    category: 'api_calls',
+    reason: 'api_call',
+    status: 'completed',
+    amount_cents: 0,
+    delta_cents: 0,
+    delta_calls: -1,
+    call_count: 1,
+    api_key_id: 2,
+    api_key_name: 'Scheduler',
+    ref_id: 'req-901',
+    created_at: user.created_at
+  },
+  {
+    id: 'ledger:902',
+    record_type: 'ledger',
+    category: 'api_calls',
+    reason: 'api_call',
+    status: 'completed',
+    amount_cents: 0,
+    delta_cents: 0,
+    delta_calls: -1,
+    call_count: 1,
+    api_key_id: 2,
+    api_key_name: 'Scheduler',
+    ref_id: 'req-902',
+    created_at: user.created_at
+  }
+];
 const wallet = {
   balance_cents: 2500, api_calls: 50, api_pack_cents: 150, api_pack_calls: 200, topup_cents: 500,
   exchange_available: true, domain_free_remaining: 3, domain_free_reset_at: '2026-11-01T00:00:00Z',
@@ -73,14 +196,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function requests(handler: (path: string, body: Record<string, unknown>) => Response | Promise<Response> | undefined) {
+function requests(handler: (path: string, body: Record<string, unknown>, url: string) => Response | Promise<Response> | undefined) {
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-    const path = String(url).split('?')[0];
+    const rawUrl = String(url);
+    const path = rawUrl.split('?')[0];
     const body = JSON.parse(String(init.body || '{}'));
     if (init.method && init.method !== 'GET') writes.push({ path, body, method: init.method });
-    const result = handler(path, body);
+    const result = handler(path, body, rawUrl);
     if (result) return result;
     if (path === '/api/billing/balance') return response(wallet);
+    if (path === '/api/billing/timeline') return response(timelinePage([pendingManualOrderItem, autoExchangeItem]));
     if (path === '/api/billing/orders' || path === '/api/admin/orders') return response(page([order]));
     if (path === '/api/plans' || path === '/api/admin/plans') return response({ plans: [plan, higher] });
     if (path === '/api/admin/billing-settings') return response(settings);
@@ -127,18 +252,37 @@ function field(label: string) {
 }
 
 describe('billing and orders', () => {
-  it('reads separate balances and exchanges the confirmed pack once, then refreshes wallet activity', async () => {
+  it('reads separate balances and exchanges the confirmed pack once, then refreshes the unified timeline', async () => {
     let resolveReceipt!: (value: Response) => void;
     const receipt = new Promise<Response>(resolve => { resolveReceipt = resolve; });
+    const manualExchangeItem: BillingTimelineItem = {
+      id: 'ledger:2',
+      record_type: 'ledger',
+      category: 'wallet',
+      reason: 'exchange',
+      status: 'completed',
+      amount_cents: 0,
+      delta_cents: -150,
+      delta_calls: 200,
+      call_count: 0,
+      operation_id: 1,
+      ref_id: 'exchange-2',
+      created_at: user.created_at
+    };
     requests(path => {
       if (path === '/api/billing/exchange') return receipt;
       if (path === '/api/billing/balance' && writes.length) return response({ ...wallet, api_calls: 250, balance_cents: 2350 });
+      if (path === '/api/billing/timeline' && writes.length) {
+        return response(timelinePage([manualExchangeItem, pendingManualOrderItem, autoExchangeItem]));
+      }
     });
     await render(<BillingPage />);
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(host.textContent).toContain('账单流水');
     expect(host.textContent).toContain('¥25.00');
     expect(host.textContent).toContain('本月免费建箱剩余 3');
     expect(host.textContent).toContain('自动兑换');
-    expect(host.textContent).toContain('Key #2');
+    expect(host.textContent).toContain('Scheduler · Key #2');
     expect(host.textContent).toContain('−¥1.50');
     expect(host.textContent).toContain('+200');
     await click(button('手动兑换'));
@@ -151,12 +295,65 @@ describe('billing and orders', () => {
     await flush();
     expect(host.textContent).toContain('¥23.50');
     expect(host.textContent).toContain('250');
+    expect(host.textContent).toContain('exchange-2');
+  });
+
+  it('renders unified Effect B rollup, paid external orders, and switches to raw api_calls details', async () => {
+    const fetcher = requests((path, _body, url) => {
+      if (path !== '/api/billing/timeline') return undefined;
+      const params = new URLSearchParams(url.split('?')[1] || '');
+      if (params.get('category') === 'api_calls') {
+        return response(timelinePage(rawApiCallItems, { total: 300, debit_count: 300, api_calls_total: 300 }));
+      }
+      return response(
+        timelinePage(
+          [apiCallSummaryItem, externalPaidPlanItem, pendingManualOrderItem],
+          { total: 3, pending_action: 1, credit_count: 0, debit_count: 1, api_calls_total: 300 }
+        )
+      );
+    });
+    await render(<BillingPage />);
+    expect(host.querySelector('.billing-block-title')?.textContent).toBe('账单流水');
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(host.textContent).not.toContain('我的订单');
+    expect(host.textContent).not.toContain('钱包流水');
+    expect(host.textContent).toContain('API 调用汇总');
+    expect(host.textContent).toContain('共 300 次');
+    expect(host.textContent).toContain('−300');
+    expect(host.textContent).toContain('Scheduler · Key #2');
+    expect(host.textContent).toContain('实付 ¥19.00');
+    expect(host.textContent).toContain('填入核销申请');
+
+    const statusTrigger = get<HTMLButtonElement>('[role="combobox"][aria-label="按状态筛选"]');
+    expect(statusTrigger.disabled).toBe(false);
+
+    await click(get('[role="combobox"][aria-label="按类型筛选"]'));
+    const apiCallsOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      .find(option => option.textContent?.trim() === '调用扣次明细');
+    expect(apiCallsOption).toBeDefined();
+    await click(apiCallsOption!);
+
+    expect(
+      fetcher.mock.calls.some(([url]) => String(url).includes('/api/billing/timeline?') && String(url).includes('category=api_calls'))
+    ).toBe(true);
+    expect(statusTrigger.disabled).toBe(true);
+    expect(host.textContent).toContain('当前展示逐条 API 调用扣次明细');
+    expect(host.textContent).toContain('调用扣次');
+    expect(host.textContent).toContain('−1');
+    expect(host.textContent).toContain('req-901');
+    expect(host.textContent).not.toContain('API 调用汇总');
   });
 
   it('never displays a failed balance request as zero and keeps rejected orders visible', async () => {
     requests(path => {
       if (path === '/api/billing/balance') return failure(503);
-      if (path === '/api/billing/orders') return response(page([{ ...order, status: 'cancelled', rejection_reason: 'Reference mismatch' }]));
+      if (path === '/api/billing/timeline') {
+        return response(timelinePage([{
+          ...pendingManualOrderItem,
+          status: 'cancelled',
+          rejection_reason: 'Reference mismatch'
+        }]));
+      }
     });
     await render(<BillingPage />);
     expect(host.textContent).toContain('余额暂时无法核实');
@@ -167,9 +364,19 @@ describe('billing and orders', () => {
 
   it('uses a fixed top-up, confirms its manual order, and submits the same payment reference', async () => {
     const topup = { ...order, kind: 'topup', plan_id: 0, duration: '', amount_cents: 500 };
+    const topupItem: BillingTimelineItem = {
+      ...pendingManualOrderItem,
+      reason: 'topup',
+      order_kind: 'topup',
+      plan_id: 0,
+      plan_name: '',
+      duration: '',
+      amount_cents: 500
+    };
     requests(path => {
       if (path === '/api/billing/checkout') return response({ provider: 'manual', order: topup, instructions: 'Check the receipt' });
       if (path === '/api/billing/orders') return response(page([topup]));
+      if (path === '/api/billing/timeline') return response(timelinePage([topupItem]));
       if (path === '/api/billing/manual-claim') return response({ ...topup, status: 'manual_review' });
     });
     await render(<BillingPage />);
@@ -178,14 +385,38 @@ describe('billing and orders', () => {
     expect(writes[0].body).toEqual({ kind: 'topup', expected_cents: 500, request_id: expect.stringMatching(/^[a-f0-9]{32}$/) });
     expect(document.body.textContent).toContain('Check the receipt');
     await click(get('.modal-footer button:last-child'));
+    expect(document.querySelector('#payment-title')).toBeNull();
+    expect(document.querySelector('.billing-claim-dialog')).not.toBeNull();
     expect(get<HTMLInputElement>('.billing-claim-form input').value).toBe(topup.order_no);
     const proof = get<HTMLInputElement>('.billing-claim-form .billing-field:nth-child(2) input');
     input(proof, '尾'.repeat(167));
+    expect(proof.getAttribute('aria-invalid')).toBe('true');
     const submit = get<HTMLButtonElement>('.billing-claim-form [type=submit]');
     expect(submit.disabled).toBe(true);
     input(proof, ' Bank reference 42 ');
     await click(submit);
     expect(writes[1]).toEqual({ method: 'POST', path: '/api/billing/manual-claim', body: { order_no: topup.order_no, note: 'Bank reference 42' } });
+    expect(document.querySelector('.billing-claim-dialog')).toBeNull();
+  });
+
+  it('keeps manual claim out of the page body on initial render and opens it from the unified toolbar or row', async () => {
+    requests(() => undefined);
+    await render(<BillingPage />);
+    expect(host.querySelector('.billing-claim-strip')).toBeNull();
+    expect(document.querySelector('.billing-claim-dialog')).toBeNull();
+    expect(document.querySelector('.billing-claim-form')).toBeNull();
+
+    await click(button('人工核销'));
+    expect(document.querySelector('.billing-claim-dialog')).not.toBeNull();
+    expect(get<HTMLInputElement>('.billing-claim-form input').value).toBe('');
+    await click(get('.billing-claim-dialog .modal-close-btn'));
+    expect(document.querySelector('.billing-claim-dialog')).toBeNull();
+
+    await click(button('填入核销申请'));
+    expect(document.querySelector('.billing-claim-dialog')).not.toBeNull();
+    expect(get<HTMLInputElement>('.billing-claim-form input').value).toBe(order.order_no);
+    await click(button('取消', get('.billing-claim-dialog')));
+    expect(document.querySelector('.billing-claim-dialog')).toBeNull();
   });
 
   it('locks all plan actions and the cycle, uses the quarterly quote and never replays a lost wallet response', async () => {

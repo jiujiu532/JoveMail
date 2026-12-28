@@ -205,7 +205,13 @@ export function InfoTip({ text, label, wide = false }: InfoTipProps) {
         hoverTriggerRef.current = false;
         if (!pinned) scheduleClose();
       }}
-      onFocus={() => {
+      onFocus={(event) => {
+        // 仅在键盘可见聚焦（:focus-visible）时随焦点弹出，避免弹窗自动聚焦或切回标签页恢复焦点时在无悬停状态下误弹 Tooltip。
+        try {
+          if (!event.currentTarget.matches(':focus-visible')) return;
+        } catch {
+          return;
+        }
         setHovered(true);
         scheduleOpen(true);
       }}

@@ -1,6 +1,45 @@
-/* ---- 全站统一 shadcn + DawnUI 复选框原语 ---- */
+/* ---- 全站 Chromium Autofill 亮/暗暖棉纸与黑曜石底色覆写 ---- */
 
-input[type="checkbox"]:not(.sr-only) {
+:is(input, textarea, .input, .ui-input):-webkit-autofill,
+:is(input, textarea, .input, .ui-input):-webkit-autofill:hover,
+:is(input, textarea, .input, .ui-input):-webkit-autofill:active {
+  -webkit-text-fill-color: var(--foreground);
+  caret-color: var(--foreground);
+  box-shadow: 0 0 0 1000px var(--panel) inset;
+  transition: background-color 9999s ease-out 0s;
+}
+
+:is(input, textarea, .input, .ui-input):-webkit-autofill:focus,
+:is(input, textarea, .input, .ui-input):-webkit-autofill:focus-visible {
+  -webkit-text-fill-color: var(--foreground);
+  caret-color: var(--foreground);
+  box-shadow:
+    0 0 0 1000px var(--panel) inset,
+    var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
+  transition: background-color 9999s ease-out 0s;
+}
+
+.dark :is(input, textarea, .input, .ui-input):-webkit-autofill,
+.dark :is(input, textarea, .input, .ui-input):-webkit-autofill:hover,
+.dark :is(input, textarea, .input, .ui-input):-webkit-autofill:active {
+  -webkit-text-fill-color: var(--foreground);
+  caret-color: var(--foreground);
+  box-shadow: 0 0 0 1000px var(--panel) inset;
+}
+
+.dark :is(input, textarea, .input, .ui-input):-webkit-autofill:focus,
+.dark :is(input, textarea, .input, .ui-input):-webkit-autofill:focus-visible {
+  -webkit-text-fill-color: var(--foreground);
+  caret-color: var(--foreground);
+  box-shadow:
+    0 0 0 1000px var(--panel) inset,
+    var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
+}
+
+/* ---- 全站统一暖棉纸/黑曜石复选框与单选框矢量原语 ---- */
+
+input[type="checkbox"]:not(.sr-only):not([role="switch"]),
+input[type="radio"]:not(.sr-only) {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -13,7 +52,7 @@ input[type="checkbox"]:not(.sr-only) {
   padding: 0;
   vertical-align: middle;
   border: 1.5px solid color-mix(in srgb, var(--border-strong) 92%, var(--muted));
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   background: var(--panel);
   color: var(--accent-foreground);
   cursor: pointer;
@@ -25,11 +64,17 @@ input[type="checkbox"]:not(.sr-only) {
     transform 120ms ease;
 }
 
-.dark input[type="checkbox"]:not(.sr-only) {
+input[type="radio"]:not(.sr-only) {
+  border-radius: 999px;
+}
+
+.dark input[type="checkbox"]:not(.sr-only):not([role="switch"]),
+.dark input[type="radio"]:not(.sr-only) {
   box-shadow: 0 1px 2px rgba(5, 6, 9, 0.28);
 }
 
-input[type="checkbox"]:not(.sr-only)::after {
+input[type="checkbox"]:not(.sr-only):not([role="switch"])::after,
+input[type="radio"]:not(.sr-only)::after {
   content: '';
   width: 0.72rem;
   height: 0.72rem;
@@ -42,31 +87,36 @@ input[type="checkbox"]:not(.sr-only)::after {
   pointer-events: none;
 }
 
-input[type="checkbox"]:not(.sr-only):hover:not(:disabled):not(:checked):not(:indeterminate) {
-  border-color: color-mix(in srgb, var(--focus) 55%, var(--border-strong));
+input[type="checkbox"]:not(.sr-only):not([role="switch"]):hover:not(:disabled):not(:checked):not(:indeterminate),
+input[type="radio"]:not(.sr-only):hover:not(:disabled):not(:checked) {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border-strong));
   background: color-mix(in srgb, var(--soft) 72%, var(--panel));
 }
 
-input[type="checkbox"]:not(.sr-only):active:not(:disabled) {
+input[type="checkbox"]:not(.sr-only):not([role="switch"]):active:not(:disabled),
+input[type="radio"]:not(.sr-only):active:not(:disabled) {
   transform: scale(0.94);
 }
 
-input[type="checkbox"]:not(.sr-only):checked,
-input[type="checkbox"]:not(.sr-only):indeterminate {
-  border-color: var(--accent);
-  background: var(--accent);
-  box-shadow: 0 1px 2px rgba(44, 34, 24, 0.12);
+input[type="checkbox"]:not(.sr-only):not([role="switch"]):checked,
+input[type="checkbox"]:not(.sr-only):not([role="switch"]):indeterminate,
+input[type="radio"]:not(.sr-only):checked {
+  border-color: var(--primary);
+  background: var(--primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 26%, transparent);
 }
 
-.dark input[type="checkbox"]:not(.sr-only):checked,
-.dark input[type="checkbox"]:not(.sr-only):indeterminate {
+.dark input[type="checkbox"]:not(.sr-only):not([role="switch"]):checked,
+.dark input[type="checkbox"]:not(.sr-only):not([role="switch"]):indeterminate,
+.dark input[type="radio"]:not(.sr-only):checked {
   box-shadow: 0 1px 2px rgba(5, 6, 9, 0.36);
 }
 
-input[type="checkbox"]:not(.sr-only):checked:hover:not(:disabled),
-input[type="checkbox"]:not(.sr-only):indeterminate:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent) 88%, var(--muted));
-  background: color-mix(in srgb, var(--accent) 88%, var(--muted));
+input[type="checkbox"]:not(.sr-only):not([role="switch"]):checked:hover:not(:disabled),
+input[type="checkbox"]:not(.sr-only):not([role="switch"]):indeterminate:hover:not(:disabled),
+input[type="radio"]:not(.sr-only):checked:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+  background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
 
 input[type="checkbox"]:not(.sr-only):checked::after {
@@ -83,13 +133,22 @@ input[type="checkbox"]:not(.sr-only):indeterminate::after {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none'%3E%3Cpath d='M3.2 7H10.8' stroke='%231c2028' stroke-width='2.1' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
-input[type="checkbox"]:not(.sr-only):focus-visible {
+input[type="radio"]:not(.sr-only):checked::after {
+  opacity: 1;
+  transform: scale(1);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Ccircle cx='7' cy='7' r='3.2' fill='%231c2028'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Ccircle cx='7' cy='7' r='3.2' fill='%231c2028'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+input[type="checkbox"]:not(.sr-only):not([role="switch"]):focus-visible,
+input[type="radio"]:not(.sr-only):focus-visible {
   outline: 0;
   border-color: var(--focus);
   box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
 }
 
-input[type="checkbox"]:not(.sr-only):disabled {
+input[type="checkbox"]:not(.sr-only):not([role="switch"]):disabled,
+input[type="radio"]:not(.sr-only):disabled {
   opacity: 0.48;
   cursor: not-allowed;
   box-shadow: none;
@@ -530,7 +589,7 @@ input[type="checkbox"]:not(.sr-only):disabled {
   background: color-mix(in srgb, var(--foreground) 8%, transparent);
   padding: 0.14rem 0.38rem;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.68rem;
   font-weight: 600;
   line-height: 1;
@@ -602,7 +661,7 @@ input[type="checkbox"]:not(.sr-only):disabled {
   pointer-events: auto;
 }
 
-/* ---- 传统表单开关兼容层（与 .ui-switch 保持一致的液态双边 left/right 滞后拉伸动效） ---- */
+/* ---- 表单开关行布局 ---- */
 
 .toggle-row {
   display: flex;
@@ -618,125 +677,13 @@ input[type="checkbox"]:not(.sr-only):disabled {
   line-height: 1.4;
 }
 
-.toggle-switch {
-  --sw-w: 42px;
-  --sw-h: 24px;
-  --sw-pad: 3px;
-  --sw-knob: 18px;
-  --sw-stretch: 3px;
-  --sw-travel: calc(var(--sw-w) - var(--sw-knob) - var(--sw-pad) * 2);
-
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: var(--sw-w);
-  height: var(--sw-h);
-  border-radius: 999px;
-  border: 0;
-  background: color-mix(in srgb, var(--border-strong) 54%, var(--soft));
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 11%, transparent),
-    inset 0 1px 2px color-mix(in srgb, var(--foreground) 9%, transparent);
-  cursor: pointer;
-  transition:
-    background-color 200ms var(--ease-snap, cubic-bezier(0.4, 0, 0.2, 1)),
-    box-shadow 200ms var(--ease-snap, cubic-bezier(0.4, 0, 0.2, 1));
-  flex-shrink: 0;
-  padding: 0;
-}
-
-.dark .toggle-switch:not(.on) {
-  background: color-mix(in srgb, var(--soft) 86%, var(--background));
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent),
-    inset 0 1px 3px rgba(5, 6, 9, 0.52);
-}
-
-.toggle-switch:hover:not(:disabled):not(.on) {
-  background: color-mix(in srgb, var(--border-strong) 68%, var(--soft));
-}
-
-.dark .toggle-switch:hover:not(:disabled):not(.on) {
-  background: color-mix(in srgb, var(--border) 66%, var(--soft));
-}
-
-.toggle-switch:focus-visible {
-  outline: 0;
-  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--focus-soft));
-}
-
-.toggle-switch.on {
-  background: var(--primary);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent),
-    inset 0 1px 1px color-mix(in srgb, var(--panel) 26%, transparent),
-    0 1px 3px color-mix(in srgb, var(--primary) 26%, transparent);
-}
-
-.dark .toggle-switch.on {
-  background: var(--primary);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent),
-    inset 0 -1px 2px rgba(5, 6, 9, 0.36);
-}
-
-.toggle-switch.on:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
-}
-
-.toggle-switch-knob {
-  position: absolute;
-  top: var(--sw-pad);
-  left: var(--sw-pad);
-  width: var(--sw-knob);
-  height: var(--sw-knob);
-  border-radius: 999px;
-  background: #fdfbf7;
-  box-shadow:
-    0 1px 2px rgba(34, 26, 18, 0.22),
-    0 2px 4px -1px rgba(34, 26, 18, 0.14);
-  transform: translateX(0);
-  transition:
-    transform 230ms cubic-bezier(0.22, 1.18, 0.36, 1),
-    width 150ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, width;
-}
-
-.dark .toggle-switch-knob {
-  background: #f2f3f7;
-  box-shadow:
-    0 1px 3px rgba(5, 6, 9, 0.62),
-    0 2px 5px -1px rgba(5, 6, 9, 0.42);
-}
-
-.toggle-switch.on .toggle-switch-knob {
-  transform: translateX(var(--sw-travel));
-}
-
-.toggle-switch:active:not(:disabled) .toggle-switch-knob {
-  width: calc(var(--sw-knob) + var(--sw-stretch));
-}
-
-.toggle-switch.on:active:not(:disabled) .toggle-switch-knob {
-  transform: translateX(calc(var(--sw-travel) - var(--sw-stretch)));
-  width: calc(var(--sw-knob) + var(--sw-stretch));
-}
-
-.toggle-switch:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-/* 表格单元格紧凑开关（与 .ui-switch-sm 几何完全一致） */
-.toggle-switch-sm {
-  --sw-w: 36px;
-  --sw-h: 20px;
-  --sw-pad: 2.5px;
-  --sw-knob: 15px;
-  --sw-stretch: 2.5px;
-}
-
 @media (pointer: coarse), (max-width: 640px) {
+  .select-dropdown-trigger,
+  .select-trigger,
+  .select-dropdown-option {
+    min-height: 2.5rem;
+  }
+
   .pagination-btn,
   .pagination-page {
     min-width: 2.25rem;
@@ -847,46 +794,25 @@ input[type="checkbox"]:not(.sr-only):disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  input[type="checkbox"]:not(.sr-only),
-  input[type="checkbox"]:not(.sr-only)::after,
+  input[type="checkbox"]:not(.sr-only):not([role="switch"]),
+  input[type="checkbox"]:not(.sr-only):not([role="switch"])::after,
+  input[type="radio"]:not(.sr-only),
+  input[type="radio"]:not(.sr-only)::after,
   .select-dropdown-trigger,
   .select-dropdown-trigger svg,
   .select-dropdown-option,
   .segmented-tabs-slider,
   .segmented-tabs-slider[data-animated="true"],
-  .segmented-tab,
-  .toggle-switch,
-  .toggle-switch-knob,
-  .toggle-switch.on .toggle-switch-knob,
-  .toggle-switch:active:not(:disabled) .toggle-switch-knob {
+  .segmented-tab {
     transition: none;
   }
 
-  input[type="checkbox"]:not(.sr-only):active:not(:disabled) {
+  input[type="checkbox"]:not(.sr-only):not([role="switch"]):active:not(:disabled),
+  input[type="radio"]:not(.sr-only):active:not(:disabled) {
     transform: none;
   }
 
   .select-dropdown-menu {
     animation: none;
-  }
-
-  .toggle-switch:active:not(:disabled) .toggle-switch-knob {
-    left: 2px;
-    right: 22px;
-  }
-
-  .toggle-switch.on:active:not(:disabled) .toggle-switch-knob {
-    left: 22px;
-    right: 2px;
-  }
-
-  .toggle-switch-sm:active:not(:disabled) .toggle-switch-knob {
-    left: 2px;
-    right: 18px;
-  }
-
-  .toggle-switch-sm.on:active:not(:disabled) .toggle-switch-knob {
-    left: 18px;
-    right: 2px;
   }
 }

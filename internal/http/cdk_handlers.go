@@ -13,6 +13,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const cdkRedemptionQueryMaxRunes = 120
+
 type cdkRedeemRequest struct {
 	Code string `json:"code"`
 }
@@ -22,6 +24,18 @@ type cdkRedemptionDTO struct {
 	CodePrefix string `json:"code_prefix"`
 	CodeType   string `json:"code_type"`
 	CreatedAt  string `json:"created_at"`
+}
+
+// cdkRedemptionSummaryDTO 统计当前用户全部兑换记录汇总（不受 q/type 筛选影响）。
+type cdkRedemptionSummaryDTO struct {
+	Total        int64 `json:"total"`
+	BalanceCount int64 `json:"balance_count"`
+	PlanCount    int64 `json:"plan_count"`
+}
+
+type cdkRedemptionListResponse struct {
+	paginatedResponse[cdkRedemptionDTO]
+	Summary cdkRedemptionSummaryDTO `json:"summary"`
 }
 
 func (h *Handler) redeemCDK(c *gin.Context) {
@@ -55,7 +69,34 @@ func (h *Handler) listCDKRedemptions(c *gin.Context) {
 	}
 	page := parsePage(c.Query("page"))
 	perPage := parseLimit(c.Query("per_page"), 20, 50)
+
+	codeType := strings.ToLower(strings.TrimSpace(c.Query("type")))
+	switch codeType {
+	case "", "all", models.CDKTypeBalance, models.CDKTypePlan:
+	default:
+		fail(c, http.StatusBadRequest, "invalid type")
+		return
+	}
+
+	search := strings.TrimSpace(c.Query("q"))
+	if runes := []rune(search); len(runes) > cdkRedemptionQueryMaxRunes {
+		search = string(runes[:cdkRedemptionQueryMaxRunes])
+	}
+
+	summary, err := h.cdkRedemptionSummaryForUser(user.ID)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
 	query := h.DB.Model(&models.CDKRedemption{}).Where("user_id = ?", user.ID)
+	if codeType != "" && codeType != "all" {
+		query = query.Where("code_type = ?", codeType)
+	}
+	if search != "" {
+		query = query.Where("LOWER(code_prefix) LIKE ?"+likeEscapeClause, likeContainsLiteral(strings.ToLower(search)))
+	}
+
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -66,7 +107,7 @@ func (h *Handler) listCDKRedemptions(c *gin.Context) {
 		page = totalPages
 	}
 	var rows []models.CDKRedemption
-	if err := query.Order("created_at desc").
+	if err := query.Order("created_at desc, id desc").
 		Limit(perPage).
 		Offset((page - 1) * perPage).
 		Find(&rows).Error; err != nil {
@@ -77,13 +118,33 @@ func (h *Handler) listCDKRedemptions(c *gin.Context) {
 	for _, row := range rows {
 		items = append(items, cdkRedemptionToDTO(row))
 	}
-	ok(c, paginatedResponse[cdkRedemptionDTO]{
-		Items:      items,
-		Page:       page,
-		PerPage:    perPage,
-		Total:      total,
-		TotalPages: totalPages,
+	ok(c, cdkRedemptionListResponse{
+		paginatedResponse: paginatedResponse[cdkRedemptionDTO]{
+			Items:      items,
+			Page:       page,
+			PerPage:    perPage,
+			Total:      total,
+			TotalPages: totalPages,
+		},
+		Summary: summary,
 	})
+}
+
+func (h *Handler) cdkRedemptionSummaryForUser(userID uint) (cdkRedemptionSummaryDTO, error) {
+	var summary cdkRedemptionSummaryDTO
+	err := h.DB.Model(&models.CDKRedemption{}).
+		Where("user_id = ?", userID).
+		Select(
+			"COUNT(*) AS total, "+
+				"COALESCE(SUM(CASE WHEN code_type = ? THEN 1 ELSE 0 END), 0) AS balance_count, "+
+				"COALESCE(SUM(CASE WHEN code_type = ? THEN 1 ELSE 0 END), 0) AS plan_count",
+			models.CDKTypeBalance, models.CDKTypePlan,
+		).
+		Scan(&summary).Error
+	if err != nil {
+		return cdkRedemptionSummaryDTO{}, err
+	}
+	return summary, nil
 }
 
 func cdkRedemptionToDTO(row models.CDKRedemption) cdkRedemptionDTO {

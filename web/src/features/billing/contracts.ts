@@ -46,6 +46,48 @@ export type Wallet = Prices & {
   entries: PaginatedResponse<WalletEntry>;
 };
 
+export type BillingTimelineCategory = 'all' | 'orders' | 'wallet' | 'api_calls';
+export type BillingTimelineStatus = 'all' | 'pending' | 'manual_review' | 'completed' | 'cancelled';
+
+export type BillingTimelineItem = {
+  id: string;
+  record_type: 'order' | 'ledger' | 'api_call_summary';
+  category: 'orders' | 'wallet' | 'api_calls';
+  reason: string;
+  status: string;
+  amount_cents: number;
+  delta_cents: number;
+  delta_calls: number;
+  call_count: number;
+  order_id?: number;
+  order_no?: string;
+  order_kind?: 'topup' | 'plan' | string;
+  plan_id?: number;
+  plan_name?: string;
+  duration?: string;
+  provider?: string;
+  expire_at?: string;
+  rejection_reason?: string;
+  api_key_id?: number;
+  api_key_name?: string;
+  operation_id?: number;
+  ref_id?: string;
+  note?: string;
+  created_at: string;
+};
+
+export type BillingTimelineSummary = {
+  total: number;
+  pending_action: number;
+  credit_count: number;
+  debit_count: number;
+  api_calls_total: number;
+};
+
+export type BillingTimelinePage = PaginatedResponse<BillingTimelineItem> & {
+  summary: BillingTimelineSummary;
+};
+
 export type KeyPolicy = {
   allow_api_wallet: boolean;
   auto_exchange: boolean;
@@ -102,6 +144,7 @@ export function rejected(error: unknown) {
 
 const reasons: Record<string, [string, string]> = {
   topup: ['余额充值', 'Top-up'],
+  plan_order: ['套餐购买', 'Plan order'],
   plan_purchase: ['余额购套餐', 'Plan purchase'],
   api_call: ['调用扣次', 'API call'],
   exchange: ['手动兑换', 'Manual exchange'],

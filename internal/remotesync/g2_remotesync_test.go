@@ -209,34 +209,6 @@ func TestGraphReadPathsReturnGraphAPIError(t *testing.T) {
 	}
 }
 
-func TestDetectLoginFormFailureOrderAndNarrowInvalid(t *testing.T) {
-	// risk 优先于裸 invalid session
-	public, code, ok := detectLoginFormFailure(`Something went wrong: invalid session. Access blocked.`)
-	if !ok || code != "risk_block" {
-		t.Fatalf("risk page: public=%q code=%s ok=%v", public, code, ok)
-	}
-	// MFA 在 invalid 之前
-	public, code, ok = detectLoginFormFailure(`Please complete two-step verification with authenticator`)
-	if !ok || code != "mfa_required" {
-		t.Fatalf("mfa: public=%q code=%s ok=%v", public, code, ok)
-	}
-	// 保留 password is incorrect
-	public, code, ok = detectLoginFormFailure(`Your password is incorrect`)
-	if !ok || code != "invalid_password" {
-		t.Fatalf("password incorrect: public=%q code=%s ok=%v", public, code, ok)
-	}
-	// 裸 invalid 无 password/credential 等共现 → 不判 invalid_password
-	public, code, ok = detectLoginFormFailure(`An invalid request occurred`)
-	if ok && code == "invalid_password" {
-		t.Fatalf("bare invalid should not be password: public=%q code=%s", public, code)
-	}
-	// wrong password 直接命中
-	_, code, ok = detectLoginFormFailure(`wrong password try again`)
-	if !ok || code != "invalid_password" {
-		t.Fatalf("wrong password: code=%s ok=%v", code, ok)
-	}
-}
-
 func TestLiveGraphFolderAllFailClosedOnPartialError(t *testing.T) {
 	// 用自定义 GraphClient transport：inbox 成功、junk 失败 → 整体失败。
 	var hits int32

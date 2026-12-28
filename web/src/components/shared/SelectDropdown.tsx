@@ -88,6 +88,9 @@ export function SelectDropdown({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        // 阻止默认行为与事件传播，避免弹窗内按 Esc 关闭下拉菜单时误关外层弹窗
+        event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       } else if (event.key === 'Tab') {
@@ -96,10 +99,10 @@ export function SelectDropdown({
     };
 
     document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [open]);
 
@@ -118,12 +121,15 @@ export function SelectDropdown({
     }
   }, [activeIndex, defaultActiveIndex, open, options]);
 
-  const choose = (option: SelectDropdownOption, index?: number) => {
+  // 仅键盘选值时恢复触发器焦点，避免鼠标点击切换选项后在部分浏览器闪出焦点框
+  const choose = (option: SelectDropdownOption, index?: number, restoreFocus = false) => {
     if (option.disabled) return;
     onChange(option.value);
     if (typeof index === 'number') setActiveIndex(index);
     setOpen(false);
-    triggerRef.current?.focus();
+    if (restoreFocus) {
+      triggerRef.current?.focus();
+    }
   };
 
   const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -150,9 +156,10 @@ export function SelectDropdown({
         return;
       }
       const activeOption = options[activeIndex];
-      if (activeOption) choose(activeOption, activeIndex);
+      if (activeOption) choose(activeOption, activeIndex, true);
     } else if (event.key === 'Escape' && open) {
       event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
       triggerRef.current?.focus();
     } else if (event.key === 'Tab' && open) {

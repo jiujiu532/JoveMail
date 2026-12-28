@@ -3,10 +3,11 @@ import { useMutation } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { patchJSON, type User } from '../../../api';
 import { DialogShell, IconButton } from '../../../components/shared';
-import { Switch } from '../../../components/ui';
+import { Button, Switch } from '../../../components/ui';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
 import { adminPermissions, isSiteRoot } from '../permissions';
+import '../../../styles/automation.css';
 
 export function AdminPermissionsDialog({ actor, target, onClose, onSaved }: {
   actor: User;
@@ -36,25 +37,31 @@ export function AdminPermissionsDialog({ actor, target, onClose, onSaved }: {
       <div className="modal-header">
         <div>
           <h2 id={id}>{zh ? '管理权限' : 'Administrative access'}</h2>
-          <p id={`${id}-account`} className="break-all">{target.email}</p>
+          <p id={`${id}-account`} className="break-all font-mono text-xs">{target.email}</p>
         </div>
-        <IconButton title={text.common.close} onClick={onClose} disabled={save.isPending}><X size={16} /></IconButton>
+        <IconButton className="modal-close-btn" title={text.common.close} onClick={onClose} disabled={save.isPending}><X size={16} /></IconButton>
       </div>
       <form className="user-form" onSubmit={(event) => { event.preventDefault(); if (canSave) save.mutate(); }}>
-        <p className="text-sm text-[var(--muted-foreground)]">
+        <p className="batch-notice-inset m-0">
           {zh ? '仅开放选中的管理功能。个人邮箱仍由本人管理，套餐与额度需单独设置。' : 'Only selected tools are granted. Personal mail stays private. Set plans and quotas separately.'}
         </p>
         {target.role === 'admin' && (
-          <label className="toggle-row">
-            <span>{zh ? '撤销管理员身份及全部权限' : 'Remove administrator role and all permissions'}</span>
+          <label className={`danger-inline-row${demote ? ' is-active' : ''}`}>
+            <span className="danger-inline-row-label">
+              <strong>{zh ? '撤销管理员身份及全部权限' : 'Remove administrator role and all permissions'}</strong>
+            </span>
             <Switch size="sm" checked={demote} onCheckedChange={setDemote} disabled={save.isPending} />
           </label>
         )}
-        {!eligible && !demote && <p role="status">{zh ? '账号需先启用并验证邮箱才能授权。' : 'Enable and verify this account before granting access.'}</p>}
+        {!eligible && !demote && (
+          <p role="status" className="batch-notice-inset m-0">
+            {zh ? '账号需先启用并验证邮箱才能授权。' : 'Enable and verify this account before granting access.'}
+          </p>
+        )}
         {!demote && eligible && (
-          <fieldset className="grid gap-2 sm:grid-cols-2" disabled={save.isPending}>
+          <fieldset className="admin-perm-grid" disabled={save.isPending}>
             {Object.entries(adminPermissions).map(([key, labels]) => (
-              <label className="toggle-row gap-2" key={key}>
+              <label className="admin-perm-item" key={key}>
                 <span className="toggle-row-label">{labels[zh ? 0 : 1]}</span>
                 <Switch size="sm" checked={selected.includes(key)} aria-label={labels[zh ? 0 : 1]}
                   onCheckedChange={(checked) => setSelected((current) => checked ? [...current, key] : current.filter((p) => p !== key))} />
@@ -63,11 +70,11 @@ export function AdminPermissionsDialog({ actor, target, onClose, onSaved }: {
           </fieldset>
         )}
         {save.isError && <p role="alert" className="field-error">{zh ? '保存失败，请核对账号状态和权限后重试。' : 'Could not save. Check the account and permissions, then retry.'}</p>}
-        <div className="modal-actions">
-          <button type="button" disabled={save.isPending} className="btn-secondary" onClick={onClose}>{text.common.cancel}</button>
-          <button type="submit" className="btn-primary" disabled={!canSave}>
+        <div className="modal-actions border-t border-[var(--border)] pt-3">
+          <Button type="button" variant="secondary" disabled={save.isPending} onClick={onClose}>{text.common.cancel}</Button>
+          <Button type="submit" variant={demote ? 'danger' : 'primary'} disabled={!canSave} loading={save.isPending}>
             {demote ? (zh ? '撤销全部管理权限' : 'Revoke all access') : (zh ? '保存管理权限' : 'Save permissions')}
-          </button>
+          </Button>
         </div>
       </form>
     </DialogShell>

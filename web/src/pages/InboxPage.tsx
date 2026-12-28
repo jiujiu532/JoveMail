@@ -12,7 +12,7 @@ import { useText } from '../locales';
 import { useAppStore } from '../store';
 import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
-import { notifySuccess, runDeleteContainerEffect, runDeleteEffect } from '../lib/feedback';
+import { notifySuccess, runDeleteContainerEffect, runDeleteEffect, runDeleteRowsEffect } from '../lib/feedback';
 import { ConfirmModal, IconButton } from '../components/shared';
 import { Button } from '../components/ui';
 import { DomainPurchaseDialog } from './inbox/DomainPurchaseDialog';
@@ -165,8 +165,9 @@ export function InboxPage({ onReview }: { onReview?: (emails: string[]) => void 
 
   const deleteEmail = useMutation({
     mutationFn: (id: string) => api(`/api/email/${encodeURIComponent(id)}`, { method: 'DELETE', apiKey }),
-    onSuccess: (_data, id) => {
+    onSuccess: async (_data, id) => {
       setPendingDeleteMessageId(null);
+      await runDeleteRowsEffect([id]);
       if (selectedID === id) {
         setSelectedID('');
         setMobileStep('messages');
@@ -180,8 +181,11 @@ export function InboxPage({ onReview }: { onReview?: (emails: string[]) => void 
   });
 
   const deleteMailbox = useMutation({
-    mutationFn: (mailbox: MailboxInfo) => api(`/api/mailboxes/${mailbox.id}`, { method: 'DELETE', apiKey }),
-    onSuccess: (_data, mailbox) => {
+    mutationFn: ({ mailbox }: { mailbox: MailboxInfo; row: HTMLElement | null }) =>
+      api(`/api/mailboxes/${mailbox.id}`, { method: 'DELETE', apiKey }),
+    onSuccess: async (_data, { mailbox, row }) => {
+      // 等待行粒子消散结束后再刷新邮箱列表，避免行先被卸载导致动画丢失
+      await runDeleteEffect(row);
       invalidateMailboxInventory(queryClient, apiKey);
       if (mailbox.email === email) {
         setEmail('');
@@ -269,11 +273,7 @@ export function InboxPage({ onReview }: { onReview?: (emails: string[]) => void 
   };
 
   const handleDeleteMailbox = (mailbox: MailboxInfo, row: HTMLElement | null) => {
-    deleteMailbox.mutate(mailbox, {
-      onSuccess: async () => {
-        await runDeleteEffect(row);
-      }
-    });
+    deleteMailbox.mutate({ mailbox, row });
   };
 
   const selectMailbox = (mailbox: Pick<MailboxInfo, 'email'>) => {

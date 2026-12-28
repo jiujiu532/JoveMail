@@ -372,7 +372,7 @@ export function Dashboard({ user }: { user: User }) {
     : activeTrend.stats.avg.toFixed(1);
 
   return (
-    <div className="dashboard-home grid gap-4" role="main">
+    <div className="dashboard-home grid gap-4">
       {/* ① 极简紧凑页头栏（无巨幅欢迎卡，把黄金首屏留给活数据与操作） */}
       <header className="dashboard-topbar-strip">
         <div className="dashboard-topbar-left">
@@ -840,8 +840,17 @@ export function Dashboard({ user }: { user: User }) {
                 if (!item) return null;
                 const labelKey = quotaDimensionLabelKey(dimension);
                 const hasFiniteLimit = item.limit > 0;
-                const usageRatio = hasFiniteLimit ? Math.min(100, Math.max(0, Math.round((item.used / item.limit) * 100))) : 0;
-                const meterTone = usageRatio >= 100 ? 'is-danger' : usageRatio >= 80 ? 'is-warn' : 'is-normal';
+                const hasUsage = hasFiniteLimit && item.used > 0;
+                // 诚实展示微量消耗（0 < pct < 1%）：保留 1 位小数并赋予最小 4% 可见柱宽与琥珀提示，绝不四舍五入为 0%。
+                const rawPct = hasFiniteLimit ? Math.min(100, Math.max(0, (item.used / item.limit) * 100)) : 0;
+                const isFractional = hasUsage && rawPct < 1;
+                const pctLabel = !hasUsage
+                  ? '0%'
+                  : isFractional
+                    ? `${Math.max(0.1, Math.round(rawPct * 10) / 10).toFixed(1)}%`
+                    : `${Math.round(rawPct)}%`;
+                const barWidth = hasUsage ? Math.min(100, Math.max(4, rawPct)) : 0;
+                const meterTone = rawPct >= 100 ? 'is-danger' : rawPct >= 80 ? 'is-warn' : 'is-normal';
                 return (
                   <div className="dashboard-quota-item" key={dimension}>
                     <div className="dashboard-quota-row">
@@ -851,15 +860,15 @@ export function Dashboard({ user }: { user: User }) {
                       <div className="dashboard-quota-meta">
                         <QuotaBadge used={item.used} limit={item.limit} />
                         {hasFiniteLimit && (
-                          <span className={`dashboard-quota-pct ${meterTone}`}>{usageRatio}%</span>
+                          <span className={`dashboard-quota-pct ${meterTone}${isFractional ? ' is-fractional' : ''}`}>{pctLabel}</span>
                         )}
                       </div>
                     </div>
                     {hasFiniteLimit && (
                       <div className="dashboard-quota-meter" aria-hidden="true">
                         <span
-                          className={`dashboard-quota-meter-fill ${meterTone}${usageRatio > 0 ? ' has-value' : ''}`}
-                          style={{ width: `${usageRatio}%` }}
+                          className={`dashboard-quota-meter-fill ${meterTone}${hasUsage ? ' has-value' : ''}${isFractional ? ' is-fractional' : ''}`}
+                          style={{ width: `${barWidth}%` }}
                         />
                       </div>
                     )}

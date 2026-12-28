@@ -16,11 +16,12 @@ export function QuotaThermometer({ used, limit }: { used: number; limit: number 
 
   const ratio = Math.min(1, Math.max(0, used / Math.max(limit, 1)));
   const rawPct = ratio * 100;
+  const isFractional = used > 0 && rawPct < 1;
   const pctLabel =
     used <= 0
       ? '0%'
-      : rawPct < 1
-        ? '<1%'
+      : isFractional
+        ? `${rawPct >= 0.1 ? rawPct.toFixed(1) : Math.max(0.01, Number(rawPct.toFixed(2))).toFixed(2)}%`
         : `${Math.round(rawPct)}%`;
   const formatter = new Intl.NumberFormat(language);
   const usedText = formatter.format(used);
@@ -40,7 +41,7 @@ export function QuotaThermometer({ used, limit }: { used: number; limit: number 
       </div>
       <span className="quota-thermo-track" aria-hidden="true">
         <span
-          className={`quota-thermo-fill ${used > 0 ? 'has-value' : ''}`}
+          className={`quota-thermo-fill${used > 0 ? ' has-value' : ''}${isFractional ? ' is-fractional' : ''}`}
           style={{ width: `${used > 0 ? Math.max(rawPct, 4) : 0}%` }}
         />
       </span>

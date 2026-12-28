@@ -118,7 +118,7 @@ func (h *Handler) generateEmail(c *gin.Context) {
 			if shareOptions.Enabled && !actor.quotaExemptSession() && !h.quotaDimensionAllowedQuiet(ownerID, quota.DimShareLinks) {
 				shareOptions = generateEmailShareOptions{}
 			}
-			shareDraft, err := newPendingMailboxShare(shareOptions)
+			shareDraft, err := h.newPendingMailboxShare(shareOptions)
 			if err != nil {
 				fail(c, http.StatusInternalServerError, err.Error())
 				return
@@ -261,15 +261,17 @@ func parseGenerateEmailShareOptions(raw json.RawMessage) (generateEmailShareOpti
 }
 
 type pendingMailboxShare struct {
-	Token         string
-	AccessKey     string
-	TokenHash     string
-	TokenPrefix   string
-	AccessKeyHash string
-	ExpiresAt     *time.Time
+	Token           string
+	AccessKey       string
+	TokenHash       string
+	TokenPrefix     string
+	TokenCipher     string
+	AccessKeyHash   string
+	AccessKeyCipher string
+	ExpiresAt       *time.Time
 }
 
-func newPendingMailboxShare(options generateEmailShareOptions) (*pendingMailboxShare, error) {
+func (h *Handler) newPendingMailboxShare(options generateEmailShareOptions) (*pendingMailboxShare, error) {
 	if !options.Enabled {
 		return nil, nil
 	}
@@ -282,12 +284,14 @@ func newPendingMailboxShare(options generateEmailShareOptions) (*pendingMailboxS
 		return nil, err
 	}
 	return &pendingMailboxShare{
-		Token:         token,
-		AccessKey:     accessKey,
-		TokenHash:     tokenHash,
-		TokenPrefix:   prefix,
-		AccessKeyHash: accessKeyHash,
-		ExpiresAt:     options.ExpiresAt,
+		Token:           token,
+		AccessKey:       accessKey,
+		TokenHash:       tokenHash,
+		TokenPrefix:     prefix,
+		TokenCipher:     h.sealShareCopy(token),
+		AccessKeyHash:   accessKeyHash,
+		AccessKeyCipher: h.sealShareCopy(accessKey),
+		ExpiresAt:       options.ExpiresAt,
 	}, nil
 }
 

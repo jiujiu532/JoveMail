@@ -194,6 +194,7 @@ export const MessageRow = memo(function MessageRow({
     <motion.div
       variants={mailRowVariants(shouldReduceMotion)}
       className="mail-row-card"
+      data-row-key={message.id}
       style={pulsing ? { animation: 'mail-pulse 2.5s ease-out both' } : undefined}
       role="listitem"
     >

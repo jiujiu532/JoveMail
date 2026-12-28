@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Columns3, RotateCcw } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useText } from '../../locales';
 import type { DataTableColumn } from './DataTable';
 import { FloatingDropdown } from './FloatingDropdown';
 
@@ -54,6 +55,7 @@ export type DataTableViewOptionsProps = {
   resetLabel?: ReactNode;
   emptyLabel?: ReactNode;
   className?: string;
+  size?: 'sm' | 'md';
   align?: 'start' | 'end';
   disabled?: boolean;
   getColumnLabel?: (column: DataTableColumn) => ReactNode;
@@ -63,15 +65,21 @@ export function DataTableViewOptions({
   columns,
   hiddenColumnKeys = [],
   onHiddenColumnKeysChange,
-  label = 'View',
-  menuLabel = 'Toggle columns',
-  resetLabel = 'Reset',
-  emptyLabel = 'No columns available',
+  label,
+  menuLabel,
+  resetLabel,
+  emptyLabel,
   className,
+  size = 'md',
   align = 'end',
   disabled = false,
   getColumnLabel
 }: DataTableViewOptionsProps) {
+  const text = useText();
+  const resolvedLabel = label ?? text.common.view;
+  const resolvedMenuLabel = menuLabel ?? text.common.toggleColumns;
+  const resolvedResetLabel = resetLabel ?? text.common.reset;
+  const resolvedEmptyLabel = emptyLabel ?? text.common.noToggleColumns;
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -128,14 +136,17 @@ export function DataTableViewOptions({
   );
 
   const triggerAriaLabel =
-    typeof label === 'string' && typeof menuLabel === 'string'
-      ? `${label} (${menuLabel})`
-      : typeof menuLabel === 'string'
-        ? menuLabel
+    typeof resolvedLabel === 'string' && typeof resolvedMenuLabel === 'string'
+      ? `${resolvedLabel} (${resolvedMenuLabel})`
+      : typeof resolvedMenuLabel === 'string'
+        ? resolvedMenuLabel
         : undefined;
 
   return (
-    <div className={['data-table-view', className || ''].filter(Boolean).join(' ')}>
+    <div
+      className={['data-table-view', className || ''].filter(Boolean).join(' ')}
+      data-size={size}
+    >
       <button
         ref={triggerRef}
         className="data-table-view-trigger"
@@ -149,7 +160,7 @@ export function DataTableViewOptions({
         onClick={() => setOpen((current) => !current)}
       >
         <Columns3 size={14} aria-hidden="true" />
-        <span>{label}</span>
+        <span>{resolvedLabel}</span>
         {hasHiddenHideableColumns ? (
           <span className="data-table-view-trigger-badge" aria-hidden="true">
             {visibleCount}/{hideableColumns.length}
@@ -169,7 +180,7 @@ export function DataTableViewOptions({
         labelledBy={`${id}-label`}
       >
         <div className="data-table-view-menu-head">
-          <span id={`${id}-label`} className="data-table-view-menu-title">{menuLabel}</span>
+          <span id={`${id}-label`} className="data-table-view-menu-title">{resolvedMenuLabel}</span>
           <span
             className="data-table-view-count"
             data-filtered={hasHiddenHideableColumns ? 'true' : undefined}
@@ -199,13 +210,13 @@ export function DataTableViewOptions({
               </label>
             );
           }) : (
-            <div className="data-table-view-empty">{emptyLabel}</div>
+            <div className="data-table-view-empty">{resolvedEmptyLabel}</div>
           )}
         </div>
         <div className="data-table-view-menu-footer">
           <button className="data-table-view-reset" type="button" disabled={!hasHiddenHideableColumns} onClick={resetHiddenColumns}>
             <RotateCcw size={13} aria-hidden="true" />
-            <span>{resetLabel}</span>
+            <span>{resolvedResetLabel}</span>
           </button>
         </div>
       </FloatingDropdown>

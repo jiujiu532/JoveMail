@@ -1014,3 +1014,198 @@
   background: var(--soft);
   font-weight: 600;
 }
+
+/* ── Install Wizard 精修样式（紧致首屏、去刺眼红框、自包含头部工具） ── */
+
+.install-shell {
+  padding-top: 1.25rem;
+  padding-bottom: 2rem;
+}
+
+.install-shell .install-brand {
+  flex-wrap: wrap;
+  gap: 0.65rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.install-shell .install-steps {
+  margin-bottom: 0.85rem;
+  padding: 0.4rem;
+}
+
+.install-shell .install-step {
+  padding: 0.42rem 0.6rem;
+}
+
+.install-brand-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.install-brand-actions .install-github-link {
+  margin-left: 0;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.install-brand-actions .install-github-link:hover {
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  background: var(--soft);
+}
+
+/* 自包含 PublicHeaderTools 按钮样式（InstallPage 不加载 layout.css） */
+.install-brand-actions .header-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.install-brand-actions .header-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.install-brand-actions .header-settings-btn:hover {
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  background: var(--soft);
+}
+
+.install-brand-actions .header-settings-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.install-brand-actions .header-theme-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 中性信息胶囊：替代绿色对勾的 native / Install 徽章 */
+.install-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  padding: 0.18rem 0.58rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+/* DNS 未检测态：柔和琥珀中性提示，替代报错红 × */
+.status-pill.install-status-pending {
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--border));
+  background: color-mix(in srgb, var(--warn) 11%, var(--panel));
+  color: color-mix(in srgb, var(--warn) 86%, var(--foreground));
+}
+
+.install-shell .panel {
+  padding: 1.15rem 1.25rem;
+}
+
+.install-shell .panel-header {
+  margin-bottom: 0.85rem;
+}
+
+.install-shell .install-section-title {
+  margin: 0.85rem 0 0.5rem;
+  font-size: 0.86rem;
+}
+
+.install-shell .install-section-title:first-of-type {
+  margin-top: 0.2rem;
+}
+
+.install-field {
+  display: grid;
+  gap: 0.28rem;
+  align-content: start;
+  font-size: 0.85rem;
+}
+
+.install-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.install-field-hint {
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.install-input-invalid {
+  border-color: color-mix(in srgb, var(--bad) 64%, var(--border));
+}
+
+.install-input-invalid:focus {
+  border-color: var(--bad);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 16%, transparent);
+}
+
+.install-dev-dns-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border));
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
+  color: var(--foreground);
+  padding: 0.55rem 0.7rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.install-dev-dns-tip svg {
+  color: var(--warn);
+  margin-top: 0.1rem;
+  flex-shrink: 0;
+}
+
+.install-dns-footnote {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+  .install-brand-actions {
+    width: 100%;
+    justify-content: flex-end;
+    margin-left: 0;
+  }
+}

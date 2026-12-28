@@ -473,4 +473,159 @@ describe('DomainManagementPage donate axis', () => {
     ]);
     expect(donateDomain).not.toHaveBeenCalled();
   });
+
+  it('keeps only the primary CTA in the header and filters domains via the independent toolbar', async () => {
+    const sampleDomains: Domain[] = [
+      { ...DOMAIN, id: 21, domain: 'alpha.example.test', mode: 'public', pool_membership: 'in' },
+      { ...DOMAIN, id: 22, domain: 'beta.example.test', mode: 'private', pool_membership: 'none' },
+    ];
+    client.setQueryData(queryKeys.domains.all, sampleDomains);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DomainManagementPage user={USER} />
+        </QueryClientProvider>
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 页头不放主按钮，「添加域名」主 CTA 统一收口到工具栏 Row 1 右侧
+    expect(container.querySelector('.domain-management-actions')).toBeNull();
+
+    const toolbar = container.querySelector('.domain-toolbar-card');
+    expect(toolbar).not.toBeNull();
+    expect(toolbar?.querySelectorAll('.domain-stat-pill').length).toBeGreaterThanOrEqual(3);
+    expect(toolbar?.querySelector('.domain-toolbar-maint button.icon-btn')).not.toBeNull();
+
+    // Row 1 右侧依次为「复制 MX」与「添加域名」（行批量操作已收进底部 BulkActionDock）
+    const row1ActionNodes = Array.from(toolbar?.querySelectorAll('.domain-toolbar-actions button') ?? []);
+    expect(row1ActionNodes.map((btn) => btn.textContent?.trim())).toEqual(['复制 MX', '添加域名']);
+    expect(row1ActionNodes[1]?.getAttribute('data-onboarding-target')).toBe('add-domain');
+
+    // 在独立工具栏搜索并验证重置按钮动态出现与还原
+    const searchInput = toolbar?.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(searchInput, 'beta');
+      searchInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('beta.example.test');
+    expect(container.textContent).not.toContain('alpha.example.test');
+
+    const resetBtn = toolbar?.querySelector<HTMLButtonElement>('.domain-toolbar-reset');
+    expect(resetBtn).not.toBeNull();
+    await act(async () => {
+      resetBtn!.click();
+    });
+    expect(container.textContent).toContain('alpha.example.test');
+    expect(container.textContent).toContain('beta.example.test');
+  });
+
+  it('copies MX target, refreshes list from Row 2 Right, and runs bulk actions via BulkActionDock only for checked domains', async () => {
+    const sampleDomains: Domain[] = [
+      { ...DOMAIN, id: 21, domain: 'alpha.example.test', mode: 'private', pool_membership: 'none' },
+      { ...DOMAIN, id: 22, domain: 'beta.example.test', mode: 'public', pool_membership: 'none' },
+      { ...DOMAIN, id: 23, domain: 'gamma.example.test', mode: 'public', pool_membership: 'in' },
+    ];
+    client.setQueryData(queryKeys.domains.all, sampleDomains);
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        calls.push({ method, url, body: init?.body ? String(init.body) : undefined });
+        if (method === 'POST' && url === '/api/domains/check-mx') {
+          return Response.json({ success: true, data: { mx_verified: true, wildcard_enabled: false } });
+        }
+        if (method === 'PATCH' && url.startsWith('/api/domains/')) {
+          return Response.json({ success: true, data: {} });
+        }
+        return Response.json({ success: true, data: sampleDomains });
+      })
+    );
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DomainManagementPage user={USER} />
+        </QueryClientProvider>
+      );
+    });
+
+    const toolbar = container.querySelector('.domain-toolbar-card')!;
+    const actionButtons = Array.from(toolbar.querySelectorAll<HTMLButtonElement>('.domain-toolbar-actions button'));
+    expect(actionButtons.map((btn) => btn.textContent?.trim())).toEqual(['复制 MX', '添加域名']);
+    const copyBtn = actionButtons[0];
+    const refreshListBtn = toolbar.querySelector<HTMLButtonElement>('.domain-toolbar-maint button.icon-btn')!;
+
+    await act(async () => {
+      copyBtn.click();
+    });
+    expect(writeText).toHaveBeenCalledWith('mail.example.test');
+    expect(copyBtn.textContent).toContain('已复制');
+
+    calls.length = 0;
+    await act(async () => {
+      refreshListBtn.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(calls.some((call) => call.method === 'GET' && call.url === '/api/domains')).toBe(true);
+    expect(calls.some((call) => call.method === 'POST' && call.url === '/api/domains/check-mx')).toBe(false);
+
+    // 未勾选时底部 BulkActionDock 不渲染
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+
+    // 勾选第一行（alpha.example.test，私有）
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('tbody input[type="checkbox"]'));
+    expect(checkboxes).toHaveLength(3);
+    await act(async () => {
+      checkboxes[0].click();
+    });
+
+    const dock = container.querySelector('.bulk-dock');
+    expect(dock).not.toBeNull();
+    const dockButtons = Array.from(dock!.querySelectorAll<HTMLButtonElement>('.bulk-dock-btn'));
+    expect(dockButtons.map((btn) => btn.textContent?.trim())).toEqual(['检测 MX', '设为公开', '设为私有']);
+    const [checkMxBtn, setPublicBtn, setPrivateBtn] = dockButtons;
+    expect(checkMxBtn.disabled).toBe(false);
+    expect(setPublicBtn.disabled).toBe(false);
+    expect(setPrivateBtn.disabled).toBe(true);
+
+    // 点击「检测 MX」仅检查勾选的 alpha.example.test
+    calls.length = 0;
+    await act(async () => {
+      checkMxBtn.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const mxCalls = calls.filter((call) => call.method === 'POST' && call.url === '/api/domains/check-mx');
+    expect(mxCalls).toEqual([{ method: 'POST', url: '/api/domains/check-mx', body: '{"domain":"alpha.example.test"}' }]);
+
+    // 再勾选 beta（公开非池）与 gamma（公开在池），点击「设为私有」仅更新 beta 并安全跳过 gamma
+    await act(async () => {
+      checkboxes[1].click();
+      checkboxes[2].click();
+    });
+    expect(setPrivateBtn.disabled).toBe(false);
+    calls.length = 0;
+    await act(async () => {
+      setPrivateBtn.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const patchCalls = calls.filter((call) => call.method === 'PATCH');
+    expect(patchCalls).toEqual([{ method: 'PATCH', url: '/api/domains/22', body: '{"mode":"private"}' }]);
+  });
 });

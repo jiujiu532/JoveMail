@@ -22,6 +22,217 @@
   gap: 0.5rem;
 }
 
+/* ========== DawmUI 独立双行工具栏框 + 独立表格卡（去套娃、只读竖条统计胶囊收进框内） ========== */
+.domain-toolbar-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.45rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 0.8rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.domain-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.65rem;
+  min-height: 2.125rem;
+  padding: 0;
+}
+
+.domain-toolbar-left {
+  display: flex;
+  flex: 1 1 18rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.domain-toolbar-search {
+  flex: 1 1 11rem;
+  max-width: 16.5rem;
+  min-width: 9rem;
+  height: 2.125rem;
+  background: color-mix(in srgb, var(--background) 55%, var(--panel));
+}
+
+.domain-toolbar-search input {
+  height: 100%;
+}
+
+.domain-toolbar-select {
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 6.75rem;
+}
+
+.domain-toolbar-select .select-dropdown-trigger {
+  height: 2.125rem;
+  min-height: 2.125rem;
+  background: color-mix(in srgb, var(--background) 55%, var(--panel));
+}
+
+.domain-toolbar-select.is-active .select-dropdown-trigger {
+  border-color: color-mix(in srgb, var(--focus) 58%, var(--border));
+  color: var(--foreground);
+}
+
+.domain-toolbar-reset {
+  height: 2.125rem;
+  border: 0;
+  background: transparent;
+  padding: 0 0.5rem;
+  border-radius: 0.45rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.domain-toolbar-reset:hover {
+  color: var(--foreground);
+  background: var(--soft);
+}
+
+/* Row 1 右侧高频操作区：与左侧 34px 控件同高对齐 */
+.domain-toolbar-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.domain-toolbar-actions > .ui-button {
+  height: 2.125rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Row 2 右侧维护控件：与 28px 统计胶囊同高对齐，取消竖线分割 */
+.domain-toolbar-maint {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.domain-toolbar-maint > .icon-btn {
+  width: 1.75rem;
+  height: 1.75rem;
+  min-height: 1.75rem;
+  background: var(--panel);
+}
+
+/* Row 2 与 Row 1 间无横向分割线，仅以纵向间距自然分组 */
+.domain-toolbar-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  margin: 0;
+  padding: 0;
+}
+
+.domain-stat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.domain-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 1.75rem;
+  padding: 0 0.65rem 0 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  user-select: none;
+}
+
+.domain-stat-bar {
+  width: 2.5px;
+  height: 0.75rem;
+  border-radius: 999px;
+  flex: none;
+}
+
+.domain-stat-bar.is-neutral {
+  background: color-mix(in srgb, var(--muted) 72%, var(--border-strong));
+}
+
+.domain-stat-bar.is-good {
+  background: var(--good);
+}
+
+.domain-stat-bar.is-primary {
+  background: var(--focus);
+}
+
+.domain-stat-bar.is-warn {
+  background: var(--warn);
+}
+
+.domain-stat-value {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.domain-toolbar-match-meta {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.domain-table-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 0.8rem;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.domain-table-card > .data-table-shell {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 分页条置于圆角表格卡外侧，仅保留全幅顶细线 */
+.domain-table-pager {
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  padding: 0.7rem 0.15rem 0.1rem;
+  background: transparent;
+}
+
+.domain-table-pager .pagination {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
 .domain-section-copy {
   display: inline-flex;
   flex-wrap: wrap;
@@ -30,8 +241,6 @@
 }
 
 .domain-section-count {
-  color: var(--muted);
-  font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -466,9 +675,37 @@
   }
 
   .domain-management-actions .btn-primary,
+  .domain-management-actions .ui-button,
   .add-domain-actions .btn-primary,
   .add-domain-actions .btn-secondary {
     flex: 1 1 auto;
+  }
+
+  .domain-toolbar-left,
+  .domain-toolbar-actions,
+  .domain-toolbar-maint {
+    width: 100%;
+  }
+
+  .domain-toolbar-actions {
+    justify-content: flex-start;
+  }
+
+  .domain-toolbar-actions > .ui-button {
+    flex: 1 1 auto;
+  }
+
+  .domain-toolbar-search {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  .domain-toolbar-select {
+    flex: 1 1 calc(50% - 0.25rem);
+  }
+
+  .domain-toolbar-maint {
+    justify-content: flex-end;
   }
 
   .mx-target-card {

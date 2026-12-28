@@ -10,7 +10,6 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
-	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 )
@@ -138,23 +137,9 @@ func validatePayload(db *gorm.DB, codeType string, raw json.RawMessage) error {
 			return err
 		}
 		return nil
-	case models.CDKTypeAddon:
-		var payload addonPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return fmt.Errorf("invalid addon payload")
-		}
-		if !quota.IsValid(quota.Dimension(payload.Dimension)) {
-			return fmt.Errorf("unknown quota dimension")
-		}
-		if payload.Extra < 1 {
-			return fmt.Errorf("extra must be at least 1")
-		}
-		if payload.DeadlineHours < 1 {
-			return fmt.Errorf("deadline_hours must be at least 1")
-		}
-		return nil
 	default:
-		return fmt.Errorf("type must be balance, plan, or addon")
+		// addon（加油包）CDK 已下线禁止继续发码，历史已兑入的记录在读取与到期路径继续兼容。
+		return fmt.Errorf("type must be balance or plan")
 	}
 }
 
@@ -167,6 +152,7 @@ type planPayload struct {
 	DurationDays int64 `json:"duration_days"`
 }
 
+// addonPayload 保留供历史 addon CDK 兑入兼容解析使用。
 type addonPayload struct {
 	Dimension     string `json:"dimension"`
 	Extra         int64  `json:"extra"`

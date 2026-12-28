@@ -1,0 +1,262 @@
+/* ========== 订单与余额工作台（精简三卡 + 统一账单流水台 + 人工核销弹窗） ========== */
+
+.dashboard-home.billing-page {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+/* Row 1：精简等高三列财务概览卡片 */
+.billing-page .billing-kpi-grid {
+  flex: 0 0 auto;
+  gap: 0.85rem;
+}
+
+.billing-page .billing-kpi-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  align-content: start;
+  justify-content: stretch;
+  gap: 0.5rem;
+  padding: 0.85rem 1.05rem;
+  border-color: color-mix(in srgb, var(--border) 92%, transparent);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.billing-page .billing-kpi-card-primary {
+  border-color: color-mix(in srgb, var(--primary) 26%, var(--border));
+}
+
+.billing-page .billing-kpi-top {
+  width: 100%;
+  min-width: 0;
+  min-height: 2rem;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.billing-page .billing-kpi-title-wrap {
+  gap: 0.42rem;
+}
+
+.billing-page .billing-kpi-actions,
+.billing-page .billing-kpi-top > .ui-button {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+.billing-page .billing-kpi-value {
+  font-size: 1.625rem;
+  line-height: 1.12;
+  margin: 0.05rem 0;
+}
+
+.billing-page .billing-kpi-value.billing-kpi-plan-name {
+  font-size: 1.45rem;
+  line-height: 1.15;
+}
+
+.billing-page .billing-kpi-footer {
+  display: grid;
+  gap: 0.22rem;
+  align-content: start;
+}
+
+/* Row 2：统一账单流水工作台 */
+.billing-page .billing-record-block {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .billing-page .billing-record-block {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+  }
+}
+
+.billing-workbench-toolbar .console-list-toolbar-left {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.billing-workbench-search {
+  width: clamp(12rem, 20vw, 16.5rem);
+  min-width: 11rem;
+}
+
+/* 事项标题行与 API 调用汇总紧凑计数徽章 */
+.billing-item-title-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.billing-rollup-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.3rem;
+  padding: 0 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 80%, var(--panel));
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* 事项副信息行（密钥 / 关联单号 / 本地日期 / 备注） */
+.billing-item-subline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.billing-ref-code {
+  display: inline-block;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--soft) 72%, var(--panel));
+  padding: 0.05rem 0.35rem;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 外部直付已支付订单的中性加粗实付金额 */
+.billing-paid-amount {
+  color: var(--foreground);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 待支付人工订单行内快捷填单按钮 */
+.billing-row-action-link {
+  width: fit-content;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.35;
+  cursor: pointer;
+  text-align: left;
+}
+
+.billing-row-action-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.billing-row-action-link:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 人工核销申请弹窗 */
+.billing-claim-dialog {
+  width: min(100%, 34rem);
+}
+
+.billing-claim-modal-header {
+  align-items: flex-start;
+}
+
+.billing-claim-header-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.billing-claim-modal-header .billing-claim-title-row h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--foreground);
+}
+
+.billing-claim-modal-header .billing-claim-desc {
+  margin: 0.22rem 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.billing-claim-body {
+  display: grid;
+  gap: 0.9rem;
+  padding: 1.1rem 1.25rem;
+}
+
+.billing-claim-body .billing-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.billing-claim-body .billing-field-label {
+  color: var(--foreground);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.billing-claim-field-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.billing-claim-field-meta.is-error {
+  color: var(--bad);
+}
+
+@media (max-width: 960px) {
+  .billing-workbench-search {
+    flex: 1 1 12rem;
+    width: auto;
+    min-width: 10rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .billing-workbench-toolbar .console-list-toolbar-left {
+    width: 100%;
+  }
+
+  .billing-workbench-toolbar .console-toolbar-select {
+    flex: 1 1 calc(50% - 0.25rem);
+  }
+
+  .billing-workbench-toolbar .console-list-toolbar-right {
+    width: 100%;
+  }
+
+  .billing-workbench-toolbar .console-list-toolbar-right > .ui-button {
+    width: 100%;
+  }
+}

@@ -38,6 +38,18 @@
   line-height: 1.25;
 }
 
+/* 控制台内嵌文档页遵循全站统一页头规范（与分享链接等页面字号与顶边距完全一致），公开 /docs 保留阅读 Hero 尺度 */
+.app-inset .api-docs-hero {
+  padding-top: 0.3625rem;
+}
+
+.app-inset .api-docs-hero-copy h1 {
+  font-size: var(--console-page-title-size, 1.25rem);
+  font-weight: var(--console-page-title-weight, 700);
+  line-height: var(--console-page-title-line-height, 1.3);
+  letter-spacing: var(--console-page-title-tracking, -0.015em);
+}
+
 .api-docs-hero-copy .api-docs-hero-chips,
 .api-docs-hero-copy .docs-chapter-lead {
   margin: 0;
@@ -404,7 +416,13 @@
     overflow-x: hidden;
     overflow-y: auto;
     padding-right: 0.35rem;
-    scrollbar-width: thin;
+  }
+
+  /* 非 WebKit 引擎细滚动条回退，避免 Chromium 121+ 覆盖自定义滚动条 */
+  @supports not selector(::-webkit-scrollbar) {
+    .api-docs-toc {
+      scrollbar-width: thin;
+    }
   }
 }
 
