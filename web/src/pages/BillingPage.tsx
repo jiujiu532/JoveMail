@@ -6,7 +6,7 @@ import { useText } from '../locales';
 import { queryKeys } from '../lib/queryKeys';
 import { useAppStore } from '../store';
 import { relativeTime } from '../lib/display';
-import { Button } from '../components/ui';
+import { Button, PageHeader } from '../components/ui';
 import {
   DataTable,
   DataTableViewOptions,
@@ -324,6 +324,7 @@ export function BillingPage() {
 
   return (
     <div className="dashboard-home billing-page">
+      <PageHeader title={text.navLabels.billing} />
       {balance.isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--bad)]">
           {en ? 'Wallet balance unavailable. Reload before making a payment.' : '余额暂时无法核实，请刷新后再操作。'}

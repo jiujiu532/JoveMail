@@ -26,12 +26,13 @@ import { useText } from '../../locales';
 import enUS from '../../locales/en-US';
 import zhCN from '../../locales/zh-CN';
 import { useAppStore } from '../../store';
-import { getCommandPaletteEntries } from './navArchitecture';
+import { canonicalNavPath, getCommandPaletteEntries } from './navArchitecture';
 
 export type CommandPaletteProps = {
   open: boolean;
   onClose: () => void;
   user: User;
+  activeRoutePath?: string;
   onOpenShortcuts: () => void;
 };
 
@@ -63,10 +64,10 @@ function currentRoutePathname(): string {
   return normalizePathname(bridge ? bridge.history.location.pathname : window.location.pathname);
 }
 
-export function CommandPalette({ open, onClose, user, onOpenShortcuts }: CommandPaletteProps) {
+export function CommandPalette({ open, onClose, user, activeRoutePath, onOpenShortcuts }: CommandPaletteProps) {
   const {
     page,
-    setPage,
+    navigatePath,
     theme,
     setTheme,
     language,
@@ -77,7 +78,7 @@ export function CommandPalette({ open, onClose, user, onOpenShortcuts }: Command
   } = useAppStore(
     useShallow((s) => ({
       page: s.page,
-      setPage: s.setPage,
+      navigatePath: s.navigatePath,
       theme: s.theme,
       setTheme: s.setTheme,
       language: s.language,
@@ -91,6 +92,7 @@ export function CommandPalette({ open, onClose, user, onOpenShortcuts }: Command
   const shouldReduceMotion = Boolean(useReducedMotion());
   const mailPlanes = useMailPlanes();
   const planeFlags = mailPlaneNavFlags(mailPlanes.data);
+  const resolvedActivePath = canonicalNavPath(activeRoutePath ?? pageToStandardPath(page));
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -126,34 +128,39 @@ export function CommandPalette({ open, onClose, user, onOpenShortcuts }: Command
     const entries: CommandEntry[] = [];
     if (!open) return entries;
 
-    // 导航新名称与原页面标题均可跨语言检索，权限和入口开关与侧栏共用。
+    // 导航新名称、规范路径与原页面标题均可跨语言检索，权限和入口开关与侧栏共用。
     const alternate = language === 'zh-CN' ? enUS : zhCN;
     const translated = new Map(
-      getCommandPaletteEntries(user, alternate, planeFlags).map((item) => [item.page, item])
+      getCommandPaletteEntries(user, alternate, planeFlags).map((item) => [item.path, item])
     );
     for (const item of getCommandPaletteEntries(user, text, planeFlags)) {
-      const other = translated.get(item.page);
+      const other = translated.get(item.path);
+      const isExactLegacyPage = pageToStandardPath(item.page) === item.path;
+      const entryId = isExactLegacyPage ? `page:${item.page}` : `path:${item.path}`;
       entries.push({
-        id: `page:${item.page}`,
+        id: entryId,
         group: item.groupTitle,
         label: item.label,
         subLabel: item.hubLabel,
-        badge: page === item.page ? text.commandPalette.currentTag : undefined,
+        badge: resolvedActivePath === item.path ? text.commandPalette.currentTag : undefined,
         icon: item.icon,
         searchText: [
-          item.page, zhCN.page[item.page], enUS.page[item.page],
+          item.path,
+          item.code,
+          isExactLegacyPage ? item.page : undefined,
+          isExactLegacyPage ? zhCN.page[item.page] : undefined,
+          isExactLegacyPage ? enUS.page[item.page] : undefined,
           item.label, item.groupTitle, item.hubLabel,
           other?.label, other?.groupTitle, other?.hubLabel
-        ].join(' ').toLowerCase(),
+        ].filter(Boolean).join(' ').toLowerCase(),
         onSelect: () => {
-          const targetPath = pageToStandardPath(item.page);
-          const alreadyAtTarget = page === item.page && currentRoutePathname() === targetPath;
-          if (!alreadyAtTarget) setPage(item.page);
-          if (
-            useAppStore.getState().page !== item.page ||
-            currentRoutePathname() !== targetPath
-          ) {
-            return;
+          const targetPath = item.path;
+          const alreadyAtTarget = resolvedActivePath === targetPath && currentRoutePathname() === targetPath;
+          if (!alreadyAtTarget) {
+            const moved = navigatePath(targetPath, { fallbackPage: item.page });
+            if (!moved || currentRoutePathname() !== targetPath) {
+              return;
+            }
           }
           if (isMobileNavigationViewport()) closeMobileSidebar();
           onClose();
@@ -248,10 +255,10 @@ export function CommandPalette({ open, onClose, user, onOpenShortcuts }: Command
     onClose,
     onOpenShortcuts,
     open,
-    page,
     planeFlags,
+    resolvedActivePath,
     setLanguage,
-    setPage,
+    navigatePath,
     setTheme,
     text,
     theme,

@@ -61,32 +61,58 @@ const zhCN = {
     switchToWorkspace: '切换到工作台'
   },
   navGroup: {
-    overview: '总览',
+    overview: '工作台',
     mailWorkspaces: '收件工作区',
     assets: '资产与连接',
+    billing: '套餐与账单',
     developer: '开发集成',
-    support: '帮助与支持'
+    support: '系统与支持'
   },
   navHubs: {
     billing: '套餐与账单',
     adminSupply: '邮件供给',
     adminDomainsDns: '域名与 DNS',
+    adminDomainRewards: '捐域激励',
     adminUsersQuota: '用户与额度',
     adminCommerce: '商业与计费',
+    adminCommunication: '用户沟通',
     adminGovernance: '风控与治理',
     adminSiteSettings: '站点设置'
   },
   navLabels: {
-    feedback: '反馈与支持',
-    redeem: 'CDK 兑换',
+    billing: '个人账单',
+    redeem: '兑换中心',
+    'api-docs': 'API 调试',
+    feedback: '意见反馈',
     'admin-mail-planes': '渠道配置',
     'admin-remote-pools': '号池库存',
     'admin-site-domains': '公开域池',
+    'admin-dns': '巡检记录',
     'dns-providers': 'DNS 服务商',
-    'admin-domain-rewards': '捐域激励',
+    'admin-domain-rewards': '奖励账本',
     users: '用户管理',
-    'admin-plans': '套餐配置',
-    'admin-orders': '订单核销'
+    'admin-plans': '套餐管理',
+    'admin-orders': '订单管理',
+    'admin-feedback': '反馈工单',
+    'admin-oauth': '第三方登录'
+  },
+  navRoutes: {
+    '/app/tasks': '任务中心',
+    '/app/donations': '我的捐域',
+    '/app/account': '账号设置',
+    '/admin/tasks': '任务中心',
+    '/admin/domains/inspections/settings': '巡检配置',
+    '/admin/domain-rewards/settings': '奖励配置',
+    '/admin/billing/transactions': '资金流水',
+    '/admin/billing/rules': '计费规则',
+    '/admin/billing/payments': '支付配置',
+    '/admin/settings/registration': '注册与验证',
+    '/admin/settings/security': '登录安全',
+    '/admin/settings/policies': '全局策略',
+    batchReviewNew: '新建核对任务',
+    batchReviewTask: '任务 #{id}',
+    dnsAccount: '账号 #{id}',
+    dnsZoneRecords: '区域记录 · {zone}'
   },
   commandPalette: {
     triggerPlaceholder: '搜索页面或命令…',

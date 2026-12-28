@@ -5,7 +5,7 @@ import { ArrowRight, CheckCircle2, ClipboardPaste, Gift, RefreshCw, Search, Spar
 import { toast } from 'sonner';
 import { api, type CDKRedemptionPage, type CDKRedemptionSummaryDTO } from '../api';
 import { DataTable, IconButton, InfoTip, PaginationControls, SelectDropdown, type SelectDropdownOption } from '../components/shared';
-import { Button, Input, Panel } from '../components/ui';
+import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { relativeTime } from '../lib/display';
 import { queryKeys } from '../lib/queryKeys';
 import { useText } from '../locales';
@@ -173,6 +173,7 @@ export function RedeemPage() {
 
   return (
     <div className="automation-page redeem-page">
+      <PageHeader title={text.navLabels.redeem} />
       {/* 紧凑单卡 CDK 兑换台：顶栏标题 + 支持权益徽标 + 单行输入操作栏 */}
       <Panel className="automation-panel redeem-unified-panel">
         <div className="redeem-unified-main">

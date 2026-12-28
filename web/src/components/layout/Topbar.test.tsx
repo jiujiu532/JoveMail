@@ -100,7 +100,7 @@ describe('Topbar breadcrumb', () => {
     const items = Array.from(container.querySelectorAll('.app-header-breadcrumb-item')).map(
       (node) => node.textContent
     );
-    expect(items).toEqual(['管理后台', '域名与 DNS', 'DNS 检查']);
+    expect(items).toEqual(['管理后台', '域名与 DNS', '巡检记录']);
 
     const hubBtn = container.querySelector<HTMLButtonElement>('.app-header-breadcrumb-item-hub button')!;
     const rootBtn = container.querySelector<HTMLButtonElement>('.app-header-breadcrumb-item-root button')!;
@@ -114,6 +114,103 @@ describe('Topbar breadcrumb', () => {
 
     act(() => rootBtn.click());
     expect(useAppStore.getState().page).toBe('admin-overview');
+  });
+
+  it('T04.1: renders clickable parent return breadcrumbs on D01–D04 sub-pages and real titles on 403 admin routes', () => {
+    // D02 /app/batch-review/77 -> 点击父级「批量核对」直达返回 /app/batch-review
+    window.history.replaceState(null, '', '/app/batch-review/77');
+    useAppStore.setState({ page: 'batch-review', language: 'zh-CN' });
+    act(() => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <Topbar user={adminUser} page="batch-review" activeRoutePath="/app/batch-review/77" />
+        </QueryClientProvider>
+      );
+    });
+    expect(
+      Array.from(container.querySelectorAll('.app-header-breadcrumb-item')).map((n) => n.textContent)
+    ).toEqual(['工作台', '收件工作区', '批量核对', '任务 #77']);
+    const parentBtn = container.querySelector<HTMLButtonElement>(
+      '.app-header-breadcrumb-item-parent button'
+    )!;
+    act(() => parentBtn.click());
+    expect(window.location.pathname).toBe('/app/batch-review');
+
+    // D04 /admin/dns-providers/9/zones/cf-zone-1/records -> 可返回账号与服务商列表
+    window.history.replaceState(null, '', '/admin/dns-providers/9/zones/cf-zone-1/records');
+    act(() => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <Topbar
+            user={adminUser}
+            page="dns-providers"
+            activeRoutePath="/admin/dns-providers/9/zones/cf-zone-1/records"
+          />
+        </QueryClientProvider>
+      );
+    });
+    expect(
+      Array.from(container.querySelectorAll('.app-header-breadcrumb-item')).map((n) => n.textContent)
+    ).toEqual(['管理后台', '域名与 DNS', 'DNS 服务商', '账号 #9', '区域记录 · cf-zone-1']);
+    const dnsParents = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.app-header-breadcrumb-item-parent button')
+    );
+    expect(dnsParents).toHaveLength(2);
+    act(() => dnsParents[1].click());
+    expect(window.location.pathname).toBe('/admin/dns-providers/9');
+    act(() => dnsParents[0].click());
+    expect(window.location.pathname).toBe('/admin/dns-providers');
+
+    // 403 /admin/billing/payments（仅 orders 管理员）：展示真实目标名称「支付配置」，点击「商业与计费」直达 /admin/billing/orders
+    const ordersOnly: User = { ...adminUser, is_root: false, admin_permissions: ['orders'] };
+    window.history.replaceState(null, '', '/admin/billing/payments');
+    act(() => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <Topbar
+            user={ordersOnly}
+            page="admin-orders"
+            activeRoutePath="/admin/billing/payments"
+            forbiddenRoute
+          />
+        </QueryClientProvider>
+      );
+    });
+    expect(
+      Array.from(container.querySelectorAll('.app-header-breadcrumb-item')).map((n) => n.textContent)
+    ).toEqual(['管理后台', '商业与计费', '支付配置']);
+    const hubLink = container.querySelector<HTMLButtonElement>(
+      '.app-header-breadcrumb-item-hub button'
+    )!;
+    act(() => hubLink.click());
+    expect(window.location.pathname).toBe('/admin/billing/orders');
+
+    // R2-H3: 仅 orders 管理员访问 403 D04 /admin/dns-providers/9/zones/z1/records 时，
+    // 「域名与 DNS」「DNS 服务商」「账号 #9」均不可点击，仅「管理后台」根段可点回 /admin/billing/orders
+    window.history.replaceState(null, '', '/admin/dns-providers/9/zones/z1/records');
+    act(() => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <Topbar
+            user={ordersOnly}
+            page="dns-providers"
+            activeRoutePath="/admin/dns-providers/9/zones/z1/records"
+            forbiddenRoute
+          />
+        </QueryClientProvider>
+      );
+    });
+    expect(
+      Array.from(container.querySelectorAll('.app-header-breadcrumb-item')).map((n) => n.textContent)
+    ).toEqual(['管理后台', '域名与 DNS', 'DNS 服务商', '账号 #9', '区域记录 · z1']);
+    expect(container.querySelector('.app-header-breadcrumb-item-hub button')).toBeNull();
+    expect(container.querySelectorAll('.app-header-breadcrumb-item-parent button')).toHaveLength(0);
+    const adminRootLink = container.querySelector<HTMLButtonElement>(
+      '.app-header-breadcrumb-item-root button'
+    )!;
+    act(() => adminRootLink.click());
+    expect(window.location.pathname).toBe('/admin/billing/orders');
+    window.history.replaceState(null, '', '/');
   });
 
   it('asks before leaving a dirty page through the avatar menu', () => {

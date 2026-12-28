@@ -222,6 +222,74 @@ describe('App navigation', () => {
     expect(client.getQueryData(['mailboxes', '', '', 1])).toEqual({ items: [{ id: 1 }] });
   });
 
+  it('T04.2: preserves permitted admin list caches when only exports is revoked and preserves retained modules on partial revocation', async () => {
+    let currentUser: User = {
+      id: 19,
+      email: 'ops2@example.test',
+      nickname: 'Ops2',
+      role: 'admin',
+      is_root: false,
+      enabled: true,
+      authz_revision: 1,
+      admin_permissions: ['orders', 'users', 'exports'],
+      daily_limit: 100,
+      total_limit: 1000,
+      used_today: 0,
+      total_used: 0,
+      public_mailbox_created: 0,
+      public_mailbox_today: 0,
+      private_mailbox_created: 0,
+      created_at: '2026-01-01T00:00:00Z'
+    };
+    let meCalls = 0;
+
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/auth/me')) {
+        meCalls += 1;
+        return success({ installed: true, user: currentUser });
+      }
+      if (url.includes('/api/install/status')) return success({ installed: true });
+      if (url.includes('/api/version')) {
+        return success({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      }
+      return success({});
+    });
+
+    await renderAt('/app/dashboard');
+    await waitForElement('#console');
+
+    client.setQueryData(['admin-orders', 'all', 1, 50], { items: [{ id: 1 }] });
+    client.setQueryData(['users', 19, false, 1, 50], { items: [{ id: 2 }] });
+    client.setQueryData(['admin-exports'], [{ id: 'exp-1' }]);
+
+    const focusRefetch = async () => {
+      const target = meCalls + 1;
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      const deadline = Date.now() + 2500;
+      while (Date.now() < deadline && meCalls < target) {
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+      }
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 15)); });
+    };
+
+    // 1. 仅撤销 exports：orders 与 users 业务列表缓存完整保留，仅清 admin-exports
+    currentUser = { ...currentUser, admin_permissions: ['orders', 'users'], authz_revision: 2 };
+    await focusRefetch();
+    expect(client.getQueryData(['admin-exports'])).toBeUndefined();
+    expect(client.getQueryData(['admin-orders', 'all', 1, 50])).toEqual({ items: [{ id: 1 }] });
+    expect(client.getQueryData(['users', 19, false, 1, 50])).toEqual({ items: [{ id: 2 }] });
+
+    // 2. 局部撤销 orders 保留 users：精确清除 admin-orders，保留 users
+    currentUser = { ...currentUser, admin_permissions: ['users'], authz_revision: 3 };
+    await focusRefetch();
+    expect(client.getQueryData(['admin-orders', 'all', 1, 50])).toBeUndefined();
+    expect(client.getQueryData(['users', 19, false, 1, 50])).toEqual({ items: [{ id: 2 }] });
+  });
+
   it('does not refetch me on window focus when signed out and preserves cached public/plan queries', async () => {
     let meCalls = 0;
     client.setQueryData(['plans'], [{ id: 1, code: 'pro' }]);

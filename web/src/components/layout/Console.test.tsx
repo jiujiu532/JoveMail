@@ -114,13 +114,16 @@ describe('Console page lifetime', () => {
     expect(workspace().querySelector('button')?.id).toBe('inbox');
   });
 
-  it('removes the billing header when leaving the identically named billing leaf', async () => {
+  it('renders flat billing without hub header and unmounts admin hub header immediately when leaving to flat pages', async () => {
     await render('billing', 'admin');
     expect(workspace().querySelector('#billing')).not.toBeNull();
+    // T04.1：个人工作台 W10/W11/W12 平铺展示，绝不渲染冗余 ConsoleHubHeader
+    expect(container.querySelector('.console-hub-header')).toBeNull();
     await render('users', 'admin');
     expect(container.querySelectorAll('.console-hub-header')).toHaveLength(1);
     expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('用户管理');
     await render('billing', 'admin');
+    expect(container.querySelector('.console-hub-header')).toBeNull();
     await render('dashboard', 'admin');
     expect(container.querySelector('.console-hub-header')).toBeNull();
     expect(container.querySelectorAll('.app-inset')).toHaveLength(1);

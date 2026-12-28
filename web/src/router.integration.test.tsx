@@ -264,6 +264,12 @@ describe('TanStack Router T02.1 & T02.2 integration', () => {
       if (url.includes('/api/mail-planes')) {
         return ok({ domain_enabled: true, advanced_enabled: true });
       }
+      if (url.includes('/api/admin/announcements')) {
+        return ok([]);
+      }
+      if (url.includes('/api/admin/feedback')) {
+        return ok({ items: [], total: 0, page: 1, per_page: 10 });
+      }
       return ok({});
     });
   }
@@ -942,5 +948,181 @@ describe('TanStack Router T02.1 & T02.2 integration', () => {
       const nf = await waitFor(() => container.querySelector('[data-route-status="404"]'));
       expect(nf, badPath).not.toBeNull();
     }
+  });
+
+  it('T04.2: enforces single-permission 403/landing matrix (inventory, dns, feedback, announcements, exports-only), account switch, and session expiry', async () => {
+    const cases: Array<{
+      label: string;
+      perms: string[];
+      deniedPath: string;
+      expectedFallbackPath: string;
+      assertRendered: () => boolean;
+    }> = [
+      {
+        label: 'inventory-only',
+        perms: ['inventory'],
+        deniedPath: '/admin/mail/channels',
+        expectedFallbackPath: '/admin/mail/inventory',
+        assertRendered: () => Boolean(container.querySelector('#supply-admin-remote-pools')),
+      },
+      {
+        label: 'dns-only',
+        perms: ['dns'],
+        deniedPath: '/admin/domains/pool',
+        expectedFallbackPath: '/admin/dns-providers',
+        assertRendered: () => Boolean(container.querySelector('#dns-providers-page')),
+      },
+      {
+        label: 'feedback-only',
+        perms: ['feedback'],
+        deniedPath: '/admin/announcements',
+        expectedFallbackPath: '/admin/feedback',
+        assertRendered: () => Boolean(container.querySelector('.admin-page')),
+      },
+      {
+        label: 'announcements-only',
+        perms: ['announcements'],
+        deniedPath: '/admin/settings/oauth',
+        expectedFallbackPath: '/admin/announcements',
+        assertRendered: () => Boolean(container.textContent?.includes('公告')),
+      },
+    ];
+
+    for (const item of cases) {
+      act(() => root.unmount());
+      client.clear();
+      root = createRoot(container);
+      stubApi({
+        installed: true,
+        user: makeUser({ role: 'admin', is_root: false, admin_permissions: item.perms }),
+      });
+
+      // 访问无权页：保留 URL、渲染管理外壳 403，点击可用后台入口进入首个有权页
+      await mountAt(item.deniedPath);
+      const forbidden = await waitFor(() => container.querySelector('[data-route-status="403"]'));
+      expect(forbidden, item.label).not.toBeNull();
+      expect(window.location.pathname, item.label).toBe(item.deniedPath);
+      expect(container.querySelector('#console-sidebar')?.getAttribute('data-forbidden')).toBe('true');
+
+      const fallbackBtn = Array.from(forbidden.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('进入可用后台入口')
+      );
+      expect(fallbackBtn, item.label).toBeDefined();
+      await act(async () => fallbackBtn!.click());
+      await waitFor(() =>
+        window.location.pathname === item.expectedFallbackPath && item.assertRendered()
+          ? true
+          : null
+      );
+      expect(container.querySelector('[data-route-status="403"]'), item.label).toBeNull();
+      // R2-M2/R1-L4：确认落点页面未崩溃进 ErrorBoundary 兜底
+      expect(container.textContent, item.label).not.toContain('页面加载失败');
+      expect(container.textContent, item.label).not.toContain('页面发生错误');
+    }
+
+    // 仅 exports 权限：不具备管理入口，直达 /admin/billing/orders 回落 /app/dashboard
+    act(() => root.unmount());
+    client.clear();
+    root = createRoot(container);
+    stubApi({
+      installed: true,
+      user: makeUser({ role: 'admin', is_root: false, admin_permissions: ['exports'] }),
+    });
+    await mountAt('/admin/billing/orders');
+    await waitFor(() => container.querySelector('#app-dashboard-page'));
+    expect(window.location.pathname).toBe('/app/dashboard');
+
+    // 换号（User 7 管理员 -> User 88 普通用户）：清空上一账号缓存并离开管理端；会话过期（401）跳转 /login
+    act(() => root.unmount());
+    client.clear();
+    root = createRoot(container);
+    let activeUser: User | null = makeUser({
+      id: 7,
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['orders'],
+    });
+    let expireSession = false;
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requests.push({ method: init?.method || 'GET', url });
+      if (url.includes('/api/auth/me')) {
+        if (expireSession) return Response.json({ success: false, error: 'unauthorized' }, { status: 401 });
+        return ok({ installed: true, user: activeUser });
+      }
+      if (url.includes('/api/install/status')) return ok({ installed: true });
+      if (url.includes('/api/version')) return ok({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      if (url.includes('/api/user/onboarding')) return ok({ enabled: false });
+      return ok({});
+    });
+
+    await mountAt('/admin/billing/orders');
+    await waitFor(() => container.querySelector('#admin-orders-page'));
+    client.setQueryData(['admin-orders', 'all', 1, 20], { items: [{ id: 1 }] });
+    client.setQueryData(['emails', 'u7@example.test', 1, ''], { items: [{ id: 'm7' }] });
+
+    activeUser = makeUser({ id: 88, email: 'u88@example.test', role: 'user', admin_permissions: [] });
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['me'] });
+    });
+    await waitFor(() => container.querySelector('#app-dashboard-page'));
+    expect(window.location.pathname).toBe('/app/dashboard');
+    expect(client.getQueryData(['admin-orders', 'all', 1, 20])).toBeUndefined();
+    expect(client.getQueryData(['emails', 'u7@example.test', 1, ''])).toBeUndefined();
+
+    // 触发会话过期（401）-> 自动清理用户缓存并带回跳进入 /login
+    client.setQueryData(['emails', 'u88@example.test', 1, ''], { items: [{ id: 'm88' }] });
+    expireSession = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['me'] });
+    });
+    await waitFor(() => container.querySelector('#login-page'));
+    expect(window.location.pathname).toBe('/login');
+    expect(client.getQueryData(['emails', 'u88@example.test', 1, ''])).toBeUndefined();
+  });
+
+  it('R2-H1 & R2-H2: preserves /app/billing across /app/batch-review/42 sub-page, admin mode roundtrip, and direct /app redirect', async () => {
+    const admin = makeUser({ id: 7, role: 'admin', is_root: true });
+    stubApi({ installed: true, user: admin });
+
+    // 1. 先进入已交付主页面 /app/billing
+    await mountAt('/app/billing');
+    await waitFor(() => container.querySelector('#app-billing-page'));
+    expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
+    expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+
+    // 2. 经 navigatePath 访问对象子页 /app/batch-review/42 -> 绝不抢写污染 lastWorkspacePath
+    await act(async () => {
+      useAppStore.getState().navigatePath('/app/batch-review/42');
+    });
+    await waitFor(() => container.querySelector('#batch-review-detail'));
+    expect(window.location.pathname).toBe('/app/batch-review/42');
+    expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
+    expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+
+    // 3. 切到管理后台 /admin/billing/orders 再切回工作台 -> 精准落回 /app/billing
+    await act(async () => {
+      useAppStore.getState().navigatePath('/admin/billing/orders');
+    });
+    await waitFor(() => container.querySelector('#admin-orders-page'));
+    expect(window.location.pathname).toBe('/admin/billing/orders');
+
+    await act(async () => {
+      useAppStore.getState().switchConsoleMode('workspace');
+    });
+    await waitFor(() => container.querySelector('#app-billing-page'));
+    expect(window.location.pathname).toBe('/app/billing');
+
+    // 4. 直接访问 /app 跳转器（即使仅 lastWorkspacePath 指向 /app/billing）-> 精准落回 /app/billing
+    useAppStore.setState({ lastWorkspacePath: '/app/billing', lastWorkspacePage: 'dashboard' });
+    await act(async () => {
+      navigateViaRouter('/app');
+    });
+    await waitFor(() =>
+      window.location.pathname === '/app/billing' && container.querySelector('#app-billing-page')
+        ? true
+        : null
+    );
+    expect(window.location.pathname).toBe('/app/billing');
   });
 });

@@ -6,7 +6,7 @@ import type { InboxSSEEvent, User, UserOnboardingStatus } from '../../api';
 import { api, clearPendingGetRequests, parseFromAddress, postJSON } from '../../api';
 import { roleText, useText } from '../../locales';
 import { useAppStore, type Page } from '../../store';
-import { getPageBreadcrumb } from './navArchitecture';
+import { getPathBreadcrumb } from './navArchitecture';
 import { useShallow } from 'zustand/react/shallow';
 import { useBrowserNotification } from '../../hooks/useBrowserNotification';
 import { useVisibilityChange } from '../../hooks/useVisibilityChange';
@@ -14,6 +14,7 @@ import { MOBILE_NAVIGATION_QUERY } from '../../lib/navigationBreakpoint';
 import { navigatePublic, requestPageChange } from '../../lib/publicNav';
 import { clearUserSession } from '../../lib/queryClient';
 import { queryKeys } from '../../lib/queryKeys';
+import { normalizePathname, pageToStandardPath } from '../../lib/routeCatalog';
 import { sseStream } from '../../lib/sse';
 import { displayName, displaySubtitle } from '../../lib/userDisplay';
 import { UserAvatar } from '../shared';
@@ -27,6 +28,8 @@ import { UserProfileDialog } from '../../pages/UserProfileDialog';
 export type TopbarProps = {
   user: User;
   page: Page;
+  activeRoutePath?: string;
+  forbiddenRoute?: boolean;
   onReplayTutorial?: () => void;
   onReplayAutomationGuide?: () => void;
   onOpenCommandPalette?: () => void;
@@ -36,6 +39,8 @@ export type TopbarProps = {
 export function Topbar({
   user,
   page,
+  activeRoutePath,
+  forbiddenRoute = false,
   onReplayTutorial,
   onReplayAutomationGuide,
   onOpenCommandPalette,
@@ -49,6 +54,7 @@ export function Topbar({
       resetAwayCounts: s.resetAwayCounts
     }))
   );
+  const navigatePath = useAppStore((s) => s.navigatePath);
   const setPage = useAppStore((s) => s.setPage);
   const mobileSidebarOpen = useAppStore((s) => s.mobileSidebarOpen);
   const email = useAppStore((s) => s.email);
@@ -65,7 +71,8 @@ export function Topbar({
   const userName = displayName(user);
   const userSubtitle = displaySubtitle(user) || roleText(user.role, text);
   const accountTitle = `${userName} · ${roleText(user.role, text)}`;
-  const breadcrumb = getPageBreadcrumb(page, text, user);
+  const resolvedRoutePath = activeRoutePath ? normalizePathname(activeRoutePath) : pageToStandardPath(page);
+  const breadcrumb = getPathBreadcrumb(resolvedRoutePath, text, user, { forbidden: forbiddenRoute });
   const { notify } = useBrowserNotification();
   const awayMailRef = useRef(awayMailCount);
   const awayAnnRef = useRef(awayAnnouncementCount);
@@ -212,7 +219,7 @@ export function Topbar({
           <nav className="app-header-breadcrumb" aria-label={text.nav.subtitle}>
             <ol className="app-header-breadcrumb-list">
               {breadcrumb.map((segment, index) => (
-                <Fragment key={`${segment.kind}:${segment.label}`}>
+                <Fragment key={`${segment.kind}:${segment.path ?? segment.label}:${index}`}>
                   {index > 0 && (
                     <li className="app-header-breadcrumb-sep-item" aria-hidden="true">
                       <ChevronRight size={14} strokeWidth={1.75} className="app-header-breadcrumb-sep" />
@@ -227,11 +234,17 @@ export function Topbar({
                       >
                         <span className="app-header-breadcrumb-current-text">{segment.label}</span>
                       </span>
-                    ) : segment.page ? (
+                    ) : segment.path || segment.page ? (
                       <button
                         type="button"
                         className="app-header-breadcrumb-link"
-                        onClick={() => setPage(segment.page!)}
+                        onClick={() => {
+                          if (segment.path) {
+                            navigatePath(segment.path, { fallbackPage: segment.page });
+                          } else if (segment.page) {
+                            setPage(segment.page);
+                          }
+                        }}
                       >
                         {segment.label}
                       </button>
@@ -350,6 +363,7 @@ export function Topbar({
           open={fallbackCmdkOpen}
           onClose={() => setFallbackCmdkOpen(false)}
           user={user}
+          activeRoutePath={resolvedRoutePath}
           onOpenShortcuts={handleOpenShortcuts}
         />
       )}

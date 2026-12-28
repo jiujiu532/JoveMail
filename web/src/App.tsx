@@ -7,17 +7,17 @@ import {
   getConsoleContractMismatch,
   type ConsoleContractMismatchInfo,
   type InstallStatus,
-  type User,
 } from './api';
 import type { MeResponse } from './types';
 import { useText } from './locales';
 import { useAppStore } from './store';
 import { ErrorBoundary } from './components/shared';
+import { syncAuthzUser } from './lib/authzGeneration';
 import { notifySuccess } from './lib/feedback';
 import { resolveShareLocation } from './lib/legacyRouteAdapter';
 import { setMonitoringTag, setMonitoringUser } from './lib/monitoring';
 import { bindPublicSpaClicks } from './lib/publicNav';
-import { clearAdminQueryCache, expireUserSession } from './lib/queryClient';
+import { clearUserQueryCache, expireUserSession } from './lib/queryClient';
 import { AppRouteRuntimeProvider, type ReviewSelectionDraft } from './lib/routeRuntime';
 import { setSearchPrivacyUserId, syncSearchPrivacyUserIdQuietly } from './lib/searchPrivacy';
 import { syncThemeColorMeta } from './lib/theme';
@@ -211,23 +211,16 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
     syncSearchPrivacyUserIdQuietly(user?.id ?? null);
   }
 
-  const prevAuthzRef = useRef<UserAuthzSnapshot | null>(null);
-  // 兜底事件流断连场景：同账号发生降级、权限收缩或 authz_revision 变更时立即移除管理端缓存。
+  // 同步授权代次并在账号切换、降权、局部撤权或仅撤 exports 时执行细粒度失权清理。
   useLayoutEffect(() => {
-    if (!user) {
-      if (prevAuthzRef.current !== null) {
-        clearAdminQueryCache(queryClient);
-        prevAuthzRef.current = null;
-      }
-      return;
-    }
-    const next = buildUserAuthzSnapshot(user);
-    const prev = prevAuthzRef.current;
-    if (prev && shouldClearAdminCacheOnAuthzChange(prev, next)) {
-      clearAdminQueryCache(queryClient);
-    }
-    prevAuthzRef.current = next;
-  }, [queryClient, user]);
+    if (bootLoading) return;
+    syncAuthzUser(queryClient, user, {
+      clearNonPublicForAccountSwitch: () => {
+        clearUserQueryCache(queryClient, { keepAuthProbe: true });
+        useAppStore.getState().resetAccountScopedState();
+      },
+    });
+  }, [bootLoading, queryClient, user]);
 
   useLayoutEffect(() => {
     if (bootLoading) return;
@@ -359,41 +352,4 @@ function oauthProviderDisplayName(provider: string) {
   if (provider === 'github') return 'GitHub';
   if (provider === 'linuxdo') return 'Linux.do';
   return provider;
-}
-
-type UserAuthzSnapshot = {
-  id: number;
-  role: User['role'];
-  isRoot: boolean;
-  enabled: boolean;
-  authzRevision: number | undefined;
-  permissions: string[];
-  signature: string;
-};
-
-function buildUserAuthzSnapshot(user: User): UserAuthzSnapshot {
-  const permissions = Array.from(new Set(user.admin_permissions ?? [])).sort();
-  const isRoot = Boolean(user.is_root);
-  const authzRevision = user.authz_revision;
-  return {
-    id: user.id,
-    role: user.role,
-    isRoot,
-    enabled: user.enabled !== false,
-    authzRevision,
-    permissions,
-    signature: `${user.id}|${user.role}|${isRoot ? '1' : '0'}|${authzRevision ?? ''}|${permissions.join(',')}`
-  };
-}
-
-function shouldClearAdminCacheOnAuthzChange(prev: UserAuthzSnapshot, next: UserAuthzSnapshot): boolean {
-  if (prev.id !== next.id) return true;
-  if (prev.signature === next.signature && prev.enabled === next.enabled) return false;
-  const demoted =
-    (prev.role === 'admin' && next.role !== 'admin') ||
-    (prev.isRoot && !next.isRoot) ||
-    (prev.enabled && !next.enabled);
-  const permissionShrunk = prev.permissions.some((permission) => !next.permissions.includes(permission));
-  const revisionChanged = prev.authzRevision !== next.authzRevision;
-  return demoted || permissionShrunk || revisionChanged;
 }

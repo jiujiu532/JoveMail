@@ -696,4 +696,236 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
     const deleteCountAfter = requests.filter((r) => r.method === 'DELETE' && r.url.includes('/api/webhooks/')).length;
     expect(deleteCountAfter).toBe(deleteCountBefore);
   });
+
+  it('T04.1: renders flat W10/W11/W12 workspace pages without ConsoleHubHeader and shows accurate 403 breadcrumb on /admin/billing/payments', async () => {
+    const ordersOnly = makeUser({ id: 60, role: 'admin', is_root: false, admin_permissions: ['orders'] });
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requests.push({ method: init?.method || 'GET', url });
+      if (url.includes('/api/auth/me')) return ok({ installed: true, user: ordersOnly });
+      if (url.includes('/api/install/status')) return ok({ installed: true });
+      if (url.includes('/api/version')) return ok({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      if (url.includes('/api/user/onboarding')) return ok({ enabled: false });
+      if (url.includes('/api/mail-planes')) return ok({ domain_enabled: true, advanced_enabled: true });
+      if (url.includes('/api/plans')) return ok({ plans: [] });
+      if (url.includes('/api/billing/balance')) return ok({ balance_cents: 0, api_calls_balance: 0 });
+      if (url.includes('/api/billing/timeline')) return ok({ items: [], total: 0, page: 1, per_page: 10, total_pages: 1 });
+      if (url.includes('/api/cdk/redemptions')) return ok({ items: [], total: 0, page: 1, per_page: 20, total_pages: 1 });
+      return ok({});
+    });
+
+    // W10/W11/W12 平铺渲染，无冗余 ConsoleHubHeader
+    for (const flatPath of ['/app/pricing', '/app/billing', '/app/redeem'] as const) {
+      act(() => root.unmount());
+      root = createRoot(container);
+      await mountAt(flatPath);
+      await waitFor(() => container.querySelector('.sidebar-nav'));
+      expect(container.querySelector('.console-hub-header')).toBeNull();
+      expect(container.querySelector(`button[data-nav-path="${flatPath}"]`)?.getAttribute('aria-current')).toBe('page');
+    }
+
+    // 仅 orders 权限访问 /admin/billing/payments：保留 URL、管理外壳 403、零业务请求、面包屑真实显示「支付配置」
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mountAt('/admin/billing/payments');
+    const forbidden = await waitFor(() => container.querySelector('[data-route-status="403"]'));
+    expect(forbidden).not.toBeNull();
+    expect(window.location.pathname).toBe('/admin/billing/payments');
+    expect(requests.some((r) => r.url.includes('/api/admin/billing-settings'))).toBe(false);
+    const breadcrumbItems = Array.from(
+      container.querySelectorAll('.app-header-breadcrumb-item')
+    ).map((n) => n.textContent);
+    expect(breadcrumbItems).toEqual(['管理后台', '商业与计费', '支付配置']);
+  });
+
+  it('T04.2: handles exports-only preservation, partial revocation to 403, full revocation to /app/dashboard, same-session re-grant, and late response discard', async () => {
+    let activeUser = makeUser({
+      id: 77,
+      role: 'admin',
+      is_root: false,
+      authz_revision: 1,
+      admin_permissions: ['orders', 'users', 'exports'],
+    });
+    let slowOrdersResolve: ((resp: Response) => void) | null = null;
+    let holdNextOrdersRequest = false;
+
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requests.push({ method: init?.method || 'GET', url });
+      if (url.includes('/api/auth/me')) return ok({ installed: true, user: activeUser });
+      if (url.includes('/api/install/status')) return ok({ installed: true });
+      if (url.includes('/api/version')) return ok({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      if (url.includes('/api/user/onboarding')) return ok({ enabled: false });
+      if (url.includes('/api/mail-planes')) return ok({ domain_enabled: true, advanced_enabled: true });
+      if (url.includes('/api/admin/orders')) {
+        if (holdNextOrdersRequest) {
+          holdNextOrdersRequest = false;
+          return new Promise<Response>((resolve) => {
+            slowOrdersResolve = resolve;
+          });
+        }
+        return ok({
+          items: [{ id: 501, order_no: 'ORD-501', status: 'pending', amount_cents: 990 }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+          total_pages: 1,
+        });
+      }
+      if (url.includes('/api/admin/feedback')) {
+        return ok({ items: [], total: 0, page: 1, per_page: 20, total_pages: 1 });
+      }
+      if (url.includes('/api/admin/announcements')) {
+        return ok([]);
+      }
+      return ok({});
+    });
+
+    await mountAt('/admin/billing/orders');
+    await waitFor(() => (requests.some((r) => r.url.includes('/api/admin/orders')) ? true : null));
+    await waitFor(() => (client.getQueryData(['admin-orders', 'all', 1, 20]) ? true : null));
+
+    // 预置仍在权模块缓存与个人缓存
+    client.setQueryData(['users', 77, false, 1, 20], { items: [{ id: 88 }] });
+    client.setQueryData(['admin-exports'], [{ id: 'exp-1' }]);
+    client.setQueryData(['emails', 'ops@example.test', 1, ''], { items: [{ id: 'm1' }] });
+
+    // 1. 仅撤销 exports：停留在 /admin/billing/orders，orders/users/personal 缓存完整保留，仅 admin-exports 清除
+    activeUser = { ...activeUser, admin_permissions: ['orders', 'users'], authz_revision: 2 };
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['me'] });
+    });
+    expect(window.location.pathname).toBe('/admin/billing/orders');
+    expect(container.querySelector('[data-route-status="403"]')).toBeNull();
+    expect(client.getQueryData(['admin-exports'])).toBeUndefined();
+    expect(client.getQueryData(['admin-orders', 'all', 1, 20])).toBeDefined();
+    expect(client.getQueryData(['users', 77, false, 1, 20])).toEqual({ items: [{ id: 88 }] });
+    expect(client.getQueryData(['emails', 'ops@example.test', 1, ''])).toEqual({ items: [{ id: 'm1' }] });
+
+    // 2. 触发一笔在途慢订单查询，然后在其返回前局部撤销 orders（保留 users）
+    holdNextOrdersRequest = true;
+    void client.refetchQueries({ queryKey: ['admin-orders'] });
+    await waitFor(() => (slowOrdersResolve ? true : null));
+
+    activeUser = { ...activeUser, admin_permissions: ['users'], authz_revision: 3 };
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['me'] });
+    });
+
+    // 原 URL /admin/billing/orders 保留 + 管理外壳 403 + 侧栏只剩「用户与额度」
+    await waitFor(() => container.querySelector('[data-route-status="403"]'));
+    expect(window.location.pathname).toBe('/admin/billing/orders');
+    expect(container.querySelector('button[data-nav-path="/admin/users"]')).not.toBeNull();
+    expect(container.querySelector('button[data-nav-path="/admin/billing/orders"]')).toBeNull();
+    expect(client.getQueryData(['admin-orders', 'all', 1, 20])).toBeUndefined();
+    // 仍有权的 users 与个人工作台缓存完整保留
+    expect(client.getQueryData(['users', 77, false, 1, 20])).toEqual({ items: [{ id: 88 }] });
+    expect(client.getQueryData(['emails', 'ops@example.test', 1, ''])).toEqual({ items: [{ id: 'm1' }] });
+
+    // 迟到的 orders 响应现在 resolve，绝不回写缓存
+    await act(async () => {
+      slowOrdersResolve!(
+        ok({
+          items: [{ id: 999, order_no: 'STALE-LEAK', status: 'paid', amount_cents: 100 }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+          total_pages: 1,
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(client.getQueryData(['admin-orders', 'all', 1, 20])).toBeUndefined();
+
+    // 3. 全部撤销管理权限：自动离开 /admin/* 回到 /app/dashboard，隐藏视角切换器，清除全部管理缓存，保留个人缓存
+    activeUser = { ...activeUser, role: 'user', admin_permissions: [], authz_revision: 4 };
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['me'] });
+    });
+    await waitFor(() => (window.location.pathname === '/app/dashboard' ? true : null));
+    expect(container.querySelector('.sidebar-mode-switcher')).toBeNull();
+    expect(client.getQueryData(['users', 77, false, 1, 20])).toBeUndefined();
+    expect(client.getQueryData(['emails', 'ops@example.test', 1, ''])).toEqual({ items: [{ id: 'm1' }] });
+
+    // 4. 同会话重授 feedback + announcements：无需重新登录，立即恢复视角切换器并可切入「用户沟通」中心双页签
+    activeUser = {
+      ...activeUser,
+      role: 'admin',
+      admin_permissions: ['feedback', 'announcements'],
+      authz_revision: 5,
+    };
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['me'] });
+    });
+    const switchToAdminBtn = await waitFor(() =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.sidebar-mode-option')).find(
+        (btn) => btn.textContent?.includes('管理后台')
+      )
+    );
+    await act(async () => {
+      switchToAdminBtn.click();
+    });
+    await waitFor(() => (window.location.pathname === '/admin/feedback' ? true : null));
+    expect(container.querySelector('[data-route-status="403"]')).toBeNull();
+    // 「用户沟通」中心同时渲染「反馈工单」与「公告通知」双页签
+    const annTab = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>('[data-hub-path="/admin/announcements"]')
+    );
+    await act(async () => {
+      annTab.click();
+    });
+    await waitFor(() => (window.location.pathname === '/admin/announcements' ? true : null));
+    expect(container.querySelector('[data-route-status="403"]')).toBeNull();
+  });
+
+  it('R1-L1: overview-only admin on /admin/overview never requests domain-check settings or runs', async () => {
+    const overviewOnlyAdmin = makeUser({
+      id: 33,
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['overview'],
+    });
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requests.push({ method: init?.method || 'GET', url });
+      if (url.includes('/api/auth/me')) return ok({ installed: true, user: overviewOnlyAdmin });
+      if (url.includes('/api/install/status')) return ok({ installed: true });
+      if (url.includes('/api/version')) {
+        return ok({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      }
+      if (url.includes('/api/user/onboarding')) return ok({ enabled: false });
+      if (url.includes('/api/mail-planes')) return ok({ domain_enabled: true, advanced_enabled: true });
+      if (url.includes('/api/admin/stats/timeseries')) return ok({ points: [] });
+      if (url.includes('/api/admin/stats')) {
+        return ok({
+          users: 10,
+          domains: 2,
+          mailboxes: 5,
+          messages: 100,
+          webhooks: 0,
+          api_keys: 1,
+          active_users_7d: 3,
+        });
+      }
+      if (url.includes('/api/admin/quota-alerts')) return ok({ items: [], total: 0 });
+      if (url.includes('/api/admin/domain-check')) {
+        return Response.json({ success: false, error: 'not found' }, { status: 404 });
+      }
+      return ok({});
+    });
+
+    await mountAt('/admin/overview');
+    await waitFor(() =>
+      requests.some((r) => r.url.includes('/api/admin/stats')) &&
+      container.querySelector('.admin-page')
+        ? true
+        : null
+    );
+    // 多等一拍确保没有异步发出的巡检请求
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(requests.some((r) => r.url.includes('/api/admin/domain-check'))).toBe(false);
+    expect(container.querySelector('[data-route-status="403"]')).toBeNull();
+  });
 });

@@ -300,8 +300,88 @@ describe('page hash routing for mailbox modules', () => {
       useAppStore.getState().setPage('users');
       syncProjectedPageFromRoute('users', { updateLastPage: true });
       expect(useAppStore.getState().lastAdminPage).toBe('users');
+      expect(useAppStore.getState().lastAdminPath).toBe('/admin/users');
+
+      // T04: navigatePath 支持直接跳向规范路径（含 sole-entry /admin/billing/transactions），并在路由确认后同步记忆路径
+      expect(useAppStore.getState().navigatePath('/admin/billing/transactions')).toBe(true);
+      expect(memoryHistory.location.pathname).toBe('/admin/billing/transactions');
+      expect(useAppStore.getState().lastAdminPath).toBe('/admin/users');
+      syncProjectedPageFromRoute('admin-orders', {
+        routePath: '/admin/billing/transactions',
+        updateLastPage: true,
+      });
+      expect(useAppStore.getState().lastAdminPath).toBe('/admin/billing/transactions');
+
+      // resetAccountScopedState 重置双视角路径与页面记忆
+      useAppStore.getState().resetAccountScopedState();
+      expect(useAppStore.getState().lastWorkspacePath).toBe('/app/dashboard');
+      expect(useAppStore.getState().lastAdminPath).toBe('/admin/overview');
+
+      // R2-H1: 真实路由器激活时，navigatePath 跳转工作台对象子页/未交付页也不抢写 lastWorkspacePath/lastWorkspacePage
+      syncProjectedPageFromRoute('billing', { routePath: '/app/billing', updateLastPage: true });
+      expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
+      expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+
+      expect(useAppStore.getState().navigatePath('/app/batch-review/42')).toBe(true);
+      expect(memoryHistory.location.pathname).toBe('/app/batch-review/42');
+      expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
+      expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+
+      expect(useAppStore.getState().navigatePath('/app/tasks')).toBe(true);
+      expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
+      expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
     } finally {
       registerAppRouterBridge(null);
     }
+  });
+
+  it('R2-H1/H2: protects workspace and admin path memory from sub-pages/undelivered routes without router and unifies remembered target resolution', async () => {
+    const {
+      useAppStore,
+      resolveRememberedWorkspaceTarget,
+      resolveRememberedAdminTarget,
+    } = await importFreshStore();
+
+    useAppStore.getState().navigatePath('/app/billing');
+    expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
+    expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+
+    // 访问对象子页与未交付页均不污染工作台主路径记忆
+    useAppStore.getState().navigatePath('/app/batch-review/42');
+    useAppStore.getState().navigatePath('/app/batch-review/new');
+    useAppStore.getState().navigatePath('/app/tasks');
+    expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
+    expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+
+    // 管理端访问 D03/D04 对象子页不污染管理主路径记忆
+    useAppStore.getState().navigatePath('/admin/dns-providers');
+    expect(useAppStore.getState().lastAdminPath).toBe('/admin/dns-providers');
+    useAppStore.getState().navigatePath('/admin/dns-providers/9');
+    useAppStore.getState().navigatePath('/admin/dns-providers/9/zones/z1/records');
+    expect(useAppStore.getState().lastAdminPath).toBe('/admin/dns-providers');
+
+    // 切回工作台精准落回 /app/billing
+    useAppStore.getState().switchConsoleMode('workspace');
+    expect(window.location.pathname).toBe('/app/billing');
+
+    // resolveRemembered* 优先路径并兼容旧 Page 写入
+    expect(
+      resolveRememberedWorkspaceTarget({
+        lastWorkspacePath: '/app/redeem',
+        lastWorkspacePage: 'dashboard',
+      })
+    ).toBe('/app/redeem');
+    expect(
+      resolveRememberedWorkspaceTarget({
+        lastWorkspacePath: '/app/dashboard',
+        lastWorkspacePage: 'billing',
+      })
+    ).toBe('/app/billing');
+    expect(
+      resolveRememberedAdminTarget({
+        lastAdminPath: '/admin/billing/transactions',
+        lastAdminPage: 'admin-overview',
+      })
+    ).toBe('/admin/billing/transactions');
   });
 });

@@ -4,27 +4,33 @@ import { CircleHelp, LayoutGrid, PanelLeftClose, PanelLeftOpen, Shield } from 'l
 import { useShallow } from 'zustand/react/shallow';
 import { useText } from '../../locales';
 import { clearPendingGetRequests, type User } from '../../api';
-import { navigatePublic, requestPageChange } from '../../lib/publicNav';
+import { navigatePublic } from '../../lib/publicNav';
 import {
   firstPermittedAdminPath,
   hasAnyAdminAccess,
   normalizePathname,
   pageToStandardPath,
+  resolveWorkspaceLandingPath,
 } from '../../lib/routeCatalog';
-import { getAppRouterBridge, navigateViaRouter } from '../../lib/routerBridge';
-import { useAppStore, type Page } from '../../store';
+import { getAppRouterBridge } from '../../lib/routerBridge';
+import {
+  resolveRememberedAdminTarget,
+  resolveRememberedWorkspaceTarget,
+  useAppStore,
+  type Page,
+} from '../../store';
 import { mailPlaneNavFlags, useMailPlanes } from '../../hooks/useMailPlanes';
 import { AppLogo } from '../shared/AppLogo';
 import {
-  findHubByPage,
+  canonicalNavPath,
+  findHubByPath,
   getConsoleNavSections,
+  isRememberableAdminMainPath,
   modeOfPage,
+  modeOfPath,
   type ConsoleMode,
   type NavItem,
 } from './navArchitecture';
-
-import { canOpenAdminPage } from '../../features/admin/permissions';
-import { firstAdminPage } from './navArchitecture';
 
 const modes: ConsoleMode[] = ['workspace', 'admin'];
 
@@ -37,23 +43,23 @@ function currentRoutePathname(): string {
 export function Sidebar({
   user,
   visiblePage,
+  activePath,
   forbiddenRoute = false,
 }: {
   user: User;
   visiblePage: Page;
+  activePath?: string;
   forbiddenRoute?: boolean;
 }) {
   const {
-    setPage,
-    switchConsoleMode,
+    navigatePath,
     sidebarCollapsed,
     mobileSidebarOpen,
     closeMobileSidebar,
     toggleSidebar,
   } = useAppStore(
     useShallow((s) => ({
-      setPage: s.setPage,
-      switchConsoleMode: s.switchConsoleMode,
+      navigatePath: s.navigatePath,
       sidebarCollapsed: s.sidebarCollapsed,
       mobileSidebarOpen: s.mobileSidebarOpen,
       closeMobileSidebar: s.closeMobileSidebar,
@@ -62,58 +68,65 @@ export function Sidebar({
   );
   const text = useText();
   const mailPlanes = useMailPlanes();
-  const mode = modeOfPage(visiblePage);
-  const { mainGroups, footerItems } = getConsoleNavSections(
-    user,
-    mode,
-    text,
-    mailPlaneNavFlags(mailPlanes.data)
-  );
-  const activePage = forbiddenRoute
+  const planeFlags = mailPlaneNavFlags(mailPlanes.data);
+  const resolvedPath = normalizePathname(activePath ?? pageToStandardPath(visiblePage));
+  const canonicalActive = canonicalNavPath(resolvedPath);
+  const mode: ConsoleMode = activePath ? modeOfPath(resolvedPath) : modeOfPage(visiblePage);
+  const { mainGroups, footerItems } = getConsoleNavSections(user, mode, text, planeFlags);
+  const activeNavPath = forbiddenRoute
     ? null
-    : (findHubByPage(visiblePage, text, user)?.tabs[0]?.page ?? visiblePage);
-  const adminHome = firstAdminPage(user);
+    : (findHubByPath(canonicalActive, text, user)?.tabs[0]?.path ?? canonicalActive);
   const fallbackAdminPath = firstPermittedAdminPath(user);
-  const canSwitchToAdmin = Boolean(adminHome) || hasAnyAdminAccess(user);
-  const homePage: Page = mode === 'admin' && adminHome ? adminHome : 'dashboard';
-  const navigateToPath = (targetPath: string) => {
-    if (currentRoutePathname() !== targetPath) {
-      if (!requestPageChange(targetPath)) return;
-      navigateViaRouter(targetPath, { ignoreBlocker: true });
-    }
-    if (mobileSidebarOpen && currentRoutePathname() === targetPath) {
-      closeMobileSidebar();
-    }
-  };
-  const changeMode = (next: ConsoleMode) => {
-    if (next === 'admin') {
-      if (adminHome) {
-        if (!canOpenAdminPage(user, useAppStore.getState().lastAdminPage)) {
-          setPage(adminHome);
-          return;
-        }
-        switchConsoleMode('admin');
-        return;
-      }
-      if (fallbackAdminPath) {
-        navigateToPath(fallbackAdminPath);
+  const canSwitchToAdmin = hasAnyAdminAccess(user);
+  const homePath = mode === 'admin' && fallbackAdminPath ? fallbackAdminPath : '/app/dashboard';
+
+  const navigateToTargetPath = (targetPath: string, fallbackPage?: Page) => {
+    const normalizedTarget = normalizePathname(targetPath);
+    if (
+      forbiddenRoute ||
+      currentRoutePathname() !== normalizedTarget ||
+      resolvedPath !== normalizedTarget
+    ) {
+      const moved = navigatePath(normalizedTarget, { fallbackPage });
+      if (moved && mobileSidebarOpen && currentRoutePathname() === normalizedTarget) {
+        closeMobileSidebar();
       }
       return;
     }
-    switchConsoleMode(next);
+    if (mobileSidebarOpen) closeMobileSidebar();
   };
+
+  const changeMode = (next: ConsoleMode) => {
+    const state = useAppStore.getState();
+    if (next === 'admin') {
+      const rememberedAdminPath = resolveRememberedAdminTarget(state);
+      const targetAdminPath = isRememberableAdminMainPath(user, rememberedAdminPath)
+        ? rememberedAdminPath
+        : fallbackAdminPath;
+      if (targetAdminPath) {
+        navigateToTargetPath(targetAdminPath);
+      }
+      return;
+    }
+
+    const rememberedWorkspacePath = resolveRememberedWorkspaceTarget(state);
+    const targetWorkspacePath = resolveWorkspaceLandingPath(rememberedWorkspacePath, planeFlags);
+    navigateToTargetPath(targetWorkspacePath);
+  };
+
   const visuallyCollapsed = sidebarCollapsed && !mobileSidebarOpen;
   const sidebarTitle = visuallyCollapsed ? text.nav.expandSidebar : text.nav.collapseSidebar;
   const pillTransition: Transition = useReducedMotion()
     ? { duration: 0 }
     : { type: 'spring', stiffness: 460, damping: 34, mass: 0.72 };
 
-  // 以通过权限和草稿守卫的页面为准，取消跳转时不收起抽屉或切换视角。
-  const previousPage = useRef(visiblePage);
+  // 以通过权限和草稿守卫的路径为准，取消跳转时不收起抽屉或切换视角。
+  const locationSignature = `${resolvedPath}|${visiblePage}`;
+  const previousLocation = useRef(locationSignature);
   useEffect(() => {
-    if (mobileSidebarOpen && previousPage.current !== visiblePage) closeMobileSidebar();
-    previousPage.current = visiblePage;
-  }, [visiblePage, mobileSidebarOpen, closeMobileSidebar]);
+    if (mobileSidebarOpen && previousLocation.current !== locationSignature) closeMobileSidebar();
+    previousLocation.current = locationSignature;
+  }, [locationSignature, mobileSidebarOpen, closeMobileSidebar]);
 
   const renderModeControl = () => {
     if (visuallyCollapsed) {
@@ -161,23 +174,16 @@ export function Sidebar({
     });
   };
 
-  const renderItem = ({ page, label, icon: Icon }: NavItem) => {
-    const active = page === activePage;
+  const renderItem = ({ path, page, label, icon: Icon }: NavItem) => {
+    const active = path === activeNavPath;
     return (
       <button
-        key={page}
+        key={path}
         className={`nav-item ${active ? 'nav-item-active' : ''}`}
         type="button"
         data-nav-page={page}
-        onClick={() => {
-          const targetPath = pageToStandardPath(page);
-          if (forbiddenRoute || page !== visiblePage || currentRoutePathname() !== targetPath) {
-            setPage(page);
-            if (mobileSidebarOpen && currentRoutePathname() === targetPath) closeMobileSidebar();
-          } else if (mobileSidebarOpen) {
-            closeMobileSidebar();
-          }
-        }}
+        data-nav-path={path}
+        onClick={() => navigateToTargetPath(path, page)}
         title={visuallyCollapsed ? label : undefined}
         aria-label={visuallyCollapsed ? label : undefined}
         aria-current={active ? 'page' : undefined}
@@ -235,29 +241,7 @@ export function Sidebar({
                     type="button"
                     className="sidebar-brand"
                     aria-label="JoveMail"
-                    onClick={() => {
-                      if (mode === 'admin' && !adminHome && fallbackAdminPath) {
-                        if (forbiddenRoute || currentRoutePathname() !== fallbackAdminPath) {
-                          navigateToPath(fallbackAdminPath);
-                        } else if (mobileSidebarOpen) {
-                          closeMobileSidebar();
-                        }
-                        return;
-                      }
-                      const homePath = pageToStandardPath(homePage);
-                      if (
-                        forbiddenRoute ||
-                        homePage !== visiblePage ||
-                        currentRoutePathname() !== homePath
-                      ) {
-                        setPage(homePage);
-                        if (mobileSidebarOpen && currentRoutePathname() === homePath) {
-                          closeMobileSidebar();
-                        }
-                      } else if (mobileSidebarOpen) {
-                        closeMobileSidebar();
-                      }
-                    }}
+                    onClick={() => navigateToTargetPath(homePath)}
                   >
                     <span className="sidebar-brand-mark" aria-hidden="true">
                       <AppLogo variant="glyph" />
@@ -284,7 +268,7 @@ export function Sidebar({
               )}
               <motion.div className="sidebar-nav" layoutScroll>
                 {mainGroups.map((group) => (
-                  <div className="sidebar-nav-group" key={group.title}>
+                  <div className="sidebar-nav-group" key={group.id}>
                     {mode === 'workspace' && (
                       <div className="sidebar-group-title">
                         <span className="sidebar-group-title-text">{group.title}</span>

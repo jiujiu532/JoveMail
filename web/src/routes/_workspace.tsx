@@ -7,6 +7,7 @@ import {
   buildLoginRedirectHref,
 } from '../lib/legacyRouteAdapter';
 import {
+  isDeliveredWorkspaceMainPath,
   isKnownStandardPathname,
   normalizePathname,
   standardPathToPage,
@@ -35,13 +36,18 @@ function WorkspaceLayoutComponent() {
     !runtime.needsInstall &&
     Boolean(runtime.user) &&
     normalized !== '/app';
+  const canRememberWorkspaceMainPath =
+    canRenderWorkspace && isDeliveredWorkspaceMainPath(normalized);
 
-  // 仅在确认有权渲染工作台页时将路由投影至 store（绝不反写 Hash）
+  // 仅在确认有权渲染工作台页时将路由投影至 store（绝不反写 Hash），且仅记忆已交付的个人主页面
   useLayoutEffect(() => {
     if (canRenderWorkspace) {
-      syncProjectedPageFromRoute(projectedPage);
+      syncProjectedPageFromRoute(projectedPage, {
+        routePath: normalized,
+        updateLastPage: canRememberWorkspaceMainPath,
+      });
     }
-  }, [canRenderWorkspace, projectedPage]);
+  }, [canRememberWorkspaceMainPath, canRenderWorkspace, normalized, projectedPage]);
 
   useEffect(() => {
     if (normalized !== '/app' && !normalized.startsWith('/app/')) return;
@@ -76,18 +82,14 @@ function WorkspaceLayoutComponent() {
     return <Outlet />;
   }
 
-  const showHub =
-    normalized === '/app/pricing' ||
-    normalized === '/app/billing' ||
-    normalized === '/app/redeem';
-
+  // T04.1：个人工作台全部平铺（含 W10/W11/W12 套餐与账单），不再渲染冗余的 ConsoleHubHeader
   return (
     <Suspense fallback={<CenteredState>{text.common.loading}</CenteredState>}>
       <LazyConsole
         user={runtime.user}
         activeRoutePath={normalized}
         activeRoutePage={projectedPage}
-        allowHubHeader={showHub}
+        allowHubHeader={false}
         overrideContent={<Outlet />}
       />
     </Suspense>

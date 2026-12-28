@@ -1,23 +1,41 @@
 import { describe, expect, it } from 'vitest';
 import type { User } from './api';
 import {
+  ADMIN_NAV_CATALOG,
+  ADMIN_NAV_PAGES,
+  WORKSPACE_NAV_CATALOG,
   findHubByPage,
+  findHubByPath,
+  firstAdminPage,
   getCommandPaletteEntries,
   getConsoleNavSections,
   getPageBreadcrumb,
+  getPathBreadcrumb,
   isAdminConsolePage,
+  isRememberableAdminMainPath,
   modeOfPage,
+  shouldShowConsoleHubHeader,
   type MailPlaneNavFlags,
   type NavItem,
 } from './components/layout/navArchitecture';
-import { pageTitle } from './components/layout/navGroups';
+import { pageTitle, routeTitle } from './components/layout/navGroups';
 import { adminPageIds } from './features/admin/pageIds';
 import { mailPlaneNavFlags } from './hooks/useMailPlanes';
+import {
+  ADMIN_ROUTE_ACCESS_RULES,
+  TARGET_STANDARD_ROUTE_TEMPLATES,
+  firstPermittedAdminPath,
+  hasAnyAdminAccess,
+  normalizePathname,
+} from './lib/routeCatalog';
+import { createMemoryHistory } from '@tanstack/history';
+import { createRouter } from '@tanstack/react-router';
 import enUS from './locales/en-US';
 import zhCN from './locales/zh-CN';
+import { routeTree } from './routeTree.gen';
 import type { Page } from './store';
 
-function userOf(role: User['role']): User {
+function userOf(role: User['role'], overrides: Partial<User> = {}): User {
   return {
     id: 1,
     email: 'user@example.test',
@@ -32,30 +50,30 @@ function userOf(role: User['role']): User {
     public_mailbox_today: 0,
     private_mailbox_created: 0,
     created_at: '',
+    ...overrides,
   };
 }
 
 const user = userOf('user');
-const admin = { ...userOf('admin'), is_root: true };
+const admin = userOf('admin', { is_root: true });
 
-it('limits delegated navigation to granted leaves, including secondary tabs', () => {
-  const delegate = { ...userOf('admin'), admin_permissions: ['inventory', 'orders'] };
-  const sections = getConsoleNavSections(delegate, 'admin', zhCN);
-  const allowed = ['admin-remote-pools', 'admin-orders'];
-  expect(sections.mainGroups.flatMap((group) => group.items.map((item) => item.page))).toEqual(allowed);
-  expect(getCommandPaletteEntries(delegate, zhCN).filter((item) => isAdminConsolePage(item.page)).map((item) => item.page)).toEqual(allowed);
-  expect(findHubByPage('admin-orders', zhCN, delegate)?.tabs.map((tab) => tab.page)).toEqual(['admin-orders']);
-  expect(findHubByPage('admin-plans', zhCN, delegate)).toBeNull();
-  expect(getConsoleNavSections(userOf('admin'), 'admin', zhCN).mainGroups).toEqual([]);
-  expect(getConsoleNavSections({ ...user, is_root: true }, 'admin', zhCN).mainGroups).toEqual([]);
-});
-const workspaceGroups: Page[][] = [
+function collectRouteTreePaths(): Set<string> {
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  });
+  return new Set(Object.keys(router.routesByPath).map((path) => normalizePathname(path)));
+}
+
+const workspaceMainGroupPages: Page[][] = [
   ['dashboard'],
   ['inbox', 'advanced-mailboxes', 'batch-review'],
-  ['domain-management', 'external-accounts', 'share-links', 'pricing'],
-  ['api-keys', 'webhooks', 'extractor-rules', 'api-docs'],
+  ['domain-management', 'external-accounts', 'share-links'],
+  ['pricing', 'billing', 'redeem'],
+  ['api-keys', 'api-docs', 'webhooks', 'extractor-rules'],
 ];
-const workspacePages: Page[] = [
+
+const workspaceDeliveredPages: Page[] = [
   'dashboard',
   'inbox',
   'advanced-mailboxes',
@@ -67,12 +85,13 @@ const workspacePages: Page[] = [
   'billing',
   'redeem',
   'api-keys',
+  'api-docs',
   'webhooks',
   'extractor-rules',
-  'api-docs',
   'feedback',
 ];
-const adminPages: Page[] = [
+
+const adminDeliveredPages: Page[] = [
   ...adminPageIds,
   'users',
   'admin-oauth',
@@ -84,109 +103,356 @@ function pages(items: NavItem[]) {
   return items.map((item) => item.page);
 }
 
+function paths(items: NavItem[]) {
+  return items.map((item) => item.path);
+}
+
+describe('T04.1 full declarative navigation metadata catalog', () => {
+  it('registers all 18 workspace main pages across 6 static non-route groups with zero duplicates or dead links', () => {
+    const standardTemplates = new Set<string>(TARGET_STANDARD_ROUTE_TEMPLATES);
+    const registeredRoutes = collectRouteTreePaths();
+
+    expect(WORKSPACE_NAV_CATALOG).toHaveLength(18);
+    expect(new Set(WORKSPACE_NAV_CATALOG.map((item) => item.code)).size).toBe(18);
+    expect(new Set(WORKSPACE_NAV_CATALOG.map((item) => item.path)).size).toBe(18);
+
+    // 校验 6 个静态分组与精确顺序（系统与支持固定顺序：W18 意见反馈 → W17 账号设置）
+    const groupCounts = WORKSPACE_NAV_CATALOG.reduce<Record<string, number>>((acc, item) => {
+      acc[item.group] = (acc[item.group] ?? 0) + 1;
+      return acc;
+    }, {});
+    expect(groupCounts).toEqual({
+      overview: 2,
+      mailWorkspaces: 3,
+      assets: 4,
+      billing: 3,
+      developer: 4,
+      support: 2,
+    });
+
+    const supportEntries = WORKSPACE_NAV_CATALOG.filter((item) => item.group === 'support');
+    expect(supportEntries.map((item) => [item.code, item.path, item.delivered])).toEqual([
+      ['W18', '/app/feedback', true],
+      ['W17', '/app/account', false],
+    ]);
+
+    // 全部 18 条路径必须同时存在于 TARGET_STANDARD_ROUTE_TEMPLATES 与 routeTree.gen.ts，且具备中英文标题
+    for (const entry of WORKSPACE_NAV_CATALOG) {
+      expect(standardTemplates.has(entry.path), `missing template: ${entry.path}`).toBe(true);
+      expect(registeredRoutes.has(entry.path), `missing routeTree entry: ${entry.path}`).toBe(true);
+      expect(routeTitle(entry.path, zhCN)).toBeTruthy();
+      expect(routeTitle(entry.path, enUS)).not.toMatch(/\p{Script=Han}/u);
+    }
+
+    // 未交付个人条目默认 3 项（W02/W07/W17），其余 15 项已交付
+    expect(
+      WORKSPACE_NAV_CATALOG.filter((item) => !item.delivered).map((item) => item.path)
+    ).toEqual(['/app/tasks', '/app/donations', '/app/account']);
+  });
+
+  it('registers all 10 admin sidebar entries and 28 main pages in target-routes.md §3 order with zero dead links or rule drift', () => {
+    const standardTemplates = new Set<string>(TARGET_STANDARD_ROUTE_TEMPLATES);
+    const registeredRoutes = collectRouteTreePaths();
+
+    expect(ADMIN_NAV_CATALOG).toHaveLength(10);
+    expect(ADMIN_NAV_PAGES).toHaveLength(28);
+    expect(new Set(ADMIN_NAV_PAGES.map((item) => item.code)).size).toBe(28);
+    expect(new Set(ADMIN_NAV_PAGES.map((item) => item.path)).size).toBe(28);
+
+    // 按入口校核 1 + 1 + 2 + 5 + 2 + 2 + 6 + 2 + 3 + 4 = 28
+    expect(
+      ADMIN_NAV_CATALOG.map((entry) => (entry.kind === 'standalone' ? 1 : entry.tabs.length))
+    ).toEqual([1, 1, 2, 5, 2, 2, 6, 2, 3, 4]);
+
+    // 精确校验公告通知位于「用户沟通」中心，而非「站点设置」
+    const commHub = ADMIN_NAV_CATALOG.find(
+      (entry) => entry.kind === 'hub' && entry.id === 'adminCommunication'
+    );
+    expect(commHub && commHub.kind === 'hub' ? commHub.tabs.map((t) => t.path) : []).toEqual([
+      '/admin/feedback',
+      '/admin/announcements',
+    ]);
+    const settingsHub = ADMIN_NAV_CATALOG.find(
+      (entry) => entry.kind === 'hub' && entry.id === 'adminSiteSettings'
+    );
+    expect(settingsHub && settingsHub.kind === 'hub' ? settingsHub.tabs.map((t) => t.path) : []).toEqual([
+      '/admin/settings/registration',
+      '/admin/settings/oauth',
+      '/admin/settings/security',
+      '/admin/settings/policies',
+    ]);
+
+    // 校验每条管理路径都在 TARGET_STANDARD_ROUTE_TEMPLATES、routeTree.gen.ts 与 ADMIN_ROUTE_ACCESS_RULES 注册，且权限规则一致
+    for (const entry of ADMIN_NAV_PAGES) {
+      expect(standardTemplates.has(entry.path), `missing template: ${entry.path}`).toBe(true);
+      expect(registeredRoutes.has(entry.path), `missing routeTree entry: ${entry.path}`).toBe(true);
+      expect(entry.accessRule).toEqual(ADMIN_ROUTE_ACCESS_RULES[entry.path]);
+      expect(routeTitle(entry.path, zhCN)).toBeTruthy();
+      expect(routeTitle(entry.path, enUS)).not.toMatch(/\p{Script=Han}/u);
+    }
+
+    // 精确校验未交付管理条目集合（9 项）
+    expect(ADMIN_NAV_PAGES.filter((item) => !item.delivered).map((item) => item.path)).toEqual([
+      '/admin/tasks',
+      '/admin/domains/inspections/settings',
+      '/admin/domain-rewards/settings',
+      '/admin/billing/transactions',
+      '/admin/billing/rules',
+      '/admin/billing/payments',
+      '/admin/settings/registration',
+      '/admin/settings/security',
+      '/admin/settings/policies',
+    ]);
+  });
+});
+
 describe('console navigation', () => {
-  it('keeps twelve primary workspace destinations (with billing in assets) and one footer shortcut for both roles', () => {
+  it('keeps 14 flat primary workspace destinations across 5 groups plus support footer for both roles without billing hub', () => {
     const workspace = getConsoleNavSections(user, 'workspace', zhCN);
     expect(getConsoleNavSections(admin, 'workspace', zhCN)).toEqual(workspace);
     expect(workspace.mainGroups.map(({ title }) => title)).toEqual([
-      '总览',
+      '工作台',
       '收件工作区',
       '资产与连接',
+      '套餐与账单',
       '开发集成',
     ]);
-    expect(workspace.mainGroups.map(({ items }) => pages(items))).toEqual(workspaceGroups);
+    expect(workspace.mainGroups.map(({ items }) => pages(items))).toEqual(workspaceMainGroupPages);
     expect(workspace.footerItems).toMatchObject([
-      { page: 'feedback', label: '反馈与支持' },
+      { path: '/app/feedback', page: 'feedback', label: '意见反馈' },
     ]);
+
+    // W10/W11/W12 套餐与账单平铺展示，绝不渲染冗余中心页头
+    for (const billingPath of ['/app/pricing', '/app/billing', '/app/redeem'] as const) {
+      expect(findHubByPath(billingPath, zhCN, user)).toBeNull();
+      expect(shouldShowConsoleHubHeader(billingPath, zhCN, user)).toBe(false);
+    }
+    expect(findHubByPage('pricing', zhCN)).toBeNull();
+    expect(findHubByPage('billing', zhCN)).toBeNull();
+    expect(findHubByPage('redeem', zhCN)).toBeNull();
   });
 
-  it('keeps all admin routes out of the user sidebar and palette, including DNS providers', () => {
+  it('keeps all admin routes out of the regular user sidebar and palette, including DNS providers', () => {
     expect(getConsoleNavSections(user, 'admin', zhCN)).toEqual({ mainGroups: [], footerItems: [] });
     const commands = getCommandPaletteEntries(user, zhCN);
-    expect(pages(commands)).toEqual(workspacePages);
+    expect(pages(commands)).toEqual(workspaceDeliveredPages);
     expect(commands).toHaveLength(15);
-    for (const page of workspacePages) {
+    for (const page of workspaceDeliveredPages) {
       expect(isAdminConsolePage(page)).toBe(false);
       expect(modeOfPage(page)).toBe('workspace');
     }
-    for (const page of adminPages) {
+    for (const page of adminDeliveredPages) {
       expect(isAdminConsolePage(page)).toBe(true);
       expect(modeOfPage(page)).toBe('admin');
     }
     expect(isAdminConsolePage('admin-unknown')).toBe(false);
   });
 
-  it('shows eight flat admin destinations pointing to the first tab or standalone page', () => {
+  it('shows 9 delivered admin entries for Root in exact order with User Communication separated from Governance and Site Settings', () => {
     const { mainGroups, footerItems } = getConsoleNavSections(admin, 'admin', zhCN);
     expect(footerItems).toEqual([]);
     expect(mainGroups).toHaveLength(1);
     expect(mainGroups[0].items).toMatchObject([
-      { page: 'admin-overview', label: '运营概览' },
-      { page: 'admin-mail-planes', label: '邮件供给' },
-      { page: 'admin-site-domains', label: '域名与 DNS' },
-      { page: 'admin-domain-rewards', label: '捐域激励' },
-      { page: 'users', label: '用户与额度' },
-      { page: 'admin-plans', label: '商业与计费' },
-      { page: 'admin-feedback', label: '风控与治理' },
-      { page: 'admin-oauth', label: '站点设置' },
+      { path: '/admin/overview', page: 'admin-overview', label: '运营概览' },
+      { path: '/admin/mail/channels', page: 'admin-mail-planes', label: '邮件供给' },
+      { path: '/admin/domains/pool', page: 'admin-site-domains', label: '域名与 DNS' },
+      { path: '/admin/domain-rewards/ledger', page: 'admin-domain-rewards', label: '捐域激励' },
+      { path: '/admin/users', page: 'users', label: '用户与额度' },
+      { path: '/admin/billing/plans', page: 'admin-plans', label: '商业与计费' },
+      { path: '/admin/feedback', page: 'admin-feedback', label: '用户沟通' },
+      { path: '/admin/share-links', page: 'admin-share-links', label: '风控与治理' },
+      { path: '/admin/settings/oauth', page: 'admin-oauth', label: '站点设置' },
     ]);
-    for (const item of mainGroups[0].items) expect(item).not.toHaveProperty('items');
-    expect(findHubByPage('admin-overview', zhCN)).toBeNull();
-    expect(findHubByPage('admin-mail-planes', zhCN)?.label).toBe('邮件供给');
-    expect(findHubByPage('admin-domain-rewards', zhCN)).toBeNull();
+    expect(findHubByPath('/admin/overview', zhCN, admin)).toBeNull();
+    expect(findHubByPath('/admin/mail/channels', zhCN, admin)?.label).toBe('邮件供给');
+    // 捐域激励目前仅有 A10 已交付且自带独立 h1，不外包冗余 ConsoleHubHeader
+    expect(findHubByPath('/admin/domain-rewards/ledger', zhCN, admin)?.tabs.map((t) => t.path)).toEqual([
+      '/admin/domain-rewards/ledger',
+    ]);
+    expect(shouldShowConsoleHubHeader('/admin/domain-rewards/ledger', zhCN, admin)).toBe(false);
+    // 站点设置仅有 A26 已交付，不展示空壳 A25/A27/A28 页签
+    expect(findHubByPath('/admin/settings/oauth', zhCN, admin)?.tabs.map((t) => t.path)).toEqual([
+      '/admin/settings/oauth',
+    ]);
   });
 
-  it('maps all 20 tabs back to their hub in the specified order', () => {
-    const hubs: [string, Page[], string[]][] = [
-      ['套餐与账单', ['pricing', 'billing', 'redeem'], ['套餐定价', '订单与余额', 'CDK 兑换']],
-      ['邮件供给', ['admin-mail-planes', 'admin-remote-pools'], ['渠道配置', '号池库存']],
+  it('maps all 8 admin hubs back to their visible delivered tabs in the specified order', () => {
+    const hubs: [string, string[], string[]][] = [
+      ['邮件供给', ['/admin/mail/channels', '/admin/mail/inventory'], ['渠道配置', '号池库存']],
       [
         '域名与 DNS',
-        ['admin-site-domains', 'admin-domains', 'admin-dns', 'dns-providers'],
-        ['公开域池', '域名健康', 'DNS 检查', 'DNS 服务商'],
+        ['/admin/domains/pool', '/admin/domains/health', '/admin/domains/inspections', '/admin/dns-providers'],
+        ['公开域池', '域名健康', '巡检记录', 'DNS 服务商'],
       ],
-      ['用户与额度', ['users', 'admin-quota-alerts'], ['用户管理', '额度告警']],
+      ['捐域激励', ['/admin/domain-rewards/ledger'], ['奖励账本']],
+      ['用户与额度', ['/admin/users', '/admin/quota-alerts'], ['用户管理', '额度告警']],
       [
         '商业与计费',
-        ['admin-plans', 'admin-orders', 'admin-cdk'],
-        ['套餐配置', '订单核销', 'CDK 管理'],
+        ['/admin/billing/plans', '/admin/billing/orders', '/admin/billing/cdks'],
+        ['套餐管理', '订单管理', 'CDK 管理'],
       ],
+      ['用户沟通', ['/admin/feedback', '/admin/announcements'], ['反馈工单', '公告通知']],
       [
         '风控与治理',
-        ['admin-feedback', 'admin-share-links', 'admin-webhooks', 'admin-audit'],
-        ['反馈处理', '分享链接治理', 'Webhook 治理', '审计日志'],
+        ['/admin/share-links', '/admin/webhooks', '/admin/audit'],
+        ['分享链接治理', 'Webhook 治理', '审计日志'],
       ],
-      ['站点设置', ['admin-oauth', 'announcements'], ['登录设置', '公告通知']],
+      ['站点设置', ['/admin/settings/oauth'], ['第三方登录']],
     ];
     const ids = new Set<string>();
-    for (const [label, tabs, labels] of hubs) {
-      const hub = findHubByPage(tabs[0], zhCN);
+    for (const [label, tabPaths, labels] of hubs) {
+      const hub = findHubByPath(tabPaths[0], zhCN, admin);
       expect(hub?.label).toBe(label);
-      expect(hub?.tabs.map((tab) => tab.page)).toEqual(tabs);
+      expect(hub?.tabs.map((tab) => tab.path)).toEqual(tabPaths);
       expect(hub?.tabs.map((tab) => tab.label)).toEqual(labels);
       if (hub) ids.add(hub.id);
-      for (const tab of tabs) expect(findHubByPage(tab, zhCN)).toEqual(hub);
+      for (const tabPath of tabPaths) {
+        expect(findHubByPath(tabPath, zhCN, admin)).toEqual(hub);
+      }
     }
-    expect(ids.size).toBe(7);
+    expect(ids.size).toBe(8);
   });
 
-  it('lists each of the 34 destinations once with matching localized titles and hub labels', () => {
+  it('enforces the full single-permission matrix including transactions-only fallback, exports-only denial, and empty hub hiding', () => {
+    const matrix: Array<{
+      label: string;
+      perms: string[];
+      expectedSidebarPaths: string[];
+      expectedCommandPaths: string[];
+      expectedLanding: string | null;
+      expectedFirstAdminPage: Page | undefined;
+    }> = [
+      {
+        label: 'orders-only',
+        perms: ['orders'],
+        expectedSidebarPaths: ['/admin/billing/orders'],
+        expectedCommandPaths: ['/admin/billing/orders'],
+        expectedLanding: '/admin/billing/orders',
+        expectedFirstAdminPage: 'admin-orders',
+      },
+      {
+        label: 'transactions-only (sole-entry fallback)',
+        perms: ['transactions'],
+        expectedSidebarPaths: ['/admin/billing/transactions'],
+        expectedCommandPaths: ['/admin/billing/transactions'],
+        expectedLanding: '/admin/billing/transactions',
+        expectedFirstAdminPage: undefined,
+      },
+      {
+        label: 'transactions + orders (hides undelivered transactions tab)',
+        perms: ['transactions', 'orders'],
+        expectedSidebarPaths: ['/admin/billing/orders'],
+        expectedCommandPaths: ['/admin/billing/orders'],
+        expectedLanding: '/admin/billing/orders',
+        expectedFirstAdminPage: 'admin-orders',
+      },
+      {
+        label: 'transactions + audit (lands on delivered audit, hides undelivered transactions)',
+        perms: ['transactions', 'audit'],
+        expectedSidebarPaths: ['/admin/audit'],
+        expectedCommandPaths: ['/admin/audit'],
+        expectedLanding: '/admin/audit',
+        expectedFirstAdminPage: 'admin-audit',
+      },
+      {
+        label: 'supply-only',
+        perms: ['supply'],
+        expectedSidebarPaths: ['/admin/mail/channels'],
+        expectedCommandPaths: ['/admin/mail/channels'],
+        expectedLanding: '/admin/mail/channels',
+        expectedFirstAdminPage: 'admin-mail-planes',
+      },
+      {
+        label: 'inventory-only',
+        perms: ['inventory'],
+        expectedSidebarPaths: ['/admin/mail/inventory'],
+        expectedCommandPaths: ['/admin/mail/inventory'],
+        expectedLanding: '/admin/mail/inventory',
+        expectedFirstAdminPage: 'admin-remote-pools',
+      },
+      {
+        label: 'dns-only',
+        perms: ['dns'],
+        expectedSidebarPaths: ['/admin/dns-providers'],
+        expectedCommandPaths: ['/admin/dns-providers'],
+        expectedLanding: '/admin/dns-providers',
+        expectedFirstAdminPage: 'dns-providers',
+      },
+      {
+        label: 'feedback-only',
+        perms: ['feedback'],
+        expectedSidebarPaths: ['/admin/feedback'],
+        expectedCommandPaths: ['/admin/feedback'],
+        expectedLanding: '/admin/feedback',
+        expectedFirstAdminPage: 'admin-feedback',
+      },
+      {
+        label: 'announcements-only',
+        perms: ['announcements'],
+        expectedSidebarPaths: ['/admin/announcements'],
+        expectedCommandPaths: ['/admin/announcements'],
+        expectedLanding: '/admin/announcements',
+        expectedFirstAdminPage: 'announcements',
+      },
+      {
+        label: 'exports-only (no admin entry)',
+        perms: ['exports'],
+        expectedSidebarPaths: [],
+        expectedCommandPaths: [],
+        expectedLanding: null,
+        expectedFirstAdminPage: undefined,
+      },
+    ];
+
+    for (const row of matrix) {
+      const delegate = userOf('admin', { admin_permissions: row.perms });
+      const adminSections = getConsoleNavSections(delegate, 'admin', zhCN);
+      const sidebarPaths = adminSections.mainGroups.flatMap((g) => paths(g.items));
+      const cmdAdminPaths = getCommandPaletteEntries(delegate, zhCN)
+        .filter((item) => item.path.startsWith('/admin/'))
+        .map((item) => item.path);
+
+      expect(sidebarPaths, row.label).toEqual(row.expectedSidebarPaths);
+      expect(cmdAdminPaths, row.label).toEqual(row.expectedCommandPaths);
+      expect(firstPermittedAdminPath(delegate), row.label).toBe(row.expectedLanding);
+      expect(firstAdminPage(delegate), row.label).toBe(row.expectedFirstAdminPage);
+      expect(hasAnyAdminAccess(delegate), row.label).toBe(row.expectedLanding !== null);
+    }
+
+    // 停用管理员与普通用户即使带 is_root 也不展示任何管理入口
+    expect(getConsoleNavSections(userOf('admin', { enabled: false, is_root: true }), 'admin', zhCN).mainGroups).toEqual([]);
+    expect(getConsoleNavSections(userOf('admin'), 'admin', zhCN).mainGroups).toEqual([]);
+    expect(getConsoleNavSections({ ...user, is_root: true }, 'admin', zhCN).mainGroups).toEqual([]);
+
+    // 仅 transactions 管理员可记忆 /admin/billing/transactions，Root 则不把未交付页写入记忆
+    const txOnly = userOf('admin', { admin_permissions: ['transactions'] });
+    expect(isRememberableAdminMainPath(txOnly, '/admin/billing/transactions')).toBe(true);
+    expect(isRememberableAdminMainPath(admin, '/admin/billing/transactions')).toBe(false);
+    expect(isRememberableAdminMainPath(admin, '/admin/billing/payments')).toBe(false);
+    expect(isRememberableAdminMainPath(admin, '/admin/dns-providers/9')).toBe(false);
+  });
+
+  it('lists each of the 34 delivered destinations once for Root with matching localized titles and hub labels', () => {
     for (const text of [zhCN, enUS]) {
       const entries = getCommandPaletteEntries(admin, text);
       expect(entries).toHaveLength(34);
-      expect(new Set(pages(entries))).toEqual(new Set([...workspacePages, ...adminPages]));
-      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(20);
+      expect(new Set(pages(entries))).toEqual(new Set([...workspaceDeliveredPages, ...adminDeliveredPages]));
+      // 18 个管理中心页（19 已交付管理页 - 1 独立 A01），工作台 15 页全部平铺无 hubLabel
+      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(18);
       for (const entry of entries) {
-        const hub = findHubByPage(entry.page, text);
+        const hub = findHubByPath(entry.path, text, admin);
         expect(entry.label).toBe(pageTitle(entry.page, text));
         expect(entry.groupTitle).toBeTruthy();
         expect(entry.hubLabel).toBe(hub?.label);
-        if (hub)
+        if (hub) {
           expect(hub.tabs).toContainEqual({
+            path: entry.path,
             page: entry.page,
             label: entry.label,
             icon: entry.icon,
+            code: entry.code,
           });
+        }
         if (text === enUS) {
           expect([entry.label, entry.groupTitle, entry.hubLabel].join(' ')).not.toMatch(
             /\p{Script=Han}/u
@@ -196,10 +462,10 @@ describe('console navigation', () => {
     }
     expect(findHubByPage('dns-providers', enUS)?.label).toBe('Domains & DNS');
     expect(pageTitle('dns-providers', enUS)).toBe('DNS Providers');
-    expect(pageTitle('admin-orders', enUS)).toBe('Order Review');
+    expect(pageTitle('admin-orders', enUS)).toBe('Order Management');
   });
 
-  it('gates each mail plane in the sidebar and palette without hiding assets or admin pages', () => {
+  it('gates each mail plane in the sidebar and palette without hiding batch review, external accounts, or admin pages', () => {
     const cases: [MailPlaneNavFlags, Page[]][] = [
       [{ domainEnabled: false }, ['inbox']],
       [{ advancedEnabled: false }, ['advanced-mailboxes']],
@@ -209,52 +475,91 @@ describe('console navigation', () => {
       const { mainGroups } = getConsoleNavSections(user, 'workspace', zhCN, planes);
       expect(mainGroups.every((group) => group.items.length > 0)).toBe(true);
       expect(pages(mainGroups.flatMap((group) => group.items))).toEqual(
-        workspaceGroups.flat().filter((page) => !hidden.includes(page))
+        workspaceMainGroupPages.flat().filter((page) => !hidden.includes(page))
       );
       const commands = getCommandPaletteEntries(admin, zhCN, planes);
       expect(new Set(pages(commands))).toEqual(
-        new Set([...workspacePages.filter((page) => !hidden.includes(page)), ...adminPages])
+        new Set([...workspaceDeliveredPages.filter((page) => !hidden.includes(page)), ...adminDeliveredPages])
       );
     }
   });
 
-  it('builds structured 2-to-3 level breadcrumbs for workspace, hubs, and admin pages', () => {
+  it('builds path-driven breadcrumbs for flat workspace groups, admin hubs, D01–D04 sub-pages, and 403 forbidden routes', () => {
     expect(getPageBreadcrumb('dashboard', zhCN)).toEqual([
-      { label: '工作台', page: undefined, kind: 'root' },
+      { label: '工作台', path: undefined, page: undefined, kind: 'root' },
       { label: '仪表盘', kind: 'current' },
     ]);
     expect(getPageBreadcrumb('domain-management', zhCN)).toEqual([
-      { label: '工作台', page: 'dashboard', kind: 'root' },
+      { label: '工作台', path: '/app/dashboard', page: 'dashboard', kind: 'root' },
       { label: '资产与连接', kind: 'group' },
       { label: '我的域名', kind: 'current' },
     ]);
+    // 套餐与账单为静态分组（非 hub），平铺三项均以 group 渲染
     expect(getPageBreadcrumb('pricing', zhCN)).toEqual([
-      { label: '工作台', page: 'dashboard', kind: 'root' },
-      { label: '套餐与账单', page: undefined, kind: 'hub' },
+      { label: '工作台', path: '/app/dashboard', page: 'dashboard', kind: 'root' },
+      { label: '套餐与账单', kind: 'group' },
       { label: '套餐定价', kind: 'current' },
     ]);
     expect(getPageBreadcrumb('redeem', zhCN)).toEqual([
-      { label: '工作台', page: 'dashboard', kind: 'root' },
-      { label: '套餐与账单', page: 'pricing', kind: 'hub' },
-      { label: 'CDK 兑换', kind: 'current' },
+      { label: '工作台', path: '/app/dashboard', page: 'dashboard', kind: 'root' },
+      { label: '套餐与账单', kind: 'group' },
+      { label: '兑换中心', kind: 'current' },
     ]);
     expect(getPageBreadcrumb('feedback', zhCN)).toEqual([
-      { label: '工作台', page: 'dashboard', kind: 'root' },
-      { label: '反馈与支持', kind: 'current' },
+      { label: '工作台', path: '/app/dashboard', page: 'dashboard', kind: 'root' },
+      { label: '系统与支持', kind: 'group' },
+      { label: '意见反馈', kind: 'current' },
     ]);
     expect(getPageBreadcrumb('admin-overview', zhCN)).toEqual([
-      { label: '管理后台', page: undefined, kind: 'root' },
+      { label: '管理后台', path: undefined, page: undefined, kind: 'root' },
       { label: '运营概览', kind: 'current' },
     ]);
-    expect(getPageBreadcrumb('dns-providers', zhCN)).toEqual([
-      { label: '管理后台', page: 'admin-overview', kind: 'root' },
-      { label: '域名与 DNS', page: 'admin-site-domains', kind: 'hub' },
-      { label: 'DNS 服务商', kind: 'current' },
+    expect(getPageBreadcrumb('announcements', zhCN, admin)).toEqual([
+      { label: '管理后台', path: '/admin/overview', page: 'admin-overview', kind: 'root' },
+      { label: '用户沟通', path: '/admin/feedback', page: 'admin-feedback', kind: 'hub' },
+      { label: '公告通知', kind: 'current' },
     ]);
-    expect(getPageBreadcrumb('dns-providers', enUS)).toEqual([
-      { label: 'Admin', page: 'admin-overview', kind: 'root' },
-      { label: 'Domains & DNS', page: 'admin-site-domains', kind: 'hub' },
+    expect(getPageBreadcrumb('dns-providers', enUS, admin)).toEqual([
+      { label: 'Admin', path: '/admin/overview', page: 'admin-overview', kind: 'root' },
+      { label: 'Domains & DNS', path: '/admin/domains/pool', page: 'admin-site-domains', kind: 'hub' },
       { label: 'DNS Providers', kind: 'current' },
+    ]);
+
+    // D01–D04 对象子页携带直达返回主列表的父级面包屑
+    expect(getPathBreadcrumb('/app/batch-review/new', zhCN, user)).toEqual([
+      { label: '工作台', path: '/app/dashboard', page: 'dashboard', kind: 'root' },
+      { label: '收件工作区', kind: 'group' },
+      { label: '批量核对', path: '/app/batch-review', page: 'batch-review', kind: 'parent' },
+      { label: '新建核对任务', kind: 'current' },
+    ]);
+    expect(getPathBreadcrumb('/app/batch-review/77', zhCN, user)).toEqual([
+      { label: '工作台', path: '/app/dashboard', page: 'dashboard', kind: 'root' },
+      { label: '收件工作区', kind: 'group' },
+      { label: '批量核对', path: '/app/batch-review', page: 'batch-review', kind: 'parent' },
+      { label: '任务 #77', kind: 'current' },
+    ]);
+    expect(getPathBreadcrumb('/admin/dns-providers/9', zhCN, admin)).toEqual([
+      { label: '管理后台', path: '/admin/overview', page: 'admin-overview', kind: 'root' },
+      { label: '域名与 DNS', path: '/admin/domains/pool', page: 'admin-site-domains', kind: 'hub' },
+      { label: 'DNS 服务商', path: '/admin/dns-providers', page: 'dns-providers', kind: 'parent' },
+      { label: '账号 #9', kind: 'current' },
+    ]);
+    expect(getPathBreadcrumb('/admin/dns-providers/9/zones/cf-zone-1/records', zhCN, admin)).toEqual([
+      { label: '管理后台', path: '/admin/overview', page: 'admin-overview', kind: 'root' },
+      { label: '域名与 DNS', path: '/admin/domains/pool', page: 'admin-site-domains', kind: 'hub' },
+      { label: 'DNS 服务商', path: '/admin/dns-providers', page: 'dns-providers', kind: 'parent' },
+      { label: '账号 #9', path: '/admin/dns-providers/9', page: 'dns-providers', kind: 'parent' },
+      { label: '区域记录 · cf-zone-1', kind: 'current' },
+    ]);
+
+    // 403 无权管理页展示目标路径真实标题（绝不失真为投影旧 Page 标题），并提供可点击的有权入口
+    const ordersOnly = userOf('admin', { admin_permissions: ['orders'] });
+    expect(
+      getPathBreadcrumb('/admin/billing/payments', zhCN, ordersOnly, { forbidden: true })
+    ).toEqual([
+      { label: '管理后台', path: '/admin/billing/orders', page: 'admin-orders', kind: 'root' },
+      { label: '商业与计费', path: '/admin/billing/orders', page: 'admin-orders', kind: 'hub' },
+      { label: '支付配置', kind: 'current' },
     ]);
   });
 

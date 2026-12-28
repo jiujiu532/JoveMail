@@ -1,5 +1,9 @@
 import { lazy, Suspense, useEffect, useLayoutEffect } from 'react';
 import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router';
+import {
+  isRememberableAdminMainPath,
+  shouldShowConsoleHubHeader,
+} from '../components/layout/navArchitecture';
 import { RouteNotFoundView } from '../components/layout/RouteStateViews';
 import { CenteredState } from '../components/shared';
 import {
@@ -13,7 +17,6 @@ import {
   isInventoryDeniedWithSupplyOnly,
   isKnownStandardPathname,
   normalizePathname,
-  pageToStandardPath,
   standardPathToPage,
 } from '../lib/routeCatalog';
 import { useAppRouteRuntime } from '../lib/routeRuntimeContext';
@@ -22,27 +25,6 @@ import { useText } from '../locales';
 import { syncProjectedPageFromRoute } from '../store';
 
 const LazyConsole = lazy(() => import('../components/layout/Console').then((m) => ({ default: m.Console })));
-
-/** 既有管理中心页签宿主路径集合（不给过渡占位页显示错误中心页头）。 */
-const EXISTING_ADMIN_HUB_PATHS = new Set<string>([
-  '/admin/mail/channels',
-  '/admin/mail/inventory',
-  '/admin/domains/pool',
-  '/admin/domains/health',
-  '/admin/domains/inspections',
-  '/admin/dns-providers',
-  '/admin/users',
-  '/admin/quota-alerts',
-  '/admin/billing/plans',
-  '/admin/billing/orders',
-  '/admin/billing/cdks',
-  '/admin/feedback',
-  '/admin/share-links',
-  '/admin/webhooks',
-  '/admin/audit',
-  '/admin/settings/oauth',
-  '/admin/announcements',
-]);
 
 export const Route = createFileRoute('/_admin')({
   component: AdminLayoutComponent,
@@ -65,17 +47,18 @@ function AdminLayoutComponent() {
     normalized !== '/admin' &&
     canAccessAdminPath(runtime.user, normalized);
 
-  const canRememberProjectedAdminPage =
-    permitted && canAccessAdminPath(runtime.user, pageToStandardPath(projectedPage));
+  // 严禁将无权 403 路径、对象子页（D03/D04）或未交付占位页写入 store.lastAdminPath/lastAdminPage
+  const canRememberAdminMainPath =
+    permitted && isRememberableAdminMainPath(runtime.user, normalized);
 
-  // H1/H4/T02-M3：严禁将无权 403 路径或过渡页投影出的无权页面（如非 overview 管理员访问 /admin/tasks）写入 store.lastAdminPage
   useLayoutEffect(() => {
     if (permitted) {
       syncProjectedPageFromRoute(projectedPage, {
-        updateLastPage: canRememberProjectedAdminPage,
+        routePath: normalized,
+        updateLastPage: canRememberAdminMainPath,
       });
     }
-  }, [canRememberProjectedAdminPage, permitted, projectedPage]);
+  }, [canRememberAdminMainPath, normalized, permitted, projectedPage]);
 
   useEffect(() => {
     if (normalized !== '/admin' && !normalized.startsWith('/admin/')) return;
@@ -145,7 +128,7 @@ function AdminLayoutComponent() {
         user={runtime.user}
         activeRoutePath={normalized}
         activeRoutePage={projectedPage}
-        allowHubHeader={EXISTING_ADMIN_HUB_PATHS.has(normalized)}
+        allowHubHeader={shouldShowConsoleHubHeader(normalized, text, runtime.user)}
         overrideContent={<Outlet />}
       />
     </Suspense>

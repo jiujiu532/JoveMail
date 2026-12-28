@@ -19,7 +19,8 @@ import { useAppStore, type Page } from '../../store';
 import { ConsoleHubContext } from './ConsoleHubContext';
 import { ConsoleHubHeader } from './ConsoleHubHeader';
 import { QUOTA_DIMENSION_KEYS } from '../../lib/quotaDimensions';
-import { findHubByPage } from './navArchitecture';
+import { pageToStandardPath } from '../../lib/routeCatalog';
+import { findHubByPage, shouldShowConsoleHubHeader } from './navArchitecture';
 import { pageTitle } from './navGroups';
 
 let reduced = false;
@@ -125,8 +126,8 @@ describe('ConsoleHubHeader', () => {
   });
 
   it('wraps arrow navigation, handles Home and End, and leaves browser shortcuts alone', () => {
-    render('pricing');
-    tab('pricing').focus();
+    render('admin-plans');
+    tab('admin-plans').focus();
     const press = (key: string, altKey = false) => {
       const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, altKey });
       act(() => {
@@ -136,19 +137,19 @@ describe('ConsoleHubHeader', () => {
     };
     expect(press('ArrowLeft', true)).toBe(false);
     expect(press('ArrowLeft')).toBe(true);
-    expect(document.activeElement).toBe(tab('redeem'));
+    expect(document.activeElement).toBe(tab('admin-cdk'));
     press('ArrowRight');
-    expect(document.activeElement).toBe(tab('pricing'));
+    expect(document.activeElement).toBe(tab('admin-plans'));
     press('End');
-    expect(document.activeElement).toBe(tab('redeem'));
+    expect(document.activeElement).toBe(tab('admin-cdk'));
     press('Home');
-    expect(document.activeElement).toBe(tab('pricing'));
+    expect(document.activeElement).toBe(tab('admin-plans'));
     expect(press('Tab')).toBe(false);
   });
 
   it.each([
     ['admin-dns', 'dns-providers', '/admin/dns-providers'],
-    ['admin-oauth', 'announcements', '/admin/announcements'],
+    ['admin-feedback', 'announcements', '/admin/announcements'],
   ] as const)('preserves the %s draft and focus when navigation is declined', (from, to, expectedPath) => {
     const confirm = vi
       .spyOn(window, 'confirm')
@@ -174,7 +175,7 @@ describe('ConsoleHubHeader', () => {
     'centers the active tab only on overflow (reduced motion: %s)',
     (reduceMotion) => {
       reduced = reduceMotion;
-      render('admin-feedback');
+      render('admin-share-links');
       const list = container.querySelector('[role="tablist"]')!;
       const scroll = vi.fn();
       tab('admin-audit').scrollIntoView = scroll;
@@ -188,6 +189,39 @@ describe('ConsoleHubHeader', () => {
       expect(document.activeElement).not.toBe(tab('admin-audit'));
     }
   );
+
+  it('T04.1: omits redundant single-tab tablist when a hub has only one visible page', () => {
+    const ordersOnly: User = {
+      ...admin,
+      is_root: false,
+      admin_permissions: ['orders'],
+    };
+    const singleTabHub = findHubByPage('admin-orders', text, ordersOnly)!;
+    expect(singleTabHub.tabs).toHaveLength(1);
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <ConsoleHubHeader hub={singleTabHub} activePage="admin-orders" activePath="/admin/billing/orders" />
+        </QueryClientProvider>
+      )
+    );
+    expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('订单管理');
+    expect(container.querySelector('[role="tablist"]')).toBeNull();
+    expect(container.querySelector('[role="tab"]')).toBeNull();
+
+    // Root 在站点设置（仅 A26 已交付）同样只显示标题栏，不显示多余空页签
+    const siteSettingsHub = findHubByPage('admin-oauth', text, admin)!;
+    expect(siteSettingsHub.tabs).toHaveLength(1);
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <ConsoleHubHeader hub={siteSettingsHub} activePage="admin-oauth" activePath="/admin/settings/oauth" />
+        </QueryClientProvider>
+      )
+    );
+    expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('第三方登录');
+    expect(container.querySelector('[role="tablist"]')).toBeNull();
+  });
 
   it('keeps admin descriptions and actions, omits empty rows and preserves standalone headings', () => {
     const action = vi.fn();
@@ -233,9 +267,6 @@ describe('ConsoleHubHeader', () => {
   };
 
   it.each([
-    ['pricing', <PricingPage />, text.pricing.cycleMonthly],
-    ['billing', <BillingPage />, '账单流水'],
-    ['redeem', <RedeemPage />, text.redeem.history],
     ['users', <UsersPage currentUser={admin} />, text.users.createTitle],
     ['dns-providers', <DNSProvidersPage />, text.dns.addAccount],
     ['admin-oauth', <LoginSettingsPage />, text.loginSettings.registrationTitle],
@@ -246,12 +277,31 @@ describe('ConsoleHubHeader', () => {
       render(page, content);
       expect(container.querySelectorAll('h1')).toHaveLength(1);
       expect(panel().textContent).toContain(label);
-      if (page === 'redeem')
-        expect(panel().querySelector('h2')?.textContent).toBe(text.redeem.history);
       if (page === 'admin-oauth')
         expect(panel().querySelectorAll('.segmented-tabs-surface [role="tab"]')).toHaveLength(3);
       if (page === 'dns-providers')
         expect(panel().querySelector('.title-with-help .info-tip')).not.toBeNull();
+    }
+  );
+
+  it.each([
+    ['pricing', <PricingPage />, text.pricing.cycleMonthly, text.page.pricing],
+    ['billing', <BillingPage />, '账单流水', text.navLabels.billing],
+    ['redeem', <RedeemPage />, text.redeem.history, text.navLabels.redeem],
+  ] as const)(
+    'renders flat workspace %s standalone with a single h1 PageHeader and without a redundant ConsoleHubHeader',
+    (page, content, label, expectedHeading) => {
+      expect(findHubByPage(page, text)).toBeNull();
+      act(() =>
+        root.render(<QueryClientProvider client={client}>{content}</QueryClientProvider>)
+      );
+      expect(container.querySelector('.console-hub-header')).toBeNull();
+      expect(container.querySelectorAll('h1')).toHaveLength(1);
+      expect(container.querySelector('h1')?.textContent).toBe(expectedHeading);
+      expect(container.textContent).toContain(label);
+      if (page === 'redeem') {
+        expect(container.querySelector('h2')?.textContent).toBe(text.redeem.history);
+      }
     }
   );
 
@@ -290,7 +340,7 @@ describe('ConsoleHubHeader', () => {
     ]);
   });
 
-  it.each(adminPageIds.filter((page) => findHubByPage(page, text)))(
+  it.each(adminPageIds.filter((page) => shouldShowConsoleHubHeader(pageToStandardPath(page), text, admin)))(
     'keeps the shared heading and the expected action row on %s',
     async (page) => {
       client.setQueryData(queryKeys.me, { user: admin });

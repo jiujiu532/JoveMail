@@ -97,12 +97,13 @@ describe('Sidebar', () => {
     useAppStore.setState({ page: 'admin-dns' });
     renderSidebar(<Sidebar user={user} visiblePage="dashboard" />);
     expect(container.querySelector('.sidebar-mode-switcher')).toBeNull();
-    expect(container.querySelectorAll('.sidebar-nav-group')).toHaveLength(4);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(12);
+    // 5 个主静态分组（工作台/收件工作区/资产与连接/套餐与账单/开发集成），14 个已交付平铺主项 + 底栏 2 项（常见问题 + 意见反馈）
+    expect(container.querySelectorAll('.sidebar-nav-group')).toHaveLength(5);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(14);
     expect(container.querySelector('.sidebar-nav .sidebar-footer')).toBeNull();
     expect(buttons('.sidebar-footer .nav-item').map((item) => item.textContent)).toEqual([
       '常见问题',
-      '反馈与支持',
+      '意见反馈',
     ]);
     expect(buttons('[aria-current="page"]')[0].textContent).toBe('仪表盘');
   });
@@ -126,38 +127,53 @@ describe('Sidebar', () => {
     expect(useAppStore.getState().mobileSidebarOpen).toBe(false);
   });
 
-  it('hides closed mail planes, not external accounts or the billing hub', () => {
+  it('hides closed mail planes, not external accounts or flat billing entries', () => {
     client.setQueryData(queryKeys.mailPlanes, {
       domain_enabled: false,
       advanced_enabled: false,
     });
     renderSidebar(<Sidebar user={user} visiblePage="billing" />);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(10);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(12);
     expect(container.textContent).toContain('外部邮箱');
+    expect(container.textContent).toContain('套餐定价');
+    expect(container.textContent).toContain('个人账单');
+    expect(container.textContent).toContain('兑换中心');
     expect(container.textContent).not.toContain('域名邮箱');
     expect(container.textContent).not.toContain('高级邮箱');
-    expect(buttons('.sidebar-nav [aria-current="page"]')[0].textContent).toBe('套餐与账单');
-    click('套餐与账单');
+    expect(buttons('.sidebar-nav [aria-current="page"]')[0].textContent).toBe('个人账单');
+    click('套餐定价');
     expect(window.location.pathname).toBe('/app/pricing');
     expect(window.location.hash).toBe('');
   });
 
-  it('switches between 12+2 and 8 flat entries, restores each mode and highlights the hub for deep links', () => {
+  it('switches between 14+2 flat workspace items and 9 delivered admin entries, restores each mode and highlights the hub for deep links', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-option[aria-pressed="true"]')[0].textContent).toBe('工作台');
-    expect(buttons('.nav-item')).toHaveLength(14);
+    expect(buttons('.nav-item')).toHaveLength(16);
     act(() => useAppStore.getState().setPage('redeem'));
-    expectActive('套餐与账单', 'redeem');
+    expectActive('兑换中心', 'redeem');
     click('管理后台');
     expectActive('运营概览', 'admin-overview');
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(8);
+    // 10 入口目录中 A02 任务中心未交付隐藏，Root 运行时展示 9 个入口（含独立「用户沟通」中心）
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(9);
+    expect(buttons('.sidebar-nav .nav-item').map((b) => b.textContent)).toEqual([
+      '运营概览',
+      '邮件供给',
+      '域名与 DNS',
+      '捐域激励',
+      '用户与额度',
+      '商业与计费',
+      '用户沟通',
+      '风控与治理',
+      '站点设置',
+    ]);
     expect(container.querySelector('.sidebar-footer, [aria-expanded], [aria-haspopup]')).toBeNull();
     click('域名与 DNS');
     expectActive('域名与 DNS', 'admin-site-domains');
     act(() => useAppStore.getState().setPage('dns-providers'));
     expectActive('域名与 DNS', 'dns-providers');
     click('工作台');
-    expectActive('套餐与账单', 'redeem');
+    expectActive('兑换中心', 'redeem');
     click('管理后台');
     expectActive('域名与 DNS', 'dns-providers');
   });
@@ -167,10 +183,10 @@ describe('Sidebar', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-switcher button')).toHaveLength(1);
     expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Admin');
-    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(14);
+    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(16);
     click('Switch to Admin');
     expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Workspace');
-    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(8);
+    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(9);
     click('Domains & DNS');
     expectActive('Domains & DNS', 'admin-site-domains');
     expect(document.querySelector('[role="menu"], .sidebar-flyout')).toBeNull();
@@ -220,8 +236,8 @@ describe('Sidebar', () => {
     click('仪表盘');
     expect(useAppStore.getState().mobileSidebarOpen).toBe(false);
     act(() => useAppStore.getState().openMobileSidebar());
-    click('反馈与支持');
-    expectActive('反馈与支持', 'feedback');
+    click('意见反馈');
+    expectActive('意见反馈', 'feedback');
     expect(container.querySelector('.sidebar-overlay')).toBeNull();
   });
 
@@ -267,15 +283,23 @@ describe('Sidebar', () => {
     };
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
 
-    function TxAdminSidebar({ visiblePage, dirty = false }: { visiblePage: Page; dirty?: boolean }) {
+    function TxAdminSidebar({
+      visiblePage,
+      activePath,
+      dirty = false,
+    }: {
+      visiblePage: Page;
+      activePath?: string;
+      dirty?: boolean;
+    }) {
       useDirtyNavigationGuard(dirty, 'Discard draft?');
-      return <Sidebar user={txAdmin} visiblePage={visiblePage} />;
+      return <Sidebar user={txAdmin} visiblePage={visiblePage} activePath={activePath} />;
     }
 
     // 工作台下：可见切换器，且点击「管理后台」走草稿守卫进入 /admin/billing/transactions
     window.history.replaceState(null, '', '/app/dashboard');
     useAppStore.setState({ page: 'dashboard', lastWorkspacePage: 'dashboard' });
-    renderSidebar(<TxAdminSidebar visiblePage="dashboard" dirty />);
+    renderSidebar(<TxAdminSidebar visiblePage="dashboard" activePath="/app/dashboard" dirty />);
     expect(container.querySelector('.sidebar-mode-switcher')).not.toBeNull();
 
     click('管理后台');
@@ -286,10 +310,57 @@ describe('Sidebar', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(window.location.pathname).toBe('/admin/billing/transactions');
 
-    // 处于 /admin/billing/transactions（管理视角）时：仍展示切换器，点击「工作台」顺利返回 /app/dashboard
-    renderSidebar(<TxAdminSidebar visiblePage="admin-orders" />);
+    // 处于 /admin/billing/transactions（管理视角）时：展示「商业与计费」、高亮 aria-current="page" 且指向 /admin/billing/transactions（绝不误跳 orders）
+    renderSidebar(
+      <TxAdminSidebar visiblePage="admin-orders" activePath="/admin/billing/transactions" />
+    );
     expect(container.querySelector('.sidebar-mode-switcher')).not.toBeNull();
+    const txSidebarBtn = container.querySelector<HTMLButtonElement>(
+      'button[data-nav-path="/admin/billing/transactions"]'
+    );
+    expect(txSidebarBtn).not.toBeNull();
+    expect(txSidebarBtn?.textContent).toBe('商业与计费');
+    expect(txSidebarBtn?.getAttribute('aria-current')).toBe('page');
+    click('商业与计费');
+    expect(window.location.pathname).toBe('/admin/billing/transactions');
     click('工作台');
     expect(window.location.pathname).toBe('/app/dashboard');
+  });
+
+  it('T04: falls back to firstPermittedAdminPath when remembered admin path is revoked and reveals mode switcher on live re-grant', () => {
+    // 上次访问过 /admin/billing/orders，随后被撤掉 orders 仅保留 users
+    useAppStore.setState({
+      page: 'dashboard',
+      lastWorkspacePage: 'dashboard',
+      lastWorkspacePath: '/app/dashboard',
+      lastAdminPage: 'admin-orders',
+      lastAdminPath: '/admin/billing/orders',
+    });
+    const usersOnly: User = {
+      ...user,
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['users'],
+    };
+    renderSidebar(<Sidebar user={usersOnly} visiblePage="dashboard" activePath="/app/dashboard" />);
+    click('管理后台');
+    expect(window.location.pathname).toBe('/admin/users');
+
+    // 普通用户无切换器 -> 同会话重授 announcements 后无需重载即恢复切换器并进入 /admin/announcements
+    renderSidebar(<Sidebar user={user} visiblePage="dashboard" activePath="/app/dashboard" />);
+    expect(container.querySelector('.sidebar-mode-switcher')).toBeNull();
+
+    const grantedAnnouncements: User = {
+      ...user,
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['announcements'],
+    };
+    renderSidebar(
+      <Sidebar user={grantedAnnouncements} visiblePage="dashboard" activePath="/app/dashboard" />
+    );
+    expect(container.querySelector('.sidebar-mode-switcher')).not.toBeNull();
+    click('管理后台');
+    expect(window.location.pathname).toBe('/admin/announcements');
   });
 });

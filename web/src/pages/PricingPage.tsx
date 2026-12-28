@@ -22,7 +22,7 @@ import { navigatePublic } from '../lib/publicNav';
 import { useAppStore } from '../store';
 import { queryKeys } from '../lib/queryKeys';
 import { formatQuotaValue } from '../lib/pricingQuota';
-import { Button } from '../components/ui';
+import { Button, PageHeader } from '../components/ui';
 import '../styles/pricing.css';
 
 type BillingCycle = 'monthly' | 'quarterly' | 'yearly';
@@ -383,6 +383,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
 
   return (
     <div className="pricing-page">
+      {!isPublic ? <PageHeader title={text.page.pricing} /> : null}
       <header className={`pricing-stage-bar ${isPublic ? 'is-public' : 'is-console'}`}>
         <div className="pricing-stage-lead">
           {isPublic ? (

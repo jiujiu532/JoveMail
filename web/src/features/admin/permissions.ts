@@ -73,16 +73,35 @@ const pagePermissions: Partial<Record<Page, AdminPermission>> = {
   'admin-audit': 'audit'
 };
 
-export function isSiteRoot(user: User) {
-  return user.enabled && user.role === 'admin' && user.is_root === true;
+export function isSiteRoot(user: User | null | undefined): boolean {
+  return Boolean(user && user.enabled && user.role === 'admin' && user.is_root === true);
 }
 
 export function hasAdminPermission(user: User | null | undefined, permission: AdminPermission): boolean {
-  return !!user && user.enabled && user.role === 'admin' &&
-    (isSiteRoot(user) || user.admin_permissions?.includes(permission) === true);
+  if (!user || !user.enabled || user.role !== 'admin') return false;
+  if (isSiteRoot(user)) return true;
+  if (!hasBusinessAdminPermission(user.admin_permissions)) return false;
+  return user.admin_permissions?.includes(permission) === true;
 }
 
-export function canOpenAdminPage(user: User, page: Page): boolean {
+export function getEffectiveAdminPermissions(user: User | null | undefined): AdminPermission[] {
+  if (!user || !user.enabled || user.role !== 'admin') return [];
+  if (isSiteRoot(user)) {
+    return (Object.keys(adminPermissions) as AdminPermission[]).sort();
+  }
+  const unique = new Set<AdminPermission>();
+  for (const permission of user.admin_permissions ?? []) {
+    if (isAdminPermission(permission)) {
+      unique.add(permission);
+    }
+  }
+  const list = Array.from(unique);
+  if (!hasBusinessAdminPermission(list)) return [];
+  return list.sort();
+}
+
+export function canOpenAdminPage(user: User | null | undefined, page: Page): boolean {
+  if (!user || !user.enabled || user.role !== 'admin') return false;
   const permission = pagePermissions[page];
   return permission === undefined ? isSiteRoot(user) : hasAdminPermission(user, permission);
 }

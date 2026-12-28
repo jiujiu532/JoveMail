@@ -249,27 +249,52 @@ export const ADMIN_ROUTE_ACCESS_RULES: Record<string, AdminRouteAccessRule> = {
 /**
  * 无目标 `/admin` 跳转器的首个有权入口顺序（按 target-routes.md 第三节顺序，
  * 排除 A02 避免空任务页抢占首个入口）。
+ * 已交付入口优先；仅在没有任何已交付管理入口时，才回落到 sole-entry 未交付页（如仅 transactions 权限的 A16）。
  */
-const ADMIN_LANDING_ORDER: ReadonlyArray<{ path: string; page: Page; rule: AdminRouteAccessRule }> = [
-  { path: '/admin/overview', page: 'admin-overview', rule: { kind: 'permission', permission: 'overview' } },
-  { path: '/admin/mail/channels', page: 'admin-mail-planes', rule: { kind: 'permission', permission: 'supply' } },
-  { path: '/admin/mail/inventory', page: 'admin-remote-pools', rule: { kind: 'permission', permission: 'inventory' } },
-  { path: '/admin/domains/pool', page: 'admin-site-domains', rule: { kind: 'permission', permission: 'domains' } },
-  { path: '/admin/dns-providers', page: 'dns-providers', rule: { kind: 'permission', permission: 'dns' } },
-  { path: '/admin/domain-rewards/ledger', page: 'admin-domain-rewards', rule: { kind: 'permission', permission: 'donations' } },
-  { path: '/admin/users', page: 'users', rule: { kind: 'permission', permission: 'users' } },
-  { path: '/admin/quota-alerts', page: 'admin-quota-alerts', rule: { kind: 'permission', permission: 'overview' } },
-  { path: '/admin/billing/plans', page: 'admin-plans', rule: { kind: 'permission', permission: 'plans' } },
-  { path: '/admin/billing/orders', page: 'admin-orders', rule: { kind: 'permission', permission: 'orders' } },
-  { path: '/admin/billing/transactions', page: 'admin-orders', rule: { kind: 'permission', permission: 'transactions' } },
-  { path: '/admin/billing/cdks', page: 'admin-cdk', rule: { kind: 'permission', permission: 'codes' } },
-  { path: '/admin/feedback', page: 'admin-feedback', rule: { kind: 'permission', permission: 'feedback' } },
-  { path: '/admin/announcements', page: 'announcements', rule: { kind: 'permission', permission: 'announcements' } },
-  { path: '/admin/share-links', page: 'admin-share-links', rule: { kind: 'permission', permission: 'shares' } },
-  { path: '/admin/webhooks', page: 'admin-webhooks', rule: { kind: 'permission', permission: 'webhooks' } },
-  { path: '/admin/audit', page: 'admin-audit', rule: { kind: 'permission', permission: 'audit' } },
-  { path: '/admin/settings/registration', page: 'admin-oauth', rule: { kind: 'root' } },
+const ADMIN_LANDING_ORDER: ReadonlyArray<{
+  path: string;
+  page: Page;
+  rule: AdminRouteAccessRule;
+  delivered: boolean;
+}> = [
+  { path: '/admin/overview', page: 'admin-overview', rule: { kind: 'permission', permission: 'overview' }, delivered: true },
+  { path: '/admin/mail/channels', page: 'admin-mail-planes', rule: { kind: 'permission', permission: 'supply' }, delivered: true },
+  { path: '/admin/mail/inventory', page: 'admin-remote-pools', rule: { kind: 'permission', permission: 'inventory' }, delivered: true },
+  { path: '/admin/domains/pool', page: 'admin-site-domains', rule: { kind: 'permission', permission: 'domains' }, delivered: true },
+  { path: '/admin/dns-providers', page: 'dns-providers', rule: { kind: 'permission', permission: 'dns' }, delivered: true },
+  { path: '/admin/domain-rewards/ledger', page: 'admin-domain-rewards', rule: { kind: 'permission', permission: 'donations' }, delivered: true },
+  { path: '/admin/users', page: 'users', rule: { kind: 'permission', permission: 'users' }, delivered: true },
+  { path: '/admin/quota-alerts', page: 'admin-quota-alerts', rule: { kind: 'permission', permission: 'overview' }, delivered: true },
+  { path: '/admin/billing/plans', page: 'admin-plans', rule: { kind: 'permission', permission: 'plans' }, delivered: true },
+  { path: '/admin/billing/orders', page: 'admin-orders', rule: { kind: 'permission', permission: 'orders' }, delivered: true },
+  { path: '/admin/billing/transactions', page: 'admin-orders', rule: { kind: 'permission', permission: 'transactions' }, delivered: false },
+  { path: '/admin/billing/cdks', page: 'admin-cdk', rule: { kind: 'permission', permission: 'codes' }, delivered: true },
+  { path: '/admin/feedback', page: 'admin-feedback', rule: { kind: 'permission', permission: 'feedback' }, delivered: true },
+  { path: '/admin/announcements', page: 'announcements', rule: { kind: 'permission', permission: 'announcements' }, delivered: true },
+  { path: '/admin/share-links', page: 'admin-share-links', rule: { kind: 'permission', permission: 'shares' }, delivered: true },
+  { path: '/admin/webhooks', page: 'admin-webhooks', rule: { kind: 'permission', permission: 'webhooks' }, delivered: true },
+  { path: '/admin/audit', page: 'admin-audit', rule: { kind: 'permission', permission: 'audit' }, delivered: true },
+  { path: '/admin/settings/oauth', page: 'admin-oauth', rule: { kind: 'root' }, delivered: true },
 ];
+
+/** 已交付的个人工作台主页面路径集合（不含未交付过渡页与对象子页，供 /app 跳转器与视角记忆校验）。 */
+const DELIVERED_WORKSPACE_MAIN_PATHS = new Set<string>([
+  '/app/dashboard',
+  '/app/inbox',
+  '/app/advanced-mailboxes',
+  '/app/batch-review',
+  '/app/domains',
+  '/app/external-accounts',
+  '/app/share-links',
+  '/app/pricing',
+  '/app/billing',
+  '/app/redeem',
+  '/app/api-keys',
+  '/app/api-debug',
+  '/app/webhooks',
+  '/app/extractor-rules',
+  '/app/feedback',
+]);
 
 /** 归一化 pathname：移除尾斜杠（根 `/` 除外）。 */
 export function normalizePathname(pathname: string): string {
@@ -467,16 +492,29 @@ export function getAdminRouteAccessRule(pathname: string): AdminRouteAccessRule 
   return null;
 }
 
+/** 判断用户是否具备至少一项已交付的管理后台业务入口访问权。 */
+export function hasDeliveredAdminAccess(user: User | null | undefined): boolean {
+  if (!user || !user.enabled || user.role !== 'admin') return false;
+  return ADMIN_LANDING_ORDER.some((item) => item.delivered && satisfiesAdminRule(user, item.rule));
+}
+
 /** 判断用户是否具备至少一项管理后台业务入口访问权（无管理权或仅 exports 均返回 false）。 */
 export function hasAnyAdminAccess(user: User | null | undefined): boolean {
   return firstPermittedAdminPath(user) !== null;
 }
 
-/** 返回用户在管理后台中的首个有权入口标准路径；无权则返回 null。 */
+/**
+ * 返回用户在管理后台中的首个有权入口标准路径；无权则返回 null。
+ * 优先返回首个已交付入口；仅当管理员没有任何已交付入口（如仅授予 transactions 权限）时，
+ * 才回落至 sole-entry 未交付入口（如 `/admin/billing/transactions`），避免空白死胡同。
+ */
 export function firstPermittedAdminPath(user: User | null | undefined): string | null {
   if (!user || !user.enabled || user.role !== 'admin') return null;
   for (const item of ADMIN_LANDING_ORDER) {
-    if (satisfiesAdminRule(user, item.rule)) return item.path;
+    if (item.delivered && satisfiesAdminRule(user, item.rule)) return item.path;
+  }
+  for (const item of ADMIN_LANDING_ORDER) {
+    if (!item.delivered && satisfiesAdminRule(user, item.rule)) return item.path;
   }
   return null;
 }
@@ -501,17 +539,25 @@ export function isInventoryDeniedWithSupplyOnly(
   return hasRouteAdminPermission(user, 'supply') && !hasRouteAdminPermission(user, 'inventory');
 }
 
+/** 判断路径是否为已交付的个人工作台主页面（不含对象子页与未交付过渡页）。 */
+export function isDeliveredWorkspaceMainPath(pathname: string): boolean {
+  return DELIVERED_WORKSPACE_MAIN_PATHS.has(normalizePathname(pathname));
+}
+
 /**
- * 解析 `/app` 无目标跳转器的落点：
- * 优先上次仍可访问的个人主页面，否则 `/app/dashboard`。
+ * 解析 `/app` 无目标跳转器与工作台视角切换的落点：
+ * 兼容 Page ID 与标准路径输入，优先上次仍可访问且已交付的个人主页面，否则 `/app/dashboard`。
  */
 export function resolveWorkspaceLandingPath(
-  lastWorkspacePage: Page | null | undefined,
+  lastWorkspaceTarget: Page | string | null | undefined,
   planes: MailPlaneNavFlags = {}
 ): string {
-  if (!lastWorkspacePage) return '/app/dashboard';
-  if (lastWorkspacePage === 'inbox' && planes.domainEnabled === false) return '/app/dashboard';
-  if (lastWorkspacePage === 'advanced-mailboxes' && planes.advancedEnabled === false) return '/app/dashboard';
-  const path = pageToStandardPath(lastWorkspacePage);
-  return path.startsWith('/app/') ? path : '/app/dashboard';
+  if (!lastWorkspaceTarget) return '/app/dashboard';
+  const rawPath = lastWorkspaceTarget.startsWith('/')
+    ? normalizePathname(lastWorkspaceTarget)
+    : pageToStandardPath(lastWorkspaceTarget as Page);
+  if (!DELIVERED_WORKSPACE_MAIN_PATHS.has(rawPath)) return '/app/dashboard';
+  if (rawPath === '/app/inbox' && planes.domainEnabled === false) return '/app/dashboard';
+  if (rawPath === '/app/advanced-mailboxes' && planes.advancedEnabled === false) return '/app/dashboard';
+  return rawPath;
 }

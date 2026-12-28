@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { normalizePathname, pageToStandardPath } from '../../lib/routeCatalog';
 import { getAppRouterBridge } from '../../lib/routerBridge';
 import { useAppStore, type Page } from '../../store';
-import type { NavHub } from './navArchitecture';
+import { canonicalNavPath, type NavHub, type NavItem } from './navArchitecture';
 import '../../styles/console-hub.css';
 
 function currentRoutePathname(): string {
@@ -15,16 +15,23 @@ function currentRoutePathname(): string {
 type ConsoleHubHeaderProps = {
   hub: NavHub;
   activePage: Page;
+  activePath?: string;
 };
 
-export function ConsoleHubHeader({ hub, activePage }: ConsoleHubHeaderProps) {
-  const setPage = useAppStore((state) => state.setPage);
+export function ConsoleHubHeader({ hub, activePage, activePath }: ConsoleHubHeaderProps) {
+  const navigatePath = useAppStore((state) => state.navigatePath);
   const reduceMotion = useReducedMotion();
   const listRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
-  const activeTab = hub.tabs.find((item) => item.page === activePage) ?? hub.tabs[0];
+  const resolvedPath = canonicalNavPath(activePath ?? pageToStandardPath(activePage));
+  const activeTab =
+    hub.tabs.find((item) => item.path === resolvedPath) ??
+    hub.tabs.find((item) => item.page === activePage) ??
+    hub.tabs[0];
+  const showTabBar = hub.tabs.length > 1;
 
   useLayoutEffect(() => {
+    if (!showTabBar) return;
     const list = listRef.current;
     const tab = activeRef.current;
     if (!list || !tab) return;
@@ -45,14 +52,13 @@ export function ConsoleHubHeader({ hub, activePage }: ConsoleHubHeaderProps) {
     observer.observe(list);
     observer.observe(tab);
     return () => observer.disconnect();
-  }, [activePage, reduceMotion]);
+  }, [resolvedPath, reduceMotion, showTabBar]);
 
-  function selectTab(page: Page) {
-    const targetPath = pageToStandardPath(page);
-    if (page === activePage && currentRoutePathname() === targetPath) return;
-    setPage(page);
+  function selectTab(tab: NavItem) {
+    if (tab.path === resolvedPath && currentRoutePathname() === tab.path) return;
+    const moved = navigatePath(tab.path, { fallbackPage: tab.page });
     // 草稿守卫取消了跳转时，点击产生的焦点也要回到原页签。
-    if (useAppStore.getState().page !== page || currentRoutePathname() !== targetPath) {
+    if (!moved || currentRoutePathname() !== tab.path) {
       activeRef.current?.focus();
     }
   }
@@ -78,7 +84,7 @@ export function ConsoleHubHeader({ hub, activePage }: ConsoleHubHeaderProps) {
         return;
     }
     event.preventDefault();
-    selectTab(tabs[next].page);
+    selectTab(tabs[next]);
   }
 
   return (
@@ -86,47 +92,51 @@ export function ConsoleHubHeader({ hub, activePage }: ConsoleHubHeaderProps) {
       <div className="console-hub-title-row">
         <h1>{activeTab?.label ?? hub.label}</h1>
       </div>
-      <LayoutGroup id={hub.id}>
-        <div className="console-hub-tabs-scroll">
-          <motion.div
-            ref={listRef}
-            className="console-hub-tabs"
-            role="tablist"
-            aria-label={hub.label}
-            layoutScroll
-          >
-            {hub.tabs.map(({ page, label, icon: TabIcon }, index) => {
-              const selected = page === activePage;
-              return (
-                <button
-                  key={page}
-                  ref={selected ? activeRef : undefined}
-                  type="button"
-                  className={`console-hub-tab ${selected ? 'is-active' : ''}`}
-                  id={`console-hub-tab-${page}`}
-                  role="tab"
-                  aria-selected={selected}
-                  aria-controls="console-hub-panel"
-                  tabIndex={selected ? 0 : -1}
-                  onClick={() => selectTab(page)}
-                  onKeyDown={(event) => handleKeyDown(event, index)}
-                >
-                  {selected && (
-                    <motion.span
-                      aria-hidden="true"
-                      className="console-hub-active-pill"
-                      layoutId={reduceMotion ? undefined : 'hub-tab-pill'}
-                      transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.72 }}
-                    />
-                  )}
-                  <TabIcon size={15} className="console-hub-tab-icon" aria-hidden="true" />
-                  <span className="console-hub-tab-label">{label}</span>
-                </button>
-              );
-            })}
-          </motion.div>
-        </div>
-      </LayoutGroup>
+      {showTabBar && (
+        <LayoutGroup id={hub.id}>
+          <div className="console-hub-tabs-scroll">
+            <motion.div
+              ref={listRef}
+              className="console-hub-tabs"
+              role="tablist"
+              aria-label={hub.label}
+              layoutScroll
+            >
+              {hub.tabs.map((tab, index) => {
+                const { path, page, label, icon: TabIcon } = tab;
+                const selected = path === activeTab?.path;
+                return (
+                  <button
+                    key={path}
+                    ref={selected ? activeRef : undefined}
+                    type="button"
+                    className={`console-hub-tab ${selected ? 'is-active' : ''}`}
+                    id={`console-hub-tab-${page}`}
+                    data-hub-path={path}
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls="console-hub-panel"
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => selectTab(tab)}
+                    onKeyDown={(event) => handleKeyDown(event, index)}
+                  >
+                    {selected && (
+                      <motion.span
+                        aria-hidden="true"
+                        className="console-hub-active-pill"
+                        layoutId={reduceMotion ? undefined : 'hub-tab-pill'}
+                        transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.72 }}
+                      />
+                    )}
+                    <TabIcon size={15} className="console-hub-tab-icon" aria-hidden="true" />
+                    <span className="console-hub-tab-label">{label}</span>
+                  </button>
+                );
+              })}
+            </motion.div>
+          </div>
+        </LayoutGroup>
+      )}
     </header>
   );
 }

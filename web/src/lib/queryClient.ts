@@ -1,4 +1,4 @@
-import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { isCancelledError, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ApiError, clearPendingGetRequests } from '../api';
 import { clearStoredRequestHistory } from '../hooks/useRequestHistory';
@@ -7,6 +7,12 @@ import type { MeResponse } from '../types';
 import { captureException } from './monitoring';
 import { buildLoginRedirectHref } from './legacyRouteAdapter';
 import { navigatePublic } from './publicNav';
+import {
+  attachAuthzQueryGuard,
+  createAuthzQueryBehavior,
+  evictAllAdminQueries,
+  resetAuthzSession,
+} from './authzGeneration';
 
 const SESSION_EXPIRED_MESSAGE = 'Session expired. Please sign in again.';
 const DEFAULT_ERROR_MESSAGE = 'Request failed. Please try again.';
@@ -33,21 +39,6 @@ const PUBLIC_QUERY_ROOTS = new Set([
   'public-stats'
 ]);
 
-/**
- * 非 `admin-` / `dns-` 前缀但归属管理端或 DNS 管理的 query root 集合。
- * 权限回收、降级或收到 authz_changed 时随 `admin-*` / `dns-*` 一并移除，不误伤个人工作台与公共缓存。
- */
-const ADMIN_QUERY_ROOTS = new Set([
-  'users',
-  'user-api-keys',
-  'dns-providers',
-  'dns-change-sets',
-  'dns-provider-zones',
-  'dns-provider-records',
-  'remote-inventory',
-  'remote-pools'
-]);
-
 let sessionExpiredNotified = false;
 
 export function createAppQueryClient() {
@@ -65,7 +56,9 @@ export function createAppQueryClient() {
     defaultOptions: {
       queries: {
         refetchOnWindowFocus: false,
+        behavior: createAuthzQueryBehavior(),
         retry: (failureCount, error) => {
+          if (isCancelledError(error)) return false;
           if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
           return failureCount < 1;
         }
@@ -76,10 +69,18 @@ export function createAppQueryClient() {
     }
   });
 
+  attachAuthzQueryGuard(queryClient, {
+    onAccountSwitch: () => {
+      clearUserQueryCache(queryClient, { keepAuthProbe: true });
+      useAppStore.getState().resetAccountScopedState();
+    },
+  });
+
   return queryClient;
 }
 
 function handleQueryError(error: unknown, queryClient: QueryClient, queryKey: readonly unknown[]) {
+  if (isCancelledError(error)) return;
   // 公开分享的访问错误由分享页提示重新输入，不能终止控制台会话或上报输入内容。
   const [root] = queryKey;
   if (typeof root === 'string' && SHARE_QUERY_ROOTS.has(root) && error instanceof ApiError &&
@@ -111,6 +112,7 @@ function handleAuthError(error: unknown, queryClient: QueryClient) {
 
 export function expireUserSession(queryClient: QueryClient) {
   clearPendingGetRequests();
+  resetAuthzSession(queryClient);
   useAppStore.getState().logout();
   clearUserQueryCache(queryClient);
   clearStoredRequestHistory();
@@ -131,6 +133,7 @@ function isAuthPathname(pathname: string) {
 
 export function clearUserSession(queryClient: QueryClient) {
   clearPendingGetRequests();
+  resetAuthzSession(queryClient);
   useAppStore.getState().logout();
   clearUserQueryCache(queryClient, { keepAuthProbe: true });
   setAnonymousAuthProbe(queryClient);
@@ -138,30 +141,22 @@ export function clearUserSession(queryClient: QueryClient) {
 }
 
 export function clearUserQueryCache(queryClient: QueryClient, options: { keepAuthProbe?: boolean } = {}) {
-  queryClient.removeQueries({
-    predicate: (query) => {
-      // me 虽在公共面列表，但会话过期须清掉已登录用户；主动登出由 keepAuthProbe 保留后再写匿名 probe
-      if (isAuthProbeQueryKey(query.queryKey)) {
-        return !options.keepAuthProbe;
-      }
-      const [root] = query.queryKey;
-      // 非字符串 root 一律清；公共 root 白名单保留，其余默认清
-      if (typeof root !== 'string') return true;
-      return !PUBLIC_QUERY_ROOTS.has(root);
+  const predicate = (query: { queryKey: readonly unknown[] }) => {
+    // me 虽在公共面列表，但会话过期须清掉已登录用户；主动登出由 keepAuthProbe 保留后再写匿名 probe
+    if (isAuthProbeQueryKey(query.queryKey)) {
+      return !options.keepAuthProbe;
     }
-  });
+    const [root] = query.queryKey;
+    // 非字符串 root 一律清；公共 root 白名单保留，其余默认清
+    if (typeof root !== 'string') return true;
+    return !PUBLIC_QUERY_ROOTS.has(root);
+  };
+  void queryClient.cancelQueries({ predicate });
+  queryClient.removeQueries({ predicate });
 }
 
 export function clearAdminQueryCache(queryClient: QueryClient) {
-  queryClient.removeQueries({
-    predicate: (query) => isAdminQueryKey(query.queryKey)
-  });
-}
-
-function isAdminQueryKey(queryKey: readonly unknown[]) {
-  const [root] = queryKey;
-  if (typeof root !== 'string') return false;
-  return root.startsWith('admin-') || root.startsWith('dns-') || ADMIN_QUERY_ROOTS.has(root);
+  evictAllAdminQueries(queryClient);
 }
 
 function notifySessionExpired() {

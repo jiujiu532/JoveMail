@@ -14,7 +14,13 @@ import {
   PUBLIC_NAV_EVENT,
   requestPageChange
 } from './lib/publicNav';
-import { normalizePathname, pageToStandardPath, standardPathToPage } from './lib/routeCatalog';
+import {
+  isAdminStandardPathname,
+  isDeliveredWorkspaceMainPath,
+  normalizePathname,
+  pageToStandardPath,
+  standardPathToPage,
+} from './lib/routeCatalog';
 import { getAppRouterBridge, navigateViaRouter } from './lib/routerBridge';
 import { clearPrivateSearchSlotsForUser } from './lib/searchPrivacy';
 import enUS from './locales/en-US';
@@ -65,6 +71,8 @@ type AppState = {
   page: Page;
   lastWorkspacePage: Page;
   lastAdminPage: Page;
+  lastWorkspacePath: string;
+  lastAdminPath: string;
   email: string;
   apiKey: string;
   theme: ThemeMode;
@@ -75,6 +83,10 @@ type AppState = {
   awayMailCount: number;
   awayAnnouncementCount: number;
   setPage: (page: Page) => void;
+  navigatePath: (
+    path: string,
+    options?: { updateLastPath?: boolean; fallbackPage?: Page }
+  ) => boolean;
   switchConsoleMode: (mode: ConsoleMode) => void;
   setEmail: (email: string) => void;
   setAPIKey: (key: string) => void;
@@ -89,12 +101,56 @@ type AppState = {
   incrementAwayCounts: (summary?: AwaySummary | null) => void;
   resetAwayCounts: () => void;
   applySidebarRoleDefault: (role: 'user' | 'admin') => void;
+  resetAccountScopedState: () => void;
   logout: () => void;
 };
 
 const storageKey = (key: string) => `jovemail.${key}`;
 const defaultPage: Page = 'dashboard';
-const defaultModePages = { lastWorkspacePage: defaultPage, lastAdminPage: defaultAdminPageId };
+const defaultWorkspacePath = '/app/dashboard';
+const defaultAdminPath = '/admin/overview';
+const defaultModePages = {
+  lastWorkspacePage: defaultPage,
+  lastAdminPage: defaultAdminPageId,
+  lastWorkspacePath: defaultWorkspacePath,
+  lastAdminPath: defaultAdminPath,
+};
+
+function isAdminDetailPathname(pathname: string): boolean {
+  const normalized = normalizePathname(pathname);
+  return (
+    /^\/admin\/dns-providers\/[^/]+$/.test(normalized) ||
+    /^\/admin\/dns-providers\/[^/]+\/zones\/[^/]+\/records$/.test(normalized)
+  );
+}
+
+/**
+ * 统一解析已记住的个人工作台主路径真源：
+ * 优先读取 `lastWorkspacePath`，兼容仅写入旧 `lastWorkspacePage` 的调用方与测试。
+ */
+export function resolveRememberedWorkspaceTarget(
+  state: Pick<AppState, 'lastWorkspacePage' | 'lastWorkspacePath'>
+): string {
+  const normalized = normalizePathname(state.lastWorkspacePath);
+  if (normalized === defaultWorkspacePath && state.lastWorkspacePage !== defaultPage) {
+    return pageToStandardPath(state.lastWorkspacePage);
+  }
+  return normalized;
+}
+
+/**
+ * 统一解析已记住的管理后台主路径真源：
+ * 优先读取 `lastAdminPath`，兼容仅写入旧 `lastAdminPage` 的调用方与测试。
+ */
+export function resolveRememberedAdminTarget(
+  state: Pick<AppState, 'lastAdminPage' | 'lastAdminPath'>
+): string {
+  const normalized = normalizePathname(state.lastAdminPath);
+  if (normalized === defaultAdminPath && state.lastAdminPage !== defaultAdminPageId) {
+    return pageToStandardPath(state.lastAdminPage);
+  }
+  return normalized;
+}
 
 const readStorage = (key: string) => {
   try { return localStorage.getItem(storageKey(key)); }
@@ -211,10 +267,14 @@ const safeAwayIncrement = (value: number | null | undefined) => {
   return Math.floor(value);
 };
 
-// 仅更新目标视角的落点，页面和记忆在同一次状态变更中生效；updateLastPage=false 时仅更新当前投影页。
-function pageState(page: Page, updateLastPage = true) {
+// 仅更新目标视角的落点，页面和路径记忆在同一次状态变更中生效；updateLastPage=false 时仅更新当前投影页。
+function pageState(page: Page, updateLastPage = true, routePath?: string) {
   if (!updateLastPage) return { page };
-  return isAdminConsolePage(page) ? { page, lastAdminPage: page } : { page, lastWorkspacePage: page };
+  const resolvedPath = routePath ? normalizePathname(routePath) : pageToStandardPath(page);
+  if (isAdminConsolePage(page) || isAdminStandardPathname(resolvedPath)) {
+    return { page, lastAdminPage: page, lastAdminPath: resolvedPath };
+  }
+  return { page, lastWorkspacePage: page, lastWorkspacePath: resolvedPath };
 }
 
 /**
@@ -223,13 +283,21 @@ function pageState(page: Page, updateLastPage = true) {
  */
 export function syncProjectedPageFromRoute(
   page: Page,
-  options?: { updateLastPage?: boolean }
+  options?: { updateLastPage?: boolean; routePath?: string }
 ): void {
   const updateLastPage = options?.updateLastPage ?? true;
+  const resolvedPath = options?.routePath
+    ? normalizePathname(options.routePath)
+    : pageToStandardPath(page);
   const current = useAppStore.getState();
-  const lastKey = isAdminConsolePage(page) ? 'lastAdminPage' : 'lastWorkspacePage';
-  if (current.page !== page || (updateLastPage && current[lastKey] !== page)) {
-    useAppStore.setState(pageState(page, updateLastPage));
+  const isAdmin = isAdminConsolePage(page) || isAdminStandardPathname(resolvedPath);
+  const lastPageKey = isAdmin ? 'lastAdminPage' : 'lastWorkspacePage';
+  const lastPathKey = isAdmin ? 'lastAdminPath' : 'lastWorkspacePath';
+  if (
+    current.page !== page ||
+    (updateLastPage && (current[lastPageKey] !== page || current[lastPathKey] !== resolvedPath))
+  ) {
+    useAppStore.setState(pageState(page, updateLastPage, resolvedPath));
   }
 }
 
@@ -245,8 +313,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   mailNotifications: [],
   awayMailCount: 0,
   awayAnnouncementCount: 0,
-  setPage: (page) => {
-    const targetPath = pageToStandardPath(page);
+  navigatePath: (path, options) => {
+    const targetPath = normalizePathname(path);
+    const projectedPage = options?.fallbackPage ?? standardPathToPage(targetPath) ?? get().page;
     const routerBridge = typeof window !== 'undefined' ? getAppRouterBridge() : null;
     const currentPath =
       typeof window !== 'undefined'
@@ -256,8 +325,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         : targetPath;
     // 先走草稿离页守卫，取消时保持 URL、路由与 store 状态一致，严禁写旧 Hash
     const pathDiffers = typeof window !== 'undefined' && currentPath !== targetPath;
-    if (typeof window !== 'undefined' && (get().page !== page || pathDiffers)) {
-      if (!requestPageChange(targetPath)) return;
+    if (typeof window !== 'undefined' && (get().page !== projectedPage || pathDiffers)) {
+      if (!requestPageChange(targetPath)) return false;
     }
     const hasRouter = Boolean(routerBridge);
     if (typeof window !== 'undefined') {
@@ -265,16 +334,40 @@ export const useAppStore = create<AppState>((set, get) => ({
       navigateViaRouter(targetPath, { ignoreBlocker: true });
       if (!hasRouter) trackHistoryPosition();
     }
-    // T02-M3：真实路由器激活且目标为管理页时不提前抢写 lastAdminPage，交由通过权限校验的 _admin.tsx 同步写回
-    const updateLastPage = !(hasRouter && isAdminConsolePage(page));
-    const lastKey = isAdminConsolePage(page) ? 'lastAdminPage' : 'lastWorkspacePage';
-    if (get().page !== page || (updateLastPage && get()[lastKey] !== page)) {
-      set(pageState(page, updateLastPage));
+    // T02-M3/T04：真实路由器激活时，工作台与管理端均不抢写 lastWorkspacePath/lastAdminPath，
+    // 统一交由通过权限与交付校验的 _workspace.tsx / _admin.tsx 经 syncProjectedPageFromRoute 写回；
+    // 无路由器独立单测上下文中仅对已交付工作台主路径与非 D03/D04 管理主路径写记忆。
+    const isAdminTarget = isAdminStandardPathname(targetPath) || isAdminConsolePage(projectedPage);
+    const updateLastPage =
+      options?.updateLastPath !== undefined
+        ? options.updateLastPath
+        : hasRouter
+          ? false
+          : isAdminTarget
+            ? !isAdminDetailPathname(targetPath)
+            : isDeliveredWorkspaceMainPath(targetPath);
+    const lastPageKey = isAdminTarget ? 'lastAdminPage' : 'lastWorkspacePage';
+    const lastPathKey = isAdminTarget ? 'lastAdminPath' : 'lastWorkspacePath';
+    if (
+      get().page !== projectedPage ||
+      (updateLastPage && (get()[lastPageKey] !== projectedPage || get()[lastPathKey] !== targetPath))
+    ) {
+      set(pageState(projectedPage, updateLastPage, targetPath));
     }
+    return true;
+  },
+  setPage: (page) => {
+    get().navigatePath(pageToStandardPath(page), { fallbackPage: page });
   },
   switchConsoleMode: (mode) => {
-    const { setPage, lastWorkspacePage, lastAdminPage } = get();
-    setPage(mode === 'admin' ? lastAdminPage : lastWorkspacePage);
+    const state = get();
+    if (mode === 'admin') {
+      const targetPath = resolveRememberedAdminTarget(state);
+      state.navigatePath(targetPath, { fallbackPage: state.lastAdminPage });
+      return;
+    }
+    const targetPath = resolveRememberedWorkspaceTarget(state);
+    state.navigatePath(targetPath, { fallbackPage: state.lastWorkspacePage });
   },
   setEmail: (email) => {
     writeStorage('email', email);
@@ -332,7 +425,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   applySidebarRoleDefault: () => {
     if (!hasStoredSidebarCollapsed() && get().sidebarCollapsed) set({ sidebarCollapsed: false });
   },
-  logout: () => {
+  resetAccountScopedState: () => {
     removeStorage('email');
     clearStoredAPIKeys();
     clearPrivateSearchSlotsForUser();
@@ -342,8 +435,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       apiKey: '',
       mailNotifications: [],
       awayMailCount: 0,
-      awayAnnouncementCount: 0
+      awayAnnouncementCount: 0,
     });
+  },
+  logout: () => {
+    get().resetAccountScopedState();
   }
 }));
 

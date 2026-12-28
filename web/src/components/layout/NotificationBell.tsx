@@ -18,11 +18,17 @@ import type { AppNotification, Announcement } from '../../api';
 import { api, patchJSON, postJSON } from '../../api';
 import { useText } from '../../locales';
 import { queryKeys } from '../../lib/queryKeys';
-import { clearAdminQueryCache } from '../../lib/queryClient';
+import {
+  buildUserAuthzSnapshot,
+  getAuthzStateSnapshot,
+  handleAuthzChangedNotification,
+} from '../../lib/authzGeneration';
 import { relativeTime } from '../../lib/display';
 import { sseStream } from '../../lib/sse';
 import { useAppStore, type MailNotification } from '../../store';
+import type { MeResponse } from '../../types';
 import { markdownToText, simpleMarkdownToHTML } from '../../lib/markdown';
+import { useAuthzGeneration, useSessionUser } from '../../hooks/useSessionUser';
 import { useVisibleRefetchInterval } from '../../hooks/useVisibleRefetchInterval';
 import { SegmentedTabs, type SegmentedTabItem } from '../shared';
 
@@ -47,7 +53,58 @@ function parseTimestamp(value?: string) {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-export function NotificationBell() {
+function isPermanentSseError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if ('name' in err && err.name === 'SSEAuthError') return true;
+  if ('status' in err && (err.status === 401 || err.status === 403)) return true;
+  return false;
+}
+
+function getStreamAsyncIterator<T>(
+  iterable: AsyncIterable<T> | Iterable<T>
+): AsyncIterator<T> | null {
+  if (iterable && typeof (iterable as AsyncIterable<T>)[Symbol.asyncIterator] === 'function') {
+    return (iterable as AsyncIterable<T>)[Symbol.asyncIterator]();
+  }
+  return null;
+}
+
+const DEFAULT_RECONNECT_BASE_MS = 1500;
+const DEFAULT_RECONNECT_MAX_MS = 30000;
+
+/** 通知流受控指数退避延迟（上限 30s）。 */
+export function notificationReconnectDelayMs(
+  attempt: number,
+  baseMs = DEFAULT_RECONNECT_BASE_MS,
+  maxMs = DEFAULT_RECONNECT_MAX_MS
+): number {
+  const safeAttempt = Math.max(0, Math.floor(attempt));
+  return Math.min(maxMs, baseMs * Math.pow(2, safeAttempt));
+}
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export type NotificationBellProps = {
+  /** 可选：通知流断连重连基础退避毫秒数（默认 1500ms）。 */
+  reconnectBaseDelayMs?: number;
+};
+
+export function NotificationBell({
+  reconnectBaseDelayMs = DEFAULT_RECONNECT_BASE_MS,
+}: NotificationBellProps = {}) {
   const queryClient = useQueryClient();
   const text = useText();
   const shouldReduceMotion = Boolean(useReducedMotion());
@@ -56,81 +113,206 @@ export function NotificationBell() {
   const [expandedAnnouncementId, setExpandedAnnouncementId] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const sessionUser = useSessionUser();
+  const authzState = useAuthzGeneration();
+  const userId = sessionUser?.id ?? null;
+  const authzSignatureScope =
+    authzState.snapshot?.signature ??
+    buildUserAuthzSnapshot(sessionUser)?.signature ??
+    'anon';
+
+  const notificationsQueryKey =
+    userId != null
+      ? (['notifications', userId, authzSignatureScope] as const)
+      : (['notifications'] as const);
+  const notificationsUnreadQueryKey =
+    userId != null
+      ? (['notifications-unread-count', userId, authzSignatureScope] as const)
+      : (['notifications-unread-count'] as const);
+  const announcementsQueryKey =
+    userId != null ? (['announcements', userId] as const) : (['announcements'] as const);
+  const announcementsUnreadQueryKey =
+    userId != null
+      ? (['announcements-unread-count', userId] as const)
+      : (['announcements-unread-count'] as const);
+
   const language = useAppStore((s) => s.language);
   const isZh = language === 'zh-CN';
   const mailNotifications = useAppStore((s) => s.mailNotifications);
   const clearMailNotifications = useAppStore((s) => s.clearMailNotifications);
+  const navigatePath = useAppStore((s) => s.navigatePath);
   const setPage = useAppStore((s) => s.setPage);
 
   const notificationsInterval = useVisibleRefetchInterval(30000);
 
-  // 系统告警查询
+  // 切换账号或授权代次时立即重置本地展开态，避免串显上一账号内容
+  useEffect(() => {
+    setExpandedAnnouncementId(null);
+  }, [userId, authzSignatureScope]);
+
+  // 系统告警查询（已登录时按账号与授权签名隔离缓存，匿名/单测上下文保持兼容根键）
   const notifications = useQuery({
-    queryKey: ['notifications'],
+    queryKey: notificationsQueryKey,
     queryFn: () => api<AppNotification[]>('/api/notifications?limit=8'),
     refetchInterval: notificationsInterval,
     retry: false
   });
 
   const unread = useQuery({
-    queryKey: ['notifications-unread-count'],
+    queryKey: notificationsUnreadQueryKey,
     queryFn: () => api<UnreadCount>('/api/notifications/unread-count'),
     refetchInterval: notificationsInterval,
     retry: false
   });
 
-  // 站点公告查询
+  // 站点公告查询（已登录时按账号隔离已读状态与未读计数）
   const announcements = useQuery({
-    queryKey: ['announcements'],
+    queryKey: announcementsQueryKey,
     queryFn: () => api<Announcement[]>('/api/announcements?limit=5'),
     refetchInterval: notificationsInterval,
     retry: false
   });
 
   const announcementUnread = useQuery({
-    queryKey: ['announcements-unread-count'],
+    queryKey: announcementsUnreadQueryKey,
     queryFn: () => api<UnreadCount>('/api/announcements/unread-count'),
     refetchInterval: notificationsInterval,
     retry: false
   });
 
-  // 系统告警实时推送订阅
+  // 系统告警实时推送订阅：
+  // 1. 账号切换或授权签名变化时中止旧流并重建，按账号/代次严格隔离；
+  // 2. 断连后按受控指数退避重连，仅在真实建立流连接（onOpen）后自动重查 ['me'] 与告警计数，绝不在失败重试期间误刷；
+  // 3. 收到 401/403 立即终止重连；收到 authz_changed 触发受控重核与细粒度失权清理。
   useEffect(() => {
     const controller = new AbortController();
+    const capturedUserId = userId;
+    const capturedSignature = authzSignatureScope;
+    let attempt = 0;
+    let disconnected = false;
+
+    const isCurrentAuthzScope = () => {
+      if (controller.signal.aborted) return false;
+      const liveAuthz = getAuthzStateSnapshot(queryClient);
+      if (liveAuthz.initialized) {
+        const liveUserId = liveAuthz.snapshot?.userId ?? null;
+        const liveSignature = liveAuthz.snapshot?.signature ?? 'anon';
+        return liveUserId === capturedUserId && liveSignature === capturedSignature;
+      }
+      const liveUser = queryClient.getQueryData<MeResponse>(queryKeys.me)?.user ?? null;
+      const liveUserId = liveUser?.id ?? null;
+      const liveSignature = buildUserAuthzSnapshot(liveUser)?.signature ?? 'anon';
+      return liveUserId === capturedUserId && liveSignature === capturedSignature;
+    };
+
+    const onOnline = () => {
+      if (!isCurrentAuthzScope()) return;
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+    };
+    window.addEventListener('online', onOnline);
+
+    const processNotification = (notification: AppNotification): boolean => {
+      if (!isCurrentAuthzScope()) {
+        controller.abort();
+        return false;
+      }
+      attempt = 0;
+      if (notification.type === 'authz_changed') {
+        void handleAuthzChangedNotification(queryClient);
+        return true;
+      }
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-dashboard'] });
+      if (notification.message) toast.warning(notification.message);
+      return true;
+    };
+
     void (async () => {
-      try {
-        for await (const notification of sseStream<AppNotification>('/api/notification-stream', { signal: controller.signal })) {
-          if (notification.type === 'authz_changed') {
-            clearAdminQueryCache(queryClient);
-            queryClient.invalidateQueries({ queryKey: ['me'] });
-            continue;
+      while (!controller.signal.aborted && isCurrentAuthzScope()) {
+        const openedAt = Date.now();
+        let streamOpened = false;
+        try {
+          const stream = sseStream<AppNotification>('/api/notification-stream', {
+            signal: controller.signal,
+            maxRetries: 0,
+            onOpen: () => {
+              if (!isCurrentAuthzScope()) {
+                controller.abort();
+                return;
+              }
+              streamOpened = true;
+              if (disconnected) {
+                disconnected = false;
+                void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+                void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+                void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+                void queryClient.invalidateQueries({ queryKey: ['notifications-dashboard'] });
+              }
+            },
+          });
+          const asyncIterator = getStreamAsyncIterator(stream);
+          if (!asyncIterator) {
+            // 兼容单测中返回同步空数组的 sseStream mock：消费完即结束，不空转重连
+            for await (const notification of stream) {
+              if (!processNotification(notification)) break;
+            }
+            break;
           }
-          queryClient.invalidateQueries({ queryKey: ['notifications'] });
-          queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
-          if (notification.message) toast.warning(notification.message);
+
+          for await (const notification of stream) {
+            if (!processNotification(notification)) break;
+          }
+
+          if (controller.signal.aborted || !isCurrentAuthzScope()) break;
+          disconnected = true;
+          if (streamOpened && Date.now() - openedAt >= 5000) attempt = 0;
+        } catch (err) {
+          if (controller.signal.aborted || !isCurrentAuthzScope()) break;
+          if (isPermanentSseError(err)) break;
+          disconnected = true;
+          if (streamOpened && Date.now() - openedAt >= 5000) attempt = 0;
         }
-      } catch {
-        // 推送流断连后自动回退到定时轮询
+
+        if (controller.signal.aborted || !isCurrentAuthzScope()) break;
+        const delayMs = notificationReconnectDelayMs(attempt, reconnectBaseDelayMs);
+        attempt += 1;
+        const waited = await waitAbortable(delayMs, controller.signal);
+        if (!waited || controller.signal.aborted || !isCurrentAuthzScope()) break;
       }
     })();
-    return () => controller.abort();
-  }, [queryClient]);
 
-  // 站点公告实时推送订阅
+    return () => {
+      window.removeEventListener('online', onOnline);
+      controller.abort();
+    };
+  }, [queryClient, userId, authzSignatureScope, reconnectBaseDelayMs]);
+
+  // 站点公告实时推送订阅（随账号隔离重建）
   useEffect(() => {
     const controller = new AbortController();
+    const capturedUserId = userId;
     void (async () => {
       try {
         for await (const _announcement of sseStream<Announcement>('/api/announcement-stream', { signal: controller.signal })) {
-          queryClient.invalidateQueries({ queryKey: ['announcements'] });
-          queryClient.invalidateQueries({ queryKey: ['announcements-unread-count'] });
+          if (controller.signal.aborted) break;
+          const liveAuthz = getAuthzStateSnapshot(queryClient);
+          const liveUserId = liveAuthz.initialized
+            ? (liveAuthz.snapshot?.userId ?? null)
+            : (queryClient.getQueryData<MeResponse>(queryKeys.me)?.user?.id ?? null);
+          if (liveUserId !== capturedUserId) {
+            controller.abort();
+            break;
+          }
+          void queryClient.invalidateQueries({ queryKey: ['announcements'] });
+          void queryClient.invalidateQueries({ queryKey: ['announcements-unread-count'] });
         }
       } catch {
         // 推送流断连后自动回退到定时轮询
       }
     })();
     return () => controller.abort();
-  }, [queryClient]);
+  }, [queryClient, userId]);
 
   useEffect(() => {
     if (!open) return;
@@ -151,16 +333,18 @@ export function NotificationBell() {
   const markNotifRead = useMutation({
     mutationFn: (id: number) => patchJSON<AppNotification>(`/api/notifications/${id}/read`, {}),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-dashboard'] });
     }
   });
 
   const markAllNotifsRead = useMutation({
     mutationFn: () => postJSON('/api/notifications/read-all', {}),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-dashboard'] });
     }
   });
 
@@ -178,8 +362,14 @@ export function NotificationBell() {
   const totalCount = mailCount + annCount + sysCount;
 
   const mailItems = useMemo(() => mailNotifications.slice(0, 8), [mailNotifications]);
-  const annItems = useMemo(() => (announcements.data ?? []).slice(0, 5), [announcements.data]);
-  const sysList = useMemo(() => notifications.data ?? [], [notifications.data]);
+  const annItems = useMemo(
+    () => (Array.isArray(announcements.data) ? announcements.data : []).slice(0, 5),
+    [announcements.data]
+  );
+  const sysList = useMemo(
+    () => (Array.isArray(notifications.data) ? notifications.data : []),
+    [notifications.data]
+  );
 
   // 全部视图按时间倒序混合聚合，绝不渲染空分区
   const aggregatedFeed = useMemo<FeedEntry[]>(() => {
@@ -271,8 +461,8 @@ export function NotificationBell() {
     if (['FEEDBACK_NEW', 'FEEDBACK_REPLY', 'FEEDBACK_CLOSED'].includes(notification.type)) {
       // 通知没有工单 ID，标题可重复且可能被截断。只打开对应的工单列表。
       const target = notification.user_id == null ? 'admin-feedback' : 'feedback';
-      setPage(target);
-      if (useAppStore.getState().page !== target) return;
+      const targetPath = target === 'admin-feedback' ? '/admin/feedback' : '/app/feedback';
+      if (!navigatePath(targetPath, { fallbackPage: target })) return;
       void queryClient.invalidateQueries({
         queryKey: target === 'feedback' ? queryKeys.feedback.tickets : queryKeys.admin.feedbackTicketsRoot
       });

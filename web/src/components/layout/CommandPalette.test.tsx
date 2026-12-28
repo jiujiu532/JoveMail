@@ -241,4 +241,35 @@ describe('CommandPalette', () => {
     expect(window.location.pathname).toBe('/app/batch-review');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('T04: exposes sole-entry /admin/billing/transactions for transactions-only admin and reflects live permission updates', async () => {
+    const txOnly: User = {
+      ...regularUser,
+      id: 88,
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['transactions'],
+    };
+    const { onClose } = await renderPalette({ open: true, user: txOnly });
+
+    const txEntry = document.getElementById('cmdk-item-path:/admin/billing/transactions')!;
+    expect(txEntry).not.toBeNull();
+    expect(txEntry.textContent).toContain('资金流水');
+    expect(txEntry.textContent).toContain('商业与计费');
+    expect(document.getElementById('cmdk-item-page:admin-orders')).toBeNull();
+
+    await act(async () => {
+      txEntry.click();
+    });
+    expect(window.location.pathname).toBe('/admin/billing/transactions');
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 同会话增授 announcements 后，用户沟通下的公告通知立即可检索，且隐藏未交付资金流水空壳
+    await renderPalette({
+      open: true,
+      user: { ...txOnly, admin_permissions: ['transactions', 'announcements'] },
+    });
+    expect(document.getElementById('cmdk-item-page:announcements')?.textContent).toContain('用户沟通');
+    expect(document.getElementById('cmdk-item-path:/admin/billing/transactions')).toBeNull();
+  });
 });

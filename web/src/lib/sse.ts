@@ -1,8 +1,10 @@
-type SSEOptions = {
+export type SSEOptions = {
   signal?: AbortSignal;
   maxRetries?: number;
   retryDelay?: number;
   maxRetryDelay?: number;
+  /** 仅在 HTTP 2xx 响应体就绪、真实建立流连接后触发。 */
+  onOpen?: () => void;
 };
 
 export class SSEAuthError extends Error {
@@ -15,12 +17,23 @@ export class SSEAuthError extends Error {
   }
 }
 
+export class SSEHttpError extends Error {
+  status: number;
+
+  constructor(status: number, message?: string) {
+    super(message ?? `SSE failed: ${status}`);
+    this.name = 'SSEHttpError';
+    this.status = status;
+  }
+}
+
 export async function* sseStream<T = unknown>(url: string, options: SSEOptions = {}): AsyncGenerator<T> {
   const {
     signal,
     maxRetries = 3,
     retryDelay = 1000,
-    maxRetryDelay = 30000
+    maxRetryDelay = 30000,
+    onOpen,
   } = options;
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
@@ -35,14 +48,19 @@ export async function* sseStream<T = unknown>(url: string, options: SSEOptions =
         window.dispatchEvent(new CustomEvent('jovemail:auth-expired'));
         throw new SSEAuthError(response.status);
       }
+      if (response.status === 403) {
+        throw new SSEHttpError(response.status, `SSE forbidden: ${response.status}`);
+      }
       if (!response.ok) {
         if (attempt < maxRetries) {
           await delay(backoffDelay(retryDelay, maxRetryDelay, attempt), signal);
           continue;
         }
-        throw new Error(`SSE failed: ${response.status}`);
+        throw new SSEHttpError(response.status);
       }
       if (!response.body) throw new Error('SSE response has no body');
+      if (signal?.aborted) return;
+      onOpen?.();
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -69,7 +87,13 @@ export async function* sseStream<T = unknown>(url: string, options: SSEOptions =
         }
       }
     } catch (err) {
-      if (err instanceof SSEAuthError || signal?.aborted) throw err;
+      if (
+        err instanceof SSEAuthError ||
+        (err instanceof SSEHttpError && err.status === 403) ||
+        signal?.aborted
+      ) {
+        throw err;
+      }
       if (attempt < maxRetries && !signal?.aborted) {
         await delay(backoffDelay(retryDelay, maxRetryDelay, attempt), signal);
         continue;

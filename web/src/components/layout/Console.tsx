@@ -8,11 +8,20 @@ import { useAppStore, type Page } from '../../store';
 import { useShallow } from 'zustand/react/shallow';
 import { getAdminPageElement } from '../../features/admin/sectionRegistry';
 import { canOpenAdminPage } from '../../features/admin/permissions';
-import { findHubByPage, isAdminConsolePage } from './navArchitecture';
+import {
+  findHubByPath,
+  isAdminConsolePage,
+  shouldShowConsoleHubHeader,
+} from './navArchitecture';
 import { ConsoleHubHeader } from './ConsoleHubHeader';
 import { ConsoleHubContext } from './ConsoleHubContext';
 import { isMobileNavigationViewport } from '../../lib/navigationBreakpoint';
 import { queryKeys } from '../../lib/queryKeys';
+import {
+  isAdminStandardPathname,
+  normalizePathname,
+  pageToStandardPath,
+} from '../../lib/routeCatalog';
 import { normalizeNicknameInput } from '../../lib/userDisplay';
 import { LoadingState, PageTransition } from '../shared';
 import { ErrorBoundary } from '../shared/ErrorBoundary';
@@ -107,7 +116,14 @@ export function Console({
       ? 'dashboard'
       : effectivePage;
   const text = useText();
-  const hub = !forbiddenState && allowHubHeader ? findHubByPage(visiblePage, text, user) : null;
+  const resolvedRoutePath = activeRoutePath
+    ? normalizePathname(activeRoutePath)
+    : pageToStandardPath(visiblePage);
+  const hub =
+    !forbiddenState && allowHubHeader && shouldShowConsoleHubHeader(resolvedRoutePath, text, user)
+      ? findHubByPath(resolvedRoutePath, text, user)
+      : null;
+  const hasHubTabs = Boolean(hub && hub.tabs.length > 1);
   const [reviewSelection, setReviewSelection] = useState<{ userId: number; emails: string[] }>();
   const reviewMailboxes = (emails: string[]) => {
     setPage('batch-review');
@@ -250,11 +266,18 @@ export function Console({
 
   return (
     <AppFrame collapsed={sidebarCollapsed}>
-      <Sidebar user={user} visiblePage={visiblePage} forbiddenRoute={Boolean(forbiddenState)} />
+      <Sidebar
+        user={user}
+        visiblePage={visiblePage}
+        activePath={resolvedRoutePath}
+        forbiddenRoute={Boolean(forbiddenState)}
+      />
       <div className="app-workspace">
         <Topbar
           page={visiblePage}
           user={user}
+          activeRoutePath={resolvedRoutePath}
+          forbiddenRoute={Boolean(forbiddenState)}
           onReplayTutorial={replayTutorial}
           onReplayAutomationGuide={replayAutomationGuide}
           onOpenCommandPalette={() => {
@@ -267,12 +290,13 @@ export function Console({
           }}
         />
         <Main>
-          {/* 保留中心页头，切换子页时键盘焦点和指示器可以连续移动。 */}
+          {/* 保留管理中心页头，切换子页时键盘焦点和指示器可以连续移动；离开中心或进入平铺工作台立即卸载。 */}
           {hub && (
             <ConsoleHubHeader
               key={`hub:${hub.id}`}
               hub={hub}
               activePage={visiblePage}
+              activePath={resolvedRoutePath}
             />
           )}
           {/* 切页时连同滚动容器和 Suspense 旧树一起卸载；同页更新不重置工作区。 */}
@@ -282,10 +306,10 @@ export function Console({
                 <div
                   className="console-hub-content"
                   data-in-hub="true"
-                  role="tabpanel"
-                  tabIndex={0}
-                  id="console-hub-panel"
-                  aria-labelledby={`console-hub-tab-${visiblePage}`}
+                  role={hasHubTabs ? 'tabpanel' : undefined}
+                  tabIndex={hasHubTabs ? 0 : undefined}
+                  id={hasHubTabs ? 'console-hub-panel' : undefined}
+                  aria-labelledby={hasHubTabs ? `console-hub-tab-${visiblePage}` : undefined}
                 >
                   {content}
                 </div>
@@ -296,13 +320,17 @@ export function Console({
       </div>
       <OnboardingGuide user={user} replayKey={tutorialReplayKey} onVisibilityChange={setOnboardingVisible} />
       <AutomationGuide
-        enabled={!onboardingVisible && (!isAdminConsolePage(visiblePage) || automationGuideReplayKey > 0)}
+        enabled={
+          !onboardingVisible &&
+          (!isAdminStandardPathname(resolvedRoutePath) || automationGuideReplayKey > 0)
+        }
         replayKey={automationGuideReplayKey}
       />
       <CommandPalette
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
         user={user}
+        activeRoutePath={resolvedRoutePath}
         onOpenShortcuts={() => {
           setCommandPaletteOpen(false);
           setShortcutsOpen(true);

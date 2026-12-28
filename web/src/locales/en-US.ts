@@ -63,32 +63,58 @@ const enUS: typeof zhCN = {
     switchToWorkspace: 'Switch to Workspace'
   },
   navGroup: {
-    overview: 'Overview',
+    overview: 'Workspace',
     mailWorkspaces: 'Inboxes',
     assets: 'Assets & Connections',
+    billing: 'Plans & Billing',
     developer: 'Developer Tools',
-    support: 'Help & Support'
+    support: 'System & Support'
   },
   navHubs: {
     billing: 'Plans & Billing',
     adminSupply: 'Mail Resources',
     adminDomainsDns: 'Domains & DNS',
+    adminDomainRewards: 'Domain Incentives',
     adminUsersQuota: 'Users & Quotas',
     adminCommerce: 'Commerce & Billing',
+    adminCommunication: 'User Communication',
     adminGovernance: 'Risk & Governance',
     adminSiteSettings: 'Site Settings'
   },
   navLabels: {
-    feedback: 'Feedback & Support',
-    redeem: 'Redeem a Code',
+    billing: 'Personal Billing',
+    redeem: 'Redeem',
+    'api-docs': 'API Debug',
+    feedback: 'Feedback',
     'admin-mail-planes': 'Channels',
     'admin-remote-pools': 'Pools & Stock',
     'admin-site-domains': 'Public Domain Pool',
+    'admin-dns': 'Inspection Runs',
     'dns-providers': 'DNS Providers',
-    'admin-domain-rewards': 'Domain Incentives',
+    'admin-domain-rewards': 'Reward Ledger',
     users: 'User Management',
-    'admin-plans': 'Plan Settings',
-    'admin-orders': 'Order Review'
+    'admin-plans': 'Plan Management',
+    'admin-orders': 'Order Management',
+    'admin-feedback': 'Feedback Tickets',
+    'admin-oauth': 'OAuth Providers'
+  },
+  navRoutes: {
+    '/app/tasks': 'Task Center',
+    '/app/donations': 'My Donations',
+    '/app/account': 'Account Settings',
+    '/admin/tasks': 'Task Center',
+    '/admin/domains/inspections/settings': 'Inspection Settings',
+    '/admin/domain-rewards/settings': 'Reward Settings',
+    '/admin/billing/transactions': 'Transactions',
+    '/admin/billing/rules': 'Billing Rules',
+    '/admin/billing/payments': 'Payment Settings',
+    '/admin/settings/registration': 'Registration & Verification',
+    '/admin/settings/security': 'Login Security',
+    '/admin/settings/policies': 'Global Policies',
+    batchReviewNew: 'New Batch Review',
+    batchReviewTask: 'Task #{id}',
+    dnsAccount: 'Account #{id}',
+    dnsZoneRecords: 'Zone Records · {zone}'
   },
   commandPalette: {
     triggerPlaceholder: 'Search pages or commands…',
