@@ -18,6 +18,8 @@ import { formatDeliveryError, isEmailDeliveryDone, isEmailDeliveryFailed, isEmai
 import { notifySuccess } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
 import { PUBLIC_NAV_ITEMS, navigatePublic } from '../lib/publicNav';
+import { sanitizeLoginRedirect } from '../lib/legacyRouteAdapter';
+import { navigateViaRouter } from '../lib/routerBridge';
 import { loginWithPasskey } from '../lib/passkeys';
 import { resolveTheme } from '../lib/theme';
 import { normalizeNicknameInput, validateNicknameInput } from '../lib/userDisplay';
@@ -190,8 +192,14 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
     resetTurnstile();
     if (isAuthPage && typeof window !== 'undefined') {
       const targetPath = nextMode === 'register' ? '/register' : '/login';
-      if (window.location.pathname !== targetPath) {
-        window.history.replaceState(null, '', targetPath);
+      const currentParams = new URLSearchParams(window.location.search);
+      const safeRedirect = sanitizeLoginRedirect(currentParams.get('redirect'));
+      const nextHref = safeRedirect
+        ? `${targetPath}?redirect=${encodeURIComponent(safeRedirect)}`
+        : targetPath;
+      const currentHref = `${window.location.pathname}${window.location.search}`;
+      if (currentHref !== nextHref) {
+        navigateViaRouter(nextHref, { replace: true });
       }
     }
   };
@@ -535,7 +543,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
               <div className="landing-actions">
                 {signedIn ? (
-                  <a className="landing-btn-primary" href="/#/dashboard">
+                  <a className="landing-btn-primary" href="/app/dashboard">
                     <span>{text.publicNav.openConsole}</span>
                     <ArrowRight size={15} aria-hidden="true" />
                   </a>
@@ -639,7 +647,7 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
 
               <div className="landing-how-actions">
                 {signedIn ? (
-                  <a className="landing-btn-primary" href="/#/api-keys">
+                  <a className="landing-btn-primary" href="/app/api-keys">
                     <KeyRound size={15} aria-hidden="true" />
                     <span>{text.publicNav.openConsole}</span>
                   </a>
@@ -1096,7 +1104,16 @@ export function LandingPage({ status, onDone, authMode = 'home', initialMode = '
                             type="button"
                             key={provider.provider}
                             aria-label={actionLabel}
-                            onClick={() => { window.location.href = provider.auth_url; }}
+                            onClick={() => {
+                              const currentParams = new URLSearchParams(window.location.search);
+                              const target = sanitizeLoginRedirect(currentParams.get('redirect')) ?? '/app/dashboard';
+                              const authUrl = new URL(provider.auth_url, window.location.origin);
+                              authUrl.searchParams.set('redirect', target);
+                              window.location.href =
+                                authUrl.origin === window.location.origin
+                                  ? `${authUrl.pathname}${authUrl.search}${authUrl.hash}`
+                                  : authUrl.toString();
+                            }}
                           >
                             <Icon size={17} />
                             {actionLabel}

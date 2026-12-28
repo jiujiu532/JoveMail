@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONSOLE_CONTRACT_VERSION, resetConsoleContractMismatch } from './api';
 import App from './App';
 import { navigatePublic } from './lib/publicNav';
 import { createAppQueryClient } from './lib/queryClient';
@@ -25,6 +26,7 @@ describe('App navigation', () => {
   let client: ReturnType<typeof createAppQueryClient>;
 
   beforeEach(() => {
+    resetConsoleContractMismatch();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     client = createAppQueryClient();
@@ -38,6 +40,7 @@ describe('App navigation', () => {
     act(() => root.unmount());
     container.remove();
     client.clear();
+    resetConsoleContractMismatch();
     window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -60,13 +63,21 @@ describe('App navigation', () => {
 
   it.each(['billing', 'pricing'])('opens the requested %s page after login', async (page) => {
     let signedIn = false;
-    vi.stubGlobal('fetch', async () => success({ installed: true, user: signedIn ? { id: 1, role: 'user' } : null }));
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/version')) {
+        return success({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
+      }
+      return success({ installed: true, user: signedIn ? { id: 1, role: 'user' } : null });
+    });
     await renderAt(`/login#/${page}`);
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(`/login?redirect=%2Fapp%2F${page}`);
     const finish = await waitForElement('#finish-login');
     signedIn = true;
     await act(async () => finish.click());
-    expect((await waitForElement('#console')).textContent).toBe(page);
-    expect(window.location.pathname + window.location.hash).toBe(`/#/${page}`);
+    const consoleEl = await waitForElement('#console');
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(`/app/${page}`);
+    expect(consoleEl.textContent).toBe(page);
   });
 
   it.each(['resource', 'list', 'detail'])('allows a new attempt after a shared %s 401', async (stage) => {
@@ -107,7 +118,8 @@ describe('App navigation', () => {
     expect(rejectedOnce).toBe(true);
     expect(rejected).toHaveBeenCalledOnce();
     expect(client.getQueryData(['me'])).toMatchObject({ user: { id: 1 } });
-    expect(window.location.hash).toBe('#/share/sample');
+    expect(window.location.pathname).toBe('/share/sample');
+    expect(window.location.hash).toBe('');
     await submit();
     await waitForElement('.mail-row-select');
     expect(attempts).toBe(2);

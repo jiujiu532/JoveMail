@@ -12,6 +12,7 @@ import {
   IconButton,
   InfoTip,
   PaginationControls,
+  SearchScopeNotice,
   SelectDropdown
 } from '../../../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../../../components/shared';
@@ -211,6 +212,11 @@ export function AdminQuotaAlertsPage() {
   return (
     <AdminPageFrame title={text.page['admin-quota-alerts']}>
       <div className="admin-ledger-stack" id="admin-quota-alerts">
+        <SearchScopeNotice
+          missingSearchKeyword={quotaAlertsUrlState.missingSearchKeyword}
+          queryScopeDegraded={quotaAlertsUrlState.queryScopeDegraded}
+          onConfirmBroadenedScope={quotaAlertsUrlState.confirmBroadenedScope}
+        />
         <div
           className="console-list-toolbar"
           role="toolbar"

@@ -129,7 +129,7 @@ describe('Topbar breadcrumb', () => {
     expect(useAppStore.getState().page).toBe('admin-dns');
     act(() => home().click());
     expect(confirm).toHaveBeenCalledTimes(2);
-    expect(window.location.pathname).toBe('/home');
+    expect(window.location.pathname).toBe('/');
     window.history.replaceState(null, '', '/');
   });
 
@@ -147,7 +147,7 @@ describe('Topbar breadcrumb', () => {
     await act(async () => logout.click());
     expect(logoutRequests()).toHaveLength(1);
     expect(confirm).toHaveBeenCalledTimes(2);
-    expect(window.location.pathname).toBe('/home');
+    expect(window.location.pathname).toBe('/');
     window.history.replaceState(null, '', '/');
   });
 

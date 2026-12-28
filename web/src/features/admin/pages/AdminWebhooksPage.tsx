@@ -17,7 +17,7 @@ import { runDeleteRowsEffect } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { BulkActionDock, ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { BulkActionDock, ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SearchScopeNotice, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Badge } from '../../../components/ui';
 import { AdminPageFrame } from '../components/AdminPageFrame';
@@ -209,14 +209,17 @@ export function AdminWebhooksPanel() {
   });
 
   const isBulkBusy = bulkDisable.isPending || bulkDelete.isPending;
+  const scopeActionsPaused = webhookUrlState.scopeActionsPaused;
+  const isBulkDisabled = isBulkBusy || scopeActionsPaused;
 
   const toggleSelectAll = useCallback(() => {
+    if (scopeActionsPaused) return;
     if (allVisibleSelected) {
       setSelectedIds([]);
       return;
     }
     setSelectedIds(list.map((endpoint) => endpoint.id));
-  }, [allVisibleSelected, list]);
+  }, [allVisibleSelected, list, scopeActionsPaused]);
 
   const toggleSelectRow = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -236,7 +239,7 @@ export function AdminWebhooksPanel() {
             ref={(input) => {
               if (input) input.indeterminate = someVisibleSelected;
             }}
-            disabled={list.length === 0 || isBulkBusy}
+            disabled={list.length === 0 || isBulkDisabled}
             onChange={toggleSelectAll}
             aria-label={isZh ? '全选本页 Webhook 端点' : 'Select all webhook endpoints on this page'}
           />
@@ -253,7 +256,7 @@ export function AdminWebhooksPanel() {
     { key: 'last-failure', header: text.webhooks.lastFailure, width: '6rem', mobilePriority: 3 },
     { key: 'created', header: text.common.createdAt, width: '6rem', mobilePriority: 4 },
     { key: 'actions', role: 'actions', header: text.webhooks.actions, align: 'right', width: '7.2rem', hideable: false }
-  ], [allVisibleSelected, isBulkBusy, isZh, list.length, someVisibleSelected, text, toggleSelectAll]);
+  ], [allVisibleSelected, isBulkDisabled, isZh, list.length, someVisibleSelected, text, toggleSelectAll]);
 
   const disable = useDisableAdminWebhookMutation({
     onSuccess: () => {
@@ -289,6 +292,11 @@ export function AdminWebhooksPanel() {
   return (
     <>
       <div className="admin-ledger-stack" id="admin-webhooks">
+        <SearchScopeNotice
+          missingSearchKeyword={webhookUrlState.missingSearchKeyword}
+          queryScopeDegraded={webhookUrlState.queryScopeDegraded}
+          onConfirmBroadenedScope={webhookUrlState.confirmBroadenedScope}
+        />
         <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.admin.webhooks.title}>
           <div className="console-list-toolbar-row">
             <div className="console-list-toolbar-left">
@@ -497,12 +505,12 @@ export function AdminWebhooksPanel() {
         count={selectedWebhooks.length}
         onClear={() => setSelectedIds([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
-        disabled={isBulkBusy}
+        disabled={isBulkDisabled}
       >
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={isBulkBusy || selectedEnabledWebhooks.length === 0}
+          disabled={isBulkDisabled || selectedEnabledWebhooks.length === 0}
           title={selectedEnabledWebhooks.length === 0 ? (isZh ? '当前所选端点均已停用' : 'All selected endpoints are already disabled') : undefined}
           onClick={() => setBulkDisableOpen(true)}
         >
@@ -522,7 +530,7 @@ export function AdminWebhooksPanel() {
         <button
           type="button"
           className="bulk-dock-btn is-danger"
-          disabled={isBulkBusy}
+          disabled={isBulkDisabled}
           onClick={() => setBulkDeleteOpen(true)}
         >
           {bulkDelete.isPending

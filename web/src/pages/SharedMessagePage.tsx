@@ -95,6 +95,13 @@ export function SharedMessagePage({ token }: { token: string }) {
     if (isClearingRejectedKey) rejectAccess();
   }, [isClearingRejectedKey, rejectAccess]);
 
+  // M1：分享资源 404/410 或任意错误响应路径同样立即清理地址栏中的 key，避免提取码残留在历史或地址栏
+  useEffect(() => {
+    if (!keyFromURL.current || !shared.isError || isClearingRejectedKey) return;
+    stripShareKeyFromLocation();
+    keyFromURL.current = false;
+  }, [isClearingRejectedKey, shared.isError]);
+
   const submitLockedShare = (event: FormEvent) => {
     event.preventDefault();
     const nextKey = shareKey.trim();

@@ -9,7 +9,7 @@ import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useDirtyNavigationGuard } from '../../../hooks/useDirtyNavigationGuard';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, IconButton, PaginationControls } from '../../../components/shared';
+import { DataTable, IconButton, PaginationControls, SearchScopeNotice } from '../../../components/shared';
 import { Button, Switch } from '../../../components/ui';
 import '../../../styles/automation.css';
 import type { DomainCheckSettings } from '../../../types';
@@ -501,6 +501,11 @@ export function AdminDnsPage() {
           </header>
 
           <div className="admin-dns-runs-body">
+            <SearchScopeNotice
+              missingSearchKeyword={dnsRunsUrlState.missingSearchKeyword}
+              queryScopeDegraded={dnsRunsUrlState.queryScopeDegraded}
+              onConfirmBroadenedScope={dnsRunsUrlState.confirmBroadenedScope}
+            />
             <DataTable
               ariaLabel={text.admin.dnsCheck.title}
               density="compact"

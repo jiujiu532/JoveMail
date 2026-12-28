@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { User, UserOnboardingStatus } from '../../api';
 import { api } from '../../api';
 import { useText } from '../../locales';
-import { useAppStore } from '../../store';
+import { useAppStore, type Page } from '../../store';
 import { useShallow } from 'zustand/react/shallow';
 import { getAdminPageElement } from '../../features/admin/sectionRegistry';
 import { canOpenAdminPage } from '../../features/admin/permissions';
@@ -38,6 +38,7 @@ const DNSProvidersPage = lazy(() => import('../../pages/DNSProvidersPage').then(
 import { AppFrame } from './AppFrame';
 import { AppInset } from './AppInset';
 import { Main } from './Main';
+import { AdminForbiddenView } from './RouteStateViews';
 import { AutomationGuide } from './AutomationGuide';
 import { CommandPalette } from './CommandPalette';
 import { OnboardingGuide } from './OnboardingGuide';
@@ -56,7 +57,34 @@ function isEditableTarget(target: EventTarget | null) {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
-export function Console({ user }: { user: User }) {
+export type ConsoleForbiddenState = {
+  pathname: string;
+  fallbackAdminPath: string | null;
+  supplyOnlyInventory?: boolean;
+};
+
+export type ConsoleProps = {
+  user: User;
+  /** 由 TanStack Router 宿主传入的规范路由路径，用于 AppInset 卸载键。 */
+  activeRoutePath?: string;
+  /** 由 TanStack Router 宿主传入的投影页面标识。 */
+  activeRoutePage?: Page;
+  /** 是否允许展示既有中心页头（新拆过渡页可设为 false）。 */
+  allowHubHeader?: boolean;
+  /** 由 TanStack Router 叶子渲染的 <Outlet />。 */
+  overrideContent?: ReactNode;
+  /** 部分授权管理员访问无权管理页时在管理外壳内渲染 403，不卸载外壳、不发目标请求。 */
+  forbiddenState?: ConsoleForbiddenState;
+};
+
+export function Console({
+  user,
+  activeRoutePath,
+  activeRoutePage,
+  allowHubHeader = true,
+  overrideContent,
+  forbiddenState,
+}: ConsoleProps) {
   const { page, setPage, sidebarCollapsed, toggleSidebar, applySidebarRoleDefault } = useAppStore(
     useShallow((s) => ({
       page: s.page,
@@ -71,9 +99,15 @@ export function Console({ user }: { user: User }) {
   const [onboardingVisible, setOnboardingVisible] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const visiblePage = isAdminConsolePage(page) && !canOpenAdminPage(user, page) ? 'dashboard' : page;
+  const routedHostMode = overrideContent !== undefined || forbiddenState !== undefined;
+  const effectivePage = activeRoutePage ?? page;
+  const visiblePage = routedHostMode
+    ? effectivePage
+    : isAdminConsolePage(effectivePage) && !canOpenAdminPage(user, effectivePage)
+      ? 'dashboard'
+      : effectivePage;
   const text = useText();
-  const hub = findHubByPage(visiblePage, text, user);
+  const hub = !forbiddenState && allowHubHeader ? findHubByPage(visiblePage, text, user) : null;
   const [reviewSelection, setReviewSelection] = useState<{ userId: number; emails: string[] }>();
   const reviewMailboxes = (emails: string[]) => {
     setPage('batch-review');
@@ -97,10 +131,10 @@ export function Console({ user }: { user: User }) {
   }, [applySidebarRoleDefault, user.role]);
 
   useEffect(() => {
-    if (visiblePage !== page) {
+    if (!routedHostMode && visiblePage !== page) {
       setPage(visiblePage);
     }
-  }, [page, setPage, visiblePage]);
+  }, [page, routedHostMode, setPage, visiblePage]);
 
   useEffect(() => {
     if (normalizeNicknameInput(user.nickname || '')) return;
@@ -164,7 +198,26 @@ export function Console({ user }: { user: User }) {
   const replayTutorial = () => setTutorialReplayKey((key) => key + 1);
   const replayAutomationGuide = () => setAutomationGuideReplayKey((key) => key + 1);
 
-  const content = (
+  const insetKey = activeRoutePath ?? visiblePage;
+  const content = forbiddenState ? (
+    <ErrorBoundary variant="inline">
+      <PageTransition className="page-transition-wrapper">
+        <AdminForbiddenView
+          pathname={forbiddenState.pathname}
+          fallbackAdminPath={forbiddenState.fallbackAdminPath}
+          supplyOnlyInventory={forbiddenState.supplyOnlyInventory}
+        />
+      </PageTransition>
+    </ErrorBoundary>
+  ) : overrideContent !== undefined ? (
+    <ErrorBoundary variant="inline">
+      <Suspense fallback={<div className="page-transition-wrapper"><LoadingState label={text.common.loading} /></div>}>
+        <PageTransition className="page-transition-wrapper">
+          {overrideContent}
+        </PageTransition>
+      </Suspense>
+    </ErrorBoundary>
+  ) : (
     <ErrorBoundary variant="inline">
       <Suspense fallback={<div className="page-transition-wrapper"><LoadingState label={text.common.loading} /></div>}>
         <PageTransition className="page-transition-wrapper">
@@ -197,7 +250,7 @@ export function Console({ user }: { user: User }) {
 
   return (
     <AppFrame collapsed={sidebarCollapsed}>
-      <Sidebar user={user} visiblePage={visiblePage} />
+      <Sidebar user={user} visiblePage={visiblePage} forbiddenRoute={Boolean(forbiddenState)} />
       <div className="app-workspace">
         <Topbar
           page={visiblePage}
@@ -223,7 +276,7 @@ export function Console({ user }: { user: User }) {
             />
           )}
           {/* 切页时连同滚动容器和 Suspense 旧树一起卸载；同页更新不重置工作区。 */}
-          <AppInset key={visiblePage}>
+          <AppInset key={insetKey}>
             {hub ? (
               <ConsoleHubContext value={true}>
                 <div

@@ -22,7 +22,7 @@ import { WebhookSecretCard } from './components/WebhookSecretCard';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import { useTableUrlState } from '../../hooks/useTableUrlState';
-import { ConfirmModal, EmptyState, PaginationControls } from '../../components/shared';
+import { ConfirmModal, EmptyState, PaginationControls, SearchScopeNotice } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { runDeleteRowsEffect } from '../../lib/feedback';
 import '../../styles/automation.css';
@@ -37,7 +37,11 @@ export function WebhooksFeature() {
     page,
     setPage,
     pageSize: rowsPerPage,
-    setPageSize: setRowsPerPage
+    setPageSize: setRowsPerPage,
+    missingSearchKeyword,
+    queryScopeDegraded,
+    scopeActionsPaused,
+    confirmBroadenedScope
   } = useTableUrlState({
     defaultPageSize: 10,
     pageSizeParam: 'perPage',
@@ -321,6 +325,11 @@ export function WebhooksFeature() {
 
         <div className="console-list-body">
           {oneTimeSecret && <WebhookSecretCard endpoint={oneTimeSecret} onClose={() => setOneTimeSecret(null)} />}
+          <SearchScopeNotice
+            missingSearchKeyword={missingSearchKeyword}
+            queryScopeDegraded={queryScopeDegraded}
+            onConfirmBroadenedScope={confirmBroadenedScope}
+          />
 
           {webhooks.isError ? (
             <div className="console-list-table-box">
@@ -350,6 +359,7 @@ export function WebhooksFeature() {
               )}
               selectedIds={selectedIds}
               onSelectedIdsChange={setSelectedIds}
+              scopeActionsPaused={scopeActionsPaused}
               bulkDeletePending={bulkDelete.isPending}
               bulkActionPending={bulkToggle.isPending || bulkTest.isPending}
               onRequestBulkEnable={(targets) => {

@@ -138,7 +138,8 @@ describe('Sidebar', () => {
     expect(container.textContent).not.toContain('高级邮箱');
     expect(buttons('.sidebar-nav [aria-current="page"]')[0].textContent).toBe('套餐与账单');
     click('套餐与账单');
-    expect(window.location.hash).toBe('#/pricing');
+    expect(window.location.pathname).toBe('/app/pricing');
+    expect(window.location.hash).toBe('');
   });
 
   it('switches between 12+2 and 8 flat entries, restores each mode and highlights the hub for deep links', () => {

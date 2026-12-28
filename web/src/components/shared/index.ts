@@ -28,6 +28,8 @@ export { QuotaThermometer } from './QuotaThermometer';
 export { QuotaBadge } from './QuotaBadge';
 export { QuotaBlockNotice } from './QuotaBlockNotice';
 export type { QuotaBlockNoticeAction } from './QuotaBlockNotice';
+export { SearchScopeNotice } from './SearchScopeNotice';
+export type { SearchScopeNoticeProps } from './SearchScopeNotice';
 export { InfoTip } from './InfoTip';
 export { TitleWithHelp } from './HelpPanel';
 export { UserAvatar } from './UserAvatar';

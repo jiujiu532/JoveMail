@@ -47,7 +47,15 @@ type InstallFieldErrors = Partial<Record<'admin_email' | 'admin_password' | 'pub
 
 const INSTALL_FORM_KEY = 'jovemail:install-form';
 
-export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone: () => void }) {
+export function InstallPage({
+  status,
+  onDone,
+  onCompleted,
+}: {
+  status?: InstallStatus;
+  onDone: () => void;
+  onCompleted?: (result: InstallResult) => void;
+}) {
   const text = useText();
   const language = useAppStore((state) => state.language);
   const isZh = language === 'zh-CN';
@@ -151,7 +159,8 @@ export function InstallPage({ status, onDone }: { status?: InstallStatus; onDone
       setInstallResult(data);
       const message = data.restart_required ? text.toast.installDoneRestart : text.toast.installDone;
       notifySuccess(message, { origin: installButtonRef.current });
-      onDone();
+      // 保留完成页（特别是 restart_required 或 !env_written 时）直到用户点击「确认并进入」按钮触发 onDone
+      onCompleted?.(data);
     },
     onError: (error) => toast.error(error.message)
   });

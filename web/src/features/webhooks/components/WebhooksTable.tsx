@@ -32,6 +32,7 @@ type WebhooksTableProps = {
   onRefresh?: () => void;
   selectedIds: number[];
   onSelectedIdsChange: (ids: number[]) => void;
+  scopeActionsPaused?: boolean;
   bulkDeletePending?: boolean;
   bulkActionPending?: boolean;
   onRequestBulkEnable?: (targets: WebhookEndpointDTO[]) => void;
@@ -57,6 +58,7 @@ export function WebhooksTable({
   onRefresh,
   selectedIds,
   onSelectedIdsChange,
+  scopeActionsPaused = false,
   bulkDeletePending = false,
   bulkActionPending = false,
   onRequestBulkEnable,
@@ -134,7 +136,7 @@ export function WebhooksTable({
   );
   const testDisabledHint = isZh ? '请先启用此端点再测试' : 'Enable this endpoint before testing';
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const bulkBusy = bulkDeletePending || bulkActionPending;
+  const bulkBusy = bulkDeletePending || bulkActionPending || scopeActionsPaused;
   const selectedEndpoints = useMemo(
     () => endpoints.filter((endpoint) => selectedIdSet.has(endpoint.id)),
     [endpoints, selectedIdSet]
@@ -155,6 +157,7 @@ export function WebhooksTable({
   const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
 
   const toggleSelectAll = useCallback(() => {
+    if (scopeActionsPaused) return;
     if (allVisibleSelected) {
       const visibleIds = new Set(filteredEndpoints.map((item) => item.id));
       onSelectedIdsChange(selectedIds.filter((id) => !visibleIds.has(id)));
@@ -163,7 +166,7 @@ export function WebhooksTable({
     const next = new Set(selectedIds);
     for (const item of filteredEndpoints) next.add(item.id);
     onSelectedIdsChange(Array.from(next));
-  }, [allVisibleSelected, filteredEndpoints, onSelectedIdsChange, selectedIds]);
+  }, [allVisibleSelected, filteredEndpoints, onSelectedIdsChange, scopeActionsPaused, selectedIds]);
 
   const toggleSelectRow = (id: number) => {
     onSelectedIdsChange(selectedIds.includes(id) ? selectedIds.filter((item) => item !== id) : [...selectedIds, id]);

@@ -1,0 +1,186 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTableUrlState, type UseTableUrlStateResult } from './useTableUrlState';
+import {
+  clearPrivateSearchSlotsForUser,
+  setSearchPrivacyUserId,
+} from '../lib/searchPrivacy';
+
+type DemoFilters = {
+  status: 'all' | 'active' | 'disabled';
+};
+
+describe('useTableUrlState Q7 search privacy & history recovery', () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  let latest: UseTableUrlStateResult<DemoFilters>;
+
+  function Harness({ searchParam = 'search' }: { searchParam?: string }) {
+    latest = useTableUrlState<DemoFilters>({
+      defaultPageSize: 20,
+      defaultFilters: { status: 'all' },
+      searchParam,
+      filterOptions: { status: ['all', 'active', 'disabled'] as const },
+      pageSizeOptions: [10, 20, 50],
+    });
+    return (
+      <div>
+        <span data-testid="search">{latest.search}</span>
+        <span data-testid="status">{latest.filters.status}</span>
+        <span data-testid="page">{latest.page}</span>
+        <span data-testid="missing">{String(latest.missingSearchKeyword)}</span>
+        <span data-testid="degraded">{String(latest.queryScopeDegraded)}</span>
+        <span data-testid="paused">{String(latest.scopeActionsPaused)}</span>
+        <button type="button" data-testid="bulk-action" disabled={latest.scopeActionsPaused}>
+          Batch
+        </button>
+      </div>
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    sessionStorage.clear();
+    clearPrivateSearchSlotsForUser();
+    setSearchPrivacyUserId(101);
+    window.history.replaceState(null, '', '/admin/users');
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    sessionStorage.clear();
+    setSearchPrivacyUserId(null);
+    window.history.replaceState(null, '', '/');
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps free-text search keywords out of URL, writes has_q=1 only, and restores across remount/refresh', () => {
+    act(() => root.render(<Harness />));
+
+    act(() => {
+      latest.setFilter('status', 'active');
+    });
+    act(() => {
+      latest.setSearch('sensitive@secret.test');
+    });
+
+    expect(window.location.pathname).toBe('/admin/users');
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).toContain('status=active');
+    expect(window.location.search).not.toContain('sensitive');
+    expect(window.location.search).not.toContain('search=');
+    expect(window.location.hash).toBe('');
+    expect(latest.search).toBe('sensitive@secret.test');
+    expect(latest.missingSearchKeyword).toBe(false);
+    expect(latest.scopeActionsPaused).toBe(false);
+
+    // 模拟同标签页同历史项刷新重挂载：恢复私密搜索词与筛选条件
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => root.render(<Harness />));
+
+    expect(latest.search).toBe('sensitive@secret.test');
+    expect(latest.filters.status).toBe('active');
+    expect(latest.missingSearchKeyword).toBe(false);
+    expect(latest.scopeActionsPaused).toBe(false);
+  });
+
+  it('restores distinct search keywords per history entry across Back and Forward traversal', async () => {
+    act(() => root.render(<Harness />));
+
+    act(() => latest.setSearch('first-keyword', 'push'));
+    expect(latest.search).toBe('first-keyword');
+    expect(window.location.search).not.toContain('first-keyword');
+
+    act(() => latest.setSearch('second-keyword', 'push'));
+    expect(latest.search).toBe('second-keyword');
+    expect(window.location.search).not.toContain('second-keyword');
+
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true });
+        window.history.back();
+      });
+    });
+    expect(latest.search).toBe('first-keyword');
+    expect(latest.missingSearchKeyword).toBe(false);
+
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true });
+        window.history.forward();
+      });
+    });
+    expect(latest.search).toBe('second-keyword');
+    expect(latest.missingSearchKeyword).toBe(false);
+  });
+
+  it('exposes missingSearchKeyword and pauses scope actions when a copied has_q=1 URL opens without local slot or after switching account', () => {
+    // 场景 1：复制到新标签页（无对应 sessionStorage 与 history entryKey）
+    window.history.replaceState(null, '', '/admin/users?status=disabled&has_q=1');
+    act(() => root.render(<Harness />));
+
+    expect(latest.search).toBe('');
+    expect(latest.filters.status).toBe('disabled');
+    expect(latest.missingSearchKeyword).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="bulk-action"]')?.disabled).toBe(true);
+
+    // 用户补全搜索词后立即解除缺失态与暂停
+    act(() => latest.setSearch('alice'));
+    expect(latest.search).toBe('alice');
+    expect(latest.missingSearchKeyword).toBe(false);
+    expect(latest.scopeActionsPaused).toBe(false);
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="bulk-action"]')?.disabled).toBe(false);
+
+    // 场景 2：换号（101 -> 202），账号 101 的私密搜索词被清理且不可恢复，必须触发缺词提醒并暂停范围动作
+    act(() => setSearchPrivacyUserId(202));
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => root.render(<Harness />));
+
+    expect(latest.search).toBe('');
+    expect(latest.missingSearchKeyword).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+
+    // 用户明确确认放宽范围后，移除 URL 中的 has_q=1 并解除范围动作暂停
+    act(() => latest.confirmBroadenedScope());
+    expect(window.location.search).not.toContain('has_q=1');
+    expect(latest.missingSearchKeyword).toBe(false);
+    expect(latest.scopeActionsPaused).toBe(false);
+  });
+
+  it('absorbs legacy plaintext search params into private storage and immediately strips them from URL', () => {
+    window.history.replaceState(null, '', '/admin/domains/health?domainSearch=mail.example.com&status=active');
+    act(() => root.render(<Harness searchParam="domainSearch" />));
+
+    expect(latest.search).toBe('mail.example.com');
+    expect(latest.filters.status).toBe('active');
+    expect(latest.missingSearchKeyword).toBe(false);
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).not.toContain('domainSearch=');
+    expect(window.location.search).not.toContain('mail.example.com');
+  });
+
+  it('flags queryScopeDegraded and pauses scope actions when URL contains invalid filter or unsupported pageSize', () => {
+    window.history.replaceState(null, '', '/admin/users?status=bogus&pageSize=999');
+    act(() => root.render(<Harness />));
+
+    expect(latest.filters.status).toBe('all');
+    expect(latest.pageSize).toBe(20);
+    expect(latest.queryScopeDegraded).toBe(true);
+    expect(latest.scopeActionsPaused).toBe(true);
+
+    act(() => latest.confirmBroadenedScope());
+    expect(latest.queryScopeDegraded).toBe(false);
+    expect(latest.scopeActionsPaused).toBe(false);
+    expect(window.location.search).not.toContain('status=bogus');
+    expect(window.location.search).not.toContain('pageSize=999');
+  });
+});

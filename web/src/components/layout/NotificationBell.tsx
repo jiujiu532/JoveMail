@@ -99,6 +99,10 @@ export function NotificationBell() {
     void (async () => {
       try {
         for await (const notification of sseStream<AppNotification>('/api/notification-stream', { signal: controller.signal })) {
+          if (notification.type === 'authz_changed') {
+            queryClient.invalidateQueries({ queryKey: ['me'] });
+            continue;
+          }
           queryClient.invalidateQueries({ queryKey: ['notifications'] });
           queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
           if (notification.message) toast.warning(notification.message);

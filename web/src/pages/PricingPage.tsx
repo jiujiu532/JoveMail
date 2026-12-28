@@ -18,6 +18,7 @@ import type { BillingPlan, Payment } from '../features/billing/contracts';
 import { PaymentDialog } from '../features/billing/PaymentDialog';
 import { QUOTA_DIMENSION_KEYS } from '../lib/quotaDimensions';
 import { useText } from '../locales';
+import { navigatePublic } from '../lib/publicNav';
 import { useAppStore } from '../store';
 import { queryKeys } from '../lib/queryKeys';
 import { formatQuotaValue } from '../lib/pricingQuota';
@@ -337,16 +338,12 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
   );
 
   const goToLoginForConsolePricing = () => {
-    if (isPublic) {
-      window.location.href = '/login#/pricing';
-      return;
-    }
-    window.location.hash = '#/login';
+    navigatePublic('/login?redirect=%2Fapp%2Fpricing');
   };
 
   const goToConsoleBilling = () => {
     if (isPublic) {
-      window.location.href = '/#/billing';
+      navigatePublic('/app/billing');
       return;
     }
     setPage('billing');

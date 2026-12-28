@@ -129,7 +129,8 @@ describe('CommandPalette', () => {
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    expect(window.location.hash).toBe('#/dns-providers');
+    expect(window.location.pathname).toBe('/admin/dns-providers');
+    expect(window.location.hash).toBe('');
     expect(useAppStore.getState().lastAdminPage).toBe('dns-providers');
     expect(onClose).toHaveBeenCalledTimes(1);
   });

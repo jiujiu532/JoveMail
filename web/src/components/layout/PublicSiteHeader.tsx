@@ -38,7 +38,7 @@ export function PublicSiteHeader({ active = null, signedIn = false, isAuthPage =
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const brandHref = signedIn ? '/home' : '/';
+  const brandHref = '/';
 
   return (
     <header ref={headerRef} className={`landing-header${isAuthPage ? ' landing-header-auth' : ''}`}>
@@ -56,7 +56,7 @@ export function PublicSiteHeader({ active = null, signedIn = false, isAuthPage =
             return (
               <a
                 key={item.id}
-                href={signedIn && item.id === 'home' ? '/home' : item.href}
+                href={item.href}
                 className={`landing-nav-tab${isActive ? ' landing-nav-active' : ''}`}
                 aria-current={isActive ? 'page' : undefined}
               >
@@ -86,7 +86,7 @@ export function PublicSiteHeader({ active = null, signedIn = false, isAuthPage =
 
           <nav className="landing-nav" aria-label={text.publicNav.openConsole}>
             {signedIn ? (
-              <a className="landing-header-cta" href="/#/dashboard">
+              <a className="landing-header-cta" href="/app/dashboard">
                 <span>{text.publicNav.openConsole}</span>
                 <ArrowUpRight size={14} aria-hidden="true" />
               </a>

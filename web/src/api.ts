@@ -1,4 +1,5 @@
 import { toast } from 'sonner';
+import { navigatePublic } from './lib/publicNav';
 import { currentText } from './locales';
 import type zhCN from './locales/zh-CN';
 
@@ -1045,6 +1046,20 @@ function readQuotaExhaustedInfo(envelope: ApiEnvelope<unknown>): QuotaExhaustedI
   };
 }
 
+export function resolveQuotaUpgradeHref(rawUrl?: string): string {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed || trimmed === '#/pricing' || trimmed === '/#/pricing' || trimmed === '/app/pricing') {
+    return '/app/pricing';
+  }
+  if (trimmed.startsWith('#/')) {
+    return `/${trimmed}`;
+  }
+  if (trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  return '/app/pricing';
+}
+
 function notifyQuotaExhausted(info: QuotaExhaustedInfo) {
   // 结构化 429 全局提示：用量 + 重置时间 + 升级出路；固定 id 防连击堆积。
   const text = currentText();
@@ -1056,7 +1071,7 @@ function notifyQuotaExhausted(info: QuotaExhaustedInfo) {
     action: {
       label: text.quota.upgrade,
       onClick: () => {
-        window.location.hash = info.upgradeUrl || '#/pricing';
+        navigatePublic(resolveQuotaUpgradeHref(info.upgradeUrl));
       }
     },
     duration: 8000

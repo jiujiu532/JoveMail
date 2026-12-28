@@ -83,8 +83,6 @@ export function hasAdminPermission(user: User | null | undefined, permission: Ad
 }
 
 export function canOpenAdminPage(user: User, page: Page): boolean {
-  // 厂商开关与库存共用页签，各区块仍独立校验和取数。
-  if (page === 'admin-remote-pools' && hasAdminPermission(user, 'supply')) return true;
   const permission = pagePermissions[page];
   return permission === undefined ? isSiteRoot(user) : hasAdminPermission(user, permission);
 }

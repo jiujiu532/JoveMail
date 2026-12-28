@@ -1,40 +1,47 @@
 import { toast } from 'sonner';
 import { create } from 'zustand';
 import {
-  adminLegacyTabAliases,
-  adminPageIds,
   defaultAdminPageId,
   isAdminConsolePage,
+  type AdminPageId,
   type ConsoleMode
 } from './features/admin/pageIds';
-import { authRouteFromLocation, isPublicLocation, PUBLIC_HASH_EVENT, PUBLIC_NAV_EVENT, requestPageChange } from './lib/publicNav';
+import { resolveLegacyConsoleHash } from './lib/legacyRouteAdapter';
+import {
+  authRouteFromLocation,
+  isPublicLocation,
+  PUBLIC_HASH_EVENT,
+  PUBLIC_NAV_EVENT,
+  requestPageChange
+} from './lib/publicNav';
+import { normalizePathname, pageToStandardPath, standardPathToPage } from './lib/routeCatalog';
+import { getAppRouterBridge, navigateViaRouter } from './lib/routerBridge';
+import { clearPrivateSearchSlotsForUser } from './lib/searchPrivacy';
 import enUS from './locales/en-US';
 import zhCN from './locales/zh-CN';
 
-const basePages = [
-  'dashboard',
-  'inbox',
-  'advanced-mailboxes',
-  'batch-review',
-  'share-links',
-  'domain-management',
-  'external-accounts',
-  'feedback',
-  'api-keys',
-  'webhooks',
-  'api-docs',
-  'extractor-rules',
-  'dns-providers',
-  'pricing',
-  'billing',
-  'redeem',
-  'users',
-  'admin-oauth',
-  'announcements'
-] as const;
-const pages = [...basePages, ...adminPageIds] as const;
+type BasePage =
+  | 'dashboard'
+  | 'inbox'
+  | 'advanced-mailboxes'
+  | 'batch-review'
+  | 'share-links'
+  | 'domain-management'
+  | 'external-accounts'
+  | 'feedback'
+  | 'api-keys'
+  | 'webhooks'
+  | 'api-docs'
+  | 'extractor-rules'
+  | 'dns-providers'
+  | 'pricing'
+  | 'billing'
+  | 'redeem'
+  | 'users'
+  | 'admin-oauth'
+  | 'announcements';
 
-export type Page = (typeof pages)[number];
+export type Page = BasePage | AdminPageId;
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type Language = 'zh-CN' | 'en-US';
 
@@ -88,17 +95,6 @@ type AppState = {
 const storageKey = (key: string) => `jovemail.${key}`;
 const defaultPage: Page = 'dashboard';
 const defaultModePages = { lastWorkspacePage: defaultPage, lastAdminPage: defaultAdminPageId };
-const pageSet = new Set<Page>(pages);
-const pageAliases: Record<string, Page> = {
-  'domain-settings': 'domain-management',
-  domains: 'domain-management',
-  admin: defaultAdminPageId,
-  'gmail-mailboxes': 'advanced-mailboxes',
-  'outlook-mailboxes': 'advanced-mailboxes',
-  'remote-connections': 'advanced-mailboxes',
-  orders: 'billing'
-};
-const legacyAdminTabAliases: Record<string, Page> = adminLegacyTabAliases();
 
 const readStorage = (key: string) => {
   try { return localStorage.getItem(storageKey(key)); }
@@ -126,44 +122,41 @@ const clearStoredAPIKeys = () => {
   }
 };
 
-const isPage = (value: string): value is Page => pageSet.has(value as Page);
-
+/**
+ * 解析旧控制台 Hash 片段（单向委托给 `legacyRouteAdapter`，保持单一事实源）。
+ */
 export function resolvePageFromHash(hash: string): { page: Page; unknown: boolean } {
-  let value = hash.startsWith('#') ? hash.slice(1) : hash;
-  value = value.startsWith('/') ? value.slice(1) : value;
-  const queryIndex = value.indexOf('?');
-  const hashPath = (queryIndex >= 0 ? value.slice(0, queryIndex) : value).trim();
-  const hashSearch = queryIndex >= 0 ? value.slice(queryIndex + 1) : '';
-
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(hashPath);
-  } catch {
-    return { page: defaultPage, unknown: hashPath.length > 0 };
+  const resolved = resolveLegacyConsoleHash(hash, { allowSlashlessKnown: true });
+  if (!resolved) {
+    const trimmed = hash.replace(/^#\/?/, '').split('?')[0].trim();
+    if (!trimmed) return { page: defaultPage, unknown: false };
+    return { page: defaultPage, unknown: true };
   }
-
-  if (!decoded) {
-    return { page: defaultPage, unknown: false };
-  }
-
-  if (decoded === 'admin' && hashSearch) {
-    const legacyTab = new URLSearchParams(hashSearch).get('tab');
-    if (legacyTab && legacyAdminTabAliases[legacyTab]) {
-      return { page: legacyAdminTabAliases[legacyTab], unknown: false };
-    }
-  }
-
-  if (isPage(decoded)) return { page: decoded, unknown: false };
-  if (pageAliases[decoded]) return { page: pageAliases[decoded], unknown: false };
-  return { page: defaultPage, unknown: true };
+  return { page: resolved.page, unknown: resolved.unknown };
 }
 
-export function consoleLocation(location: Pick<Location, 'pathname' | 'search' | 'hash'>) {
+/**
+ * 解析控制台位置（优先识别标准路径 `/app/*`、`/admin/*`，其次兼容旧 Hash）。
+ * 公开路径与普通页面锚点返回 null，不交由控制台处理。
+ */
+export function consoleLocation(location: Pick<Location, 'pathname' | 'search' | 'hash'>): { page: Page; unknown: boolean } | null {
+  const standardPage = standardPathToPage(location.pathname);
+  if (standardPage) {
+    return { page: standardPage, unknown: false };
+  }
   if (isPublicLocation(location)) return null;
   const resolved = resolvePageFromHash(location.hash);
-  // 登录地址可携带控制台目标。保留有效页和旧别名，登录页自身的片段则交给 App。
-  if (authRouteFromLocation(location.pathname + location.search + location.hash) &&
-    (resolved.unknown || !location.hash.startsWith('#/'))) return null;
+  // 登录地址可携带控制台目标。保留有效页和旧别名，登录页自身的片段则交给认证页。
+  if (
+    authRouteFromLocation(location.pathname + location.search + location.hash) &&
+    (resolved.unknown || !location.hash.startsWith('#/'))
+  ) {
+    return null;
+  }
+  // 根 `/` 无 Hash 或空 Hash 属于官网首页，不再映射为控制台页面
+  if ((location.pathname === '/' || !location.pathname) && (!location.hash || location.hash === '#' || location.hash === '#/')) {
+    return null;
+  }
   return resolved;
 }
 
@@ -195,17 +188,6 @@ export function trackHistoryPosition(event?: Event): number {
   return historyPosition;
 }
 
-const writePageHash = (page: Page) => {
-  if (typeof window === 'undefined') return;
-
-  const hash = `#/${page}`;
-  if (window.location.hash !== hash) {
-    trackHistoryPosition();
-    window.location.hash = hash;
-    trackHistoryPosition();
-  }
-};
-
 const storedTheme = (): ThemeMode => {
   const value = readStorage('theme');
   return value === 'dark' || value === 'light' || value === 'system' ? value : 'light';
@@ -234,6 +216,16 @@ function pageState(page: Page) {
   return isAdminConsolePage(page) ? { page, lastAdminPage: page } : { page, lastWorkspacePage: page };
 }
 
+/**
+ * 供 TanStack Router 单向同步当前路由到 Zustand 投影状态。
+ * 绝不反写浏览器 URL 或 Hash，确保位置所有权唯一归属路由器。
+ */
+export function syncProjectedPageFromRoute(page: Page): void {
+  if (useAppStore.getState().page !== page) {
+    useAppStore.setState(pageState(page));
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   ...defaultModePages,
   ...pageState(pageFromHash()),
@@ -247,11 +239,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   awayMailCount: 0,
   awayAnnouncementCount: 0,
   setPage: (page) => {
-    // 不能等异步 hashchange：同步切页会先卸载挂有草稿守卫的旧页面。
-    if (typeof window !== 'undefined' && get().page !== page) {
-      if (!requestPageChange(`#/${page}`)) return;
+    const targetPath = pageToStandardPath(page);
+    // 先走草稿离页守卫，取消时保持 URL、路由与 store 状态一致，严禁写旧 Hash
+    const pathDiffers =
+      typeof window !== 'undefined' &&
+      normalizePathname(window.location.pathname) !== targetPath;
+    if (typeof window !== 'undefined' && (get().page !== page || pathDiffers)) {
+      if (!requestPageChange(targetPath)) return;
     }
-    writePageHash(page);
+    if (typeof window !== 'undefined') {
+      const hasRouter = Boolean(getAppRouterBridge());
+      if (!hasRouter) trackHistoryPosition();
+      navigateViaRouter(targetPath, { ignoreBlocker: true });
+      if (!hasRouter) trackHistoryPosition();
+    }
     if (get().page !== page) set(pageState(page));
   },
   switchConsoleMode: (mode) => {
@@ -303,12 +304,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const newMail = safeAwayIncrement(summary?.newMail);
     const newAnnouncements = safeAwayIncrement(summary?.newAnnouncements);
     if (newMail === 0 && newAnnouncements === 0) return;
-    set((state) => {
-      return {
-        awayMailCount: state.awayMailCount + newMail,
-        awayAnnouncementCount: state.awayAnnouncementCount + newAnnouncements
-      };
-    });
+    set((state) => ({
+      awayMailCount: state.awayMailCount + newMail,
+      awayAnnouncementCount: state.awayAnnouncementCount + newAnnouncements
+    }));
   },
   resetAwayCounts: () => {
     set({ awayMailCount: 0, awayAnnouncementCount: 0 });
@@ -319,6 +318,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   logout: () => {
     removeStorage('email');
     clearStoredAPIKeys();
+    clearPrivateSearchSlotsForUser();
     set({
       ...defaultModePages,
       email: '',
@@ -330,50 +330,61 @@ export const useAppStore = create<AppState>((set, get) => ({
   }
 }));
 
-let onHashChange: (() => void) | undefined;
+let onStandaloneLocationChange: (() => void) | undefined;
 
 function unknownPageCopy() {
   return useAppStore.getState().language === 'en-US' ? enUS : zhCN;
 }
 
-function syncPageFromLocation() {
+/**
+ * 仅在未挂载 TanStack Router 的独立单测上下文中，将浏览器位置变化投影到 store。
+ * 真实运行时 TanStack Router 唯一拥有位置主权，此投影不会二次写 Hash。
+ */
+function syncStandaloneStoreProjection() {
   if (typeof window === 'undefined') return;
+  if (getAppRouterBridge()) return;
   trackHistoryPosition();
   const resolved = consoleLocation(window.location);
   if (!resolved) return;
   if (resolved.unknown) {
     toast.info(unknownPageCopy().common.unknownPage);
-    // 未知地址已通过离页确认，原地纠正，避免再触发一次守卫或留下无效历史项。
-    window.history.replaceState(window.history.state, '', `#/${defaultPage}`);
+    window.history.replaceState(window.history.state, '', '/app/dashboard');
   }
-  if (useAppStore.getState().page !== resolved.page) {
-    useAppStore.setState(pageState(resolved.page));
-  }
+  syncProjectedPageFromRoute(resolved.page);
 }
 
-function ensureHashSync() {
+function ensureStandaloneSync() {
   if (typeof window === 'undefined') return;
-  if (onHashChange) return;
+  if (onStandaloneLocationChange) return;
   clearStoredAPIKeys();
-  onHashChange = () => {
-    syncPageFromLocation();
+  onStandaloneLocationChange = () => {
+    syncStandaloneStoreProjection();
   };
-  window.addEventListener('hashchange', onHashChange);
-  window.addEventListener('popstate', onHashChange);
-  window.addEventListener(PUBLIC_NAV_EVENT, onHashChange);
-  window.addEventListener(PUBLIC_HASH_EVENT, trackHistoryPosition);
-  window.addEventListener('jovemail:hash-search-change', trackHistoryPosition);
-  syncPageFromLocation();
+  window.addEventListener('hashchange', onStandaloneLocationChange);
+  window.addEventListener('popstate', onStandaloneLocationChange);
+  window.addEventListener(PUBLIC_NAV_EVENT, onStandaloneLocationChange);
+  const trackIfStandalone = (event: Event) => {
+    if (!getAppRouterBridge()) trackHistoryPosition(event);
+  };
+  onStandaloneTrack = trackIfStandalone;
+  window.addEventListener(PUBLIC_HASH_EVENT, trackIfStandalone);
+  window.addEventListener('jovemail:hash-search-change', trackIfStandalone);
+  syncStandaloneStoreProjection();
 }
+
+let onStandaloneTrack: ((event: Event) => void) | undefined;
 
 export function destroyHashSync() {
-  if (!onHashChange) return;
-  window.removeEventListener('hashchange', onHashChange);
-  window.removeEventListener('popstate', onHashChange);
-  window.removeEventListener(PUBLIC_NAV_EVENT, onHashChange);
-  window.removeEventListener(PUBLIC_HASH_EVENT, trackHistoryPosition);
-  window.removeEventListener('jovemail:hash-search-change', trackHistoryPosition);
-  onHashChange = undefined;
+  if (!onStandaloneLocationChange) return;
+  window.removeEventListener('hashchange', onStandaloneLocationChange);
+  window.removeEventListener('popstate', onStandaloneLocationChange);
+  window.removeEventListener(PUBLIC_NAV_EVENT, onStandaloneLocationChange);
+  if (onStandaloneTrack) {
+    window.removeEventListener(PUBLIC_HASH_EVENT, onStandaloneTrack);
+    window.removeEventListener('jovemail:hash-search-change', onStandaloneTrack);
+    onStandaloneTrack = undefined;
+  }
+  onStandaloneLocationChange = undefined;
 }
 
-ensureHashSync();
+ensureStandaloneSync();

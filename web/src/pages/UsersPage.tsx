@@ -12,7 +12,7 @@ import { boolBadge, formatAPIKeyExpiry, relativeTime } from '../lib/display';
 import { displayName, displaySubtitle } from '../lib/userDisplay';
 import { useHashSearchState, useTableUrlState } from '../hooks/useTableUrlState';
 import { useDirtyNavigationGuard } from '../hooks/useDirtyNavigationGuard';
-import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, InfoTip, PaginationControls, QuotaThermometer, SelectDropdown } from '../components/shared';
+import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, InfoTip, PaginationControls, QuotaThermometer, SearchScopeNotice, SelectDropdown } from '../components/shared';
 import type { DataTableColumn } from '../components/shared';
 import { Switch } from '../components/ui';
 import { AdminPermissionsDialog } from '../features/admin/components/AdminPermissionsDialog';
@@ -64,7 +64,11 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     setSearch,
     filters,
     setFilters,
-    setFilter
+    setFilter,
+    missingSearchKeyword,
+    queryScopeDegraded,
+    scopeActionsPaused,
+    confirmBroadenedScope
   } = useTableUrlState<UserTableFilters>({
     defaultPageSize: 20,
     defaultSearch: '',
@@ -396,7 +400,11 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
           </fieldset>}
         </section>}
 
-        <section className="panel admin-table-panel users-table-panel" ref={usersTableRef}>
+        <section
+          className="panel admin-table-panel users-table-panel"
+          ref={usersTableRef}
+          data-scope-actions-paused={scopeActionsPaused ? 'true' : undefined}
+        >
           <DataTableToolbar
             className="users-table-toolbar"
             search={(
@@ -460,6 +468,11 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                 {text.users.createTitle}
               </button>
             )}
+          />
+          <SearchScopeNotice
+            missingSearchKeyword={missingSearchKeyword}
+            queryScopeDegraded={queryScopeDegraded}
+            onConfirmBroadenedScope={confirmBroadenedScope}
           />
           <DataTable
             ariaLabel={text.users.title}

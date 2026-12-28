@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Trash2
 } from 'lucide-react';
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { api, postJSON } from '../api';
 import { ConsoleHubContext } from '../components/layout/ConsoleHubContext';
@@ -61,7 +61,31 @@ const emptyDesired = (): DNSRecord => ({ type: 'MX', name: '@', content: '', ttl
 const RECORD_TYPES = ['MX', 'A', 'AAAA', 'CNAME', 'TXT', 'NS', 'SRV'] as const;
 const RECORD_TYPE_OPTIONS = RECORD_TYPES.map((t) => ({ value: t, label: t }));
 
-export function DNSProvidersPage() {
+function parseInitialZoneRef(ref?: string): { zoneId: string; zoneName: string; raw: string } {
+  const trimmed = (ref ?? '').trim();
+  if (!trimmed) return { zoneId: '', zoneName: '', raw: '' };
+  if (trimmed.startsWith('id:')) {
+    const value = trimmed.slice(3).trim();
+    return { zoneId: value, zoneName: '', raw: value };
+  }
+  if (trimmed.startsWith('name:')) {
+    const value = trimmed.slice(5).trim();
+    return { zoneId: '', zoneName: value, raw: value };
+  }
+  if (trimmed.includes('.')) {
+    return { zoneId: '', zoneName: trimmed, raw: trimmed };
+  }
+  return { zoneId: trimmed, zoneName: '', raw: trimmed };
+}
+
+export type DNSProvidersPageProps = {
+  /** 由 `/admin/dns-providers/$accountId` 子页传入的初始账号 ID */
+  initialAccountId?: number;
+  /** 由 `/admin/dns-providers/$accountId/zones/$zoneRef/records` 子页传入的初始 Zone 标识 */
+  initialZoneRef?: string;
+};
+
+export function DNSProvidersPage({ initialAccountId, initialZoneRef }: DNSProvidersPageProps = {}) {
   const text = useText();
   const inHub = useContext(ConsoleHubContext);
   const queryClient = useQueryClient();
@@ -83,9 +107,14 @@ export function DNSProvidersPage() {
   const [email, setEmail] = useState('');
   const [showAddAccount, setShowAddAccount] = useState(false);
 
-  const [selectedProviderId, setSelectedProviderId] = useState<number | ''>('');
-  const [zoneName, setZoneName] = useState('');
-  const [zoneId, setZoneId] = useState('');
+  const initialZone = useMemo(() => parseInitialZoneRef(initialZoneRef), [initialZoneRef]);
+  const [selectedProviderId, setSelectedProviderId] = useState<number | ''>(() =>
+    initialAccountId && Number.isInteger(initialAccountId) && initialAccountId > 0
+      ? initialAccountId
+      : ''
+  );
+  const [zoneName, setZoneName] = useState(() => initialZone.zoneName);
+  const [zoneId, setZoneId] = useState(() => initialZone.zoneId);
   const [desired, setDesired] = useState<DNSRecord[]>([emptyDesired()]);
   const [replaceMX, setReplaceMX] = useState(false);
   const [allowDeletes, setAllowDeletes] = useState(false);
@@ -122,9 +151,43 @@ export function DNSProvidersPage() {
     [providers.data]
   );
   const sets = Array.isArray(changeSets.data) ? changeSets.data : [];
-  const zoneList = Array.isArray(zones.data) ? zones.data : [];
+  const zoneList = useMemo(
+    () => (Array.isArray(zones.data) ? zones.data : []),
+    [zones.data]
+  );
   const currentRecords = Array.isArray(records.data) ? records.data : [];
   const selected = useMemo(() => list.find((p) => p.id === selectedProviderId), [list, selectedProviderId]);
+
+  const appliedInitialZoneSigRef = useRef<string | null>(null);
+
+  // 路由参数变化时同步目标 DNS 账号与初始 Zone（D03 / D04）
+  useEffect(() => {
+    if (initialAccountId && Number.isInteger(initialAccountId) && initialAccountId > 0) {
+      setSelectedProviderId(initialAccountId);
+    }
+  }, [initialAccountId]);
+
+  useEffect(() => {
+    if (!initialZone.raw) return;
+    // 仅在仍处于初始路由账号下才自动套用 initialZone，避免在 D04 页内切换至其他账号时被旧路由拉回
+    if (initialAccountId && selectedProviderId !== initialAccountId) return;
+    const baseSig = `${initialAccountId ?? ''}:${initialZone.raw}`;
+    const found = zoneList.find((z) => z.id === initialZone.raw || z.name === initialZone.raw);
+    if (found) {
+      const resolvedSig = `${baseSig}:matched`;
+      if (appliedInitialZoneSigRef.current === resolvedSig) return;
+      appliedInitialZoneSigRef.current = resolvedSig;
+      setZoneId(found.id);
+      setZoneName(found.name);
+      return;
+    }
+    if (appliedInitialZoneSigRef.current === baseSig || appliedInitialZoneSigRef.current === `${baseSig}:matched`) {
+      return;
+    }
+    appliedInitialZoneSigRef.current = baseSig;
+    setZoneId(initialZone.zoneId);
+    setZoneName(initialZone.zoneName);
+  }, [initialAccountId, initialZone.raw, initialZone.zoneId, initialZone.zoneName, selectedProviderId, zoneList]);
 
   const activeStep = !selectedProviderId ? 1 : !(zoneId || zoneName) ? 2 : lastChanges.length || lastSummary ? 4 : 3;
 

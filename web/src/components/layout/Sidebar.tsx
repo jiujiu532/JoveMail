@@ -21,7 +21,15 @@ import { firstAdminPage } from './navArchitecture';
 
 const modes: ConsoleMode[] = ['workspace', 'admin'];
 
-export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }) {
+export function Sidebar({
+  user,
+  visiblePage,
+  forbiddenRoute = false,
+}: {
+  user: User;
+  visiblePage: Page;
+  forbiddenRoute?: boolean;
+}) {
   const {
     setPage,
     switchConsoleMode,
@@ -48,7 +56,9 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
     text,
     mailPlaneNavFlags(mailPlanes.data)
   );
-  const activePage = findHubByPage(visiblePage, text, user)?.tabs[0]?.page ?? visiblePage;
+  const activePage = forbiddenRoute
+    ? null
+    : (findHubByPage(visiblePage, text, user)?.tabs[0]?.page ?? visiblePage);
   const adminHome = firstAdminPage(user);
   const homePage: Page = mode === 'admin' && adminHome ? adminHome : 'dashboard';
   const changeMode = (next: ConsoleMode) => {
@@ -98,7 +108,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
           className="sidebar-mode-option"
           aria-pressed={option === mode}
           onClick={() => {
-            if (option !== mode) changeMode(option);
+            if (option !== mode || forbiddenRoute) changeMode(option);
             else if (mobileSidebarOpen) closeMobileSidebar();
           }}
         >
@@ -126,7 +136,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
         type="button"
         data-nav-page={page}
         onClick={() => {
-          if (page !== visiblePage) setPage(page);
+          if (forbiddenRoute || page !== visiblePage) setPage(page);
           else if (mobileSidebarOpen) closeMobileSidebar();
         }}
         title={visuallyCollapsed ? label : undefined}
@@ -187,7 +197,7 @@ export function Sidebar({ user, visiblePage }: { user: User; visiblePage: Page }
                     className="sidebar-brand"
                     aria-label="JoveMail"
                     onClick={() => {
-                      if (homePage !== visiblePage) setPage(homePage);
+                      if (forbiddenRoute || homePage !== visiblePage) setPage(homePage);
                       else if (mobileSidebarOpen) closeMobileSidebar();
                     }}
                   >

@@ -43,6 +43,7 @@ import {
   EmptyState,
   IconButton,
   PaginationControls,
+  SearchScopeNotice,
   SelectDropdown
 } from '../components/shared';
 import type { DataTableColumn } from '../components/shared';
@@ -101,7 +102,16 @@ export function ShareLinksPage() {
   const text = useText();
   const isZh = useAppStore((s) => s.language) === 'zh-CN';
   const queryClient = useQueryClient();
-  const { page, setPage, pageSize, setPageSize } = useTableUrlState({
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    missingSearchKeyword,
+    queryScopeDegraded,
+    scopeActionsPaused,
+    confirmBroadenedScope
+  } = useTableUrlState({
     defaultPageSize: 10,
     pageSizeOptions: SHARE_PAGE_SIZE_OPTIONS
   });
@@ -234,6 +244,7 @@ export function ShareLinksPage() {
   const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
 
   const toggleSelectAll = useCallback(() => {
+    if (scopeActionsPaused) return;
     if (allVisibleSelected) {
       const visibleIds = new Set(list.map((item) => item.id));
       setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)));
@@ -244,7 +255,7 @@ export function ShareLinksPage() {
       for (const item of list) next.add(item.id);
       return Array.from(next);
     });
-  }, [allVisibleSelected, list]);
+  }, [allVisibleSelected, list, scopeActionsPaused]);
 
   const toggleSelectRow = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -374,7 +385,7 @@ export function ShareLinksPage() {
             ref={(input) => {
               if (input) input.indeterminate = someVisibleSelected;
             }}
-            disabled={list.length === 0 || bulkActionPending}
+            disabled={list.length === 0 || bulkActionPending || scopeActionsPaused}
             onChange={toggleSelectAll}
             aria-label={isZh ? '全选分享链接' : 'Select all share links'}
           />
@@ -387,7 +398,7 @@ export function ShareLinksPage() {
     { key: 'expires', header: text.shareLinks.expiresAt, width: '10.5rem', hideable: true, mobilePriority: 1 },
     { key: 'accessStats', header: text.shareLinks.accessStats, width: '10.5rem', hideable: true, mobilePriority: 3 },
     { key: 'actions', role: 'actions', header: text.shareLinks.actions, align: 'right', width: '9.5rem', hideable: false }
-  ], [allVisibleSelected, bulkActionPending, isZh, list.length, someVisibleSelected, text, toggleSelectAll]);
+  ], [allVisibleSelected, bulkActionPending, isZh, list.length, scopeActionsPaused, someVisibleSelected, text, toggleSelectAll]);
 
   const isFilteredEmpty = hasActiveFilter && summary.total > 0;
 
@@ -402,6 +413,11 @@ export function ShareLinksPage() {
 
         <div className="console-list-body">
           {oneTimeLink && <OneTimeLinkCard link={oneTimeLink} onClose={() => setOneTimeLink(null)} />}
+          <SearchScopeNotice
+            missingSearchKeyword={missingSearchKeyword}
+            queryScopeDegraded={queryScopeDegraded}
+            onConfirmBroadenedScope={confirmBroadenedScope}
+          />
 
           <div
             className="console-list-toolbar is-quadrant"
@@ -466,7 +482,7 @@ export function ShareLinksPage() {
                     variant="danger-soft"
                     size="sm"
                     leadingIcon={<Trash2 size={14} />}
-                    disabled={summary.inactive <= 0 || bulkDeleteLinks.isPending}
+                    disabled={summary.inactive <= 0 || bulkDeleteLinks.isPending || scopeActionsPaused}
                     onClick={() => setCleanInactiveOpen(true)}
                   >
                     {summary.inactive > 0
@@ -765,12 +781,12 @@ export function ShareLinksPage() {
         count={selectedIds.length}
         onClear={() => setSelectedIds([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
-        disabled={bulkActionPending}
+        disabled={bulkActionPending || scopeActionsPaused}
       >
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={bulkActionPending}
+          disabled={bulkActionPending || scopeActionsPaused}
           onClick={() => exportSelected.mutate(selectedIds)}
         >
           {exportSelected.isPending
@@ -782,7 +798,7 @@ export function ShareLinksPage() {
         <button
           type="button"
           className="bulk-dock-btn is-danger"
-          disabled={bulkActionPending}
+          disabled={bulkActionPending || scopeActionsPaused}
           onClick={() => setBulkDeleteOpen(true)}
         >
           {bulkDeleteLinks.isPending

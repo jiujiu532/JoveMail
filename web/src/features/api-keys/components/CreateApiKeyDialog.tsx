@@ -336,7 +336,7 @@ export function CreateApiKeyDialog({
                 label: text.quota.upgrade,
                 onClick: () => {
                   handleClose();
-                  window.location.hash = '#/pricing';
+                  useAppStore.getState().setPage('pricing');
                 }
               }
             ]}

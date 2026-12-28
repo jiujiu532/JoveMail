@@ -1,74 +1,108 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from './api';
-import type { InstallStatus } from './api';
+import { RouterProvider } from '@tanstack/react-router';
+import {
+  api,
+  CONTRACT_MISMATCH_EVENT,
+  getConsoleContractMismatch,
+  type ConsoleContractMismatchInfo,
+  type InstallStatus,
+} from './api';
 import type { MeResponse } from './types';
 import { useText } from './locales';
 import { useAppStore } from './store';
-import { CenteredState, ErrorBoundary, PageTransition } from './components/shared';
+import { ErrorBoundary } from './components/shared';
 import { notifySuccess } from './lib/feedback';
+import { resolveShareLocation } from './lib/legacyRouteAdapter';
 import { setMonitoringTag, setMonitoringUser } from './lib/monitoring';
+import { bindPublicSpaClicks } from './lib/publicNav';
 import { expireUserSession } from './lib/queryClient';
-import {
-  PUBLIC_NAV_EVENT, authRouteFromLocation, bindPublicSpaClicks, legalRouteFromLocation, navigatePublic,
-  publicRouteFromLocation, sharedTokenFromLocation, type PublicRoute
-} from './lib/publicNav';
+import { AppRouteRuntimeProvider, type ReviewSelectionDraft } from './lib/routeRuntime';
+import { setSearchPrivacyUserId, syncSearchPrivacyUserIdQuietly } from './lib/searchPrivacy';
 import { syncThemeColorMeta } from './lib/theme';
+import { bindAppRouter, createAppRouter, type AppRouter } from './router';
 
-const InstallPage = lazy(() => import('./pages/InstallPage').then(m => ({ default: m.InstallPage })));
-const LandingPage = lazy(() => import('./pages/LandingPage').then(m => ({ default: m.LandingPage })));
-const LoginPage = lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })));
-const LegalPage = lazy(() => import('./pages/LegalPage').then(m => ({ default: m.LegalPage })));
-const SharedMessagePage = lazy(() => import('./pages/SharedMessagePage').then(m => ({ default: m.SharedMessagePage })));
-const Console = lazy(() => import('./components/layout/Console').then(m => ({ default: m.Console })));
-const PublicPricingPage = lazy(() => import('./pages/PublicPricingPage').then(m => ({ default: m.PublicPricingPage })));
-const PublicDocsPage = lazy(() => import('./pages/PublicDocsPage').then(m => ({ default: m.PublicDocsPage })));
-const FaqPage = lazy(() => import('./pages/FaqPage').then(m => ({ default: m.FaqPage })));
-const BlogIndexPage = lazy(() => import('./pages/BlogIndexPage').then(m => ({ default: m.BlogIndexPage })));
-const BlogArticlePage = lazy(() => import('./pages/BlogArticlePage').then(m => ({ default: m.BlogArticlePage })));
-const PublicStatsPage = lazy(() => import('./pages/PublicStatsPage').then(m => ({ default: m.PublicStatsPage })));
-
-export default function App() {
+export default function App({ router: externalRouter }: { router?: AppRouter } = {}) {
   return (
     <ErrorBoundary>
-      <AppContent />
+      <AppContent externalRouter={externalRouter} />
     </ErrorBoundary>
   );
 }
 
-function AppContent() {
+function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
   const queryClient = useQueryClient();
-  const [routeKey, setRouteKey] = useState(() => currentRouteKey());
-  const sharedToken = sharedTokenFromLocation(routeKey);
-  const isSharedRoute = Boolean(sharedToken);
-  const authRoute = authRouteFromLocation(routeKey);
-  const isAuthRoute = authRoute !== null;
-  // 未登录访问控制台专属路由（如 429 升级按钮指向的 #/pricing、订单页 #/billing）时
-  // 转到登录页并记住目标，登录成功后回跳，避免「升级」路径断在营销落地页。
-  const postLoginRedirect = postLoginRedirectFromLocation(routeKey);
-  const legalRoute = legalRouteFromLocation(routeKey);
-  const isLegalRoute = legalRoute !== null;
-  const publicRoute = publicRouteFromLocation(routeKey);
-  // Keep high-churn store fields isolated so background counters do not re-render the app shell.
+  const [ownRouter] = useState<AppRouter | null>(() => (externalRouter ? null : createAppRouter()));
+  const router = externalRouter ?? ownRouter!;
+  // 从 router.history.location 初始化分享态，兼容 MemoryHistory 与 BrowserHistory
+  const [isShareRoute, setIsShareRoute] = useState<boolean>(
+    () => resolveShareLocation(router.history.location).kind !== 'none'
+  );
+  const [reviewSelection, setReviewSelection] = useState<ReviewSelectionDraft | undefined>(undefined);
+  const [contractMismatch, setContractMismatch] = useState<ConsoleContractMismatchInfo | null>(
+    () => getConsoleContractMismatch()
+  );
+
+  // 仅读取低频外壳字段，避免后台计数更新触发整个路由壳层重绘
   const theme = useAppStore((state) => state.theme);
   const language = useAppStore((state) => state.language);
-  const page = useAppStore((state) => state.page);
-  const awayMailCount = useAppStore((state) => state.awayMailCount);
-  const awayAnnouncementCount = useAppStore((state) => state.awayAnnouncementCount);
   const text = useText();
+
+  // 绑定唯一路由所有者，直接消费 history 回调参数 location 同步分享态（避免读取滞后的 window.location）
+  useLayoutEffect(() => {
+    const unbind = bindAppRouter(router);
+    const syncShareFlag = (loc: Pick<Location, 'pathname' | 'search' | 'hash'>) => {
+      setIsShareRoute(resolveShareLocation(loc).kind !== 'none');
+    };
+    syncShareFlag(router.history.location);
+    const unsubscribeHistory = router.history.subscribe(({ location }) => {
+      syncShareFlag(location);
+    });
+    return () => {
+      unsubscribeHistory();
+      unbind();
+    };
+  }, [router]);
+
+  // 仅释放测试中由 App 自行创建的临时 router history，生产环境的外部 router 生命周期交由 main.tsx 管理
+  useEffect(() => {
+    if (!ownRouter) return;
+    return () => {
+      ownRouter.history.destroy();
+    };
+  }, [ownRouter]);
+
   const me = useQuery({
     queryKey: ['me'],
     queryFn: () => api<MeResponse>('/api/auth/me'),
     retry: false,
-    enabled: !isSharedRoute
+    enabled: !isShareRoute,
   });
   const installStatus = useQuery({
     queryKey: ['install-status'],
     queryFn: () => api<InstallStatus>('/api/install/status'),
     retry: false,
-    enabled: !isSharedRoute
+    enabled: !isShareRoute,
   });
+
+  // 全角色启动与切回窗口时探测服务端控制台契约版本；缺字段或错版即由 api.ts 标记失配并停写。
+  useQuery({
+    queryKey: ['console-contract-version'],
+    queryFn: () => api<{ version?: string; console_contract?: string | null }>('/api/version'),
+    retry: false,
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    enabled: !isShareRoute && Boolean(me.data?.user),
+  });
+
+  useEffect(() => {
+    const onMismatch = (event: Event) => {
+      const detail = (event as CustomEvent<ConsoleContractMismatchInfo>).detail;
+      setContractMismatch(detail ?? getConsoleContractMismatch());
+    };
+    window.addEventListener(CONTRACT_MISMATCH_EVENT, onMismatch);
+    return () => window.removeEventListener(CONTRACT_MISMATCH_EVENT, onMismatch);
+  }, []);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -90,15 +124,8 @@ function AppContent() {
   }, [language]);
 
   useEffect(() => {
-    const syncRoute = () => setRouteKey(currentRouteKey());
-    window.addEventListener('hashchange', syncRoute);
-    window.addEventListener('popstate', syncRoute);
-    window.addEventListener(PUBLIC_NAV_EVENT, syncRoute);
     const unbindClicks = bindPublicSpaClicks();
     return () => {
-      window.removeEventListener('hashchange', syncRoute);
-      window.removeEventListener('popstate', syncRoute);
-      window.removeEventListener(PUBLIC_NAV_EVENT, syncRoute);
       unbindClicks();
     };
   }, []);
@@ -120,123 +147,102 @@ function AppContent() {
     setMonitoringTag('user.role', user.role);
   }, [me.data?.user]);
 
-  const bootLoading = me.isLoading || (!me.isError && me.data?.installed === false && installStatus.isLoading);
-  const needsInstall = !bootLoading && !me.isError && me.data?.installed === false;
-
-  useEffect(() => {
-    const unreadCount = awayMailCount + awayAnnouncementCount;
-    const pageTitle = isSharedRoute
-      ? text.shared.title
-      : publicRoute
-        ? publicPageTitle(publicRoute, text)
-      : needsInstall
-        ? text.install.title
-      : isAuthRoute || (postLoginRedirect && Boolean(me.isError || !me.data?.user))
-        ? (authRoute === 'register' ? text.login.registerTitle : text.login.title)
-        : me.isError || !me.data?.user
-          ? text.login.title
-          : text.page[page];
-    document.title = `${unreadCount > 0 ? `(${unreadCount}) ` : ''}${pageTitle} | JoveMail`;
-  }, [authRoute, awayAnnouncementCount, awayMailCount, isAuthRoute, isSharedRoute, needsInstall, me.data?.user, me.isError, page, postLoginRedirect, publicRoute, text]);
-
   useEffect(() => {
     if (!me.data?.user) return;
     const feedback = consumeOAuthFeedback();
     if (!feedback) return;
 
     const providerName = oauthProviderDisplayName(feedback.provider);
-    const label = feedback.type === 'bound'
-      ? text.profile.boundToast.replace('{provider}', providerName)
-      : text.profile.oauthRegistered.replace('{provider}', providerName);
+    const label =
+      feedback.type === 'bound'
+        ? text.profile.boundToast.replace('{provider}', providerName)
+        : text.profile.oauthRegistered.replace('{provider}', providerName);
 
-    // OAuth 绑定/注册是一次性里程碑，保留撒花庆祝（撒花已全局默认关闭）。
+    // OAuth 绑定/注册是一次性里程碑，消费后立即清理参数，绝不重复触发
     notifySuccess(label, { burst: true });
     queryClient.invalidateQueries({ queryKey: ['me'] });
     queryClient.invalidateQueries({ queryKey: ['user-oauth-identities'] });
   }, [me.data?.user, queryClient, text]);
 
-  return (
-    <Suspense fallback={<CenteredState key="app-loader">{text.common.loading}</CenteredState>}>
-      <AnimatePresence mode="wait" initial={false}>
-        {sharedToken ? (
-          <PageTransition key="shared-content">
-            <SharedMessagePage key={sharedToken} token={sharedToken} />
-          </PageTransition>
-        ) : isLegalRoute ? (
-          <PageTransition key="legal-content">
-            <LegalPage type={legalRoute} />
-          </PageTransition>
-        ) : publicRoute ? (
-          // share → legal → public → boot → install → auth/landing → Console
-          <PageTransition key={`public-${publicRoute.kind}-${publicRoute.slug ?? ''}`}>
-            {publicRoute.kind === 'home' && (
-              <LandingPage
-                status={installStatus.data}
-                statsLoading={installStatus.isLoading}
-                signedIn={Boolean(me.data?.user)}
-                onDone={() => queryClient.invalidateQueries({ queryKey: ['me'] })}
-              />
-            )}
-            {publicRoute.kind === 'pricing' && <PublicPricingPage signedIn={Boolean(me.data?.user)} />}
-            {publicRoute.kind === 'docs' && <PublicDocsPage signedIn={Boolean(me.data?.user)} />}
-            {publicRoute.kind === 'faq' && <FaqPage signedIn={Boolean(me.data?.user)} />}
-            {publicRoute.kind === 'blog' && <BlogIndexPage signedIn={Boolean(me.data?.user)} />}
-            {publicRoute.kind === 'blog-article' && <BlogArticlePage slug={publicRoute.slug ?? ''} signedIn={Boolean(me.data?.user)} />}
-            {publicRoute.kind === 'stats' && <PublicStatsPage signedIn={Boolean(me.data?.user)} />}
-          </PageTransition>
-        ) : bootLoading ? (
-          <CenteredState key="loader">{text.loading.starting}</CenteredState>
-        ) : needsInstall ? (
-          <PageTransition key="install-content">
-            <InstallPage
-              status={installStatus.data}
-              onDone={() => {
-                queryClient.invalidateQueries({ queryKey: ['me'] });
-                queryClient.invalidateQueries({ queryKey: ['install-status'] });
-              }}
-            />
-          </PageTransition>
-        ) : (
-          <PageTransition key="app-content">
-            {me.isError || !me.data?.user ? (
-              isAuthRoute || postLoginRedirect ? (
-                <LoginPage
-                  status={installStatus.data}
-                  initialMode={authRoute ?? 'login'}
-                  onDone={() => {
-                    queryClient.invalidateQueries({ queryKey: ['me'] });
-                    navigatePublic(postLoginRedirect ? `/#/${postLoginRedirect}` : '/#/dashboard');
-                  }}
-                />
-              ) : (
-                <LandingPage
-                  status={installStatus.data}
-                  statsLoading={installStatus.isLoading}
-                  onDone={() => queryClient.invalidateQueries({ queryKey: ['me'] })}
-                />
-              )
-            ) : (
-              <Console user={me.data.user} />
-            )}
-          </PageTransition>
-        )}
-      </AnimatePresence>
-    </Suspense>
+  const bootLoading =
+    me.isLoading || (!me.isError && me.data?.installed === false && installStatus.isLoading);
+  const needsInstall = !bootLoading && !me.isError && me.data?.installed === false;
+  const installedConfirmed = !bootLoading && !me.isError && me.data?.installed === true;
+  const installCheckFailed = !bootLoading && me.isError;
+  const user = me.isError ? null : (me.data?.user ?? null);
+
+  // C2：在身份确认后、渲染子路由前同步写入账号 ID（确保 F5 刷新首帧即可命中 u{id} 槽，不误读 anon）
+  if (!bootLoading) {
+    syncSearchPrivacyUserIdQuietly(user?.id ?? null);
+  }
+
+  useLayoutEffect(() => {
+    if (bootLoading) return;
+    setSearchPrivacyUserId(user?.id ?? null);
+  }, [bootLoading, user?.id]);
+
+  const refreshAuth = useCallback(async () => {
+    await queryClient.refetchQueries({ queryKey: ['me'] });
+  }, [queryClient]);
+
+  const refreshInstall = useCallback(async () => {
+    await queryClient.refetchQueries({ queryKey: ['install-status'] });
+  }, [queryClient]);
+
+  const runtimeValue = useMemo(
+    () => ({
+      user,
+      signedIn: Boolean(user),
+      bootLoading,
+      needsInstall,
+      installedConfirmed,
+      installCheckFailed,
+      installStatus: installStatus.data,
+      installStatusLoading: installStatus.isLoading,
+      refreshAuth,
+      refreshInstall,
+      reviewSelection,
+      setReviewSelection,
+    }),
+    [
+      bootLoading,
+      installCheckFailed,
+      installStatus.data,
+      installStatus.isLoading,
+      installedConfirmed,
+      needsInstall,
+      refreshAuth,
+      refreshInstall,
+      reviewSelection,
+      user,
+    ]
   );
-}
 
-function currentRouteKey() {
-  if (typeof window === 'undefined') return '';
-  return `${window.location.pathname}${window.location.search}${window.location.hash}`;
-}
-
-function postLoginRedirectFromLocation(routeKey: string): string | null {
-  if (typeof window === 'undefined') return null;
-  const [, hash = ''] = routeKey.split('#');
-  const hashPath = (`#${hash}`).split('?')[0];
-  if (hashPath === '#/pricing') return 'pricing';
-  if (hashPath === '#/billing') return 'billing';
-  return null;
+  return (
+    <AppRouteRuntimeProvider value={runtimeValue}>
+      {contractMismatch && (
+        <div
+          role="alert"
+          data-contract-mismatch="true"
+          className="fixed inset-x-0 top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/40 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 shadow-sm dark:bg-amber-950/95 dark:text-amber-100"
+        >
+          <span>
+            {language === 'zh-CN'
+              ? '控制台版本与服务端不匹配，已暂停写入以保护本地草稿，请手动刷新页面后再继续提交。'
+              : 'Console version does not match the server. Writes are paused to protect local drafts; refresh the page manually to continue.'}
+          </span>
+          <button
+            type="button"
+            className="rounded border border-amber-600/40 bg-amber-100 px-3 py-1 text-xs font-medium text-amber-950 hover:bg-amber-200 dark:bg-amber-900 dark:text-amber-50 dark:hover:bg-amber-800"
+            onClick={() => window.location.reload()}
+          >
+            {language === 'zh-CN' ? '立即刷新' : 'Refresh now'}
+          </button>
+        </div>
+      )}
+      <RouterProvider router={router} />
+    </AppRouteRuntimeProvider>
+  );
 }
 
 type OAuthFeedback = {
@@ -277,7 +283,10 @@ function consumeOAuthFeedback(): OAuthFeedback | null {
   return hashFeedback.feedback;
 }
 
-function consumeOAuthParams(params: URLSearchParams): { feedback: OAuthFeedback | null; params: URLSearchParams } {
+function consumeOAuthParams(params: URLSearchParams): {
+  feedback: OAuthFeedback | null;
+  params: URLSearchParams;
+} {
   const boundProvider = params.get('oauth_bound');
   const registeredProvider = params.get('oauth_register');
   params.delete('oauth_bound');
@@ -296,13 +305,4 @@ function oauthProviderDisplayName(provider: string) {
   if (provider === 'github') return 'GitHub';
   if (provider === 'linuxdo') return 'Linux.do';
   return provider;
-}
-
-function publicPageTitle(route: PublicRoute, text: ReturnType<typeof useText>) {
-  if (route.kind === 'home') return text.publicNav.home;
-  if (route.kind === 'pricing') return text.pricing.title;
-  if (route.kind === 'docs') return text.docsPublic.title;
-  if (route.kind === 'faq') return text.faq.title;
-  if (route.kind === 'stats') return text.stats.title;
-  return text.blog.title;
 }

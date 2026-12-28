@@ -108,7 +108,7 @@ describe('useDirtyNavigationGuard', () => {
     window.history.back();
     await vi.waitFor(() => {
       expect(confirm).toHaveBeenCalledTimes(1);
-      expect(window.location.hash).toBe('#/admin-dns');
+      expect(window.location.pathname).toBe('/admin/domains/inspections');
     });
     expect(window.history.length).toBe(length);
     expect(useAppStore.getState().page).toBe('admin-dns');
@@ -117,7 +117,7 @@ describe('useDirtyNavigationGuard', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
     act(() => root.render(null));
     window.history.forward();
-    await vi.waitFor(() => expect(window.location.hash).toBe('#/admin-dns'));
+    await vi.waitFor(() => expect(window.location.pathname).toBe('/admin/domains/inspections'));
     expect(useAppStore.getState().page).toBe('admin-dns');
   });
 
@@ -128,7 +128,8 @@ describe('useDirtyNavigationGuard', () => {
     window.dispatchEvent(new PopStateEvent('popstate'));
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(window.location.hash).toBe('#/billing');
+    expect(window.location.pathname).toBe('/app/billing');
+    expect(window.location.hash).toBe('');
     expect(useAppStore.getState()).toMatchObject({ page: 'billing', lastAdminPage: 'admin-dns' });
   });
 
@@ -167,7 +168,8 @@ describe('useDirtyNavigationGuard', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     act(() => root.render(<Draft />));
     window.location.hash = '#/no-such-page';
-    await vi.waitFor(() => expect(window.location.hash).toBe('#/dashboard'));
+    await vi.waitFor(() => expect(window.location.pathname).toBe('/app/dashboard'));
+    expect(window.location.hash).toBe('');
     expect(useAppStore.getState().lastWorkspacePage).toBe('dashboard');
     expect(confirm).toHaveBeenCalledTimes(1);
   });
@@ -209,7 +211,7 @@ describe('useDirtyNavigationGuard', () => {
     window.history[direction]();
     await vi.waitFor(() => {
       expect(confirm).toHaveBeenCalledTimes(1);
-      expect(window.location.hash).toBe('#/admin-dns');
+      expect(window.location.pathname).toBe('/admin/domains/inspections');
     });
     expect(window.history.length).toBe(length);
     expect(useAppStore.getState()).toBe(original);
@@ -219,7 +221,8 @@ describe('useDirtyNavigationGuard', () => {
       window.history[direction]();
       await vi.waitFor(() => expect(useAppStore.getState().page).toBe('billing'));
     });
-    expect(window.location.hash).toBe('#/billing');
+    expect(window.location.pathname).toBe('/app/billing');
+    expect(window.location.hash).toBe('');
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(container.querySelector('input')).toBeNull();
   });
@@ -230,18 +233,18 @@ describe('useDirtyNavigationGuard', () => {
     setPage('billing');
     setPage('admin-dns');
     act(() => root.render(<Draft />));
-    window.history.pushState({ ...window.history.state, filter: 'active' }, '', '#/admin-dns?page=2');
+    window.history.pushState({ ...window.history.state, filter: 'active' }, '', '/admin/domains/inspections?page=2');
     window.dispatchEvent(new Event('jovemail:hash-search-change'));
     window.history.back();
-    await vi.waitFor(() => expect(window.location.hash).toBe('#/admin-dns'));
+    await vi.waitFor(() => expect(window.location.pathname + window.location.search).toBe('/admin/domains/inspections'));
     expect(confirm).not.toHaveBeenCalled();
     window.history.back();
     await vi.waitFor(() => {
       expect(confirm).toHaveBeenCalledTimes(1);
-      expect(window.location.hash).toBe('#/admin-dns');
+      expect(window.location.pathname).toBe('/admin/domains/inspections');
     });
     window.history.forward();
-    await vi.waitFor(() => expect(window.location.hash).toBe('#/admin-dns?page=2'));
+    await vi.waitFor(() => expect(window.location.pathname + window.location.search).toBe('/admin/domains/inspections?page=2'));
     expect(window.history.state.filter).toBe('active');
     expect(useAppStore.getState().page).toBe('admin-dns');
     expect(confirm).toHaveBeenCalledTimes(1);

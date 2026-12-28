@@ -43,12 +43,19 @@ type RegistrationForm = {
   smtp_from_email: string;
 };
 
-export function LoginSettingsPage() {
+export function LoginSettingsPage({
+  initialTab = 'oauth',
+}: {
+  initialTab?: 'oauth' | 'registration' | 'security';
+} = {}) {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const shouldReduceMotion = useReducedMotion();
   const queryClient = useQueryClient();
-  const [activeSettingsTab, setActiveSettingsTab] = useState<'oauth' | 'registration' | 'security'>('oauth');
+  const [activeSettingsTab, setActiveSettingsTab] = useState<'oauth' | 'registration' | 'security'>(initialTab);
+  useEffect(() => {
+    setActiveSettingsTab(initialTab);
+  }, [initialTab]);
 
   // --- OAuth section ---
   const providers = useQuery({

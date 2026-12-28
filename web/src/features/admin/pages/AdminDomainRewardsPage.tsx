@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Award,
@@ -44,11 +44,18 @@ const PAGE_SIZE = 20;
 type RewardsTab = 'config' | 'ledgers';
 type StatusFilter = 'all' | 'active' | 'exited_mx' | 'exited_admin' | 'exited_user';
 
-export function AdminDomainRewardsPage() {
+export function AdminDomainRewardsPage({
+  initialTab = 'config',
+}: {
+  initialTab?: RewardsTab;
+} = {}) {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<RewardsTab>('config');
+  const [activeTab, setActiveTab] = useState<RewardsTab>(initialTab);
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [status, setStatus] = useState<StatusFilter>('all');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);

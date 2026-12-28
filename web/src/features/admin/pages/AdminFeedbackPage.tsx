@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, SearchX, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SearchScopeNotice, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Button } from '../../../components/ui';
 import { closeAdminFeedbackTicket, getAdminFeedbackTicket, listAdminFeedbackTickets, replyAdminFeedbackTicket } from '../../feedback/feedbackApi';
@@ -209,6 +209,11 @@ function AdminFeedbackPanel() {
             </div>
           </div>
         </div>
+        <SearchScopeNotice
+          missingSearchKeyword={urlState.missingSearchKeyword}
+          queryScopeDegraded={urlState.queryScopeDegraded}
+          onConfirmBroadenedScope={urlState.confirmBroadenedScope}
+        />
         <div className="console-list-table-box">
           <DataTable
             ariaLabel={text.admin.feedback.title}

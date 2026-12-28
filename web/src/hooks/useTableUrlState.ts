@@ -1,4 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  clearPrivateSearchKeyword,
+  createHistoryEntryKey,
+  ensureCurrentHistoryEntryKey,
+  getSearchPrivacyUserId,
+  HAS_SEARCH_MARKER_PARAM,
+  HAS_SEARCH_MARKER_VALUE,
+  hasSearchMarker,
+  nextPushedHistoryState,
+  preserveHistoryEntryKey,
+  PRIVATE_SEARCH_PARAM_NAMES,
+  readCurrentHistoryEntryKey,
+  readHistoryEntryKeyFromState,
+  readPrivateSearchKeyword,
+  savePrivateSearchKeyword,
+  stripPrivateSearchParams,
+  subscribeSearchPrivacyUserId,
+} from '../lib/searchPrivacy';
+import { getAppRouterBridge } from '../lib/routerBridge';
 
 type HistoryMode = 'push' | 'replace';
 type HashSearchSetter = (params: URLSearchParams) => void;
@@ -34,33 +53,55 @@ export type UseTableUrlStateResult<TFilters extends TableFilterValues> = {
   filters: TFilters;
   setFilters: (filters: Updater<TFilters>, mode?: HistoryMode) => void;
   setFilter: <K extends keyof TFilters>(key: K, value: Updater<TFilters[K]>, mode?: HistoryMode) => void;
+  /** Q7：URL 带 `has_q=1` 但当前标签页/账号/历史项未能恢复私密搜索词。 */
+  missingSearchKeyword: boolean;
+  /** Q7：URL 含非法筛选值或不支持的分页容量导致结果范围可能变宽。 */
+  queryScopeDegraded: boolean;
+  /** Q7：缺词或范围降级且尚未获用户明确确认前，必须暂停依赖筛选范围的批量/范围动作。 */
+  scopeActionsPaused: boolean;
+  /** 用户明确确认接受放宽后的范围（清除 URL 中的 `has_q=1` 并解除范围动作暂停）。 */
+  confirmBroadenedScope: () => void;
 };
 
 export function useHashSearchState() {
-  const [snapshot, setSnapshot] = useState(() => currentHashSearch());
+  const [snapshot, setSnapshot] = useState(() => readCurrentQuerySnapshot());
 
   useEffect(() => {
-    const sync = () => setSnapshot(currentHashSearch());
+    const sync = () => setSnapshot(readCurrentQuerySnapshot());
     window.addEventListener('hashchange', sync);
     window.addEventListener('popstate', sync);
     window.addEventListener(HASH_SEARCH_CHANGE_EVENT, sync);
+    const unsubscribeRouter = getAppRouterBridge()?.history.subscribe(sync);
     return () => {
       window.removeEventListener('hashchange', sync);
       window.removeEventListener('popstate', sync);
       window.removeEventListener(HASH_SEARCH_CHANGE_EVENT, sync);
+      unsubscribeRouter?.();
     };
   }, []);
 
-  const params = useMemo(() => new URLSearchParams(snapshot), [snapshot]);
-  const setParams = useCallback((setter: HashSearchSetter, mode: HistoryMode = 'push') => {
-    const hash = readHashParts();
-    const nextParams = new URLSearchParams(hash.search);
-    setter(nextParams);
-    writeHashSearch(nextParams, mode);
-    setSnapshot(nextParams.toString());
-  }, []);
+  const params = useMemo(() => new URLSearchParams(snapshot.search), [snapshot.search]);
+  const setParams = useCallback(
+    (
+      setter: HashSearchSetter,
+      mode: HistoryMode = 'replace',
+      explicitEntryKey?: string
+    ) => {
+      const current = readLocationParts();
+      const nextParams = new URLSearchParams(current.search);
+      setter(nextParams);
+      writeLocationSearch(nextParams, mode, explicitEntryKey);
+      setSnapshot(readCurrentQuerySnapshot());
+    },
+    []
+  );
 
-  return { params, setParams };
+  return {
+    params,
+    setParams,
+    pathname: snapshot.pathname,
+    entryKey: snapshot.entryKey,
+  };
 }
 
 export function useTableUrlState<TFilters extends TableFilterValues = Record<string, never>>(
@@ -76,103 +117,271 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   const filterParams = (options.filterParams ?? EMPTY_FILTER_PARAMS) as Partial<Record<keyof TFilters, string>>;
   const filterOptions = (options.filterOptions ?? EMPTY_FILTER_OPTIONS) as Partial<{ [K in keyof TFilters]: readonly TFilters[K][] }>;
   const pageSizeOptions = options.pageSizeOptions;
-  const historyMode = options.historyMode ?? 'push';
-  const { params, setParams } = useHashSearchState();
+  // Q2/Q3：查询、排序、翻页、重置默认 replace 当前历史项，不污染后退栈
+  const historyMode = options.historyMode ?? 'replace';
+  const { params, setParams, pathname, entryKey } = useHashSearchState();
+  // 响应式订阅当前账号 ID：换号/登出或首次身份确认后立即重算私密槽
+  const privacyUserId = useSyncExternalStore(
+    subscribeSearchPrivacyUserId,
+    getSearchPrivacyUserId,
+    getSearchPrivacyUserId
+  );
+  const [broadenedConfirmedForKey, setBroadenedConfirmedForKey] = useState<string | null>(null);
+  const [privateVersion, setPrivateVersion] = useState(0);
+
+  // Q7：若地址栏仍携带明文搜索词（如直接打开带参链接），首次进入即接管到本地私密槽并立即从 URL 剥离
+  useEffect(() => {
+    const current = readLocationParts();
+    const nextParams = new URLSearchParams(current.search);
+    const { stripped, hadKeyword } = stripPrivateSearchParams(nextParams, [searchParam]);
+    if (!hadKeyword) return;
+
+    const ensuredEntryKey = ensureCurrentHistoryEntryKey();
+    for (const item of stripped) {
+      savePrivateSearchKeyword(current.pathname, item.name, item.value, ensuredEntryKey, privacyUserId);
+      if (item.name !== searchParam) {
+        savePrivateSearchKeyword(current.pathname, searchParam, item.value, ensuredEntryKey, privacyUserId);
+      }
+    }
+    nextParams.set(HAS_SEARCH_MARKER_PARAM, HAS_SEARCH_MARKER_VALUE);
+    writeLocationSearch(nextParams, 'replace', ensuredEntryKey);
+    setPrivateVersion((v) => v + 1);
+  }, [params, pathname, privacyUserId, searchParam]);
+
+  const scopeSnapshotKey = `${privacyUserId ?? 'anon'}|${pathname}|${entryKey ?? 'none'}|${params.toString()}|${privateVersion}`;
 
   const state = useMemo(() => {
-    const page = normalizePositiveInteger(params.get(pageParam), defaultPage);
-    const pageSize = normalizePageSize(params.get(pageSizeParam), defaultPageSize, pageSizeOptions);
-    const search = params.get(searchParam) ?? defaultSearch;
+    void privateVersion;
+    const rawPage = params.get(pageParam);
+    const rawPageSize = params.get(pageSizeParam);
+    const page = normalizePositiveInteger(rawPage, defaultPage);
+    const { value: pageSize, invalid: invalidPageSize } = normalizePageSizeWithStatus(
+      rawPageSize,
+      defaultPageSize,
+      pageSizeOptions
+    );
+
+    let invalidFilter = false;
     const filters = Object.keys(defaultFilters).reduce<TFilters>((result, filterKey) => {
       const key = filterKey as keyof TFilters;
       const param = filterParams[key] || filterKey;
       const raw = params.get(param);
       const defaultValue = defaultFilters[key];
       const allowedValues = filterOptions[key];
-      const value = raw === null ? defaultValue : (raw as TFilters[typeof key]);
-      result[key] = allowedValues?.includes(value) ? value : defaultValue;
+      if (raw === null) {
+        result[key] = defaultValue;
+        return result;
+      }
+      const value = raw as TFilters[typeof key];
+      if (allowedValues && !allowedValues.includes(value)) {
+        invalidFilter = true;
+        result[key] = defaultValue;
+        return result;
+      }
+      result[key] = value;
       return result;
     }, { ...defaultFilters });
+
+    const transientPlaintext = readTransientPlaintext(params, searchParam);
+    const marked = hasSearchMarker(params);
+    const storedKeyword =
+      readPrivateSearchKeyword(pathname, searchParam, entryKey, privacyUserId) ??
+      readFallbackPrivateKeyword(pathname, searchParam, entryKey, privacyUserId);
+
+    let search = defaultSearch;
+    let missingSearchKeyword = false;
+
+    if (transientPlaintext !== null) {
+      search = transientPlaintext;
+    } else if (marked) {
+      if (storedKeyword && storedKeyword.trim()) {
+        search = storedKeyword;
+      } else {
+        search = defaultSearch;
+        missingSearchKeyword = true;
+      }
+    }
+
+    const queryScopeDegraded = invalidFilter || invalidPageSize;
 
     return {
       page,
       pageSize,
       search,
-      filters
+      filters,
+      missingSearchKeyword,
+      queryScopeDegraded,
     };
   }, [
     defaultFilters,
     defaultPage,
     defaultPageSize,
     defaultSearch,
+    entryKey,
     filterOptions,
     filterParams,
     pageParam,
     pageSizeOptions,
     pageSizeParam,
     params,
-    searchParam
+    pathname,
+    privacyUserId,
+    privateVersion,
+    searchParam,
   ]);
 
-  const writeState = useCallback((
-    nextState: typeof state,
-    mode: HistoryMode = historyMode
-  ) => {
-    setParams((nextParams) => {
-      setOptionalParam(nextParams, pageParam, String(nextState.page), String(defaultPage));
-      setOptionalParam(nextParams, pageSizeParam, String(nextState.pageSize), String(defaultPageSize));
-      setOptionalParam(nextParams, searchParam, nextState.search, defaultSearch);
+  const confirmedCurrent = broadenedConfirmedForKey === scopeSnapshotKey;
+  const missingSearchKeyword = state.missingSearchKeyword && !confirmedCurrent;
+  const queryScopeDegraded = state.queryScopeDegraded && !confirmedCurrent;
+  const scopeActionsPaused = missingSearchKeyword || queryScopeDegraded;
 
-      for (const filterKey of Object.keys(defaultFilters)) {
-        const key = filterKey as keyof TFilters;
-        const param = filterParams[key] || filterKey;
-        setOptionalParam(nextParams, param, nextState.filters[key], defaultFilters[key]);
+  const writeState = useCallback(
+    (
+      nextState: Pick<typeof state, 'page' | 'pageSize' | 'search' | 'filters'>,
+      mode: HistoryMode = historyMode
+    ) => {
+      const normalizedSearch = nextState.search.trim();
+      // H7：在写入历史之前先确定本次 entryKey 并写入 sessionStorage，消除 push/replace 后的瞬态缺词闪烁
+      const targetEntryKey =
+        mode === 'push' ? createHistoryEntryKey() : ensureCurrentHistoryEntryKey();
+
+      if (normalizedSearch && normalizedSearch !== defaultSearch) {
+        clearAllPrivateSearchSlotsForEntry(pathname, searchParam, targetEntryKey, privacyUserId);
+        savePrivateSearchKeyword(pathname, searchParam, nextState.search, targetEntryKey, privacyUserId);
+      } else {
+        clearAllPrivateSearchSlotsForEntry(pathname, searchParam, targetEntryKey, privacyUserId);
       }
-    }, mode);
+
+      setParams(
+        (nextParams) => {
+          stripPrivateSearchParams(nextParams, [searchParam]);
+          setOptionalParam(nextParams, pageParam, String(nextState.page), String(defaultPage));
+          setOptionalParam(nextParams, pageSizeParam, String(nextState.pageSize), String(defaultPageSize));
+
+          if (normalizedSearch && normalizedSearch !== defaultSearch) {
+            nextParams.set(HAS_SEARCH_MARKER_PARAM, HAS_SEARCH_MARKER_VALUE);
+          } else {
+            nextParams.delete(HAS_SEARCH_MARKER_PARAM);
+          }
+
+          for (const filterKey of Object.keys(defaultFilters)) {
+            const key = filterKey as keyof TFilters;
+            const param = filterParams[key] || filterKey;
+            setOptionalParam(nextParams, param, nextState.filters[key], defaultFilters[key]);
+          }
+        },
+        mode,
+        targetEntryKey
+      );
+
+      setBroadenedConfirmedForKey(null);
+      setPrivateVersion((v) => v + 1);
+    },
+    [
+      defaultFilters,
+      defaultPage,
+      defaultPageSize,
+      defaultSearch,
+      filterParams,
+      historyMode,
+      pageParam,
+      pageSizeParam,
+      pathname,
+      privacyUserId,
+      searchParam,
+      setParams,
+    ]
+  );
+
+  const confirmBroadenedScope = useCallback(() => {
+    const resolvedEntryKey = ensureCurrentHistoryEntryKey();
+    clearAllPrivateSearchSlotsForEntry(pathname, searchParam, resolvedEntryKey, privacyUserId);
+    setParams(
+      (nextParams) => {
+        stripPrivateSearchParams(nextParams, [searchParam]);
+        nextParams.delete(HAS_SEARCH_MARKER_PARAM);
+        if (state.queryScopeDegraded) {
+          setOptionalParam(nextParams, pageSizeParam, String(state.pageSize), String(defaultPageSize));
+          for (const filterKey of Object.keys(defaultFilters)) {
+            const key = filterKey as keyof TFilters;
+            const param = filterParams[key] || filterKey;
+            setOptionalParam(nextParams, param, state.filters[key], defaultFilters[key]);
+          }
+        }
+      },
+      'replace',
+      resolvedEntryKey
+    );
+    setBroadenedConfirmedForKey(scopeSnapshotKey);
+    setPrivateVersion((v) => v + 1);
   }, [
     defaultFilters,
-    defaultPage,
     defaultPageSize,
-    defaultSearch,
     filterParams,
-    historyMode,
-    pageParam,
     pageSizeParam,
+    pathname,
+    privacyUserId,
+    scopeSnapshotKey,
     searchParam,
-    setParams
+    setParams,
+    state.filters,
+    state.pageSize,
+    state.queryScopeDegraded,
   ]);
 
-  const setPage = useCallback((page: Updater<number>, mode?: HistoryMode) => {
-    const nextPage = normalizePositiveInteger(resolveUpdater(page, state.page), defaultPage);
-    writeState({ ...state, page: nextPage }, mode);
-  }, [defaultPage, state, writeState]);
+  const setPage = useCallback(
+    (page: Updater<number>, mode?: HistoryMode) => {
+      const nextPage = normalizePositiveInteger(resolveUpdater(page, state.page), defaultPage);
+      writeState({ ...state, page: nextPage }, mode);
+    },
+    [defaultPage, state, writeState]
+  );
 
-  const setPageSize = useCallback((pageSize: Updater<number>, mode?: HistoryMode) => {
-    const nextPageSize = normalizePageSize(resolveUpdater(pageSize, state.pageSize), defaultPageSize, pageSizeOptions);
-    writeState({ ...state, page: defaultPage, pageSize: nextPageSize }, mode);
-  }, [defaultPage, defaultPageSize, pageSizeOptions, state, writeState]);
+  const setPageSize = useCallback(
+    (pageSize: Updater<number>, mode?: HistoryMode) => {
+      const nextPageSize = normalizePageSizeWithStatus(
+        resolveUpdater(pageSize, state.pageSize),
+        defaultPageSize,
+        pageSizeOptions
+      ).value;
+      writeState({ ...state, page: defaultPage, pageSize: nextPageSize }, mode);
+    },
+    [defaultPage, defaultPageSize, pageSizeOptions, state, writeState]
+  );
 
-  const setSearch = useCallback((search: Updater<string>, mode?: HistoryMode) => {
-    const nextSearch = resolveUpdater(search, state.search);
-    writeState({ ...state, page: defaultPage, search: nextSearch }, mode);
-  }, [defaultPage, state, writeState]);
+  const setSearch = useCallback(
+    (search: Updater<string>, mode?: HistoryMode) => {
+      const nextSearch = resolveUpdater(search, state.search);
+      writeState({ ...state, page: defaultPage, search: nextSearch }, mode);
+    },
+    [defaultPage, state, writeState]
+  );
 
-  const setFilters = useCallback((filters: Updater<TFilters>, mode?: HistoryMode) => {
-    const nextFilters = resolveUpdater(filters, state.filters);
-    writeState({ ...state, page: defaultPage, filters: nextFilters }, mode);
-  }, [defaultPage, state, writeState]);
+  const setFilters = useCallback(
+    (filters: Updater<TFilters>, mode?: HistoryMode) => {
+      const nextFilters = resolveUpdater(filters, state.filters);
+      writeState({ ...state, page: defaultPage, filters: nextFilters }, mode);
+    },
+    [defaultPage, state, writeState]
+  );
 
-  const setFilter = useCallback(<K extends keyof TFilters>(key: K, value: Updater<TFilters[K]>, mode?: HistoryMode) => {
-    const nextValue = resolveUpdater(value, state.filters[key]);
-    writeState({
-      ...state,
-      page: defaultPage,
-      filters: {
-        ...state.filters,
-        [key]: nextValue
-      }
-    }, mode);
-  }, [defaultPage, state, writeState]);
+  const setFilter = useCallback(
+    <K extends keyof TFilters>(key: K, value: Updater<TFilters[K]>, mode?: HistoryMode) => {
+      const nextValue = resolveUpdater(value, state.filters[key]);
+      writeState(
+        {
+          ...state,
+          page: defaultPage,
+          filters: {
+            ...state.filters,
+            [key]: nextValue,
+          },
+        },
+        mode
+      );
+    },
+    [defaultPage, state, writeState]
+  );
 
   return {
     page: state.page,
@@ -183,41 +392,162 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     setSearch,
     filters: state.filters,
     setFilters,
-    setFilter
+    setFilter,
+    missingSearchKeyword,
+    queryScopeDegraded,
+    scopeActionsPaused,
+    confirmBroadenedScope,
   };
 }
 
-function currentHashSearch() {
-  if (typeof window === 'undefined') return '';
-  return readHashParts().search;
+function readTransientPlaintext(params: URLSearchParams, searchParam: string): string | null {
+  const direct = params.get(searchParam);
+  if (direct !== null && direct.trim()) return direct;
+  for (const name of PRIVATE_SEARCH_PARAM_NAMES) {
+    const val = params.get(name);
+    if (val !== null && val.trim()) return val;
+  }
+  return null;
 }
 
-function readHashParts() {
-  const rawHash = window.location.hash.startsWith('#')
-    ? window.location.hash.slice(1)
-    : window.location.hash;
-  const queryIndex = rawHash.indexOf('?');
-  const path = queryIndex >= 0 ? rawHash.slice(0, queryIndex) : rawHash;
-  const search = queryIndex >= 0 ? rawHash.slice(queryIndex + 1) : '';
+function clearAllPrivateSearchSlotsForEntry(
+  pathname: string,
+  primarySlot: string,
+  entryKey: string | null,
+  userId: number | null
+) {
+  clearPrivateSearchKeyword(pathname, primarySlot, entryKey, userId);
+  for (const candidate of PRIVATE_SEARCH_PARAM_NAMES) {
+    if (candidate === primarySlot) continue;
+    clearPrivateSearchKeyword(pathname, candidate, entryKey, userId);
+  }
+}
+
+function readFallbackPrivateKeyword(
+  pathname: string,
+  primarySlot: string,
+  entryKey: string | null,
+  userId: number | null
+): string | null {
+  for (const candidate of PRIVATE_SEARCH_PARAM_NAMES) {
+    if (candidate === primarySlot) continue;
+    const found = readPrivateSearchKeyword(pathname, candidate, entryKey, userId);
+    if (found && found.trim()) return found;
+  }
+  return null;
+}
+
+function readCurrentQuerySnapshot() {
+  if (typeof window === 'undefined') {
+    return { pathname: '/', search: '', entryKey: null as string | null };
+  }
+  const routerBridge = getAppRouterBridge();
+  if (routerBridge) {
+    const loc = routerBridge.history.location;
+    const rawSearch = loc.search.startsWith('?') ? loc.search.slice(1) : loc.search;
+    return {
+      pathname: loc.pathname || '/',
+      search: rawSearch,
+      entryKey: readHistoryEntryKeyFromState(loc.state) ?? readCurrentHistoryEntryKey(),
+    };
+  }
+  const parts = readLocationParts();
   return {
-    path: path || '/',
-    search
+    pathname: parts.pathname,
+    search: parts.search,
+    entryKey: readCurrentHistoryEntryKey(),
   };
 }
 
-function writeHashSearch(params: URLSearchParams, mode: HistoryMode) {
+function isLegacyHashMode() {
+  return window.location.pathname === '/' && window.location.hash.startsWith('#/');
+}
+
+function readLocationParts() {
+  const routerBridge = getAppRouterBridge();
+  if (routerBridge && !isLegacyHashMode()) {
+    const loc = routerBridge.history.location;
+    const rawSearch = loc.search.startsWith('?') ? loc.search.slice(1) : loc.search;
+    return {
+      pathname: loc.pathname || '/',
+      search: rawSearch,
+      legacyHash: false,
+    };
+  }
+  if (isLegacyHashMode()) {
+    const rawHash = window.location.hash.slice(1);
+    const queryIndex = rawHash.indexOf('?');
+    const hashPath = queryIndex >= 0 ? rawHash.slice(0, queryIndex) : rawHash;
+    const hashSearch = queryIndex >= 0 ? rawHash.slice(queryIndex + 1) : '';
+    return {
+      pathname: hashPath || '/',
+      search: hashSearch,
+      legacyHash: true,
+    };
+  }
+  const rawSearch = window.location.search.startsWith('?')
+    ? window.location.search.slice(1)
+    : window.location.search;
+  return {
+    pathname: window.location.pathname || '/',
+    search: rawSearch,
+    legacyHash: false,
+  };
+}
+
+function writeLocationSearch(params: URLSearchParams, mode: HistoryMode, explicitEntryKey?: string) {
   if (typeof window === 'undefined') return;
-  const { path } = readHashParts();
+  const parts = readLocationParts();
   const search = params.toString();
-  const nextHash = `${path || '/'}${search ? `?${search}` : ''}`;
-  const nextUrl = `${window.location.pathname}${window.location.search}#${nextHash}`;
-  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (nextUrl === currentUrl) return;
+
+  let nextUrl: string;
+  if (parts.legacyHash) {
+    const nextHash = `${parts.pathname || '/'}${search ? `?${search}` : ''}`;
+    nextUrl = `${window.location.pathname}${window.location.search}#${nextHash}`;
+  } else {
+    nextUrl = `${parts.pathname}${search ? `?${search}` : ''}${window.location.hash}`;
+  }
+
+  const routerBridge = getAppRouterBridge();
+  const currentUrl = routerBridge
+    ? routerBridge.history.location.href
+    : `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  // push 模式下若存在私密搜索标记 has_q=1，即使 URL 形态相同也需分配新历史项以隔离不同搜索词
+  if (nextUrl === currentUrl && !(mode === 'push' && hasSearchMarker(params))) return;
+
+  // H7：TanStack Router 激活时统一走 routerBridge.history，不绕过 history 破坏 __TSR_index
+  if (routerBridge && !parts.legacyHash) {
+    if (mode === 'push') {
+      const { state: pushedState } = nextPushedHistoryState(
+        routerBridge.history.location.state,
+        explicitEntryKey
+      );
+      routerBridge.history.push(nextUrl, pushedState, { ignoreBlocker: true });
+    } else {
+      const replacedState = preserveHistoryEntryKey(
+        routerBridge.history.location.state,
+        explicitEntryKey
+      );
+      routerBridge.history.replace(nextUrl, replacedState, { ignoreBlocker: true });
+    }
+    routerBridge.history.flush();
+    window.dispatchEvent(new Event(HASH_SEARCH_CHANGE_EVENT));
+    return;
+  }
+
+  const baseState =
+    window.history.state && typeof window.history.state === 'object'
+      ? { ...(window.history.state as Record<string, unknown>) }
+      : {};
+  const nextState =
+    mode === 'push'
+      ? nextPushedHistoryState(baseState, explicitEntryKey).state
+      : preserveHistoryEntryKey(baseState, explicitEntryKey);
 
   if (mode === 'replace') {
-    window.history.replaceState(window.history.state, document.title, nextUrl);
+    window.history.replaceState(nextState, document.title, nextUrl);
   } else {
-    window.history.pushState(window.history.state, document.title, nextUrl);
+    window.history.pushState(nextState, document.title, nextUrl);
   }
   window.dispatchEvent(new Event(HASH_SEARCH_CHANGE_EVENT));
 }
@@ -236,10 +566,22 @@ function normalizePositiveInteger(value: string | number | null | undefined, fal
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
-function normalizePageSize(value: string | number | null | undefined, fallback: number, options?: readonly number[]) {
-  const parsed = normalizePositiveInteger(value, fallback);
-  if (!options?.length) return parsed;
-  return options.includes(parsed) ? parsed : fallback;
+function normalizePageSizeWithStatus(
+  value: string | number | null | undefined,
+  fallback: number,
+  options?: readonly number[]
+): { value: number; invalid: boolean } {
+  if (value === null || value === undefined || value === '') {
+    return { value: fallback, invalid: false };
+  }
+  const parsed = typeof value === 'number' ? value : Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return { value: fallback, invalid: true };
+  }
+  const intVal = Math.floor(parsed);
+  if (!options?.length) return { value: intVal, invalid: false };
+  if (options.includes(intVal)) return { value: intVal, invalid: false };
+  return { value: fallback, invalid: true };
 }
 
 function resolveUpdater<T>(updater: Updater<T>, current: T) {

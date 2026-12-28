@@ -131,7 +131,7 @@ export function UserProfileDialog({ open, onClose, user }: { open: boolean; onCl
   const secondaryName = displaySubtitle(user);
 
   const bind = (provider: string) => {
-    const bindURL = `/api/oauth/${provider}/login?mode=bind&redirect=${encodeURIComponent('/#/dashboard')}`;
+    const bindURL = `/api/oauth/${provider}/login?mode=bind&redirect=${encodeURIComponent('/app/dashboard')}`;
     window.location.href = bindURL;
   };
 

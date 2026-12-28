@@ -9,6 +9,7 @@ import { useMutationFeedback } from '../hooks/useMutationFeedback';
 import { useHashSearchState } from '../hooks/useTableUrlState';
 import { relativeTime } from '../lib/display';
 import { queryKeys } from '../lib/queryKeys';
+import { normalizePathname } from '../lib/routeCatalog';
 import { useText } from '../locales';
 import '../styles/automation.css';
 
@@ -71,7 +72,12 @@ export function FeedbackPage() {
       setSubject('');
       setBody('');
       setComposerOpen(false);
-      if (window.location.hash.split('?')[0] !== '#/feedback') return;
+      if (
+        normalizePathname(window.location.pathname) !== '/app/feedback' &&
+        window.location.hash.split('?')[0] !== '#/feedback'
+      ) {
+        return;
+      }
       setParams((search) => {
         search.delete('status');
         search.delete('page');

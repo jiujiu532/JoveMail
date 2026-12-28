@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import type { PluginOption } from 'vite';
+import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { visualizer } from 'rollup-plugin-visualizer';
@@ -15,6 +16,15 @@ function manualVendorChunks(id: string) {
 
   if (!pkg) return undefined;
   if (pkg === 'react' || pkg === 'react-dom' || pkg === 'scheduler') return 'vendor-react';
+  if (
+    pkg === '@tanstack/react-router' ||
+    pkg === '@tanstack/router-core' ||
+    pkg === '@tanstack/history' ||
+    pkg === '@tanstack/react-store' ||
+    pkg === '@tanstack/store'
+  ) {
+    return 'vendor-router';
+  }
   if (pkg.startsWith('@tanstack/')) return 'vendor-query';
 
   if (
@@ -74,6 +84,12 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
+      tanstackRouter({
+        target: 'react',
+        autoCodeSplitting: false,
+        routesDirectory: './src/routes',
+        generatedRouteTree: './src/routeTree.gen.ts'
+      }),
       react(),
       tailwindcss(),
       canonicalURLPlugin(canonicalURL),

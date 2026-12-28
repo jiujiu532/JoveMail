@@ -76,6 +76,7 @@ func spaRobotsDisallowLines() []string {
 		"Disallow: /login",
 		"Disallow: /register",
 		"Disallow: /install",
+		"Disallow: /app",
 		"Disallow: /dashboard",
 		"Disallow: /inbox",
 		"Disallow: /domain-management",

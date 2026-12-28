@@ -108,7 +108,8 @@ describe('ConsoleHubHeader', () => {
     expect(list.querySelectorAll('[role="tab"]')).toHaveLength(4);
     expect(tab('admin-dns').getAttribute('aria-selected')).toBe('true');
     act(() => tab('dns-providers').click());
-    expect(window.location.hash).toBe('#/dns-providers');
+    expect(window.location.pathname).toBe('/admin/dns-providers');
+    expect(window.location.hash).toBe('');
     expect(oldPanel.isConnected).toBe(false);
     expect(list.isConnected).toBe(true);
     expect(heading().textContent).toBe(pageTitle('dns-providers', text));
@@ -146,9 +147,9 @@ describe('ConsoleHubHeader', () => {
   });
 
   it.each([
-    ['admin-dns', 'dns-providers'],
-    ['admin-oauth', 'announcements'],
-  ] as const)('preserves the %s draft and focus when navigation is declined', (from, to) => {
+    ['admin-dns', 'dns-providers', '/admin/dns-providers'],
+    ['admin-oauth', 'announcements', '/admin/announcements'],
+  ] as const)('preserves the %s draft and focus when navigation is declined', (from, to, expectedPath) => {
     const confirm = vi
       .spyOn(window, 'confirm')
       .mockReturnValueOnce(false)
@@ -163,7 +164,8 @@ describe('ConsoleHubHeader', () => {
     expect(panel().querySelector('input')).toBe(input);
     expect(input.value).toBe('changed');
     act(() => tab(to).click());
-    expect(window.location.hash).toBe(`#/${to}`);
+    expect(window.location.pathname).toBe(expectedPath);
+    expect(window.location.hash).toBe('');
     expect(input.isConnected).toBe(false);
     expect(confirm).toHaveBeenCalledTimes(2);
   });

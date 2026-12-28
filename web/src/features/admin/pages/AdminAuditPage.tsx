@@ -8,7 +8,7 @@ import { currentText, useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, DataTableViewOptions, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { DataTable, DataTableViewOptions, IconButton, InfoTip, PaginationControls, SearchScopeNotice, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import '../../../styles/automation.css';
@@ -113,7 +113,10 @@ export function AdminAuditLog() {
     setSearch: setAuditSearch,
     filters: auditFilters,
     setFilters: setAuditFilters,
-    setFilter: setAuditFilter
+    setFilter: setAuditFilter,
+    missingSearchKeyword: auditMissingSearchKeyword,
+    queryScopeDegraded: auditQueryScopeDegraded,
+    confirmBroadenedScope: confirmAuditBroadenedScope
   } = useTableUrlState<AuditLogFilters>({
     defaultPageSize: 20,
     defaultSearch: '',
@@ -301,6 +304,11 @@ export function AdminAuditLog() {
           </div>
         </div>
       </div>
+      <SearchScopeNotice
+        missingSearchKeyword={auditMissingSearchKeyword}
+        queryScopeDegraded={auditQueryScopeDegraded}
+        onConfirmBroadenedScope={confirmAuditBroadenedScope}
+      />
       <div className="console-list-table-box">
         <DataTable
           ariaLabel={text.admin.auditLogs.title}

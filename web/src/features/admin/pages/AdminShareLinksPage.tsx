@@ -10,7 +10,7 @@ import { runDeleteRowsEffect } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { BulkActionDock, ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SelectDropdown } from '../../../components/shared';
+import { BulkActionDock, ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SearchScopeNotice, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { queryErrorMessage } from '../utils/adminFormatting';
@@ -217,13 +217,17 @@ export function AdminShareLinksPanel() {
 
   const isBulkBusy = bulkRevoke.isPending || bulkDelete.isPending;
 
+  const scopeActionsPaused = shareUrlState.scopeActionsPaused;
+  const isBulkDisabled = isBulkBusy || scopeActionsPaused;
+
   const toggleSelectAll = useCallback(() => {
+    if (scopeActionsPaused) return;
     if (allVisibleSelected) {
       setSelectedIds([]);
       return;
     }
     setSelectedIds(list.map((link) => link.id));
-  }, [allVisibleSelected, list]);
+  }, [allVisibleSelected, list, scopeActionsPaused]);
 
   const toggleSelectRow = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -243,7 +247,7 @@ export function AdminShareLinksPanel() {
             ref={(input) => {
               if (input) input.indeterminate = someVisibleSelected;
             }}
-            disabled={list.length === 0 || isBulkBusy}
+            disabled={list.length === 0 || isBulkDisabled}
             onChange={toggleSelectAll}
             aria-label={isZh ? '全选本页分享链接' : 'Select all share links on this page'}
           />
@@ -259,7 +263,7 @@ export function AdminShareLinksPanel() {
     { key: 'accesses', header: text.shareLinks.accesses, align: 'right', width: '4.8rem', mobilePriority: 3 },
     { key: 'last', header: text.shareLinks.lastAccessed, width: '6.5rem', mobilePriority: 4 },
     { key: 'actions', role: 'actions', header: text.shareLinks.actions, align: 'right', width: '7.2rem', hideable: false }
-  ], [allVisibleSelected, isBulkBusy, isZh, list.length, someVisibleSelected, text, toggleSelectAll]);
+  ], [allVisibleSelected, isBulkDisabled, isZh, list.length, someVisibleSelected, text, toggleSelectAll]);
 
   const revoke = useMutation({
     mutationFn: (link: AdminShareLinkDTO) => postJSON<AdminShareLinkDTO>(`/api/admin/share-links/${link.id}/revoke`, {}),
@@ -297,6 +301,11 @@ export function AdminShareLinksPanel() {
   return (
     <>
       <div className="admin-ledger-stack" id="admin-share-links">
+        <SearchScopeNotice
+          missingSearchKeyword={shareUrlState.missingSearchKeyword}
+          queryScopeDegraded={shareUrlState.queryScopeDegraded}
+          onConfirmBroadenedScope={shareUrlState.confirmBroadenedScope}
+        />
         <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.admin.shareLinks.title}>
           <div className="console-list-toolbar-row">
             <div className="console-list-toolbar-left">
@@ -487,12 +496,12 @@ export function AdminShareLinksPanel() {
         count={selectedLinks.length}
         onClear={() => setSelectedIds([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
-        disabled={isBulkBusy}
+        disabled={isBulkDisabled}
       >
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={isBulkBusy || selectedRevocableLinks.length === 0}
+          disabled={isBulkDisabled || selectedRevocableLinks.length === 0}
           title={selectedRevocableLinks.length === 0 ? (isZh ? '当前所选分享链接均已吊销' : 'All selected share links are already revoked') : undefined}
           onClick={() => setBulkRevokeOpen(true)}
         >
@@ -512,7 +521,7 @@ export function AdminShareLinksPanel() {
         <button
           type="button"
           className="bulk-dock-btn is-danger"
-          disabled={isBulkBusy}
+          disabled={isBulkDisabled}
           onClick={() => setBulkDeleteOpen(true)}
         >
           {bulkDelete.isPending

@@ -1,3 +1,11 @@
+import { resolveLegacyLocation, resolveShareLocation } from './legacyRouteAdapter';
+import {
+  isKnownStandardPathname,
+  isValidSingleSegmentParam,
+  normalizePathname,
+} from './routeCatalog';
+import { navigateViaRouter } from './routerBridge';
+
 export type PublicNavId = 'home' | 'pricing' | 'docs' | 'faq' | 'blog' | 'stats';
 
 export const PUBLIC_NAV_ITEMS: Array<{ id: PublicNavId; href: string }> = [
@@ -9,10 +17,10 @@ export const PUBLIC_NAV_ITEMS: Array<{ id: PublicNavId; href: string }> = [
   { id: 'stats', href: '/stats' }
 ];
 
-/** pushState 不会触发 popstate，App 靠这个事件同步 pathname 路由。 */
+/** 兼容事件：通知订阅方（如测试或旧监听器）pathname 已切换。 */
 export const PUBLIC_NAV_EVENT = 'jovemail:public-nav';
 
-/** pushState 改 hash 也不会触发 hashchange；目录高亮靠这个事件同步。 */
+/** pushState 改 hash 不会触发 hashchange；目录高亮靠这个事件同步。 */
 export const PUBLIC_HASH_EVENT = 'jovemail:public-hash';
 
 const PUBLIC_SPA_PATHS = new Set([
@@ -26,34 +34,32 @@ const PUBLIC_SPA_PATHS = new Set([
   '/terms',
   '/privacy',
   '/login',
-  '/register'
+  '/register',
+  '/install'
 ]);
 
 export function isPublicSpaPath(path: string): boolean {
-  const normalized = path.replace(/\/+$/, '') || '/';
+  const normalized = normalizePathname(path);
   if (PUBLIC_SPA_PATHS.has(normalized)) return true;
-  return /^\/blog\/[^/]+$/.test(normalized);
+  const blogMatch = normalized.match(/^\/blog\/([^/]+)$/);
+  return Boolean(blogMatch && isValidSingleSegmentParam(blogMatch[1]));
 }
 
 export function sharedTokenFromLocation(routeKey: string) {
   if (typeof window === 'undefined') return '';
-  const [pathAndSearch, hash = ''] = routeKey.split('#');
-  const pathOnly = pathAndSearch.split('?')[0];
-  const hashMatch = (`#${hash}`).match(/^#\/share\/([^?]+)/);
-  const pathMatch = pathOnly.match(/^\/share\/([^/?]+)/);
-  const raw = hashMatch?.[1] || pathMatch?.[1] || '';
-  if (!raw) return '';
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
+  const url = new URL(routeKey, window.location.origin);
+  const resolved = resolveShareLocation({
+    pathname: url.pathname,
+    search: url.search,
+    hash: url.hash
+  });
+  return resolved.kind === 'valid' ? resolved.token : '';
 }
 
 export function authRouteFromLocation(routeKey: string): 'login' | 'register' | null {
   if (typeof window === 'undefined') return null;
   const [pathAndSearch, hash = ''] = routeKey.split('#');
-  const pathOnly = pathAndSearch.split('?')[0].replace(/\/+$/, '') || '/';
+  const pathOnly = normalizePathname(pathAndSearch.split('?')[0]);
   const hashPath = (`#${hash}`).split('?')[0];
   if (pathOnly === '/login') return 'login';
   if (pathOnly === '/register') return 'register';
@@ -65,7 +71,7 @@ export function authRouteFromLocation(routeKey: string): 'login' | 'register' | 
 export function legalRouteFromLocation(routeKey: string): 'terms' | 'privacy' | null {
   if (typeof window === 'undefined') return null;
   const [pathAndSearch, hash = ''] = routeKey.split('#');
-  const pathOnly = pathAndSearch.split('?')[0].replace(/\/+$/, '') || '/';
+  const pathOnly = normalizePathname(pathAndSearch.split('?')[0]);
   const hashPath = (`#${hash}`).split('?')[0];
   if (pathOnly === '/terms' || hashPath === '#/terms') return 'terms';
   if (pathOnly === '/privacy' || hashPath === '#/privacy') return 'privacy';
@@ -80,7 +86,7 @@ export type PublicRoute = {
 export function publicRouteFromLocation(routeKey: string): PublicRoute | null {
   if (typeof window === 'undefined') return null;
   const [pathAndSearch, hash = ''] = routeKey.split('#');
-  const pathOnly = pathAndSearch.split('?')[0].replace(/\/+$/, '') || '/';
+  const pathOnly = normalizePathname(pathAndSearch.split('?')[0]);
   const hashPath = (`#${hash}`).split('?')[0].replace(/\/+$/, '') || '#';
   // hash 别名只在站点根生效，避免 /login#/faq 盖过登录页。
   const hashAlias = pathOnly === '/';
@@ -94,7 +100,7 @@ export function publicRouteFromLocation(routeKey: string): PublicRoute | null {
   const pathBlog = pathOnly.match(/^\/blog\/([^/]+)$/);
   const hashBlog = hashAlias ? hashPath.match(/^#\/blog\/([^/]+)$/) : null;
   const rawSlug = pathBlog?.[1] || hashBlog?.[1];
-  if (rawSlug) {
+  if (rawSlug && isValidSingleSegmentParam(rawSlug)) {
     try {
       return { kind: 'blog-article', slug: decodeURIComponent(rawSlug) };
     } catch {
@@ -106,11 +112,14 @@ export function publicRouteFromLocation(routeKey: string): PublicRoute | null {
   return null;
 }
 
-// 与 App 共用路由判定，公开目录锚点和旧分享地址不交给控制台纠正。
+// 与路由系统共用判定，公开目录锚点和分享地址不交给控制台纠正。
 export function isPublicLocation({ pathname, search, hash }: Pick<Location, 'pathname' | 'search' | 'hash'>) {
   const route = pathname + search + hash;
-  return Boolean(sharedTokenFromLocation(route) || legalRouteFromLocation(route) || publicRouteFromLocation(route)) ||
-    hash === '#home-main' || hash === '#auth-panel';
+  return (
+    Boolean(sharedTokenFromLocation(route) || legalRouteFromLocation(route) || publicRouteFromLocation(route)) ||
+    hash === '#home-main' ||
+    hash === '#auth-panel'
+  );
 }
 
 export function requestPageChange(target: string) {
@@ -123,7 +132,7 @@ function currentLocationKey() {
 
 export function hashTargetId(hash: string): string {
   const raw = hash.replace(/^#/, '');
-  // `#/pricing` 这类是应用路由，不是 FAQ/文档目录 id。
+  // `#/pricing` 这类是旧应用路由，不是 FAQ/文档目录 id。
   if (!raw || raw.startsWith('/')) return '';
   try {
     return decodeURIComponent(raw);
@@ -145,8 +154,24 @@ function notifyHash() {
   window.dispatchEvent(new Event(PUBLIC_HASH_EVENT));
 }
 
-export function navigatePublic(href: string, options?: { sessionEnded: boolean }) {
-  const url = new URL(href, window.location.origin);
+export function navigatePublic(href: string, options?: { sessionEnded?: boolean; replace?: boolean }) {
+  const rawUrl = new URL(href, window.location.origin);
+  // 若入参是旧 `/home` 或旧控制台 Hash（如 `/#/pricing`、`/login#/billing`），前置规范化到标准路径
+  let resolvedHref = `${rawUrl.pathname}${rawUrl.search}${rawUrl.hash}`;
+  if (normalizePathname(rawUrl.pathname) === '/home') {
+    const cleanHash = rawUrl.hash && !rawUrl.hash.startsWith('#/') ? rawUrl.hash : '';
+    resolvedHref = `/${rawUrl.search}${cleanHash}`;
+  } else if (rawUrl.hash.startsWith('#/')) {
+    const legacy = resolveLegacyLocation(
+      { pathname: rawUrl.pathname, search: rawUrl.search, hash: rawUrl.hash },
+      { absorbSearchToStorage: true }
+    );
+    if (legacy.kind === 'normalize') {
+      resolvedHref = legacy.href;
+    }
+  }
+
+  const url = new URL(resolvedHref, window.location.origin);
   const next = `${url.pathname}${url.search}${url.hash}`;
   const current = currentLocationKey();
   const prevHash = window.location.hash;
@@ -164,8 +189,7 @@ export function navigatePublic(href: string, options?: { sessionEnded: boolean }
   }
 
   if (!options?.sessionEnded && !requestPageChange(next)) return false;
-  // 新记录不能复用前一项的位置，否则取消后退时无法恢复原草稿页。
-  window.history.pushState({ ...window.history.state, jovemailPosition: undefined }, '', next);
+  navigateViaRouter(next, { replace: options?.replace, ignoreBlocker: true });
 
   if (samePath && !crossesAppHash) {
     scrollToHash(url.hash);
@@ -199,7 +223,10 @@ export function handlePublicSpaClick(event: MouseEvent): boolean {
     return false;
   }
   if (anchor.origin !== window.location.origin) return false;
-  if (!isPublicSpaPath(anchor.pathname)) return false;
+  const isRootLegacyHashLink = anchor.pathname === '/' && anchor.hash.startsWith('#/');
+  if (!isPublicSpaPath(anchor.pathname) && !isKnownStandardPathname(anchor.pathname) && !isRootLegacyHashLink) {
+    return false;
+  }
   event.preventDefault();
   navigatePublic(`${anchor.pathname}${anchor.search}${anchor.hash}`);
   return true;

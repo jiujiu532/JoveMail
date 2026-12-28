@@ -114,9 +114,11 @@ describe('feedback navigation', () => {
   });
 
   it.each([
-    ['FEEDBACK_REPLY', 7, 'feedback'], ['FEEDBACK_CLOSED', 7, 'feedback'],
-    ['FEEDBACK_NEW', undefined, 'admin-feedback'], ['FEEDBACK_REPLY', undefined, 'admin-feedback']
-  ] as const)('takes %s for recipient %s to the list without guessing by subject', async (type, userId, target) => {
+    ['FEEDBACK_REPLY', 7, 'feedback', '/app/feedback'],
+    ['FEEDBACK_CLOSED', 7, 'feedback', '/app/feedback'],
+    ['FEEDBACK_NEW', undefined, 'admin-feedback', '/admin/feedback'],
+    ['FEEDBACK_REPLY', undefined, 'admin-feedback', '/admin/feedback'],
+  ] as const)('takes %s for recipient %s to the list without guessing by subject', async (type, userId, target, expectedPath) => {
     window.history.replaceState(null, '', '/#/admin-dns');
     useAppStore.setState({ page: 'admin-dns' });
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
@@ -132,7 +134,8 @@ describe('feedback navigation', () => {
     await click('button.notification-item');
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(useAppStore.getState().page).toBe(target);
-    expect(window.location.hash).toBe('#/' + target);
+    expect(window.location.pathname).toBe(expectedPath);
+    expect(window.location.hash).toBe('');
     expect(requests).toContain('/api/notifications/17/read');
     expect(requests.some(url => url.includes('/tickets/'))).toBe(false);
   });

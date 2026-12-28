@@ -6,9 +6,11 @@ import App from './App';
 import { createAppQueryClient } from './lib/queryClient';
 import { initMonitoring } from './lib/monitoring';
 import { startWebVitals } from './lib/webVitals';
+import { createAppRouter } from './router';
 import './styles/index.css';
 
 const queryClient = createAppQueryClient();
+const router = createAppRouter();
 
 // Kick off monitoring as early as possible; vitals start after setup settles.
 void initMonitoring().finally(() => {
@@ -18,7 +20,7 @@ void initMonitoring().finally(() => {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <App router={router} />
       <AppToaster />
     </QueryClientProvider>
   </StrictMode>,

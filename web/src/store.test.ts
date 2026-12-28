@@ -94,24 +94,33 @@ describe('public routes and console history', () => {
     window.history.back();
     await vi.waitFor(() => expect(window.location.pathname + window.location.hash).toBe('/faq#getting-started'));
     window.history.forward();
-    await vi.waitFor(() => expect(window.location.hash).toBe('#/orders'));
+    await vi.waitFor(() => expect(window.location.pathname).toBe('/app/billing'));
+    expect(window.location.hash).toBe('');
     expect(state().page).toBe('billing');
     expect(toastInfo).not.toHaveBeenCalled();
   });
 });
 
 describe('console mode history', () => {
-  it.each(['users', 'announcements', 'admin-oauth', 'dns-providers', 'admin-dns'] as const)(
-    'remembers a direct admin entry at %s without changing the workspace default', async (page) => {
+  it.each([
+    ['users', '/admin/users'],
+    ['announcements', '/admin/announcements'],
+    ['admin-oauth', '/admin/settings/oauth'],
+    ['dns-providers', '/admin/dns-providers'],
+    ['admin-dns', '/admin/domains/inspections'],
+  ] as const)(
+    'remembers a direct admin entry at %s without changing the workspace default', async (page, expectedPath) => {
       window.history.replaceState(null, '', `#/${page}`);
       const { useAppStore } = await importFreshStore();
       const { switchConsoleMode } = useAppStore.getState();
 
       expect(useAppStore.getState()).toMatchObject({ page, lastAdminPage: page, lastWorkspacePage: 'dashboard' });
       switchConsoleMode('workspace');
-      expect(window.location.hash).toBe('#/dashboard');
+      expect(window.location.pathname).toBe('/app/dashboard');
+      expect(window.location.hash).toBe('');
       switchConsoleMode('admin');
-      expect(window.location.hash).toBe(`#/${page}`);
+      expect(window.location.pathname).toBe(expectedPath);
+      expect(window.location.hash).toBe('');
     }
   );
 
@@ -121,24 +130,28 @@ describe('console mode history', () => {
     const { switchConsoleMode, setPage } = useAppStore.getState();
     expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
     switchConsoleMode('admin');
-    expect(window.location.hash).toBe('#/admin-overview');
+    expect(window.location.pathname).toBe('/admin/overview');
+    expect(window.location.hash).toBe('');
     setPage('admin-plans');
     switchConsoleMode('workspace');
-    expect(window.location.hash).toBe('#/billing');
+    expect(window.location.pathname).toBe('/app/billing');
+    expect(window.location.hash).toBe('');
     setPage('redeem');
     switchConsoleMode('admin');
-    expect(window.location.hash).toBe('#/admin-plans');
+    expect(window.location.pathname).toBe('/admin/billing/plans');
+    expect(window.location.hash).toBe('');
 
-    window.history.replaceState(null, '', '#/admin?tab=dns');
+    window.history.replaceState(null, '', '/#/admin?tab=dns');
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     expect(useAppStore.getState()).toMatchObject({
       page: 'admin-dns', lastWorkspacePage: 'redeem', lastAdminPage: 'admin-dns'
     });
-    window.history.replaceState(null, '', '#/domains');
+    window.history.replaceState(null, '', '/#/domains');
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     expect(useAppStore.getState().lastWorkspacePage).toBe('domain-management');
     switchConsoleMode('admin');
-    expect(window.location.hash).toBe('#/admin-dns');
+    expect(window.location.pathname).toBe('/admin/domains/inspections');
+    expect(window.location.hash).toBe('');
   });
 
   it('tracks back and forward navigation without driving a second hash change', async () => {
@@ -161,9 +174,11 @@ describe('console mode history', () => {
     logout();
     expect(useAppStore.getState()).toMatchObject({ lastWorkspacePage: 'dashboard', lastAdminPage: 'admin-overview' });
     switchConsoleMode('workspace');
-    expect(window.location.hash).toBe('#/dashboard');
+    expect(window.location.pathname).toBe('/app/dashboard');
+    expect(window.location.hash).toBe('');
     switchConsoleMode('admin');
-    expect(window.location.hash).toBe('#/admin-overview');
+    expect(window.location.pathname).toBe('/admin/overview');
+    expect(window.location.hash).toBe('');
     expect(localStorage.length).toBe(0);
   });
 });
@@ -207,13 +222,14 @@ describe('page hash routing for mailbox modules', () => {
     expect(resolvePageFromHash(hash)).toEqual({ page: 'dashboard', unknown: true });
   });
 
-  it('rewrites an unknown hash to #/dashboard and toasts in zh-CN', async () => {
+  it('rewrites an unknown hash to /app/dashboard and toasts in zh-CN', async () => {
     window.location.hash = '#/not-a-page';
     const { pageFromHash, useAppStore } = await importFreshStore();
 
     expect(pageFromHash()).toBe('dashboard');
     expect(useAppStore.getState().page).toBe('dashboard');
-    expect(window.location.hash).toBe('#/dashboard');
+    expect(window.location.pathname).toBe('/app/dashboard');
+    expect(window.location.hash).toBe('');
     expect(toastInfo).toHaveBeenCalledTimes(1);
     expect(toastInfo).toHaveBeenCalledWith(zhCN.common.unknownPage);
   });
@@ -223,7 +239,8 @@ describe('page hash routing for mailbox modules', () => {
     window.location.hash = '#/not-a-page';
     await importFreshStore();
 
-    expect(window.location.hash).toBe('#/dashboard');
+    expect(window.location.pathname).toBe('/app/dashboard');
+    expect(window.location.hash).toBe('');
     expect(toastInfo).toHaveBeenCalledTimes(1);
     expect(toastInfo).toHaveBeenCalledWith(enUS.common.unknownPage);
   });
@@ -247,7 +264,8 @@ describe('page hash routing for mailbox modules', () => {
     window.dispatchEvent(new HashChangeEvent('hashchange'));
 
     expect(useAppStore.getState().page).toBe('dashboard');
-    expect(window.location.hash).toBe('#/dashboard');
+    expect(window.location.pathname).toBe('/app/dashboard');
+    expect(window.location.hash).toBe('');
     expect(toastInfo).toHaveBeenCalledTimes(1);
     expect(toastInfo).toHaveBeenCalledWith(zhCN.common.unknownPage);
   });

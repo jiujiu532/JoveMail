@@ -8,7 +8,7 @@ import { notifySuccess, runDeleteRowsEffect } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { BulkActionDock, ConfirmModal, DataTable, DataTableViewOptions, IconButton, InfoTip, PaginationControls, SegmentedTabs, SelectDropdown } from '../../../components/shared';
+import { BulkActionDock, ConfirmModal, DataTable, DataTableViewOptions, IconButton, InfoTip, PaginationControls, SearchScopeNotice, SegmentedTabs, SelectDropdown } from '../../../components/shared';
 import type { DataTableColumn } from '../../../components/shared';
 import { Button } from '../../../components/ui';
 import type { AdminDomainHealth } from '../../../types';
@@ -297,14 +297,17 @@ export function AdminDomainsPage() {
   });
 
   const isBulkBusy = bulkRecheck.isPending || bulkUpdateMode.isPending || bulkDeleteDomains.isPending;
+  const scopeActionsPaused = domainHealthUrlState.scopeActionsPaused;
+  const isBulkDisabled = isBulkBusy || scopeActionsPaused;
 
   const toggleSelectAll = useCallback(() => {
+    if (scopeActionsPaused) return;
     if (allVisibleSelected) {
       setSelectedIds([]);
       return;
     }
     setSelectedIds(healthItems.map((domain) => domain.id));
-  }, [allVisibleSelected, healthItems]);
+  }, [allVisibleSelected, healthItems, scopeActionsPaused]);
 
   const toggleSelectRow = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -324,7 +327,7 @@ export function AdminDomainsPage() {
             ref={(input) => {
               if (input) input.indeterminate = someVisibleSelected;
             }}
-            disabled={healthItems.length === 0 || isBulkBusy}
+            disabled={healthItems.length === 0 || isBulkDisabled}
             onChange={toggleSelectAll}
             aria-label={isZh ? '全选本页域名' : 'Select all domains on this page'}
           />
@@ -339,7 +342,7 @@ export function AdminDomainsPage() {
     { key: 'mailboxes', header: text.admin.domainHealth.colMailboxes, align: 'right', width: '4.5rem', mobilePriority: 2 },
     { key: 'messages', header: text.admin.domainHealth.colMessages, align: 'right', width: '4.5rem', mobilePriority: 2 },
     { key: 'actions', role: 'actions', header: text.admin.domainHealth.colActions, align: 'right', minWidth: '11rem', hideable: false }
-  ], [allVisibleSelected, healthItems.length, isBulkBusy, isZh, someVisibleSelected, text, toggleSelectAll]);
+  ], [allVisibleSelected, healthItems.length, isBulkDisabled, isZh, someVisibleSelected, text, toggleSelectAll]);
 
   const totalDomainsCount = stats.data?.total_domains ?? healthPage?.total ?? healthItems.length;
   const healthyDomainsCount = stats.data?.verified_domains ?? healthItems.filter((domain) => domain.severity === 'ok').length;
@@ -389,6 +392,11 @@ export function AdminDomainsPage() {
   return (
     <AdminPageFrame title={text.page['admin-domains']}>
       <div className="admin-ledger-stack" id="admin-domain-health">
+        <SearchScopeNotice
+          missingSearchKeyword={domainHealthUrlState.missingSearchKeyword}
+          queryScopeDegraded={domainHealthUrlState.queryScopeDegraded}
+          onConfirmBroadenedScope={domainHealthUrlState.confirmBroadenedScope}
+        />
         <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.admin.domainHealth.title}>
           <div className="console-list-toolbar-row">
             <div className="console-list-toolbar-left">
@@ -653,12 +661,12 @@ export function AdminDomainsPage() {
         count={selectedDomains.length}
         onClear={() => setSelectedIds([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
-        disabled={isBulkBusy}
+        disabled={isBulkDisabled}
       >
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={isBulkBusy}
+          disabled={isBulkDisabled}
           onClick={(event) => {
             feedbackOriginRef.current = event.currentTarget;
             bulkRecheck.mutate(selectedDomains);
@@ -670,7 +678,7 @@ export function AdminDomainsPage() {
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={isBulkBusy || selectedPrivateDomains.length === 0}
+          disabled={isBulkDisabled || selectedPrivateDomains.length === 0}
           title={selectedPrivateDomains.length === 0 ? (isZh ? '当前所选域名均已公开' : 'All selected domains are already public') : undefined}
           onClick={(event) => {
             feedbackOriginRef.current = event.currentTarget;
@@ -691,7 +699,7 @@ export function AdminDomainsPage() {
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={isBulkBusy || selectedPublicDomains.length === 0}
+          disabled={isBulkDisabled || selectedPublicDomains.length === 0}
           title={selectedPublicDomains.length === 0 ? (isZh ? '当前所选域名均已私有' : 'All selected domains are already private') : undefined}
           onClick={(event) => {
             feedbackOriginRef.current = event.currentTarget;
@@ -712,7 +720,7 @@ export function AdminDomainsPage() {
         <button
           type="button"
           className="bulk-dock-btn is-danger"
-          disabled={isBulkBusy}
+          disabled={isBulkDisabled}
           onClick={(event) => {
             feedbackOriginRef.current = event.currentTarget;
             setBulkDeleteOpen(true);

@@ -90,7 +90,7 @@ export function Topbar({
     },
     onSuccess: () => {
       clearUserSession(queryClient);
-      navigatePublic('/home', { sessionEnded: true });
+      navigatePublic('/', { sessionEnded: true });
     }
   });
 
@@ -318,7 +318,7 @@ export function Topbar({
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    if (!navigatePublic('/home')) return;
+                    if (!navigatePublic('/')) return;
                     setAccountOpen(false);
                     clearPendingGetRequests();
                   }}
@@ -333,7 +333,7 @@ export function Topbar({
                   role="menuitem"
                   disabled={logout.isPending}
                   onClick={() => {
-                    if (requestPageChange('/home')) logout.mutate();
+                    if (requestPageChange('/')) logout.mutate();
                   }}
                 >
                   <LogOut size={15} />

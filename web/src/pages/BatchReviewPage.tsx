@@ -8,6 +8,7 @@ import { DraftForm } from '../features/batch-review/DraftForm';
 import { TaskDetail } from '../features/batch-review/TaskDetail';
 import type { Mode, Task } from '../features/batch-review/types';
 import { useReviewText } from '../features/batch-review/useReviewText';
+import { getAppRouterBridge, navigateViaRouter } from '../lib/routerBridge';
 import '../styles/automation.css';
 
 type Props = { userId: number; initialEmails?: string[] };
@@ -31,6 +32,20 @@ function Workspace({ userId, initialEmails }: Props) {
     initialEmails?.length ? { type: 'new', emails: initialEmails } : { type: 'list' }
   );
   const back = () => setView({ type: 'list' });
+  const handleOpen = (next: View) => {
+    // 挂在 TanStack Router 宿主下时直接走标准对象子页 D01/D02，未挂路由器时保持本地视图回退兼容既有单测
+    if (getAppRouterBridge()) {
+      if (next.type === 'new') {
+        navigateViaRouter('/app/batch-review/new');
+        return;
+      }
+      if (next.type === 'task') {
+        navigateViaRouter(`/app/batch-review/${next.id}`);
+        return;
+      }
+    }
+    setView(next);
+  };
   return (
     <div className="grid min-w-0 content-start gap-4 text-sm [overflow-wrap:anywhere]">
       <PageHeader
@@ -40,7 +55,7 @@ function Workspace({ userId, initialEmails }: Props) {
           'Review existing domain mailboxes address by address. Tasks continue when you leave.'
         )}
       />
-      {view.type === 'list' && <TaskList userId={userId} onOpen={setView} />}
+      {view.type === 'list' && <TaskList userId={userId} onOpen={handleOpen} />}
       {view.type === 'new' && (
         <DraftForm
           userId={userId}
