@@ -13,10 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"jovemail/internal/billing"
 	appdb "jovemail/internal/db"
 	"jovemail/internal/domainpool"
 	"jovemail/internal/emaildelivery"
 	"jovemail/internal/models"
+	"jovemail/internal/sitecal"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -35,6 +37,17 @@ func (e *settingsVersionConflictError) Error() string {
 		return e.Message
 	}
 	return "settings version conflict, reload before saving"
+}
+
+type settingsCodeError struct {
+	Status  int
+	Code    string
+	Message string
+	Data    any
+}
+
+func (e *settingsCodeError) Error() string {
+	return e.Message
 }
 
 func failVersionConflict(c *gin.Context, currentVersion int64, latest any, message string) {
@@ -155,6 +168,7 @@ type configHistorySummaryDTO struct {
 	Version             int64             `json:"version"`
 	SchemaVersion       int               `json:"schema_version"`
 	BenefitID           *uint             `json:"benefit_id,omitempty"`
+	BenefitVersionNo    int64             `json:"benefit_version_no,omitempty"`
 	ActorID             uint              `json:"actor_id"`
 	ActorEmail          string            `json:"actor_email"`
 	SavedAt             time.Time         `json:"saved_at"`
@@ -167,6 +181,7 @@ type configHistoryDetailDTO struct {
 	Version             int64             `json:"version"`
 	SchemaVersion       int               `json:"schema_version"`
 	BenefitID           *uint             `json:"benefit_id,omitempty"`
+	BenefitVersionNo    int64             `json:"benefit_version_no,omitempty"`
 	ActorID             uint              `json:"actor_id"`
 	ActorEmail          string            `json:"actor_email"`
 	SavedAt             time.Time         `json:"saved_at"`
@@ -597,6 +612,17 @@ func (h *Handler) listAdminPlanHistory(c *gin.Context) {
 			return
 		}
 	}
+	benefitIDs := make([]uint, 0, len(rows))
+	for _, row := range rows {
+		if row.BenefitID != nil && *row.BenefitID > 0 {
+			benefitIDs = append(benefitIDs, *row.BenefitID)
+		}
+	}
+	benefitVerByID, err := batchBenefitVersionNosByIDsTx(h.DB, benefitIDs)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
 	items := make([]configHistorySummaryDTO, 0, len(rows))
 	for i, row := range rows {
 		changes := []configFieldDiff{}
@@ -605,10 +631,15 @@ func (h *Handler) listAdminPlanHistory(c *gin.Context) {
 		} else if tailPrev != nil {
 			changes = diffFlatMaps(flattenPlanSnapshot(tailPrev.SafeSnapshot), flattenPlanSnapshot(row.SafeSnapshot))
 		}
+		var benefitVerNo int64
+		if row.BenefitID != nil {
+			benefitVerNo = benefitVerByID[*row.BenefitID]
+		}
 		items = append(items, configHistorySummaryDTO{
 			Version:             row.ConfigRev,
 			SchemaVersion:       row.SchemaVersion,
 			BenefitID:           row.BenefitID,
+			BenefitVersionNo:    benefitVerNo,
 			ActorID:             row.ActorID,
 			ActorEmail:          row.ActorEmail,
 			SavedAt:             row.SavedAt,
@@ -673,6 +704,7 @@ func (h *Handler) getAdminPlanHistoryVersion(c *gin.Context) {
 		Version:             row.ConfigRev,
 		SchemaVersion:       row.SchemaVersion,
 		BenefitID:           row.BenefitID,
+		BenefitVersionNo:    benefitVersionNoTx(h.DB, row.BenefitID),
 		ActorID:             row.ActorID,
 		ActorEmail:          row.ActorEmail,
 		SavedAt:             row.SavedAt,
@@ -930,7 +962,7 @@ func (h *Handler) adminPatchPaymentSettings(c *gin.Context) {
 		if input.EpayPID != nil {
 			next.EpayPID = strings.TrimSpace(*input.EpayPID)
 		}
-		nextKey, _, secretStatus, secretErr := h.resolveSecretField(current.EpayKey, input.EpayKey, input.ClearEpayKey, "epay_key")
+		nextKey, secretChanged, secretStatus, secretErr := h.resolveSecretField(current.EpayKey, input.EpayKey, input.ClearEpayKey, "epay_key")
 		if secretErr != nil {
 			return httpStatusError{Status: secretStatus, Message: secretErr.Error()}
 		}
@@ -947,6 +979,38 @@ func (h *Handler) adminPatchPaymentSettings(c *gin.Context) {
 		}
 		if input.ManualClaimNote != nil {
 			next.ManualClaimNote = strings.TrimSpace(*input.ManualClaimNote)
+		}
+
+		// 若实际修改了易支付路由/商户/密钥字段，必须确认不存在待支付或 30h 迟到回调补偿窗口内的易支付订单，
+		// 避免切换商户或密钥导致在途回调验签与对账失效；仅修改人工转账说明不受此限制。
+		epayKeyMutated := secretChanged && (next.EpayKey != "" || current.EpayKey != "")
+		epayModified := next.EpayGatewayURL != current.EpayGatewayURL ||
+			next.EpayPID != current.EpayPID ||
+			next.EpayChannel != current.EpayChannel ||
+			epayKeyMutated
+		if epayModified {
+			graceCutoff := h.now().UTC().Add(-billing.LateCallbackGrace)
+			afterCond, afterArg := sitecal.TimestampAfterExpr(tx, "expire_at", graceCutoff)
+			var inFlightCount int64
+			if err := tx.Session(&gorm.Session{NewDB: true}).
+				Model(&models.Order{}).
+				Where("provider = ? AND (status = ? OR (status = ? AND "+afterCond+"))",
+					models.PaymentProviderEpay,
+					models.OrderStatusPending,
+					models.OrderStatusExpired,
+					afterArg,
+				).
+				Count(&inFlightCount).Error; err != nil {
+				return err
+			}
+			if inFlightCount > 0 {
+				return &settingsCodeError{
+					Status:  http.StatusConflict,
+					Code:    ErrorCodeEpayInFlightOrders,
+					Message: fmt.Sprintf("cannot modify epay settings while %d epay order(s) are pending or within the 30h reconciliation window", inFlightCount),
+					Data:    gin.H{"in_flight_orders": inFlightCount},
+				}
+			}
 		}
 		res := tx.Model(&models.SystemBillingSettings{}).
 			Where("id = ? AND payment_rev = ?", current.ID, current.PaymentRev).
@@ -1393,6 +1457,11 @@ func handleSettingsWriteError(c *gin.Context, err error) {
 	var conflict *settingsVersionConflictError
 	if errors.As(err, &conflict) {
 		failVersionConflict(c, conflict.CurrentVersion, conflict.Latest, conflict.Message)
+		return
+	}
+	var codeErr *settingsCodeError
+	if errors.As(err, &codeErr) {
+		failWithCodeData(c, codeErr.Status, codeErr.Code, codeErr.Message, codeErr.Data)
 		return
 	}
 	var httpErr httpStatusError

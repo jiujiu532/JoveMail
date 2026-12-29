@@ -4,10 +4,15 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
+	"jovemail/internal/domain"
+	"jovemail/internal/events"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
+	"jovemail/internal/ratelimit"
 
 	"gorm.io/gorm"
 )
@@ -270,7 +275,35 @@ func createCSRFTestAnnouncement(t *testing.T, db *gorm.DB, adminID uint, title s
 
 func TestInvalidAPIKeyAttemptsArePreAuthRateLimited(t *testing.T) {
 	db := httpTestDB(t)
-	router := testRouter(t, db)
+	fixedNow := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC)
+	cfg := config.Config{
+		DevMode:               true,
+		ExpectedMX:            "mail.example.com",
+		MailHostname:          "mail.example.com",
+		InboxTokenSecret:      "test-secret",
+		SessionSecret:         "test-session",
+		APIKeyDefaultDailyCap: 200000,
+		WebhooksEnabled:       true,
+		FrontendDist:          t.TempDir(),
+		DatabaseDriver:        "sqlite",
+		DatabaseURL:           ":memory:",
+		EnvPath:               t.TempDir() + "/.env",
+	}
+	handler := &Handler{
+		Config:     cfg,
+		DB:         db,
+		Resolver:   domain.Resolver{DB: db},
+		DNSChecker: domain.DNSChecker{DB: db, Config: cfg},
+		APIKeys:    auth.APIKeyService{DB: db},
+		Sessions:   auth.NewSessionService(cfg.SessionSecret, db),
+		Hub:        events.NewHub(),
+		Mailer:     noopMailer{},
+		RateLimiter: ratelimit.NewWithOptions(ratelimit.Options{
+			Now: func() time.Time { return fixedNow },
+		}),
+	}
+	handler.SetCalendar(localday.SystemLocal())
+	router := NewRouter(handler)
 
 	var response *httptestResponse
 	for i := 0; i < 21; i++ {

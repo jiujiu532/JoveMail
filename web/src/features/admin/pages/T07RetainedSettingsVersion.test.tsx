@@ -2,9 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { AdminPlansPage } from './AdminPlansPage';
-import { BillingSettingsPanel } from '../components/BillingSettingsPanel';
+import { AdminBillingRulesPage } from './AdminBillingRulesPage';
+import { AdminPaymentSettingsPage } from './AdminPaymentSettingsPage';
 import { LoginSettingsPage } from '../../../pages/LoginSettingsPage';
 
 vi.mock('sonner', () => ({
@@ -270,15 +272,18 @@ describe('T07 retained settings pages version passthrough & cache sync', () => {
     expect('expected_security_version' in loginPatches[2]).toBe(false);
   });
 
-  it('BillingSettingsPanel attaches segmented expected_pricing_version and expected_payment_version', async () => {
-    const settings = {
-      pricing_version: 4,
-      payment_version: 7,
+  it('AdminBillingRulesPage and AdminPaymentSettingsPage save independently with isolated versions and caches', async () => {
+    let rules = {
+      version: 4,
       domain_unit_cents: 100,
       outlook_unit_cents: 200,
       topup_cents: 1000,
       api_pack_cents: 500,
       api_pack_calls: 1000,
+      updated_at: '2026-05-01T00:00:00Z'
+    };
+    let payment = {
+      version: 7,
       epay_gateway_url: 'https://pay.example.test',
       epay_pid: 'pid-1',
       epay_key_set: true,
@@ -286,69 +291,101 @@ describe('T07 retained settings pages version passthrough & cache sync', () => {
       manual_claim_note: 'note',
       updated_at: '2026-05-01T00:00:00Z'
     };
-    const patches: Array<Record<string, unknown>> = [];
+    const rulePatches: Array<Record<string, unknown>> = [];
+    const paymentPatches: Array<Record<string, unknown>> = [];
+
     vi.stubGlobal(
       'fetch',
       vi.fn(async (path: string, init: RequestInit) => {
-        if (path === '/api/admin/billing-settings' && init.method === 'PATCH') {
+        if (path === '/api/admin/billing-rules' && init.method === 'PATCH') {
           const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-          patches.push(body);
-          return ok({
-            ...settings,
-            ...body,
-            pricing_version: settings.pricing_version + 1,
-            payment_version: settings.payment_version + 1
-          });
+          rulePatches.push(body);
+          rules = {
+            ...rules,
+            topup_cents: Number(body.topup_cents ?? rules.topup_cents),
+            version: rules.version + 1
+          };
+          return ok(rules);
         }
-        if (path === '/api/admin/billing-settings') return ok(settings);
+        if (path === '/api/admin/billing-rules') return ok(rules);
+
+        if (path === '/api/admin/payment-settings' && init.method === 'PATCH') {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          paymentPatches.push(body);
+          payment = {
+            ...payment,
+            epay_pid: String(body.epay_pid ?? payment.epay_pid),
+            version: payment.version + 1
+          };
+          return ok(payment);
+        }
+        if (path === '/api/admin/payment-settings') return ok(payment);
         return ok({});
       })
     );
 
-    const onClose = vi.fn();
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <BillingSettingsPanel close={onClose} />
+          <AdminBillingRulesPage />
+          <AdminPaymentSettingsPage />
         </QueryClientProvider>
       );
     });
     await settle();
 
-    const dialog = document.querySelector('[role="dialog"]')!;
-    const topupInput = Array.from(dialog.querySelectorAll('label'))
-      .find((l) => l.textContent?.includes('单次充值金额'))!
-      .querySelector('input')!;
-    const pidInput = Array.from(dialog.querySelectorAll('label'))
-      .find((l) => l.textContent?.includes('商户 PID'))!
-      .querySelector('input')!;
+    const topupInput = container.querySelector<HTMLInputElement>(
+      '[data-settings-field="topup_cents"]'
+    )!;
+    const pidInput = container.querySelector<HTMLInputElement>(
+      '[data-settings-field="epay_pid"]'
+    )!;
 
     setInput(topupInput, '20.00');
     setInput(pidInput, 'pid-2');
 
-    const submitBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    await act(async () => submitBtn.click());
+    const saveRulesBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('保存计费规则')
+    )!;
+    const savePaymentBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('保存支付配置')
+    )!;
+
+    await act(async () => {
+      saveRulesBtn.click();
+      savePaymentBtn.click();
+    });
     await settle();
 
-    expect(patches).toHaveLength(1);
-    expect(patches[0]).toMatchObject({
-      topup_cents: 2000,
-      epay_pid: 'pid-2',
-      expected_pricing_version: 4,
-      expected_payment_version: 7
+    expect(rulePatches).toHaveLength(1);
+    expect(rulePatches[0]).toMatchObject({
+      expected_version: 4,
+      topup_cents: 2000
     });
-    expect(onClose).toHaveBeenCalledOnce();
+    expect('epay_pid' in rulePatches[0]).toBe(false);
+    expect('expected_payment_version' in rulePatches[0]).toBe(false);
+
+    expect(paymentPatches).toHaveLength(1);
+    expect(paymentPatches[0]).toEqual({
+      expected_version: 7,
+      epay_pid: 'pid-2'
+    });
+    expect('topup_cents' in paymentPatches[0]).toBe(false);
+    expect('expected_pricing_version' in paymentPatches[0]).toBe(false);
+
+    expect(client.getQueryData(queryKeys.admin.billingRules)).toMatchObject({
+      version: 5,
+      topup_cents: 2000
+    });
+    expect(client.getQueryData(queryKeys.admin.paymentSettings)).toMatchObject({
+      version: 8,
+      epay_pid: 'pid-2'
+    });
   });
 
-  it('BillingSettingsPanel clears EPay key with clear_epay_key=true and expected_payment_version without empty epay_key', async () => {
-    const settings = {
-      pricing_version: 4,
-      payment_version: 7,
-      domain_unit_cents: 100,
-      outlook_unit_cents: 200,
-      topup_cents: 1000,
-      api_pack_cents: 500,
-      api_pack_calls: 1000,
+  it('AdminPaymentSettingsPage clears EPay key with clear_epay_key=true and expected_version without empty epay_key', async () => {
+    const payment = {
+      version: 7,
       epay_gateway_url: 'https://pay.example.test',
       epay_pid: 'pid-1',
       epay_key_set: true,
@@ -360,50 +397,53 @@ describe('T07 retained settings pages version passthrough & cache sync', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (path: string, init: RequestInit) => {
-        if (path === '/api/admin/billing-settings' && init.method === 'PATCH') {
+        if (path === '/api/admin/payment-settings' && init.method === 'PATCH') {
           const body = JSON.parse(String(init.body)) as Record<string, unknown>;
           patches.push(body);
           // 模拟后端 resolveSecretField 契约：仅当显式 clear_epay_key === true 时才清除密钥
           const cleared = body.clear_epay_key === true;
           return ok({
-            ...settings,
+            ...payment,
             epay_key_set: !cleared,
-            payment_version: settings.payment_version + 1
+            version: payment.version + 1
           });
         }
-        if (path === '/api/admin/billing-settings') return ok(settings);
+        if (path === '/api/admin/payment-settings') return ok(payment);
         return ok({});
       })
     );
 
-    const onClose = vi.fn();
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <BillingSettingsPanel close={onClose} />
+          <AdminPaymentSettingsPage />
         </QueryClientProvider>
       );
     });
     await settle();
 
-    const dialog = document.querySelector('[role="dialog"]')!;
-    const clearSwitch = dialog.querySelector<HTMLButtonElement>(
-      '[aria-label="保存时移除现有易支付密钥"]'
+    const clearSwitch = container.querySelector<HTMLButtonElement>(
+      '[aria-label="保存时清空已配置的易支付密钥"]'
     )!;
     await act(async () => clearSwitch.click());
     await settle();
 
-    const submitBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    await act(async () => submitBtn.click());
+    const saveBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('保存支付配置')
+    )!;
+    await act(async () => saveBtn.click());
     await settle();
 
     expect(patches).toHaveLength(1);
     expect(patches[0]).toEqual({
       clear_epay_key: true,
-      expected_payment_version: 7
+      expected_version: 7
     });
     expect('epay_key' in patches[0]).toBe(false);
     expect('expected_pricing_version' in patches[0]).toBe(false);
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(client.getQueryData(queryKeys.admin.paymentSettings)).toMatchObject({
+      version: 8,
+      epay_key_set: false
+    });
   });
 });

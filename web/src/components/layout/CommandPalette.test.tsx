@@ -242,7 +242,7 @@ describe('CommandPalette', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('T04: exposes sole-entry /admin/billing/transactions for transactions-only admin and reflects live permission updates', async () => {
+  it('T10: exposes delivered /admin/billing/transactions for transactions admin and reflects live permission updates', async () => {
     const txOnly: User = {
       ...regularUser,
       id: 88,
@@ -264,10 +264,19 @@ describe('CommandPalette', () => {
     expect(window.location.pathname).toBe('/admin/billing/transactions');
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // 同会话增授 announcements 后，用户沟通下的公告通知立即可检索，且隐藏未交付资金流水空壳
+    // 同会话增授 announcements 后，已交付的资金流水与公告通知同时可检索，且不越权露出订单管理
     await renderPalette({
       open: true,
       user: { ...txOnly, admin_permissions: ['transactions', 'announcements'] },
+    });
+    expect(document.getElementById('cmdk-item-page:announcements')?.textContent).toContain('用户沟通');
+    expect(document.getElementById('cmdk-item-path:/admin/billing/transactions')?.textContent).toContain('资金流水');
+    expect(document.getElementById('cmdk-item-page:admin-orders')).toBeNull();
+
+    // 撤回 transactions 仅留 announcements 后，资金流水条目立即移除
+    await renderPalette({
+      open: true,
+      user: { ...txOnly, admin_permissions: ['announcements'] },
     });
     expect(document.getElementById('cmdk-item-page:announcements')?.textContent).toContain('用户沟通');
     expect(document.getElementById('cmdk-item-path:/admin/billing/transactions')).toBeNull();

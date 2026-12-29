@@ -96,3 +96,29 @@ func TestLimiterBatchCleanupScansBoundedEntries(t *testing.T) {
 		t.Fatalf("len after one cleanup batch = %d, want 3", got)
 	}
 }
+
+func TestLimiterRespectsInjectedClockForTokenRefill(t *testing.T) {
+	now := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC)
+	limiter := NewWithOptions(Options{
+		Now: func() time.Time {
+			return now
+		},
+	})
+
+	for i := 0; i < 20; i++ {
+		if !limiter.Allow("ip:192.0.2.1", rate.Limit(5), 20) {
+			t.Fatalf("attempt %d = false, want true", i+1)
+		}
+	}
+	if limiter.Allow("ip:192.0.2.1", rate.Limit(5), 20) {
+		t.Fatal("attempt 21 = true at frozen clock, want false")
+	}
+	// 5 tokens/sec -> 200ms 补充 1 个令牌。
+	now = now.Add(200 * time.Millisecond)
+	if !limiter.Allow("ip:192.0.2.1", rate.Limit(5), 20) {
+		t.Fatal("attempt after 200ms refill = false, want true")
+	}
+	if limiter.Allow("ip:192.0.2.1", rate.Limit(5), 20) {
+		t.Fatal("second attempt right after single refill = true, want false")
+	}
+}

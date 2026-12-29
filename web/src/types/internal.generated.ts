@@ -80,24 +80,6 @@ export interface paths {
         patch: operations["adminPatchBillingRules"];
         trace?: never;
     };
-    "/api/admin/billing-settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 读取计费与支付设置（过渡兼容接口） */
-        get: operations["adminBillingSettings"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** 更新计费与支付设置（过渡兼容接口） */
-        patch: operations["adminPatchBillingSettings"];
-        trace?: never;
-    };
     "/api/admin/cdks": {
         parameters: {
             query?: never;
@@ -105,11 +87,37 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查询兑换码列表 */
+        /**
+         * 查询兑换码列表与全集状态汇总
+         * @description 支持按类型、状态、创建时间区间与前缀/批次关键字做服务端筛选、排序与分页（1..500），永不返回或检索明文码及哈希。
+         */
         get: operations["adminListCDKs"];
         put?: never;
-        /** 批量生成兑换码 */
+        /**
+         * 批量生成兑换码
+         * @description 单批 1..50 张，仅本次创建响应返回一次明文码；套餐码强校验 expected_benefit_id，版本变更返回 409 VERSION_CONFLICT 与受限 latest 选项。
+         */
         post: operations["adminCreateCDKs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/cdks/plan-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取受限发码套餐选项
+         * @description 仅 codes 权限可读，只返回可签发付费套餐的 ID、代码、展示名及当前不可变权益版本 ID 与版本号，不含定价、配额、配置版本或历史。
+         */
+        get: operations["adminListCDKPlanOptions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -125,7 +133,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 作废兑换码 */
+        /**
+         * 作废兑换码
+         * @description 将指定兑换码标记为 void（幂等），已兑入权益不受影响。
+         */
         post: operations["adminVoidCDK"];
         delete?: never;
         options?: never;
@@ -593,6 +604,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看单笔管理订单详情
+         * @description 返回单笔订单完整锁版信息与权益版本号；仅站长额外透出累计补偿金额与剩余可补金额，绝不透出钱包流水明细。
+         */
+        get: operations["adminGetOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/orders/{id}/compensate": {
         parameters: {
             query?: never;
@@ -602,7 +633,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 订单余额补偿 */
+        /**
+         * 订单余额补偿（站长专属）
+         * @description 仅站长可对已支付正向金额套餐单按上限执行服务补偿，按 request_id 幂等并另记正向 compensation 流水。
+         */
         post: operations["adminCompensateOrder"];
         delete?: never;
         options?: never;
@@ -663,7 +697,7 @@ export interface paths {
         head?: never;
         /**
          * 更新支付通道配置
-         * @description 必须携带 expected_version；仅更新支付列与 payment_rev，绝不触碰计费规则列；epay_key 留空不隐式清空，需传 clear_epay_key=true 清空。
+         * @description 必须携带 expected_version；仅更新支付列与 payment_rev，绝不触碰计费规则列；修改易支付凭据或网关时若存在在途或 30h 补偿期内易支付订单返回 409 EPAY_IN_FLIGHT_ORDERS，仅修改 manual_claim_note 放行。
          */
         patch: operations["adminPatchPaymentSettings"];
         trace?: never;
@@ -1138,6 +1172,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/transactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询全站资金流水（只读）
+         * @description 仅查询有效钱包资金变动（排除 order_paid 履约凭据与零金额纯次数记录），提供跨页一致的入账、支出与净变动汇总及服务端 can_verify 判定。
+         */
+        get: operations["adminListTransactions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/transactions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看单笔资金流水详情（只读）
+         * @description 返回单笔资金流水事实、关联钱包操作摘要、结算凭据与受限关联订单摘要；仅站长且原扣款处于待核实状态时 can_verify=true。
+         */
+        get: operations["adminGetTransaction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -1340,7 +1414,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 核实结算待确认钱包扣款 */
+        /**
+         * 核实结算待确认钱包扣款（站长专属）
+         * @description 仅站长可从待核实原扣款详情发起结算；服务端按 wallet_operations.id 核验归属与唯一原扣款，写入 wallet_delivery_settlements 凭据，仅应退大于 0 时另记 refund 流水，同金额重放幂等、异金额返回 409。
+         */
         post: operations["adminSettleWalletOperation"];
         delete?: never;
         options?: never;
@@ -1606,6 +1683,133 @@ export interface components {
             outlook_unit_cents?: number;
             /** Format: int64 */
             topup_cents?: number;
+        };
+        AdminCDKCreateData: {
+            items: components["schemas"]["AdminCDKCreatedItem"][];
+        };
+        AdminCDKCreateRequest: {
+            batch?: string;
+            /** Format: int32 */
+            count?: number;
+            /** Format: uint64 */
+            expected_benefit_id?: number | null;
+            /** Format: date-time */
+            expires_at?: string;
+            issue_id?: string;
+            /** Format: int32 */
+            max_uses: number;
+            payload: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            type: "balance" | "plan";
+        };
+        AdminCDKCreatedItem: {
+            /** Format: int64 */
+            amount_cents?: number | null;
+            batch?: string;
+            /** Format: uint64 */
+            benefit_id?: number | null;
+            /** Format: int64 */
+            benefit_version_no?: number;
+            /** @example cdk-jovemail-xxxxxxxxxxxxxxxx */
+            code: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            duration_days?: number | null;
+            /** @enum {string} */
+            effective_status: "active" | "void" | "exhausted" | "expired";
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uint64 */
+            id: number;
+            /** Format: uint64 */
+            issue_spec_id?: number | null;
+            /** Format: int32 */
+            max_uses: number;
+            /** Format: uint64 */
+            plan_id?: number | null;
+            plan_name?: string;
+            prefix: string;
+            /** Format: int32 */
+            redeem_count: number;
+            /** @enum {string} */
+            status: "active" | "void";
+            term_kind?: string;
+            /** @enum {string} */
+            type: "balance" | "plan";
+        };
+        AdminCDKItem: {
+            /** Format: int64 */
+            amount_cents?: number | null;
+            batch?: string;
+            /** Format: uint64 */
+            benefit_id?: number | null;
+            /** Format: int64 */
+            benefit_version_no?: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            duration_days?: number | null;
+            /** @enum {string} */
+            effective_status: "active" | "void" | "exhausted" | "expired";
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uint64 */
+            id: number;
+            /** Format: uint64 */
+            issue_spec_id?: number | null;
+            /** Format: int32 */
+            max_uses: number;
+            /** Format: uint64 */
+            plan_id?: number | null;
+            plan_name?: string;
+            prefix: string;
+            /** Format: int32 */
+            redeem_count: number;
+            /** @enum {string} */
+            status: "active" | "void";
+            term_kind?: string;
+            /** @enum {string} */
+            type: "balance" | "plan" | "addon";
+        };
+        AdminCDKPage: {
+            items: components["schemas"]["AdminCDKItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminCDKSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminCDKPlanOption: {
+            code: string;
+            /** Format: uint64 */
+            current_benefit_id: number;
+            /** Format: int64 */
+            current_benefit_version_no: number;
+            /** Format: uint64 */
+            id: number;
+            name: string;
+        };
+        AdminCDKPlanOptionListData: {
+            plans: components["schemas"]["AdminCDKPlanOption"][];
+        };
+        AdminCDKSummary: {
+            /** Format: int64 */
+            active: number;
+            /** Format: int64 */
+            exhausted: number;
+            /** Format: int64 */
+            expired: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            void: number;
         };
         AdminCandidatePlanBenefit: {
             /** Format: uint64 */
@@ -1889,6 +2093,23 @@ export interface components {
             expected_version: number;
             redirect_url?: string;
         };
+        AdminOrderCompensateData: {
+            /** Format: int64 */
+            amount_cents: number;
+            /** Format: uint64 */
+            operation_id: number;
+            /** Format: uint64 */
+            order_id: number;
+        };
+        AdminOrderCompensateRequest: {
+            /** Format: int64 */
+            amount_cents: number;
+            reason: string;
+            request_id: string;
+        };
+        AdminOrderDetailData: {
+            order: components["schemas"]["AdminOrderItem"];
+        };
         AdminOrderEligibleCounts: {
             /**
              * Format: int64
@@ -1903,11 +2124,16 @@ export interface components {
             amount_cents: number;
             /** Format: uint64 */
             benefit_id?: number | null;
+            /** Format: int64 */
+            benefit_version_no?: number;
             claim_note: string;
+            /** Format: int64 */
+            compensated_cents?: number;
             /** Format: int64 */
             confirmed_duration_days?: number;
             /** Format: date-time */
             created_at: string;
+            display_label_at_sale?: string;
             duration: string;
             duration_policy?: string;
             /** Format: date-time */
@@ -1925,6 +2151,8 @@ export interface components {
             provider: string;
             provider_trade_no: string;
             rejection_reason: string;
+            /** Format: int64 */
+            remaining_compensatable_cents?: number;
             /** Format: int64 */
             sale_config_rev?: number;
             /** @enum {string} */
@@ -2278,6 +2506,120 @@ export interface components {
             /** Format: date-time */
             old_start: string;
         };
+        AdminTransactionDetail: {
+            can_verify: boolean;
+            linked_order?: components["schemas"]["AdminTransactionLinkedOrder"];
+            operation?: components["schemas"]["AdminTransactionOperation"];
+            settlement?: components["schemas"]["AdminTransactionSettlement"];
+            transaction: components["schemas"]["AdminTransactionItem"];
+        };
+        AdminTransactionItem: {
+            actor_email?: string;
+            /** Format: uint64 */
+            actor_id?: number | null;
+            can_verify: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            delta_calls: number;
+            /** Format: int64 */
+            delta_cents: number;
+            /** Format: uint64 */
+            id: number;
+            note?: string;
+            /** Format: uint64 */
+            operation_id?: number | null;
+            operation_status?: string;
+            /** Format: uint64 */
+            order_id?: number | null;
+            order_no?: string;
+            reason: string;
+            ref_id: string;
+            user_email: string;
+            /** Format: uint64 */
+            user_id: number;
+        };
+        AdminTransactionLinkedOrder: {
+            /** Format: int64 */
+            amount_cents: number;
+            /** Format: uint64 */
+            id: number;
+            kind: string;
+            order_no: string;
+            provider: string;
+            status: string;
+        };
+        AdminTransactionOperation: {
+            /** Format: int64 */
+            calls: number;
+            /** Format: int64 */
+            cents: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uint64 */
+            id: number;
+            kind: string;
+            mode?: string;
+            partial: boolean;
+            ref: string;
+            /** Format: int64 */
+            refunded_cents: number;
+            status: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uint64 */
+            user_id: number;
+        };
+        AdminTransactionPage: {
+            items: components["schemas"]["AdminTransactionItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminTransactionSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminTransactionSettlement: {
+            actor_email?: string;
+            /** Format: uint64 */
+            actor_id?: number | null;
+            /** @enum {string} */
+            actor_kind: "root" | "system";
+            /** Format: int64 */
+            due_cents: number;
+            /** Format: uint64 */
+            id: number;
+            /** Format: uint64 */
+            operation_id: number;
+            /** Format: uint64 */
+            original_ledger_id: number;
+            reason: string;
+            /** Format: int64 */
+            refund_cents: number;
+            /** Format: uint64 */
+            refund_ledger_id?: number | null;
+            /** Format: date-time */
+            settled_at: string;
+            /** Format: uint64 */
+            user_id: number;
+        };
+        AdminTransactionSummary: {
+            /** Format: int64 */
+            inflow_cents: number;
+            /** Format: int64 */
+            inflow_count: number;
+            /** Format: int64 */
+            net_cents: number;
+            /** Format: int64 */
+            outflow_cents: number;
+            /** Format: int64 */
+            outflow_count: number;
+            /** Format: int64 */
+            total: number;
+        };
         AdminUser: {
             admin_permissions: components["schemas"]["AdminPermissionKey"][];
             /** Format: int64 */
@@ -2417,6 +2759,32 @@ export interface components {
             /** Format: int32 */
             total_pages: number;
         };
+        AdminWalletOperationSettleData: {
+            /** Format: int64 */
+            due_cents: number;
+            idempotent: boolean;
+            /** Format: uint64 */
+            operation_id: number;
+            /** Format: uint64 */
+            original_ledger_id: number;
+            /** Format: int64 */
+            refund_cents: number;
+            /** Format: uint64 */
+            refund_ledger_id?: number | null;
+            settled: boolean;
+            /** Format: date-time */
+            settled_at: string;
+            status: string;
+        };
+        AdminWalletOperationSettleRequest: {
+            /** Format: int64 */
+            due_cents: number;
+            /** Format: uint64 */
+            original_ledger_id?: number;
+            reason: string;
+            /** Format: uint64 */
+            user_id?: number;
+        };
         AuthMeData: {
             business_timezone?: string;
             /** @enum {string} */
@@ -2438,6 +2806,8 @@ export interface components {
             actor_id: number;
             /** Format: uint64 */
             benefit_id?: number | null;
+            /** Format: int64 */
+            benefit_version_no?: number;
             /** Format: int32 */
             change_count: number;
             changes: components["schemas"]["ConfigFieldDiff"][];
@@ -2685,6 +3055,34 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeAdminCDK: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminCDKItem"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminCDKCreate: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminCDKCreateData"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminCDKPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminCDKPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminCDKPlanOptionList: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminCDKPlanOptionListData"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminDomainCheckSettings: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -2748,6 +3146,20 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeAdminOrderCompensate: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminOrderCompensateData"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminOrderDetail: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminOrderDetailData"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminOrderPage: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -2804,6 +3216,20 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeAdminTransactionDetail: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminTransactionDetail"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminTransactionPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminTransactionPage"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminUser: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -2822,6 +3248,13 @@ export interface components {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["AdminUserPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminWalletOperationSettle: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminWalletOperationSettleData"];
             error: string | null;
             success: boolean;
         };
@@ -2928,6 +3361,8 @@ export interface components {
             actor_id: number;
             /** Format: uint64 */
             benefit_id?: number | null;
+            /** Format: int64 */
+            benefit_version_no?: number;
             changes: components["schemas"]["ConfigFieldDiff"][];
             /** Format: int64 */
             previous_version?: number | null;
@@ -3427,139 +3862,55 @@ export interface operations {
             };
         };
     };
-    adminBillingSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 同源校验失败或无权操作 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminPatchBillingSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 同源校验失败或无权操作 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-        };
-    };
     adminListCDKs: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按兑换码类型筛选（all/balance/plan/addon）。
+                 * @example all
+                 */
+                type?: "all" | "balance" | "plan" | "addon";
+                /**
+                 * @description 按兑换码有效生命周期状态筛选（all/active/void/exhausted/expired）。
+                 * @example all
+                 */
+                status?: "all" | "active" | "void" | "exhausted" | "expired";
+                /**
+                 * @description 搜索关键字（仅匹配 code_prefix 与 batch，绝不匹配明文或哈希；最长 200 字符）。
+                 * @example cdk-jovemail-
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "redeem_count" | "max_uses" | "expires_at" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3572,7 +3923,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminCDKPage"];
                 };
             };
             /** @description 请求参数错误 */
@@ -3629,6 +3980,75 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminCDKCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminCDKCreate"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListCDKPlanOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
         requestBody?: never;
         responses: {
             /** @description 成功 */
@@ -3637,7 +4057,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminCDKPlanOptionList"];
                 };
             };
             /** @description 请求参数错误 */
@@ -3708,7 +4128,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminCDK"];
                 };
             };
             /** @description 请求参数错误 */
@@ -5910,7 +6330,7 @@ export interface operations {
             };
         };
     };
-    adminCompensateOrder: {
+    adminGetOrder: {
         parameters: {
             query?: never;
             header?: never;
@@ -5931,7 +6351,82 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminOrderDetail"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminCompensateOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminOrderCompensateRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminOrderCompensate"];
                 };
             };
             /** @description 请求参数错误 */
@@ -8426,6 +8921,188 @@ export interface operations {
             };
         };
     };
+    adminListTransactions: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按资金方向筛选（all/in/out，省略表示不限）。
+                 * @example all
+                 */
+                flow?: "all" | "in" | "out";
+                /**
+                 * @description 按资金流水原因白名单筛选（禁止 order_paid 与 api_call）。
+                 * @example all
+                 */
+                reason?: "all" | "topup" | "plan_purchase" | "cdk_redeem" | "donate_reward" | "domain_purchase" | "rental" | "exchange" | "auto_exchange" | "delivery" | "refund" | "compensation" | "manual_adjust";
+                /**
+                 * @description 综合搜索关键字（匹配 ref_id、用户邮箱、关联订单号，正整数时额外精确匹配流水 id/user_id/operation_id；最长 200 字符）。
+                 * @example JM2026
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "delta_cents" | "reason" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminTransactionPage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetTransaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminTransactionDetail"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminListUsers: {
         parameters: {
             query?: never;
@@ -9310,7 +9987,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminWalletOperationSettleRequest"];
+            };
+        };
         responses: {
             /** @description 成功 */
             200: {
@@ -9318,7 +9999,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminWalletOperationSettle"];
                 };
             };
             /** @description 请求参数错误 */

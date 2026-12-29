@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
@@ -129,6 +130,9 @@ func IssueBatch(db *gorm.DB, spec BatchIssueSpec) ([]Issued, *models.CDKIssueSpe
 	}
 	payloadText := strings.TrimSpace(string(spec.Payload))
 	batchLabel := strings.TrimSpace(spec.Batch)
+	if utf8.RuneCountInString(batchLabel) > 80 {
+		return nil, nil, fmt.Errorf("batch must be 80 characters or fewer")
+	}
 	var createdByVal uint
 	if spec.CreatedBy != nil {
 		createdByVal = *spec.CreatedBy
@@ -156,6 +160,9 @@ func IssueBatch(db *gorm.DB, spec BatchIssueSpec) ([]Issued, *models.CDKIssueSpe
 			}
 			if plan.Code == models.PlanCodeFree {
 				return ErrFreePlanNotAllowed
+			}
+			if !plan.IsActive {
+				return fmt.Errorf("plan is inactive")
 			}
 			if plan.CurrentBenefitID == nil || *plan.CurrentBenefitID == 0 {
 				return fmt.Errorf("%w: plan %d missing current_benefit_id", quota.ErrEntitlementIntegrity, plan.ID)
@@ -186,6 +193,9 @@ func IssueBatch(db *gorm.DB, spec BatchIssueSpec) ([]Issued, *models.CDKIssueSpe
 				freeze.DurationPolicy = models.DurationPolicyCalendarDays
 			}
 			if err := tx.Session(&gorm.Session{NewDB: true}).Create(&freeze).Error; err != nil {
+				if isUniqueConflict(err) {
+					return ErrIssueConflict
+				}
 				return err
 			}
 			specID := freeze.ID

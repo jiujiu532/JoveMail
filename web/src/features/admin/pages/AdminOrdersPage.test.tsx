@@ -323,14 +323,37 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     expect(container.querySelector('tbody')?.textContent).toContain('JM-HIT-10');
   });
 
-  it('R2-M5: gates Root payment/settlement/credit controls away from delegated reviewers while preserving manual review actions', async () => {
-    const manualOrder = makeOrder(71, { status: 'manual_review', provider: 'manual' });
-    const paidPlanOrder = makeOrder(72, { status: 'paid', kind: 'plan', provider: 'epay' });
+  it('T10 & R2-M5: removes payment settings and delivery settlement from Orders, gates Root service credit and transactions link strictly by permission, and displays locked sale metadata', async () => {
+    const manualOrder = makeOrder(71, {
+      status: 'manual_review',
+      provider: 'manual',
+      display_label_at_sale: 'Plus 月付（销售快照）',
+      benefit_version_no: 4,
+    } as Partial<Order>);
+    const paidPlanOrder = makeOrder(72, {
+      status: 'paid',
+      kind: 'plan',
+      provider: 'epay',
+      display_label_at_sale: 'Pro 季付',
+      benefit_version_no: 2,
+    } as Partial<Order>);
 
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        Response.json({
+      vi.fn(async (rawUrl: string) => {
+        if (String(rawUrl).includes('/api/admin/orders/72')) {
+          return Response.json({
+            success: true,
+            data: {
+              order: {
+                ...paidPlanOrder,
+                compensated_cents: 0,
+                remaining_compensatable_cents: paidPlanOrder.amount_cents,
+              },
+            },
+          });
+        }
+        return Response.json({
           success: true,
           data: {
             items: [manualOrder, paidPlanOrder],
@@ -339,11 +362,11 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
             total: 2,
             total_pages: 1,
           },
-        })
-      )
+        });
+      })
     );
 
-    // 1. 委派订单审核员（非 Root）：隐藏支付配置、交付结算、服务补偿，保留核准/拒绝
+    // 1. 委派订单审核员（仅 orders 权限，非 Root）：隐藏支付配置、交付结算、服务补偿以及资金流水入口（不跨权），保留人工审核核准/拒绝
     client.setQueryData(queryKeys.me, {
       user: { ...rootUser, id: 305, is_root: false, admin_permissions: ['orders'] },
     });
@@ -352,32 +375,42 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     expect(container.textContent).not.toContain('支付配置');
     expect(container.textContent).not.toContain('交付结算');
     expect(container.textContent).not.toContain('服务补偿');
+    expect(container.querySelector('[data-orders-transactions-link="true"]')).toBeNull();
     expect(container.querySelector('tbody')?.textContent).toContain('核准');
     expect(container.querySelector('tbody')?.textContent).toContain('拒绝');
+    expect(container.querySelector('tbody')?.textContent).toContain('Plus 月付（销售快照）');
+    expect(container.querySelector('tbody')?.textContent).toContain('V4');
     // 完整单页全集（page=1, total_pages=1, items.length===total=2 且无二次过滤）诚实展示精确分项
     expect(container.querySelector('[data-stat-key="manual_review"] .dwb-stat-value')?.textContent).toBe('1');
     expect(container.querySelector('[data-stat-key="paid"] .dwb-stat-value')?.textContent).toBe('1');
 
-    // 点击核准弹出核准人工付款弹窗
+    // 点击核准弹出核准人工付款弹窗，标明「人工审核」
     const approveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('tbody button'))
       .find((b) => b.textContent?.includes('核准'))!;
     act(() => approveBtn.click());
     expect(document.body.textContent).toContain('核准人工付款');
+    expect(document.body.querySelector('[data-order-action-badge="manual-review"]')?.textContent).toContain('人工审核');
     act(() => document.body.querySelector<HTMLButtonElement>('.modal-close-btn')?.click());
 
-    // 2. 切回 Root：账号切换后重新拉取 Root 作用域数据，展示支付配置、交付结算与服务补偿并可打开交付结算弹窗
+    // 2. 切回 Root：依然彻底移除支付配置与交付结算（已拆页至 A16/A18/A19），仅保留服务补偿与有权时的资金流水直达入口
     act(() => {
       client.setQueryData(queryKeys.me, { user: rootUser });
     });
     await flush(30);
     await flush(30);
-    expect(container.textContent).toContain('支付配置');
-    expect(container.textContent).toContain('交付结算');
+    expect(container.textContent).not.toContain('支付配置');
+    expect(container.textContent).not.toContain('交付结算');
+    expect(container.querySelector('#billing-settings-title')).toBeNull();
+    expect(container.querySelector('[data-orders-transactions-link="true"]')).not.toBeNull();
     expect(container.textContent).toContain('服务补偿');
-    const settleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.dwb-toolbar-right button'))
-      .find((b) => b.textContent?.includes('交付结算'))!;
-    act(() => settleBtn.click());
-    expect(document.body.textContent).toContain('核实交付并结算');
+
+    // 点击服务补偿打开独立补偿弹窗（含 Root 专属徽标，无手动操作编号/用户编号输入）
+    const creditBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('tbody button'))
+      .find((b) => b.textContent?.includes('服务补偿'))!;
+    act(() => creditBtn.click());
+    expect(document.body.textContent).toContain('发放服务补偿');
+    expect(document.body.querySelector('[data-order-action-badge="service-credit"]')?.textContent).toContain('服务补偿');
+    expect(document.body.textContent).not.toContain('操作编号');
   });
 
   it('T05.2: renders explicit unavailable dash (never 0) & disables pagination on error, retains rows with refreshing badge during refetch, clamps out-of-range page, and isolates cross-account view preferences', async () => {
@@ -485,15 +518,16 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
 
     await renderOrders();
 
-    // 空库态：无匹配重置按钮不出现，但 Root 右上操作按钮位置保持不变，分页停在第 1 页且不可翻页
+    // 空库态：无匹配重置按钮不出现，右上资金流水入口位置保持固定，且绝不出现支付配置或交付结算
     expect(container.querySelector('[data-workbench-reset="true"]')).toBeNull();
-    expect(container.querySelector('.dwb-toolbar-right')?.textContent).toContain('支付配置');
-    expect(container.querySelector('.dwb-toolbar-right')?.textContent).toContain('交付结算');
+    expect(container.querySelector('.dwb-toolbar-right')?.textContent).toContain('查看资金流水');
+    expect(container.querySelector('.dwb-toolbar-right')?.textContent).not.toContain('支付配置');
+    expect(container.querySelector('.dwb-toolbar-right')?.textContent).not.toContain('交付结算');
     const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.pagination-btn'));
     expect(navButtons.length).toBe(4);
     expect(navButtons.every((btn) => btn.disabled)).toBe(true);
 
-    // 切换到筛选无匹配态：显示无匹配说明与重置按钮，Root 右上动作区位置保持一致
+    // 切换到筛选无匹配态：显示无匹配说明与重置按钮，右上动作区位置保持一致
     const statusTrigger = container.querySelector<HTMLButtonElement>(
       '.console-toolbar-select .select-dropdown-trigger'
     )!;
@@ -506,7 +540,7 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     await flush();
     expect(container.textContent).toContain('没有符合条件的订单记录');
     expect(container.querySelector('[data-workbench-reset="true"]')).not.toBeNull();
-    expect(container.querySelector('.dwb-toolbar-right')?.textContent).toContain('支付配置');
+    expect(container.querySelector('.dwb-toolbar-right')?.textContent).toContain('查看资金流水');
   });
 
   it('T06.1: enforces Q7 toolbar order, trusts server summary (980 paid with explicit 0 manual_review/pending), sends kind/provider filters and mapped column sort keys', async () => {
@@ -923,5 +957,185 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.pagination-btn'));
     expect(navButtons.length).toBe(4);
     expect(navButtons.every((b) => b.disabled)).toBe(true);
+  });
+
+  it('T10 (H1 & M3): hides service credit for zero-cent paid plan orders, fetches order detail to enforce remaining cap, blocks fully compensated orders, and handles detail fetch errors with retry', async () => {
+    const partialOrder = makeOrder(901, {
+      order_no: 'JM-PARTIAL-901',
+      status: 'paid',
+      kind: 'plan',
+      amount_cents: 1000,
+    });
+    const exhaustedOrder = makeOrder(902, {
+      order_no: 'JM-FULL-902',
+      status: 'paid',
+      kind: 'plan',
+      amount_cents: 1000,
+    });
+    const zeroCentOrder = makeOrder(903, {
+      order_no: 'JM-ZERO-903',
+      status: 'paid',
+      kind: 'plan',
+      amount_cents: 0,
+    });
+
+    const requestedUrls: string[] = [];
+    const compensatePosts: Array<Record<string, unknown>> = [];
+    let failPartialDetailOnce = true;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        const url = String(rawUrl);
+        requestedUrls.push(url);
+        if (url === '/api/admin/orders/901/compensate' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          compensatePosts.push(body);
+          return Response.json({
+            success: true,
+            data: { operation_id: 501, order_id: 901, amount_cents: body.amount_cents },
+          });
+        }
+        if (url === '/api/admin/orders/901') {
+          if (failPartialDetailOnce) {
+            failPartialDetailOnce = false;
+            return Response.json(
+              { success: false, error: 'detail temporarily unavailable' },
+              { status: 500 }
+            );
+          }
+          return Response.json({
+            success: true,
+            data: {
+              order: {
+                ...partialOrder,
+                compensated_cents: 600,
+                remaining_compensatable_cents: 400,
+              },
+            },
+          });
+        }
+        if (url === '/api/admin/orders/902') {
+          return Response.json({
+            success: true,
+            data: {
+              order: {
+                ...exhaustedOrder,
+                compensated_cents: 1000,
+                remaining_compensatable_cents: 0,
+              },
+            },
+          });
+        }
+        return Response.json({
+          success: true,
+          data: {
+            items: [partialOrder, exhaustedOrder, zeroCentOrder],
+            page: 1,
+            per_page: 50,
+            total: 3,
+            total_pages: 1,
+            summary: { total: 3, manual_review: 0, paid: 3, pending: 0 },
+          },
+        });
+      })
+    );
+
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    await renderOrders();
+
+    // M3: 0 分已支付套餐单绝不渲染「服务补偿」按钮
+    const rows = Array.from(container.querySelectorAll('tbody tr'));
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain('服务补偿');
+    expect(rows[1].textContent).toContain('服务补偿');
+    expect(rows[2].textContent).toContain('JM-ZERO-903');
+    expect(rows[2].textContent).not.toContain('服务补偿');
+
+    // H1(c): 点击部分补偿单打开弹窗 -> 首次 GET /api/admin/orders/901 失败，阻断提交并展示重试按钮
+    const partialCreditBtn = Array.from(rows[0].querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('服务补偿')
+    )!;
+    act(() => partialCreditBtn.click());
+    await flush(30);
+
+    expect(requestedUrls).toContain('/api/admin/orders/901');
+    const errorBanner = document.body.querySelector('[data-testid="order-detail-error"]');
+    expect(errorBanner).not.toBeNull();
+    expect(document.body.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
+      true
+    );
+    expect(document.body.querySelector('[data-testid="order-credit-cap"]')?.textContent).toContain(
+      '—'
+    );
+
+    // 点击重试成功加载详情 -> 显示已累计补偿 ¥6.00 与剩余上限 ¥4.00
+    const retryBtn = Array.from(errorBanner!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('重试')
+    )!;
+    act(() => retryBtn.click());
+    await flush(30);
+
+    // H1(a): 核对累计补偿、剩余上限以及输入校验（4.01 禁用，4.00 通过并提交）
+    expect(
+      document.body.querySelector('[data-testid="order-compensated-summary"]')?.textContent
+    ).toContain('已累计补偿 ¥6.00');
+    expect(
+      document.body.querySelector('[data-testid="order-compensated-summary"]')?.textContent
+    ).toContain('剩余可补偿上限 ¥4.00');
+    expect(document.body.querySelector('[data-testid="order-credit-cap"]')?.textContent).toContain(
+      '¥4.00'
+    );
+
+    const amountInput = document.body.querySelector<HTMLInputElement>(
+      '.modal-body input[inputmode="decimal"]'
+    )!;
+    const reasonTextarea = document.body.querySelector<HTMLTextAreaElement>('.modal-body textarea')!;
+    const submitBtn = () => document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    act(() => {
+      setInputValue(amountInput, '4.01');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        reasonTextarea,
+        'Compensation within remaining cap'
+      );
+      reasonTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(submitBtn().disabled).toBe(true);
+
+    act(() => setInputValue(amountInput, '4.00'));
+    expect(submitBtn().disabled).toBe(false);
+
+    // 先核对明细再正式提交
+    act(() => submitBtn().click());
+    await flush();
+    expect(compensatePosts).toHaveLength(0);
+    act(() => submitBtn().click());
+    await flush(30);
+
+    expect(compensatePosts).toHaveLength(1);
+    expect(compensatePosts[0]).toMatchObject({
+      amount_cents: 400,
+      reason: 'Compensation within remaining cap',
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: queryKeys.admin.orderDetail(901),
+    });
+
+    // H1(b): 已补偿满的订单（remaining=0）显示明确耗尽提示并禁用提交
+    const exhaustedCreditBtn = Array.from(
+      container.querySelectorAll('tbody tr')[1].querySelectorAll<HTMLButtonElement>('button')
+    ).find((b) => b.textContent?.includes('服务补偿'))!;
+    act(() => exhaustedCreditBtn.click());
+    await flush(30);
+
+    expect(requestedUrls).toContain('/api/admin/orders/902');
+    expect(
+      document.body.querySelector('[data-testid="order-compensation-exhausted"]')?.textContent
+    ).toContain('已累计补偿满原单实付金额，无法继续补偿');
+    expect(submitBtn().disabled).toBe(true);
+    expect(
+      document.body.querySelector<HTMLFieldSetElement>('.modal-body fieldset')?.disabled
+    ).toBe(true);
   });
 });

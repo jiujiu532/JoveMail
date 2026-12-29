@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -168,10 +169,14 @@ func (h *Handler) compensateOrder(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid compensation")
 		return
 	}
-	op, err := billing.CompensateOrder(h.DB, uint(id), admin.ID, in.RequestID, in.Amount, in.Reason)
+	op, fresh, err := billing.CompensateOrderWithStatus(h.DB, uint(id), admin.ID, in.RequestID, in.Amount, in.Reason)
 	if err != nil {
 		walletFailure(c, err)
 		return
+	}
+	if fresh {
+		h.audit("billing.order_compensate", actor(c), strconv.FormatUint(id, 10),
+			fmt.Sprintf("operation_id=%d amount_cents=%d", op.ID, op.Cents))
 	}
 	ok(c, gin.H{"order_id": id, "operation_id": op.ID, "amount_cents": op.Cents})
 }
@@ -187,17 +192,44 @@ func (h *Handler) settleDelivery(c *gin.Context) {
 	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	var in struct {
-		UserID uint   `json:"user_id"`
-		Due    *int64 `json:"due_cents"`
-		Reason string `json:"reason"`
+		UserID           uint   `json:"user_id"`
+		OriginalLedgerID uint   `json:"original_ledger_id"`
+		Due              *int64 `json:"due_cents"`
+		Reason           string `json:"reason"`
 	}
-	if err != nil || id == 0 || c.ShouldBindJSON(&in) != nil || in.UserID == 0 {
+	if err != nil || id == 0 || c.ShouldBindJSON(&in) != nil {
 		fail(c, http.StatusBadRequest, "invalid settlement")
 		return
 	}
-	if err := billing.SettleDelivery(h.DB, in.UserID, uint(id), in.Due, admin.ID, strings.TrimSpace(in.Reason)); err != nil {
+	adminID := admin.ID
+	res, err := billing.SettleDeliveryWithEvidence(h.DB, billing.SettleDeliveryInput{
+		OperationID:              uint(id),
+		ExpectedUserID:           in.UserID,
+		ExpectedOriginalLedgerID: in.OriginalLedgerID,
+		DueCents:                 in.Due,
+		ActorID:                  &adminID,
+		ActorKind:                billing.SettlementActorRoot,
+		Reason:                   strings.TrimSpace(in.Reason),
+		Now:                      h.now(),
+	})
+	if err != nil {
 		walletFailure(c, err)
 		return
 	}
-	ok(c, gin.H{"operation_id": id, "settled": true})
+	if !res.Idempotent {
+		h.audit("billing.delivery_settle", actor(c), strconv.FormatUint(id, 10),
+			fmt.Sprintf("user_id=%d original_ledger_id=%d due_cents=%d refund_cents=%d status=%s",
+				res.UserID, res.OriginalLedgerID, res.DueCents, res.RefundCents, res.Status))
+	}
+	ok(c, gin.H{
+		"settled":            true,
+		"idempotent":         res.Idempotent,
+		"operation_id":       res.OperationID,
+		"original_ledger_id": res.OriginalLedgerID,
+		"status":             res.Status,
+		"due_cents":          res.DueCents,
+		"refund_cents":       res.RefundCents,
+		"refund_ledger_id":   res.RefundLedgerID,
+		"settled_at":         res.SettledAt,
+	})
 }

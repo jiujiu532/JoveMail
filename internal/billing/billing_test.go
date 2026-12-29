@@ -40,7 +40,7 @@ func openTestDB(t *testing.T) *gorm.DB {
 	})
 	if err := database.AutoMigrate(
 		&models.User{}, &models.Plan{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
-		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{},
+		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.WalletDeliverySettlement{}, &models.APICallHold{},
 		&models.PlanBenefitVersion{}, &models.CDKIssueSpec{}, &models.RootAssignment{},
 		&models.MembershipGrant{}, &models.MembershipSchedule{}, &models.MembershipRevocation{},
 		&models.SiteCalendar{},

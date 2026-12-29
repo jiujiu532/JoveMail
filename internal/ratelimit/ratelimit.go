@@ -84,7 +84,7 @@ func (l *Limiter) Allow(key string, r rate.Limit, burst int) bool {
 	}
 	entry.lastSeen = now
 	l.mu.Unlock()
-	return entry.limiter.Allow()
+	return entry.limiter.AllowN(now, 1)
 }
 
 func (l *Limiter) Len() int {

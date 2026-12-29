@@ -529,184 +529,145 @@
         "x-jovemail-domain": "admin_commercial"
       }
     },
-    "/api/admin/billing-settings": {
-      "get": {
-        "tags": [
-          "控制台管理接口"
-        ],
-        "summary": "读取计费与支付设置（过渡兼容接口）",
-        "operationId": "adminBillingSettings",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "同源校验失败或无权操作",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不存在或管理路由权限不足时隐匿返回",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "admin_session",
-        "x-jovemail-admin-scope": "root",
-        "x-jovemail-contract-write": false,
-        "x-jovemail-domain": "admin_commercial"
-      },
-      "patch": {
-        "tags": [
-          "控制台管理接口"
-        ],
-        "summary": "更新计费与支付设置（过渡兼容接口）",
-        "operationId": "adminPatchBillingSettings",
-        "security": [
-          {
-            "consoleContract": [],
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "同源校验失败或无权操作",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不存在或管理路由权限不足时隐匿返回",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "admin_session",
-        "x-jovemail-admin-scope": "root",
-        "x-jovemail-contract-write": true,
-        "x-jovemail-domain": "admin_commercial"
-      }
-    },
     "/api/admin/cdks": {
       "get": {
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "查询兑换码列表",
+        "summary": "查询兑换码列表与全集状态汇总",
+        "description": "支持按类型、状态、创建时间区间与前缀/批次关键字做服务端筛选、排序与分页（1..500），永不返回或检索明文码及哈希。",
         "operationId": "adminListCDKs",
         "security": [
           {
             "sessionCookie": []
           }
         ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "按兑换码类型筛选（all/balance/plan/addon）。",
+            "schema": {
+              "enum": [
+                "all",
+                "balance",
+                "plan",
+                "addon"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按兑换码有效生命周期状态筛选（all/active/void/exhausted/expired）。",
+            "schema": {
+              "enum": [
+                "all",
+                "active",
+                "void",
+                "exhausted",
+                "expired"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "搜索关键字（仅匹配 code_prefix 与 batch，绝不匹配明文或哈希；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": "cdk-jovemail-"
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "redeem_count",
+                "max_uses",
+                "expires_at",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminCDKPage"
                 }
               }
             }
@@ -772,6 +733,7 @@
           "控制台管理接口"
         ],
         "summary": "批量生成兑换码",
+        "description": "单批 1..50 张，仅本次创建响应返回一次明文码；套餐码强校验 expected_benefit_id，版本变更返回 409 VERSION_CONFLICT 与受限 latest 选项。",
         "operationId": "adminCreateCDKs",
         "security": [
           {
@@ -779,13 +741,23 @@
             "sessionCookie": []
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCDKCreateRequest"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
+          "201": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminCDKCreate"
                 }
               }
             }
@@ -847,12 +819,94 @@
         "x-jovemail-domain": "admin_commercial"
       }
     },
+    "/api/admin/cdks/plan-options": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "获取受限发码套餐选项",
+        "description": "仅 codes 权限可读，只返回可签发付费套餐的 ID、代码、展示名及当前不可变权益版本 ID 与版本号，不含定价、配额、配置版本或历史。",
+        "operationId": "adminListCDKPlanOptions",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminCDKPlanOptionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "codes",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_commercial"
+      }
+    },
     "/api/admin/cdks/{id}/void": {
       "post": {
         "tags": [
           "控制台管理接口"
         ],
         "summary": "作废兑换码",
+        "description": "将指定兑换码标记为 void（幂等），已兑入权益不受影响。",
         "operationId": "adminVoidCDK",
         "security": [
           {
@@ -878,7 +932,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminCDK"
                 }
               }
             }
@@ -3751,16 +3805,16 @@
         "x-jovemail-domain": "admin_commercial"
       }
     },
-    "/api/admin/orders/{id}/compensate": {
-      "post": {
+    "/api/admin/orders/{id}": {
+      "get": {
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "订单余额补偿",
-        "operationId": "adminCompensateOrder",
+        "summary": "查看单笔管理订单详情",
+        "description": "返回单笔订单完整锁版信息与权益版本号；仅站长额外透出累计补偿金额与剩余可补金额，绝不透出钱包流水明细。",
+        "operationId": "adminGetOrder",
         "security": [
           {
-            "consoleContract": [],
             "sessionCookie": []
           }
         ],
@@ -3782,7 +3836,111 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminOrderDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "orders",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_commercial"
+      }
+    },
+    "/api/admin/orders/{id}/compensate": {
+      "post": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "订单余额补偿（站长专属）",
+        "description": "仅站长可对已支付正向金额套餐单按上限执行服务补偿，按 request_id 幂等并另记正向 compensation 流水。",
+        "operationId": "adminCompensateOrder",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminOrderCompensateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminOrderCompensate"
                 }
               }
             }
@@ -4115,7 +4273,7 @@
           "控制台管理接口"
         ],
         "summary": "更新支付通道配置",
-        "description": "必须携带 expected_version；仅更新支付列与 payment_rev，绝不触碰计费规则列；epay_key 留空不隐式清空，需传 clear_epay_key=true 清空。",
+        "description": "必须携带 expected_version；仅更新支付列与 payment_rev，绝不触碰计费规则列；修改易支付凭据或网关时若存在在途或 30h 补偿期内易支付订单返回 409 EPAY_IN_FLIGHT_ORDERS，仅修改 manual_claim_note 放行。",
         "operationId": "adminPatchPaymentSettings",
         "security": [
           {
@@ -7040,6 +7198,305 @@
         "x-jovemail-domain": "admin_domain"
       }
     },
+    "/api/admin/transactions": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查询全站资金流水（只读）",
+        "description": "仅查询有效钱包资金变动（排除 order_paid 履约凭据与零金额纯次数记录），提供跨页一致的入账、支出与净变动汇总及服务端 can_verify 判定。",
+        "operationId": "adminListTransactions",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "flow",
+            "in": "query",
+            "description": "按资金方向筛选（all/in/out，省略表示不限）。",
+            "schema": {
+              "enum": [
+                "all",
+                "in",
+                "out"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "description": "按资金流水原因白名单筛选（禁止 order_paid 与 api_call）。",
+            "schema": {
+              "enum": [
+                "all",
+                "topup",
+                "plan_purchase",
+                "cdk_redeem",
+                "donate_reward",
+                "domain_purchase",
+                "rental",
+                "exchange",
+                "auto_exchange",
+                "delivery",
+                "refund",
+                "compensation",
+                "manual_adjust"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（匹配 ref_id、用户邮箱、关联订单号，正整数时额外精确匹配流水 id/user_id/operation_id；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": "JM2026"
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "delta_cents",
+                "reason",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminTransactionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "transactions",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_commercial"
+      }
+    },
+    "/api/admin/transactions/{id}": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查看单笔资金流水详情（只读）",
+        "description": "返回单笔资金流水事实、关联钱包操作摘要、结算凭据与受限关联订单摘要；仅站长且原扣款处于待核实状态时 can_verify=true。",
+        "operationId": "adminGetTransaction",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminTransactionDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "transactions",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_commercial"
+      }
+    },
     "/api/admin/users": {
       "get": {
         "tags": [
@@ -8207,7 +8664,8 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "核实结算待确认钱包扣款",
+        "summary": "核实结算待确认钱包扣款（站长专属）",
+        "description": "仅站长可从待核实原扣款详情发起结算；服务端按 wallet_operations.id 核验归属与唯一原扣款，写入 wallet_delivery_settlements 凭据，仅应退大于 0 时另记 refund 流水，同金额重放幂等、异金额返回 409。",
         "operationId": "adminSettleWalletOperation",
         "security": [
           {
@@ -8227,13 +8685,23 @@
             "example": "1"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminWalletOperationSettleRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminWalletOperationSettle"
                 }
               }
             }
@@ -9595,6 +10063,395 @@
         ],
         "type": "object"
       },
+      "AdminCDKCreateData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminCDKCreatedItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AdminCDKCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "type": "string"
+          },
+          "count": {
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "expected_benefit_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "issue_id": {
+            "type": "string"
+          },
+          "max_uses": {
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": {
+            "enum": [
+              "balance",
+              "plan"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "payload",
+          "max_uses"
+        ],
+        "type": "object"
+      },
+      "AdminCDKCreatedItem": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "batch": {
+            "type": "string"
+          },
+          "benefit_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "benefit_version_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "code": {
+            "example": "cdk-jovemail-xxxxxxxxxxxxxxxx",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration_days": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "effective_status": {
+            "enum": [
+              "active",
+              "void",
+              "exhausted",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "issue_spec_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "max_uses": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "plan_name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "redeem_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "void"
+            ],
+            "type": "string"
+          },
+          "term_kind": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "balance",
+              "plan"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "prefix",
+          "type",
+          "status",
+          "effective_status",
+          "redeem_count",
+          "max_uses",
+          "created_at",
+          "code"
+        ],
+        "type": "object"
+      },
+      "AdminCDKItem": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "batch": {
+            "type": "string"
+          },
+          "benefit_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "benefit_version_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration_days": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "effective_status": {
+            "enum": [
+              "active",
+              "void",
+              "exhausted",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "issue_spec_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "max_uses": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "plan_name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "redeem_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "void"
+            ],
+            "type": "string"
+          },
+          "term_kind": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "balance",
+              "plan",
+              "addon"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "prefix",
+          "type",
+          "status",
+          "effective_status",
+          "redeem_count",
+          "max_uses",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "AdminCDKPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminCDKItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminCDKSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AdminCDKPlanOption": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "current_benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "current_benefit_version_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "current_benefit_id",
+          "current_benefit_version_no"
+        ],
+        "type": "object"
+      },
+      "AdminCDKPlanOptionListData": {
+        "additionalProperties": false,
+        "properties": {
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/AdminCDKPlanOption"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plans"
+        ],
+        "type": "object"
+      },
+      "AdminCDKSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "exhausted": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expired": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "void": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "active",
+          "void",
+          "exhausted",
+          "expired"
+        ],
+        "type": "object"
+      },
       "AdminCandidatePlanBenefit": {
         "additionalProperties": false,
         "properties": {
@@ -10456,6 +11313,65 @@
         ],
         "type": "object"
       },
+      "AdminOrderCompensateData": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "operation_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order_id",
+          "operation_id",
+          "amount_cents"
+        ],
+        "type": "object"
+      },
+      "AdminOrderCompensateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 240,
+            "minLength": 1,
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_cents",
+          "reason",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "AdminOrderDetailData": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/AdminOrderItem"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "type": "object"
+      },
       "AdminOrderEligibleCounts": {
         "additionalProperties": false,
         "properties": {
@@ -10486,8 +11402,16 @@
             "nullable": true,
             "type": "integer"
           },
+          "benefit_version_no": {
+            "format": "int64",
+            "type": "integer"
+          },
           "claim_note": {
             "type": "string"
+          },
+          "compensated_cents": {
+            "format": "int64",
+            "type": "integer"
           },
           "confirmed_duration_days": {
             "format": "int64",
@@ -10495,6 +11419,9 @@
           },
           "created_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "display_label_at_sale": {
             "type": "string"
           },
           "duration": {
@@ -10541,6 +11468,10 @@
           },
           "rejection_reason": {
             "type": "string"
+          },
+          "remaining_compensatable_cents": {
+            "format": "int64",
+            "type": "integer"
           },
           "sale_config_rev": {
             "format": "int64",
@@ -11624,6 +12555,351 @@
         ],
         "type": "object"
       },
+      "AdminTransactionDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "can_verify": {
+            "type": "boolean"
+          },
+          "linked_order": {
+            "$ref": "#/components/schemas/AdminTransactionLinkedOrder",
+            "nullable": true
+          },
+          "operation": {
+            "$ref": "#/components/schemas/AdminTransactionOperation",
+            "nullable": true
+          },
+          "settlement": {
+            "$ref": "#/components/schemas/AdminTransactionSettlement",
+            "nullable": true
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/AdminTransactionItem"
+          }
+        },
+        "required": [
+          "transaction",
+          "can_verify"
+        ],
+        "type": "object"
+      },
+      "AdminTransactionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_email": {
+            "type": "string"
+          },
+          "actor_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "can_verify": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "delta_calls": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "delta_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "operation_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "operation_status": {
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "order_no": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "ref_id": {
+            "type": "string"
+          },
+          "user_email": {
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "user_id",
+          "user_email",
+          "reason",
+          "delta_cents",
+          "delta_calls",
+          "ref_id",
+          "can_verify"
+        ],
+        "type": "object"
+      },
+      "AdminTransactionLinkedOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "order_no": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "order_no",
+          "kind",
+          "status",
+          "provider",
+          "amount_cents"
+        ],
+        "type": "object"
+      },
+      "AdminTransactionOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "refunded_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "kind",
+          "ref",
+          "cents",
+          "calls",
+          "partial",
+          "status",
+          "refunded_cents",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "AdminTransactionPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminTransactionItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminTransactionSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AdminTransactionSettlement": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_email": {
+            "type": "string"
+          },
+          "actor_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "actor_kind": {
+            "enum": [
+              "root",
+              "system"
+            ],
+            "type": "string"
+          },
+          "due_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "operation_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "original_ledger_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refund_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "refund_ledger_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "settled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "operation_id",
+          "user_id",
+          "original_ledger_id",
+          "due_cents",
+          "refund_cents",
+          "actor_kind",
+          "reason",
+          "settled_at"
+        ],
+        "type": "object"
+      },
+      "AdminTransactionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "inflow_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "inflow_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "net_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "outflow_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "outflow_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "inflow_cents",
+          "outflow_cents",
+          "net_cents",
+          "inflow_count",
+          "outflow_count"
+        ],
+        "type": "object"
+      },
       "AdminUser": {
         "additionalProperties": false,
         "properties": {
@@ -12035,6 +13311,84 @@
         ],
         "type": "object"
       },
+      "AdminWalletOperationSettleData": {
+        "additionalProperties": false,
+        "properties": {
+          "due_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "operation_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "original_ledger_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "refund_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "refund_ledger_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "settled": {
+            "type": "boolean"
+          },
+          "settled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "settled",
+          "idempotent",
+          "operation_id",
+          "original_ledger_id",
+          "status",
+          "due_cents",
+          "refund_cents",
+          "settled_at"
+        ],
+        "type": "object"
+      },
+      "AdminWalletOperationSettleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "due_cents": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "original_ledger_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 240,
+            "minLength": 1,
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "due_cents",
+          "reason"
+        ],
+        "type": "object"
+      },
       "AuthMeData": {
         "additionalProperties": false,
         "properties": {
@@ -12110,6 +13464,10 @@
           "benefit_id": {
             "format": "uint64",
             "nullable": true,
+            "type": "integer"
+          },
+          "benefit_version_no": {
+            "format": "int64",
             "type": "integer"
           },
           "change_count": {
@@ -12849,6 +14207,106 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdminCDK": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminCDKItem"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminCDKCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminCDKCreateData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminCDKPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminCDKPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminCDKPlanOptionList": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminCDKPlanOptionListData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminDomainCheckSettings": {
         "additionalProperties": false,
         "properties": {
@@ -13077,6 +14535,56 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdminOrderCompensate": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminOrderCompensateData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminOrderDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminOrderDetailData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminOrderPage": {
         "additionalProperties": false,
         "properties": {
@@ -13277,6 +14785,56 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdminTransactionDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminTransactionDetail"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminTransactionPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminTransactionPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminUser": {
         "additionalProperties": false,
         "properties": {
@@ -13336,6 +14894,31 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminUserPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminWalletOperationSettle": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminWalletOperationSettleData"
           },
           "error": {
             "nullable": true,
@@ -13697,6 +15280,10 @@
           "benefit_id": {
             "format": "uint64",
             "nullable": true,
+            "type": "integer"
+          },
+          "benefit_version_no": {
+            "format": "int64",
             "type": "integer"
           },
           "changes": {

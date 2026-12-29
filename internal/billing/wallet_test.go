@@ -374,3 +374,95 @@ func TestReplacePendingRollsBackAndReconcileRotatesExpired(t *testing.T) {
 		}
 	}
 }
+
+func TestSettleDeliveryUniqueConflictMapsToReplayConflict(t *testing.T) {
+	db, u := walletDB(t)
+	now := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
+	seedBalance(t, db, u.ID, 1000, 0)
+	actorID := uint(1)
+
+	// 1. Step 8: 仍处于 pending 的操作若已存在同 operation_id 的结算凭据行，唯一索引冲突应映射为 ErrReplayConflict 并回滚。
+	var opEvidence models.WalletOperation
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		opEvidence, _, err = PendingDelivery(tx, u.ID, "deliv-ev-conflict", 300, true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var origEv models.CreditLedger
+	if err := db.First(&origEv, "operation_id = ? AND reason = ?", opEvidence.ID, "delivery").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.WalletDeliverySettlement{
+		OperationID:      opEvidence.ID,
+		UserID:           u.ID,
+		OriginalLedgerID: origEv.ID,
+		DueCents:         300,
+		RefundCents:      0,
+		ActorID:          &actorID,
+		ActorKind:        SettlementActorRoot,
+		Reason:           "pre-existing evidence",
+		SettledAt:        now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	due1 := int64(200)
+	if _, err := SettleDeliveryWithEvidence(db, SettleDeliveryInput{
+		OperationID: opEvidence.ID,
+		DueCents:    &due1,
+		ActorID:     &actorID,
+		ActorKind:   SettlementActorRoot,
+		Reason:      "trigger evidence unique conflict",
+		Now:         now,
+	}); !errors.Is(err, ErrReplayConflict) {
+		t.Fatalf("existing evidence conflict err = %v, want ErrReplayConflict", err)
+	}
+	var opAfterEv models.WalletOperation
+	if err := db.First(&opAfterEv, opEvidence.ID).Error; err != nil || opAfterEv.Status != statusPending || opAfterEv.RefundedCents != 0 {
+		t.Fatalf("evidence conflict failed to roll back op: %+v err=%v", opAfterEv, err)
+	}
+	var evRefundCount int64
+	if err := db.Model(&models.CreditLedger{}).Where("operation_id = ? AND reason = ?", opEvidence.ID, "refund").Count(&evRefundCount).Error; err != nil || evRefundCount != 0 {
+		t.Fatalf("evidence conflict failed to roll back refund ledger: count=%d err=%v", evRefundCount, err)
+	}
+
+	// 2. Step 7: 同 (user_id, reason='refund', ref_id=op.ID) 唯一键冲突应映射为 ErrReplayConflict 并回滚。
+	var opLedger models.WalletOperation
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		opLedger, _, err = PendingDelivery(tx, u.ID, "deliv-ledger-conflict", 200, true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.CreditLedger{
+		UserID:      u.ID,
+		Reason:      "refund",
+		RefID:       fmt.Sprintf("%d", opLedger.ID),
+		OperationID: opLedger.ID,
+		DeltaCents:  50,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	due2 := int64(100)
+	if _, err := SettleDeliveryWithEvidence(db, SettleDeliveryInput{
+		OperationID: opLedger.ID,
+		DueCents:    &due2,
+		ActorID:     &actorID,
+		ActorKind:   SettlementActorRoot,
+		Reason:      "trigger refund ledger unique conflict",
+		Now:         now,
+	}); !errors.Is(err, ErrReplayConflict) {
+		t.Fatalf("existing refund ledger conflict err = %v, want ErrReplayConflict", err)
+	}
+	var opAfterLedger models.WalletOperation
+	if err := db.First(&opAfterLedger, opLedger.ID).Error; err != nil || opAfterLedger.Status != statusPending || opAfterLedger.RefundedCents != 0 {
+		t.Fatalf("refund ledger conflict failed to roll back op: %+v err=%v", opAfterLedger, err)
+	}
+	var ledgerEvCount int64
+	if err := db.Model(&models.WalletDeliverySettlement{}).Where("operation_id = ?", opLedger.ID).Count(&ledgerEvCount).Error; err != nil || ledgerEvCount != 0 {
+		t.Fatalf("refund ledger conflict left settlement row: count=%d err=%v", ledgerEvCount, err)
+	}
+}

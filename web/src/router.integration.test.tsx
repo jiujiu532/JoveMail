@@ -107,6 +107,12 @@ vi.mock('./features/admin/pages/AdminOrdersPage', () => ({
     return <div id="admin-orders-page">AdminOrders</div>;
   },
 }));
+vi.mock('./features/admin/pages/AdminTransactionsPage', () => ({
+  AdminTransactionsPage: () => {
+    mountedTargets.push('admin-transactions');
+    return <div id="admin-transactions-page">AdminTransactions</div>;
+  },
+}));
 vi.mock('./features/admin/pages/AdminMailSupplyPage', () => ({
   AdminMailSupplyPage: ({ tab = 'channels' }: { tab?: 'channels' | 'inventory' }) => {
     const resolvedPage = tab === 'inventory' ? 'admin-remote-pools' : 'admin-mail-planes';
@@ -870,41 +876,55 @@ describe('TanStack Router T02.1 & T02.2 integration', () => {
     expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
   });
 
-  it('T02-H4: transactions-only admin CTA on /admin/billing/transactions navigates to /app/dashboard instead of 403 /admin/billing/orders', async () => {
+  it('T10.1: enforces 6-page commerce visibility & route gates (transactions mounts A16, orders cannot open A16, non-Root blocked from A18/A19)', async () => {
+    // 1. 仅 transactions 权限：直达 /admin/billing/transactions 挂载真实流水页，访问订单/计费/支付均 403 且回退至流水页
     const txAdmin = makeUser({ role: 'admin', is_root: false, admin_permissions: ['transactions'] });
     stubApi({ installed: true, user: txAdmin });
 
     await mountAt('/admin/billing/transactions');
-    const transitional = await waitFor(() => container.querySelector('[data-transitional-route="true"]'));
-    const fallbackBtn = transitional.querySelector<HTMLButtonElement>('button')!;
-    expect(fallbackBtn.textContent).toContain('返回工作台');
-
-    await act(async () => {
-      fallbackBtn.click();
-    });
-    await waitFor(() => container.querySelector('#app-dashboard-page'));
-    expect(window.location.pathname).toBe('/app/dashboard');
+    await waitFor(() => container.querySelector('#admin-transactions-page'));
+    expect(window.location.pathname).toBe('/admin/billing/transactions');
     expect(container.querySelector('[data-route-status="403"]')).toBeNull();
+    expect(container.querySelector('[data-transitional-route="true"]')).toBeNull();
 
-    // 拥有 orders+transactions 权限的管理员仍保留「前往订单管理」入口
+    for (const deniedPath of ['/admin/billing/orders', '/admin/billing/rules', '/admin/billing/payments']) {
+      act(() => root.unmount());
+      root = createRoot(container);
+      await mountAt(deniedPath);
+      const forbidden = await waitFor(() => container.querySelector('[data-route-status="403"]'));
+      expect(forbidden, deniedPath).not.toBeNull();
+      expect(window.location.pathname, deniedPath).toBe(deniedPath);
+    }
+
+    // 2. 仅 orders 权限：看不到且打不开 /admin/billing/transactions（403 且绝不挂载 AdminTransactionsPage）
+    act(() => root.unmount());
+    client.clear();
+    mountedTargets.length = 0;
+    root = createRoot(container);
+    const ordersOnlyAdmin = makeUser({ role: 'admin', is_root: false, admin_permissions: ['orders'] });
+    stubApi({ installed: true, user: ordersOnlyAdmin });
+    await mountAt('/admin/billing/transactions');
+    await waitFor(() => container.querySelector('[data-route-status="403"]'));
+    expect(mountedTargets).not.toContain('admin-transactions');
+
+    // 3. 仅 codes 权限：禁止进入 /admin/billing/plans（403）
     act(() => root.unmount());
     client.clear();
     root = createRoot(container);
-    const ordersAndTxAdmin = makeUser({
-      role: 'admin',
-      is_root: false,
-      admin_permissions: ['orders', 'transactions'],
-    });
-    stubApi({ installed: true, user: ordersAndTxAdmin });
+    const codesOnlyAdmin = makeUser({ role: 'admin', is_root: false, admin_permissions: ['codes'] });
+    stubApi({ installed: true, user: codesOnlyAdmin });
+    await mountAt('/admin/billing/plans');
+    await waitFor(() => container.querySelector('[data-route-status="403"]'));
+
+    // 4. Root 站长：可访问 /admin/billing/transactions 并挂载真实流水页
+    act(() => root.unmount());
+    client.clear();
+    root = createRoot(container);
+    const rootAdmin = makeUser({ role: 'admin', is_root: true });
+    stubApi({ installed: true, user: rootAdmin });
     await mountAt('/admin/billing/transactions');
-    const transitional2 = await waitFor(() => container.querySelector('[data-transitional-route="true"]'));
-    const ordersBtn = transitional2.querySelector<HTMLButtonElement>('button')!;
-    expect(ordersBtn.textContent).toContain('前往订单管理');
-    await act(async () => {
-      ordersBtn.click();
-    });
-    await waitFor(() => container.querySelector('#admin-orders-page'));
-    expect(window.location.pathname).toBe('/admin/billing/orders');
+    await waitFor(() => container.querySelector('#admin-transactions-page'));
+    expect(window.location.pathname).toBe('/admin/billing/transactions');
   });
 
   it('T02-L1: accepts decoded params containing literal % (%25 in URL) for blog slug, share token, and DNS zoneRef while rejecting traversal', async () => {

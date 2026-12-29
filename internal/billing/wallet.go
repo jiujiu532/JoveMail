@@ -32,6 +32,9 @@ const (
 	statusDelivered = "delivered"
 	statusPending   = "pending"
 	kindDomain      = "domain_purchase"
+
+	SettlementActorRoot   = "root"
+	SettlementActorSystem = "system"
 )
 
 // Balance 来自不可变的货币与次数流水。套餐外部实付只属于订单。
@@ -67,6 +70,10 @@ func WalletBalances(tx *gorm.DB, userID uint) (Balance, Balance, error) {
 
 // 账号加锁后统一校验两个钱包。正向入账不消耗预占的余额。
 func post(tx *gorm.DB, row models.CreditLedger) error {
+	return postEntry(tx, &row)
+}
+
+func postEntry(tx *gorm.DB, row *models.CreditLedger) error {
 	var b, spendable Balance
 	var err error
 	if row.DeltaCents < 0 || row.DeltaCalls < 0 {
@@ -84,7 +91,7 @@ func post(tx *gorm.DB, row models.CreditLedger) error {
 	if row.DeltaCents > math.MaxInt64-b.Cents || row.DeltaCalls > math.MaxInt64-b.Calls {
 		return ErrInvalidAmount
 	}
-	return tx.Session(&gorm.Session{NewDB: true}).Create(&row).Error
+	return tx.Session(&gorm.Session{NewDB: true}).Create(row).Error
 }
 
 // CreditCDK 与兑换码的使用记录、次数更新共用事务。余额溢出时也回滚兑换资格。
@@ -266,7 +273,7 @@ func Exchange(db *gorm.DB, userID uint, ref string, cents, calls int64) (models.
 		if err != nil || !fresh {
 			return err
 		}
-		p, err := Pricing(tx)
+		p, err := pricingForShare(tx)
 		if err != nil {
 			return err
 		}
@@ -402,47 +409,311 @@ func PendingDelivery(tx *gorm.DB, userID uint, ref string, cents int64, partial 
 	return op, err == nil, err
 }
 
-// SettleDelivery 仅在服务端确认交付结果后结算，nil 表示仍待核实。自动和人工共用一次结算。
-func SettleDelivery(db *gorm.DB, userID, operationID uint, due *int64, actorID uint, reason string) error {
-	if due == nil {
-		return ErrUnconfirmed
+// SettleDeliveryInput 描述待核实交付扣款的结算参数。
+// ExpectedUserID / ExpectedOriginalLedgerID 均为可选一致性护栏；核心归属与扣款真值始终由服务端按 OperationID 回查。
+type SettleDeliveryInput struct {
+	OperationID              uint
+	ExpectedUserID           uint
+	ExpectedOriginalLedgerID uint
+	DueCents                 *int64
+	ActorID                  *uint
+	ActorKind                string
+	Reason                   string
+	Now                      time.Time
+}
+
+// SettleDeliveryResult 描述一次待核实交付结算的最终凭据摘要。
+type SettleDeliveryResult struct {
+	OperationID      uint      `json:"operation_id"`
+	UserID           uint      `json:"user_id"`
+	OriginalLedgerID uint      `json:"original_ledger_id"`
+	Status           string    `json:"status"`
+	DueCents         int64     `json:"due_cents"`
+	RefundCents      int64     `json:"refund_cents"`
+	RefundLedgerID   *uint     `json:"refund_ledger_id,omitempty"`
+	ActorID          *uint     `json:"actor_id,omitempty"`
+	ActorKind        string    `json:"actor_kind"`
+	Reason           string    `json:"reason"`
+	SettledAt        time.Time `json:"settled_at"`
+	Idempotent       bool      `json:"idempotent"`
+}
+
+// SettleDeliveryWithEvidence 在严格锁序与唯一原扣款核验下执行待核实交付的一次性结算，
+// 并同事务写入 wallet_delivery_settlements 不可变凭据（全交付无退款也留证，不写零金额资金行）。
+func SettleDeliveryWithEvidence(db *gorm.DB, in SettleDeliveryInput) (*SettleDeliveryResult, error) {
+	if in.DueCents == nil {
+		return nil, ErrUnconfirmed
 	}
-	reason = strings.TrimSpace(reason)
-	if *due < 0 || len(reason) == 0 || len(reason) > 240 {
-		return ErrInvalidAmount
+	reason := strings.TrimSpace(in.Reason)
+	if in.OperationID == 0 || *in.DueCents < 0 || len(reason) == 0 || len(reason) > 240 {
+		return nil, ErrInvalidAmount
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		if _, err := quota.BilledUser(tx, userID); err != nil {
+	var actorID *uint
+	if in.ActorID != nil && *in.ActorID > 0 {
+		v := *in.ActorID
+		actorID = &v
+	}
+	actorKind := strings.TrimSpace(in.ActorKind)
+	if actorKind == "" {
+		if actorID != nil {
+			actorKind = SettlementActorRoot
+		} else {
+			actorKind = SettlementActorSystem
+		}
+	}
+	switch actorKind {
+	case SettlementActorRoot:
+		if actorID == nil {
+			return nil, ErrInvalidAmount
+		}
+	case SettlementActorSystem:
+	default:
+		return nil, ErrInvalidAmount
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUTC := now.UTC()
+
+	var out *SettleDeliveryResult
+	err := db.Transaction(func(tx *gorm.DB) error {
+		// 1. 先按 OperationID 读取不可变归属，避免锁序倒置；非 delivery 或非负向扣款一律按不存在拒绝。
+		var owner models.WalletOperation
+		if err := tx.Session(&gorm.Session{NewDB: true}).
+			Select("id", "user_id", "kind", "cents").
+			First(&owner, "id = ?", in.OperationID).Error; err != nil {
+			return err
+		}
+		if owner.Kind != "delivery" || owner.Cents >= 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if in.ExpectedUserID > 0 && owner.UserID != in.ExpectedUserID {
+			return gorm.ErrRecordNotFound
+		}
+
+		// 2. 固定锁序：先锁用户账号（quota.BilledUser），再锁 wallet_operations(id)。
+		if _, err := quota.BilledUser(tx, owner.UserID); err != nil {
 			return err
 		}
 		var op models.WalletOperation
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&op, "id = ? AND user_id = ? AND kind = ?", operationID, userID, "delivery").Error; err != nil {
+		opQ := tx.Session(&gorm.Session{NewDB: true})
+		if sitecal.IsPostgres(opQ) {
+			opQ = opQ.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := opQ.First(&op, "id = ? AND user_id = ? AND kind = ?", owner.ID, owner.UserID, "delivery").Error; err != nil {
 			return err
 		}
-		refund := -op.Cents - *due
-		if refund < 0 || (op.Mode != "partial" && *due != 0 && refund != 0) {
-			return ErrInvalidAmount
+		if op.Cents >= 0 {
+			return gorm.ErrRecordNotFound
 		}
-		if op.Status != statusPending {
-			if refund == op.RefundedCents {
-				return nil
-			}
+
+		// 3. 核验唯一原始扣款流水：同 operation_id 下仅允许恰好 1 条 delivery 流水且与操作真值完全一致，防断链、篡改或多笔不一致。
+		var origLedgers []models.CreditLedger
+		if err := tx.Session(&gorm.Session{NewDB: true}).
+			Where("operation_id = ? AND reason = ?", op.ID, "delivery").
+			Order("id ASC").
+			Limit(2).
+			Find(&origLedgers).Error; err != nil {
+			return err
+		}
+		if len(origLedgers) != 1 {
 			return ErrReplayConflict
 		}
+		orig := origLedgers[0]
+		if orig.UserID != op.UserID || orig.RefID != op.Ref || orig.DeltaCents != op.Cents {
+			return ErrReplayConflict
+		}
+		if in.ExpectedOriginalLedgerID > 0 && orig.ID != in.ExpectedOriginalLedgerID {
+			return ErrReplayConflict
+		}
+
+		// 4. 核对最终应收与 partial 规则。
+		debit := -op.Cents
+		due := *in.DueCents
+		refund := debit - due
+		if refund < 0 || (op.Mode != "partial" && due != 0 && refund != 0) {
+			return ErrInvalidAmount
+		}
+
+		// 5. 幂等重放与冲突拦截：已结算时只读首笔凭据，绝不覆写执行者/原因，也绝不二次退款。
+		if op.Status != statusPending {
+			var existing models.WalletDeliverySettlement
+			evRes := tx.Session(&gorm.Session{NewDB: true}).
+				Where("operation_id = ?", op.ID).
+				Limit(1).
+				Find(&existing)
+			if evRes.Error != nil {
+				return evRes.Error
+			}
+			settledDue := debit - op.RefundedCents
+			if evRes.RowsAffected > 0 {
+				settledDue = existing.DueCents
+			}
+			if due != settledDue {
+				return ErrReplayConflict
+			}
+			if evRes.RowsAffected > 0 {
+				out = &SettleDeliveryResult{
+					OperationID:      op.ID,
+					UserID:           op.UserID,
+					OriginalLedgerID: existing.OriginalLedgerID,
+					Status:           op.Status,
+					DueCents:         existing.DueCents,
+					RefundCents:      existing.RefundCents,
+					RefundLedgerID:   existing.RefundLedgerID,
+					ActorID:          existing.ActorID,
+					ActorKind:        existing.ActorKind,
+					Reason:           existing.Reason,
+					SettledAt:        existing.SettledAt,
+					Idempotent:       true,
+				}
+				return nil
+			}
+			var refundLedgerID *uint
+			if op.RefundedCents > 0 {
+				var rLedger models.CreditLedger
+				if rRes := tx.Session(&gorm.Session{NewDB: true}).
+					Select("id").
+					Where("operation_id = ? AND user_id = ? AND reason = ?", op.ID, op.UserID, "refund").
+					Limit(1).
+					Find(&rLedger); rRes.Error == nil && rRes.RowsAffected > 0 {
+					rid := rLedger.ID
+					refundLedgerID = &rid
+				}
+			}
+			out = &SettleDeliveryResult{
+				OperationID:      op.ID,
+				UserID:           op.UserID,
+				OriginalLedgerID: orig.ID,
+				Status:           op.Status,
+				DueCents:         settledDue,
+				RefundCents:      op.RefundedCents,
+				RefundLedgerID:   refundLedgerID,
+				ActorKind:        SettlementActorSystem,
+				SettledAt:        op.UpdatedAt,
+				Idempotent:       true,
+			}
+			return nil
+		}
+
+		// 6. 条件更新 pending -> delivered | refunded。
 		status := statusDelivered
 		if refund > 0 {
 			status = "refunded"
 		}
-		res := tx.Model(&op).Where("status = ? AND refunded_cents = 0", statusPending).Updates(map[string]any{"status": status, "refunded_cents": refund})
+		res := tx.Session(&gorm.Session{NewDB: true}).Model(&op).
+			Where("status = ? AND refunded_cents = 0", statusPending).
+			Updates(map[string]any{
+				"status":         status,
+				"refunded_cents": refund,
+				"updated_at":     nowUTC,
+			})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
 			return ErrReplayConflict
 		}
-		if refund == 0 {
-			return nil
+
+		// 7. 仅当 refund > 0 时另写正向 refund 资金流水；全额交付（refund == 0）绝不生成零金额流水行。
+		var refundLedgerID *uint
+		if refund > 0 {
+			var actorVal uint
+			if actorID != nil {
+				actorVal = *actorID
+			}
+			refundRow := models.CreditLedger{
+				UserID:      op.UserID,
+				Reason:      "refund",
+				RefID:       strconv.FormatUint(uint64(op.ID), 10),
+				OperationID: op.ID,
+				ActorID:     actorVal,
+				Note:        reason,
+				DeltaCents:  refund,
+				CreatedAt:   nowUTC,
+			}
+			if err := postEntry(tx, &refundRow); err != nil {
+				if isUniqueConstraintError(err) {
+					return ErrReplayConflict
+				}
+				return err
+			}
+			rid := refundRow.ID
+			refundLedgerID = &rid
 		}
-		return post(tx, models.CreditLedger{UserID: userID, Reason: "refund", RefID: strconv.FormatUint(uint64(op.ID), 10), OperationID: op.ID, ActorID: actorID, Note: reason, DeltaCents: refund})
+
+		// 8. 同事务写入不可变结算凭据（全交付与部分/全额退款均写）。
+		evidence := models.WalletDeliverySettlement{
+			OperationID:      op.ID,
+			UserID:           op.UserID,
+			OriginalLedgerID: orig.ID,
+			DueCents:         due,
+			RefundCents:      refund,
+			RefundLedgerID:   refundLedgerID,
+			ActorID:          actorID,
+			ActorKind:        actorKind,
+			Reason:           reason,
+			SettledAt:        nowUTC,
+		}
+		if err := tx.Session(&gorm.Session{NewDB: true}).Create(&evidence).Error; err != nil {
+			if isUniqueConstraintError(err) {
+				return ErrReplayConflict
+			}
+			return err
+		}
+
+		out = &SettleDeliveryResult{
+			OperationID:      op.ID,
+			UserID:           op.UserID,
+			OriginalLedgerID: orig.ID,
+			Status:           status,
+			DueCents:         due,
+			RefundCents:      refund,
+			RefundLedgerID:   refundLedgerID,
+			ActorID:          actorID,
+			ActorKind:        actorKind,
+			Reason:           reason,
+			SettledAt:        nowUTC,
+			Idempotent:       false,
+		}
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SettleDelivery 仅在服务端确认交付结果后结算，nil 表示仍待核实。自动和人工共用一次结算。
+func SettleDelivery(db *gorm.DB, userID, operationID uint, due *int64, actorID uint, reason string) error {
+	var actorPtr *uint
+	actorKind := SettlementActorSystem
+	if actorID > 0 {
+		v := actorID
+		actorPtr = &v
+		actorKind = SettlementActorRoot
+	}
+	_, err := SettleDeliveryWithEvidence(db, SettleDeliveryInput{
+		OperationID:    operationID,
+		ExpectedUserID: userID,
+		DueCents:       due,
+		ActorID:        actorPtr,
+		ActorKind:      actorKind,
+		Reason:         reason,
+	})
+	return err
+}
+
+func isUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "23505") ||
+		strings.Contains(text, "unique constraint") ||
+		strings.Contains(text, "duplicate key")
 }

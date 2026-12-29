@@ -244,6 +244,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.BatchCorrection{},
 		&models.PurchaseConsent{},
 		&models.WalletOperation{},
+		&models.WalletDeliverySettlement{},
 		&models.APICallHold{},
 		&models.DonateAccount{},
 		&models.DonateViolation{},
@@ -317,6 +318,9 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	if err := EnsureBillingSchema(db); err != nil {
+		return err
+	}
+	if err := EnsureCommercialQueryIndexes(db); err != nil {
 		return err
 	}
 	if err := BackfillExistingUsersEmailVerified(db, hadPendingRegistrationTable); err != nil {

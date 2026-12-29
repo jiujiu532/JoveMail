@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -369,5 +370,44 @@ func TestRedeemExpiresAtComparesAcrossSQLiteOffsets(t *testing.T) {
 	// 03:59:59Z 未过期，可正常兑换。
 	if _, err := RedeemAt(db, user.ID, issued.Plain, time.Date(2026, 6, 1, 3, 59, 59, 0, time.UTC)); err != nil {
 		t.Fatalf("before expiry across offset = %v, want nil", err)
+	}
+}
+
+func TestIssueBatchValidatesBatchLength(t *testing.T) {
+	db := openCDKTestDB(t)
+	balPayload, _ := json.Marshal(balancePayload{Cents: 100})
+
+	// 80 个 Unicode 字符（含前后空白会被裁剪）应签发成功。
+	valid80 := strings.Repeat("批", 80)
+	items, _, err := IssueBatch(db, BatchIssueSpec{
+		Type:    models.CDKTypeBalance,
+		Payload: balPayload,
+		MaxUses: 1,
+		Count:   1,
+		Batch:   "  " + valid80 + "  ",
+	})
+	if err != nil {
+		t.Fatalf("80-rune batch should succeed, got %v", err)
+	}
+	if len(items) != 1 || items[0].Row.Batch != valid80 {
+		t.Fatalf("unexpected issued batch row: %+v", items)
+	}
+
+	// 81 个字符应被拒绝（包含 "must"，对应管理端 HTTP 400）且零额外写入。
+	for _, over := range []string{strings.Repeat("a", 81), strings.Repeat("批", 81)} {
+		_, _, err := IssueBatch(db, BatchIssueSpec{
+			Type:    models.CDKTypeBalance,
+			Payload: balPayload,
+			MaxUses: 1,
+			Count:   1,
+			Batch:   over,
+		})
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "must") {
+			t.Fatalf("81-rune batch err = %v, want validation error containing 'must'", err)
+		}
+	}
+	var count int64
+	if err := db.Model(&models.CDK{}).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("cdk rows = %d err=%v, want 1", count, err)
 	}
 }

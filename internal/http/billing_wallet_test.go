@@ -27,7 +27,8 @@ func walletHTTP(t *testing.T, db *gorm.DB) (*Handler, http.Handler) {
 	api := r.Group("/api")
 	admin := api.Group("", h.requireAdminSessionMiddleware())
 	h.registerWalletRoutes(api, admin)
-	admin.PATCH("/admin/billing-settings", h.adminPatchBillingSettings)
+	admin.PATCH("/admin/billing-rules", h.adminPatchBillingRules)
+	admin.PATCH("/admin/payment-settings", h.adminPatchPaymentSettings)
 	admin.GET("/admin/quota-settings", h.adminQuotaSettings)
 	admin.PATCH("/admin/quota-settings", h.patchAdminQuotaSettings)
 	api.POST("/billing/checkout", h.createBillingCheckout)
@@ -433,7 +434,8 @@ func TestWalletHTTPPricingValidationAndCheckoutReplay(t *testing.T) {
 	rootSession["Sec-Fetch-Site"] = "same-origin"
 	session := purchaseSessionHeaders(t, h, user)
 	session["Sec-Fetch-Site"] = "same-origin"
-	const settings = "/api/admin/billing-settings"
+	const rules = "/api/admin/billing-rules"
+	const payment = "/api/admin/payment-settings"
 	const quotas = "/api/admin/quota-settings"
 	const checkout = "/api/billing/checkout"
 	if got := perform(r, "GET", quotas, nil, rootSession); got.Code != 200 || decodeEnvelope(t, got.Body.Bytes())["user_daily_public_mailbox_limit"] != float64(0) {
@@ -449,15 +451,23 @@ func TestWalletHTTPPricingValidationAndCheckoutReplay(t *testing.T) {
 	if err := db.First(&cap, 1).Error; err != nil || cap.UserDailyPublicMailboxLimit != 2 || cap.StorageWarnPercent != 80 {
 		t.Fatalf("historical cap changed on unrelated update: %v", err)
 	}
-	if got := perform(r, "PATCH", settings, map[string]any{"topup_cents": 500}, session); got.Code != 404 {
-		t.Fatalf("settings by ordinary user: %d", got.Code)
+	if got := perform(r, "PATCH", rules, map[string]any{"expected_version": 1, "topup_cents": 500}, session); got.Code != 404 {
+		t.Fatalf("billing rules by ordinary user: %d", got.Code)
 	}
-	for _, invalid := range []map[string]any{{"api_pack_calls": 1}, {"api_pack_cents": 100}, {"domain_unit_cents": -1}, {"outlook_unit_cents": -1}, {"epay_channel": "unknown"}} {
-		if got := perform(r, "PATCH", settings, invalid, rootSession); got.Code != 400 {
-			t.Fatalf("invalid settings: %d", got.Code)
+	for _, invalid := range []map[string]any{
+		{"expected_version": 1, "api_pack_calls": 1},
+		{"expected_version": 1, "api_pack_cents": 100},
+		{"expected_version": 1, "domain_unit_cents": -1},
+		{"expected_version": 1, "outlook_unit_cents": -1},
+	} {
+		if got := perform(r, "PATCH", rules, invalid, rootSession); got.Code != 400 {
+			t.Fatalf("invalid billing rules: %d", got.Code)
 		}
 	}
-	if got := perform(r, "PATCH", settings, map[string]any{"api_pack_calls": 20, "api_pack_cents": 100, "outlook_unit_cents": 2, "domain_unit_cents": 1, "topup_cents": 500}, rootSession); got.Code != 200 {
+	if got := perform(r, "PATCH", payment, map[string]any{"expected_version": 1, "epay_channel": "unknown"}, rootSession); got.Code != 400 {
+		t.Fatalf("invalid payment channel: %d", got.Code)
+	}
+	if got := perform(r, "PATCH", rules, map[string]any{"expected_version": 1, "api_pack_calls": 20, "api_pack_cents": 100, "outlook_unit_cents": 2, "domain_unit_cents": 1, "topup_cents": 500}, rootSession); got.Code != 200 {
 		t.Fatalf("price config: %d", got.Code)
 	}
 	body := map[string]any{"kind": "topup", "expected_cents": 500, "request_id": "payment-1", "provider": "manual"}

@@ -32,7 +32,7 @@ func billingHTTPTestDB(t *testing.T) *gorm.DB {
 	if err := database.AutoMigrate(
 		&models.User{}, &models.SessionToken{}, &models.LoginSettings{}, &models.AuditLog{},
 		&models.Plan{}, &models.PlanBenefitVersion{}, &models.PlanConfigHistory{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
-		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.UserQuotaOverride{},
+		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.WalletDeliverySettlement{}, &models.APICallHold{}, &models.UserQuotaOverride{},
 		&models.RootAssignment{}, &models.MembershipGrant{}, &models.MembershipSchedule{}, &models.MembershipRevocation{},
 	); err != nil {
 		t.Fatal(err)
@@ -678,18 +678,19 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 		t.Fatal("featured should be cleared")
 	}
 
-	// billing-settings：密钥只回 set 布尔，响应不含明文。
-	patchSettings := perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
+	// payment-settings：密钥只回 set 布尔，响应不含明文。
+	patchSettings := perform(router, http.MethodPatch, "/api/admin/payment-settings", map[string]any{
+		"expected_version":  1,
 		"epay_gateway_url":  "http://gateway.example.com",
 		"epay_pid":          "88",
 		"epay_key":          "super-secret-epay-key",
 		"manual_claim_note": "转账后提交凭证",
 	}, adminHeaders)
 	if patchSettings.Code != http.StatusOK {
-		t.Fatalf("patch billing settings = %d: %s", patchSettings.Code, patchSettings.Body.String())
+		t.Fatalf("patch payment settings = %d: %s", patchSettings.Code, patchSettings.Body.String())
 	}
 	if strings.Contains(patchSettings.Body.String(), "super-secret-epay-key") {
-		t.Fatal("billing settings response leaked epay key")
+		t.Fatal("payment settings response leaked epay key")
 	}
 
 	// 部分字段 PATCH：未携带的价格/配额字段必须保持原值，不得清零。
@@ -724,9 +725,9 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 	if set, _ := settingsPayload["epay_key_set"].(bool); !set {
 		t.Fatalf("epay_key_set = %v, want true", settingsPayload["epay_key_set"])
 	}
-	getSettings := perform(router, http.MethodGet, "/api/admin/billing-settings", nil, adminHeaders)
+	getSettings := perform(router, http.MethodGet, "/api/admin/payment-settings", nil, adminHeaders)
 	if strings.Contains(getSettings.Body.String(), "super-secret-epay-key") {
-		t.Fatal("billing settings GET leaked epay key")
+		t.Fatal("payment settings GET leaked epay key")
 	}
 	var stored models.SystemBillingSettings
 	if err := database.First(&stored).Error; err != nil {
@@ -735,7 +736,8 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 	if stored.EpayKey == "" || stored.EpayKey == "super-secret-epay-key" {
 		t.Fatalf("epay key must be sealed at rest, got %q", stored.EpayKey)
 	}
-	badURL := perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
+	badURL := perform(router, http.MethodPatch, "/api/admin/payment-settings", map[string]any{
+		"expected_version": 2,
 		"epay_gateway_url": "ftp://not-http",
 	}, adminHeaders)
 	if badURL.Code != http.StatusBadRequest {

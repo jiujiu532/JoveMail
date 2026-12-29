@@ -505,19 +505,17 @@ func TestT07IndependentSplitScopesSecretsAndHiddenWriters(t *testing.T) {
 		t.Fatalf("clear_turnstile_secret_key failed: %d %s", clearTS.Code, clearTS.Body.String())
 	}
 
-	// --- C. 旧混写端点过渡兼容：透出双版本、支持条件校验且不覆盖未触达分组 ---
+	// --- C. 旧混写端点 /api/admin/billing-settings 已于 T10 退役，GET/PATCH 均返回 404 ---
 	legacyBillingGet := perform(router, http.MethodGet, "/api/admin/billing-settings", nil, headers)
-	if legacyBillingGet.Code != http.StatusOK {
-		t.Fatalf("legacy billing-settings GET = %d %s", legacyBillingGet.Code, legacyBillingGet.Body.String())
+	if legacyBillingGet.Code != http.StatusNotFound {
+		t.Fatalf("retired billing-settings GET = %d, want 404: %s", legacyBillingGet.Code, legacyBillingGet.Body.String())
 	}
-	legacyBillingData := decodeEnvelope(t, legacyBillingGet.Body.Bytes())
-	if legacyBillingData["pricing_version"] != float64(2) || legacyBillingData["payment_version"] != float64(4) {
-		t.Fatalf("legacy billing-settings dual versions = %v", legacyBillingData)
-	}
-	legacyStale := perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
-		"expected_pricing_version": 1, "topup_cents": 2000,
+	legacyBillingPatch := perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
+		"expected_pricing_version": 2, "topup_cents": 2000,
 	}, headers)
-	decodeConflict409(t, legacyStale)
+	if legacyBillingPatch.Code != http.StatusNotFound {
+		t.Fatalf("retired billing-settings PATCH = %d, want 404: %s", legacyBillingPatch.Code, legacyBillingPatch.Body.String())
+	}
 }
 
 // TestT07WhitelistConfigHistoryRestoreAndRollback 验证白名单三类（奖励、渠道、套餐）历史读取、
@@ -902,15 +900,12 @@ func TestT07BoundaryMatrixSecretsRestoreAndLegacyPartialVersions(t *testing.T) {
 		t.Fatalf("plan v3 restored_from_version missing: %d %s", planHistV3.Code, planHistV3.Body.String())
 	}
 
-	// 5) 旧过渡端点 billing-settings / login-settings：部分版本漏传 400、no-op 过期 409、单组不覆盖另一组。
+	// 5) 已退役的 /api/admin/billing-settings 返回 404；过渡端点 login-settings 仍保持分项版本校验与单组互不覆盖。
 	if res := perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
-		"expected_pricing_version": 2, "topup_cents": 600, "manual_claim_note": "missing-pay-ver",
-	}, headers); res.Code != http.StatusBadRequest {
-		t.Fatalf("legacy billing-settings partial version = %d, want 400: %s", res.Code, res.Body.String())
+		"expected_pricing_version": 2, "topup_cents": 600, "manual_claim_note": "retired",
+	}, headers); res.Code != http.StatusNotFound {
+		t.Fatalf("retired billing-settings PATCH = %d, want 404: %s", res.Code, res.Body.String())
 	}
-	decodeConflict409(t, perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
-		"expected_version": 1,
-	}, headers))
 
 	legacyLoginGet := perform(router, http.MethodGet, "/api/admin/login-settings", nil, headers)
 	if legacyLoginGet.Code != http.StatusOK {

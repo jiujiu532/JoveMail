@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -177,16 +176,25 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 		Provider:    providerName,
 		ExpireAt:    now.UTC().Add(billingOrderTTL),
 	}
-	var epay billing.EpayProvider
+	var (
+		epay               billing.EpayProvider
+		expectedPaymentRev int64
+	)
 	if providerName == models.PaymentProviderEpay {
 		epay = billing.NewEpayProvider(settings.EpayGatewayURL, settings.EpayPID, h.openSecret(settings.EpayKey), settings.EpayChannel)
 		if epay.Key == "" {
 			fail(c, http.StatusBadRequest, "payment provider is not available")
 			return
 		}
+		expectedPaymentRev = normalizedPositiveVersion(settings.PaymentRev)
 	}
 	// 重试应使用原订单编号签发跳转地址，已取消或已完成的订单不再提示付款。
-	superseded, err := billing.ReplacePendingAt(h.dbWithCalendar(), &order, input.RequestID, input.ExpectedBenefitID, now)
+	superseded, err := billing.ReplacePendingWithOptions(h.dbWithCalendar(), &order, billing.ReplacePendingOptions{
+		RequestID:          input.RequestID,
+		ExpectedBenefitID:  input.ExpectedBenefitID,
+		ExpectedPaymentRev: expectedPaymentRev,
+		Now:                now,
+	})
 	if err != nil {
 		walletFailure(c, err)
 		return
@@ -613,8 +621,8 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 		return
 	}
 	var input adminPlanInput
-	if err := c.ShouldBindJSON(&input); err != nil {
-		fail(c, http.StatusBadRequest, "invalid json")
+	if err := decodeStrictJSON(c, &input); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	if input.Code == nil || strings.TrimSpace(*input.Code) == "" {
@@ -746,8 +754,8 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 		return
 	}
 	var input adminPlanInput
-	if err := c.ShouldBindJSON(&input); err != nil {
-		fail(c, http.StatusBadRequest, "invalid json")
+	if err := decodeStrictJSON(c, &input); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	expectedVersion, err := requirePositiveExpectedVersion(input.ExpectedVersion)
@@ -1150,7 +1158,7 @@ func (h *Handler) adminListOrders(c *gin.Context) {
 			return err
 		}
 
-		// admin 列表在同一读视图内补齐 user_email / plan_name，便于审批与排障。
+		// admin 列表在同一读视图内补齐 user_email / plan_name / benefit_version_no，便于审批与排障。
 		userEmailByID, err := userEmailsByIDTx(tx, orders)
 		if err != nil {
 			return err
@@ -1159,11 +1167,20 @@ func (h *Handler) adminListOrders(c *gin.Context) {
 		if err != nil {
 			return err
 		}
+		benefitVerByID, err := benefitVersionNosByOrderTx(tx, orders)
+		if err != nil {
+			return err
+		}
 		items = make([]gin.H, 0, len(orders))
 		for i := range orders {
 			dto := billingOrderDTO(&orders[i])
 			dto["user_email"] = userEmailByID[orders[i].UserID]
 			dto["plan_name"] = planNameByID[orders[i].PlanID]
+			if orders[i].BenefitID != nil {
+				if verNo := benefitVerByID[*orders[i].BenefitID]; verNo > 0 {
+					dto["benefit_version_no"] = verNo
+				}
+			}
 			items = append(items, dto)
 		}
 		return nil
@@ -1181,6 +1198,78 @@ func (h *Handler) adminListOrders(c *gin.Context) {
 		"summary":         summary,
 		"eligible_counts": eligibleCounts,
 	})
+}
+
+// GET /api/admin/orders/:id — 单笔管理订单详情（含锁版展示名与权益版本号；仅 Root 附带累计补偿与剩余可补金额，绝不透出钱包流水）。
+func (h *Handler) adminGetOrder(c *gin.Context) {
+	admin, okAdmin := h.requireAdminSession(c)
+	if !okAdmin {
+		return
+	}
+	id, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || id == 0 {
+		fail(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+	isRoot := admin.IsSiteRoot()
+
+	var dto gin.H
+	err = withReadView(h.DB, func(tx *gorm.DB) error {
+		var order models.Order
+		if err := tx.Session(&gorm.Session{NewDB: true}).First(&order, id).Error; err != nil {
+			return err
+		}
+		orders := []models.Order{order}
+		userEmailByID, err := userEmailsByIDTx(tx, orders)
+		if err != nil {
+			return err
+		}
+		planNameByID, err := planNamesByIDTx(tx, orders)
+		if err != nil {
+			return err
+		}
+		benefitVerByID, err := benefitVersionNosByOrderTx(tx, orders)
+		if err != nil {
+			return err
+		}
+		dto = billingOrderDTO(&order)
+		dto["user_email"] = userEmailByID[order.UserID]
+		dto["plan_name"] = planNameByID[order.PlanID]
+		if order.BenefitID != nil {
+			if verNo := benefitVerByID[*order.BenefitID]; verNo > 0 {
+				dto["benefit_version_no"] = verNo
+			}
+		}
+		if isRoot {
+			var compensated int64
+			if err := tx.Session(&gorm.Session{NewDB: true}).
+				Model(&models.CreditLedger{}).
+				Where("order_id = ? AND user_id = ? AND reason = ?", order.ID, order.UserID, "compensation").
+				Select("COALESCE(SUM(delta_cents), 0)").
+				Scan(&compensated).Error; err != nil {
+				return err
+			}
+			if compensated < 0 {
+				compensated = 0
+			}
+			var remaining int64
+			if order.Kind == "plan" && order.Status == models.OrderStatusPaid && order.AmountCents > 0 {
+				remaining = max(int64(0), order.AmountCents-compensated)
+			}
+			dto["compensated_cents"] = compensated
+			dto["remaining_compensatable_cents"] = remaining
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "order not found")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, gin.H{"order": dto})
 }
 
 // POST /api/admin/orders/:id/manual-approve — 人工核销：manual_review → paid → 开通。
@@ -1222,233 +1311,6 @@ func (h *Handler) adminApproveOrderManually(c *gin.Context) {
 	ok(c, billingOrderDTO(&order))
 }
 
-// GET /api/admin/billing-settings — 通道配置；密钥只回 set 布尔，不回明文/密文。
-func (h *Handler) adminBillingSettings(c *gin.Context) {
-	if !h.requireAdmin(c) {
-		return
-	}
-	settings, err := db.EnsureBillingSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	ok(c, billingSettingsDTO(settings))
-}
-
-// PATCH /api/admin/billing-settings — 过渡期兼容混写端点（兼容至 T10/T13 切页后停用）。
-// 仅按实际触达的分组限定列更新并递增对应版本号；若携带预期版本号则执行严格冲突校验。
-func (h *Handler) adminPatchBillingSettings(c *gin.Context) {
-	if !h.requireAdmin(c) {
-		return
-	}
-	var input struct {
-		ExpectedVersion        *int64  `json:"expected_version"`
-		ExpectedPricingVersion *int64  `json:"expected_pricing_version"`
-		ExpectedPaymentVersion *int64  `json:"expected_payment_version"`
-		EpayGatewayURL         *string `json:"epay_gateway_url"`
-		EpayPID                *string `json:"epay_pid"`
-		EpayKey                *string `json:"epay_key"`
-		ClearEpayKey           *bool   `json:"clear_epay_key"`
-		EpayChannel            *string `json:"epay_channel"`
-		ManualClaimNote        *string `json:"manual_claim_note"`
-		OutlookUnitCents       *int64  `json:"outlook_unit_cents"`
-		DomainUnitCents        *int64  `json:"domain_unit_cents"`
-		APIPackCents           *int64  `json:"api_pack_cents"`
-		APIPackCalls           *int64  `json:"api_pack_calls"`
-		TopupCents             *int64  `json:"topup_cents"`
-	}
-	if err := c.ShouldBindJSON(&input); err != nil {
-		fail(c, http.StatusBadRequest, "invalid json")
-		return
-	}
-	if (input.ExpectedVersion != nil && *input.ExpectedVersion < 1) ||
-		(input.ExpectedPricingVersion != nil && *input.ExpectedPricingVersion < 1) ||
-		(input.ExpectedPaymentVersion != nil && *input.ExpectedPaymentVersion < 1) {
-		fail(c, http.StatusBadRequest, "expected version must be a positive integer")
-		return
-	}
-	if _, err := db.EnsureBillingSettings(h.DB); err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	touchesPayment := input.EpayGatewayURL != nil || input.EpayPID != nil || input.EpayKey != nil ||
-		input.ClearEpayKey != nil || input.EpayChannel != nil || input.ManualClaimNote != nil
-	touchesPricing := input.OutlookUnitCents != nil || input.DomainUnitCents != nil ||
-		input.APIPackCents != nil || input.APIPackCalls != nil || input.TopupCents != nil
-
-	// 过渡期内：若请求显式携带了任意分项预期版本号，则对本次实际触达的每个分组均强制要求对应版本号。
-	hasAnyVersion := input.ExpectedVersion != nil || input.ExpectedPricingVersion != nil || input.ExpectedPaymentVersion != nil
-	if hasAnyVersion && input.ExpectedVersion == nil {
-		if touchesPricing && input.ExpectedPricingVersion == nil {
-			fail(c, http.StatusBadRequest, "expected_pricing_version is required when updating pricing fields with version check")
-			return
-		}
-		if touchesPayment && input.ExpectedPaymentVersion == nil {
-			fail(c, http.StatusBadRequest, "expected_payment_version is required when updating payment fields with version check")
-			return
-		}
-	}
-
-	var updated models.SystemBillingSettings
-	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		var current models.SystemBillingSettings
-		if err := lockForUpdate(tx).First(&current, "id = ?", 1).Error; err != nil {
-			return err
-		}
-		curPricing := normalizedPositiveVersion(current.PricingRev)
-		curPayment := normalizedPositiveVersion(current.PaymentRev)
-
-		// 若客户端携带预期版本号则严格核对（含无字段写出的 no-op 请求），防止静默覆写或放过过期版本。
-		if input.ExpectedPricingVersion != nil && *input.ExpectedPricingVersion != curPricing {
-			return &settingsVersionConflictError{
-				CurrentVersion: curPricing,
-				Latest:         billingSettingsDTO(&current),
-				Message:        "billing rules changed, reload before saving",
-			}
-		}
-		if input.ExpectedPaymentVersion != nil && *input.ExpectedPaymentVersion != curPayment {
-			return &settingsVersionConflictError{
-				CurrentVersion: curPayment,
-				Latest:         billingSettingsDTO(&current),
-				Message:        "payment settings changed, reload before saving",
-			}
-		}
-		if input.ExpectedVersion != nil {
-			if touchesPricing && !touchesPayment && *input.ExpectedVersion != curPricing {
-				return &settingsVersionConflictError{
-					CurrentVersion: curPricing,
-					Latest:         billingSettingsDTO(&current),
-					Message:        "billing rules changed, reload before saving",
-				}
-			}
-			if touchesPayment && !touchesPricing && *input.ExpectedVersion != curPayment {
-				return &settingsVersionConflictError{
-					CurrentVersion: curPayment,
-					Latest:         billingSettingsDTO(&current),
-					Message:        "payment settings changed, reload before saving",
-				}
-			}
-			if (!touchesPricing && !touchesPayment || (touchesPricing && touchesPayment)) &&
-				(*input.ExpectedVersion != curPricing || *input.ExpectedVersion != curPayment) {
-				return &settingsVersionConflictError{
-					CurrentVersion: max(curPricing, curPayment),
-					Latest:         billingSettingsDTO(&current),
-					Message:        "billing settings changed, reload before saving",
-				}
-			}
-		}
-
-		updates := map[string]any{}
-		where := tx.Model(&models.SystemBillingSettings{}).Where("id = ?", current.ID)
-
-		if touchesPayment {
-			nextGateway := current.EpayGatewayURL
-			if input.EpayGatewayURL != nil {
-				raw := strings.TrimSpace(*input.EpayGatewayURL)
-				if raw != "" {
-					parsed, parseErr := url.Parse(raw)
-					if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-						return httpStatusError{Status: http.StatusBadRequest, Message: "epay_gateway_url must be an http(s) URL"}
-					}
-				}
-				nextGateway = raw
-			}
-			nextPID := current.EpayPID
-			if input.EpayPID != nil {
-				nextPID = strings.TrimSpace(*input.EpayPID)
-			}
-			nextKey, _, secretStatus, secretErr := h.resolveSecretField(current.EpayKey, input.EpayKey, input.ClearEpayKey, "epay_key")
-			if secretErr != nil {
-				return httpStatusError{Status: secretStatus, Message: secretErr.Error()}
-			}
-			nextChannel := current.EpayChannel
-			if input.EpayChannel != nil {
-				channel := strings.ToLower(strings.TrimSpace(*input.EpayChannel))
-				if channel == "" {
-					channel = models.EpayChannelAlipay
-				}
-				if channel != models.EpayChannelAlipay && channel != models.EpayChannelWepay {
-					return httpStatusError{Status: http.StatusBadRequest, Message: "unsupported payment channel"}
-				}
-				nextChannel = channel
-			}
-			nextNote := current.ManualClaimNote
-			if input.ManualClaimNote != nil {
-				nextNote = strings.TrimSpace(*input.ManualClaimNote)
-			}
-			updates["epay_gateway_url"] = nextGateway
-			// GORM 默认将 EpayPID 映射为 epay_p_id 列。
-			updates["epay_p_id"] = nextPID
-			updates["epay_key"] = nextKey
-			updates["epay_channel"] = nextChannel
-			updates["manual_claim_note"] = nextNote
-			updates["payment_rev"] = curPayment + 1
-			where = where.Where("payment_rev = ?", current.PaymentRev)
-		}
-
-		if touchesPricing {
-			nextOutlook := current.OutlookUnitCents
-			nextDomain := current.DomainUnitCents
-			nextPackCents := current.APIPackCents
-			nextPackCalls := current.APIPackCalls
-			nextTopup := current.TopupCents
-			if input.OutlookUnitCents != nil {
-				nextOutlook = *input.OutlookUnitCents
-			}
-			if input.DomainUnitCents != nil {
-				nextDomain = *input.DomainUnitCents
-			}
-			if input.APIPackCents != nil {
-				nextPackCents = *input.APIPackCents
-			}
-			if input.APIPackCalls != nil {
-				nextPackCalls = *input.APIPackCalls
-			}
-			if input.TopupCents != nil {
-				nextTopup = *input.TopupCents
-			}
-			if nextOutlook < 0 || nextDomain < 0 || nextTopup < 0 || nextPackCents < 0 || nextPackCalls < 0 || (nextPackCents == 0) != (nextPackCalls == 0) {
-				return httpStatusError{Status: http.StatusBadRequest, Message: "invalid price or exchange pack"}
-			}
-			updates["outlook_unit_cents"] = nextOutlook
-			updates["domain_unit_cents"] = nextDomain
-			updates["api_pack_cents"] = nextPackCents
-			updates["api_pack_calls"] = nextPackCalls
-			updates["topup_cents"] = nextTopup
-			updates["pricing_rev"] = curPricing + 1
-			where = where.Where("pricing_rev = ?", current.PricingRev)
-		}
-
-		if len(updates) == 0 {
-			updated = current
-			return nil
-		}
-		res := where.Updates(updates)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			var latest models.SystemBillingSettings
-			if reloadErr := tx.First(&latest, "id = ?", 1).Error; reloadErr != nil {
-				return reloadErr
-			}
-			return &settingsVersionConflictError{
-				CurrentVersion: max(normalizedPositiveVersion(latest.PricingRev), normalizedPositiveVersion(latest.PaymentRev)),
-				Latest:         billingSettingsDTO(&latest),
-				Message:        "billing settings changed, reload before saving",
-			}
-		}
-		return tx.First(&updated, "id = ?", 1).Error
-	})
-	if err != nil {
-		handleSettingsWriteError(c, err)
-		return
-	}
-	h.audit("billing_settings.patch", actor(c), "system-billing-settings", "")
-	ok(c, billingSettingsDTO(&updated))
-}
-
 // ---- helpers ----
 
 func billingEpayConfigured(settings *models.SystemBillingSettings) bool {
@@ -1487,7 +1349,41 @@ func billingOrderDTO(order *models.Order) gin.H {
 	if order.SaleConfigRev > 0 {
 		dto["sale_config_rev"] = order.SaleConfigRev
 	}
+	if order.DisplayLabelAtSale != "" {
+		dto["display_label_at_sale"] = order.DisplayLabelAtSale
+	}
 	return dto
+}
+
+func benefitVersionNosByOrderTx(tx *gorm.DB, orders []models.Order) (map[uint]int64, error) {
+	ids := make([]uint, 0, len(orders))
+	seen := make(map[uint]struct{}, len(orders))
+	for i := range orders {
+		if orders[i].BenefitID == nil || *orders[i].BenefitID == 0 {
+			continue
+		}
+		bid := *orders[i].BenefitID
+		if _, ok := seen[bid]; ok {
+			continue
+		}
+		seen[bid] = struct{}{}
+		ids = append(ids, bid)
+	}
+	out := make(map[uint]int64, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []models.PlanBenefitVersion
+	if err := tx.Session(&gorm.Session{NewDB: true}).
+		Select("id, version_no").
+		Where("id IN ?", ids).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ID] = row.VersionNo
+	}
+	return out, nil
 }
 
 func (h *Handler) planNamesByID(orders []models.Order) map[uint]string {
@@ -1576,25 +1472,6 @@ func orderMetaValue(metaJSON, key string) string {
 		return ""
 	}
 	return meta[key]
-}
-
-func billingSettingsDTO(settings *models.SystemBillingSettings) gin.H {
-	return gin.H{
-		"id":                 settings.ID,
-		"pricing_version":    normalizedPositiveVersion(settings.PricingRev),
-		"payment_version":    normalizedPositiveVersion(settings.PaymentRev),
-		"epay_gateway_url":   settings.EpayGatewayURL,
-		"epay_pid":           settings.EpayPID,
-		"epay_key_set":       settings.EpayKey != "",
-		"epay_channel":       settings.EpayChannel,
-		"manual_claim_note":  settings.ManualClaimNote,
-		"domain_unit_cents":  settings.DomainUnitCents,
-		"outlook_unit_cents": settings.OutlookUnitCents,
-		"api_pack_cents":     settings.APIPackCents,
-		"api_pack_calls":     settings.APIPackCalls,
-		"topup_cents":        settings.TopupCents,
-		"updated_at":         settings.UpdatedAt,
-	}
 }
 
 func mergeOrderMeta(existing string, patch map[string]string) string {

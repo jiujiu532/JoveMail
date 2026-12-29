@@ -433,7 +433,7 @@ func (h *Handler) registerAdminDomainRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.POST("/admin/donate-rewards/users/:id/unblock", h.unblockDonateUser)
 }
 
-// registerAdminCommercialRoutes 注册后台套餐目录、订单审核、计费配置与兑换码路由。
+// registerAdminCommercialRoutes 注册后台套餐目录、订单审核、资金流水、计费与支付配置及兑换码路由。
 func (h *Handler) registerAdminCommercialRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.GET("/admin/plans", h.adminListPlans)
 	adminGroup.POST("/admin/plans", h.adminCreatePlan)
@@ -442,13 +442,15 @@ func (h *Handler) registerAdminCommercialRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.GET("/admin/plans/:id/history", h.listAdminPlanHistory)
 	adminGroup.GET("/admin/plans/:id/history/:version", h.getAdminPlanHistoryVersion)
 	adminGroup.GET("/admin/orders", h.adminListOrders)
+	adminGroup.GET("/admin/orders/:id", h.adminGetOrder)
 	adminGroup.POST("/admin/orders/:id/manual-approve", h.adminApproveOrderManually)
+	adminGroup.GET("/admin/transactions", h.adminListTransactions)
+	adminGroup.GET("/admin/transactions/:id", h.adminGetTransaction)
 	adminGroup.GET("/admin/billing-rules", h.adminBillingRules)
 	adminGroup.PATCH("/admin/billing-rules", h.adminPatchBillingRules)
 	adminGroup.GET("/admin/payment-settings", h.adminPaymentSettings)
 	adminGroup.PATCH("/admin/payment-settings", h.adminPatchPaymentSettings)
-	adminGroup.GET("/admin/billing-settings", h.adminBillingSettings)
-	adminGroup.PATCH("/admin/billing-settings", h.adminPatchBillingSettings)
+	adminGroup.GET("/admin/cdks/plan-options", h.listAdminCDKPlanOptions)
 	adminGroup.POST("/admin/cdks", h.createAdminCDKs)
 	adminGroup.GET("/admin/cdks", h.listAdminCDKs)
 	adminGroup.POST("/admin/cdks/:id/void", h.voidAdminCDK)

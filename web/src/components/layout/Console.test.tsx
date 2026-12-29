@@ -159,4 +159,57 @@ describe('Console page lifetime', () => {
     expect(useAppStore.getState().page).toBe(role === 'admin' ? 'users' : 'dashboard');
     expect(workspace().querySelector<HTMLElement>('.page-transition-wrapper')?.style.opacity).not.toBe('0');
   });
+
+  it('matches tabpanel aria-labelledby to the exact rendered hub tab id on /admin/billing/transactions for both Root and plans+transactions admins', async () => {
+    release();
+    useAppStore.setState({ page: 'admin-orders', language: 'zh-CN' });
+
+    const rootUser: User = { ...user, role: 'admin', is_root: true };
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <Console
+            user={rootUser}
+            activeRoutePath="/admin/billing/transactions"
+            activeRoutePage="admin-orders"
+            overrideContent={<div id="tx-view">Transactions</div>}
+          />
+        </QueryClientProvider>
+      );
+    });
+
+    const rootSelectedTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
+    const rootPanel = workspace().querySelector<HTMLElement>('[role="tabpanel"]')!;
+    expect(rootSelectedTab).not.toBeNull();
+    expect(rootSelectedTab.id).toBe('console-hub-tab-admin-billing-transactions');
+    expect(rootPanel.getAttribute('aria-labelledby')).toBe(rootSelectedTab.id);
+
+    // 仅持 plans + transactions 权限（无 orders 权限）：orders 页签根本不存在，tabpanel aria-labelledby 仍精确指向 transactions 页签 ID
+    const delegatedUser: User = {
+      ...user,
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['plans', 'transactions'],
+    };
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <Console
+            user={delegatedUser}
+            activeRoutePath="/admin/billing/transactions"
+            activeRoutePage="admin-orders"
+            overrideContent={<div id="tx-view">Transactions</div>}
+          />
+        </QueryClientProvider>
+      );
+    });
+
+    const delegatedSelectedTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
+    const delegatedPanel = workspace().querySelector<HTMLElement>('[role="tabpanel"]')!;
+    expect(container.querySelector('#console-hub-tab-admin-orders')).toBeNull();
+    expect(delegatedSelectedTab).not.toBeNull();
+    expect(delegatedSelectedTab.id).toBe('console-hub-tab-admin-billing-transactions');
+    expect(delegatedPanel.getAttribute('aria-labelledby')).toBe(delegatedSelectedTab.id);
+    expect(document.getElementById(delegatedPanel.getAttribute('aria-labelledby')!)).toBe(delegatedSelectedTab);
+  });
 });

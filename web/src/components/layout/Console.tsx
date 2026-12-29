@@ -9,7 +9,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { getAdminPageElement } from '../../features/admin/sectionRegistry';
 import { canOpenAdminPage } from '../../features/admin/permissions';
 import {
+  canonicalNavPath,
   findHubByPath,
+  hubTabId,
   isAdminConsolePage,
   shouldShowConsoleHubHeader,
 } from './navArchitecture';
@@ -119,10 +121,16 @@ export function Console({
   const resolvedRoutePath = activeRoutePath
     ? normalizePathname(activeRoutePath)
     : pageToStandardPath(visiblePage);
+  const canonicalRoutePath = canonicalNavPath(resolvedRoutePath);
   const hub =
     !forbiddenState && allowHubHeader && shouldShowConsoleHubHeader(resolvedRoutePath, text, user)
       ? findHubByPath(resolvedRoutePath, text, user)
       : null;
+  const activeHubTab = hub
+    ? hub.tabs.find((item) => item.path === canonicalRoutePath) ??
+      hub.tabs.find((item) => item.page === visiblePage) ??
+      hub.tabs[0]
+    : null;
   const hasHubTabs = Boolean(hub && hub.tabs.length > 1);
   const [reviewSelection, setReviewSelection] = useState<{ userId: number; emails: string[] }>();
   const reviewMailboxes = (emails: string[]) => {
@@ -309,7 +317,7 @@ export function Console({
                   role={hasHubTabs ? 'tabpanel' : undefined}
                   tabIndex={hasHubTabs ? 0 : undefined}
                   id={hasHubTabs ? 'console-hub-panel' : undefined}
-                  aria-labelledby={hasHubTabs ? `console-hub-tab-${visiblePage}` : undefined}
+                  aria-labelledby={hasHubTabs && activeHubTab ? hubTabId(activeHubTab) : undefined}
                 >
                   {content}
                 </div>

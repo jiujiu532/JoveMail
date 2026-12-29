@@ -2,9 +2,19 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { ApiError, api, postJSON, type CheckoutResultDTO, type PaginatedResponse } from '../../api';
+import {
+  ApiError,
+  CLIENT_VERSION_MISMATCH_CODE,
+  SITE_CALENDAR_UNCONFIRMED_CODE,
+  api,
+  isClientVersionMismatchError,
+  postJSON,
+  type CheckoutResultDTO,
+  type PaginatedResponse
+} from '../../api';
 import { DialogShell, IconButton } from '../../components/shared';
 import { Button } from '../../components/ui';
+import { isPriceChangedError } from '../../lib/billingErrors';
 import { queryKeys } from '../../lib/queryKeys';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
@@ -62,6 +72,48 @@ async function pay(item: Payment, channel: Channel, ref: string) {
   throw new Error('Unconfirmed payment method');
 }
 
+function readErrorCode(error: unknown): string {
+  if (error instanceof ApiError && typeof error.code === 'string') {
+    return error.code.trim().toUpperCase();
+  }
+  if (error && typeof error === 'object' && 'code' in error) {
+    const raw = (error as { code?: unknown }).code;
+    if (typeof raw === 'string') return raw.trim().toUpperCase();
+  }
+  return '';
+}
+
+function isQuoteOrVersionConflict(error: unknown): boolean {
+  if (!error) return false;
+  const code = readErrorCode(error);
+  if (code === CLIENT_VERSION_MISMATCH_CODE || code === SITE_CALENDAR_UNCONFIRMED_CODE) {
+    return false;
+  }
+  const msg = error instanceof Error ? error.message.trim().toLowerCase() : '';
+  if (msg === 'insufficient wallet balance' || msg.includes('request id already used')) {
+    return false;
+  }
+  if (isPriceChangedError(error)) {
+    return true;
+  }
+  if (code === 'VERSION_CONFLICT' || code === 'PRICE_CHANGED' || code === 'QUOTE_CHANGED') {
+    return true;
+  }
+  if (
+    msg.includes('price or entitlement changed') ||
+    msg.includes('price changed') ||
+    msg.includes('quote changed') ||
+    msg.includes('quote mismatch') ||
+    msg.includes('entitlement changed') ||
+    msg.includes('exchange changed') ||
+    msg.includes('exchange pack changed') ||
+    msg.includes('benefit version')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function PaymentDialog({ item, onClose, onOrders }: {
   item: Payment;
   onClose: () => void;
@@ -82,7 +134,10 @@ export function PaymentDialog({ item, onClose, onOrders }: {
       if (item.kind !== 'exchange') void refreshOrders(client);
       if (item.kind === 'plan') void refreshAccount(client);
       else void refreshBilling(client, queryKeys.billing.balanceRoot);
-      if (error && item.kind === 'plan') void client.invalidateQueries({ queryKey: queryKeys.plans });
+      if (error && !isClientVersionMismatchError(error) && (item.kind === 'plan' || isQuoteOrVersionConflict(error))) {
+        void client.invalidateQueries({ queryKey: queryKeys.plans });
+        void client.invalidateQueries({ queryKey: queryKeys.billing.balanceRoot });
+      }
     }
   });
   const submit = (channel: Channel) => {
@@ -104,13 +159,21 @@ export function PaymentDialog({ item, onClose, onOrders }: {
   const balance = wallet.isSuccess && !wallet.isFetching ? wallet.data.balance_cents : undefined;
   const error = payment.error;
   const unknown = error && !rejected(error);
-  const isPriceOrBenefitConflict =
-    error?.message === 'price or entitlement changed, request a new quote' ||
-    (error instanceof ApiError && error.status === 409 && error.code === 'VERSION_CONFLICT');
+  const isVersionMismatch = isClientVersionMismatchError(error);
+  const isInsufficientBalance = error?.message === 'insufficient wallet balance';
+  const isPriceOrBenefitConflict = !isVersionMismatch && !isInsufficientBalance && isQuoteOrVersionConflict(error);
+  const conflictMessage =
+    item.kind === 'topup'
+      ? (en ? 'Top-up price changed. Close and confirm the updated quote.' : '充值报价已变更，已刷新最新价格，请重新核对金额后再确认。')
+      : item.kind === 'exchange'
+        ? (en ? 'Exchange pack quote changed. Close and confirm the updated price.' : '兑换包报价或次数已变更，已刷新最新规则，请重新核对后再确认。')
+        : (en ? 'Price or entitlement changed. Review the updated plan.' : '价格或权益已变更，已刷新最新报价，请重新核对金额后再确认。');
   const errorText = unknown
     ? (en ? 'Payment is unconfirmed. Check your orders and wallet activity before trying again.' : '结果待核对，请先查看订单和钱包流水，避免重复付款。')
-    : error?.message === 'insufficient wallet balance' ? (en ? 'Insufficient balance. Check your wallet.' : '余额不足，请核对可用余额。')
-    : isPriceOrBenefitConflict ? (en ? 'Price or entitlement changed. Review the updated plan.' : '价格或权益已变更，请重新核对金额。')
+    : isVersionMismatch
+      ? (error.message || (en ? 'Client version mismatch. Please refresh the page to continue.' : '控制台版本与服务端不匹配，请手动刷新页面后再继续。'))
+    : isInsufficientBalance ? (en ? 'Insufficient balance. Check your wallet.' : '余额不足，请核对可用余额。')
+    : isPriceOrBenefitConflict ? conflictMessage
     : (en ? 'Request declined. Refresh prices and check your payment method.' : '请求未受理，请刷新价格并检查支付方式。');
 
   return (

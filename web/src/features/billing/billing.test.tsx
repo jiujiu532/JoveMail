@@ -2,6 +2,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CLIENT_VERSION_MISMATCH_CODE, resetConsoleContractMismatch } from '../../api';
 import { useAppStore } from '../../store';
 import { queryKeys } from '../../lib/queryKeys';
 import { BillingPage } from '../../pages/BillingPage';
@@ -36,11 +37,6 @@ const higher = { ...plan, id: 4, code: 'pro', name: 'Pro', tier: 2, domain_free_
 const order = {
   id: 47, order_no: 'JM-test47', user_id: 7, kind: 'plan', plan_id: 3, plan_name: 'Plus', duration: 'monthly',
   amount_cents: 995, provider: 'manual', created_at: user.created_at, expire_at: '2099-01-01T00:00:00Z', status: 'pending'
-};
-const settings = {
-  epay_gateway_url: 'https://checkout.example.test', epay_pid: '1001', epay_key_set: true,
-  epay_channel: 'alipay', manual_claim_note: '', outlook_unit_cents: 121, domain_unit_cents: 1,
-  api_pack_cents: 150, api_pack_calls: 200, topup_cents: 500, updated_at: user.created_at
 };
 const page = <T,>(items: T[]) => ({ items, total: items.length, page: 1, per_page: 10, total_pages: 1 });
 const timelinePage = (
@@ -180,6 +176,7 @@ let writes: Write[];
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  resetConsoleContractMismatch();
   useAppStore.setState({ ...useAppStore.getInitialState(), language: 'zh-CN' });
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -192,6 +189,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   client.clear();
+  resetConsoleContractMismatch();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -208,7 +206,6 @@ function requests(handler: (path: string, body: Record<string, unknown>, url: st
     if (path === '/api/billing/timeline') return response(timelinePage([pendingManualOrderItem, autoExchangeItem]));
     if (path === '/api/billing/orders' || path === '/api/admin/orders') return response(page([order]));
     if (path === '/api/plans' || path === '/api/admin/plans') return response({ plans: [plan, higher] });
-    if (path === '/api/admin/billing-settings') return response(settings);
     if (path === '/api/api-keys') return response([apiKey]);
     if (path === '/api/quota/usage') return response([]);
     return failure(404);
@@ -577,6 +574,121 @@ describe('billing and orders', () => {
     expect(get('.modal-body [role="alert"]').textContent).toContain('价格或权益已变更');
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.plans });
   });
+
+  it('T10.2: blocks silent completion on 409 repricing for top-up and requires fresh confirmation of updated amount', async () => {
+    let topupPrice = 500;
+    requests((path, body) => {
+      if (path === '/api/billing/balance') return response({ ...wallet, topup_cents: topupPrice });
+      if (path === '/api/billing/checkout') {
+        if (body.expected_cents === 500) {
+          topupPrice = 800;
+          return Response.json(
+            { success: false, error: 'price changed', code: 'VERSION_CONFLICT' },
+            { status: 409 }
+          );
+        }
+        const refreshedTopup = { ...order, kind: 'topup', plan_id: 0, duration: '', amount_cents: 800 };
+        return response({ provider: 'manual', order: refreshedTopup, instructions: 'Transfer updated ¥8.00' });
+      }
+      if (path === '/api/billing/orders') {
+        return response(page([{ ...order, kind: 'topup', plan_id: 0, duration: '', amount_cents: 800 }]));
+      }
+      return undefined;
+    });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+    await render(<BillingPage />);
+    await click(button('充值 ¥5.00'));
+    await click(button('站点支付'));
+
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body.expected_cents).toBe(500);
+    expect(get('.modal-body [role="alert"]').textContent).toContain('充值报价已变更');
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.plans });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.billing.balanceRoot });
+    // 关闭并重新点击最新价格 ¥8.00 才可携带新 request_id 重新提交
+    await click(get('.modal-footer button:first-child'));
+    await click(button('充值 ¥8.00'));
+    await click(button('站点支付'));
+    expect(writes).toHaveLength(2);
+    expect(writes[1].body.expected_cents).toBe(800);
+    expect(writes[1].body.request_id).not.toBe(writes[0].body.request_id);
+  });
+
+  it('T10.2: blocks silent completion on 409 repricing for call-pack exchange and requires fresh confirmation', async () => {
+    let packCents = 150;
+    let packCalls = 200;
+    requests((path, body) => {
+      if (path === '/api/billing/balance') {
+        return response({ ...wallet, api_pack_cents: packCents, api_pack_calls: packCalls });
+      }
+      if (path === '/api/billing/exchange') {
+        if (body.expected_cents === 150) {
+          packCents = 200;
+          packCalls = 250;
+          return Response.json(
+            { success: false, error: 'quote changed, request a new quote' },
+            { status: 409 }
+          );
+        }
+        return response({
+          operation_id: 99,
+          request_id: body.request_id,
+          amount_cents: 200,
+          calls: 250,
+        });
+      }
+      return undefined;
+    });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+    await render(<BillingPage />);
+    await click(button('手动兑换'));
+    await click(button('确认兑换'));
+
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toMatchObject({ expected_cents: 150, expected_calls: 200 });
+    expect(get('.modal-body [role="alert"]').textContent).toContain('兑换包报价或次数已变更');
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.plans });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.billing.balanceRoot });
+
+    // 必须关闭并以最新报价（¥2.00 / 250 次）与新 request_id 重新确认
+    await click(get('.modal-footer button:first-child'));
+    await click(button('手动兑换'));
+    expect(get('.modal-body').textContent).toContain('¥2.00');
+    expect(get('.modal-body').textContent).toContain('250');
+    await click(button('确认兑换'));
+    expect(writes).toHaveLength(2);
+    expect(writes[1].body).toMatchObject({ expected_cents: 200, expected_calls: 250 });
+    expect(writes[1].body.request_id).not.toBe(writes[0].body.request_id);
+  });
+
+  it('T10 (M2): shows version mismatch message (not price changed) on 409 CLIENT_VERSION_MISMATCH', async () => {
+    requests(path => {
+      if (path === '/api/billing/checkout') {
+        return Response.json(
+          {
+            success: false,
+            code: CLIENT_VERSION_MISMATCH_CODE,
+            error: '控制台版本已过期，请手动刷新页面后再试'
+          },
+          { status: 409 }
+        );
+      }
+      return undefined;
+    });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    await render(<PricingPage />);
+    await click(get('.pricing-card-cta'));
+    await click(button('站点支付'));
+
+    const alert = get('.modal-body [role="alert"]');
+    expect(alert.textContent).toContain('控制台版本已过期，请手动刷新页面后再试');
+    expect(alert.textContent).not.toContain('价格已变更');
+    expect(alert.textContent).not.toContain('价格或权益已变更');
+    expect(alert.textContent).not.toContain('报价已变更');
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: queryKeys.plans });
+  });
 });
 
 describe('admin billing', () => {
@@ -601,71 +713,19 @@ describe('admin billing', () => {
     expect(writes).toEqual([{ path: '/api/admin/orders/47/manual-reject', method: 'POST', body: { reason: '付款编号不符' } }]);
   });
 
-  it('only settles after explicit verification and submits final due in cents, including zero', async () => {
-    requests(path => path.endsWith('/settle') ? response({ operation_id: 12, settled: true }) : undefined);
-    await render(<AdminOrdersPage />);
-    await click(button('交付结算'));
-    input(field('操作编号'), '12');
-    input(field('用户编号'), '7');
-    input(get<HTMLTextAreaElement>('textarea'), 'Confirmed no delivery');
-    expect(button('核对明细').disabled).toBe(true);
-    input(field('最终应收'), '0');
-    await click(button('核对明细'));
-    expect(writes).toHaveLength(0);
-    expect(get('[role=status]').textContent).toContain('¥0.00');
-    await click(button('核实交付并结算'));
-    expect(writes).toEqual([{ path: '/api/admin/wallet-operations/12/settle', method: 'POST',
-      body: { user_id: 7, due_cents: 0, reason: 'Confirmed no delivery' } }]);
-  });
-
-  it('preserves the saved key unless removal is explicitly selected', async () => {
-    requests((path, body) => {
-      if (path === '/api/admin/billing-settings' && body.clear_epay_key === true) {
-        return response({ ...settings, payment_version: 4, epay_key_set: false });
-      }
-      if (path === '/api/admin/billing-settings' && Object.keys(body).length === 0) {
-        return response({ ...settings, pricing_version: 2, payment_version: 3 });
-      }
-      return undefined;
-    });
-    await render(<AdminOrdersPage />);
-    await click(button('支付配置'));
-    await click(get('[aria-label="保存时移除现有易支付密钥"]'));
-    expect(get<HTMLInputElement>('input[type=password]').disabled).toBe(true);
-    await click(button('保存配置'));
-    expect(writes).toEqual([
-      {
-        path: '/api/admin/billing-settings',
-        method: 'PATCH',
-        body: { clear_epay_key: true, expected_payment_version: 3 }
-      }
-    ]);
-  });
-
-  it('requires paired prices, preserves a failed draft and sends only changed non-secret fields', async () => {
-    requests((path, body) => {
-      if (path === '/api/admin/billing-settings' && body.api_pack_cents) {
-        return writes.length === 1 ? failure(400) : response({ ...settings, ...body });
-      }
-    });
-    await render(<AdminOrdersPage />);
-    await click(button('支付配置'));
-    expect(get<HTMLInputElement>('input[type=password]').value).toBe('');
-    const price = field('每包兑换价格');
-    input(price, '0');
-    expect(button('保存配置').disabled).toBe(true);
-    input(price, '1.05');
-    await click(button('保存配置'));
-    expect(price.value).toBe('1.05');
-    expect(document.body.textContent).toContain('保存被拒绝');
-    await click(button('保存配置'));
-    expect(writes.map(w => w.body)).toEqual([{ api_pack_cents: 105 }, { api_pack_cents: 105 }]);
-    expect(document.querySelector('#billing-settings-title')).toBeNull();
-  });
-
   it('keeps service credits separate from top-ups and requires a reviewed amount', async () => {
     requests((path, body) => {
       if (path === '/api/admin/orders') return response(page([{ ...order, status: 'paid' }, { ...order, id: 48, status: 'paid', kind: 'topup' }]));
+      if (path === `/api/admin/orders/${order.id}`) {
+        return response({
+          order: {
+            ...order,
+            status: 'paid',
+            compensated_cents: 0,
+            remaining_compensatable_cents: order.amount_cents
+          }
+        });
+      }
       if (path.endsWith('/compensate')) return response({ operation_id: 9, order_id: order.id, amount_cents: body.amount_cents });
     });
     await render(<AdminOrdersPage />);
@@ -687,7 +747,7 @@ describe('admin billing', () => {
   it('saves tier, monthly allowance and basis points and warns about lower benefits', async () => {
     requests((path, body) => path.endsWith('/plans/4') ? response({ ...higher, ...body }) : undefined);
     await render(<AdminPlansPage />);
-    await click(get('tbody tr:nth-child(2) button'));
+    await click(button('编辑', get('tbody tr:nth-child(2)')));
     expect(document.body.textContent).toContain('高档 pro');
     input(field('会员等级'), '5');
     input(field('公共域名每月免费建箱'), '20');

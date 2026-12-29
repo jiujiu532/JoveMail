@@ -29,18 +29,30 @@ function makeUser(overrides: Partial<User> = {}): User {
   };
 }
 
-describe('routeCatalog T04 helpers', () => {
-  it('prioritizes delivered admin entries and uses /admin/billing/transactions only as sole-entry fallback', () => {
+describe('routeCatalog T04 & T10 helpers', () => {
+  it('prioritizes delivered admin entries including delivered A16 transactions in §3 order', () => {
     expect(firstPermittedAdminPath(makeUser({ is_root: true }))).toBe('/admin/overview');
+    expect(firstPermittedAdminPath(makeUser({ admin_permissions: ['plans'] }))).toBe(
+      '/admin/billing/plans'
+    );
+    expect(firstPermittedAdminPath(makeUser({ admin_permissions: ['orders'] }))).toBe(
+      '/admin/billing/orders'
+    );
     expect(firstPermittedAdminPath(makeUser({ admin_permissions: ['transactions'] }))).toBe(
       '/admin/billing/transactions'
     );
-    expect(hasDeliveredAdminAccess(makeUser({ admin_permissions: ['transactions'] }))).toBe(false);
+    expect(firstPermittedAdminPath(makeUser({ admin_permissions: ['codes'] }))).toBe(
+      '/admin/billing/cdks'
+    );
+    expect(hasDeliveredAdminAccess(makeUser({ admin_permissions: ['transactions'] }))).toBe(true);
     expect(hasAnyAdminAccess(makeUser({ admin_permissions: ['transactions'] }))).toBe(true);
 
-    // 只要存在任一已交付管理入口，就不让未交付的 transactions 抢占默认落点
+    // A16 已交付且在 §3 顺序中位于 A15 之后、A24 之前
+    expect(firstPermittedAdminPath(makeUser({ admin_permissions: ['transactions', 'orders'] }))).toBe(
+      '/admin/billing/orders'
+    );
     expect(firstPermittedAdminPath(makeUser({ admin_permissions: ['transactions', 'audit'] }))).toBe(
-      '/admin/audit'
+      '/admin/billing/transactions'
     );
     expect(hasDeliveredAdminAccess(makeUser({ admin_permissions: ['transactions', 'audit'] }))).toBe(
       true
@@ -51,10 +63,14 @@ describe('routeCatalog T04 helpers', () => {
     expect(hasAnyAdminAccess(makeUser({ admin_permissions: ['exports'] }))).toBe(false);
   });
 
-  it('detects supply-only inventory denial and enforces strict path access rules', () => {
+  it('detects supply-only inventory denial and enforces strict 6-page commerce path access rules', () => {
     const supplyOnly = makeUser({ admin_permissions: ['supply'] });
     const inventoryOnly = makeUser({ admin_permissions: ['inventory'] });
+    const plansOnly = makeUser({ admin_permissions: ['plans'] });
     const ordersOnly = makeUser({ admin_permissions: ['orders'] });
+    const txOnly = makeUser({ admin_permissions: ['transactions'] });
+    const codesOnly = makeUser({ admin_permissions: ['codes'] });
+    const rootUser = makeUser({ is_root: true });
 
     expect(isInventoryDeniedWithSupplyOnly(supplyOnly, '/admin/mail/inventory')).toBe(true);
     expect(canAccessAdminPath(supplyOnly, '/admin/mail/inventory')).toBe(false);
@@ -64,8 +80,30 @@ describe('routeCatalog T04 helpers', () => {
     expect(canAccessAdminPath(inventoryOnly, '/admin/mail/inventory')).toBe(true);
     expect(canAccessAdminPath(inventoryOnly, '/admin/mail/channels')).toBe(false);
 
-    expect(canAccessAdminPath(ordersOnly, '/admin/billing/payments')).toBe(false);
-    expect(canAccessAdminPath(ordersOnly, '/admin/billing/orders')).toBe(true);
+    const commercePaths = [
+      '/admin/billing/plans',
+      '/admin/billing/orders',
+      '/admin/billing/transactions',
+      '/admin/billing/cdks',
+      '/admin/billing/rules',
+      '/admin/billing/payments',
+    ] as const;
+
+    expect(commercePaths.filter((p) => canAccessAdminPath(plansOnly, p))).toEqual([
+      '/admin/billing/plans',
+    ]);
+    expect(commercePaths.filter((p) => canAccessAdminPath(ordersOnly, p))).toEqual([
+      '/admin/billing/orders',
+    ]);
+    expect(commercePaths.filter((p) => canAccessAdminPath(txOnly, p))).toEqual([
+      '/admin/billing/transactions',
+    ]);
+    expect(commercePaths.filter((p) => canAccessAdminPath(codesOnly, p))).toEqual([
+      '/admin/billing/cdks',
+    ]);
+    expect(commercePaths.filter((p) => canAccessAdminPath(rootUser, p))).toEqual([
+      ...commercePaths,
+    ]);
   });
 
   it('resolves workspace landing paths for delivered main pages and rejects sub-pages, undelivered pages, and closed planes', () => {

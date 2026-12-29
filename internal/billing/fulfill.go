@@ -17,11 +17,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// lateCallbackGrace 是过期单仍可被验签回调/对账复活开通的宽限窗口：
+// LateCallbackGrace 是过期单仍可被验签回调/对账复活开通的宽限窗口：
 // 用户在支付窗口末端付款、网关回调晚于过期时刻时避免钱货两失（review F1/C1）。
 // 取 30h = 30min 支付窗口 + 29.5h 余量，覆盖验收口径（29h 过期履约、30h 拒绝），
 // 同时包含裁决建议的 24h 量级。
-const lateCallbackGrace = 30 * time.Hour
+const LateCallbackGrace = 30 * time.Hour
+
+const lateCallbackGrace = LateCallbackGrace
 
 // FulfillResult 区分开通结果：New=本次开通；Already=回调重放幂等命中；Skipped=订单已过期/取消。
 type FulfillResult int
@@ -197,6 +199,14 @@ func ExpireStalePendingOrders(database *gorm.DB, now time.Time) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
+// ReplacePendingOptions 描述建单或替单时的幂等请求号、权益版本、支付配置版本及采样时刻。
+type ReplacePendingOptions struct {
+	RequestID          string
+	ExpectedBenefitID  *uint
+	ExpectedPaymentRev int64
+	Now                time.Time
+}
+
 // ReplacePending 在账号锁内先回读同号原单，再复价、替单。套餐与充值的传入金额只用于确认。
 func ReplacePending(db *gorm.DB, order *models.Order, requestID string) ([]string, error) {
 	if order == nil {
@@ -207,9 +217,20 @@ func ReplacePending(db *gorm.DB, order *models.Order, requestID string) ([]strin
 
 // ReplacePendingAt 使用显式期望权益版本与统一采样时刻在账号锁内建单或重放原单。
 func ReplacePendingAt(db *gorm.DB, order *models.Order, requestID string, expectedBenefitID *uint, now time.Time) ([]string, error) {
+	return ReplacePendingWithOptions(db, order, ReplacePendingOptions{
+		RequestID:         requestID,
+		ExpectedBenefitID: expectedBenefitID,
+		Now:               now,
+	})
+}
+
+// ReplacePendingWithOptions 在账号锁内原子校验重放、易支付配置版本、套餐/充值报价并替换待付订单。
+// 严格遵循 users -> system_billing_settings -> plans -> orders 的加锁顺序，避免与并发修改支付配置产生竞态或死锁。
+func ReplacePendingWithOptions(db *gorm.DB, order *models.Order, opts ReplacePendingOptions) ([]string, error) {
 	if order == nil {
 		return nil, ErrInvalidAmount
 	}
+	now := opts.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -224,28 +245,53 @@ func ReplacePendingAt(db *gorm.DB, order *models.Order, requestID string, expect
 		}
 		var op models.WalletOperation
 		var err error
-		if requestID != "" {
+		if opts.RequestID != "" {
 			var fresh bool
-			op, fresh, err = checkoutOperation(tx, order, requestID, order.AmountCents, expectedBenefitID)
+			op, fresh, err = checkoutOperation(tx, order, opts.RequestID, order.AmountCents, opts.ExpectedBenefitID)
 			if err != nil || !fresh {
 				return err
 			}
 		}
-		switch order.Kind {
-		case "topup":
-			if order.PlanID != 0 || order.BenefitID != nil || (expectedBenefitID != nil && *expectedBenefitID > 0) {
-				return ErrInvalidAmount
-			}
-			price, err := pricingForShare(tx)
+		var (
+			settings       models.SystemBillingSettings
+			settingsLoaded bool
+		)
+		if order.Provider == models.PaymentProviderEpay {
+			settings, err = pricingForShare(tx)
 			if err != nil {
 				return err
 			}
-			if price.TopupCents <= 0 || order.AmountCents != price.TopupCents {
+			settingsLoaded = true
+			if opts.ExpectedPaymentRev > 0 {
+				currentPayRev := settings.PaymentRev
+				if currentPayRev < 1 {
+					currentPayRev = 1
+				}
+				epayConfigured := strings.TrimSpace(settings.EpayGatewayURL) != "" &&
+					strings.TrimSpace(settings.EpayPID) != "" &&
+					strings.TrimSpace(settings.EpayKey) != ""
+				if !epayConfigured || currentPayRev != opts.ExpectedPaymentRev {
+					return ErrPriceChanged
+				}
+			}
+		}
+		switch order.Kind {
+		case "topup":
+			if order.PlanID != 0 || order.BenefitID != nil || (opts.ExpectedBenefitID != nil && *opts.ExpectedBenefitID > 0) {
+				return ErrInvalidAmount
+			}
+			if !settingsLoaded {
+				settings, err = pricingForShare(tx)
+				if err != nil {
+					return err
+				}
+			}
+			if settings.TopupCents <= 0 || order.AmountCents != settings.TopupCents {
 				return ErrPriceChanged
 			}
-			order.AmountCents = price.TopupCents
+			order.AmountCents = settings.TopupCents
 		case "plan":
-			amount, plan, benefit, err := confirmedPlanQuote(tx, order.PlanID, order.Duration, order.AmountCents, expectedBenefitID)
+			amount, plan, benefit, err := confirmedPlanQuote(tx, order.PlanID, order.Duration, order.AmountCents, opts.ExpectedBenefitID)
 			if err != nil {
 				return err
 			}
@@ -263,7 +309,7 @@ func ReplacePendingAt(db *gorm.DB, order *models.Order, requestID string, expect
 		default:
 			return ErrInvalidAmount
 		}
-		if requestID != "" {
+		if opts.RequestID != "" {
 			op.ResultIDs = order.OrderNo
 			if err := tx.Session(&gorm.Session{NewDB: true}).Create(&op).Error; err != nil {
 				return err

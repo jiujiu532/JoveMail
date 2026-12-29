@@ -28,8 +28,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 104 条：
-// 95 /api/admin/* + 8 /api/dns-* + 1 GET /api/version/check）。
+// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 106 条：
+// 97 /api/admin/* + 8 /api/dns-* + 1 GET /api/version/check）。
 // 用于打破 routeContracts 自证循环，确保每次路由权限改动均须显式对齐。
 var expectedAdminRouteScopes = map[routeContractKey]string{
 	// Root 专属版本更新检查（1 条）
@@ -106,16 +106,17 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodGet, path: "/api/admin/plans/{id}/history"}:           models.AdminPlans,
 	{method: http.MethodGet, path: "/api/admin/plans/{id}/history/{version}"}: models.AdminPlans,
 
-	// Orders / Billing Rules / Payment Settings / Legacy Billing Settings / Wallet（11 条：3 orders + 8 root）
+	// Orders / Transactions / Billing Rules / Payment Settings / Wallet（12 条：4 orders + 2 transactions + 6 root）
 	{method: http.MethodGet, path: "/api/admin/orders"}:                         models.AdminOrders,
+	{method: http.MethodGet, path: "/api/admin/orders/{id}"}:                    models.AdminOrders,
 	{method: http.MethodPost, path: "/api/admin/orders/{id}/manual-approve"}:    models.AdminOrders,
 	{method: http.MethodPost, path: "/api/admin/orders/{id}/manual-reject"}:     models.AdminOrders,
+	{method: http.MethodGet, path: "/api/admin/transactions"}:                   models.AdminTransactions,
+	{method: http.MethodGet, path: "/api/admin/transactions/{id}"}:              models.AdminTransactions,
 	{method: http.MethodGet, path: "/api/admin/billing-rules"}:                  "root",
 	{method: http.MethodPatch, path: "/api/admin/billing-rules"}:                "root",
 	{method: http.MethodGet, path: "/api/admin/payment-settings"}:               "root",
 	{method: http.MethodPatch, path: "/api/admin/payment-settings"}:             "root",
-	{method: http.MethodGet, path: "/api/admin/billing-settings"}:               "root",
-	{method: http.MethodPatch, path: "/api/admin/billing-settings"}:             "root",
 	{method: http.MethodPost, path: "/api/admin/orders/{id}/compensate"}:        "root",
 	{method: http.MethodPost, path: "/api/admin/wallet-operations/{id}/settle"}: "root",
 
@@ -151,10 +152,11 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodGet, path: "/api/admin/remote-inventory/{id}/messages"}:                 models.AdminInventory,
 	{method: http.MethodDelete, path: "/api/admin/remote-inventory/{id}/messages/{message_id}"}: models.AdminInventory,
 
-	// Codes（3 条）
-	{method: http.MethodPost, path: "/api/admin/cdks"}:           models.AdminCodes,
-	{method: http.MethodGet, path: "/api/admin/cdks"}:            models.AdminCodes,
-	{method: http.MethodPost, path: "/api/admin/cdks/{id}/void"}: models.AdminCodes,
+	// Codes（4 条）
+	{method: http.MethodGet, path: "/api/admin/cdks/plan-options"}: models.AdminCodes,
+	{method: http.MethodPost, path: "/api/admin/cdks"}:             models.AdminCodes,
+	{method: http.MethodGet, path: "/api/admin/cdks"}:              models.AdminCodes,
+	{method: http.MethodPost, path: "/api/admin/cdks/{id}/void"}:   models.AdminCodes,
 
 	// Feedback（4 条）
 	{method: http.MethodGet, path: "/api/admin/feedback/tickets"}:               models.AdminFeedback,
@@ -248,15 +250,15 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		t.Fatalf("Gin /api/* routes missing from routeContracts:\n%s", strings.Join(missing, "\n"))
 	}
 
-	// 核对 95 个 /api/admin/* + 8 个 /api/dns-* = 103 组，另加 GET /api/version/check = 104 条。
-	if adminPrefixCount != 95 || dnsPrefixCount != 8 || versionCheckCount != 1 {
-		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 95/8/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
+	// 核对 97 个 /api/admin/* + 8 个 /api/dns-* = 105 组，另加 GET /api/version/check = 106 条。
+	if adminPrefixCount != 97 || dnsPrefixCount != 8 || versionCheckCount != 1 {
+		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 97/8/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
 	}
-	if modulePermCount != 71 || rootOnlyCount != 33 {
-		t.Fatalf("admin scope counts = module:%d root:%d, want 71/33", modulePermCount, rootOnlyCount)
+	if modulePermCount != 75 || rootOnlyCount != 31 {
+		t.Fatalf("admin scope counts = module:%d root:%d, want 75/31", modulePermCount, rootOnlyCount)
 	}
-	if len(expectedAdminRouteScopes) != 104 {
-		t.Fatalf("expectedAdminRouteScopes len = %d, want 104", len(expectedAdminRouteScopes))
+	if len(expectedAdminRouteScopes) != 106 {
+		t.Fatalf("expectedAdminRouteScopes len = %d, want 106", len(expectedAdminRouteScopes))
 	}
 
 	// 独立基准表 expectedAdminRouteScopes ↔ routeContracts 双向一致性核对（打破自证循环）。

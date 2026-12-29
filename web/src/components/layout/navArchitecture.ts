@@ -393,8 +393,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
         path: '/admin/billing/transactions',
         page: null,
         icon: ArrowLeftRight,
-        delivered: false,
-        soleEntryFallback: true,
+        delivered: true,
         hubId: 'adminCommerce',
         accessRule: adminRuleOf('/admin/billing/transactions'),
       },
@@ -412,7 +411,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
         path: '/admin/billing/rules',
         page: null,
         icon: Sliders,
-        delivered: false,
+        delivered: true,
         hubId: 'adminCommerce',
         accessRule: adminRuleOf('/admin/billing/rules'),
       },
@@ -421,7 +420,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
         path: '/admin/billing/payments',
         page: null,
         icon: CreditCard,
-        delivered: false,
+        delivered: true,
         hubId: 'adminCommerce',
         accessRule: adminRuleOf('/admin/billing/payments'),
       },
@@ -572,6 +571,20 @@ export function canonicalNavPath(pathname: string): string {
     return '/admin/dns-providers';
   }
   return normalized;
+}
+
+/**
+ * 为管理中心页签生成全局唯一且确定性的 DOM ID：
+ * - 具备独立规范 Page ID 的页签保留 `console-hub-tab-${page}`（兼容现有 aria-labelledby 与选择器）；
+ * - 共用回退 Page ID 的新拆分页签（如 A16/A18/A19）按规范 path 派生唯一 ID，彻底消除重复 ID。
+ */
+export function hubTabId(tab: Pick<NavItem, 'path' | 'page'>): string {
+  const normalizedPath = canonicalNavPath(tab.path);
+  if (pageToStandardPath(tab.page) === normalizedPath) {
+    return `console-hub-tab-${tab.page}`;
+  }
+  const slug = normalizedPath.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+  return `console-hub-tab-${slug || tab.page}`;
 }
 
 /** 根据规范路径判定所属控制台视角（避免依赖易失真的旧 Page ID 投影）。 */

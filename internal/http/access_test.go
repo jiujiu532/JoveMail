@@ -4917,7 +4917,8 @@ func loadHTTPTestDBTemplate() ([]byte, error) {
 			&models.RemoteImportJob{}, &models.RemoteImportLog{},
 			&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
 			&models.Plan{}, &models.PlanBenefitVersion{}, &models.UserQuotaOverride{}, &models.Order{}, &models.CreditLedger{},
-			&models.CDKIssueSpec{}, &models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.SystemBillingSettings{},
+			&models.CDKIssueSpec{}, &models.CDK{}, &models.CDKRedemption{}, &models.UserPlanGrant{}, &models.UserAddonGrant{},
+			&models.WalletOperation{}, &models.WalletDeliverySettlement{}, &models.APICallHold{}, &models.SystemBillingSettings{},
 			&models.RootAssignment{}, &models.MembershipGrant{}, &models.MembershipSchedule{}, &models.MembershipRevocation{},
 			&models.InboundSpoolItem{}, &models.DeliveryEvidence{},
 			&models.BatchTask{}, &models.BatchRound{}, &models.BatchTarget{}, &models.BatchCorrection{},
@@ -4947,6 +4948,11 @@ func loadHTTPTestDBTemplate() ([]byte, error) {
 			return
 		}
 		if err := jovedb.EnsureDonatePoolSchema(db); err != nil {
+			_ = sqlDB.Close()
+			httpTestDBTemplateErr = err
+			return
+		}
+		if err := jovedb.EnsureCommercialQueryIndexes(db); err != nil {
 			_ = sqlDB.Close()
 			httpTestDBTemplateErr = err
 			return

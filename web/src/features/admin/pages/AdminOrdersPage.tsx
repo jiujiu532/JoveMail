@@ -2,21 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDownWideNarrow,
+  ArrowLeftRight,
   ArrowUpNarrowWide,
   CheckCircle2,
   CircleX,
   Info,
   Receipt,
   SearchX,
-  Settings2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type PaginatedResponse } from '../../../api';
 import { Button } from '../../../components/ui';
-import { money, providerLabel, type Order } from '../../billing/contracts';
-import { isSiteRoot } from '../permissions';
-import { BillingSettingsPanel } from '../components/BillingSettingsPanel';
-import { OrderActionDialog, type OrderAction } from '../components/OrderActionDialog';
+import { money, providerLabel } from '../../billing/contracts';
+import { hasAdminPermission, isSiteRoot } from '../permissions';
+import {
+  OrderActionDialog,
+  type AdminOrderActionTarget,
+  type OrderAction,
+} from '../components/OrderActionDialog';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
 import { queryKeys } from '../../../lib/queryKeys';
@@ -61,7 +64,7 @@ type AdminOrderFilters = {
   provider: ProviderFilter;
 };
 
-type AdminOrdersResponse = PaginatedResponse<Order> & {
+type AdminOrdersResponse = PaginatedResponse<AdminOrderActionTarget> & {
   summary?: {
     total?: number;
     manual_review?: number;
@@ -132,8 +135,10 @@ export function AdminOrdersPage() {
   const text = useText();
   const workbenchCopy = useWorkbenchCopy();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const navigatePath = useAppStore((state) => state.navigatePath);
   const user = useSessionUser();
   const root = Boolean(user && isSiteRoot(user));
+  const canViewTransactions = Boolean(user && hasAdminPermission(user, 'transactions'));
   const accountScope = user?.id != null ? `u${user.id}` : 'anon';
 
   const urlState = useTableUrlState<AdminOrderFilters>({
@@ -166,7 +171,6 @@ export function AdminOrdersPage() {
   );
 
   const [action, setAction] = useState<OrderAction | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetVersion, setResetVersion] = useState(0);
 
   // 同键手动刷新由 TanStack Query 原生保留 orders.data；不使用跨条件 placeholderData，防止跨范围/跨账号数据残留与过渡帧误选
@@ -534,7 +538,18 @@ export function AdminOrdersPage() {
         <span key="user" className="font-medium">
           {order.user_email || `#${order.user_id}`}
         </span>,
-        order.kind === 'topup' ? (isZh ? '余额充值' : 'Wallet top-up') : order.plan_name || `#${order.plan_id}`,
+        <div key="item" className="flex flex-wrap items-center gap-1.5">
+          <span>
+            {order.kind === 'topup'
+              ? isZh
+                ? '余额充值'
+                : 'Wallet top-up'
+              : order.display_label_at_sale || order.plan_name || `#${order.plan_id}`}
+          </span>
+          {order.kind === 'plan' && order.benefit_version_no != null && order.benefit_version_no > 0 ? (
+            <span className="mail-inline-chip tabular-nums">V{order.benefit_version_no}</span>
+          ) : null}
+        </div>,
         <span className="tabular-nums" key="amount">
           {money(order.amount_cents)}
         </span>,
@@ -542,7 +557,12 @@ export function AdminOrdersPage() {
         formatOrderProvider(order.provider, isZh, text.billing.providerLabels.epusdt),
         relativeTime(order.created_at),
         order.status === 'manual_review' && order.provider === 'manual' ? (
-          <div key="actions" className="table-actions">
+          <div
+            key="actions"
+            className="table-actions"
+            data-action-group="manual-review"
+            aria-label={isZh ? '人工审核操作' : 'Manual review actions'}
+          >
             <Button
               size="sm"
               variant="ghost"
@@ -562,15 +582,26 @@ export function AdminOrdersPage() {
               {isZh ? '拒绝' : 'Reject'}
             </Button>
           </div>
-        ) : root && order.status === 'paid' && order.kind === 'plan' ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={orders.isFetching || Boolean(action)}
-            onClick={() => setAction({ kind: 'compensate', order })}
+        ) : root && order.status === 'paid' && order.kind === 'plan' && order.amount_cents > 0 ? (
+          <div
+            key="actions-credit"
+            className="table-actions"
+            data-action-group="service-credit"
           >
-            {isZh ? '服务补偿' : 'Service credit'}
-          </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={orders.isFetching || Boolean(action)}
+              title={
+                isZh
+                  ? 'Root 专属：独立向用户钱包入账补偿，累计不超过原单实付'
+                  : 'Root only: issue an independent wallet credit capped at original order payment'
+              }
+              onClick={() => setAction({ kind: 'compensate', order })}
+            >
+              {isZh ? '服务补偿' : 'Service credit'}
+            </Button>
+          </div>
         ) : (
           <span key="no-action" className="text-xs text-[var(--muted)]">
             —
@@ -685,27 +716,32 @@ export function AdminOrdersPage() {
           onReset={handleResetAll}
           resetLabel={text.common.reset}
           actions={
-            root ? (
-              <>
-                <Button size="sm" variant="secondary" onClick={() => setAction({ kind: 'settle' })}>
-                  {isZh ? '交付结算' : 'Settle delivery'}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leadingIcon={<Settings2 size={14} />}
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  {isZh ? '支付配置' : 'Payment settings'}
-                </Button>
-              </>
+            canViewTransactions ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                leadingIcon={<ArrowLeftRight size={14} />}
+                data-orders-transactions-link="true"
+                onClick={() => navigatePath('/admin/billing/transactions')}
+              >
+                {isZh ? '查看资金流水' : 'View transactions'}
+              </Button>
             ) : undefined
           }
           stats={statItems}
           statsAriaLabel={isZh ? '订单统计摘要' : 'Order summary'}
           statsUnavailable={statsUnavailable}
           statsUnavailableLabel={isZh ? '订单统计不可用' : 'Order stats unavailable'}
-          statsExtra={<InfoTip wide text={text.admin.orders.desc} />}
+          statsExtra={
+            <InfoTip
+              wide
+              text={
+                isZh
+                  ? '订单页仅处理订单人工审核（核准/拒绝）与 Root 专属服务补偿（独立入账钱包且累计不超过原单实付）；钱包交付核实请在资金流水页处理，计费与支付配置已独立拆页。'
+                  : 'Orders handles manual review (approve/reject) and Root-only service credits (independent wallet credit capped at original payment). Wallet delivery verification lives in Transactions; billing rules and payment settings have dedicated Root pages.'
+              }
+            />
+          }
           refreshing={isRefreshing}
           sortControl={
             <div className="inline-flex items-center gap-1">
@@ -892,7 +928,6 @@ export function AdminOrdersPage() {
         </BulkActionDock>
       </div>
 
-      {root && settingsOpen ? <BillingSettingsPanel close={() => setSettingsOpen(false)} /> : null}
       {action && (root || action.kind === 'approve' || action.kind === 'reject') ? (
         <OrderActionDialog action={action} close={() => setAction(null)} />
       ) : null}

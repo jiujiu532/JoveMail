@@ -137,12 +137,12 @@ func TestCompensationBoundedByPaidServiceOrder(t *testing.T) {
 	if _, _, err := FulfillOrder(db, order.OrderNo, ""); err != nil {
 		t.Fatal(err)
 	}
-	first, err := pay("case-1", 200)
-	if err != nil || first.ID == 0 {
-		t.Fatal(err)
+	first, fresh, err := CompensateOrderWithStatus(db, order.ID, 34, "case-1", 200, "service interruption")
+	if err != nil || first.ID == 0 || !fresh {
+		t.Fatalf("first compensate op=%+v fresh=%v err=%v", first, fresh, err)
 	}
-	if dup, err := pay("case-1", 200); err != nil || dup.ID != first.ID {
-		t.Fatalf("duplicate %d err %v", dup.ID, err)
+	if dup, dupFresh, err := CompensateOrderWithStatus(db, order.ID, 34, "case-1", 200, "service interruption"); err != nil || dup.ID != first.ID || dupFresh {
+		t.Fatalf("duplicate %d fresh=%v err %v", dup.ID, dupFresh, err)
 	}
 	if _, err := pay("case-1", 201); !errors.Is(err, ErrReplayConflict) {
 		t.Fatal(err)

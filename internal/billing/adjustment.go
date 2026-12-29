@@ -66,10 +66,17 @@ func QuoteRentalAt(db *gorm.DB, userID uint, family string, count int, asOf time
 
 // CompensateOrder 服务补偿另记正向流水。充值退款必须由人工核对原通道，不能再增加站内余额。
 func CompensateOrder(db *gorm.DB, orderID, actorID uint, ref string, cents int64, reason string) (models.WalletOperation, error) {
+	op, _, err := CompensateOrderWithStatus(db, orderID, actorID, ref, cents, reason)
+	return op, err
+}
+
+// CompensateOrderWithStatus 执行订单服务补偿并标明本次是否为首次入账（fresh=false 表示同请求号幂等重放）。
+func CompensateOrderWithStatus(db *gorm.DB, orderID, actorID uint, ref string, cents int64, reason string) (models.WalletOperation, bool, error) {
 	var op models.WalletOperation
+	var fresh bool
 	reason = strings.TrimSpace(reason)
 	if actorID == 0 || orderID == 0 || cents <= 0 || reason == "" || len(reason) > 240 {
-		return op, ErrInvalidAmount
+		return op, false, ErrInvalidAmount
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
 		order, err := lockOrder(tx, "id = ?", orderID)
@@ -79,7 +86,6 @@ func CompensateOrder(db *gorm.DB, orderID, actorID uint, ref string, cents int64
 		if order.Kind != "plan" || order.Status != models.OrderStatusPaid || order.AmountCents <= 0 {
 			return gorm.ErrRecordNotFound
 		}
-		var fresh bool
 		op, fresh, err = operation(tx, order.UserID, "compensation", ref, []any{orderID, cents, actorID, reason})
 		if err != nil || !fresh {
 			return err
@@ -97,5 +103,8 @@ func CompensateOrder(db *gorm.DB, orderID, actorID uint, ref string, cents int64
 		}
 		return post(tx, models.CreditLedger{UserID: order.UserID, DeltaCents: cents, Reason: op.Kind, RefID: ref, OrderID: orderID, ActorID: actorID, OperationID: op.ID, Note: reason})
 	})
-	return op, err
+	if err != nil {
+		return op, false, err
+	}
+	return op, fresh, nil
 }

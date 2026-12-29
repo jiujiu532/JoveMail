@@ -18,6 +18,8 @@ const (
 	ErrorCodeClientVersionMismatch = apispec.ErrorCodeClientVersionMismatch
 	// ErrorCodeVersionConflict 是授权或配置并发修订冲突时的标准错误码。
 	ErrorCodeVersionConflict = apispec.ErrorCodeVersionConflict
+	// ErrorCodeEpayInFlightOrders 表示存在未完成或处于回调补偿期内的易支付订单，禁止修改易支付配置。
+	ErrorCodeEpayInFlightOrders = apispec.ErrorCodeEpayInFlightOrders
 )
 
 const consoleContractMismatchMessage = "client version mismatch, please refresh the page"

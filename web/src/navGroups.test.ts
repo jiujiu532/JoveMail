@@ -27,6 +27,7 @@ import {
   firstPermittedAdminPath,
   hasAnyAdminAccess,
   normalizePathname,
+  pageToStandardPath,
 } from './lib/routeCatalog';
 import { createMemoryHistory } from '@tanstack/history';
 import { createRouter } from '@tanstack/react-router';
@@ -191,14 +192,11 @@ describe('T04.1 full declarative navigation metadata catalog', () => {
       expect(routeTitle(entry.path, enUS)).not.toMatch(/\p{Script=Han}/u);
     }
 
-    // 精确校验未交付管理条目集合（9 项）
+    // 精确校验未交付管理条目集合（T10 交付 A16/A18/A19 后剩余 6 项）
     expect(ADMIN_NAV_PAGES.filter((item) => !item.delivered).map((item) => item.path)).toEqual([
       '/admin/tasks',
       '/admin/domains/inspections/settings',
       '/admin/domain-rewards/settings',
-      '/admin/billing/transactions',
-      '/admin/billing/rules',
-      '/admin/billing/payments',
       '/admin/settings/registration',
       '/admin/settings/security',
       '/admin/settings/policies',
@@ -288,8 +286,15 @@ describe('console navigation', () => {
       ['用户与额度', ['/admin/users', '/admin/quota-alerts'], ['用户管理', '额度告警']],
       [
         '商业与计费',
-        ['/admin/billing/plans', '/admin/billing/orders', '/admin/billing/cdks'],
-        ['套餐管理', '订单管理', 'CDK 管理'],
+        [
+          '/admin/billing/plans',
+          '/admin/billing/orders',
+          '/admin/billing/transactions',
+          '/admin/billing/cdks',
+          '/admin/billing/rules',
+          '/admin/billing/payments',
+        ],
+        ['套餐管理', '订单管理', '资金流水', 'CDK 管理', '计费规则', '支付配置'],
       ],
       ['用户沟通', ['/admin/feedback', '/admin/announcements'], ['反馈工单', '公告通知']],
       [
@@ -313,7 +318,7 @@ describe('console navigation', () => {
     expect(ids.size).toBe(8);
   });
 
-  it('enforces the full single-permission matrix including transactions-only fallback, exports-only denial, and empty hub hiding', () => {
+  it('enforces the full single-permission matrix including 6-page commerce isolation, exports-only denial, and empty hub hiding', () => {
     const matrix: Array<{
       label: string;
       perms: string[];
@@ -323,7 +328,15 @@ describe('console navigation', () => {
       expectedFirstAdminPage: Page | undefined;
     }> = [
       {
-        label: 'orders-only',
+        label: 'plans-only (sees only A14)',
+        perms: ['plans'],
+        expectedSidebarPaths: ['/admin/billing/plans'],
+        expectedCommandPaths: ['/admin/billing/plans'],
+        expectedLanding: '/admin/billing/plans',
+        expectedFirstAdminPage: 'admin-plans',
+      },
+      {
+        label: 'orders-only (sees only A15, never A16/A18/A19)',
         perms: ['orders'],
         expectedSidebarPaths: ['/admin/billing/orders'],
         expectedCommandPaths: ['/admin/billing/orders'],
@@ -331,7 +344,7 @@ describe('console navigation', () => {
         expectedFirstAdminPage: 'admin-orders',
       },
       {
-        label: 'transactions-only (sole-entry fallback)',
+        label: 'transactions-only (sees only delivered A16)',
         perms: ['transactions'],
         expectedSidebarPaths: ['/admin/billing/transactions'],
         expectedCommandPaths: ['/admin/billing/transactions'],
@@ -339,19 +352,27 @@ describe('console navigation', () => {
         expectedFirstAdminPage: undefined,
       },
       {
-        label: 'transactions + orders (hides undelivered transactions tab)',
+        label: 'codes-only (sees only A17, never A14)',
+        perms: ['codes'],
+        expectedSidebarPaths: ['/admin/billing/cdks'],
+        expectedCommandPaths: ['/admin/billing/cdks'],
+        expectedLanding: '/admin/billing/cdks',
+        expectedFirstAdminPage: 'admin-cdk',
+      },
+      {
+        label: 'transactions + orders (sees both A15 & A16 in commerce hub)',
         perms: ['transactions', 'orders'],
         expectedSidebarPaths: ['/admin/billing/orders'],
-        expectedCommandPaths: ['/admin/billing/orders'],
+        expectedCommandPaths: ['/admin/billing/orders', '/admin/billing/transactions'],
         expectedLanding: '/admin/billing/orders',
         expectedFirstAdminPage: 'admin-orders',
       },
       {
-        label: 'transactions + audit (lands on delivered audit, hides undelivered transactions)',
+        label: 'transactions + audit (sees delivered A16 and A24, lands on A16)',
         perms: ['transactions', 'audit'],
-        expectedSidebarPaths: ['/admin/audit'],
-        expectedCommandPaths: ['/admin/audit'],
-        expectedLanding: '/admin/audit',
+        expectedSidebarPaths: ['/admin/billing/transactions', '/admin/audit'],
+        expectedCommandPaths: ['/admin/billing/transactions', '/admin/audit'],
+        expectedLanding: '/admin/billing/transactions',
         expectedFirstAdminPage: 'admin-audit',
       },
       {
@@ -424,24 +445,34 @@ describe('console navigation', () => {
     expect(getConsoleNavSections(userOf('admin'), 'admin', zhCN).mainGroups).toEqual([]);
     expect(getConsoleNavSections({ ...user, is_root: true }, 'admin', zhCN).mainGroups).toEqual([]);
 
-    // 仅 transactions 管理员可记忆 /admin/billing/transactions，Root 则不把未交付页写入记忆
+    // T10：A16/A18/A19 已交付，有权用户可记忆；未交付页与对象子页仍不可记忆；仅 transactions 访问 A16 时单页自带 h1 不套 hub header
     const txOnly = userOf('admin', { admin_permissions: ['transactions'] });
     expect(isRememberableAdminMainPath(txOnly, '/admin/billing/transactions')).toBe(true);
-    expect(isRememberableAdminMainPath(admin, '/admin/billing/transactions')).toBe(false);
-    expect(isRememberableAdminMainPath(admin, '/admin/billing/payments')).toBe(false);
+    expect(isRememberableAdminMainPath(txOnly, '/admin/billing/orders')).toBe(false);
+    expect(isRememberableAdminMainPath(admin, '/admin/billing/transactions')).toBe(true);
+    expect(isRememberableAdminMainPath(admin, '/admin/billing/rules')).toBe(true);
+    expect(isRememberableAdminMainPath(admin, '/admin/billing/payments')).toBe(true);
+    expect(isRememberableAdminMainPath(admin, '/admin/settings/policies')).toBe(false);
     expect(isRememberableAdminMainPath(admin, '/admin/dns-providers/9')).toBe(false);
+    expect(shouldShowConsoleHubHeader('/admin/billing/transactions', zhCN, txOnly)).toBe(false);
+    expect(shouldShowConsoleHubHeader('/admin/billing/transactions', zhCN, admin)).toBe(true);
   });
 
-  it('lists each of the 34 delivered destinations once for Root with matching localized titles and hub labels', () => {
+  it('lists each of the 37 delivered destinations once for Root with matching localized titles and hub labels', () => {
     for (const text of [zhCN, enUS]) {
       const entries = getCommandPaletteEntries(admin, text);
-      expect(entries).toHaveLength(34);
+      expect(entries).toHaveLength(37);
+      expect(new Set(paths(entries)).size).toBe(37);
       expect(new Set(pages(entries))).toEqual(new Set([...workspaceDeliveredPages, ...adminDeliveredPages]));
-      // 18 个管理中心页（19 已交付管理页 - 1 独立 A01），工作台 15 页全部平铺无 hubLabel
-      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(18);
+      // 21 个管理中心页（22 已交付管理页 - 1 独立 A01），工作台 15 页全部平铺无 hubLabel
+      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(21);
       for (const entry of entries) {
         const hub = findHubByPath(entry.path, text, admin);
-        expect(entry.label).toBe(pageTitle(entry.page, text));
+        const expectedLabel =
+          pageToStandardPath(entry.page) === entry.path
+            ? pageTitle(entry.page, text)
+            : routeTitle(entry.path, text);
+        expect(entry.label).toBe(expectedLabel);
         expect(entry.groupTitle).toBeTruthy();
         expect(entry.hubLabel).toBe(hub?.label);
         if (hub) {

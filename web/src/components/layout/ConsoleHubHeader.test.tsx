@@ -20,7 +20,7 @@ import { ConsoleHubContext } from './ConsoleHubContext';
 import { ConsoleHubHeader } from './ConsoleHubHeader';
 import { QUOTA_DIMENSION_KEYS } from '../../lib/quotaDimensions';
 import { pageToStandardPath } from '../../lib/routeCatalog';
-import { findHubByPage, shouldShowConsoleHubHeader } from './navArchitecture';
+import { canonicalNavPath, findHubByPage, findHubByPath, hubTabId, shouldShowConsoleHubHeader } from './navArchitecture';
 import { pageTitle } from './navGroups';
 
 let reduced = false;
@@ -31,16 +31,28 @@ vi.mock('framer-motion', async (importOriginal) => ({
 
 function Hub({ children }: { children?: ReactNode }) {
   const page = useAppStore((state) => state.page);
-  const hub = findHubByPage(page, useText())!;
+  const lastAdminPath = useAppStore((state) => state.lastAdminPath);
+  const text = useText();
+  const routePath = window.location.pathname.startsWith('/admin/')
+    ? window.location.pathname
+    : pageToStandardPath(page);
+  // 订阅 lastAdminPath 确保共享回退 page（如 A15/A16/A18/A19）之间切换时触发重绘
+  void lastAdminPath;
+  const hub = findHubByPath(routePath, text) ?? findHubByPage(page, text)!;
+  const canonical = canonicalNavPath(routePath);
+  const activeTab =
+    hub.tabs.find((item) => item.path === canonical) ??
+    hub.tabs.find((item) => item.page === page) ??
+    hub.tabs[0];
   return (
     <>
-      <ConsoleHubHeader hub={hub} activePage={page} />
+      <ConsoleHubHeader hub={hub} activePage={page} activePath={routePath} />
       <ConsoleHubContext value={true}>
         <div
-          key={page}
+          key={routePath}
           id="console-hub-panel"
           role="tabpanel"
-          aria-labelledby={`console-hub-tab-${page}`}
+          aria-labelledby={hubTabId(activeTab)}
         >
           {children}
         </div>
@@ -95,6 +107,8 @@ describe('ConsoleHubHeader', () => {
 
   const tab = (page: Page) =>
     container.querySelector<HTMLButtonElement>(`#console-hub-tab-${page}`)!;
+  const tabByPath = (path: string) =>
+    container.querySelector<HTMLButtonElement>(`[role="tab"][data-hub-path="${path}"]`)!;
   const panel = () => container.querySelector('#console-hub-panel')!;
 
   it('keeps one selected route and one tab stop, with a stable tablist across panel remounts', () => {
@@ -125,8 +139,22 @@ describe('ConsoleHubHeader', () => {
     expect(list.getAttribute('aria-label')).toBe(enText.navHubs.adminDomainsDns);
   });
 
-  it('wraps arrow navigation, handles Home and End, and leaves browser shortcuts alone', () => {
+  it('wraps arrow navigation across all 6 commerce tabs with unique DOM IDs, handles Home and End, and leaves browser shortcuts alone', () => {
     render('admin-plans');
+    const renderedTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(renderedTabs).toHaveLength(6);
+    const renderedIds = renderedTabs.map((node) => node.id);
+    // T10：A15/A16/A18/A19 共用回退 Page ID 时仍必须生成 6 个互不重复的 DOM ID
+    expect(new Set(renderedIds).size).toBe(6);
+    expect(renderedIds).toEqual([
+      'console-hub-tab-admin-plans',
+      'console-hub-tab-admin-orders',
+      'console-hub-tab-admin-billing-transactions',
+      'console-hub-tab-admin-cdk',
+      'console-hub-tab-admin-billing-rules',
+      'console-hub-tab-admin-billing-payments',
+    ]);
+
     tab('admin-plans').focus();
     const press = (key: string, altKey = false) => {
       const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, altKey });
@@ -137,12 +165,16 @@ describe('ConsoleHubHeader', () => {
     };
     expect(press('ArrowLeft', true)).toBe(false);
     expect(press('ArrowLeft')).toBe(true);
-    expect(document.activeElement).toBe(tab('admin-cdk'));
+    expect(window.location.pathname).toBe('/admin/billing/payments');
+    expect(document.activeElement).toBe(tabByPath('/admin/billing/payments'));
     press('ArrowRight');
+    expect(window.location.pathname).toBe('/admin/billing/plans');
     expect(document.activeElement).toBe(tab('admin-plans'));
     press('End');
-    expect(document.activeElement).toBe(tab('admin-cdk'));
+    expect(window.location.pathname).toBe('/admin/billing/payments');
+    expect(document.activeElement).toBe(tabByPath('/admin/billing/payments'));
     press('Home');
+    expect(window.location.pathname).toBe('/admin/billing/plans');
     expect(document.activeElement).toBe(tab('admin-plans'));
     expect(press('Tab')).toBe(false);
   });
@@ -221,6 +253,15 @@ describe('ConsoleHubHeader', () => {
     );
     expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('第三方登录');
     expect(container.querySelector('[role="tablist"]')).toBeNull();
+
+    // T10：仅 transactions 权限访问 A16 时不外包冗余 ConsoleHubHeader（页面自身保留唯一 h1）
+    const txOnly: User = {
+      ...admin,
+      is_root: false,
+      admin_permissions: ['transactions'],
+    };
+    expect(shouldShowConsoleHubHeader('/admin/billing/transactions', text, txOnly)).toBe(false);
+    expect(shouldShowConsoleHubHeader('/admin/billing/transactions', text, admin)).toBe(true);
   });
 
   it('keeps admin descriptions and actions, omits empty rows and preserves standalone headings', () => {

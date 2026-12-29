@@ -109,9 +109,76 @@ var adminQuotaAlertsDatasetSpec = ConsoleDatasetSpec{
 	CandidateExportColumns: nil,
 }
 
+var adminTransactionsDatasetSpec = ConsoleDatasetSpec{
+	Name:                   "admin_transactions",
+	DefaultPerPage:         consoleDefaultPerPage,
+	MaxPerPage:             consoleMaxPerPage,
+	StandardPerPageOptions: []int{50, 200, 500},
+	SupportsTimeRange:      true,
+	TimeField:              "created_at",
+	AllowedFilters: map[string][]string{
+		"flow": {"all", "in", "out"},
+		"reason": {
+			"all",
+			"topup",
+			"plan_purchase",
+			models.CreditReasonCdkRedeem,
+			models.CreditReasonDonateReward,
+			"domain_purchase",
+			"rental",
+			"exchange",
+			"auto_exchange",
+			"delivery",
+			"refund",
+			"compensation",
+			models.CreditReasonManualAdjust,
+		},
+	},
+	AllowedSortKeys:  []string{"created_at", "delta_cents", "reason", "id"},
+	DefaultSort:      "created_at",
+	DefaultDirection: "desc",
+	SummaryKeys:      []string{"total", "inflow_cents", "outflow_cents", "net_cents", "inflow_count", "outflow_count"},
+	CandidateExportColumns: []string{
+		"id",
+		"created_at",
+		"user_id",
+		"user_email",
+		"reason",
+		"delta_cents",
+		"delta_calls",
+		"ref_id",
+		"order_id",
+		"order_no",
+		"operation_id",
+		"operation_status",
+		"actor_email",
+		"note",
+	},
+}
+
+var adminCDKsDatasetSpec = ConsoleDatasetSpec{
+	Name:                   "admin_cdks",
+	DefaultPerPage:         consoleDefaultPerPage,
+	MaxPerPage:             consoleMaxPerPage,
+	StandardPerPageOptions: []int{50, 200, 500},
+	SupportsTimeRange:      true,
+	TimeField:              "created_at",
+	AllowedFilters: map[string][]string{
+		"type":   {"all", models.CDKTypeBalance, models.CDKTypePlan, models.CDKTypeAddon},
+		"status": {"all", models.CDKStatusActive, models.CDKStatusVoid, "exhausted", "expired"},
+	},
+	AllowedSortKeys:        []string{"created_at", "redeem_count", "max_uses", "expires_at", "id"},
+	DefaultSort:            "created_at",
+	DefaultDirection:       "desc",
+	SummaryKeys:            []string{"total", models.CDKStatusActive, models.CDKStatusVoid, "exhausted", "expired"},
+	CandidateExportColumns: nil,
+}
+
 var consoleDatasetRegistry = map[string]ConsoleDatasetSpec{
-	adminOrdersDatasetSpec.Name:      adminOrdersDatasetSpec,
-	adminQuotaAlertsDatasetSpec.Name: adminQuotaAlertsDatasetSpec,
+	adminOrdersDatasetSpec.Name:       adminOrdersDatasetSpec,
+	adminQuotaAlertsDatasetSpec.Name:  adminQuotaAlertsDatasetSpec,
+	adminTransactionsDatasetSpec.Name: adminTransactionsDatasetSpec,
+	adminCDKsDatasetSpec.Name:         adminCDKsDatasetSpec,
 }
 
 // consoleDatasetSpec 按数据集标识返回已注册的查询协议定义。

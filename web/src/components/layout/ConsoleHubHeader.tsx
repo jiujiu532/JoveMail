@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { normalizePathname, pageToStandardPath } from '../../lib/routeCatalog';
 import { getAppRouterBridge } from '../../lib/routerBridge';
 import { useAppStore, type Page } from '../../store';
-import { canonicalNavPath, type NavHub, type NavItem } from './navArchitecture';
+import { canonicalNavPath, hubTabId, type NavHub, type NavItem } from './navArchitecture';
 import '../../styles/console-hub.css';
 
 function currentRoutePathname(): string {
@@ -103,7 +103,7 @@ export function ConsoleHubHeader({ hub, activePage, activePath }: ConsoleHubHead
               layoutScroll
             >
               {hub.tabs.map((tab, index) => {
-                const { path, page, label, icon: TabIcon } = tab;
+                const { path, label, icon: TabIcon } = tab;
                 const selected = path === activeTab?.path;
                 return (
                   <button
@@ -111,7 +111,7 @@ export function ConsoleHubHeader({ hub, activePage, activePath }: ConsoleHubHead
                     ref={selected ? activeRef : undefined}
                     type="button"
                     className={`console-hub-tab ${selected ? 'is-active' : ''}`}
-                    id={`console-hub-tab-${page}`}
+                    id={hubTabId(tab)}
                     data-hub-path={path}
                     role="tab"
                     aria-selected={selected}

@@ -133,3 +133,21 @@ type CreditLedger struct {
 	RefID       string    `gorm:"size:64;uniqueIndex:idx_credit_user_reason_ref,priority:3" json:"ref_id"`
 	CreatedAt   time.Time `gorm:"index:idx_credit_user_reason_created_id,priority:3" json:"created_at"`
 }
+
+// WalletDeliverySettlement 记录每笔待核实交付扣款（wallet_operations.kind=delivery）的最终结算凭据。
+// 全额交付无退款时也写入凭据而不生成零金额资金流水，并通过 operation_id 唯一索引防止二次结算。
+type WalletDeliverySettlement struct {
+	ID               uint      `gorm:"primaryKey" json:"id"`
+	OperationID      uint      `gorm:"not null;uniqueIndex:idx_wallet_delivery_settlements_operation" json:"operation_id"`
+	UserID           uint      `gorm:"index:idx_wallet_delivery_settlements_user;not null" json:"user_id"`
+	OriginalLedgerID uint      `gorm:"index:idx_wallet_delivery_settlements_ledger;not null" json:"original_ledger_id"`
+	DueCents         int64     `gorm:"not null" json:"due_cents"`
+	RefundCents      int64     `gorm:"not null" json:"refund_cents"`
+	RefundLedgerID   *uint     `json:"refund_ledger_id,omitempty"`
+	ActorID          *uint     `json:"actor_id,omitempty"`
+	ActorKind        string    `gorm:"size:16;not null" json:"actor_kind"`
+	Reason           string    `gorm:"size:240;not null" json:"reason"`
+	SettledAt        time.Time `gorm:"not null" json:"settled_at"`
+}
+
+func (WalletDeliverySettlement) TableName() string { return "wallet_delivery_settlements" }
