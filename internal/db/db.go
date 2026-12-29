@@ -274,14 +274,20 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.SystemMailPlaneSettings{},
 		&models.LoginSettings{},
 		&models.Plan{},
+		&models.PlanBenefitVersion{},
 		&models.UserQuotaOverride{},
 		&models.Order{},
 		&models.CreditLedger{},
 		&models.SystemBillingSettings{},
+		&models.CDKIssueSpec{},
 		&models.CDK{},
 		&models.CDKRedemption{},
 		&models.UserPlanGrant{},
 		&models.UserAddonGrant{},
+		&models.RootAssignment{},
+		&models.MembershipGrant{},
+		&models.MembershipSchedule{},
+		&models.MembershipRevocation{},
 		&models.DonateDomainLedger{},
 		&models.DonateDomainDraw{},
 		&models.DonateRewardGrant{},
@@ -305,6 +311,9 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	if err := EnsureRemotePoolSchema(db); err != nil {
+		return err
+	}
+	if err := EnsureEntitlementSchema(db); err != nil {
 		return err
 	}
 	if err := EnsureBillingSchema(db); err != nil {
@@ -1330,21 +1339,7 @@ func EnsureBillingSchema(db *gorm.DB) error {
 }
 
 func ensurePlan(db *gorm.DB, plan models.Plan) error {
-	var count int64
-	if err := db.Model(&models.Plan{}).Where("code = ?", plan.Code).Count(&count).Error; err != nil {
-		return fmt.Errorf("check %s plan seed: %w", plan.Code, err)
-	}
-	if count > 0 {
-		return nil
-	}
-	if err := db.Create(&plan).Error; err != nil {
-		// race: another request may have seeded it
-		var existing int64
-		if err2 := db.Model(&models.Plan{}).Where("code = ?", plan.Code).Count(&existing).Error; err2 != nil || existing == 0 {
-			return fmt.Errorf("seed %s plan: %w", plan.Code, err)
-		}
-	}
-	return nil
+	return seedPlanWithInitialBenefit(db, plan)
 }
 
 func defaultBillingPlans() []models.Plan {

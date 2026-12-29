@@ -21,20 +21,29 @@ type RentalQuote struct {
 
 // QuoteRental 在整档上读取租金减免基点，正价不能因取整变为赠租。
 func QuoteRental(db *gorm.DB, userID uint, family string, count int) (RentalQuote, error) {
+	return QuoteRentalAt(db, userID, family, count, time.Now())
+}
+
+// QuoteRentalAt 以显式采样时刻 asOf 读取锁定权益版本的租金折扣并计算租赁报价。
+func QuoteRentalAt(db *gorm.DB, userID uint, family string, count int, asOf time.Time) (RentalQuote, error) {
 	q := RentalQuote{Family: family, Count: count}
 	if family != models.RemoteFamilyOutlook || count < 1 || userID == 0 {
 		return q, ErrInvalidAmount
 	}
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
+	session := db.Session(&gorm.Session{NewDB: true})
 	var user models.User
-	if err := db.First(&user, "id = ? AND enabled = ?", userID, true).Error; err != nil {
+	if err := session.First(&user, "id = ? AND enabled = ?", userID, true).Error; err != nil {
 		return q, err
 	}
-	price, err := Pricing(db)
+	price, err := Pricing(session)
 	if err != nil {
 		return q, err
 	}
 	q.UnitCents = price.OutlookUnitCents
-	plan, _, err := quota.MembershipAt(db, &user, time.Now())
+	plan, _, err := quota.MembershipAt(db, &user, asOf)
 	if err != nil {
 		return q, err
 	}

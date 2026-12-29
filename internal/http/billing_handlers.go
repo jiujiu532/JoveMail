@@ -14,6 +14,7 @@ import (
 	"jovemail/internal/db"
 	"jovemail/internal/models"
 	quotaPkg "jovemail/internal/quota"
+	"jovemail/internal/sitecal"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -24,22 +25,64 @@ const billingOrderTTL = 30 * time.Minute
 const defaultManualClaimNote = "请按平台公告的转账方式完成付款后，在本页提交订单号与付款凭证备注，等待管理员核销开通。"
 
 type checkoutInput struct {
-	Kind          string `json:"kind"`
-	RequestID     string `json:"request_id"`
-	ExpectedCents int64  `json:"expected_cents"`
-	PlanID        uint   `json:"plan_id"`
-	Duration      string `json:"duration"`
-	Provider      string `json:"provider"`
+	Kind              string `json:"kind"`
+	RequestID         string `json:"request_id"`
+	ExpectedCents     int64  `json:"expected_cents"`
+	PlanID            uint   `json:"plan_id"`
+	Duration          string `json:"duration"`
+	Provider          string `json:"provider"`
+	ExpectedBenefitID *uint  `json:"expected_benefit_id"`
 }
 
-// GET /api/plans — 公开定价目录：仅返回在售且上架的套餐，QuotaJSON 原样透出。
+type publicPlanDTO struct {
+	models.Plan
+	CurrentBenefitVersionNo int64 `json:"current_benefit_version_no,omitempty"`
+}
+
+func (h *Handler) benefitVersionNosByID(plans []models.Plan) map[uint]int64 {
+	ids := make([]uint, 0, len(plans))
+	seen := make(map[uint]struct{}, len(plans))
+	for _, p := range plans {
+		if p.CurrentBenefitID == nil || *p.CurrentBenefitID == 0 {
+			continue
+		}
+		if _, ok := seen[*p.CurrentBenefitID]; ok {
+			continue
+		}
+		seen[*p.CurrentBenefitID] = struct{}{}
+		ids = append(ids, *p.CurrentBenefitID)
+	}
+	out := make(map[uint]int64, len(ids))
+	if len(ids) == 0 {
+		return out
+	}
+	var rows []models.PlanBenefitVersion
+	if err := h.DB.Session(&gorm.Session{NewDB: true}).Select("id, version_no").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return out
+	}
+	for _, row := range rows {
+		out[row.ID] = row.VersionNo
+	}
+	return out
+}
+
+// GET /api/plans — 公开定价目录：仅返回在售且上架的套餐，透出当前不可变权益版本 ID 与版本号。
 func (h *Handler) listPublicPlans(c *gin.Context) {
 	var plans []models.Plan
 	if err := h.DB.Where("is_active = ? AND listed = ?", true, true).Order("sort_order ASC, id ASC").Find(&plans).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, gin.H{"plans": plans})
+	verMap := h.benefitVersionNosByID(plans)
+	dtos := make([]publicPlanDTO, 0, len(plans))
+	for _, p := range plans {
+		var verNo int64
+		if p.CurrentBenefitID != nil {
+			verNo = verMap[*p.CurrentBenefitID]
+		}
+		dtos = append(dtos, publicPlanDTO{Plan: p, CurrentBenefitVersionNo: verNo})
+	}
+	ok(c, gin.H{"plans": dtos})
 }
 
 // POST /api/billing/checkout — 服务端算价建单。expected_cents 仅用于复核本次确认的金额。
@@ -93,13 +136,14 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 			providerName = models.PaymentProviderManual
 		}
 	}
+	now := h.now()
 	switch providerName {
 	case models.PaymentProviderWallet:
 		if input.Kind != "plan" {
 			walletFailure(c, billing.ErrInvalidAmount)
 			return
 		}
-		order, err := billing.PurchasePlan(h.dbWithCalendar(), user.ID, plan.ID, duration, input.RequestID, input.ExpectedCents)
+		order, err := billing.PurchasePlanAt(h.dbWithCalendar(), user.ID, plan.ID, duration, input.RequestID, input.ExpectedCents, input.ExpectedBenefitID, now)
 		if err != nil {
 			walletFailure(c, err)
 			return
@@ -131,7 +175,7 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 		AmountCents: input.ExpectedCents,
 		Status:      models.OrderStatusPending,
 		Provider:    providerName,
-		ExpireAt:    time.Now().Add(billingOrderTTL),
+		ExpireAt:    now.UTC().Add(billingOrderTTL),
 	}
 	var epay billing.EpayProvider
 	if providerName == models.PaymentProviderEpay {
@@ -142,13 +186,13 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 		}
 	}
 	// 重试应使用原订单编号签发跳转地址，已取消或已完成的订单不再提示付款。
-	superseded, err := billing.ReplacePending(h.DB, &order, input.RequestID)
+	superseded, err := billing.ReplacePendingAt(h.dbWithCalendar(), &order, input.RequestID, input.ExpectedBenefitID, now)
 	if err != nil {
 		walletFailure(c, err)
 		return
 	}
 	data := gin.H{"order": billingOrderDTO(&order), "provider": providerName}
-	if order.Status == models.OrderStatusPending && order.ExpireAt.After(time.Now()) {
+	if order.Status == models.OrderStatusPending && order.ExpireAt.After(now) {
 		switch providerName {
 		case models.PaymentProviderEpay:
 			base := strings.TrimRight(strings.TrimSpace(h.Config.PublicBaseURL), "/")
@@ -215,13 +259,15 @@ func (h *Handler) createManualClaim(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	now := h.now().UTC()
+	expireCond, expireArg := sitecal.TimestampAfterExpr(h.DB, "expire_at", now)
 	metaJSON := mergeOrderMeta(order.MetaJSON, map[string]string{"claim_note": note})
 	res := h.DB.Model(&models.Order{}).
-		Where("id = ? AND provider = ? AND status = ? AND expire_at > ?", order.ID, models.PaymentProviderManual, models.OrderStatusPending, time.Now()).
+		Where("id = ? AND provider = ? AND status = ? AND "+expireCond, order.ID, models.PaymentProviderManual, models.OrderStatusPending, expireArg).
 		Updates(map[string]interface{}{
 			"status":     models.OrderStatusManualReview,
 			"meta_json":  metaJSON,
-			"updated_at": time.Now(),
+			"updated_at": now,
 		})
 	if res.Error != nil {
 		fail(c, http.StatusInternalServerError, res.Error.Error())
@@ -407,7 +453,7 @@ func (h *Handler) epayPaymentCallback(c *gin.Context) {
 		c.String(http.StatusBadRequest, "fail")
 		return
 	}
-	_, status, err := billing.FulfillOrder(h.dbWithCalendar(), result.OrderNo, result.ProviderTradeNo)
+	_, status, err := billing.FulfillOrderAt(h.dbWithCalendar(), result.OrderNo, result.ProviderTradeNo, h.now())
 	if err != nil {
 		c.String(http.StatusInternalServerError, "fail")
 		return
@@ -428,48 +474,67 @@ func (h *Handler) epayPaymentCallback(c *gin.Context) {
 // ---- admin ----
 
 type adminPlanDTO struct {
-	ID                  uint      `json:"id"`
-	Version             int64     `json:"version"`
-	Code                string    `json:"code"`
-	Name                string    `json:"name"`
-	Tagline             string    `json:"tagline"`
-	SortOrder           int       `json:"sort_order"`
-	IsActive            bool      `json:"is_active"`
-	Featured            bool      `json:"featured"`
-	Listed              bool      `json:"listed"`
-	PriceMonthlyCents   int64     `json:"price_monthly_cents"`
-	PriceQuarterlyCents int64     `json:"price_quarterly_cents"`
-	PriceYearlyCents    int64     `json:"price_yearly_cents"`
-	QuotaJSON           string    `json:"quota_json"`
-	DurationDays        int64     `json:"duration_days"`
-	Tier                int       `json:"tier"`
-	DomainFreeMonthly   int64     `json:"domain_free_monthly"`
-	RentalDiscountBPS   int64     `json:"rental_discount_bps"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
+	ID                      uint      `json:"id"`
+	Version                 int64     `json:"version"`
+	Code                    string    `json:"code"`
+	Name                    string    `json:"name"`
+	Tagline                 string    `json:"tagline"`
+	SortOrder               int       `json:"sort_order"`
+	IsActive                bool      `json:"is_active"`
+	Featured                bool      `json:"featured"`
+	Listed                  bool      `json:"listed"`
+	PriceMonthlyCents       int64     `json:"price_monthly_cents"`
+	PriceQuarterlyCents     int64     `json:"price_quarterly_cents"`
+	PriceYearlyCents        int64     `json:"price_yearly_cents"`
+	QuotaJSON               string    `json:"quota_json"`
+	DurationDays            int64     `json:"duration_days"`
+	Tier                    int       `json:"tier"`
+	DomainFreeMonthly       int64     `json:"domain_free_monthly"`
+	RentalDiscountBPS       int64     `json:"rental_discount_bps"`
+	CurrentBenefitID        *uint     `json:"current_benefit_id,omitempty"`
+	CurrentBenefitVersionNo int64     `json:"current_benefit_version_no,omitempty"`
+	CreatedAt               time.Time `json:"created_at"`
+	UpdatedAt               time.Time `json:"updated_at"`
 }
 
-func makeAdminPlanDTO(plan models.Plan) adminPlanDTO {
+func benefitVersionNoTx(tx *gorm.DB, benefitID *uint) int64 {
+	if tx == nil || benefitID == nil || *benefitID == 0 {
+		return 0
+	}
+	var row models.PlanBenefitVersion
+	if err := tx.Session(&gorm.Session{NewDB: true}).Select("version_no").Where("id = ?", *benefitID).First(&row).Error; err != nil {
+		return 0
+	}
+	return row.VersionNo
+}
+
+func makeAdminPlanDTO(plan models.Plan, benefitVersionNo ...int64) adminPlanDTO {
+	var verNo int64
+	if len(benefitVersionNo) > 0 {
+		verNo = benefitVersionNo[0]
+	}
 	return adminPlanDTO{
-		ID:                  plan.ID,
-		Version:             normalizedPositiveVersion(plan.ConfigRev),
-		Code:                plan.Code,
-		Name:                plan.Name,
-		Tagline:             plan.Tagline,
-		SortOrder:           plan.SortOrder,
-		IsActive:            plan.IsActive,
-		Featured:            plan.Featured,
-		Listed:              plan.Listed,
-		PriceMonthlyCents:   plan.PriceMonthlyCents,
-		PriceQuarterlyCents: plan.PriceQuarterlyCents,
-		PriceYearlyCents:    plan.PriceYearlyCents,
-		QuotaJSON:           plan.QuotaJSON,
-		DurationDays:        plan.DurationDays,
-		Tier:                plan.Tier,
-		DomainFreeMonthly:   plan.DomainFreeMonthly,
-		RentalDiscountBPS:   plan.RentalDiscountBPS,
-		CreatedAt:           plan.CreatedAt,
-		UpdatedAt:           plan.UpdatedAt,
+		ID:                      plan.ID,
+		Version:                 normalizedPositiveVersion(plan.ConfigRev),
+		Code:                    plan.Code,
+		Name:                    plan.Name,
+		Tagline:                 plan.Tagline,
+		SortOrder:               plan.SortOrder,
+		IsActive:                plan.IsActive,
+		Featured:                plan.Featured,
+		Listed:                  plan.Listed,
+		PriceMonthlyCents:       plan.PriceMonthlyCents,
+		PriceQuarterlyCents:     plan.PriceQuarterlyCents,
+		PriceYearlyCents:        plan.PriceYearlyCents,
+		QuotaJSON:               plan.QuotaJSON,
+		DurationDays:            plan.DurationDays,
+		Tier:                    plan.Tier,
+		DomainFreeMonthly:       plan.DomainFreeMonthly,
+		RentalDiscountBPS:       plan.RentalDiscountBPS,
+		CurrentBenefitID:        plan.CurrentBenefitID,
+		CurrentBenefitVersionNo: verNo,
+		CreatedAt:               plan.CreatedAt,
+		UpdatedAt:               plan.UpdatedAt,
 	}
 }
 
@@ -482,14 +547,19 @@ func (h *Handler) adminListPlans(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	verMap := h.benefitVersionNosByID(plans)
 	dtos := make([]adminPlanDTO, 0, len(plans))
 	for _, plan := range plans {
-		dtos = append(dtos, makeAdminPlanDTO(plan))
+		var verNo int64
+		if plan.CurrentBenefitID != nil {
+			verNo = verMap[*plan.CurrentBenefitID]
+		}
+		dtos = append(dtos, makeAdminPlanDTO(plan, verNo))
 	}
 	ok(c, gin.H{"plans": dtos})
 }
 
-// GET /api/admin/plans/:id — 单套餐管理详情（含配置版本 version）。
+// GET /api/admin/plans/:id — 单套餐管理详情（含配置版本 version 与当前不可变权益版本）。
 func (h *Handler) adminGetPlan(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
@@ -508,7 +578,12 @@ func (h *Handler) adminGetPlan(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, makeAdminPlanDTO(plan))
+	verMap := h.benefitVersionNosByID([]models.Plan{plan})
+	var verNo int64
+	if plan.CurrentBenefitID != nil {
+		verNo = verMap[*plan.CurrentBenefitID]
+	}
+	ok(c, makeAdminPlanDTO(plan, verNo))
 }
 
 type adminPlanInput struct {
@@ -630,6 +705,12 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 			plan.Listed = listed
 		}
 		plan.ConfigRev = 1
+		now := h.now().UTC()
+		benefit, bErr := quotaPkg.CreateInitialPlanBenefitVersion(tx, &plan, admin.ID, now)
+		if bErr != nil {
+			return bErr
+		}
+		benefitID := benefit.ID
 		snapJSON, snapErr := marshalSafeSnapshot(buildPlanSafeSnapshot(plan))
 		if snapErr != nil {
 			return snapErr
@@ -639,9 +720,10 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 			ConfigRev:     1,
 			SchemaVersion: models.SettingsHistorySchemaVersionV1,
 			SafeSnapshot:  snapJSON,
+			BenefitID:     &benefitID,
 			ActorID:       admin.ID,
 			ActorEmail:    admin.Email,
-			SavedAt:       time.Now().UTC(),
+			SavedAt:       now,
 		})
 	})
 	if err != nil {
@@ -649,7 +731,7 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 		return
 	}
 	h.audit("billing.plan_create", actor(c), plan.Code, fmt.Sprintf("id=%d version=%d", plan.ID, plan.ConfigRev))
-	ok(c, makeAdminPlanDTO(plan))
+	ok(c, makeAdminPlanDTO(plan, 1))
 }
 
 // PATCH /api/admin/plans/:id — 套餐局部更新（强校验 expected_version，条件递增 config_rev 并同事务记历史）。
@@ -680,6 +762,7 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 	}
 
 	var updated models.Plan
+	var updatedBenefitVerNo int64
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
 		var current models.Plan
 		if err := lockForUpdate(tx).First(&current, id).Error; err != nil {
@@ -692,7 +775,7 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 		if currentRev != expectedVersion {
 			return &settingsVersionConflictError{
 				CurrentVersion: currentRev,
-				Latest:         makeAdminPlanDTO(current),
+				Latest:         makeAdminPlanDTO(current, benefitVersionNoTx(tx, current.CurrentBenefitID)),
 				Message:        "plan changed, reload before saving",
 			}
 		}
@@ -702,6 +785,10 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 			code := strings.TrimSpace(*input.Code)
 			if code == "" || len(code) > 40 {
 				return httpStatusError{Status: http.StatusBadRequest, Message: "code must be 1-40 characters"}
+			}
+			// 内置回落档 free 与管理员保底锚点 plus 的 code 不可在线篡改（§2.2 / §9.3）。
+			if (current.Code == models.PlanCodeFree || current.Code == models.PlanCodePlus) && code != current.Code {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "built-in plan code cannot be changed"}
 			}
 			var count int64
 			if err := tx.Model(&models.Plan{}).Where("code = ? AND id <> ?", code, current.ID).Count(&count).Error; err != nil {
@@ -770,7 +857,7 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 			next.DurationDays = *input.DurationDays
 		}
 
-		now := time.Now().UTC()
+		now := h.now().UTC()
 		baseJSON, snapErr := marshalSafeSnapshot(buildPlanSafeSnapshot(current))
 		if snapErr != nil {
 			return snapErr
@@ -780,6 +867,7 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 			ConfigRev:     currentRev,
 			SchemaVersion: models.SettingsHistorySchemaVersionV1,
 			SafeSnapshot:  baseJSON,
+			BenefitID:     current.CurrentBenefitID,
 			ActorID:       0,
 			ActorEmail:    "system",
 			SavedAt:       baselineSavedAt(current.UpdatedAt, current.CreatedAt, now),
@@ -823,13 +911,19 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 			}
 			return &settingsVersionConflictError{
 				CurrentVersion: normalizedPositiveVersion(latest.ConfigRev),
-				Latest:         makeAdminPlanDTO(latest),
+				Latest:         makeAdminPlanDTO(latest, benefitVersionNoTx(tx, latest.CurrentBenefitID)),
 				Message:        "plan changed, reload before saving",
 			}
 		}
 		if err := tx.First(&updated, current.ID).Error; err != nil {
 			return err
 		}
+		benefit, _, bErr := quotaPkg.PublishPlanBenefitVersionIfChanged(tx, &updated, admin.ID, now)
+		if bErr != nil {
+			return bErr
+		}
+		updatedBenefitVerNo = benefit.VersionNo
+		benefitID := benefit.ID
 		nextJSON, snapErr := marshalSafeSnapshot(buildPlanSafeSnapshot(updated))
 		if snapErr != nil {
 			return snapErr
@@ -839,6 +933,7 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 			ConfigRev:       nextRev,
 			SchemaVersion:   models.SettingsHistorySchemaVersionV1,
 			SafeSnapshot:    nextJSON,
+			BenefitID:       &benefitID,
 			ActorID:         admin.ID,
 			ActorEmail:      admin.Email,
 			RestoredFromRev: restoredFrom,
@@ -854,7 +949,7 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 		meta = fmt.Sprintf("id=%d version=%d restored_from=%d", updated.ID, updated.ConfigRev, *restoredFrom)
 	}
 	h.audit("billing.plan_patch", actor(c), updated.Code, meta)
-	ok(c, makeAdminPlanDTO(updated))
+	ok(c, makeAdminPlanDTO(updated, updatedBenefitVerNo))
 }
 
 type adminOrdersQueryFilter struct {
@@ -1108,7 +1203,7 @@ func (h *Handler) adminApproveOrderManually(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, status, err := billing.ApproveManualOrder(h.dbWithCalendar(), order.ID, "MANUAL-"+order.OrderNo)
+	_, status, err := billing.ApproveManualOrderAt(h.dbWithCalendar(), order.ID, "MANUAL-"+order.OrderNo, h.now())
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
@@ -1363,7 +1458,7 @@ func billingEpayConfigured(settings *models.SystemBillingSettings) bool {
 }
 
 func billingOrderDTO(order *models.Order) gin.H {
-	return gin.H{
+	dto := gin.H{
 		"id":                order.ID,
 		"order_no":          order.OrderNo,
 		"user_id":           order.UserID,
@@ -1380,6 +1475,19 @@ func billingOrderDTO(order *models.Order) gin.H {
 		"kind":              order.Kind,
 		"rejection_reason":  orderMetaValue(order.MetaJSON, "rejection_reason"),
 	}
+	if order.BenefitID != nil {
+		dto["benefit_id"] = order.BenefitID
+	}
+	if order.ConfirmedDurationDays > 0 {
+		dto["confirmed_duration_days"] = order.ConfirmedDurationDays
+	}
+	if order.DurationPolicy != "" {
+		dto["duration_policy"] = order.DurationPolicy
+	}
+	if order.SaleConfigRev > 0 {
+		dto["sale_config_rev"] = order.SaleConfigRev
+	}
+	return dto
 }
 
 func (h *Handler) planNamesByID(orders []models.Order) map[uint]string {

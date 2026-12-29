@@ -49,14 +49,8 @@ func TestWalletRPSDomainDoesNotBlockAdvanced(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	plan := models.Plan{Code: "rps", Name: "rps", IsActive: true, QuotaJSON: `{"domain_rps":1,"advanced_rps":1}`}
-	if err := db.Create(&plan).Error; err != nil {
-		t.Fatal(err)
-	}
-	expires := time.Now().Add(24 * time.Hour)
-	if err := db.Model(&user).Updates(map[string]any{"plan_id": plan.ID, "plan_expires_at": expires}).Error; err != nil {
-		t.Fatal(err)
-	}
+	plan := quotaSeedPlan(t, db, "rps", `{"domain_rps":1,"advanced_rps":1}`)
+	grantHTTPTestMembership(t, db, user.ID, plan, models.EntitlementSourceRootAssignment, "wallet-rps-1", 1, time.Now().UTC())
 	domain := models.Domain{Domain: "wallet-rps.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true, MXVerified: true}
 	if err := db.Create(&domain).Error; err != nil {
 		t.Fatal(err)
@@ -100,14 +94,8 @@ func TestWalletRPSAdvancedSiteAndMineShareBucket(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	plan := models.Plan{Code: "adv-rps", Name: "adv-rps", IsActive: true, QuotaJSON: `{"advanced_rps":1}`}
-	if err := db.Create(&plan).Error; err != nil {
-		t.Fatal(err)
-	}
-	expires := time.Now().Add(24 * time.Hour)
-	if err := db.Model(&user).Updates(map[string]any{"plan_id": plan.ID, "plan_expires_at": expires}).Error; err != nil {
-		t.Fatal(err)
-	}
+	plan := quotaSeedPlan(t, db, "adv-rps", `{"advanced_rps":1}`)
+	grantHTTPTestMembership(t, db, user.ID, plan, models.EntitlementSourceRootAssignment, "wallet-rps-2", 1, time.Now().UTC())
 	conn := models.RemoteConnection{
 		OwnerID: user.ID, ProviderKind: "microsoft_graph", Address: "mine@outlook.com",
 		AccessMode: models.RemoteAccessModeSelfBound, Status: "ready",

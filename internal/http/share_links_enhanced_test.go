@@ -20,6 +20,7 @@ import (
 	"jovemail/internal/events"
 	"jovemail/internal/localday"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/secret"
 
 	"github.com/gin-gonic/gin"
@@ -1357,8 +1358,12 @@ func TestBulkCreateShareLinksMailboxesRemoteQuotaAndIsolation(t *testing.T) {
 		t.Fatalf("unexpected all invalid result: %+v", allInvalid)
 	}
 
-	// 5) 配额不足整批拒绝 429 且不落半成品（当前已用 6，上限改为 7，尝试再建 2 条必须 429 且总行数保持 6）
-	if err := db.Model(&plan).Update("quota_json", `{"share_links":7}`).Error; err != nil {
+	// 5) 配额不足整批拒绝 429 且不落半成品（当前已用 6，个人覆盖上限设为 7，尝试再建 2 条必须 429 且总行数保持 6）
+	if err := db.Create(&models.UserQuotaOverride{
+		UserID:    owner.ID,
+		Dimension: string(quota.DimShareLinks),
+		Limit:     7,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	var beforeCount int64

@@ -20,6 +20,7 @@ import (
 func migrateCDKHTTPTables(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	if err := db.AutoMigrate(
+		&models.CDKIssueSpec{},
 		&models.CDK{},
 		&models.CDKRedemption{},
 		&models.UserPlanGrant{},

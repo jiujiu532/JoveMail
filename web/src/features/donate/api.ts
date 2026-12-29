@@ -1,5 +1,6 @@
 import { api, postJSON } from '../../api';
 import type { PaginatedResponse } from '../../api';
+import { requestId as generateRequestId } from '../billing/contracts';
 import {
   internalOpenapiClient,
   unwrapInternalApiResult,
@@ -35,8 +36,9 @@ export function leavePoolDomain(id: number, ledgerId: number) {
   return postJSON(`/api/domains/${id}/leave-pool`, { ledger_id: ledgerId });
 }
 
-export function drawDonateReward() {
-  return postJSON<DonateDrawResult>('/api/donate-rewards/draws', {});
+export function drawDonateReward(requestId?: string) {
+  const id = requestId?.trim() || generateRequestId();
+  return postJSON<DonateDrawResult>('/api/donate-rewards/draws', { request_id: id });
 }
 
 export function listAdminSiteDomains(params: URLSearchParams) {

@@ -23,14 +23,8 @@ func TestPurchaseAdvancedCatalogOverLeaseRemainingDoesNotAssign(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	plan := models.Plan{Code: "wallet-adv", Name: "wallet-adv", IsActive: true, QuotaJSON: `{"advanced_lease_total":1,"advanced_lease_daily":10}`}
-	if err := db.Create(&plan).Error; err != nil {
-		t.Fatal(err)
-	}
-	expires := time.Now().Add(24 * time.Hour)
-	if err := db.Model(&user).Updates(map[string]any{"plan_id": plan.ID, "plan_expires_at": expires}).Error; err != nil {
-		t.Fatal(err)
-	}
+	plan := quotaSeedPlan(t, db, "wallet-adv", `{"advanced_lease_total":1,"advanced_lease_daily":10}`)
+	grantHTTPTestMembership(t, db, user.ID, plan, models.EntitlementSourceRootAssignment, "wallet-adv-1", 1, time.Now().UTC())
 	seedPurchaseOutlookInventory(t, db, admin.ID, user.ID)
 	enableFamilySale(t, db, models.RemoteFamilyOutlook, 24)
 	handler, engine := purchaseTestHandler(t, db)

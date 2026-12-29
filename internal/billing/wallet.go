@@ -13,6 +13,7 @@ import (
 
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
+	"jovemail/internal/sitecal"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -40,7 +41,7 @@ type Balance struct {
 }
 
 func WalletEntries(db *gorm.DB, userID uint) *gorm.DB {
-	return db.Model(&models.CreditLedger{}).Where("user_id = ? AND reason <> ?", userID, models.CreditReasonOrderPaid)
+	return db.Session(&gorm.Session{NewDB: true}).Model(&models.CreditLedger{}).Where("user_id = ? AND reason <> ?", userID, models.CreditReasonOrderPaid)
 }
 
 func WalletBalance(db *gorm.DB, userID uint) (Balance, error) {
@@ -56,7 +57,7 @@ func WalletBalances(tx *gorm.DB, userID uint) (Balance, Balance, error) {
 		return Balance{}, Balance{}, err
 	}
 	var pending Balance
-	err = tx.Model(&models.APICallHold{}).Where("user_id = ?", userID).
+	err = tx.Session(&gorm.Session{NewDB: true}).Model(&models.APICallHold{}).Where("user_id = ?", userID).
 		Select("COALESCE(SUM(cents),0) AS cents, COALESCE(SUM(CASE WHEN source = ? THEN 1 ELSE 0 END),0) AS calls", sourceWallet).Scan(&pending).Error
 	if err != nil {
 		return Balance{}, Balance{}, err
@@ -83,7 +84,7 @@ func post(tx *gorm.DB, row models.CreditLedger) error {
 	if row.DeltaCents > math.MaxInt64-b.Cents || row.DeltaCalls > math.MaxInt64-b.Calls {
 		return ErrInvalidAmount
 	}
-	return tx.Create(&row).Error
+	return tx.Session(&gorm.Session{NewDB: true}).Create(&row).Error
 }
 
 // CreditCDK 与兑换码的使用记录、次数更新共用事务。余额溢出时也回滚兑换资格。
@@ -108,7 +109,7 @@ func operation(tx *gorm.DB, userID uint, kind, ref string, params any) (models.W
 		return op, false, err
 	}
 	fp := fmt.Sprintf("%x", sha256.Sum256(encoded))
-	res := tx.Where("user_id = ? AND kind = ? AND ref = ?", userID, kind, ref).Limit(1).Find(&op)
+	res := tx.Session(&gorm.Session{NewDB: true}).Where("user_id = ? AND kind = ? AND ref = ?", userID, kind, ref).Limit(1).Find(&op)
 	if res.Error != nil {
 		return op, false, res.Error
 	}
@@ -122,7 +123,7 @@ func operation(tx *gorm.DB, userID uint, kind, ref string, params any) (models.W
 }
 
 func record(tx *gorm.DB, op *models.WalletOperation) error {
-	if err := tx.Create(op).Error; err != nil {
+	if err := tx.Session(&gorm.Session{NewDB: true}).Create(op).Error; err != nil {
 		return err
 	}
 	if op.Cents == 0 && op.Calls == 0 {
@@ -131,22 +132,45 @@ func record(tx *gorm.DB, op *models.WalletOperation) error {
 	return post(tx, models.CreditLedger{UserID: op.UserID, OperationID: op.ID, Reason: op.Kind, RefID: op.Ref, DeltaCents: op.Cents, DeltaCalls: op.Calls})
 }
 
-// GrantReward 由捐赠、抽奖发放事务调用。一次性资格与实际支付共用同一唯一业务号。
-func GrantReward(tx *gorm.DB, userID uint, ref string, cents, calls int64, planID uint, days int64) (bool, error) {
+// GrantRewardWithBenefit 在账号锁内按显式锁定权益版本入账奖励。
+// 套餐类奖励统一经 quota.GrantEntitlement 写入来源账本与分段排期，绝不写旧会员槽位。
+func GrantRewardWithBenefit(tx *gorm.DB, userID uint, ref string, cents, calls int64, planID, benefitID uint, days int64, sourceKind, sourceID string, now time.Time) (bool, error) {
 	if cents < 0 || calls < 0 || days < 0 || (planID == 0) != (days == 0) {
+		return false, ErrInvalidAmount
+	}
+	if planID == 0 && benefitID != 0 {
+		return false, ErrInvalidAmount
+	}
+	sourceKind = strings.TrimSpace(sourceKind)
+	sourceID = strings.TrimSpace(sourceID)
+	if planID != 0 && (benefitID == 0 || sourceKind == "" || sourceID == "") {
 		return false, ErrInvalidAmount
 	}
 	if _, err := quota.BilledUser(tx, userID); err != nil {
 		return false, err
 	}
-	op, fresh, err := operation(tx, userID, models.CreditReasonDonateReward, ref, []any{cents, calls, planID, days})
+	op, fresh, err := operation(tx, userID, models.CreditReasonDonateReward, ref, []any{cents, calls, planID, benefitID, days})
 	if err != nil || !fresh {
 		return false, err
 	}
 	op.Cents, op.Calls = cents, calls
-	now := time.Now()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUTC := now.UTC()
 	if planID != 0 {
-		if _, err := quota.ExtendMembership(tx, userID, planID, days, nil, now); err != nil {
+		durationDays := days
+		if _, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID:         userID,
+			PlanID:         planID,
+			BenefitID:      benefitID,
+			SourceKind:     sourceKind,
+			SourceID:       sourceID,
+			TermKind:       models.EntitlementTermFinite,
+			DurationDays:   &durationDays,
+			DurationPolicy: models.DurationPolicyCalendarDays,
+			GrantedAt:      nowUTC,
+		}); err != nil {
 			return false, err
 		}
 	}
@@ -154,6 +178,32 @@ func GrantReward(tx *gorm.DB, userID uint, ref string, cents, calls int64, planI
 		return false, err
 	}
 	return true, nil
+}
+
+// GrantReward 由捐赠、抽奖发放事务调用。一次性资格与实际支付共用同一唯一业务号。
+func GrantReward(tx *gorm.DB, userID uint, ref string, cents, calls int64, planID uint, days int64) (bool, error) {
+	if cents < 0 || calls < 0 || days < 0 || (planID == 0) != (days == 0) {
+		return false, ErrInvalidAmount
+	}
+	now := time.Now().UTC()
+	if planID == 0 {
+		return GrantRewardWithBenefit(tx, userID, ref, cents, calls, 0, 0, 0, "", "", now)
+	}
+	if _, err := quota.BilledUser(tx, userID); err != nil {
+		return false, err
+	}
+	var plan models.Plan
+	q := tx.Session(&gorm.Session{NewDB: true})
+	if sitecal.IsPostgres(q) {
+		q = q.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	if err := q.First(&plan, "id = ?", planID).Error; err != nil {
+		return false, err
+	}
+	if plan.CurrentBenefitID == nil || *plan.CurrentBenefitID == 0 {
+		return false, fmt.Errorf("%w: plan %d missing current_benefit_id", quota.ErrEntitlementIntegrity, plan.ID)
+	}
+	return GrantRewardWithBenefit(tx, userID, ref, cents, calls, plan.ID, *plan.CurrentBenefitID, days, models.EntitlementSourceDonationDraw, ref, now)
 }
 
 // 新消费按账号锁内的最新状态确认。停用后仍可对旧单退款和核对。
@@ -190,7 +240,17 @@ func ChargeRental(tx *gorm.DB, userID uint, ref string, cents int64) (bool, erro
 // Pricing 缺省不开通付费、兑换或充值，不根据站点示例推断价格。
 func Pricing(db *gorm.DB) (models.SystemBillingSettings, error) {
 	var p models.SystemBillingSettings
-	err := db.Where("id = ?", 1).Limit(1).Find(&p).Error
+	err := db.Session(&gorm.Session{NewDB: true}).Where("id = ?", 1).Limit(1).Find(&p).Error
+	return p, err
+}
+
+func pricingForShare(tx *gorm.DB) (models.SystemBillingSettings, error) {
+	var p models.SystemBillingSettings
+	q := tx.Session(&gorm.Session{NewDB: true})
+	if sitecal.IsPostgres(q) {
+		q = q.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	err := q.Where("id = ?", 1).Limit(1).Find(&p).Error
 	return p, err
 }
 
@@ -219,64 +279,104 @@ func Exchange(db *gorm.DB, userID uint, ref string, cents, calls int64) (models.
 	return op, err
 }
 
-// 所有支付通道共用账号下的 checkout 请求号，通道和确认金额均属于指纹。
-// 先回读原单，只有新请求才按当前价格复核。
-func checkoutOperation(tx *gorm.DB, order *models.Order, ref string, expected int64) (models.WalletOperation, bool, error) {
-	op, fresh, err := operation(tx, order.UserID, "checkout", ref, []any{order.Provider, order.Kind, order.PlanID, order.Duration, expected})
+// 所有支付通道共用账号下的 checkout 请求号，通道、确认金额与期望权益版本均属于指纹。
+// 先回读原单，只有新请求才按当前价格与权益版本复核。
+func checkoutOperation(tx *gorm.DB, order *models.Order, ref string, expected int64, expectedBenefitID *uint) (models.WalletOperation, bool, error) {
+	var benefitID uint
+	if expectedBenefitID != nil {
+		benefitID = *expectedBenefitID
+	}
+	op, fresh, err := operation(tx, order.UserID, "checkout", ref, []any{order.Provider, order.Kind, order.PlanID, order.Duration, expected, benefitID})
 	if err == nil && !fresh {
-		err = tx.First(order, "order_no = ? AND user_id = ?", op.ResultIDs, order.UserID).Error
+		err = tx.Session(&gorm.Session{NewDB: true}).First(order, "order_no = ? AND user_id = ?", op.ResultIDs, order.UserID).Error
 	}
 	return op, fresh, err
 }
 
-func confirmedPlanQuote(tx *gorm.DB, planID uint, duration string, expected int64) (int64, error) {
+func confirmedPlanQuote(tx *gorm.DB, planID uint, duration string, expected int64, expectedBenefitID *uint) (int64, models.Plan, models.PlanBenefitVersion, error) {
 	var plan models.Plan
-	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&plan, "id = ?", planID).Error; err != nil {
-		return 0, err
+	q := tx.Session(&gorm.Session{NewDB: true})
+	if sitecal.IsPostgres(q) {
+		q = q.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	if err := q.First(&plan, "id = ?", planID).Error; err != nil {
+		return 0, models.Plan{}, models.PlanBenefitVersion{}, err
 	}
 	if !plan.IsActive || plan.Code == models.PlanCodeFree {
-		return 0, ErrInvalidAmount
+		return 0, models.Plan{}, models.PlanBenefitVersion{}, ErrInvalidAmount
+	}
+	if plan.CurrentBenefitID == nil || *plan.CurrentBenefitID == 0 {
+		return 0, models.Plan{}, models.PlanBenefitVersion{}, fmt.Errorf("%w: plan %d missing current_benefit_id", quota.ErrEntitlementIntegrity, plan.ID)
+	}
+	benefit, err := quota.LoadPlanBenefitVersion(tx, plan.ID, *plan.CurrentBenefitID)
+	if err != nil {
+		return 0, models.Plan{}, models.PlanBenefitVersion{}, err
 	}
 	amount, err := Quote(plan, duration)
 	if err != nil || amount <= 0 || amount != expected {
-		return 0, ErrPriceChanged
+		return 0, models.Plan{}, models.PlanBenefitVersion{}, ErrPriceChanged
 	}
-	return amount, nil
+	if expectedBenefitID != nil && *expectedBenefitID > 0 && *expectedBenefitID != *plan.CurrentBenefitID {
+		return 0, models.Plan{}, models.PlanBenefitVersion{}, ErrPriceChanged
+	}
+	return amount, plan, *benefit, nil
 }
 
 // PurchasePlan 使用站内余额。一笔业务只生成一张订单和一次时长变更。
 func PurchasePlan(db *gorm.DB, userID, planID uint, duration, ref string, expected int64) (models.Order, error) {
+	return PurchasePlanAt(db, userID, planID, duration, ref, expected, nil, time.Now())
+}
+
+// PurchasePlanAt 使用显式采样时刻与期望权益版本通过站内余额购入套餐并原子履约。
+func PurchasePlanAt(db *gorm.DB, userID, planID uint, duration, ref string, expected int64, expectedBenefitID *uint, now time.Time) (models.Order, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
 	order := models.Order{UserID: userID, Kind: "plan", PlanID: planID, Duration: duration, Provider: models.PaymentProviderWallet}
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := lockSpender(tx, userID); err != nil {
 			return err
 		}
-		op, fresh, err := checkoutOperation(tx, &order, ref, expected)
+		op, fresh, err := checkoutOperation(tx, &order, ref, expected, expectedBenefitID)
 		if err != nil || !fresh {
 			return err
 		}
-		amount, err := confirmedPlanQuote(tx, planID, duration, expected)
+		amount, plan, benefit, err := confirmedPlanQuote(tx, planID, duration, expected, expectedBenefitID)
 		if err != nil {
 			return err
+		}
+		days := DurationDays(duration)
+		if days <= 0 {
+			return ErrInvalidAmount
 		}
 		no, err := NewOrderNo(tx)
 		if err != nil {
 			return err
 		}
-		now := time.Now()
-		order.OrderNo, order.AmountCents = no, amount
-		order.Status, order.PaidAt, order.ExpireAt = models.OrderStatusPaid, &now, now
+		nowUTC := now.UTC()
+		benefitID := benefit.ID
+		order.OrderNo = no
+		order.AmountCents = amount
+		order.BenefitID = &benefitID
+		order.ConfirmedDurationDays = days
+		order.DurationPolicy = models.DurationPolicyCalendarDays
+		order.SaleConfigRev = plan.ConfigRev
+		order.DisplayLabelAtSale = OrderSubject(plan, duration)
+		order.Status = models.OrderStatusPaid
+		order.PaidAt = &nowUTC
+		order.ExpireAt = nowUTC
 		op.Cents, op.ResultIDs = -amount, no
-		if err := tx.Create(&order).Error; err != nil {
+		session := tx.Session(&gorm.Session{NewDB: true})
+		if err := session.Create(&order).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&op).Error; err != nil {
+		if err := session.Create(&op).Error; err != nil {
 			return err
 		}
-		if err := post(tx, models.CreditLedger{UserID: userID, OperationID: op.ID, OrderID: order.ID, Reason: "plan_purchase", RefID: ref, DeltaCents: op.Cents}); err != nil {
+		if err := post(tx, models.CreditLedger{UserID: userID, OperationID: op.ID, OrderID: order.ID, Reason: "plan_purchase", RefID: ref, DeltaCents: op.Cents, CreatedAt: nowUTC}); err != nil {
 			return err
 		}
-		return applyFulfillment(tx, &order, now)
+		return applyFulfillment(tx, &order, nowUTC)
 	})
 	return order, err
 }

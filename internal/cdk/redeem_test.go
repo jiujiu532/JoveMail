@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +24,8 @@ func openCDKTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	restore := auth.SetHashCostForTesting(4)
 	t.Cleanup(restore)
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "cdk.db")), &gorm.Config{})
+	dsn := filepath.Join(t.TempDir(), "cdk.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,12 +33,21 @@ func openCDKTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
 	t.Cleanup(func() {
 		_ = sqlDB.Close()
 	})
 	if err := db.AutoMigrate(
 		&models.User{},
 		&models.Plan{},
+		&models.PlanBenefitVersion{},
+		&models.CDKIssueSpec{},
+		&models.RootAssignment{},
+		&models.MembershipGrant{},
+		&models.MembershipSchedule{},
+		&models.MembershipRevocation{},
+		&models.SiteCalendar{},
 		&models.UserQuotaOverride{},
 		&models.SystemQuotaSettings{},
 		&models.Message{},
@@ -49,6 +60,17 @@ func openCDKTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	return db
+}
+
+func createVersionedPlan(t *testing.T, db *gorm.DB, plan models.Plan) models.Plan {
+	t.Helper()
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(db, &plan, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	return plan
 }
 
 func createUser(t *testing.T, db *gorm.DB, email string) models.User {
@@ -181,73 +203,74 @@ func TestRedeemConcurrentLastSlot(t *testing.T) {
 
 func TestRedeemSamePlanDoesNotTouchUserPlanSlot(t *testing.T) {
 	db := openCDKTestDB(t)
-	plan := models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10}`}
-	if err := db.Create(&plan).Error; err != nil {
+	plan := createVersionedPlan(t, db, models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10}`})
+	now := time.Now().UTC()
+	user := createUser(t, db, "plus@example.test")
+	tenDays := int64(10)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: user.ID, PlanID: plan.ID, BenefitID: *plan.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceOrder, SourceID: "seed-order-1",
+			TermKind: models.EntitlementTermFinite, DurationDays: &tenDays,
+			DurationPolicy: models.DurationPolicyCalendarDays, GrantedAt: now,
+		})
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	expires := time.Now().Add(10 * 24 * time.Hour)
-	user := models.User{
-		Email:         "plus@example.test",
-		PasswordHash:  "x",
-		Role:          models.UserRoleUser,
-		Enabled:       true,
-		PlanID:        &plan.ID,
-		PlanExpiresAt: &expires,
-	}
-	if err := db.Create(&user).Error; err != nil {
-		t.Fatal(err)
+	_, initialExp, err := quota.MembershipAt(db, &user, now)
+	if err != nil || initialExp == nil {
+		t.Fatalf("initial membership = %v err=%v", initialExp, err)
 	}
 	payload, _ := json.Marshal(planPayload{PlanID: plan.ID, DurationDays: 30})
 	issued, err := Issue(db, IssueSpec{Type: models.CDKTypePlan, Payload: payload, MaxUses: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Redeem(db, user.ID, issued.Plain); err != nil {
+	redemption, err := RedeemAt(db, user.ID, issued.Plain, now)
+	if err != nil {
 		t.Fatal(err)
 	}
 	var fresh models.User
 	if err := db.First(&fresh, user.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fresh.PlanID == nil || *fresh.PlanID != plan.ID {
-		t.Fatalf("plan_id changed")
+	if fresh.PlanID != nil || fresh.PlanExpiresAt != nil {
+		t.Fatalf("legacy users.plan_id/plan_expires_at must remain nil, got %v / %v", fresh.PlanID, fresh.PlanExpiresAt)
 	}
-	if fresh.PlanExpiresAt == nil || !fresh.PlanExpiresAt.Equal(expires) {
-		t.Fatalf("plan_expires_at changed")
+	activePlan, expiresAt, err := quota.MembershipAt(db, &fresh, now)
+	if err != nil || activePlan == nil || activePlan.ID != plan.ID || expiresAt == nil {
+		t.Fatalf("membership = plan:%v exp:%v err=%v", activePlan, expiresAt, err)
 	}
-	var grant models.UserPlanGrant
-	if err := db.Where("user_id = ? AND plan_id = ?", user.ID, plan.ID).First(&grant).Error; err != nil {
-		t.Fatal(err)
+	want := initialExp.AddDate(0, 0, 30)
+	if expiresAt.Before(want.Add(-2*time.Hour)) || expiresAt.After(want.Add(2*time.Hour)) {
+		t.Fatalf("membership expires_at = %s, want around %s", expiresAt, want)
 	}
-	if grant.ExpiresAt == nil {
-		t.Fatal("grant expires_at is nil")
+	var mg models.MembershipGrant
+	if err := db.Where("source_kind = ? AND source_id = ?", models.EntitlementSourceCDKRedemption, strconv.FormatUint(uint64(redemption.ID), 10)).First(&mg).Error; err != nil {
+		t.Fatalf("missing cdk membership_grant: %v", err)
 	}
-	want := expires.AddDate(0, 0, 30)
-	if grant.ExpiresAt.Before(want.Add(-time.Minute)) || grant.ExpiresAt.After(want.Add(time.Minute)) {
-		t.Fatalf("grant expires_at = %s, want around %s", grant.ExpiresAt, want)
+	if mg.BenefitID != *plan.CurrentBenefitID || mg.Effect != models.EntitlementEffectScheduled {
+		t.Fatalf("membership_grant = %+v", mg)
 	}
 }
 
 func TestRedeemOtherPlanStacksWithoutWritingPaymentSlot(t *testing.T) {
 	db := openCDKTestDB(t)
-	plus := models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10,"api_call_daily":1000}`}
-	if err := db.Create(&plus).Error; err != nil {
-		t.Fatal(err)
-	}
-	pro := models.Plan{Code: models.PlanCodePro, Name: "Pro", IsActive: true, QuotaJSON: `{"mailboxes_total":40,"api_call_daily":5000}`}
-	if err := db.Create(&pro).Error; err != nil {
-		t.Fatal(err)
-	}
-	expires := time.Now().Add(10 * 24 * time.Hour)
-	user := models.User{
-		Email:         "stack@example.test",
-		PasswordHash:  "x",
-		Role:          models.UserRoleUser,
-		Enabled:       true,
-		PlanID:        &plus.ID,
-		PlanExpiresAt: &expires,
-	}
-	if err := db.Create(&user).Error; err != nil {
+	plus := createVersionedPlan(t, db, models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10,"api_call_daily":1000}`})
+	pro := createVersionedPlan(t, db, models.Plan{Code: models.PlanCodePro, Name: "Pro", IsActive: true, QuotaJSON: `{"mailboxes_total":40,"api_call_daily":5000}`})
+	now := time.Now().UTC()
+	user := createUser(t, db, "stack@example.test")
+	tenDays := int64(10)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: user.ID, PlanID: plus.ID, BenefitID: *plus.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceOrder, SourceID: "seed-order-stack",
+			TermKind: models.EntitlementTermFinite, DurationDays: &tenDays,
+			DurationPolicy: models.DurationPolicyCalendarDays, GrantedAt: now,
+		})
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	payload, _ := json.Marshal(planPayload{PlanID: pro.ID, DurationDays: 1})
@@ -255,7 +278,7 @@ func TestRedeemOtherPlanStacksWithoutWritingPaymentSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Redeem(db, user.ID, issued.Plain); err != nil {
+	if _, err := RedeemAt(db, user.ID, issued.Plain, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -263,11 +286,8 @@ func TestRedeemOtherPlanStacksWithoutWritingPaymentSlot(t *testing.T) {
 	if err := db.First(&fresh, user.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fresh.PlanID == nil || *fresh.PlanID != plus.ID {
-		t.Fatalf("plan_id changed to %v", fresh.PlanID)
-	}
-	if fresh.PlanExpiresAt == nil || !fresh.PlanExpiresAt.Equal(expires) {
-		t.Fatalf("plan_expires_at changed")
+	if fresh.PlanID != nil || fresh.PlanExpiresAt != nil {
+		t.Fatalf("legacy plan slot must stay nil, got %v / %v", fresh.PlanID, fresh.PlanExpiresAt)
 	}
 
 	boxes, err := quota.ResolveDimension(db, user.ID, quota.DimMailboxesTotal)
@@ -275,11 +295,14 @@ func TestRedeemOtherPlanStacksWithoutWritingPaymentSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if boxes.Limit != 40 {
-		t.Fatalf("mailboxes_total = %d, want max(plus 10, pro grant 40)", boxes.Limit)
+		t.Fatalf("mailboxes_total = %d, want pro 40", boxes.Limit)
 	}
 
-	past := time.Now().Add(-time.Minute)
-	if err := db.Model(&models.UserPlanGrant{}).Where("user_id = ? AND plan_id = ?", user.ID, pro.ID).Update("expires_at", past).Error; err != nil {
+	past := time.Now().UTC().Add(-time.Minute)
+	if err := db.Model(&models.MembershipSchedule{}).Where("user_id = ? AND plan_id = ?", user.ID, pro.ID).Updates(map[string]any{
+		"start_at": past.Add(-24 * time.Hour),
+		"end_at":   past,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	boxes, err = quota.ResolveDimension(db, user.ID, quota.DimMailboxesTotal)
@@ -293,18 +316,17 @@ func TestRedeemOtherPlanStacksWithoutWritingPaymentSlot(t *testing.T) {
 
 func TestRedeemPermanentSamePlanDoesNotExtend(t *testing.T) {
 	db := openCDKTestDB(t)
-	plan := models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10}`}
-	if err := db.Create(&plan).Error; err != nil {
-		t.Fatal(err)
-	}
-	user := models.User{
-		Email:        "forever@example.test",
-		PasswordHash: "x",
-		Role:         models.UserRoleUser,
-		Enabled:      true,
-		PlanID:       &plan.ID,
-	}
-	if err := db.Create(&user).Error; err != nil {
+	plan := createVersionedPlan(t, db, models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"mailboxes_total":10}`})
+	now := time.Now().UTC()
+	user := createUser(t, db, "forever@example.test")
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: user.ID, PlanID: plan.ID, BenefitID: *plan.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceRootAssignment, SourceID: "forever-plus",
+			TermKind: models.EntitlementTermPermanent, DurationPolicy: models.DurationPolicyPermanent, GrantedAt: now,
+		})
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	payload, _ := json.Marshal(planPayload{PlanID: plan.ID, DurationDays: 30})
@@ -312,15 +334,24 @@ func TestRedeemPermanentSamePlanDoesNotExtend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Redeem(db, user.ID, issued.Plain); err != nil {
+	redemption, err := RedeemAt(db, user.ID, issued.Plain, now)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var grant models.UserPlanGrant
-	if err := db.Where("user_id = ? AND plan_id = ?", user.ID, plan.ID).First(&grant).Error; err != nil {
+	activePlan, exp, err := quota.MembershipAt(db, &user, now)
+	if err != nil || activePlan == nil || activePlan.ID != plan.ID || exp != nil {
+		t.Fatalf("permanent base must keep expiry nil, got plan=%v exp=%v err=%v", activePlan, exp, err)
+	}
+	var mg models.MembershipGrant
+	if err := db.Where("source_kind = ? AND source_id = ?", models.EntitlementSourceCDKRedemption, strconv.FormatUint(uint64(redemption.ID), 10)).First(&mg).Error; err != nil {
 		t.Fatal(err)
 	}
-	if grant.ExpiresAt != nil {
-		t.Fatalf("permanent source must keep grant expiry nil, got %v", grant.ExpiresAt)
+	if mg.Effect != models.EntitlementEffectNoopCoveredByPermanent {
+		t.Fatalf("effect = %q, want %q", mg.Effect, models.EntitlementEffectNoopCoveredByPermanent)
+	}
+	var timedCount int64
+	if err := db.Model(&models.MembershipSchedule{}).Where("user_id = ? AND lane = ?", user.ID, models.EntitlementLaneTimed).Count(&timedCount).Error; err != nil || timedCount != 0 {
+		t.Fatalf("timed schedules = %d err=%v, want 0", timedCount, err)
 	}
 	var n int64
 	if err := db.Model(&models.CDKRedemption{}).Where("user_id = ?", user.ID).Count(&n).Error; err != nil {
@@ -328,6 +359,9 @@ func TestRedeemPermanentSamePlanDoesNotExtend(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("redemptions = %d, want 1", n)
+	}
+	if _, err := RedeemAt(db, user.ID, issued.Plain, now); !errors.Is(err, ErrAlreadyRedeemed) {
+		t.Fatalf("same user re-redeem = %v, want ErrAlreadyRedeemed", err)
 	}
 }
 
@@ -395,24 +429,20 @@ func TestAddonInsertsMultipleRowsAndStorageSum(t *testing.T) {
 
 func TestStorageAddonSurvivesPaidPlanExpiry(t *testing.T) {
 	db := openCDKTestDB(t)
-	free := models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50,"mailboxes_total":2}`}
-	if err := db.Create(&free).Error; err != nil {
-		t.Fatal(err)
-	}
-	plus := models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"storage_bytes":80,"mailboxes_total":10}`}
-	if err := db.Create(&plus).Error; err != nil {
-		t.Fatal(err)
-	}
-	expires := time.Now().Add(24 * time.Hour)
-	user := models.User{
-		Email:         "addon-after-plan@example.test",
-		PasswordHash:  "x",
-		Role:          models.UserRoleUser,
-		Enabled:       true,
-		PlanID:        &plus.ID,
-		PlanExpiresAt: &expires,
-	}
-	if err := db.Create(&user).Error; err != nil {
+	_ = createVersionedPlan(t, db, models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50,"mailboxes_total":2}`})
+	plus := createVersionedPlan(t, db, models.Plan{Code: models.PlanCodePlus, Name: "Plus", IsActive: true, QuotaJSON: `{"storage_bytes":80,"mailboxes_total":10}`})
+	now := time.Now().UTC()
+	user := createUser(t, db, "addon-after-plan@example.test")
+	oneDay := int64(1)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: user.ID, PlanID: plus.ID, BenefitID: *plus.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceOrder, SourceID: "addon-plan-1",
+			TermKind: models.EntitlementTermFinite, DurationDays: &oneDay,
+			DurationPolicy: models.DurationPolicyCalendarDays, GrantedAt: now,
+		})
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	payload, _ := json.Marshal(addonPayload{
@@ -435,8 +465,11 @@ func TestStorageAddonSurvivesPaidPlanExpiry(t *testing.T) {
 		t.Fatalf("storage_bytes = %d, want plus 80 + extra 100", storage.Limit)
 	}
 
-	past := time.Now().Add(-time.Minute)
-	if err := db.Model(&models.User{}).Where("id = ?", user.ID).Update("plan_expires_at", past).Error; err != nil {
+	past := time.Now().UTC().Add(-time.Minute)
+	if err := db.Model(&models.MembershipSchedule{}).Where("user_id = ? AND plan_id = ?", user.ID, plus.ID).Updates(map[string]any{
+		"start_at": past.Add(-24 * time.Hour),
+		"end_at":   past,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got := SumUnexpiredStorageExtra(db, user.ID); got != 100 {
@@ -484,10 +517,7 @@ func TestIssueRejectsAddonType(t *testing.T) {
 
 func TestRedeemStorageAddonDropStopsWriteImmediately(t *testing.T) {
 	db := openCDKTestDB(t)
-	plan := models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50}`}
-	if err := db.Create(&plan).Error; err != nil {
-		t.Fatal(err)
-	}
+	_ = createVersionedPlan(t, db, models.Plan{Code: models.PlanCodeFree, Name: "Free", IsActive: true, QuotaJSON: `{"storage_bytes":50}`})
 	user := createUser(t, db, "storage-addon@example.test")
 	msg := models.Message{
 		ID:                 "cdk-addon-used",

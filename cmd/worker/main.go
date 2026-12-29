@@ -33,6 +33,11 @@ func main() {
 		slog.Error("migrate", "error", err)
 		os.Exit(1)
 	}
+	// Q57：独立 Worker 同样执行 fail-closed 旧权益兼容性检查，发现不受支持的旧引用即拒绝启动。
+	if err := db.CheckLegacyEntitlementCompatibility(database); err != nil {
+		slog.Error("legacy entitlement compatibility check failed; aborting worker startup", "error", err)
+		os.Exit(1)
+	}
 	// 独立 Worker 必须加载已确认且规则有效的站点业务时区，缺失或损坏一律 fail-closed 退出，绝不退回宿主 time.Local 或 UTC。
 	cal, _, err := db.LoadSiteCalendar(database)
 	if err != nil {

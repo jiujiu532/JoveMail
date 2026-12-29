@@ -89,14 +89,19 @@ func (DonateDomainLedger) TableName() string { return "donate_domain_ledgers" }
 
 // DonateDomainDraw 是一次抽奖记录。payload 不含密钥。
 type DonateDomainDraw struct {
-	ID          uint      `gorm:"primaryKey" json:"id"`
-	UserID      uint      `gorm:"index;not null" json:"user_id"`
-	Stage       string    `gorm:"size:40;not null" json:"stage"`
-	PrizeID     string    `gorm:"size:80;not null" json:"prize_id"`
-	PrizeKind   string    `gorm:"size:40;not null" json:"prize_kind"`
-	PayloadJSON string    `gorm:"type:text" json:"payload_json,omitempty"`
-	Granted     bool      `gorm:"not null;default:false" json:"granted"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	UserID       uint      `gorm:"index;not null" json:"user_id"`
+	RequestID    *string   `gorm:"size:64" json:"request_id,omitempty"`
+	PoolRevision int64     `gorm:"not null;default:0" json:"pool_revision,omitempty"`
+	Stage        string    `gorm:"size:40;not null" json:"stage"`
+	PrizeID      string    `gorm:"size:80;not null" json:"prize_id"`
+	PrizeKind    string    `gorm:"size:40;not null" json:"prize_kind"`
+	PlanID       *uint     `json:"plan_id,omitempty"`
+	BenefitID    *uint     `json:"benefit_id,omitempty"`
+	DurationDays int64     `gorm:"not null;default:0" json:"duration_days,omitempty"`
+	PayloadJSON  string    `gorm:"type:text" json:"payload_json,omitempty"`
+	Granted      bool      `gorm:"not null;default:false" json:"granted"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 func (DonateDomainDraw) TableName() string { return "donate_domain_draws" }

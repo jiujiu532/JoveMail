@@ -18,6 +18,8 @@ type CDK struct {
 	CodePrefix  string     `gorm:"uniqueIndex;size:24;not null" json:"code_prefix"`
 	CodeType    string     `gorm:"size:20;not null" json:"code_type"`
 	PayloadJSON string     `gorm:"type:text" json:"payload_json,omitempty"`
+	IssueSpecID *uint      `gorm:"index" json:"issue_spec_id,omitempty"`
+	BenefitID   *uint      `gorm:"index" json:"benefit_id,omitempty"`
 	Status      string     `gorm:"size:20;not null;default:active" json:"status"`
 	RedeemCount int        `gorm:"not null;default:0" json:"redeem_count"`
 	MaxUses     int        `gorm:"not null" json:"max_uses"`

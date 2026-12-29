@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, postJSON, type CheckoutResultDTO, type PaginatedResponse } from '../../api';
+import { ApiError, api, postJSON, type CheckoutResultDTO, type PaginatedResponse } from '../../api';
 import { DialogShell, IconButton } from '../../components/shared';
 import { Button } from '../../components/ui';
 import { queryKeys } from '../../lib/queryKeys';
@@ -29,7 +29,13 @@ async function pay(item: Payment, channel: Channel, ref: string) {
   const input = {
     request_id: ref,
     expected_cents: item.cents,
-    ...(item.kind === 'topup' ? { kind: 'topup' } : { plan_id: item.id, duration: item.duration }),
+    ...(item.kind === 'topup'
+      ? { kind: 'topup' }
+      : {
+          plan_id: item.id,
+          duration: item.duration,
+          ...(item.benefitId ? { expected_benefit_id: item.benefitId } : {})
+        }),
     ...(channel === 'wallet' ? { provider: 'wallet' } : {})
   };
   const result = await postJSON<Checkout>('/api/billing/checkout', input);
@@ -98,10 +104,13 @@ export function PaymentDialog({ item, onClose, onOrders }: {
   const balance = wallet.isSuccess && !wallet.isFetching ? wallet.data.balance_cents : undefined;
   const error = payment.error;
   const unknown = error && !rejected(error);
+  const isPriceOrBenefitConflict =
+    error?.message === 'price or entitlement changed, request a new quote' ||
+    (error instanceof ApiError && error.status === 409 && error.code === 'VERSION_CONFLICT');
   const errorText = unknown
     ? (en ? 'Payment is unconfirmed. Check your orders and wallet activity before trying again.' : '结果待核对，请先查看订单和钱包流水，避免重复付款。')
     : error?.message === 'insufficient wallet balance' ? (en ? 'Insufficient balance. Check your wallet.' : '余额不足，请核对可用余额。')
-    : error?.message === 'price or entitlement changed, request a new quote' ? (en ? 'Price changed. Review the updated amount.' : '价格或权益已变更，请重新核对金额。')
+    : isPriceOrBenefitConflict ? (en ? 'Price or entitlement changed. Review the updated plan.' : '价格或权益已变更，请重新核对金额。')
     : (en ? 'Request declined. Refresh prices and check your payment method.' : '请求未受理，请刷新价格并检查支付方式。');
 
   return (

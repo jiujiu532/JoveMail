@@ -5,11 +5,13 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
+	"jovemail/internal/sitecal"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -33,28 +35,52 @@ const (
 // 先查不可变的归属，再按账号、订单的固定顺序加锁，与建单、替单保持一致。
 func lockOrder(tx *gorm.DB, query string, arg any) (models.Order, error) {
 	var owner models.Order
-	if err := tx.Select("id", "user_id").First(&owner, query, arg).Error; err != nil {
+	if err := tx.Session(&gorm.Session{NewDB: true}).Select("id", "user_id").First(&owner, query, arg).Error; err != nil {
 		return models.Order{}, err
 	}
 	if _, err := quota.BilledUser(tx, owner.UserID); err != nil {
 		return models.Order{}, err
 	}
 	var order models.Order
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, "id = ? AND user_id = ?", owner.ID, owner.UserID).Error
+	q := tx.Session(&gorm.Session{NewDB: true})
+	if sitecal.IsPostgres(q) {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err := q.First(&order, "id = ? AND user_id = ?", owner.ID, owner.UserID).Error
 	return order, err
 }
 
 // FulfillOrder 仅接收已验签且已核对金额的易支付回调。
 func FulfillOrder(db *gorm.DB, orderNo, providerTradeNo string) (models.Order, FulfillResult, error) {
-	return fulfillAt(db, models.PaymentProviderEpay, orderNo, providerTradeNo, time.Now())
+	return FulfillOrderAt(db, orderNo, providerTradeNo, time.Now())
+}
+
+// FulfillOrderAt 以显式采样时刻完成易支付回调履约。
+func FulfillOrderAt(db *gorm.DB, orderNo, providerTradeNo string, now time.Time) (models.Order, FulfillResult, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return fulfillAt(db, models.PaymentProviderEpay, orderNo, providerTradeNo, now)
 }
 
 // ApproveManualOrder 人工核销仅受理已提交凭证的人工订单。
 func ApproveManualOrder(db *gorm.DB, orderID uint, providerTradeNo string) (models.Order, FulfillResult, error) {
-	return fulfillAt(db, models.PaymentProviderManual, orderID, providerTradeNo, time.Now())
+	return ApproveManualOrderAt(db, orderID, providerTradeNo, time.Now())
+}
+
+// ApproveManualOrderAt 以显式采样时刻完成人工订单核销履约。
+func ApproveManualOrderAt(db *gorm.DB, orderID uint, providerTradeNo string, now time.Time) (models.Order, FulfillResult, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return fulfillAt(db, models.PaymentProviderManual, orderID, providerTradeNo, now)
 }
 
 func fulfillAt(db *gorm.DB, provider string, ref any, tradeNo string, now time.Time) (models.Order, FulfillResult, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUTC := now.UTC()
 	var order models.Order
 	result := FulfillSkipped
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -77,21 +103,21 @@ func fulfillAt(db *gorm.DB, provider string, ref any, tradeNo string, now time.T
 				return nil
 			}
 		case models.PaymentProviderEpay:
-			if (order.Status != models.OrderStatusPending && order.Status != models.OrderStatusExpired) || !order.ExpireAt.After(now.Add(-lateCallbackGrace)) {
+			if (order.Status != models.OrderStatusPending && order.Status != models.OrderStatusExpired) || !order.ExpireAt.After(nowUTC.Add(-lateCallbackGrace)) {
 				return nil
 			}
 		default:
 			return ErrInvalidAmount
 		}
-		changes := map[string]any{"status": models.OrderStatusPaid, "paid_at": now, "updated_at": now}
+		changes := map[string]any{"status": models.OrderStatusPaid, "paid_at": nowUTC, "updated_at": nowUTC}
 		if tradeNo != "" {
 			changes["provider_trade_no"] = tradeNo
 		}
-		res := tx.Model(&order).Where("provider = ? AND status = ?", provider, order.Status).Updates(changes)
+		res := tx.Session(&gorm.Session{NewDB: true}).Model(&order).Where("provider = ? AND status = ?", provider, order.Status).Updates(changes)
 		if res.Error != nil || res.RowsAffected != 1 {
 			return res.Error
 		}
-		if err := applyFulfillment(tx, &order, now); err != nil {
+		if err := applyFulfillment(tx, &order, nowUTC); err != nil {
 			return err
 		}
 		result = FulfillNew
@@ -107,58 +133,87 @@ func applyFulfillment(tx *gorm.DB, order *models.Order, now time.Time) error {
 	if order.AmountCents <= 0 {
 		return ErrInvalidAmount
 	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUTC := now.UTC()
 	if order.Kind == "topup" {
-		if order.PlanID != 0 || (order.Provider != models.PaymentProviderManual && order.Provider != models.PaymentProviderEpay) {
+		if order.PlanID != 0 || order.BenefitID != nil || (order.Provider != models.PaymentProviderManual && order.Provider != models.PaymentProviderEpay) {
 			return ErrInvalidAmount
 		}
 		if _, err := quota.BilledUser(tx, order.UserID); err != nil {
 			return err
 		}
-		return post(tx, models.CreditLedger{UserID: order.UserID, OrderID: order.ID, Reason: "topup", RefID: order.OrderNo, DeltaCents: order.AmountCents, CreatedAt: now})
+		return post(tx, models.CreditLedger{UserID: order.UserID, OrderID: order.ID, Reason: "topup", RefID: order.OrderNo, DeltaCents: order.AmountCents, CreatedAt: nowUTC})
 	}
-	if order.PlanID == 0 || !IsValidDuration(order.Duration) || (order.Kind != "plan" && order.Kind != "") {
+	if order.Kind != "plan" && order.Kind != "" {
 		return ErrInvalidAmount
 	}
-	if err := assignUserPlan(tx, order.UserID, order.PlanID, DurationDays(order.Duration), now); err != nil {
+	// 严格按建单锁定的不可变权益版本与承诺天数履约，绝不回查现行 plans 目录。
+	if order.ID == 0 || order.PlanID == 0 || order.BenefitID == nil || *order.BenefitID == 0 ||
+		order.ConfirmedDurationDays <= 0 || order.DurationPolicy != models.DurationPolicyCalendarDays ||
+		!IsValidDuration(order.Duration) {
+		return ErrInvalidAmount
+	}
+	days := order.ConfirmedDurationDays
+	if _, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+		UserID:         order.UserID,
+		PlanID:         order.PlanID,
+		BenefitID:      *order.BenefitID,
+		SourceKind:     models.EntitlementSourceOrder,
+		SourceID:       strconv.FormatUint(uint64(order.ID), 10),
+		TermKind:       models.EntitlementTermFinite,
+		DurationDays:   &days,
+		DurationPolicy: order.DurationPolicy,
+		GrantedAt:      nowUTC,
+	}); err != nil {
 		return err
 	}
 	// 保留履约唯一凭据，实付金额只记在订单。余额支付的实际扣款另有独立流水。
-	return tx.Create(&models.CreditLedger{UserID: order.UserID, OrderID: order.ID, Reason: models.CreditReasonOrderPaid, RefID: order.OrderNo, CreatedAt: now}).Error
-}
-
-// 按账号加锁后延长同档时钟。保留切换前的指派期限，其他来源不覆盖用户的支付记录。
-func assignUserPlan(tx *gorm.DB, userID, planID uint, days int64, now time.Time) error {
-	user, err := quota.BilledUser(tx, userID)
-	if err != nil {
-		return err
-	}
-	if user.PlanID != nil && *user.PlanID != planID && (user.PlanExpiresAt == nil || user.PlanExpiresAt.After(now)) {
-		old := models.UserPlanGrant{UserID: userID, PlanID: *user.PlanID, ExpiresAt: user.PlanExpiresAt}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&old).Error; err != nil {
-			return err
-		}
-	}
-	expiry, err := quota.ExtendMembership(tx, userID, planID, days, nil, now)
-	if err != nil {
-		return err
-	}
-	return tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{"plan_id": planID, "plan_expires_at": expiry, "daily_limit": 0}).Error
+	return tx.Session(&gorm.Session{NewDB: true}).Create(&models.CreditLedger{
+		UserID:    order.UserID,
+		OrderID:   order.ID,
+		Reason:    models.CreditReasonOrderPaid,
+		RefID:     order.OrderNo,
+		CreatedAt: nowUTC,
+	}).Error
 }
 
 // ExpireStalePendingOrders 支付窗口（30min）过完仍未支付的 pending 单置为 expired。
 // manual_review 单等待人工处理，不自动过期。
 func ExpireStalePendingOrders(database *gorm.DB, now time.Time) (int64, error) {
-	res := database.Model(&models.Order{}).
-		Where("status = ? AND expire_at IS NOT NULL AND expire_at <= ?", models.OrderStatusPending, now).
-		Updates(map[string]interface{}{
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUTC := now.UTC()
+	session := database.Session(&gorm.Session{NewDB: true})
+	expiredCond, expiredArg := sitecal.TimestampAtOrBeforeExpr(session, "expire_at", nowUTC)
+	res := session.Model(&models.Order{}).
+		Where("status = ? AND expire_at IS NOT NULL AND "+expiredCond, models.OrderStatusPending, expiredArg).
+		Updates(map[string]any{
 			"status":     models.OrderStatusExpired,
-			"updated_at": now,
+			"updated_at": nowUTC,
 		})
 	return res.RowsAffected, res.Error
 }
 
 // ReplacePending 在账号锁内先回读同号原单，再复价、替单。套餐与充值的传入金额只用于确认。
 func ReplacePending(db *gorm.DB, order *models.Order, requestID string) ([]string, error) {
+	if order == nil {
+		return nil, ErrInvalidAmount
+	}
+	return ReplacePendingAt(db, order, requestID, order.BenefitID, time.Now())
+}
+
+// ReplacePendingAt 使用显式期望权益版本与统一采样时刻在账号锁内建单或重放原单。
+func ReplacePendingAt(db *gorm.DB, order *models.Order, requestID string, expectedBenefitID *uint, now time.Time) ([]string, error) {
+	if order == nil {
+		return nil, ErrInvalidAmount
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUTC := now.UTC()
 	if order.Kind == "" {
 		order.Kind = "plan"
 	}
@@ -171,14 +226,17 @@ func ReplacePending(db *gorm.DB, order *models.Order, requestID string) ([]strin
 		var err error
 		if requestID != "" {
 			var fresh bool
-			op, fresh, err = checkoutOperation(tx, order, requestID, order.AmountCents)
+			op, fresh, err = checkoutOperation(tx, order, requestID, order.AmountCents, expectedBenefitID)
 			if err != nil || !fresh {
 				return err
 			}
 		}
 		switch order.Kind {
 		case "topup":
-			price, err := Pricing(tx.Clauses(clause.Locking{Strength: "SHARE"}))
+			if order.PlanID != 0 || order.BenefitID != nil || (expectedBenefitID != nil && *expectedBenefitID > 0) {
+				return ErrInvalidAmount
+			}
+			price, err := pricingForShare(tx)
 			if err != nil {
 				return err
 			}
@@ -187,22 +245,35 @@ func ReplacePending(db *gorm.DB, order *models.Order, requestID string) ([]strin
 			}
 			order.AmountCents = price.TopupCents
 		case "plan":
-			order.AmountCents, err = confirmedPlanQuote(tx, order.PlanID, order.Duration, order.AmountCents)
+			amount, plan, benefit, err := confirmedPlanQuote(tx, order.PlanID, order.Duration, order.AmountCents, expectedBenefitID)
 			if err != nil {
 				return err
 			}
+			days := DurationDays(order.Duration)
+			if days <= 0 {
+				return ErrInvalidAmount
+			}
+			benefitID := benefit.ID
+			order.AmountCents = amount
+			order.BenefitID = &benefitID
+			order.ConfirmedDurationDays = days
+			order.DurationPolicy = models.DurationPolicyCalendarDays
+			order.SaleConfigRev = plan.ConfigRev
+			order.DisplayLabelAtSale = OrderSubject(plan, order.Duration)
+		default:
+			return ErrInvalidAmount
 		}
 		if requestID != "" {
 			op.ResultIDs = order.OrderNo
-			if err := tx.Create(&op).Error; err != nil {
+			if err := tx.Session(&gorm.Session{NewDB: true}).Create(&op).Error; err != nil {
 				return err
 			}
 		}
-		previous, err = CancelPendingOrdersForUser(tx, order.UserID, order.Provider, time.Now())
+		previous, err = CancelPendingOrdersForUser(tx, order.UserID, order.Provider, nowUTC)
 		if err != nil {
 			return err
 		}
-		return tx.Create(order).Error
+		return tx.Session(&gorm.Session{NewDB: true}).Create(order).Error
 	})
 	return previous, err
 }
@@ -211,10 +282,18 @@ func ReplacePending(db *gorm.DB, order *models.Order, requestID string) ([]strin
 // 返回受影响订单号。checkout 建新单前调用，防止先 Plus 后 Pro 的旧单补付后
 // 静默把账号降回旧档（review H-logic4）。
 func CancelPendingOrdersForUser(database *gorm.DB, userID uint, provider string, now time.Time) ([]string, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUTC := now.UTC()
 	var orderNos []string
 	err := database.Transaction(func(tx *gorm.DB) error {
 		var orders []models.Order
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		q := tx.Session(&gorm.Session{NewDB: true})
+		if sitecal.IsPostgres(q) {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := q.
 			Where("user_id = ? AND provider = ? AND status = ?", userID, provider, models.OrderStatusPending).
 			Order("id ASC").
 			Find(&orders).Error; err != nil {
@@ -223,11 +302,11 @@ func CancelPendingOrdersForUser(database *gorm.DB, userID uint, provider string,
 		if len(orders) == 0 {
 			return nil
 		}
-		res := tx.Model(&models.Order{}).
+		res := tx.Session(&gorm.Session{NewDB: true}).Model(&models.Order{}).
 			Where("user_id = ? AND provider = ? AND status = ?", userID, provider, models.OrderStatusPending).
-			Updates(map[string]interface{}{
+			Updates(map[string]any{
 				"status":     models.OrderStatusCancelled,
-				"updated_at": now,
+				"updated_at": nowUTC,
 			})
 		if res.Error != nil {
 			return res.Error

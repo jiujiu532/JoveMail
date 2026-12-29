@@ -154,6 +154,7 @@ type configFieldDiff struct {
 type configHistorySummaryDTO struct {
 	Version             int64             `json:"version"`
 	SchemaVersion       int               `json:"schema_version"`
+	BenefitID           *uint             `json:"benefit_id,omitempty"`
 	ActorID             uint              `json:"actor_id"`
 	ActorEmail          string            `json:"actor_email"`
 	SavedAt             time.Time         `json:"saved_at"`
@@ -165,6 +166,7 @@ type configHistorySummaryDTO struct {
 type configHistoryDetailDTO struct {
 	Version             int64             `json:"version"`
 	SchemaVersion       int               `json:"schema_version"`
+	BenefitID           *uint             `json:"benefit_id,omitempty"`
 	ActorID             uint              `json:"actor_id"`
 	ActorEmail          string            `json:"actor_email"`
 	SavedAt             time.Time         `json:"saved_at"`
@@ -606,6 +608,7 @@ func (h *Handler) listAdminPlanHistory(c *gin.Context) {
 		items = append(items, configHistorySummaryDTO{
 			Version:             row.ConfigRev,
 			SchemaVersion:       row.SchemaVersion,
+			BenefitID:           row.BenefitID,
 			ActorID:             row.ActorID,
 			ActorEmail:          row.ActorEmail,
 			SavedAt:             row.SavedAt,
@@ -669,6 +672,7 @@ func (h *Handler) getAdminPlanHistoryVersion(c *gin.Context) {
 	ok(c, configHistoryDetailDTO{
 		Version:             row.ConfigRev,
 		SchemaVersion:       row.SchemaVersion,
+		BenefitID:           row.BenefitID,
 		ActorID:             row.ActorID,
 		ActorEmail:          row.ActorEmail,
 		SavedAt:             row.SavedAt,

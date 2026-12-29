@@ -73,6 +73,7 @@ type Plan struct {
 	QuotaJSON           string    `gorm:"type:text" json:"quota_json"`
 	DurationDays        int64     `json:"duration_days"`
 	ConfigRev           int64     `gorm:"not null;default:1" json:"-"`
+	CurrentBenefitID    *uint     `gorm:"index" json:"current_benefit_id,omitempty"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
 }
@@ -93,22 +94,27 @@ type UserQuotaOverride struct {
 // 状态机 pending → paid | expired | cancelled；人工通道经 manual_review；
 // paid 不回写，退款独立记账。账务行不设 FK 级联，用户删除不影响审计流水。
 type Order struct {
-	Kind            string     `gorm:"size:24;not null;default:plan" json:"kind"`
-	LastCheckedAt   *time.Time `gorm:"index" json:"-"`
-	ID              uint       `gorm:"primaryKey" json:"id"`
-	OrderNo         string     `gorm:"size:64;uniqueIndex;not null" json:"order_no"`
-	UserID          uint       `gorm:"index" json:"user_id"`
-	PlanID          uint       `json:"plan_id"`
-	Duration        string     `gorm:"size:20" json:"duration"`
-	AmountCents     int64      `json:"amount_cents"`
-	Status          string     `gorm:"size:20;index;default:pending" json:"status"`
-	Provider        string     `gorm:"size:30" json:"provider"`
-	ProviderTradeNo string     `gorm:"size:120;index" json:"provider_trade_no"`
-	PaidAt          *time.Time `json:"paid_at,omitempty"`
-	ExpireAt        time.Time  `json:"expire_at"`
-	MetaJSON        string     `gorm:"type:text" json:"meta_json,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	Kind                  string     `gorm:"size:24;not null;default:plan" json:"kind"`
+	LastCheckedAt         *time.Time `gorm:"index" json:"-"`
+	ID                    uint       `gorm:"primaryKey" json:"id"`
+	OrderNo               string     `gorm:"size:64;uniqueIndex;not null" json:"order_no"`
+	UserID                uint       `gorm:"index" json:"user_id"`
+	PlanID                uint       `json:"plan_id"`
+	BenefitID             *uint      `gorm:"index" json:"benefit_id,omitempty"`
+	ConfirmedDurationDays int64      `gorm:"not null;default:0" json:"confirmed_duration_days,omitempty"`
+	DurationPolicy        string     `gorm:"size:32;not null;default:''" json:"duration_policy,omitempty"`
+	SaleConfigRev         int64      `gorm:"not null;default:0" json:"sale_config_rev,omitempty"`
+	DisplayLabelAtSale    string     `gorm:"size:160;not null;default:''" json:"display_label_at_sale,omitempty"`
+	Duration              string     `gorm:"size:20" json:"duration"`
+	AmountCents           int64      `json:"amount_cents"`
+	Status                string     `gorm:"size:20;index;default:pending" json:"status"`
+	Provider              string     `gorm:"size:30" json:"provider"`
+	ProviderTradeNo       string     `gorm:"size:120;index" json:"provider_trade_no"`
+	PaidAt                *time.Time `json:"paid_at,omitempty"`
+	ExpireAt              time.Time  `json:"expire_at"`
+	MetaJSON              string     `gorm:"type:text" json:"meta_json,omitempty"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
 // CreditLedger 按分和调用次数独立累加。order_paid 仅为履约凭据，不可消费。

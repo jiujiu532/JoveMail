@@ -1,58 +1,52 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
-import type { PlanDTO, User } from '../api';
-import { api } from '../api';
+import { Award, Plus, Trash2, X } from 'lucide-react';
+import type { User } from '../api';
+import { isSiteRoot } from '../features/admin/permissions';
 import { benefitLabel } from '../features/billing/planBenefits';
 import { QUOTA_DIMENSION_KEYS } from '../lib/quotaDimensions';
 import { useAppStore } from '../store';
 import { useText } from '../locales';
 import { DateTimePicker, DialogShell, IconButton, InfoTip, LoadingIndicator, SelectDropdown } from '../components/shared';
 import { Switch } from '../components/ui';
-import { queryKeys } from '../lib/queryKeys';
 import {
   type QuotaOverrideFormRow,
   type UserForm,
   formFromUser,
-  rfc3339ToLocalInput,
   validateOverrideRows
 } from './userFormHelpers';
 
 // 月抵扣是可单独覆盖的权益，不进入套餐配额 JSON。
 const OVERRIDE_DIMENSIONS = [...QUOTA_DIMENSION_KEYS, 'domain_free_monthly'] as const;
 
+function formatProjectionTime(value?: string | null, en = false): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(en ? 'en-US' : 'zh-CN');
+}
+
 export function EditUserDialog({
   currentUser,
   user,
   isPending,
   onClose,
-  onSubmit
+  onSubmit,
+  onManageEntitlements
 }: {
   currentUser: User;
   user: User;
   isPending: boolean;
   onClose: () => void;
   onSubmit: (form: UserForm, origin: HTMLElement | null) => void;
+  onManageEntitlements?: () => void;
 }) {
   const text = useText();
   const [form, setForm] = useState<UserForm>(() => formFromUser(user));
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const submitButtonRef = useRef<HTMLButtonElement | null>(null);
   const isSelf = currentUser.id === user.id;
-
-  const plans = useQuery({
-    queryKey: queryKeys.plans,
-    queryFn: () => api<{ plans: PlanDTO[] }>('/api/plans'),
-    staleTime: 60_000,
-    retry: false
-  });
-  const planOptions = (plans.data?.plans || []).filter((plan) => plan.is_active);
-
-  const assignmentOptions = planOptions.map((plan) => ({ value: String(plan.id), label: plan.name || plan.code }));
-  if (user.plan_id != null && !planOptions.some((plan) => plan.id === user.plan_id)) {
-    assignmentOptions.push({ value: String(user.plan_id), label: user.plan_name || `#${user.plan_id}` });
-  }
+  const root = isSiteRoot(currentUser);
 
   const set = (key: keyof UserForm, value: string | boolean) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -85,6 +79,33 @@ export function EditUserDialog({
   const overrideOptions = OVERRIDE_DIMENSIONS.map((value) => ({
     value, label: benefitLabel(value, text, en)
   }));
+
+  const effectiveEnd = user.effective_segment_end ?? user.effective_plan_expires_at ?? null;
+  const effectiveSummaryParts: string[] = [];
+  if (effectiveEnd) {
+    effectiveSummaryParts.push(
+      en
+        ? `Current term ends ${formatProjectionTime(effectiveEnd, true)}`
+        : `当前段截止 ${formatProjectionTime(effectiveEnd, false)}`
+    );
+  }
+  if (user.effective_timed_queue_end && user.effective_timed_queue_end !== effectiveEnd) {
+    effectiveSummaryParts.push(
+      en
+        ? `Queue ends ${formatProjectionTime(user.effective_timed_queue_end, true)}`
+        : `队列总截止 ${formatProjectionTime(user.effective_timed_queue_end, false)}`
+    );
+  }
+  if (user.has_permanent_base) {
+    effectiveSummaryParts.push(en ? 'Has permanent base' : '含永久底座');
+  }
+  if (user.next_change_at && user.next_change_at !== effectiveEnd) {
+    effectiveSummaryParts.push(
+      en
+        ? `Next change ${formatProjectionTime(user.next_change_at, true)}`
+        : `下次变动 ${formatProjectionTime(user.next_change_at, false)}`
+    );
+  }
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -143,39 +164,39 @@ export function EditUserDialog({
             <div className="user-plan-section-title">
               <span>{text.users.planSection}<InfoTip text={text.users.planSectionHint} /></span>
             </div>
-            <p className="user-form-note">
-              {text.dashboard.quotaPlanLabel} <strong>{user.effective_plan_name || text.users.planFreeBadge}</strong>
-            </p>
-            <div className="user-limit-grid">
-              <label className="user-form-field">
-                <span>{text.users.planAssign}</span>
-                <SelectDropdown
-                  className="form-select-dropdown"
-                  value={form.plan_id}
-                  ariaLabel={text.users.planAssign}
-                  onChange={(value) => setForm((current) => current.plan_id === value ? current : {
-                    ...current, plan_id: value,
-                    plan_expires_at: value === String(user.plan_id) ? rfc3339ToLocalInput(user.plan_expires_at) : ''
-                  })}
-                  options={[
-                    { value: '', label: en ? 'No manual assignment' : '无人工指派' },
-                    ...assignmentOptions
-                  ]}
-                />
-              </label>
-              <label className="user-form-field">
-                <span>{text.users.planExpires}</span>
-                <DateTimePicker
-                  value={form.plan_expires_at}
-                  onChange={(value) => set('plan_expires_at', value)}
-                  ariaLabel={text.users.planExpires}
-                  disabled={!form.plan_id}
-                />
-              </label>
+            <div className="user-entitlement-readonly">
+              <p className="user-form-note">
+                {text.dashboard.quotaPlanLabel}{' '}
+                <strong>{user.effective_plan_name || text.users.planFreeBadge}</strong>
+                {user.effective_benefit_id != null && (
+                  <span className="user-entitlement-benefit-id">
+                    {en ? ` · Benefit #${user.effective_benefit_id}` : ` · 权益 #${user.effective_benefit_id}`}
+                  </span>
+                )}
+              </p>
+              {effectiveSummaryParts.length > 0 && (
+                <p className="user-form-note">{effectiveSummaryParts.join(' · ')}</p>
+              )}
+              {root && (
+                <div className="user-entitlement-handoff">
+                  <span className="user-form-note">
+                    {en
+                      ? 'Manual plan grants and revocations are managed separately from profile edits.'
+                      : '会员权益人工授予与撤销已拆至独立入口，此处仅编辑资料与单维度覆盖。'}
+                  </span>
+                  {onManageEntitlements && !isSelf && !user.is_root && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={onManageEntitlements}
+                    >
+                      <Award size={14} />
+                      {en ? 'Manage entitlements' : '管理会员权益'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-            {form.plan_id && (
-              <p className="user-form-note">{en ? 'Leave blank for a permanent assignment. Other grants keep their own expiry dates.' : '留空表示永久指派。兑换和奖励的有效期独立计算。'}</p>
-            )}
 
             <div className="user-override-header">
               <span>{text.users.overrideSection}<InfoTip text={text.users.purchaseOverrideHint} /></span>

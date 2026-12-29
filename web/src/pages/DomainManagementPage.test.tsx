@@ -362,7 +362,7 @@ describe('DomainManagementPage donate axis', () => {
       button?.click();
     });
     expect(drawDonateReward).toHaveBeenCalledOnce();
-    expect(drawDonateReward).toHaveBeenCalledWith();
+    expect(drawDonateReward).toHaveBeenCalledWith(expect.stringMatching(/^[a-f0-9]{32}$/));
   });
 
   it('confirms only the previewed offer with both MX instructions visible', async () => {

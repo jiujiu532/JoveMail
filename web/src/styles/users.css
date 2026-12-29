@@ -355,3 +355,217 @@
     white-space: normal;
   }
 }
+
+.user-entitlement-readonly {
+  display: grid;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--soft) 52%, var(--panel));
+  padding: 0.6rem 0.75rem;
+}
+
+.user-entitlement-readonly .user-form-note {
+  margin: 0;
+}
+
+.user-entitlement-benefit-id {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.user-entitlement-handoff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.45rem;
+}
+
+.user-entitlements-modal {
+  width: min(100%, 44rem);
+}
+
+.user-entitlements-body {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.user-entitlements-projection {
+  display: grid;
+  gap: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--soft) 54%, var(--panel));
+  padding: 0.75rem 0.85rem;
+}
+
+.user-entitlements-projection-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.user-entitlements-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.5rem 0.75rem;
+}
+
+.user-entitlements-meta-item {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.user-entitlements-meta-item span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.user-entitlements-meta-item strong {
+  color: var(--foreground);
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+.user-entitlements-section {
+  display: grid;
+  gap: 0.65rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.85rem;
+}
+
+.user-entitlements-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.user-entitlements-section-head h3 {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.user-entitlements-grants {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  overflow: hidden;
+}
+
+.user-entitlements-grant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.55rem;
+  background: var(--panel);
+  padding: 0.65rem 0.8rem;
+}
+
+.user-entitlements-grant-row + .user-entitlements-grant-row {
+  border-top: 1px solid var(--border);
+}
+
+.user-entitlements-grant-main {
+  display: grid;
+  gap: 0.28rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.user-entitlements-grant-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.84rem;
+}
+
+.user-entitlements-grant-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.user-entitlements-candidate-meta {
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--soft) 48%, var(--panel));
+  padding: 0.65rem 0.75rem;
+}
+
+.user-entitlements-preview-box {
+  display: grid;
+  gap: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 28%, var(--border));
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--soft) 58%, var(--panel));
+  padding: 0.75rem 0.85rem;
+}
+
+.user-entitlements-revoke-box {
+  display: grid;
+  gap: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--bad) 36%, var(--border));
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--bad) 6%, var(--panel));
+  padding: 0.75rem 0.85rem;
+}
+
+.user-entitlements-warning-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--foreground);
+  padding: 0.5rem 0.65rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.user-entitlements-warning-note svg {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
+  color: var(--warn);
+}
+
+.user-entitlements-affected {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.user-entitlements-affected ul {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.user-entitlements-affected li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.3rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}

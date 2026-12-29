@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	appdb "jovemail/internal/db"
@@ -181,12 +183,22 @@ func (h *Handler) donateRewardDraw(c *gin.Context) {
 	if !allowed {
 		return
 	}
+	var input struct {
+		RequestID string `json:"request_id"`
+	}
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+			fail(c, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+	requestID := strings.TrimSpace(input.RequestID)
 	var result domainpool.DrawResult
 	cal := h.calendar()
 	now := h.now()
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
-		result, err = domainpool.DrawOnce(appdb.WithCalendar(tx, cal), u.ID, now)
+		result, err = domainpool.DrawOnceWithRequest(appdb.WithCalendar(tx, cal), u.ID, requestID, now)
 		return err
 	})
 	if err != nil {
@@ -213,11 +225,11 @@ func (h *Handler) ownedDomainByParam(c *gin.Context, u *models.User) (models.Dom
 func donateNotFound(c *gin.Context) { fail(c, http.StatusNotFound, "not_found") }
 func writeDonateError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, domainpool.ErrDonateBlocked), errors.Is(err, domainpool.ErrAlreadyInPool), errors.Is(err, domainpool.ErrOfferChanged), errors.Is(err, domainpool.ErrDrawUnavailable), errors.Is(err, domainpool.ErrUnconfigured):
+	case errors.Is(err, domainpool.ErrDonateBlocked), errors.Is(err, domainpool.ErrAlreadyInPool), errors.Is(err, domainpool.ErrOfferChanged), errors.Is(err, domainpool.ErrDrawUnavailable), errors.Is(err, domainpool.ErrUnconfigured), errors.Is(err, domainpool.ErrDrawReplayConflict):
 		fail(c, http.StatusConflict, err.Error())
 	case errors.Is(err, domainpool.ErrDomainGone), errors.Is(err, domainpool.ErrNotInPool), errors.Is(err, gorm.ErrRecordNotFound):
 		donateNotFound(c)
-	case errors.Is(err, domainpool.ErrDomainUnready), errors.Is(err, domainpool.ErrDomainName), errors.Is(err, domainpool.ErrEmptyPrizePool), errors.Is(err, domainpool.ErrIllegalPrizeKind), errors.Is(err, domainpool.ErrIllegalPrize):
+	case errors.Is(err, domainpool.ErrDomainUnready), errors.Is(err, domainpool.ErrDomainName), errors.Is(err, domainpool.ErrEmptyPrizePool), errors.Is(err, domainpool.ErrIllegalPrizeKind), errors.Is(err, domainpool.ErrIllegalPrize), errors.Is(err, domainpool.ErrInvalidRequestID):
 		fail(c, http.StatusBadRequest, err.Error())
 	default:
 		fail(c, http.StatusInternalServerError, "donation operation failed")

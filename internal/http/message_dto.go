@@ -199,10 +199,15 @@ type UserDTO struct {
 	PlanID                *uint      `json:"plan_id,omitempty"`
 	PlanName              string     `json:"plan_name,omitempty"`
 	PlanExpiresAt         *time.Time `json:"plan_expires_at,omitempty"`
-	// plan_* 仅表示账号上的直接指派，effective_plan_* 只读，涵盖兑换与奖励。
+	// plan_* 仅表示当前生效的 Root 人工授予只读摘要，effective_plan_* 涵盖全来源选档。
 	EffectivePlanID        *uint              `json:"effective_plan_id,omitempty"`
 	EffectivePlanName      string             `json:"effective_plan_name,omitempty"`
 	EffectivePlanExpiresAt *time.Time         `json:"effective_plan_expires_at,omitempty"`
+	EffectiveBenefitID     *uint              `json:"effective_benefit_id,omitempty"`
+	EffectiveSegmentEnd    *time.Time         `json:"effective_segment_end,omitempty"`
+	EffectiveTimedQueueEnd *time.Time         `json:"effective_timed_queue_end,omitempty"`
+	HasPermanentBase       bool               `json:"has_permanent_base"`
+	NextChangeAt           *time.Time         `json:"next_change_at,omitempty"`
 	QuotaOverrides         []QuotaOverrideDTO `json:"quota_overrides,omitempty"`
 	CreatedAt              time.Time          `json:"created_at"`
 	UpdatedAt              time.Time          `json:"updated_at"`
@@ -325,9 +330,6 @@ func userDTOWithCalendar(user models.User, cal *localday.Calendar, now time.Time
 		OnboardingRequired:    user.OnboardingRequired,
 		OnboardingCompletedAt: user.OnboardingCompletedAt,
 		OnboardingSkippedAt:   user.OnboardingSkippedAt,
-		PlanID:                user.PlanID,
-		PlanName:              user.PlanName,
-		PlanExpiresAt:         user.PlanExpiresAt,
 		CreatedAt:             user.CreatedAt,
 		UpdatedAt:             user.UpdatedAt,
 	}
@@ -384,7 +386,14 @@ func attachmentMetadataDTOs(attachments []models.MessageAttachment) []Attachment
 }
 
 func (dto *UserDTO) applyMembership(view quota.MembershipView) {
+	dto.PlanID = view.AssignedPlanID
 	dto.PlanName = view.AssignedName
+	dto.PlanExpiresAt = view.AssignedExpires
+	dto.EffectiveBenefitID = view.BenefitID
+	dto.EffectiveSegmentEnd = view.SegmentEnd
+	dto.EffectiveTimedQueueEnd = view.TimedQueueEnd
+	dto.HasPermanentBase = view.HasPermanentBase
+	dto.NextChangeAt = view.NextChangeAt
 	if view.Plan == nil {
 		dto.EffectivePlanName = "Free"
 		return

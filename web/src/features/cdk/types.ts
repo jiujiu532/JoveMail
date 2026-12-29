@@ -27,6 +27,7 @@ export type AdminCDKCreatedDTO = AdminCDKDTO & {
 export type CreateCDKPayload = {
   type: CDKCodeType;
   payload: Record<string, unknown>;
+  expected_benefit_id?: number;
   max_uses: number;
   count?: number;
   batch?: string;

@@ -80,9 +80,13 @@ func TestSubscriptionPaymentAndWalletAreSeparate(t *testing.T) {
 	if _, err := PurchasePlan(db, u.ID, p.ID, "yearly", "purchase", 990); !errors.Is(err, ErrReplayConflict) {
 		t.Fatalf("conflicting replay: %v", err)
 	}
-	var g models.UserPlanGrant
-	if err := db.First(&g, "user_id = ? AND plan_id = ?", u.ID, p.ID).Error; err != nil || g.ExpiresAt == nil || time.Until(*g.ExpiresAt) < 59*24*time.Hour || time.Until(*g.ExpiresAt) > 61*24*time.Hour {
-		t.Fatalf("term %v, err %v", g.ExpiresAt, err)
+	activePlan, expiresAt, err := quota.MembershipAt(db, &u, time.Now())
+	if err != nil || activePlan == nil || activePlan.ID != p.ID || expiresAt == nil || time.Until(*expiresAt) < 59*24*time.Hour || time.Until(*expiresAt) > 61*24*time.Hour {
+		t.Fatalf("plan=%v term=%v err=%v", activePlan, expiresAt, err)
+	}
+	var legacyCount int64
+	if err := db.Model(&models.UserPlanGrant{}).Count(&legacyCount).Error; err != nil || legacyCount != 0 {
+		t.Fatalf("legacy user_plan_grants must stay empty, got %d err=%v", legacyCount, err)
 	}
 }
 
@@ -161,12 +165,23 @@ func TestWholeTierAndIndependentTerms(t *testing.T) {
 	plus := seedPlan(t, db, "plus", 990, true)
 	pro := seedPlan(t, db, "pro", 2990, true)
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.Local)
-	for _, grant := range []struct {
-		id   uint
+	for i, grant := range []struct {
+		plan models.Plan
 		days int64
-	}{{plus.ID, 10}, {pro.ID, 7}, {plus.ID, 10}} {
+	}{{plus, 10}, {pro, 7}, {plus, 10}} {
 		if err := db.Transaction(func(tx *gorm.DB) error {
-			_, err := quota.ExtendMembership(tx, u.ID, grant.id, grant.days, nil, now)
+			d := grant.days
+			_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+				UserID:         u.ID,
+				PlanID:         grant.plan.ID,
+				BenefitID:      *grant.plan.CurrentBenefitID,
+				SourceKind:     models.EntitlementSourceOrder,
+				SourceID:       fmt.Sprintf("whole-tier-%d", i),
+				TermKind:       models.EntitlementTermFinite,
+				DurationDays:   &d,
+				DurationPolicy: models.DurationPolicyCalendarDays,
+				GrantedAt:      now,
+			})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -186,7 +201,11 @@ func TestWholeTierAndIndependentTerms(t *testing.T) {
 
 func TestCallReservationBudgetAndLastSharedUnit(t *testing.T) {
 	db, u := walletDB(t)
-	if err := db.Create(&models.Plan{Code: "free", QuotaJSON: `{"api_call_daily":1,"api_call_monthly":2}`}).Error; err != nil {
+	free := models.Plan{Code: "free", QuotaJSON: `{"api_call_daily":1,"api_call_monthly":2}`}
+	if err := db.Create(&free).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(db, &free, 0, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&models.SystemBillingSettings{ID: 1, APIPackCents: 100, APIPackCalls: 2}).Error; err != nil {
@@ -311,7 +330,23 @@ func TestReplacePendingRollsBackAndReconcileRotatesExpired(t *testing.T) {
 	}
 	now := time.Now()
 	for i := range 51 {
-		order := models.Order{OrderNo: fmt.Sprintf("batch%02d", i), PlanID: p.ID, UserID: u.ID, Duration: "monthly", AmountCents: 990, Status: models.OrderStatusExpired, Provider: models.PaymentProviderEpay, CreatedAt: now.Add(-31 * time.Hour), ExpireAt: now.Add(-29 * time.Hour)}
+		order := models.Order{
+			Kind:                  "plan",
+			OrderNo:               fmt.Sprintf("batch%02d", i),
+			PlanID:                p.ID,
+			BenefitID:             p.CurrentBenefitID,
+			ConfirmedDurationDays: 30,
+			DurationPolicy:        models.DurationPolicyCalendarDays,
+			SaleConfigRev:         p.ConfigRev,
+			DisplayLabelAtSale:    OrderSubject(p, "monthly"),
+			UserID:                u.ID,
+			Duration:              "monthly",
+			AmountCents:           990,
+			Status:                models.OrderStatusExpired,
+			Provider:              models.PaymentProviderEpay,
+			CreatedAt:             now.Add(-31 * time.Hour),
+			ExpireAt:              now.Add(-29 * time.Hour),
+		}
 		if err := db.Create(&order).Error; err != nil {
 			t.Fatal(err)
 		}

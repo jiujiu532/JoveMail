@@ -84,7 +84,7 @@ func TestPurchaseBatchLimitsArePerOrderAndRespectOverrides(t *testing.T) {
 
 func TestConsumeNamedDailyAtomicAndIsolatedFromPublicMailboxDaily(t *testing.T) {
 	db := openQuotaTestDB(t)
-	seedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":3,"advanced_lease_daily":2,"public_mailbox_daily":9}`)
+	seedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":3,"advanced_lease_daily":2}`)
 	user := quotaUser(t, db, func(u *models.User) {
 		u.PublicMailboxToday = 4
 		u.PublicMailboxDate = time.Now().Local().Format("2006-01-02")

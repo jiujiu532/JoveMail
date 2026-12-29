@@ -4,14 +4,19 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
+	"jovemail/internal/sitecal"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -19,6 +24,10 @@ const (
 	CodePrefix = "cdk-jovemail-"
 	// PrefixLength 与 apiKeyPrefixLength 同宽，列表只展示此前缀。
 	PrefixLength = 24
+	// maxBatchIssueCount 限制单批原子签发上限，与管理端请求校验保持一致。
+	maxBatchIssueCount = 50
+	// maxPlanDurationDays 与统一权益引擎最大自然日历天数对齐。
+	maxPlanDurationDays int64 = 365000
 )
 
 // Generate 生成一张明文码及其 24 字前缀。禁止调用 auth.GenerateAPIKey。
@@ -45,6 +54,20 @@ type IssueSpec struct {
 	CreatedBy *uint
 }
 
+// BatchIssueSpec 是管理员单事务原子批量签发兑换码的校验后载荷。
+type BatchIssueSpec struct {
+	Type              string
+	Payload           json.RawMessage
+	MaxUses           int
+	Count             int
+	ExpiresAt         *time.Time
+	Batch             string
+	CreatedBy         *uint
+	IssueID           string
+	ExpectedBenefitID *uint
+	Now               time.Time
+}
+
 // Issued 是生成当下一次性返回给管理员的码（含明文）。
 type Issued struct {
 	Row   models.CDK
@@ -53,93 +76,210 @@ type Issued struct {
 
 // Issue 校验 payload、写入 hash 行，明文只返回给调用方一次。
 func Issue(db *gorm.DB, spec IssueSpec) (Issued, error) {
-	if db == nil {
-		return Issued{}, fmt.Errorf("cdk: database required")
-	}
-	now := time.Now()
-	codeType := strings.ToLower(strings.TrimSpace(spec.Type))
-	if err := validatePayload(db, codeType, spec.Payload); err != nil {
+	items, _, err := IssueBatch(db, BatchIssueSpec{
+		Type:      spec.Type,
+		Payload:   spec.Payload,
+		MaxUses:   spec.MaxUses,
+		Count:     1,
+		ExpiresAt: spec.ExpiresAt,
+		Batch:     spec.Batch,
+		CreatedBy: spec.CreatedBy,
+	})
+	if err != nil {
 		return Issued{}, err
 	}
-	if spec.MaxUses < 1 {
-		return Issued{}, fmt.Errorf("max_uses must be at least 1")
-	}
-	if spec.ExpiresAt != nil && !spec.ExpiresAt.After(now) {
-		return Issued{}, fmt.Errorf("expires_at must be in the future")
-	}
-	payload := strings.TrimSpace(string(spec.Payload))
-	var lastErr error
-	for attempt := 0; attempt < 8; attempt++ {
-		plain, prefix, err := Generate()
-		if err != nil {
-			return Issued{}, err
-		}
-		hash, err := auth.HashSecret(plain)
-		if err != nil {
-			return Issued{}, err
-		}
-		row := models.CDK{
-			CodeHash:    hash,
-			CodePrefix:  prefix,
-			CodeType:    codeType,
-			PayloadJSON: payload,
-			Status:      models.CDKStatusActive,
-			MaxUses:     spec.MaxUses,
-			ExpiresAt:   spec.ExpiresAt,
-			Batch:       strings.TrimSpace(spec.Batch),
-			CreatedBy:   spec.CreatedBy,
-		}
-		if err := db.Create(&row).Error; err != nil {
-			if isUniqueConflict(err) {
-				lastErr = err
-				continue
-			}
-			return Issued{}, err
-		}
-		return Issued{Row: row, Plain: plain}, nil
-	}
-	if lastErr != nil {
-		return Issued{}, lastErr
-	}
-	return Issued{}, fmt.Errorf("cdk: failed to allocate a unique prefix")
+	return items[0], nil
 }
 
-func validatePayload(db *gorm.DB, codeType string, raw json.RawMessage) error {
+// IssueBatch 在单一事务内原子完成批量发码；套餐码共享同一冻结 CDKIssueSpec 与锁定权益版本。
+func IssueBatch(db *gorm.DB, spec BatchIssueSpec) ([]Issued, *models.CDKIssueSpec, error) {
+	if db == nil {
+		return nil, nil, fmt.Errorf("cdk: database required")
+	}
+	if spec.Count < 1 || spec.Count > maxBatchIssueCount {
+		return nil, nil, fmt.Errorf("count must be between 1 and %d", maxBatchIssueCount)
+	}
+	if spec.MaxUses < 1 {
+		return nil, nil, fmt.Errorf("max_uses must be at least 1")
+	}
+	now := spec.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUTC := now.UTC()
+	var expiresAt *time.Time
+	if spec.ExpiresAt != nil {
+		if !spec.ExpiresAt.After(nowUTC) {
+			return nil, nil, fmt.Errorf("expires_at must be in the future")
+		}
+		t := spec.ExpiresAt.UTC()
+		expiresAt = &t
+	}
+	codeType := strings.ToLower(strings.TrimSpace(spec.Type))
+	planSpec, err := parsePayload(codeType, spec.Payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	issueID := strings.TrimSpace(spec.IssueID)
+	if len(issueID) > 64 {
+		return nil, nil, fmt.Errorf("issue_id must be 64 characters or fewer")
+	}
+	if issueID == "" {
+		issueID = uuid.NewString()
+	}
+	payloadText := strings.TrimSpace(string(spec.Payload))
+	batchLabel := strings.TrimSpace(spec.Batch)
+	var createdByVal uint
+	if spec.CreatedBy != nil {
+		createdByVal = *spec.CreatedBy
+	}
+
+	items := make([]Issued, 0, spec.Count)
+	var createdSpec *models.CDKIssueSpec
+
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var (
+			issueSpecID *uint
+			benefitID   *uint
+		)
+		if codeType == models.CDKTypePlan {
+			var plan models.Plan
+			qPlan := tx.Session(&gorm.Session{NewDB: true})
+			if sitecal.IsPostgres(qPlan) {
+				qPlan = qPlan.Clauses(clause.Locking{Strength: "SHARE"})
+			}
+			if err := qPlan.First(&plan, "id = ?", planSpec.PlanID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return fmt.Errorf("plan not found")
+				}
+				return err
+			}
+			if plan.Code == models.PlanCodeFree {
+				return ErrFreePlanNotAllowed
+			}
+			if plan.CurrentBenefitID == nil || *plan.CurrentBenefitID == 0 {
+				return fmt.Errorf("%w: plan %d missing current_benefit_id", quota.ErrEntitlementIntegrity, plan.ID)
+			}
+			benefit, err := quota.LoadPlanBenefitVersion(tx, plan.ID, *plan.CurrentBenefitID)
+			if err != nil {
+				return err
+			}
+			if spec.ExpectedBenefitID != nil && *spec.ExpectedBenefitID > 0 && *spec.ExpectedBenefitID != *plan.CurrentBenefitID {
+				return ErrBenefitChanged
+			}
+
+			freeze := models.CDKIssueSpec{
+				IssueID:   issueID,
+				SpecNo:    1,
+				PlanID:    plan.ID,
+				BenefitID: benefit.ID,
+				CreatedBy: createdByVal,
+				CreatedAt: nowUTC,
+			}
+			if planSpec.DurationDays == 0 {
+				freeze.TermKind = models.EntitlementTermPermanent
+				freeze.DurationPolicy = models.DurationPolicyPermanent
+			} else {
+				days := planSpec.DurationDays
+				freeze.TermKind = models.EntitlementTermFinite
+				freeze.DurationDays = &days
+				freeze.DurationPolicy = models.DurationPolicyCalendarDays
+			}
+			if err := tx.Session(&gorm.Session{NewDB: true}).Create(&freeze).Error; err != nil {
+				return err
+			}
+			specID := freeze.ID
+			bid := benefit.ID
+			issueSpecID = &specID
+			benefitID = &bid
+			createdSpec = &freeze
+		}
+
+		for i := 0; i < spec.Count; i++ {
+			var created bool
+			for attempt := 0; attempt < 8; attempt++ {
+				plain, prefix, err := Generate()
+				if err != nil {
+					return err
+				}
+				hash, err := auth.HashSecret(plain)
+				if err != nil {
+					return err
+				}
+				row := models.CDK{
+					CodeHash:    hash,
+					CodePrefix:  prefix,
+					CodeType:    codeType,
+					PayloadJSON: payloadText,
+					IssueSpecID: issueSpecID,
+					BenefitID:   benefitID,
+					Status:      models.CDKStatusActive,
+					MaxUses:     spec.MaxUses,
+					ExpiresAt:   expiresAt,
+					Batch:       batchLabel,
+					CreatedBy:   spec.CreatedBy,
+					CreatedAt:   nowUTC,
+					UpdatedAt:   nowUTC,
+				}
+				// 使用 ON CONFLICT DO NOTHING 避免 PostgreSQL 事务内前缀碰撞触发 25P02 中止。
+				res := tx.Session(&gorm.Session{NewDB: true}).Clauses(clause.OnConflict{
+					Columns:   []clause.Column{{Name: "code_prefix"}},
+					DoNothing: true,
+				}).Create(&row)
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected == 0 {
+					continue
+				}
+				items = append(items, Issued{Row: row, Plain: plain})
+				created = true
+				break
+			}
+			if !created {
+				return fmt.Errorf("cdk: failed to allocate a unique prefix")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return items, createdSpec, nil
+}
+
+func parsePayload(codeType string, raw json.RawMessage) (planPayload, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
-		return fmt.Errorf("payload is required")
+		return planPayload{}, fmt.Errorf("payload is required")
 	}
 	switch codeType {
 	case models.CDKTypeBalance:
 		var payload balancePayload
 		if err := json.Unmarshal(raw, &payload); err != nil {
-			return fmt.Errorf("invalid balance payload")
+			return planPayload{}, fmt.Errorf("invalid balance payload")
 		}
 		if payload.Cents < 1 {
-			return fmt.Errorf("cents must be at least 1")
+			return planPayload{}, fmt.Errorf("cents must be at least 1")
 		}
-		return nil
+		return planPayload{}, nil
 	case models.CDKTypePlan:
 		var payload planPayload
 		if err := json.Unmarshal(raw, &payload); err != nil {
-			return fmt.Errorf("invalid plan payload")
+			return planPayload{}, fmt.Errorf("invalid plan payload")
 		}
 		if payload.PlanID == 0 {
-			return fmt.Errorf("plan_id is required")
+			return planPayload{}, fmt.Errorf("plan_id is required")
 		}
 		if payload.DurationDays < 0 {
-			return fmt.Errorf("duration_days must be zero or greater")
+			return planPayload{}, fmt.Errorf("duration_days must be zero or greater")
 		}
-		var plan models.Plan
-		if err := db.First(&plan, "id = ?", payload.PlanID).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				return fmt.Errorf("plan not found")
-			}
-			return err
+		if payload.DurationDays > maxPlanDurationDays {
+			return planPayload{}, fmt.Errorf("duration_days exceeds maximum allowed")
 		}
-		return nil
+		return payload, nil
 	default:
 		// addon（加油包）CDK 已下线禁止继续发码，历史已兑入的记录在读取与到期路径继续兼容。
-		return fmt.Errorf("type must be balance or plan")
+		return planPayload{}, fmt.Errorf("type must be balance or plan")
 	}
 }
 

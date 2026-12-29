@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"jovemail/internal/models"
+	"jovemail/internal/sitecal"
 )
 
 var (
@@ -51,10 +52,14 @@ func lockDomain(tx *gorm.DB, id uint) (models.Domain, error) {
 // 所有写操作依次锁域名（如有）、账号、入池记录。跨域同时变化也只结算一份账号时间。
 func lockAccount(tx *gorm.DB, userID uint) (models.DonateAccount, error) {
 	a := models.DonateAccount{UserID: userID}
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&a).Error; err != nil {
+	if err := tx.Session(&gorm.Session{NewDB: true}).Clauses(clause.OnConflict{DoNothing: true}).Create(&a).Error; err != nil {
 		return a, err
 	}
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&a, "user_id = ?", userID).Error
+	q := tx.Session(&gorm.Session{NewDB: true})
+	if sitecal.IsPostgres(q) {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err := q.First(&a, "user_id = ?", userID).Error
 	return a, err
 }
 

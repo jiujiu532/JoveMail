@@ -4070,13 +4070,23 @@
           "网页登录会话 API"
         ],
         "summary": "抽取捐域奖励",
-        "description": "消耗本人一次抽奖次数，按本站当前奖池抽取，退池后仍可使用剩余次数。",
+        "description": "消耗本人一次抽奖次数，按本站当前奖池抽取，退池后仍可使用剩余次数。可选携带 request_id 实现网络超时后的幂等重放。",
         "operationId": "donateRewardDraw",
         "security": [
           {
             "sessionCookie": []
           }
         ],
+        "requestBody": {
+          "description": "可选幂等参数。",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DonateDrawRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
@@ -17787,15 +17797,27 @@
             "format": "int64",
             "type": "integer"
           },
+          "benefit_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
           "claim_note": {
             "description": "人工核销申请时用户提交的付款凭证备注；未申请核销时为空串。",
             "type": "string"
+          },
+          "confirmed_duration_days": {
+            "format": "int64",
+            "type": "integer"
           },
           "created_at": {
             "format": "date-time",
             "type": "string"
           },
           "duration": {
+            "type": "string"
+          },
+          "duration_policy": {
             "type": "string"
           },
           "expire_at": {
@@ -17827,6 +17849,10 @@
           },
           "provider_trade_no": {
             "type": "string"
+          },
+          "sale_config_rev": {
+            "format": "int64",
+            "type": "integer"
           },
           "status": {
             "description": "pending / paid / expired / cancelled / manual_review。",
@@ -18352,6 +18378,10 @@
             "description": "monthly / quarterly / yearly。",
             "type": "string"
           },
+          "expected_benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
           "expected_cents": {
             "format": "int64",
             "type": "integer"
@@ -18675,6 +18705,16 @@
           "growth_days",
           "draw_id"
         ],
+        "type": "object"
+      },
+      "DonateDrawRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "description": "可选的幂等请求号；相同 request_id 重放返回同一次抽奖结果而不重复扣次或发奖。",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DonateRewardsMeData": {
@@ -23434,6 +23474,17 @@
           "created_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "current_benefit_id": {
+            "description": "当前生效的不可变套餐权益版本 ID，供下单或发码时显式确认权益快照。",
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "current_benefit_version_no": {
+            "description": "当前不可变权益版本号。",
+            "format": "int64",
+            "type": "integer"
           },
           "domain_free_monthly": {
             "format": "int64",

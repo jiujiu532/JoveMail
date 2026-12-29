@@ -17,8 +17,6 @@ export type UserForm = {
   enabled: boolean;
   daily_limit: string;
   total_limit: string;
-  plan_id: string;
-  plan_expires_at: string;
   quota_overrides: QuotaOverrideFormRow[];
 };
 
@@ -37,8 +35,6 @@ export function emptyCreateForm(): UserForm {
     enabled: true,
     daily_limit: '1000',
     total_limit: '0',
-    plan_id: '',
-    plan_expires_at: '',
     quota_overrides: []
   };
 }
@@ -70,8 +66,6 @@ export function formFromUser(user: User): UserForm {
     enabled: user.enabled,
     daily_limit: String(user.daily_limit ?? 0),
     total_limit: String(user.total_limit ?? 0),
-    plan_id: user.plan_id != null ? String(user.plan_id) : '',
-    plan_expires_at: rfc3339ToLocalInput(user.plan_expires_at),
     quota_overrides: (user.quota_overrides || []).map((item) => ({
       dimension: item.dimension,
       limit: String(item.limit),
@@ -90,19 +84,34 @@ export function buildCreatePayload(form: UserForm) {
 
 export function buildUpdatePayload(form: UserForm, original?: User) {
   const { nickname, enabled, daily_limit, total_limit } = buildBasePayload(form);
-  const payload: Record<string, unknown> = { nickname, enabled, daily_limit, total_limit };
-  // 仅变更到期时间时不重发指派，避免重置日限或截断未编辑的秒数。
-  const changedPlan = form.plan_id !== String(original?.plan_id ?? '');
-  if (changedPlan) payload.plan_id = form.plan_id ? Number(form.plan_id) : 0;
-  if (form.plan_id && (changedPlan || form.plan_expires_at !== rfc3339ToLocalInput(original?.plan_expires_at))) {
-    payload.plan_expires_at = localInputToRFC3339(form.plan_expires_at);
+  const payload: {
+    nickname: string;
+    enabled: boolean;
+    daily_limit?: number;
+    total_limit?: number;
+    quota_overrides: Array<{
+      dimension: string;
+      limit: number;
+      expires_at: string;
+      note: string;
+    }>;
+  } = {
+    nickname,
+    enabled,
+    quota_overrides: form.quota_overrides.map((row) => ({
+      dimension: row.dimension,
+      limit: Number(row.limit),
+      expires_at: row.expires_at ? localInputToRFC3339(row.expires_at) : '',
+      note: row.note.trim()
+    }))
+  };
+  // 仅当管理员显式修改限额字段时才发送，避免普通资料保存把已清零或未触碰的旧日限重新写回。
+  if (daily_limit !== (original?.daily_limit ?? 0)) {
+    payload.daily_limit = daily_limit;
   }
-  payload.quota_overrides = form.quota_overrides.map((row) => ({
-    dimension: row.dimension,
-    limit: Number(row.limit),
-    expires_at: row.expires_at ? localInputToRFC3339(row.expires_at) : '',
-    note: row.note.trim()
-  }));
+  if (total_limit !== (original?.total_limit ?? 0)) {
+    payload.total_limit = total_limit;
+  }
   return payload;
 }
 

@@ -18,6 +18,7 @@ import (
 	"jovemail/internal/auth"
 	"jovemail/internal/localday"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/remotesync"
 	"jovemail/internal/secret"
 
@@ -354,12 +355,16 @@ func TestRemoteImportJobVerifyLiveSuccessRejectDegradedStorageAndQuotaRecovery(t
 	// 无论 4 条 goroutine 以 24 种调度顺序中的哪一种抢占名额，失效账号删库释放后两条有效账号都必须全部入库且零误判 quota_exceeded。
 	t.Run("concurrent_quota_recovery_on_invalid_reject", func(t *testing.T) {
 		ch, cu, _ := newRemoteImportHandlerTest(t)
-		if err := ch.DB.Create(&models.Plan{
+		freePlan := models.Plan{
 			Code:      models.PlanCodeFree,
 			Name:      "Free",
 			IsActive:  true,
 			QuotaJSON: `{"remote_connections":2}`,
-		}).Error; err != nil {
+		}
+		if err := ch.DB.Create(&freePlan).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := quota.CreateInitialPlanBenefitVersion(ch.DB, &freePlan, 0, time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
 		ch.remoteImportSyncFunc = func(ctx context.Context, connID, ownerID uint) (remotesync.Result, error) {

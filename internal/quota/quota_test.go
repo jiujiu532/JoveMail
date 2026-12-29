@@ -31,6 +31,7 @@ func openQuotaTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&models.User{},
 		&models.Plan{},
+		&models.PlanBenefitVersion{},
 		&models.UserQuotaOverride{},
 		&models.SystemQuotaSettings{},
 		&models.Mailbox{},
@@ -45,6 +46,10 @@ func openQuotaTestDB(t *testing.T) *gorm.DB {
 		&models.UserAddonGrant{},
 		&models.DonateRewardGrant{},
 		&models.RemotePoolAssignment{},
+		&models.RootAssignment{},
+		&models.MembershipGrant{},
+		&models.MembershipSchedule{},
+		&models.MembershipRevocation{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -65,12 +70,63 @@ func quotaUser(t *testing.T, db *gorm.DB, mutate func(*models.User)) models.User
 
 func seedPlan(t *testing.T, db *gorm.DB, code string, quotaJSON string) models.Plan {
 	t.Helper()
-	plan := models.Plan{Code: code, Name: code, IsActive: true, QuotaJSON: quotaJSON}
+	return seedPlanWithTier(t, db, code, 0, quotaJSON)
+}
+
+func seedPlanWithTier(t *testing.T, db *gorm.DB, code string, tier int, quotaJSON string) models.Plan {
+	t.Helper()
+	plan := models.Plan{Code: code, Name: code, Tier: tier, IsActive: true, QuotaJSON: quotaJSON}
 	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateInitialPlanBenefitVersion(db, &plan, 0, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	return plan
 }
+
+func grantTestEntitlement(
+	t *testing.T,
+	db *gorm.DB,
+	userID uint,
+	plan models.Plan,
+	sourceKind, sourceID string,
+	termKind string,
+	days *int64,
+	seconds *int64,
+	at time.Time,
+) GrantResult {
+	t.Helper()
+	if plan.CurrentBenefitID == nil || *plan.CurrentBenefitID == 0 {
+		t.Fatalf("plan %s missing current_benefit_id", plan.Code)
+	}
+	policy := models.DurationPolicyPermanent
+	if termKind == models.EntitlementTermFinite {
+		if days != nil {
+			policy = models.DurationPolicyCalendarDays
+		} else {
+			policy = models.DurationPolicyAbsoluteSeconds
+		}
+	}
+	res, err := GrantEntitlement(db, nil, GrantRequest{
+		UserID:          userID,
+		PlanID:          plan.ID,
+		BenefitID:       *plan.CurrentBenefitID,
+		SourceKind:      sourceKind,
+		SourceID:        sourceID,
+		TermKind:        termKind,
+		DurationDays:    days,
+		DurationSeconds: seconds,
+		DurationPolicy:  policy,
+		GrantedAt:       at,
+	})
+	if err != nil {
+		t.Fatalf("grant entitlement (%s/%s): %v", sourceKind, sourceID, err)
+	}
+	return res
+}
+
+func int64Ptr(v int64) *int64 { return &v }
 
 func effectiveOf(t *testing.T, items []Effective, dim Dimension) Effective {
 	t.Helper()
@@ -100,7 +156,7 @@ func requireExhausted(t *testing.T, err error, dim Dimension) *ErrQuotaExhausted
 
 func TestResolveUsesFreePlanFallback(t *testing.T) {
 	db := openQuotaTestDB(t)
-	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200,"api_call_monthly":3000,"public_mailbox_daily":15}`)
+	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200,"api_call_monthly":3000,"domain_mailbox_daily":15}`)
 	user := quotaUser(t, db, nil)
 
 	items, err := Resolve(db, user.ID)
@@ -128,12 +184,8 @@ func TestResolveUsesAssignedPlanAndOverrideWins(t *testing.T) {
 	db := openQuotaTestDB(t)
 	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200}`)
 	plus := seedPlan(t, db, "plus", `{"api_call_daily":5000,"domain_mailbox_daily":100}`)
-	expires := time.Now().Add(24 * time.Hour).UTC()
-	user := quotaUser(t, db, func(u *models.User) {
-		planID := plus.ID
-		u.PlanID = &planID
-		u.PlanExpiresAt = &expires
-	})
+	user := quotaUser(t, db, nil)
+	grantTestEntitlement(t, db, user.ID, plus, models.EntitlementSourceRootAssignment, "ra-1", models.EntitlementTermFinite, int64Ptr(1), nil, time.Now().UTC())
 	if err := db.Create(&models.UserQuotaOverride{UserID: user.ID, Dimension: string(DimAPICallDaily), Limit: 1234}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -158,12 +210,8 @@ func TestResolveFallsBackToFreeWhenPlanExpired(t *testing.T) {
 	db := openQuotaTestDB(t)
 	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200}`)
 	plus := seedPlan(t, db, "plus", `{"api_call_daily":5000}`)
-	expired := time.Now().Add(-time.Hour).UTC()
-	user := quotaUser(t, db, func(u *models.User) {
-		planID := plus.ID
-		u.PlanID = &planID
-		u.PlanExpiresAt = &expired
-	})
+	user := quotaUser(t, db, nil)
+	grantTestEntitlement(t, db, user.ID, plus, models.EntitlementSourceOrder, "ord-exp-1", models.EntitlementTermFinite, nil, int64Ptr(3600), time.Now().Add(-2*time.Hour).UTC())
 
 	daily, err := ResolveDimension(db, user.ID, DimAPICallDaily)
 	if err != nil {
@@ -176,7 +224,7 @@ func TestResolveFallsBackToFreeWhenPlanExpired(t *testing.T) {
 
 func TestResolveIgnoresRetiredPublicCapAndKeepsAPIDailyLimit(t *testing.T) {
 	db := openQuotaTestDB(t)
-	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":5000,"public_mailbox_daily":15,"domain_mailbox_daily":50}`)
+	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":5000,"domain_mailbox_daily":50}`)
 	if err := db.Create(&models.SystemQuotaSettings{ID: 1, UserDailyPublicMailboxLimit: 3}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +398,7 @@ func TestConsumeAPICallResetsAcrossLocalMidnight(t *testing.T) {
 
 func TestConsumeDomainDailyFirstBatchAndRetiredSourceCap(t *testing.T) {
 	db := openQuotaTestDB(t)
-	seedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":2,"public_mailbox_daily":1}`)
+	seedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":2}`)
 	if err := db.Create(&models.SystemQuotaSettings{ID: 1, UserDailyPublicMailboxLimit: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -471,15 +519,11 @@ func TestResolveHonorsDeactivatedAssignedPlan(t *testing.T) {
 	db := openQuotaTestDB(t)
 	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200}`)
 	plus := seedPlan(t, db, "plus", `{"api_call_daily":5000}`)
+	user := quotaUser(t, db, nil)
+	grantTestEntitlement(t, db, user.ID, plus, models.EntitlementSourceOrder, "ord-deact-1", models.EntitlementTermFinite, int64Ptr(1), nil, time.Now().UTC())
 	if err := db.Model(&models.Plan{}).Where("id = ?", plus.ID).Update("is_active", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	expires := time.Now().Add(24 * time.Hour).UTC()
-	user := quotaUser(t, db, func(u *models.User) {
-		planID := plus.ID
-		u.PlanID = &planID
-		u.PlanExpiresAt = &expires
-	})
 
 	daily, err := ResolveDimension(db, user.ID, DimAPICallDaily)
 	if err != nil {
@@ -495,10 +539,7 @@ func TestPaidPlanGrantDoesNotMaxWithFree(t *testing.T) {
 	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200,"mailboxes_total":2,"webhooks":0}`)
 	pro := seedPlan(t, db, models.PlanCodePro, `{"api_call_daily":5000,"mailboxes_total":10,"webhooks":5}`)
 	user := quotaUser(t, db, nil)
-	expires := time.Now().Add(24 * time.Hour).UTC()
-	if err := db.Create(&models.UserPlanGrant{UserID: user.ID, PlanID: pro.ID, ExpiresAt: &expires}).Error; err != nil {
-		t.Fatal(err)
-	}
+	grantTestEntitlement(t, db, user.ID, pro, models.EntitlementSourceCDKRedemption, "cdk-1", models.EntitlementTermFinite, int64Ptr(1), nil, time.Now().UTC())
 
 	daily, err := ResolveDimension(db, user.ID, DimAPICallDaily)
 	if err != nil {
@@ -557,12 +598,8 @@ func TestOverrideCoversPlanAndAddon(t *testing.T) {
 	db := openQuotaTestDB(t)
 	plus := seedPlan(t, db, models.PlanCodePlus, `{"mailboxes_total":10}`)
 	seedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":2}`)
-	expires := time.Now().Add(24 * time.Hour).UTC()
-	user := quotaUser(t, db, func(u *models.User) {
-		planID := plus.ID
-		u.PlanID = &planID
-		u.PlanExpiresAt = &expires
-	})
+	user := quotaUser(t, db, nil)
+	grantTestEntitlement(t, db, user.ID, plus, models.EntitlementSourceOrder, "ord-ov-1", models.EntitlementTermFinite, int64Ptr(1), nil, time.Now().UTC())
 	if err := db.Create(&models.UserAddonGrant{
 		UserID:    user.ID,
 		Dimension: string(DimMailboxesTotal),
@@ -663,21 +700,11 @@ func TestDonatePlanWholeTierAndQuotaDeltaAdd(t *testing.T) {
 	seedPlan(t, db, models.PlanCodeFree, `{"api_call_daily":200,"mailboxes_total":2}`)
 	plus := seedPlan(t, db, models.PlanCodePlus, `{"api_call_daily":1000,"mailboxes_total":10}`)
 	pro := seedPlan(t, db, models.PlanCodePro, `{"api_call_daily":5000,"mailboxes_total":8}`)
-	expires := time.Now().Add(24 * time.Hour).UTC()
-	user := quotaUser(t, db, func(u *models.User) {
-		planID := plus.ID
-		u.PlanID = &planID
-		u.PlanExpiresAt = &expires
-	})
-	if err := db.Create(&models.DonateRewardGrant{
-		UserID:    user.ID,
-		DrawID:    1,
-		Kind:      models.DonateRewardKindPlan,
-		PlanID:    &pro.ID,
-		ExpiresAt: &expires,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
+	now := time.Now().UTC()
+	expires := now.Add(24 * time.Hour)
+	user := quotaUser(t, db, nil)
+	grantTestEntitlement(t, db, user.ID, plus, models.EntitlementSourceOrder, "ord-don-1", models.EntitlementTermFinite, int64Ptr(1), nil, now)
+	grantTestEntitlement(t, db, user.ID, pro, models.EntitlementSourceDonationDraw, "draw-1", models.EntitlementTermFinite, int64Ptr(1), nil, now)
 	if err := db.Create(&models.DonateRewardGrant{
 		UserID:    user.ID,
 		DrawID:    2,

@@ -134,8 +134,8 @@ func applyUserAuthorization(tx *gorm.DB, targetID uint, nextRole string, nextPer
 }
 
 // 即使有账号管理权限，也不能对自己、其他管理员、Root 或他人的登录凭据执行管理写入。
-// PATCH /api/admin/users/:id 明确禁止携带 role 或 admin_permissions 字段，
-// 强制改走带并发修订号保护的 PUT /api/admin/users/:id/authorization。
+// PATCH /api/admin/users/:id 明确禁止携带 role / admin_permissions 以及 plan_id / plan_expires_at 字段，
+// 权限变更须走 PUT /api/admin/users/:id/authorization，人工会员授予/撤销须走 /api/admin/users/:id/manual-grants。
 func validateAccountChange(actor, target *models.User, input userPatchInput) error {
 	if target.IsRoot || target.ID == actor.ID {
 		return errors.New("cannot manage the site owner or your own account")
@@ -146,9 +146,12 @@ func validateAccountChange(actor, target *models.User, input userPatchInput) err
 	if len(input.Role) > 0 || len(input.AdminPermissions) > 0 {
 		return errors.New("role and admin_permissions cannot be modified via PATCH; use PUT /api/admin/users/:id/authorization")
 	}
+	if len(input.PlanID) > 0 || len(input.PlanExpiresAt) > 0 {
+		return errors.New("plan_id and plan_expires_at cannot be modified via PATCH; use /api/admin/users/:id/manual-grants")
+	}
 	if !actor.IsSiteRoot() && (target.Role != models.UserRoleUser || input.Enabled == nil ||
 		input.Nickname != nil || input.Email != "" ||
-		input.PlanID != nil || input.PlanExpiresAt != nil || input.DailyLimit != nil || input.TotalLimit != nil || input.QuotaOverrides != nil) {
+		input.DailyLimit != nil || input.TotalLimit != nil || input.QuotaOverrides != nil) {
 		return errors.New("only the site owner can change profile, quotas or entitlements")
 	}
 	return nil

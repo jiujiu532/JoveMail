@@ -81,23 +81,35 @@ func TestPostgresInstallAndReopen(t *testing.T) {
 		conn := connectPostgres(t, name)
 		requirePG(t, db.AutoMigrate(conn))
 		var applied int
-		requirePG(t, conn.Raw("SELECT COUNT(DISTINCT version) FROM schema_migrations WHERE version BETWEEN 1 AND 27").Scan(&applied).Error)
-		if applied != 27 {
-			t.Fatalf("pass %d: applied %d of the first 27 migrations", pass, applied)
+		requirePG(t, conn.Raw("SELECT COUNT(DISTINCT version) FROM schema_migrations WHERE version BETWEEN 1 AND 28").Scan(&applied).Error)
+		if applied != 28 {
+			t.Fatalf("pass %d: applied %d of the first 28 migrations", pass, applied)
 		}
 		var valid bool
 		requirePG(t, conn.Raw(`SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'idx_messages_remote_provider_key'::regclass AND indisunique AND indisvalid AND indpred IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'idx_donate_draws_user_req'::regclass AND indisunique AND indisvalid AND indpred IS NOT NULL)
 			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='inbound_spool_items' AND column_name='reserved_bytes' AND is_nullable='NO')
 			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='users' AND column_name='authz_revision' AND is_nullable='NO' AND data_type='bigint' AND column_default IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='users' AND column_name='entitlement_rev' AND is_nullable='NO' AND data_type='bigint' AND column_default IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='plans' AND column_name='current_benefit_id')
+			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='orders' AND column_name='benefit_id')
+			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='cdks' AND column_name='issue_spec_id')
 			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 25 AND name = 'user_authz_revision')
 			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 26 AND name = 'settings_versions_and_history')
 			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 27 AND name = 'site_calendar')
+			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 28 AND name = 'membership_entitlements')
 			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='plan_config_history')
 			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='settings_config_histories')
 			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='site_calendar')
-			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='calendar_job_runs')`).Scan(&valid).Error)
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='calendar_job_runs')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='plan_benefit_versions')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='cdk_issue_specs')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='root_assignments')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='membership_grants')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='membership_schedule')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='membership_revocations')`).Scan(&valid).Error)
 		if !valid {
-			t.Fatalf("pass %d: missing partial index, spool reservation column, user authz_revision, 000026 history tables, or 000027 site_calendar tables", pass)
+			t.Fatalf("pass %d: missing partial index, spool reservation column, user authz/entitlement columns, or 000026/000027/000028 tables", pass)
 		}
 		pool, err := conn.DB()
 		requirePG(t, err)

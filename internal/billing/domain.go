@@ -76,8 +76,9 @@ func DomainAllowanceWithCalendar(db *gorm.DB, cal *localday.Calendar, user *mode
 	if p != nil {
 		limit = p.DomainFreeMonthly
 	}
+	session := db.Session(&gorm.Session{NewDB: true})
 	var override models.UserQuotaOverride
-	res := db.Where("user_id = ? AND dimension = ?", user.ID, quota.OverrideDomainFreeMonthly).Limit(1).Find(&override)
+	res := session.Where("user_id = ? AND dimension = ?", user.ID, quota.OverrideDomainFreeMonthly).Limit(1).Find(&override)
 	if res.Error != nil {
 		return 0, reset, res.Error
 	}
@@ -88,7 +89,7 @@ func DomainAllowanceWithCalendar(db *gorm.DB, cal *localday.Calendar, user *mode
 		return 0, reset, nil
 	}
 	var used int64
-	err = db.Model(&models.WalletOperation{}).Where("user_id = ? AND kind = ? AND month_key = ? AND status = ?", user.ID, kindDomain, resolved.MonthKey(now), statusDelivered).Select("COALESCE(SUM(covered),0)").Scan(&used).Error
+	err = db.Session(&gorm.Session{NewDB: true}).Model(&models.WalletOperation{}).Where("user_id = ? AND kind = ? AND month_key = ? AND status = ?", user.ID, kindDomain, resolved.MonthKey(now), statusDelivered).Select("COALESCE(SUM(covered),0)").Scan(&used).Error
 	return max(0, limit-used), reset, err
 }
 

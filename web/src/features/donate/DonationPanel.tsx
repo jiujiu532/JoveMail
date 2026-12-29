@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, ChevronDown, Copy, Gift, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -8,6 +8,7 @@ import { copy } from '../../lib/clipboard';
 import { queryKeys } from '../../lib/queryKeys';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
+import { requestId } from '../billing/contracts';
 import { drawDonateReward } from './api';
 import { DonatePrizeGuideDialog } from './DonatePrizeGuideDialog';
 import { DonateSlotMachine } from './DonateSlotMachine';
@@ -84,9 +85,16 @@ export function DonationPanel({
   const machine = parseMachineJSON(me.machine_json);
   const account = me.account;
   const prizes = prizeOdds(machine?.prizes ?? [], zh);
+  const pendingDrawRequestIdRef = useRef<string | null>(null);
+  const pendingDrawLastIdRef = useRef<number>(me.last_draw?.draw_id ?? 0);
+
   const draw = useMutation({
-    mutationFn: () => drawDonateReward(),
+    mutationFn: (reqId: string) => drawDonateReward(reqId),
     retry: false,
+    onSuccess: (data) => {
+      pendingDrawRequestIdRef.current = null;
+      pendingDrawLastIdRef.current = Math.max(pendingDrawLastIdRef.current, data.draw_id ?? 0);
+    },
     onError: () =>
       toast.error(
         zh
@@ -95,6 +103,23 @@ export function DonationPanel({
       ),
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.donate.me }),
   });
+
+  // 仅在非请求飞行态且服务端确认更新的 draw_id 严格推进时重置暂存 request_id，避免迟到的 donate.me 刷新误清下一轮幂等键。
+  useEffect(() => {
+    const latestDrawId = me.last_draw?.draw_id ?? 0;
+    if (!draw.isPending && latestDrawId > pendingDrawLastIdRef.current) {
+      pendingDrawRequestIdRef.current = null;
+      pendingDrawLastIdRef.current = latestDrawId;
+    }
+  }, [draw.isPending, me.last_draw?.draw_id]);
+
+  const handleDraw = () => {
+    if (draw.isPending) return;
+    const reqId = pendingDrawRequestIdRef.current ?? requestId();
+    pendingDrawRequestIdRef.current = reqId;
+    pendingDrawLastIdRef.current = Math.max(pendingDrawLastIdRef.current, me.last_draw?.draw_id ?? 0);
+    draw.mutate(reqId);
+  };
   const pages = Math.max(1, Math.ceil(me.ledgers.length / size));
   const current = Math.min(page, pages);
   const next = machine?.levels.find((l) => l.days > account.growth_days);
@@ -296,7 +321,7 @@ export function DonationPanel({
               draws={account.draws_available}
               pending={draw.isPending}
               last={draw.data ? { ...draw.data, label: prizeName(draw.data.prize, zh) } : null}
-              onDraw={() => draw.mutate()}
+              onDraw={handleDraw}
               showPrizePool={false}
             />
           </div>

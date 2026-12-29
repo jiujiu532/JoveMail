@@ -502,6 +502,81 @@ describe('billing and orders', () => {
     expect(host.textContent).toContain('暂时无法读取');
     expect(writes).toHaveLength(0);
   });
+
+  it('locks current_benefit_id on plan checkout and invalidates plans on backend 409 without code', async () => {
+    let benefitVersion = 101;
+    requests((path, body) => {
+      if (path === '/api/plans') {
+        return response({ plans: [{ ...plan, current_benefit_id: benefitVersion, current_benefit_version_no: benefitVersion === 101 ? 1 : 2 }] });
+      }
+      if (path === '/api/billing/checkout') {
+        if (body.expected_benefit_id === 101) {
+          benefitVersion = 102;
+          // 贴合后端 billing.ErrPriceChanged 真实 409 载荷（无 code 字段）
+          return Response.json(
+            { success: false, error: 'price or entitlement changed, request a new quote' },
+            { status: 409 }
+          );
+        }
+        return response({ provider: 'wallet', order: { ...order, status: 'paid', provider: 'wallet', benefit_id: 102 } });
+      }
+      if (path === '/api/billing/balance') return response(wallet);
+    });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    await render(<PricingPage />);
+    await click(get('.pricing-card-cta'));
+    await click(button('余额支付'));
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toEqual({
+      plan_id: 3,
+      duration: 'monthly',
+      provider: 'wallet',
+      expected_cents: 995,
+      expected_benefit_id: 101,
+      request_id: expect.stringMatching(/^[a-f0-9]{32}$/)
+    });
+    expect(get('.modal-body [role="alert"]').textContent).toContain('价格或权益已变更');
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.plans });
+
+    await click(get('.modal-footer button:first-child'));
+    await click(get('.pricing-card-cta'));
+    await click(button('余额支付'));
+    expect(writes).toHaveLength(2);
+    expect(writes[1].body).toMatchObject({
+      plan_id: 3,
+      duration: 'monthly',
+      provider: 'wallet',
+      expected_cents: 995,
+      expected_benefit_id: 102
+    });
+    expect(writes[1].body.request_id).not.toBe(writes[0].body.request_id);
+  });
+
+  it('also handles 409 VERSION_CONFLICT on plan checkout and invalidates plans', async () => {
+    let benefitVersion = 201;
+    requests((path, body) => {
+      if (path === '/api/plans') {
+        return response({ plans: [{ ...plan, current_benefit_id: benefitVersion, current_benefit_version_no: benefitVersion === 201 ? 1 : 2 }] });
+      }
+      if (path === '/api/billing/checkout') {
+        if (body.expected_benefit_id === 201) {
+          benefitVersion = 202;
+          return Response.json(
+            { success: false, error: 'benefit version changed', code: 'VERSION_CONFLICT' },
+            { status: 409 }
+          );
+        }
+        return response({ provider: 'wallet', order: { ...order, status: 'paid', provider: 'wallet', benefit_id: 202 } });
+      }
+      if (path === '/api/billing/balance') return response(wallet);
+    });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    await render(<PricingPage />);
+    await click(get('.pricing-card-cta'));
+    await click(button('余额支付'));
+    expect(get('.modal-body [role="alert"]').textContent).toContain('价格或权益已变更');
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.plans });
+  });
 });
 
 describe('admin billing', () => {

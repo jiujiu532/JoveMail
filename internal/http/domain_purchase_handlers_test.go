@@ -352,14 +352,8 @@ func TestDomainCatalogPurchasePublicDomainConsumesSharedDaily(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	plan := models.Plan{Code: "wallet-public-mx", Name: "wallet-public-mx", IsActive: true, QuotaJSON: `{"mailboxes_total":10,"domain_mailbox_daily":2,"public_mailbox_daily":1}`}
-	if err := db.Create(&plan).Error; err != nil {
-		t.Fatal(err)
-	}
-	expires := time.Now().Add(24 * time.Hour)
-	if err := db.Model(&user).Updates(map[string]any{"plan_id": plan.ID, "plan_expires_at": expires}).Error; err != nil {
-		t.Fatal(err)
-	}
+	plan := quotaSeedPlan(t, db, "wallet-public-mx", `{"mailboxes_total":10,"domain_mailbox_daily":2}`)
+	grantHTTPTestMembership(t, db, user.ID, plan, models.EntitlementSourceRootAssignment, "wallet-pub-1", 1, time.Now().UTC())
 	domain := models.Domain{
 		Domain: "wallet-batch-public.test", Mode: models.DomainModePublic, Active: true, MXVerified: true,
 		PoolMembership: models.PoolMembershipIn, PoolOrigin: models.PoolOriginSite,
@@ -406,14 +400,8 @@ func TestDomainCatalogPurchaseOverRemainingCreatesZero(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	plan := models.Plan{Code: "wallet-domain", Name: "wallet-domain", IsActive: true, QuotaJSON: `{"mailboxes_total":1,"domain_mailbox_daily":10}`}
-	if err := db.Create(&plan).Error; err != nil {
-		t.Fatal(err)
-	}
-	expires := time.Now().Add(24 * time.Hour)
-	if err := db.Model(&user).Updates(map[string]any{"plan_id": plan.ID, "plan_expires_at": expires}).Error; err != nil {
-		t.Fatal(err)
-	}
+	plan := quotaSeedPlan(t, db, "wallet-domain", `{"mailboxes_total":1,"domain_mailbox_daily":10}`)
+	grantHTTPTestMembership(t, db, user.ID, plan, models.EntitlementSourceRootAssignment, "wallet-dom-1", 1, time.Now().UTC())
 	domain := models.Domain{Domain: "wallet-over.test", Mode: models.DomainModePrivate, OwnerID: &user.ID, Active: true, MXVerified: true}
 	if err := db.Create(&domain).Error; err != nil {
 		t.Fatal(err)

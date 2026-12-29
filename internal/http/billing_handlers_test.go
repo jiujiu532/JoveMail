@@ -12,6 +12,7 @@ import (
 	"jovemail/internal/auth"
 	"jovemail/internal/billing"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -30,8 +31,9 @@ func billingHTTPTestDB(t *testing.T) *gorm.DB {
 	sqlDB.SetMaxOpenConns(1)
 	if err := database.AutoMigrate(
 		&models.User{}, &models.SessionToken{}, &models.LoginSettings{}, &models.AuditLog{},
-		&models.Plan{}, &models.PlanConfigHistory{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
+		&models.Plan{}, &models.PlanBenefitVersion{}, &models.PlanConfigHistory{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
 		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.UserQuotaOverride{},
+		&models.RootAssignment{}, &models.MembershipGrant{}, &models.MembershipSchedule{}, &models.MembershipRevocation{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +90,10 @@ func billingSeedPlan(t *testing.T, database *gorm.DB, code string, monthly int64
 		if err := database.Model(&plan).Update("is_active", false).Error; err != nil {
 			t.Fatal(err)
 		}
+		plan.IsActive = false
+	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(database, &plan, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
 	}
 	return plan
 }
@@ -223,11 +229,15 @@ func TestEpayCheckoutCallbackFulfillmentFlow(t *testing.T) {
 	if err := database.First(&buyer, "email = ?", "buyer@example.com").Error; err != nil {
 		t.Fatal(err)
 	}
-	if buyer.PlanID == nil || *buyer.PlanID != plan.ID {
-		t.Fatalf("buyer plan_id = %v, want %d", buyer.PlanID, plan.ID)
+	effectivePlan, effectiveExp, err := quota.MembershipAt(database, &buyer, time.Now())
+	if err != nil || effectivePlan == nil || effectivePlan.ID != plan.ID {
+		t.Fatalf("buyer effective plan = %+v, want %d (err=%v)", effectivePlan, plan.ID, err)
 	}
-	if buyer.PlanExpiresAt == nil || time.Until(*buyer.PlanExpiresAt) < 29*24*time.Hour {
-		t.Fatalf("buyer plan_expires_at = %v", buyer.PlanExpiresAt)
+	if effectiveExp == nil || time.Until(*effectiveExp) < 29*24*time.Hour {
+		t.Fatalf("buyer effective expires = %v", effectiveExp)
+	}
+	if buyer.PlanID != nil || buyer.PlanExpiresAt != nil {
+		t.Fatalf("legacy users.plan_id must remain nil, got %v / %v", buyer.PlanID, buyer.PlanExpiresAt)
 	}
 	var paid models.Order
 	if err := database.First(&paid, "order_no = ?", orderNo).Error; err != nil {
@@ -333,10 +343,11 @@ func TestCheckoutPlanRequestBindsPaymentChannel(t *testing.T) {
 					t.Fatalf("approval = %v, err %v", status, err)
 				}
 			}
-			if err := database.First(&user, user.ID).Error; err != nil || user.PlanExpiresAt == nil {
+			_, initialExp, err := quota.MembershipAt(database, &user, time.Now())
+			if err != nil || initialExp == nil {
 				t.Fatalf("initial plan not active: %v", err)
 			}
-			expires := *user.PlanExpiresAt
+			expires := *initialExp
 			if got := checkout(other); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), billing.ErrReplayConflict.Error()) {
 				t.Errorf("changed channel = %d, want replay conflict", got.Code)
 			}
@@ -356,8 +367,8 @@ func TestCheckoutPlanRequestBindsPaymentChannel(t *testing.T) {
 			if err := database.Model(&models.Order{}).Where("user_id = ?", user.ID).Count(&count).Error; err != nil || count != 1 {
 				t.Errorf("orders = %d, want 1, err %v", count, err)
 			}
-			if err := database.First(&user, user.ID).Error; err != nil || user.PlanExpiresAt == nil || !user.PlanExpiresAt.Equal(expires) {
-				t.Errorf("membership changed on replay: %v", err)
+			if _, afterExp, err := quota.MembershipAt(database, &user, time.Now()); err != nil || afterExp == nil || !afterExp.Equal(expires) {
+				t.Errorf("membership changed on replay: %v (err=%v)", afterExp, err)
 			}
 			if b, err := billing.WalletBalance(database, user.ID); err != nil || b.Cents != wantBalance {
 				t.Errorf("wallet = %d, want %d, err %v", b.Cents, wantBalance, err)
@@ -545,8 +556,9 @@ func TestManualClaimAndAdminApproveFlow(t *testing.T) {
 	if err := database.First(&buyer, "email = ?", user.Email).Error; err != nil {
 		t.Fatal(err)
 	}
-	if buyer.PlanID == nil || *buyer.PlanID != plan.ID {
-		t.Fatalf("buyer plan_id = %v, want %d", buyer.PlanID, plan.ID)
+	effectivePlan, _, err := quota.MembershipAt(database, &buyer, time.Now())
+	if err != nil || effectivePlan == nil || effectivePlan.ID != plan.ID {
+		t.Fatalf("buyer effective plan = %+v, want %d (err=%v)", effectivePlan, plan.ID, err)
 	}
 	var ledgerCount int64
 	if err := database.Model(&models.CreditLedger{}).Where("user_id = ?", buyer.ID).Count(&ledgerCount).Error; err != nil {
@@ -842,15 +854,26 @@ func TestCheckoutCancelsUserSupersededPendingOrders(t *testing.T) {
 
 func seedBillingOrder(t *testing.T, database *gorm.DB, userID, planID uint, status string) models.Order {
 	t.Helper()
+	var benefitID *uint
+	if planID > 0 {
+		var p models.Plan
+		if err := database.First(&p, planID).Error; err == nil {
+			benefitID = p.CurrentBenefitID
+		}
+	}
 	order := models.Order{
-		OrderNo:     fmt.Sprintf("JMSEED%d%d", planID, time.Now().UnixNano()),
-		UserID:      userID,
-		PlanID:      planID,
-		Duration:    models.OrderDurationMonthly,
-		AmountCents: 990,
-		Status:      status,
-		Provider:    models.PaymentProviderManual,
-		ExpireAt:    time.Now().Add(30 * time.Minute),
+		OrderNo:               fmt.Sprintf("JMSEED%d%d", planID, time.Now().UnixNano()),
+		Kind:                  "plan",
+		UserID:                userID,
+		PlanID:                planID,
+		BenefitID:             benefitID,
+		ConfirmedDurationDays: 30,
+		DurationPolicy:        models.DurationPolicyCalendarDays,
+		Duration:              models.OrderDurationMonthly,
+		AmountCents:           990,
+		Status:                status,
+		Provider:              models.PaymentProviderManual,
+		ExpireAt:              time.Now().Add(30 * time.Minute),
 	}
 	if err := database.Create(&order).Error; err != nil {
 		t.Fatal(err)

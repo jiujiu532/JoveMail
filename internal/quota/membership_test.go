@@ -1,6 +1,7 @@
 package quota
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,10 +14,8 @@ func TestAdminFloorAndPersonalOverrideNeverGrantPermissions(t *testing.T) {
 	plus := seedPlan(t, db, models.PlanCodePlus, `{"mailboxes_total":100,"domain_mailbox_daily":50,"api_keys":10,"api_call_daily":5000,"api_call_monthly":100000,"message_size_mb":25,"storage_bytes":1000,"webhooks":0}`)
 	seedPlan(t, db, models.PlanCodePro, `{"mailboxes_total":500,"domain_mailbox_daily":30,"api_keys":30,"api_call_daily":30000,"api_call_monthly":800000}`)
 	maxPlan := seedPlan(t, db, models.PlanCodeMax, `{"mailboxes_total":0,"domain_mailbox_daily":0,"api_keys":0,"api_call_daily":0,"api_call_monthly":0}`)
-	custom := seedPlan(t, db, "custom", `{"mailboxes_total":800,"domain_mailbox_daily":3,"api_keys":7,"api_call_daily":30000,"api_call_monthly":900000}`)
-	if err := db.Model(&custom).Update("tier", 4).Error; err != nil {
-		t.Fatal(err)
-	}
+	custom := seedPlanWithTier(t, db, "custom", 4, `{"mailboxes_total":800,"domain_mailbox_daily":3,"api_keys":7,"api_call_daily":30000,"api_call_monthly":900000}`)
+
 	admin := func(email string) models.User {
 		return quotaUser(t, db, func(u *models.User) {
 			u.Email = email
@@ -24,8 +23,11 @@ func TestAdminFloorAndPersonalOverrideNeverGrantPermissions(t *testing.T) {
 			u.AdminPermissions = models.AdminPermissions{models.AdminOrders}
 		})
 	}
+	now := time.Now().UTC()
 	a, b := admin("one@example.test"), admin("two@example.test")
-	ordinary := quotaUser(t, db, func(u *models.User) { u.PlanID = &custom.ID })
+	ordinary := quotaUser(t, db, nil)
+	grantTestEntitlement(t, db, ordinary.ID, custom, models.EntitlementSourceRootAssignment, "ra-ord-1", models.EntitlementTermPermanent, nil, nil, now)
+
 	check := func(u models.User, dim Dimension, want int64) {
 		t.Helper()
 		eff, err := ResolveDimension(db, u.ID, dim)
@@ -37,7 +39,7 @@ func TestAdminFloorAndPersonalOverrideNeverGrantPermissions(t *testing.T) {
 		if IsRoot(&u) || !u.HasAdminPermission(models.AdminOrders) || u.HasAdminPermission(models.AdminUsers) {
 			t.Fatal("unexpected administrator permissions")
 		}
-		p, _, err := MembershipAt(db, &u, time.Now())
+		p, _, err := MembershipAt(db, &u, now)
 		if err != nil || p == nil || p.ID != free.ID {
 			t.Fatalf("floor changed actual membership: %v", err)
 		}
@@ -55,13 +57,13 @@ func TestAdminFloorAndPersonalOverrideNeverGrantPermissions(t *testing.T) {
 	}
 	check(ordinary, DimMailboxesTotal, 800)
 	check(ordinary, DimDomainMailboxDaily, 3)
-	if err := db.Model(&b).Update("plan_id", custom.ID).Error; err != nil {
-		t.Fatal(err)
-	}
+
+	grantB := grantTestEntitlement(t, db, b.ID, custom, models.EntitlementSourceRootAssignment, "ra-b-1", models.EntitlementTermPermanent, nil, nil, now)
 	check(b, DimMailboxesTotal, 800)
 	check(b, DimDomainMailboxDaily, 50)
 	check(b, DimAPICallDaily, 30000)
-	expired := time.Now().Add(-time.Minute)
+
+	expired := now.Add(-time.Minute)
 	for _, override := range []models.UserQuotaOverride{
 		{UserID: a.ID, Dimension: string(DimAPICallDaily), Limit: 300},
 		{UserID: b.ID, Dimension: string(DimAPICallDaily), Limit: 60000},
@@ -72,7 +74,7 @@ func TestAdminFloorAndPersonalOverrideNeverGrantPermissions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Create(&models.UserAddonGrant{UserID: a.ID, Dimension: string(DimAPIKeys), Extra: 5, ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
+	if err := db.Create(&models.UserAddonGrant{UserID: a.ID, Dimension: string(DimAPIKeys), Extra: 5, ExpiresAt: now.Add(time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	check(a, DimAPIKeys, 15)
@@ -102,9 +104,14 @@ func TestAdminFloorAndPersonalOverrideNeverGrantPermissions(t *testing.T) {
 	check(a, DimMailboxesTotal, 10)
 	check(a, DimDomainMailboxDaily, 5)
 	check(a, DimAPICallDaily, 300)
-	if err := db.Model(&b).Update("plan_id", maxPlan.ID).Error; err != nil {
+
+	// 撤销 custom 永久底座并授予 Max 永久底座（Tier 4 被撤后 Max 胜出）。
+	if _, err := RevokeManualGrant(db, nil, RevokeRequest{
+		TargetUserID: b.ID, GrantID: grantB.Grant.ID, ActorID: 1, RequestID: "rev-b-1", Reason: "switch to max", RevokedAt: now.Add(-time.Second),
+	}); err != nil {
 		t.Fatal(err)
 	}
+	grantTestEntitlement(t, db, b.ID, maxPlan, models.EntitlementSourceRootAssignment, "ra-b-2", models.EntitlementTermPermanent, nil, nil, now)
 	check(b, DimMailboxesTotal, 0)
 }
 
@@ -149,36 +156,32 @@ func TestAdminFloorRequiresBusinessAdminPermission(t *testing.T) {
 		}
 	}
 
-	// 空权限与仅 exports 的脏管理员账号不得享有 Plus 保底，维持 Free 档上限。
 	assertLimits("empty-perm-admin", emptyPermAdmin.ID, 10, 5, 200)
 	assertLimits("exports-only-admin", exportsOnlyAdmin.ID, 10, 5, 200)
-	// 拥有业务管理权限的管理员照常享有 Plus 保底。
 	assertLimits("business-admin", businessAdmin.ID, 100, 50, 5000)
 }
 
 func TestPaidTierPriorityAndFreeFallback(t *testing.T) {
 	db := openQuotaTestDB(t)
-	now := time.Date(2026, 12, 31, 20, 0, 0, 0, time.Local)
+	now := time.Date(2026, 12, 31, 20, 0, 0, 0, time.UTC)
 	u := quotaUser(t, db, nil)
-	for i, code := range []string{models.PlanCodeFree, models.PlanCodePlus, models.PlanCodePro, models.PlanCodeMax, "custom"} {
-		plan := seedPlan(t, db, code, `{}`)
-		if i == 0 {
-			continue
-		}
-		if i == 4 {
-			if err := db.Model(&plan).Updates(map[string]any{"tier": 4, "is_active": false}).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-		expires := now.AddDate(0, 0, 5-i)
-		if err := db.Create(&models.UserPlanGrant{UserID: u.ID, PlanID: plan.ID, ExpiresAt: &expires}).Error; err != nil {
-			t.Fatal(err)
-		}
+	seedPlan(t, db, models.PlanCodeFree, `{}`)
+	plus := seedPlan(t, db, models.PlanCodePlus, `{}`)
+	pro := seedPlan(t, db, models.PlanCodePro, `{}`)
+	maxPlan := seedPlan(t, db, models.PlanCodeMax, `{}`)
+	custom := seedPlanWithTier(t, db, "custom", 4, `{}`)
+	if err := db.Model(&custom).Update("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	plans := []models.Plan{plus, pro, maxPlan, custom}
+	for i, plan := range plans {
+		days := int64(4 - i) // plus=4d, pro=3d, max=2d, custom=1d
+		grantTestEntitlement(t, db, u.ID, plan, models.EntitlementSourceCDKRedemption, fmt.Sprintf("cdk-%d", i), models.EntitlementTermFinite, &days, nil, now)
 	}
 	for day, code := range []string{"custom", models.PlanCodeMax, models.PlanCodePro, models.PlanCodePlus, models.PlanCodeFree} {
 		chosen, expiry, err := MembershipAt(db, &u, now.AddDate(0, 0, day))
 		if err != nil || chosen == nil || chosen.Code != code || (expiry == nil) != (day == 4) {
-			t.Fatalf("day=%d want=%s expiry=%v err=%v", day, code, expiry, err)
+			t.Fatalf("day=%d want=%s got=%v expiry=%v err=%v", day, code, chosen, expiry, err)
 		}
 	}
 }
@@ -190,10 +193,11 @@ func TestMembershipFilterMatchesGrantAndAssignmentAtSameInstant(t *testing.T) {
 	free := seedPlan(t, db, models.PlanCodeFree, `{}`)
 	first := seedPlan(t, db, "custom", `{}`)
 	second := seedPlan(t, db, models.PlanCodePlus, `{}`)
-	user := quotaUser(t, db, func(u *models.User) { u.PlanID = &first.ID; u.PlanExpiresAt = &until })
-	if err := db.Create(&models.UserPlanGrant{UserID: user.ID, PlanID: second.ID}).Error; err != nil {
-		t.Fatal(err)
-	}
+	user := quotaUser(t, db, nil)
+	// custom (ID 较小，同 tier=1) 有限 1 小时，plus 永久底座；1 小时内 custom 胜出，满 1 小时切回 plus。
+	grantTestEntitlement(t, db, user.ID, first, models.EntitlementSourceRootAssignment, "ra-1", models.EntitlementTermFinite, nil, int64Ptr(3600), now)
+	grantTestEntitlement(t, db, user.ID, second, models.EntitlementSourceCDKRedemption, "cdk-perm-1", models.EntitlementTermPermanent, nil, nil, now)
+
 	plans, err := LoadMembershipCatalog(db)
 	if err != nil {
 		t.Fatal(err)
@@ -209,5 +213,13 @@ func TestMembershipFilterMatchesGrantAndAssignmentAtSameInstant(t *testing.T) {
 				t.Fatalf("at=%s plan=%d filter=%d count=%d err=%v", at, plan.ID, id, count, err)
 			}
 		}
+	}
+	// 同时验证 plan_id=none（无有效人工指派）在 now 排除 user，在 until 后包含 user。
+	var noneAtNow, noneAtUntil int64
+	if err := FilterUsersWithoutManualAt(db.Model(&models.User{}).Where("id=?", user.ID), now).Count(&noneAtNow).Error; err != nil || noneAtNow != 0 {
+		t.Fatalf("none at now = %d err %v, want 0", noneAtNow, err)
+	}
+	if err := FilterUsersWithoutManualAt(db.Model(&models.User{}).Where("id=?", user.ID), until).Count(&noneAtUntil).Error; err != nil || noneAtUntil != 1 {
+		t.Fatalf("none at until = %d err %v, want 1", noneAtUntil, err)
 	}
 }

@@ -1171,8 +1171,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 编辑用户资料、启用状态或配额（禁止改角色与管理权限）
-         * @description 普通 users 管理员仅可修改普通账号 enabled；站长可修改资料与配额覆盖。携带 role 或 admin_permissions 字段时返回 400 零副作用，须改用 PUT /api/admin/users/{id}/authorization。
+         * 编辑用户资料、启用状态或配额（禁止改角色、管理权限与会员指派）
+         * @description 普通 users 管理员仅可修改普通账号 enabled；站长可修改资料与配额覆盖。携带 role、admin_permissions、plan_id 或 plan_expires_at 字段时返回 400 零副作用，权限变更须改用 PUT /api/admin/users/{id}/authorization，人工会员授予/撤销须改用 /api/admin/users/{id}/manual-grants。
          */
         patch: operations["adminPatchUser"];
         trace?: never;
@@ -1225,6 +1225,106 @@ export interface paths {
          */
         put: operations["adminPutUserAuthorization"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{id}/entitlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看用户会员分段投影、全来源授予明细与候选套餐权益版本（站长专属）
+         * @description 返回当前时刻的会员投影、独立来源授予列表（含是否可撤销标记）与可选套餐当前不可变权益版本。
+         */
+        get: operations["adminGetUserEntitlements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{id}/manual-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 站长确认独立人工会员授予（站长专属）
+         * @description 按 (actor_id, request_id) + 参数指纹严格幂等，校验 expected_benefit_id 匹配当前权益版后写入 root_assignments、membership_grants 与 membership_schedule；版本漂移返回 409 VERSION_CONFLICT。
+         */
+        post: operations["adminCreateUserManualGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{id}/manual-grants/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 预演站长人工会员授予排期与旧日限清零影响（站长专属，不写库）
+         * @description 校验候选 expected_benefit_id 与期限参数，返回预计排队起止及是否会清除旧正数 daily_limit。
+         */
+        post: operations["adminPreviewUserManualGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{id}/manual-grants/{grant_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 站长原子撤销指定人工会员授予（站长专属）
+         * @description 仅撤销指定 root_assignment 授予，保留已用前缀与后续段各自完整承诺时长并顺次前移，不触碰其他来源、别档时钟、旧日限或个人覆盖；同 request_id 幂等重放。
+         */
+        post: operations["adminRevokeUserManualGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{id}/manual-grants/{grant_id}/revoke-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 预演撤销指定人工会员授予的截断与后续段前移影响（站长专属，不写库）
+         * @description 仅接受未结束的 root_assignment 来源授予，返回保留前缀、移除时长、受影响后续段新起止与永久底座回落提示。
+         */
+        post: operations["adminPreviewUserManualGrantRevoke"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1507,6 +1607,24 @@ export interface components {
             /** Format: int64 */
             topup_cents?: number;
         };
+        AdminCandidatePlanBenefit: {
+            /** Format: uint64 */
+            benefit_id: number;
+            code: string;
+            /** Format: int64 */
+            domain_free_monthly: number;
+            /** Format: int32 */
+            effective_tier: number;
+            is_active: boolean;
+            name: string;
+            /** Format: uint64 */
+            plan_id: number;
+            quota_json: string;
+            /** Format: int64 */
+            rental_discount_bps: number;
+            /** Format: int64 */
+            version_no: number;
+        };
         AdminDomainCheckSettings: {
             check_inactive: boolean;
             /** Format: date-time */
@@ -1630,6 +1748,125 @@ export interface components {
             /** Format: int64 */
             restored_from_version?: number | null;
         };
+        AdminManualGrantCreateData: {
+            /** Format: uint64 */
+            assignment_id: number;
+            /** Format: uint64 */
+            benefit_id: number;
+            cleared_daily_limit: boolean;
+            effect: string;
+            /** Format: date-time */
+            end_at?: string | null;
+            entitlements: components["schemas"]["AdminUserEntitlementsData"];
+            /** Format: uint64 */
+            grant_id: number;
+            idempotent: boolean;
+            /** Format: uint64 */
+            plan_id: number;
+            /** Format: date-time */
+            start_at?: string | null;
+        };
+        AdminManualGrantCreateRequest: {
+            /** Format: int64 */
+            duration_days?: number | null;
+            /** Format: uint64 */
+            expected_benefit_id: number;
+            /** Format: date-time */
+            expires_at?: string;
+            /** Format: uint64 */
+            plan_id: number;
+            reason?: string;
+            request_id: string;
+            /** @enum {string} */
+            term_kind: "finite" | "permanent";
+        };
+        AdminManualGrantPreviewData: {
+            /** Format: uint64 */
+            benefit_id: number;
+            /** Format: int64 */
+            current_daily_limit: number;
+            /** Format: int64 */
+            duration_days?: number | null;
+            duration_policy: string;
+            /** Format: int64 */
+            duration_seconds?: number | null;
+            effect: string;
+            /** Format: uint64 */
+            plan_id: number;
+            /** Format: date-time */
+            planned_end?: string | null;
+            /** Format: date-time */
+            planned_start?: string | null;
+            term_kind: string;
+            /** Format: int64 */
+            version_no: number;
+            will_clear_daily_limit: boolean;
+        };
+        AdminManualGrantPreviewRequest: {
+            /** Format: int64 */
+            duration_days?: number | null;
+            /** Format: uint64 */
+            expected_benefit_id: number;
+            /** Format: date-time */
+            expires_at?: string;
+            /** Format: uint64 */
+            plan_id: number;
+            /** @enum {string} */
+            term_kind: "finite" | "permanent";
+        };
+        AdminManualGrantRevokeData: {
+            affected: components["schemas"]["AdminRescheduleDiffItem"][];
+            entitlements: components["schemas"]["AdminUserEntitlementsData"];
+            /** Format: uint64 */
+            grant_id: number;
+            idempotent: boolean;
+            /** Format: uint64 */
+            revocation_id: number;
+        };
+        AdminManualGrantRevokePreviewData: {
+            action: string;
+            affected: components["schemas"]["AdminRescheduleDiffItem"][];
+            /** Format: uint64 */
+            benefit_id: number;
+            /** Format: uint64 */
+            fallback_benefit_id?: number | null;
+            fallback_to_permanent_base: boolean;
+            /** Format: uint64 */
+            grant_id: number;
+            /** Format: uint64 */
+            plan_id: number;
+            /** Format: date-time */
+            previous_end?: string | null;
+            /** Format: date-time */
+            previous_start: string;
+            /** Format: int64 */
+            removed_duration_seconds: number;
+            /** Format: date-time */
+            retained_until?: string | null;
+            term_kind: string;
+        };
+        AdminManualGrantRevokeRequest: {
+            reason: string;
+            request_id: string;
+        };
+        AdminMembershipSourceSummary: {
+            /** Format: uint64 */
+            benefit_id: number;
+            effect: string;
+            /** Format: date-time */
+            end_at?: string | null;
+            /** Format: uint64 */
+            grant_id: number;
+            plan_code: string;
+            /** Format: uint64 */
+            plan_id: number;
+            plan_name: string;
+            source_kind: string;
+            /** Format: date-time */
+            start_at?: string | null;
+            state: string;
+            term_kind: string;
+        };
         AdminOAuthProvider: {
             auth_url: string;
             client_id?: string;
@@ -1664,10 +1901,15 @@ export interface components {
         AdminOrderItem: {
             /** Format: int64 */
             amount_cents: number;
+            /** Format: uint64 */
+            benefit_id?: number | null;
             claim_note: string;
+            /** Format: int64 */
+            confirmed_duration_days?: number;
             /** Format: date-time */
             created_at: string;
             duration: string;
+            duration_policy?: string;
             /** Format: date-time */
             expire_at: string;
             /** Format: uint64 */
@@ -1683,6 +1925,8 @@ export interface components {
             provider: string;
             provider_trade_no: string;
             rejection_reason: string;
+            /** Format: int64 */
+            sale_config_rev?: number;
             /** @enum {string} */
             status: "pending" | "manual_review" | "paid" | "expired" | "cancelled";
             user_email: string;
@@ -1752,6 +1996,10 @@ export interface components {
             code: string;
             /** Format: date-time */
             created_at?: string;
+            /** Format: uint64 */
+            current_benefit_id?: number | null;
+            /** Format: int64 */
+            current_benefit_version_no?: number;
             /** Format: int64 */
             domain_free_monthly: number;
             /** Format: int64 */
@@ -2017,6 +2265,19 @@ export interface components {
             smtp_security?: "none" | "starttls" | "tls";
             smtp_username?: string;
         };
+        AdminRescheduleDiffItem: {
+            action: string;
+            /** Format: uint64 */
+            grant_id: number;
+            /** Format: date-time */
+            new_end?: string | null;
+            /** Format: date-time */
+            new_start?: string | null;
+            /** Format: date-time */
+            old_end?: string | null;
+            /** Format: date-time */
+            old_start: string;
+        };
         AdminUser: {
             admin_permissions: components["schemas"]["AdminPermissionKey"][];
             /** Format: int64 */
@@ -2027,20 +2288,29 @@ export interface components {
             daily_limit?: number;
             /** Format: int64 */
             domain_mailbox_today?: number;
+            /** Format: uint64 */
+            effective_benefit_id?: number | null;
             /** Format: date-time */
             effective_plan_expires_at?: string | null;
             /** Format: uint64 */
             effective_plan_id?: number | null;
             effective_plan_name?: string;
+            /** Format: date-time */
+            effective_segment_end?: string | null;
+            /** Format: date-time */
+            effective_timed_queue_end?: string | null;
             /** Format: email */
             email: string;
             email_verified: boolean;
             enabled: boolean;
+            has_permanent_base?: boolean;
             /** Format: uint64 */
             id: number;
             is_root: boolean;
             /** Format: date-time */
             last_used_at?: string | null;
+            /** Format: date-time */
+            next_change_at?: string | null;
             nickname: string;
             onboarding_required?: boolean;
             /** Format: date-time */
@@ -2065,6 +2335,76 @@ export interface components {
             updated_at: string;
             /** Format: int64 */
             used_today?: number;
+        };
+        AdminUserEntitlementGrant: {
+            /** Format: uint64 */
+            benefit_id: number;
+            /** Format: int64 */
+            benefit_version_no: number;
+            can_revoke: boolean;
+            /** Format: int64 */
+            duration_days?: number | null;
+            duration_policy: string;
+            /** Format: int64 */
+            duration_seconds?: number | null;
+            effect: string;
+            /** Format: int32 */
+            effective_tier: number;
+            /** Format: date-time */
+            end_at?: string | null;
+            /** Format: date-time */
+            granted_at: string;
+            /** Format: uint64 */
+            id: number;
+            plan_code: string;
+            /** Format: uint64 */
+            plan_id: number;
+            plan_name: string;
+            revoke_reason?: string;
+            /** Format: date-time */
+            revoked_at?: string | null;
+            source_id: string;
+            source_kind: string;
+            /** Format: date-time */
+            start_at?: string | null;
+            state: string;
+            term_kind: string;
+        };
+        AdminUserEntitlementsData: {
+            candidate_plans: components["schemas"]["AdminCandidatePlanBenefit"][];
+            /** Format: int64 */
+            daily_limit: number;
+            email: string;
+            /** Format: int64 */
+            entitlement_rev: number;
+            grants: components["schemas"]["AdminUserEntitlementGrant"][];
+            projection: {
+                /** Format: date-time */
+                as_of: string;
+                /** Format: uint64 */
+                benefit_id?: number | null;
+                /** Format: int64 */
+                benefit_version_no?: number;
+                /** Format: int32 */
+                effective_tier: number;
+                /** Format: uint64 */
+                grant_id?: number | null;
+                has_permanent_base: boolean;
+                /** Format: date-time */
+                next_change_at?: string | null;
+                plan_code?: string;
+                /** Format: uint64 */
+                plan_id?: number | null;
+                plan_name?: string;
+                /** Format: date-time */
+                segment_end?: string | null;
+                source_kind?: string;
+                source_summary: components["schemas"]["AdminMembershipSourceSummary"][];
+                /** Format: date-time */
+                timed_queue_end?: string | null;
+            };
+            /** Format: uint64 */
+            user_id: number;
         };
         AdminUserPage: {
             items: components["schemas"]["AdminUser"][];
@@ -2096,6 +2436,8 @@ export interface components {
             actor_email: string;
             /** Format: uint64 */
             actor_id: number;
+            /** Format: uint64 */
+            benefit_id?: number | null;
             /** Format: int32 */
             change_count: number;
             changes: components["schemas"]["ConfigFieldDiff"][];
@@ -2364,6 +2706,34 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeAdminManualGrantCreate: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminManualGrantCreateData"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminManualGrantPreview: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminManualGrantPreviewData"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminManualGrantRevoke: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminManualGrantRevokeData"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminManualGrantRevokePreview: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminManualGrantRevokePreviewData"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminOAuthProvider: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -2438,6 +2808,13 @@ export interface components {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["AdminUser"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminUserEntitlements: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminUserEntitlementsData"];
             error: string | null;
             success: boolean;
         };
@@ -2549,6 +2926,8 @@ export interface components {
             actor_email: string;
             /** Format: uint64 */
             actor_id: number;
+            /** Format: uint64 */
+            benefit_id?: number | null;
             changes: components["schemas"]["ConfigFieldDiff"][];
             /** Format: int64 */
             previous_version?: number | null;
@@ -8492,6 +8871,383 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeAdminUser"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetUserEntitlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminUserEntitlements"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminCreateUserManualGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminManualGrantCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminManualGrantCreate"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPreviewUserManualGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminManualGrantPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminManualGrantPreview"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminRevokeUserManualGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminManualGrantRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminManualGrantRevoke"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPreviewUserManualGrantRevoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminManualGrantRevokePreview"];
                 };
             };
             /** @description 请求参数错误 */

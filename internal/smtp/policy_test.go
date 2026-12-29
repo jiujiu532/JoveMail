@@ -10,6 +10,7 @@ import (
 	"jovemail/internal/batchreview"
 	"jovemail/internal/config"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/spool"
 )
 
@@ -21,13 +22,31 @@ func TestRecipientPolicyFrozenAcrossSpoolAndBatchReview(t *testing.T) {
 		}
 	}
 	session, db := newSMTPTestSession(t, config.Config{MaxMessageBytes: 3 << 20, MaxAttachmentBytes: 2 << 20, MessageRetention: 7 * 24 * time.Hour})
-	check(db.AutoMigrate(&models.InboundSpoolItem{}, &models.ExtractorRule{}, &models.ExtractionResult{}, &models.APIKey{}, &models.BatchTask{}, &models.BatchRound{}, &models.BatchTarget{}, &models.BatchCorrection{}))
-	check(db.Create(&models.Plan{Code: "free", IsActive: true, QuotaJSON: `{"mailbox_retention_days":2,"message_size_mb":1}`}).Error)
+	check(db.AutoMigrate(
+		&models.InboundSpoolItem{}, &models.ExtractorRule{}, &models.ExtractionResult{},
+		&models.APIKey{}, &models.BatchTask{}, &models.BatchRound{}, &models.BatchTarget{}, &models.BatchCorrection{},
+		&models.PlanBenefitVersion{}, &models.CDKIssueSpec{}, &models.RootAssignment{},
+		&models.MembershipGrant{}, &models.MembershipSchedule{}, &models.MembershipRevocation{},
+	))
+	freePlan := models.Plan{Code: "free", IsActive: true, QuotaJSON: `{"mailbox_retention_days":2,"message_size_mb":1}`}
+	check(db.Create(&freePlan).Error)
+	_, err := quota.CreateInitialPlanBenefitVersion(db, &freePlan, 0, time.Now().UTC())
+	check(err)
 	first := session.recipients[0]
 	otherPlan := models.Plan{Code: "other", IsActive: true, QuotaJSON: `{"mailbox_retention_days":9,"message_size_mb":2}`}
 	check(db.Create(&otherPlan).Error)
-	other := models.User{Role: models.UserRoleUser, Email: "two@example.test", Enabled: true, PlanID: &otherPlan.ID}
+	_, err = quota.CreateInitialPlanBenefitVersion(db, &otherPlan, 0, time.Now().UTC())
+	check(err)
+	other := models.User{Role: models.UserRoleUser, Email: "two@example.test", Enabled: true}
 	check(db.Create(&other).Error)
+	days := int64(30)
+	_, err = quota.GrantEntitlement(db, nil, quota.GrantRequest{
+		UserID: other.ID, PlanID: otherPlan.ID, BenefitID: *otherPlan.CurrentBenefitID,
+		SourceKind: models.EntitlementSourceRootAssignment, SourceID: "smtp-policy-other",
+		TermKind: models.EntitlementTermFinite, DurationDays: &days, DurationPolicy: models.DurationPolicyCalendarDays,
+		GrantedAt: time.Now().UTC(),
+	})
+	check(err)
 	expiry := time.Now().UTC().Add(5 * 24 * time.Hour)
 	second := models.Mailbox{DomainID: first.Domain.ID, OwnerID: other.ID, Host: first.Domain.Domain, LocalPart: "two", Email: other.Email, ExpiresAt: &expiry}
 	check(db.Create(&second).Error)
@@ -51,7 +70,10 @@ func TestRecipientPolicyFrozenAcrossSpoolAndBatchReview(t *testing.T) {
 	if d.Status != "checking" {
 		t.Fatalf("pending mail state %s", d.Status)
 	}
-	check(db.Model(&models.Plan{}).Where("code = ?", "free").Update("quota_json", `{"mailbox_retention_days":1}`).Error)
+	check(db.Model(&models.Plan{}).Where("id = ?", freePlan.ID).Update("quota_json", `{"mailbox_retention_days":1}`).Error)
+	freePlan.QuotaJSON = `{"mailbox_retention_days":1}`
+	_, _, err = quota.PublishPlanBenefitVersionIfChanged(db, &freePlan, 0, time.Now().UTC())
+	check(err)
 	p := spool.Processor{DB: db, Store: store, Retention: 24 * time.Hour, MaxMessageBytes: 3 << 20}
 	for range 2 {
 		processed, err := p.ProcessOne(t.Context())

@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Copy, Download, Plus, RefreshCw, SearchX, Ticket, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanDTO } from '../../../api';
-import { api } from '../../../api';
+import { ApiError, api } from '../../../api';
 import {
   ConfirmModal,
   DataTable,
@@ -321,6 +321,8 @@ function IssueCDKDialog({
   onCreated: () => void;
 }) {
   const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const queryClient = useQueryClient();
   const [type, setType] = useState<CDKCodeType>('balance');
   const [cents, setCents] = useState('100');
   const [planID, setPlanID] = useState('');
@@ -332,6 +334,7 @@ function IssueCDKDialog({
   const [expiresAt, setExpiresAt] = useState('');
   const [created, setCreated] = useState<AdminCDKCreatedDTO[]>([]);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
 
   const plans = useQuery({
     queryKey: queryKeys.admin.plansRoot,
@@ -341,8 +344,13 @@ function IssueCDKDialog({
   });
 
   const planOptions = useMemo(
-    () => (plans.data?.plans || []).filter((plan) => plan.is_active),
+    () => (plans.data?.plans || []).filter((plan) => plan.is_active && plan.code !== 'free'),
     [plans.data]
+  );
+
+  const selectedPlan = useMemo(
+    () => planOptions.find((plan) => String(plan.id) === planID) ?? null,
+    [planID, planOptions]
   );
 
   const yuanHint = useMemo(() => {
@@ -363,6 +371,7 @@ function IssueCDKDialog({
     setExpiresAt('');
     setCreated([]);
     setCopiedIndex(null);
+    setConflictNotice(null);
   };
 
   const buildPayload = (): CreateCDKPayload => {
@@ -371,6 +380,7 @@ function IssueCDKDialog({
     if (!Number.isInteger(uses) || uses < 1) throw new Error(text.adminCdk.payloadInvalid);
     if (!Number.isInteger(howMany) || howMany < 1 || howMany > 50) throw new Error(text.adminCdk.payloadInvalid);
     let payload: Record<string, unknown>;
+    let expectedBenefitId: number | undefined;
     if (type === 'balance') {
       const value = Number(cents);
       if (!Number.isInteger(value) || value < 1) throw new Error(text.adminCdk.payloadInvalid);
@@ -382,6 +392,9 @@ function IssueCDKDialog({
         throw new Error(text.adminCdk.payloadInvalid);
       }
       payload = { plan_id: id, duration_days: days };
+      if (selectedPlan?.current_benefit_id != null && selectedPlan.current_benefit_id > 0) {
+        expectedBenefitId = selectedPlan.current_benefit_id;
+      }
     }
     const body: CreateCDKPayload = {
       type,
@@ -389,6 +402,7 @@ function IssueCDKDialog({
       max_uses: uses,
       count: howMany
     };
+    if (expectedBenefitId !== undefined) body.expected_benefit_id = expectedBenefitId;
     if (batch.trim()) body.batch = batch.trim();
     if (!expiresNever) {
       const date = new Date(expiresAt);
@@ -403,10 +417,23 @@ function IssueCDKDialog({
     onSuccess: (data) => {
       setCreated(data.items || []);
       setCopiedIndex(null);
+      setConflictNotice(null);
       toast.success(text.adminCdk.created.replace('{count}', String(data.items?.length || 0)));
       onCreated();
     },
-    onError: (error: Error) => toast.error(error.message)
+    onError: (error: Error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.admin.plansRoot });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.plans });
+        const message = isZh
+          ? '套餐权益版本已更新，已刷新最新套餐列表，请核对版本后重新确认签发。'
+          : 'Plan benefit version changed. Plans were refreshed; review the version and confirm again.';
+        setConflictNotice(message);
+        toast.error(message);
+        return;
+      }
+      toast.error(error.message);
+    }
   });
 
   const handleClose = () => {
@@ -417,7 +444,7 @@ function IssueCDKDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (issue.isPending) return;
+    if (issue.isPending || (type === 'plan' && plans.isFetching)) return;
     try {
       buildPayload();
     } catch (error) {
@@ -535,7 +562,10 @@ function IssueCDKDialog({
                 { value: 'balance', label: text.adminCdk.typeBalance },
                 { value: 'plan', label: text.adminCdk.typePlan }
               ]}
-              onValueChange={(value) => setType(value as CDKCodeType)}
+              onValueChange={(value) => {
+                setType(value as CDKCodeType);
+                setConflictNotice(null);
+              }}
             />
           </div>
           {type === 'balance' ? (
@@ -550,14 +580,26 @@ function IssueCDKDialog({
                 <span>{text.adminCdk.plan}</span>
                 <SelectDropdown
                   value={planID}
-                  onChange={setPlanID}
+                  onChange={(value) => {
+                    setPlanID(value);
+                    setConflictNotice(null);
+                  }}
                   ariaLabel={text.adminCdk.plan}
                   placeholder={text.adminCdk.plan}
                   options={planOptions.map((plan) => ({
                     value: String(plan.id),
-                    label: plan.name || plan.code
+                    label: plan.current_benefit_version_no != null
+                      ? `${plan.name || plan.code} · V${plan.current_benefit_version_no}`
+                      : (plan.name || plan.code)
                   }))}
                 />
+                {selectedPlan?.current_benefit_id != null ? (
+                  <span className="text-xs text-[var(--muted)] tabular-nums">
+                    {isZh
+                      ? `待锁定权益版本：${selectedPlan.current_benefit_version_no != null ? `V${selectedPlan.current_benefit_version_no} · ` : ''}#${selectedPlan.current_benefit_id}`
+                      : `Locked benefit version: ${selectedPlan.current_benefit_version_no != null ? `V${selectedPlan.current_benefit_version_no} · ` : ''}#${selectedPlan.current_benefit_id}`}
+                  </span>
+                ) : null}
               </label>
               <label className="grid gap-1 text-sm">
                 <span>{text.adminCdk.durationDays}</span>
@@ -607,11 +649,12 @@ function IssueCDKDialog({
               }}
             />
           </div>
+          {conflictNotice ? <p role="alert" className="field-error m-0">{conflictNotice}</p> : null}
           <div className="confirm-modal-actions">
             <Button variant="secondary" type="button" onClick={handleClose} disabled={issue.isPending}>
               {text.common.cancel}
             </Button>
-            <Button variant="primary" type="submit" loading={issue.isPending}>
+            <Button variant="primary" type="submit" loading={issue.isPending} disabled={type === 'plan' && plans.isFetching}>
               {text.adminCdk.issue}
             </Button>
           </div>

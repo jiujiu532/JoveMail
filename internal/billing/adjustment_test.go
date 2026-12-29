@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 )
@@ -16,16 +17,36 @@ func TestRentalWholePlanRoundingAndRollback(t *testing.T) {
 	db, u := walletDB(t)
 	pro := seedPlan(t, db, "pro", 2990, true)
 	plus := seedPlan(t, db, "plus", 990, true)
+	pro.RentalDiscountBPS = 1500
 	if err := db.Model(&pro).Update("rental_discount_bps", 1500).Error; err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := quota.PublishPlanBenefitVersionIfChanged(db, &pro, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	plus.RentalDiscountBPS = 9000
 	if err := db.Model(&plus).Update("rental_discount_bps", 9000).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&models.UserPlanGrant{UserID: u.ID, PlanID: pro.ID}).Error; err != nil {
+	if _, _, err := quota.PublishPlanBenefitVersionIfChanged(db, &plus, 0, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&u).Update("plan_id", plus.ID).Error; err != nil {
+	now := time.Now().UTC()
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if _, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: u.ID, PlanID: pro.ID, BenefitID: *pro.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceRootAssignment, SourceID: "rent-pro",
+			TermKind: models.EntitlementTermPermanent, DurationPolicy: models.DurationPolicyPermanent, GrantedAt: now,
+		}); err != nil {
+			return err
+		}
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: u.ID, PlanID: plus.ID, BenefitID: *plus.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceRootAssignment, SourceID: "rent-plus",
+			TermKind: models.EntitlementTermPermanent, DurationPolicy: models.DurationPolicyPermanent, GrantedAt: now,
+		})
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	quote := func(count int, want int64) {
@@ -71,10 +92,27 @@ func TestRentalWholePlanRoundingAndRollback(t *testing.T) {
 	if _, err := QuoteRental(db, u.ID, models.RemoteFamilyOutlook, 0); !errors.Is(err, ErrInvalidAmount) {
 		t.Fatal(err)
 	}
+	// 目录更新到 9999 bps 并发布新版本后，老用户保持锁定的 1500 bps，新版本持有者按 9999 bps 计价且保底 1 分/个。
+	pro.RentalDiscountBPS = 9999
 	if err := db.Model(&pro).Update("rental_discount_bps", 9999).Error; err != nil {
 		t.Fatal(err)
 	}
-	q, err := QuoteRental(db, u.ID, models.RemoteFamilyOutlook, 2)
+	if _, _, err := quota.PublishPlanBenefitVersionIfChanged(db, &pro, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	quote(2, 188)
+	u2 := seedUser(t, db, "member-v2@example.test")
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: u2.ID, PlanID: pro.ID, BenefitID: *pro.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceRootAssignment, SourceID: "rent-pro-v2",
+			TermKind: models.EntitlementTermPermanent, DurationPolicy: models.DurationPolicyPermanent, GrantedAt: now,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q, err := QuoteRental(db, u2.ID, models.RemoteFamilyOutlook, 2)
 	if err != nil || q.AmountCents != 2 {
 		t.Fatalf("minimum positive amount %+v err %v", q, err)
 	}
@@ -246,9 +284,13 @@ func TestFulfillmentClockAndIndependentRenewals(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	var grant models.UserPlanGrant
-	if err := db.First(&grant, "user_id = ? AND plan_id = ?", user.ID, p.ID).Error; err != nil || grant.ExpiresAt == nil || !grant.ExpiresAt.Equal(now.AddDate(0, 0, 60)) {
-		t.Fatalf("expiry=%v err=%v", grant.ExpiresAt, err)
+	activePlan, until, err := quota.MembershipAt(db, &user, now)
+	if err != nil || activePlan == nil || activePlan.ID != p.ID || until == nil || !until.Equal(now.AddDate(0, 0, 60)) {
+		t.Fatalf("plan=%v expiry=%v err=%v", activePlan, until, err)
+	}
+	var legacyGrants int64
+	if err := db.Model(&models.UserPlanGrant{}).Count(&legacyGrants).Error; err != nil || legacyGrants != 0 {
+		t.Fatalf("legacy user_plan_grants = %d err=%v, want 0", legacyGrants, err)
 	}
 	var count int64
 	if err := db.Model(&models.CreditLedger{}).Where("reason = ? AND order_id IN ?", models.CreditReasonOrderPaid, []uint{orders[0].ID, orders[1].ID}).Count(&count).Error; err != nil || count != 2 {

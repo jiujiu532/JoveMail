@@ -9,4 +9,8 @@ var (
 	ErrAlreadyRedeemed = errors.New("already redeemed")
 	// ErrFullyRedeemed 兑换次数已满。
 	ErrFullyRedeemed = errors.New("code fully redeemed")
+	// ErrBenefitChanged 签发套餐 CDK 时所确认的权益版本已变更，需刷新后重试。
+	ErrBenefitChanged = errors.New("plan benefit version changed, reload before issuing")
+	// ErrFreePlanNotAllowed Free 档不可作为套餐 CDK 签发。
+	ErrFreePlanNotAllowed = errors.New("free plan cannot be issued as cdk")
 )

@@ -657,6 +657,9 @@ func seedPlanForUsers(t *testing.T, db *gorm.DB, code string, quotaJSON string) 
 	if err := db.Create(&plan).Error; err != nil {
 		t.Fatal(err)
 	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(db, &plan, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
 	return plan
 }
 
@@ -677,7 +680,7 @@ func waitAuditLogged(t *testing.T, db *gorm.DB, action string) []models.AuditLog
 	return nil
 }
 
-func TestPatchUserAssignsAndClearsPlan(t *testing.T) {
+func TestPatchUserRejectsPlanFieldsAndManualGrantsWork(t *testing.T) {
 	db := httpTestDB(t)
 	createInstalledAdmin(t, db)
 	user := seedPatchUserTarget(t, db)
@@ -685,123 +688,86 @@ func TestPatchUserAssignsAndClearsPlan(t *testing.T) {
 	router := testRouter(t, db)
 	headers := adminLoginHeaders(t, router)
 
+	// 旧 PATCH 无论传 plan_id（含 0 / null）还是 plan_expires_at（含 ""），一律 400 且零副作用。
 	expires := time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339)
-	assign := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
-		"plan_id":         plus.ID,
-		"plan_expires_at": expires,
-	}, headers)
-	if assign.Code != http.StatusOK {
-		t.Fatalf("assign plan = %d: %s", assign.Code, assign.Body.String())
+	for _, body := range []map[string]any{
+		{"plan_id": plus.ID, "plan_expires_at": expires},
+		{"plan_id": 0},
+		{"plan_id": nil},
+		{"plan_expires_at": ""},
+		{"nickname": "ShouldNotChange", "plan_id": plus.ID},
+	} {
+		resp := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), body, headers)
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("PATCH %v = %d, want 400: %s", body, resp.Code, resp.Body.String())
+		}
 	}
-	var assigned testEnvelope[UserDTO]
-	if err := json.Unmarshal(assign.Body.Bytes(), &assigned); err != nil {
+	var untouched models.User
+	if err := db.First(&untouched, user.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if assigned.Data.PlanID == nil || *assigned.Data.PlanID != plus.ID {
-		t.Fatalf("plan_id = %v, want %d", assigned.Data.PlanID, plus.ID)
-	}
-	if assigned.Data.PlanExpiresAt == nil {
-		t.Fatal("plan_expires_at missing after assign")
-	}
-	var reloaded models.User
-	if err := db.First(&reloaded, user.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if reloaded.PlanID == nil || *reloaded.PlanID != plus.ID {
-		t.Fatalf("stored plan_id = %v, want %d", reloaded.PlanID, plus.ID)
+	if untouched.Nickname == "ShouldNotChange" || untouched.PlanID != nil {
+		t.Fatalf("rejected PATCH mutated user: %+v", untouched)
 	}
 
-	// plan_id=0 清空指派，同时清掉到期时间。
-	clear := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
-		"plan_id": 0,
+	// 新 Root 独立人工授予接口：按候选 expected_benefit_id 授予 2 天有限段，再逐笔撤销。
+	grantResp := perform(router, http.MethodPost, "/api/admin/users/"+uintPath(user.ID)+"/manual-grants", map[string]any{
+		"request_id":          "ut-grant-1",
+		"plan_id":             plus.ID,
+		"expected_benefit_id": *plus.CurrentBenefitID,
+		"term_kind":           models.EntitlementTermFinite,
+		"expires_at":          expires,
+		"reason":              "support grant",
 	}, headers)
-	if clear.Code != http.StatusOK {
-		t.Fatalf("clear plan = %d: %s", clear.Code, clear.Body.String())
+	if grantResp.Code != http.StatusOK {
+		t.Fatalf("manual grant = %d: %s", grantResp.Code, grantResp.Body.String())
 	}
-	var cleared testEnvelope[UserDTO]
-	if err := json.Unmarshal(clear.Body.Bytes(), &cleared); err != nil {
-		t.Fatal(err)
+	var granted testEnvelope[struct {
+		GrantID uint `json:"grant_id"`
+	}]
+	if err := json.Unmarshal(grantResp.Body.Bytes(), &granted); err != nil || granted.Data.GrantID == 0 {
+		t.Fatalf("decode grant: %v (%s)", err, grantResp.Body.String())
 	}
-	if cleared.Data.PlanID != nil || cleared.Data.PlanExpiresAt != nil {
-		t.Fatalf("cleared plan = %v / %v, want both nil", cleared.Data.PlanID, cleared.Data.PlanExpiresAt)
+	waitAuditLogged(t, db, "user.entitlement_grant")
+
+	revokeResp := perform(router, http.MethodPost, "/api/admin/users/"+uintPath(user.ID)+"/manual-grants/"+uintPath(granted.Data.GrantID)+"/revoke", map[string]any{
+		"request_id": "ut-revoke-1",
+		"reason":     "cleanup grant",
+	}, headers)
+	if revokeResp.Code != http.StatusOK {
+		t.Fatalf("revoke grant = %d: %s", revokeResp.Code, revokeResp.Body.String())
 	}
-	waitAuditLogged(t, db, "user.plan_assign")
+	waitAuditLogged(t, db, "user.entitlement_revoke")
 }
 
-func TestPatchUserReassignResetsStaleExpiry(t *testing.T) {
+func TestManualGrantRejectsUnknownOrStaleBenefitVersion(t *testing.T) {
 	db := httpTestDB(t)
 	createInstalledAdmin(t, db)
 	user := seedPatchUserTarget(t, db)
 	plus := seedPlanForUsers(t, db, "plus", `{"mailboxes_total":100}`)
-	maxPlan := seedPlanForUsers(t, db, "max", `{"mailboxes_total":10000}`)
 	router := testRouter(t, db)
 	headers := adminLoginHeaders(t, router)
 
-	// 预置：指派 plus 且带一个已过去的过期时间（旧档遗留脏数据）。
-	stale := time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339)
-	seed := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
-		"plan_id":         plus.ID,
-		"plan_expires_at": stale,
+	// 未知套餐返回 400。
+	unknownResp := perform(router, http.MethodPost, "/api/admin/users/"+uintPath(user.ID)+"/manual-grants", map[string]any{
+		"request_id":          "ut-unknown-1",
+		"plan_id":             9999,
+		"expected_benefit_id": 1,
+		"term_kind":           models.EntitlementTermPermanent,
 	}, headers)
-	if seed.Code != http.StatusOK {
-		t.Fatalf("seed assign = %d: %s", seed.Code, seed.Body.String())
+	if unknownResp.Code != http.StatusBadRequest {
+		t.Fatalf("unknown plan = %d, want 400: %s", unknownResp.Code, unknownResp.Body.String())
 	}
 
-	// 改派 max 且不带 plan_expires_at：旧到期必须被清空（否则 resolve 按已过期回落 free）。
-	reassign := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
-		"plan_id": maxPlan.ID,
+	// 过期 expected_benefit_id 返回 409 VERSION_CONFLICT。
+	staleResp := perform(router, http.MethodPost, "/api/admin/users/"+uintPath(user.ID)+"/manual-grants", map[string]any{
+		"request_id":          "ut-stale-1",
+		"plan_id":             plus.ID,
+		"expected_benefit_id": *plus.CurrentBenefitID + 999,
+		"term_kind":           models.EntitlementTermPermanent,
 	}, headers)
-	if reassign.Code != http.StatusOK {
-		t.Fatalf("reassign = %d: %s", reassign.Code, reassign.Body.String())
-	}
-	var reloaded models.User
-	if err := db.First(&reloaded, user.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if reloaded.PlanID == nil || *reloaded.PlanID != maxPlan.ID {
-		t.Fatalf("plan_id = %v, want %d", reloaded.PlanID, maxPlan.ID)
-	}
-	if reloaded.PlanExpiresAt != nil {
-		t.Fatalf("plan_expires_at = %v, want nil after reassign without explicit expiry", reloaded.PlanExpiresAt)
-	}
-
-	// 同请求显式带 plan_expires_at 仍然生效。
-	future := time.Now().Add(72 * time.Hour).UTC().Format(time.RFC3339)
-	withExpiry := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
-		"plan_id":         plus.ID,
-		"plan_expires_at": future,
-	}, headers)
-	if withExpiry.Code != http.StatusOK {
-		t.Fatalf("assign with expiry = %d: %s", withExpiry.Code, withExpiry.Body.String())
-	}
-	var reloaded2 models.User
-	if err := db.First(&reloaded2, user.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if reloaded2.PlanExpiresAt == nil || reloaded2.PlanExpiresAt.Before(time.Now()) {
-		t.Fatalf("plan_expires_at = %v, want explicit future value", reloaded2.PlanExpiresAt)
-	}
-}
-
-func TestPatchUserRejectsUnknownPlan(t *testing.T) {
-	db := httpTestDB(t)
-	createInstalledAdmin(t, db)
-	user := seedPatchUserTarget(t, db)
-	router := testRouter(t, db)
-	headers := adminLoginHeaders(t, router)
-
-	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
-		"plan_id": 9999,
-	}, headers)
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("unknown plan = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
-	}
-	var reloaded models.User
-	if err := db.First(&reloaded, user.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if reloaded.PlanID != nil {
-		t.Fatalf("plan_id = %v, want untouched", reloaded.PlanID)
+	if staleResp.Code != http.StatusConflict || !strings.Contains(staleResp.Body.String(), ErrorCodeVersionConflict) {
+		t.Fatalf("stale benefit = %d: %s, want 409 VERSION_CONFLICT", staleResp.Code, staleResp.Body.String())
 	}
 }
 
@@ -1064,7 +1030,6 @@ func TestPatchUserPreservesConcurrencyCounters(t *testing.T) {
 	}
 	response := perform(router, http.MethodPatch, "/api/admin/users/"+uintPath(user.ID), map[string]any{
 		"nickname": "Renamed",
-		"plan_id":  plus.ID,
 	}, headers)
 	if response.Code != http.StatusOK {
 		t.Fatalf("patch user = %d: %s", response.Code, response.Body.String())
@@ -1077,9 +1042,7 @@ func TestPatchUserPreservesConcurrencyCounters(t *testing.T) {
 	if reloaded.Nickname != "Renamed" {
 		t.Fatalf("nickname = %q, want Renamed", reloaded.Nickname)
 	}
-	if reloaded.PlanID == nil || *reloaded.PlanID != plus.ID {
-		t.Fatalf("plan_id = %v, want %d", reloaded.PlanID, plus.ID)
-	}
+	_ = plus
 	if reloaded.UsedToday != 7 || reloaded.TotalUsed != 123 || reloaded.MonthUsed != 55 {
 		t.Fatalf("counters overwritten: used_today=%d total_used=%d month_used=%d, want 7/123/55", reloaded.UsedToday, reloaded.TotalUsed, reloaded.MonthUsed)
 	}

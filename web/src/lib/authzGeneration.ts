@@ -56,9 +56,10 @@ export const ADMIN_QUERY_PERMISSION_MAP: Readonly<Record<string, AdminQueryAcces
   'admin-donate-rewards-settings': { kind: 'permission', permission: 'donations' },
   'admin-donate-rewards-ledgers': { kind: 'permission', permission: 'donations' },
 
-  // 用户管理 (users；用户级 API 密钥仅站长 Root 可读写)
+  // 用户管理 (users；用户级 API 密钥与会员权益仅站长 Root 可读写)
   users: { kind: 'permission', permission: 'users' },
   'user-api-keys': { kind: 'root' },
+  'admin-user-entitlements': { kind: 'root' },
 
   // 商业与计费 (plans / orders / transactions / codes / root)
   'admin-plans': { kind: 'permission', permission: 'plans' },

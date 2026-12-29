@@ -234,10 +234,19 @@ func TestPurchaseOverridesExpireAtSameInstantAcrossTimeZones(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Updates(map[string]any{
-		"quota_json":          `{"domain_mailbox_batch":5,"advanced_lease_batch":5}`,
-		"domain_free_monthly": 10,
+	var free models.Plan
+	if err := db.Where("code = ?", models.PlanCodeFree).First(&free).Error; err != nil {
+		t.Fatal(err)
+	}
+	free.QuotaJSON = `{"domain_mailbox_batch":5,"advanced_lease_batch":5}`
+	free.DomainFreeMonthly = 10
+	if err := db.Model(&free).Updates(map[string]any{
+		"quota_json":          free.QuotaJSON,
+		"domain_free_monthly": free.DomainFreeMonthly,
 	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := quota.PublishPlanBenefitVersionIfChanged(db, &free, 0, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	expires := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)

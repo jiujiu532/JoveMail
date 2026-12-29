@@ -13,13 +13,16 @@ import (
 
 func TestDomainThreePaymentModesShareLimitsAndFreeBucket(t *testing.T) {
 	db, user := walletDB(t)
-	plan := models.Plan{Code: "free", DomainFreeMonthly: 2, QuotaJSON: `{"mailboxes_total":5,"domain_mailbox_daily":5,"public_mailbox_daily":1}`}
+	plan := models.Plan{Code: "free", DomainFreeMonthly: 2, QuotaJSON: `{"mailboxes_total":5,"domain_mailbox_daily":5}`}
 	domain := models.Domain{Domain: "public.test", Active: true, MXVerified: true, Mode: models.DomainModePublic, PoolMembership: models.PoolMembershipIn}
 	owned := models.Domain{Domain: "personal.test", Active: true, MXVerified: true, Mode: models.DomainModePublic, OwnerID: &user.ID, PoolMembership: models.PoolMembershipNone}
 	for _, row := range []any{&plan, &domain, &owned, &models.SystemBillingSettings{ID: 1, DomainUnitCents: 10}} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(db, &plan, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
 	}
 	seedBalance(t, db, user.ID, 100, 0)
 	now := time.Now()
@@ -87,13 +90,21 @@ func TestDomainThreePaymentModesShareLimitsAndFreeBucket(t *testing.T) {
 		t.Fatalf("deliver calls %d, want 3 including rollback and private", calls)
 	}
 	checkBalance(t, db, user.ID, 90, 0)
+	plan.DomainFreeMonthly = 500
 	if err := db.Model(&plan).Update("domain_free_monthly", 500).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := quota.PublishPlanBenefitVersionIfChanged(db, &plan, 0, now); err != nil {
 		t.Fatal(err)
 	}
 	if left, _, err := DomainAllowance(db, &user, now); err != nil || left != 498 {
 		t.Fatalf("upgrade left %d err %v", left, err)
 	}
+	plan.DomainFreeMonthly = 1
 	if err := db.Model(&plan).Update("domain_free_monthly", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := quota.PublishPlanBenefitVersionIfChanged(db, &plan, 0, now); err != nil {
 		t.Fatal(err)
 	}
 	left, reset, err := DomainAllowance(db, &user, now)
@@ -134,6 +145,9 @@ func TestCombinedPurchaseRechecksCoverageAtSameTotal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(db, &plan, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
 	seedBalance(t, db, user.ID, 100, 0)
 	order := DomainOrder{UserID: user.ID, DomainID: domain.ID, Count: 2, Mode: PaymentCombined, RequestID: "same-total"}
 	q, err := QuoteDomain(db, order, time.Now())
@@ -141,7 +155,11 @@ func TestCombinedPurchaseRechecksCoverageAtSameTotal(t *testing.T) {
 		t.Fatalf("initial quote: %+v, %v", q, err)
 	}
 	order.ExpectedCents, order.ExpectedCovered, order.ExpectedUnitCents = &q.AmountCents, &q.Covered, &q.UnitCents
+	plan.DomainFreeMonthly = 0
 	if err := db.Model(&plan).Update("domain_free_monthly", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := quota.PublishPlanBenefitVersionIfChanged(db, &plan, 0, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Model(&pricing).Update("domain_unit_cents", 25).Error; err != nil {
@@ -184,26 +202,71 @@ func TestKeyNeedsIndependentMailboxSpendingPermission(t *testing.T) {
 
 func TestDomainAllowanceUpgradeDowngradeAndMonthReset(t *testing.T) {
 	db, user := walletDB(t)
-	now := time.Date(2030, 12, 31, 23, 59, 59, 0, time.Local)
+	now := time.Date(2030, 12, 31, 23, 59, 50, 0, time.Local)
 	free := models.Plan{Code: models.PlanCodeFree, DomainFreeMonthly: 10, QuotaJSON: `{}`}
 	plus := models.Plan{Code: models.PlanCodePlus, DomainFreeMonthly: 100, QuotaJSON: `{}`}
 	pro := models.Plan{Code: models.PlanCodePro, DomainFreeMonthly: 500, QuotaJSON: `{}`}
-	for _, row := range []any{&free, &plus, &pro, &models.WalletOperation{UserID: user.ID, Kind: kindDomain, Ref: "used-in-december", Covered: 26, MonthKey: quota.MonthKey(now), Status: statusDelivered}} {
-		if err := db.Create(row).Error; err != nil {
+	for _, p := range []*models.Plan{&free, &plus, &pro} {
+		if err := db.Create(p).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := quota.CreateInitialPlanBenefitVersion(db, p, 0, now.UTC()); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := db.Create(&models.WalletOperation{UserID: user.ID, Kind: kindDomain, Ref: "used-in-december", Covered: 26, MonthKey: quota.MonthKey(now), Status: statusDelivered}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// [now, now+3s) Pro(500) -> [now+3s, now+6s) Plus(100) -> [now+6s, now+10s) Free(10)；跨月至 2031-01-01 00:00:00 后再切回 Plus 重置。
+	proSec := int64(3)
+	plusSec := int64(6)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if _, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: user.ID, PlanID: pro.ID, BenefitID: *pro.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceRootAssignment, SourceID: "dec-pro",
+			TermKind: models.EntitlementTermFinite, DurationSeconds: &proSec,
+			DurationPolicy: models.DurationPolicyAbsoluteSeconds, GrantedAt: now,
+		}); err != nil {
+			return err
+		}
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: user.ID, PlanID: plus.ID, BenefitID: *plus.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceRootAssignment, SourceID: "dec-plus",
+			TermKind: models.EntitlementTermFinite, DurationSeconds: &plusSec,
+			DurationPolicy: models.DurationPolicyAbsoluteSeconds, GrantedAt: now,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	monthReset := time.Date(2031, 1, 1, 0, 0, 0, 0, time.Local)
 	for _, tc := range []struct {
-		plan *uint
+		at   time.Time
 		left int64
-	}{{&pro.ID, 474}, {&plus.ID, 74}, {nil, 0}, {&plus.ID, 74}} {
-		user.PlanID = tc.plan
-		left, reset, err := DomainAllowance(db, &user, now.UTC())
-		if err != nil || left != tc.left || !reset.Equal(now.Add(time.Second)) {
-			t.Fatalf("left=%d expected=%d reset=%v err=%v", left, tc.left, reset, err)
+	}{
+		{now.Add(time.Second), 474},
+		{now.Add(4 * time.Second), 74},
+		{now.Add(7 * time.Second), 0},
+	} {
+		left, reset, err := DomainAllowance(db, &user, tc.at.UTC())
+		if err != nil || left != tc.left || !reset.Equal(monthReset) {
+			t.Fatalf("at=%v left=%d expected=%d reset=%v err=%v", tc.at, left, tc.left, reset, err)
 		}
 	}
-	if left, _, err := DomainAllowance(db, &user, now.Add(time.Second)); err != nil || left != 100 {
+	// 新月重置：给新月 Plus 有效段后余额重新回到完整 100。
+	newMonthDay := int64(1)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID: user.ID, PlanID: plus.ID, BenefitID: *plus.CurrentBenefitID,
+			SourceKind: models.EntitlementSourceRootAssignment, SourceID: "jan-plus",
+			TermKind: models.EntitlementTermFinite, DurationDays: &newMonthDay,
+			DurationPolicy: models.DurationPolicyCalendarDays, GrantedAt: monthReset,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if left, _, err := DomainAllowance(db, &user, monthReset); err != nil || left != 100 {
 		t.Fatalf("new month left=%d err=%v", left, err)
 	}
 }

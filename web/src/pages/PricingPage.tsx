@@ -121,6 +121,7 @@ type PricingTier = {
   monthlyCents: number;
   quarterlyCents: number;
   yearlyCents: number;
+  benefitId?: number;
   quota: PlanQuotaValues;
 };
 
@@ -247,6 +248,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
         monthlyCents: plan.price_monthly_cents,
         quarterlyCents: plan.price_quarterly_cents,
         yearlyCents: plan.price_yearly_cents,
+        benefitId: plan.current_benefit_id ?? undefined,
         quota: {
           ...parsePlanQuota(plan),
           domain_free_monthly: plan.domain_free_monthly,
@@ -364,7 +366,14 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
       toast.error(text.pricing.checkoutUnavailable);
       return;
     }
-    setPayment({ kind: 'plan', id: tier.id, name: tier.name, duration: cycle, cents });
+    setPayment({
+      kind: 'plan',
+      id: tier.id,
+      name: tier.name,
+      duration: cycle,
+      cents,
+      ...(tier.benefitId ? { benefitId: tier.benefitId } : {})
+    });
   };
 
   const formatQuota = (key: DimensionKey, value: number | undefined) => {

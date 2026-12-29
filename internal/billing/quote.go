@@ -89,7 +89,7 @@ func NewOrderNo(database *gorm.DB) (string, error) {
 			return "", err
 		}
 		var count int64
-		if err := database.Model(&models.Order{}).Where("order_no = ?", candidate).Count(&count).Error; err != nil {
+		if err := database.Session(&gorm.Session{NewDB: true}).Model(&models.Order{}).Where("order_no = ?", candidate).Count(&count).Error; err != nil {
 			return "", err
 		}
 		if count == 0 {

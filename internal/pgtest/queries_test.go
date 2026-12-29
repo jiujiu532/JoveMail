@@ -17,6 +17,7 @@ import (
 	httpapi "jovemail/internal/http"
 	"jovemail/internal/localday"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 	"jovemail/internal/ratelimit"
 
 	"gorm.io/gorm"
@@ -529,7 +530,12 @@ func TestPostgresAdminQuotaAlertsServerQueries(t *testing.T) {
 		EmailVerified: true,
 	}
 	requirePG(t, db.Create(&root).Error)
-	requirePG(t, db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Update("quota_json", `{"domain_mailbox_daily":10}`).Error)
+	var freePlan models.Plan
+	requirePG(t, db.First(&freePlan, "code = ?", models.PlanCodeFree).Error)
+	requirePG(t, db.Model(&freePlan).Update("quota_json", `{"domain_mailbox_daily":10}`).Error)
+	freePlan.QuotaJSON = `{"domain_mailbox_daily":10}`
+	_, _, benefitErr := quota.PublishPlanBenefitVersionIfChanged(db, &freePlan, 0, time.Now().UTC())
+	requirePG(t, benefitErr)
 
 	fixedNow := time.Date(2026, 5, 1, 18, 0, 0, 0, time.UTC)
 	cal, calRow, calErr := appdb.ConfirmSiteCalendar(db, "UTC", nil, models.SiteCalendarSourceInstall, fixedNow)

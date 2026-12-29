@@ -614,16 +614,17 @@ func collectAdminQuotaAlerts(tx *gorm.DB, cal *localday.Calendar, now time.Time)
 	for i := range users {
 		ownerEmails[users[i].ID] = users[i].Email
 	}
+	batchEff, err := quota.ResolveDomainMailboxDailyBatch(tx, cal, users, now)
+	if err != nil {
+		slog.Error("admin quota alerts batch resolve domain-mailbox dimension failed", "error", err)
+		return nil, err
+	}
 	for i := range users {
 		user := users[i]
 		if quota.IsRoot(&user) {
 			continue
 		}
-		eff, err := quota.ResolveDimensionWithCalendar(tx, cal, user.ID, quota.DimDomainMailboxDaily, now)
-		if err != nil {
-			slog.Error("admin quota alerts resolve domain-mailbox dimension failed", "user_id", user.ID, "error", err)
-			return nil, err
-		}
+		eff := batchEff[user.ID]
 		if alert, ok := quotaAlert("user", user.ID, user.Email, "", user.Enabled, eff.Limit, eff.Used, user.TotalLimit, user.TotalUsed, user.LastUsedAt); ok {
 			alerts = append(alerts, alert)
 		}

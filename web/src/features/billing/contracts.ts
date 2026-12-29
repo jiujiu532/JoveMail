@@ -106,7 +106,7 @@ export type KeyUsage = {
 };
 
 export type Payment =
-  | { kind: 'plan'; id: number; name: string; duration: 'monthly' | 'quarterly' | 'yearly'; cents: number }
+  | { kind: 'plan'; id: number; name: string; duration: 'monthly' | 'quarterly' | 'yearly'; cents: number; benefitId?: number }
   | { kind: 'topup'; cents: number }
   | { kind: 'exchange'; cents: number; calls: number };
 

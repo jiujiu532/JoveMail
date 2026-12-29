@@ -104,8 +104,16 @@ func TestPostgresOfflineSiteRestore(t *testing.T) {
 				p.QuotaJSON != want.quota || p.Tier != 0 || p.DomainFreeMonthly != 0 || p.RentalDiscountBPS != 0 {
 				t.Fatalf("%s: unexpected defaults for %s plan", stage, want.code)
 			}
-			if sourcePlans != nil && p != sourcePlans[i] {
-				t.Fatalf("%s: %s plan differs from source", stage, want.code)
+			if sourcePlans != nil {
+				gotPlan := p
+				wantPlan := sourcePlans[i]
+				sameBenefit := (gotPlan.CurrentBenefitID == nil && wantPlan.CurrentBenefitID == nil) ||
+					(gotPlan.CurrentBenefitID != nil && wantPlan.CurrentBenefitID != nil && *gotPlan.CurrentBenefitID == *wantPlan.CurrentBenefitID)
+				gotPlan.CurrentBenefitID = nil
+				wantPlan.CurrentBenefitID = nil
+				if !sameBenefit || gotPlan != wantPlan {
+					t.Fatalf("%s: %s plan differs from source", stage, want.code)
+				}
 			}
 		}
 		if sourcePlans == nil {

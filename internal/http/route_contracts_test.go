@@ -28,8 +28,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 99 条：
-// 90 /api/admin/* + 8 /api/dns-* + 1 GET /api/version/check）。
+// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 104 条：
+// 95 /api/admin/* + 8 /api/dns-* + 1 GET /api/version/check）。
 // 用于打破 routeContracts 自证循环，确保每次路由权限改动均须显式对齐。
 var expectedAdminRouteScopes = map[routeContractKey]string{
 	// Root 专属版本更新检查（1 条）
@@ -50,14 +50,19 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodGet, path: "/api/admin/stats/timeseries"}: models.AdminOverview,
 	{method: http.MethodGet, path: "/api/admin/quota-alerts"}:     models.AdminOverview,
 
-	// Users（7 条：2 users + 5 root）
-	{method: http.MethodGet, path: "/api/admin/users"}:                                models.AdminUsers,
-	{method: http.MethodPost, path: "/api/admin/users"}:                               "root",
-	{method: http.MethodGet, path: "/api/admin/users/{id}/api-keys"}:                  "root",
-	{method: http.MethodPost, path: "/api/admin/users/{id}/api-keys/{key_id}/reveal"}: "root",
-	{method: http.MethodPatch, path: "/api/admin/users/{id}"}:                         models.AdminUsers,
-	{method: http.MethodPut, path: "/api/admin/users/{id}/authorization"}:             "root",
-	{method: http.MethodDelete, path: "/api/admin/users/{id}"}:                        "root",
+	// Users（12 条：2 users + 10 root）
+	{method: http.MethodGet, path: "/api/admin/users"}:                                               models.AdminUsers,
+	{method: http.MethodPost, path: "/api/admin/users"}:                                              "root",
+	{method: http.MethodGet, path: "/api/admin/users/{id}/api-keys"}:                                 "root",
+	{method: http.MethodPost, path: "/api/admin/users/{id}/api-keys/{key_id}/reveal"}:                "root",
+	{method: http.MethodPatch, path: "/api/admin/users/{id}"}:                                        models.AdminUsers,
+	{method: http.MethodPut, path: "/api/admin/users/{id}/authorization"}:                            "root",
+	{method: http.MethodGet, path: "/api/admin/users/{id}/entitlements"}:                             "root",
+	{method: http.MethodPost, path: "/api/admin/users/{id}/manual-grants/preview"}:                   "root",
+	{method: http.MethodPost, path: "/api/admin/users/{id}/manual-grants"}:                           "root",
+	{method: http.MethodPost, path: "/api/admin/users/{id}/manual-grants/{grant_id}/revoke-preview"}: "root",
+	{method: http.MethodPost, path: "/api/admin/users/{id}/manual-grants/{grant_id}/revoke"}:         "root",
+	{method: http.MethodDelete, path: "/api/admin/users/{id}"}:                                       "root",
 
 	// Domains & Site Domains & Domain Check（11 条：10 domains + 1 root）
 	{method: http.MethodGet, path: "/api/admin/domain-health"}:           models.AdminDomains,
@@ -243,15 +248,15 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		t.Fatalf("Gin /api/* routes missing from routeContracts:\n%s", strings.Join(missing, "\n"))
 	}
 
-	// 核对 90 个 /api/admin/* + 8 个 /api/dns-* = 98 组，另加 GET /api/version/check = 99 条。
-	if adminPrefixCount != 90 || dnsPrefixCount != 8 || versionCheckCount != 1 {
-		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 90/8/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
+	// 核对 95 个 /api/admin/* + 8 个 /api/dns-* = 103 组，另加 GET /api/version/check = 104 条。
+	if adminPrefixCount != 95 || dnsPrefixCount != 8 || versionCheckCount != 1 {
+		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 95/8/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
 	}
-	if modulePermCount != 71 || rootOnlyCount != 28 {
-		t.Fatalf("admin scope counts = module:%d root:%d, want 71/28", modulePermCount, rootOnlyCount)
+	if modulePermCount != 71 || rootOnlyCount != 33 {
+		t.Fatalf("admin scope counts = module:%d root:%d, want 71/33", modulePermCount, rootOnlyCount)
 	}
-	if len(expectedAdminRouteScopes) != 99 {
-		t.Fatalf("expectedAdminRouteScopes len = %d, want 99", len(expectedAdminRouteScopes))
+	if len(expectedAdminRouteScopes) != 104 {
+		t.Fatalf("expectedAdminRouteScopes len = %d, want 104", len(expectedAdminRouteScopes))
 	}
 
 	// 独立基准表 expectedAdminRouteScopes ↔ routeContracts 双向一致性核对（打破自证循环）。
@@ -357,6 +362,7 @@ func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 		r := strings.NewReplacer(
 			"{id}", "1",
 			"{key_id}", "1",
+			"{grant_id}", "1",
 			"{provider}", "github",
 			"{message_id}", "msg-1",
 			"{version}", "1",

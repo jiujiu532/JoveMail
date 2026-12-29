@@ -72,6 +72,189 @@ func ResolveDimensionWithCalendar(db *gorm.DB, cal *localday.Calendar, userID ui
 	return effectiveFor(db, resolved, ctx, dim, asOf)
 }
 
+// ResolveDomainMailboxDailyBatch 在单次批量查询内计算一组用户的域名邮箱日配额视图，
+// 与逐用户 ResolveDimensionWithCalendar(..., DimDomainMailboxDaily, asOf) 口径完全一致，
+// 用于管理端额度告警等全表扫描读模型消除 N+1 查询。
+func ResolveDomainMailboxDailyBatch(db *gorm.DB, cal *localday.Calendar, users []models.User, asOf time.Time) (map[uint]Effective, error) {
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
+	resolved, err := resolveCalendar(db, cal)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uint]Effective, len(users))
+	if len(users) == 0 {
+		return out, nil
+	}
+
+	userIDs := make([]uint, 0, len(users))
+	needAdminFloor := false
+	for i := range users {
+		u := users[i]
+		if u.ID == 0 || IsRoot(&u) {
+			continue
+		}
+		userIDs = append(userIDs, u.ID)
+		if u.Enabled && u.Role == models.UserRoleAdmin && models.HasBusinessAdminPermission(u.AdminPermissions) {
+			needAdminFloor = true
+		}
+	}
+	userIDs = uniqueNonZeroUints(userIDs)
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+
+	session := db.Session(&gorm.Session{NewDB: true})
+	ds, err := loadEntitlementDataset(session, userIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	var adminFloorLimit int64
+	if needAdminFloor {
+		floorMap, err := loadAdminFloorQuotaMap(session)
+		if err != nil {
+			return nil, err
+		}
+		adminFloorLimit = floorMap[DimDomainMailboxDaily]
+	}
+
+	addonExtra := make(map[uint]int64)
+	if session.Migrator().HasTable(&models.UserAddonGrant{}) {
+		cond, arg := sitecal.TimestampAfterExpr(session, "expires_at", asOf)
+		if err := forEachUintChunk(userIDs, func(chunk []uint) error {
+			var grants []models.UserAddonGrant
+			if err := session.Where("user_id IN ? AND dimension = ? AND "+cond, chunk, string(DimDomainMailboxDaily), arg).Find(&grants).Error; err != nil {
+				return fmt.Errorf("quota: batch load addon grants: %w", err)
+			}
+			for _, g := range grants {
+				if g.Extra > 0 {
+					addonExtra[g.UserID] += g.Extra
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	donateExtra := make(map[uint]int64)
+	if session.Migrator().HasTable(&models.DonateRewardGrant{}) {
+		cond, arg := sitecal.TimestampAfterExpr(session, "expires_at", asOf)
+		if err := forEachUintChunk(userIDs, func(chunk []uint) error {
+			var grants []models.DonateRewardGrant
+			if err := session.Where("user_id IN ? AND kind = ? AND dimension = ? AND (expires_at IS NULL OR "+cond+")", chunk, models.DonateRewardKindQuotaDelta, string(DimDomainMailboxDaily), arg).Find(&grants).Error; err != nil {
+				return fmt.Errorf("quota: batch load donate quota grants: %w", err)
+			}
+			for _, g := range grants {
+				if g.Delta > 0 {
+					donateExtra[g.UserID] += g.Delta
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	overrideLimit := make(map[uint]int64)
+	hasOverride := make(map[uint]bool)
+	if err := forEachUintChunk(userIDs, func(chunk []uint) error {
+		var overrides []models.UserQuotaOverride
+		if err := session.Where("user_id IN ? AND dimension = ?", chunk, string(DimDomainMailboxDaily)).Find(&overrides).Error; err != nil {
+			return fmt.Errorf("quota: batch load overrides: %w", err)
+		}
+		for _, ov := range overrides {
+			if OverrideActiveAt(ov, asOf) {
+				overrideLimit[ov.UserID] = ov.Limit
+				hasOverride[ov.UserID] = true
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	// 按 (plan_id, benefit_id) 缓存已解析的 quota_json，避免重复反序列化。
+	type planQuotaKey struct {
+		planID    uint
+		benefitID uint
+	}
+	parsedLimitCache := make(map[planQuotaKey]int64, len(ds.plansByID)+len(ds.benefitsByID))
+	resetAt := resetAtFor(resolved, DimDomainMailboxDaily, asOf)
+
+	for i := range users {
+		u := users[i]
+		if u.ID == 0 || IsRoot(&u) {
+			continue
+		}
+		proj, err := projectUserFromDataset(ds, u.ID, asOf)
+		if err != nil {
+			return nil, err
+		}
+		var limit int64
+		if proj.Plan != nil {
+			var bid uint
+			if proj.BenefitID != nil {
+				bid = *proj.BenefitID
+			}
+			key := planQuotaKey{planID: proj.Plan.ID, benefitID: bid}
+			if cached, ok := parsedLimitCache[key]; ok {
+				limit = cached
+			} else {
+				qm, err := parsePlanQuotaMap(proj.Plan)
+				if err != nil {
+					return nil, err
+				}
+				limit = qm[DimDomainMailboxDaily]
+				parsedLimitCache[key] = limit
+			}
+		}
+		if u.Enabled && u.Role == models.UserRoleAdmin && models.HasBusinessAdminPermission(u.AdminPermissions) {
+			if limit > 0 && adminFloorLimit > limit {
+				limit = adminFloorLimit
+			}
+		}
+		if limit > 0 {
+			limit += addonExtra[u.ID]
+			limit += donateExtra[u.ID]
+		}
+		if hasOverride[u.ID] {
+			limit = overrideLimit[u.ID]
+		}
+		used := UsedDomainMailboxDailyWithCalendar(resolved, &u, asOf)
+		out[u.ID] = Effective{
+			Dimension: DimDomainMailboxDaily,
+			Limit:     limit,
+			Used:      used,
+			Remaining: remainingFor(limit, used),
+			ResetAt:   resetAt,
+		}
+	}
+	return out, nil
+}
+
+func loadAdminFloorQuotaMap(db *gorm.DB) (map[Dimension]int64, error) {
+	session := db.Session(&gorm.Session{NewDB: true})
+	var plus models.Plan
+	res := session.Select("id", "code", "tier", "quota_json", "domain_free_monthly", "rental_discount_bps", "current_benefit_id").
+		Where("code = ? AND is_active = ?", models.PlanCodePlus, true).
+		Limit(1).
+		Find(&plus)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return map[Dimension]int64{}, res.Error
+	}
+	if plus.CurrentBenefitID != nil && *plus.CurrentBenefitID > 0 && session.Migrator().HasTable(&models.PlanBenefitVersion{}) {
+		benefit, err := LoadPlanBenefitVersion(session, plus.ID, *plus.CurrentBenefitID)
+		if err != nil {
+			return nil, err
+		}
+		plus = ApplyBenefitVersionToPlan(plus, *benefit)
+	}
+	return parsePlanQuotaMap(&plus)
+}
+
 func loadResolutionContext(db *gorm.DB, userID uint, now time.Time) (*resolutionContext, error) {
 	var user models.User
 	if err := db.First(&user, "id = ?", userID).Error; err != nil {
@@ -130,13 +313,8 @@ func OverrideActiveAt(override models.UserQuotaOverride, now time.Time) bool {
 // 管理员保底仅借用本站 Plus 的基础数量和调用配额，不授予该套餐或消费权限。
 // 只提高已有有限数量，缺键、无限和更高的个人权益保持原值。个人覆盖在保底后生效。
 func applyAdminFloor(db *gorm.DB, base map[Dimension]int64) error {
-	var plus models.Plan
-	res := db.Select("id", "quota_json").Where("code = ? AND is_active = ?", models.PlanCodePlus, true).Limit(1).Find(&plus)
-	if res.Error != nil || res.RowsAffected == 0 {
-		return res.Error
-	}
-	floor, err := parsePlanQuotaMap(&plus)
-	if err != nil {
+	floor, err := loadAdminFloorQuotaMap(db)
+	if err != nil || len(floor) == 0 {
 		return err
 	}
 	for _, dim := range []Dimension{

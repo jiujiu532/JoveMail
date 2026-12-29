@@ -1899,8 +1899,9 @@ var registry = []Operation{
 		Path:        "/api/donate-rewards/draws",
 		Tags:        []string{TagWebSession},
 		Summary:     "抽取捐域奖励",
-		Description: "消耗本人一次抽奖次数，按本站当前奖池抽取，退池后仍可使用剩余次数。",
+		Description: "消耗本人一次抽奖次数，按本站当前奖池抽取，退池后仍可使用剩余次数。可选携带 request_id 实现网络超时后的幂等重放。",
 		Auth:        AuthSession,
+		RequestBody: &RequestBody{Description: "可选幂等参数。", SchemaName: "DonateDrawRequest", Required: false},
 		Responses:   okResponses("EnvelopeDonateDraw"),
 	},
 	{

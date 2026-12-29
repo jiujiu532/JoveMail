@@ -12,14 +12,17 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 )
 
 var (
-	ErrEmptyPrizePool   = errors.New("at least one non-redraw prize must be enabled")
-	ErrIllegalPrizeKind = errors.New("prize kind is not allowed")
-	ErrIllegalPrize     = errors.New("invalid donation award settings")
-	ErrDrawUnavailable  = errors.New("no draws available")
-	ErrUnconfigured     = errors.New("donation rewards are not configured")
+	ErrEmptyPrizePool     = errors.New("at least one non-redraw prize must be enabled")
+	ErrIllegalPrizeKind   = errors.New("prize kind is not allowed")
+	ErrIllegalPrize       = errors.New("invalid donation award settings")
+	ErrDrawUnavailable    = errors.New("no draws available")
+	ErrUnconfigured       = errors.New("donation rewards are not configured")
+	ErrDrawReplayConflict = errors.New("draw request id already used")
+	ErrInvalidRequestID   = errors.New("invalid draw request id")
 )
 
 type Level struct {
@@ -72,8 +75,9 @@ func (m MachineConfig) JSON() string {
 }
 
 func LoadSettings(tx *gorm.DB) (models.DonateRewardSettings, error) {
+	session := tx.Session(&gorm.Session{NewDB: true})
 	var s models.DonateRewardSettings
-	err := tx.First(&s, 1).Error
+	err := session.First(&s, 1).Error
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		if err == nil && s.Revision < 1 {
 			s.Revision = 1
@@ -81,10 +85,10 @@ func LoadSettings(tx *gorm.DB) (models.DonateRewardSettings, error) {
 		return s, err
 	}
 	s = models.DonateRewardSettings{ID: 1, Revision: 1, MinStayDays: 7, CommitmentDays: 30, RepairDays: 7, ViolationDays: 90, ExitLimit: 3, MachineJSON: DefaultMachineJSON()}
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&s).Error; err != nil {
+	if err := tx.Session(&gorm.Session{NewDB: true}).Clauses(clause.OnConflict{DoNothing: true}).Create(&s).Error; err != nil {
 		return s, err
 	}
-	err = tx.First(&s, 1).Error
+	err = tx.Session(&gorm.Session{NewDB: true}).First(&s, 1).Error
 	if err == nil && s.Revision < 1 {
 		s.Revision = 1
 	}
@@ -206,15 +210,26 @@ func validatePool(prizes []PrizeSpec, db *gorm.DB) error {
 				return ErrIllegalPrize
 			}
 			if !p.Disabled {
-				var n int64
 				if db == nil {
 					return ErrIllegalPrize
 				}
-				if err := db.Model(&models.Plan{}).Where("id = ? AND is_active = ? AND code <> ?", p.PlanID, true, models.PlanCodeFree).Count(&n).Error; err != nil {
+				session := db.Session(&gorm.Session{NewDB: true})
+				var plan models.Plan
+				err := session.Where("id = ? AND is_active = ? AND code <> ?", p.PlanID, true, models.PlanCodeFree).First(&plan).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrIllegalPrize
+				}
+				if err != nil {
 					return err
 				}
-				if n == 0 {
+				if plan.CurrentBenefitID == nil || *plan.CurrentBenefitID == 0 {
 					return ErrIllegalPrize
+				}
+				if _, err := quota.LoadPlanBenefitVersion(session, plan.ID, *plan.CurrentBenefitID); err != nil {
+					if errors.Is(err, quota.ErrInvalidEntitlement) || errors.Is(err, quota.ErrEntitlementIntegrity) {
+						return ErrIllegalPrize
+					}
+					return err
 				}
 			}
 			expected.PlanID = p.PlanID

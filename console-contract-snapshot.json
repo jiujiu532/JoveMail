@@ -7295,8 +7295,8 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "编辑用户资料、启用状态或配额（禁止改角色与管理权限）",
-        "description": "普通 users 管理员仅可修改普通账号 enabled；站长可修改资料与配额覆盖。携带 role 或 admin_permissions 字段时返回 400 零副作用，须改用 PUT /api/admin/users/{id}/authorization。",
+        "summary": "编辑用户资料、启用状态或配额（禁止改角色、管理权限与会员指派）",
+        "description": "普通 users 管理员仅可修改普通账号 enabled；站长可修改资料与配额覆盖。携带 role、admin_permissions、plan_id 或 plan_expires_at 字段时返回 400 零副作用，权限变更须改用 PUT /api/admin/users/{id}/authorization，人工会员授予/撤销须改用 /api/admin/users/{id}/manual-grants。",
         "operationId": "adminPatchUser",
         "security": [
           {
@@ -7622,6 +7622,525 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EnvelopeAdminUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
+    "/api/admin/users/{id}/entitlements": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查看用户会员分段投影、全来源授予明细与候选套餐权益版本（站长专属）",
+        "description": "返回当前时刻的会员投影、独立来源授予列表（含是否可撤销标记）与可选套餐当前不可变权益版本。",
+        "operationId": "adminGetUserEntitlements",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminUserEntitlements"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
+    "/api/admin/users/{id}/manual-grants": {
+      "post": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "站长确认独立人工会员授予（站长专属）",
+        "description": "按 (actor_id, request_id) + 参数指纹严格幂等，校验 expected_benefit_id 匹配当前权益版后写入 root_assignments、membership_grants 与 membership_schedule；版本漂移返回 409 VERSION_CONFLICT。",
+        "operationId": "adminCreateUserManualGrant",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminManualGrantCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminManualGrantCreate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
+    "/api/admin/users/{id}/manual-grants/preview": {
+      "post": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "预演站长人工会员授予排期与旧日限清零影响（站长专属，不写库）",
+        "description": "校验候选 expected_benefit_id 与期限参数，返回预计排队起止及是否会清除旧正数 daily_limit。",
+        "operationId": "adminPreviewUserManualGrant",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminManualGrantPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminManualGrantPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
+    "/api/admin/users/{id}/manual-grants/{grant_id}/revoke": {
+      "post": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "站长原子撤销指定人工会员授予（站长专属）",
+        "description": "仅撤销指定 root_assignment 授予，保留已用前缀与后续段各自完整承诺时长并顺次前移，不触碰其他来源、别档时钟、旧日限或个人覆盖；同 request_id 幂等重放。",
+        "operationId": "adminRevokeUserManualGrant",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          },
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminManualGrantRevokeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminManualGrantRevoke"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
+    "/api/admin/users/{id}/manual-grants/{grant_id}/revoke-preview": {
+      "post": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "预演撤销指定人工会员授予的截断与后续段前移影响（站长专属，不写库）",
+        "description": "仅接受未结束的 root_assignment 来源授予，返回保留前缀、移除时长、受影响后续段新起止与永久底座回落提示。",
+        "operationId": "adminPreviewUserManualGrantRevoke",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          },
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminManualGrantRevokePreview"
                 }
               }
             }
@@ -9076,6 +9595,60 @@
         ],
         "type": "object"
       },
+      "AdminCandidatePlanBenefit": {
+        "additionalProperties": false,
+        "properties": {
+          "benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "domain_free_monthly": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "effective_tier": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "quota_json": {
+            "type": "string"
+          },
+          "rental_discount_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "version_no": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plan_id",
+          "code",
+          "name",
+          "is_active",
+          "benefit_id",
+          "version_no",
+          "effective_tier",
+          "quota_json",
+          "domain_free_monthly",
+          "rental_discount_bps"
+        ],
+        "type": "object"
+      },
       "AdminDomainCheckSettings": {
         "additionalProperties": false,
         "properties": {
@@ -9439,6 +10012,374 @@
         ],
         "type": "object"
       },
+      "AdminManualGrantCreateData": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "cleared_daily_limit": {
+            "type": "boolean"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "end_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "entitlements": {
+            "$ref": "#/components/schemas/AdminUserEntitlementsData"
+          },
+          "grant_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "start_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignment_id",
+          "grant_id",
+          "plan_id",
+          "benefit_id",
+          "effect",
+          "cleared_daily_limit",
+          "idempotent",
+          "entitlements"
+        ],
+        "type": "object"
+      },
+      "AdminManualGrantCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_days": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "expected_benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "term_kind": {
+            "enum": [
+              "finite",
+              "permanent"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "plan_id",
+          "expected_benefit_id",
+          "term_kind"
+        ],
+        "type": "object"
+      },
+      "AdminManualGrantPreviewData": {
+        "additionalProperties": false,
+        "properties": {
+          "benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "current_daily_limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_days": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "duration_policy": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "planned_end": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "planned_start": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "term_kind": {
+            "type": "string"
+          },
+          "version_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "will_clear_daily_limit": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "plan_id",
+          "benefit_id",
+          "version_no",
+          "term_kind",
+          "duration_policy",
+          "effect",
+          "will_clear_daily_limit",
+          "current_daily_limit"
+        ],
+        "type": "object"
+      },
+      "AdminManualGrantPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_days": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "expected_benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "term_kind": {
+            "enum": [
+              "finite",
+              "permanent"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id",
+          "expected_benefit_id",
+          "term_kind"
+        ],
+        "type": "object"
+      },
+      "AdminManualGrantRevokeData": {
+        "additionalProperties": false,
+        "properties": {
+          "affected": {
+            "items": {
+              "$ref": "#/components/schemas/AdminRescheduleDiffItem"
+            },
+            "type": "array"
+          },
+          "entitlements": {
+            "$ref": "#/components/schemas/AdminUserEntitlementsData"
+          },
+          "grant_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "revocation_id": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revocation_id",
+          "grant_id",
+          "idempotent",
+          "affected",
+          "entitlements"
+        ],
+        "type": "object"
+      },
+      "AdminManualGrantRevokePreviewData": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "affected": {
+            "items": {
+              "$ref": "#/components/schemas/AdminRescheduleDiffItem"
+            },
+            "type": "array"
+          },
+          "benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "fallback_benefit_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "fallback_to_permanent_base": {
+            "type": "boolean"
+          },
+          "grant_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "previous_end": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "previous_start": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "removed_duration_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "retained_until": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "term_kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "plan_id",
+          "benefit_id",
+          "term_kind",
+          "action",
+          "previous_start",
+          "removed_duration_seconds",
+          "affected",
+          "fallback_to_permanent_base"
+        ],
+        "type": "object"
+      },
+      "AdminManualGrantRevokeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AdminMembershipSourceSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "end_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "grant_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "plan_code": {
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "plan_name": {
+            "type": "string"
+          },
+          "source_kind": {
+            "type": "string"
+          },
+          "start_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "term_kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "plan_id",
+          "plan_code",
+          "plan_name",
+          "benefit_id",
+          "source_kind",
+          "term_kind",
+          "effect",
+          "state"
+        ],
+        "type": "object"
+      },
       "AdminOAuthProvider": {
         "additionalProperties": false,
         "properties": {
@@ -9540,14 +10481,26 @@
             "format": "int64",
             "type": "integer"
           },
+          "benefit_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
           "claim_note": {
             "type": "string"
+          },
+          "confirmed_duration_days": {
+            "format": "int64",
+            "type": "integer"
           },
           "created_at": {
             "format": "date-time",
             "type": "string"
           },
           "duration": {
+            "type": "string"
+          },
+          "duration_policy": {
             "type": "string"
           },
           "expire_at": {
@@ -9588,6 +10541,10 @@
           },
           "rejection_reason": {
             "type": "string"
+          },
+          "sale_config_rev": {
+            "format": "int64",
+            "type": "integer"
           },
           "status": {
             "enum": [
@@ -9835,6 +10792,15 @@
           "created_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "current_benefit_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "current_benefit_version_no": {
+            "format": "int64",
+            "type": "integer"
           },
           "domain_free_monthly": {
             "format": "int64",
@@ -10621,6 +11587,43 @@
         },
         "type": "object"
       },
+      "AdminRescheduleDiffItem": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "grant_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "new_end": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "new_start": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "old_end": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "old_start": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "action",
+          "old_start"
+        ],
+        "type": "object"
+      },
       "AdminUser": {
         "additionalProperties": false,
         "properties": {
@@ -10647,6 +11650,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "effective_benefit_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
           "effective_plan_expires_at": {
             "format": "date-time",
             "nullable": true,
@@ -10660,6 +11668,16 @@
           "effective_plan_name": {
             "type": "string"
           },
+          "effective_segment_end": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "effective_timed_queue_end": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "email": {
             "format": "email",
             "type": "string"
@@ -10670,6 +11688,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "has_permanent_base": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uint64",
             "type": "integer"
@@ -10678,6 +11699,11 @@
             "type": "boolean"
           },
           "last_used_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "next_change_at": {
             "format": "date-time",
             "nullable": true,
             "type": "string"
@@ -10755,6 +11781,222 @@
           "enabled",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "AdminUserEntitlementGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "benefit_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "benefit_version_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "can_revoke": {
+            "type": "boolean"
+          },
+          "duration_days": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "duration_policy": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "effect": {
+            "type": "string"
+          },
+          "effective_tier": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "end_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "plan_code": {
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "plan_name": {
+            "type": "string"
+          },
+          "revoke_reason": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "source_kind": {
+            "type": "string"
+          },
+          "start_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "term_kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "plan_id",
+          "plan_code",
+          "plan_name",
+          "benefit_id",
+          "benefit_version_no",
+          "effective_tier",
+          "source_kind",
+          "source_id",
+          "term_kind",
+          "duration_policy",
+          "effect",
+          "state",
+          "granted_at",
+          "can_revoke"
+        ],
+        "type": "object"
+      },
+      "AdminUserEntitlementsData": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_plans": {
+            "items": {
+              "$ref": "#/components/schemas/AdminCandidatePlanBenefit"
+            },
+            "type": "array"
+          },
+          "daily_limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "email": {
+            "type": "string"
+          },
+          "entitlement_rev": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/AdminUserEntitlementGrant"
+            },
+            "type": "array"
+          },
+          "projection": {
+            "additionalProperties": false,
+            "properties": {
+              "as_of": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "benefit_id": {
+                "format": "uint64",
+                "nullable": true,
+                "type": "integer"
+              },
+              "benefit_version_no": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "effective_tier": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "grant_id": {
+                "format": "uint64",
+                "nullable": true,
+                "type": "integer"
+              },
+              "has_permanent_base": {
+                "type": "boolean"
+              },
+              "next_change_at": {
+                "format": "date-time",
+                "nullable": true,
+                "type": "string"
+              },
+              "plan_code": {
+                "type": "string"
+              },
+              "plan_id": {
+                "format": "uint64",
+                "nullable": true,
+                "type": "integer"
+              },
+              "plan_name": {
+                "type": "string"
+              },
+              "segment_end": {
+                "format": "date-time",
+                "nullable": true,
+                "type": "string"
+              },
+              "source_kind": {
+                "type": "string"
+              },
+              "source_summary": {
+                "items": {
+                  "$ref": "#/components/schemas/AdminMembershipSourceSummary"
+                },
+                "type": "array"
+              },
+              "timed_queue_end": {
+                "format": "date-time",
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "as_of",
+              "effective_tier",
+              "has_permanent_base",
+              "source_summary"
+            ],
+            "type": "object"
+          },
+          "user_id": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "daily_limit",
+          "entitlement_rev",
+          "projection",
+          "grants",
+          "candidate_plans"
         ],
         "type": "object"
       },
@@ -10863,6 +12105,11 @@
           },
           "actor_id": {
             "format": "uint64",
+            "type": "integer"
+          },
+          "benefit_id": {
+            "format": "uint64",
+            "nullable": true,
             "type": "integer"
           },
           "change_count": {
@@ -11677,6 +12924,106 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdminManualGrantCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminManualGrantCreateData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminManualGrantPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminManualGrantPreviewData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminManualGrantRevoke": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminManualGrantRevokeData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminManualGrantRevokePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminManualGrantRevokePreviewData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminOAuthProvider": {
         "additionalProperties": false,
         "properties": {
@@ -11939,6 +13286,31 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminUser"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminUserEntitlements": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminUserEntitlementsData"
           },
           "error": {
             "nullable": true,
@@ -12320,6 +13692,11 @@
           },
           "actor_id": {
             "format": "uint64",
+            "type": "integer"
+          },
+          "benefit_id": {
+            "format": "uint64",
+            "nullable": true,
             "type": "integer"
           },
           "changes": {

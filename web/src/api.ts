@@ -467,10 +467,15 @@ export type User = {
   onboarding_required?: boolean;
   onboarding_completed_at?: string;
   onboarding_skipped_at?: string;
-  // 生效会员只读，plan_* 保留直接指派，供管理表单编辑。
+  // 生效会员只读投影；账号资料 PATCH 严禁写入 plan_id / plan_expires_at。
   effective_plan_id?: number;
   effective_plan_name?: string;
   effective_plan_expires_at?: string;
+  effective_benefit_id?: number | null;
+  effective_segment_end?: string | null;
+  effective_timed_queue_end?: string | null;
+  has_permanent_base?: boolean;
+  next_change_at?: string | null;
   plan_id?: number;
   plan_name?: string;
   plan_expires_at?: string;
@@ -496,6 +501,8 @@ export type PlanDTO = {
   quota_json: string;
   duration_days: number;
   version?: number;
+  current_benefit_id?: number | null;
+  current_benefit_version_no?: number;
   created_at?: string;
   updated_at?: string;
 };
@@ -518,6 +525,166 @@ export type BillingOrderDTO = {
   claim_note?: string;
   user_email?: string;
   plan_name?: string;
+  benefit_id?: number | null;
+  confirmed_duration_days?: number;
+  duration_policy?: string;
+  sale_config_rev?: number;
+};
+
+export type AdminUserEntitlementGrantDTO = {
+  id: number;
+  plan_id: number;
+  plan_code: string;
+  plan_name: string;
+  benefit_id: number;
+  benefit_version_no: number;
+  effective_tier: number;
+  source_kind: 'order' | 'cdk_redemption' | 'donation_draw' | 'root_assignment' | OpenString;
+  source_id: string;
+  term_kind: 'finite' | 'permanent' | OpenString;
+  duration_days?: number | null;
+  duration_seconds?: number | null;
+  duration_policy: string;
+  effect: string;
+  state: 'running' | 'queued' | 'active_base' | 'elapsed' | 'cancelled' | 'truncated' | 'noop' | OpenString;
+  start_at?: string | null;
+  end_at?: string | null;
+  granted_at: string;
+  revoked_at?: string | null;
+  revoke_reason?: string;
+  can_revoke: boolean;
+};
+
+export type AdminCandidatePlanBenefitDTO = {
+  plan_id: number;
+  code: string;
+  name: string;
+  is_active: boolean;
+  benefit_id: number;
+  version_no: number;
+  effective_tier: number;
+  quota_json: string;
+  domain_free_monthly: number;
+  rental_discount_bps: number;
+};
+
+export type AdminMembershipSourceSummaryDTO = {
+  grant_id: number;
+  plan_id: number;
+  plan_code: string;
+  plan_name: string;
+  benefit_id: number;
+  source_kind: 'order' | 'cdk_redemption' | 'donation_draw' | 'root_assignment' | OpenString;
+  term_kind: 'finite' | 'permanent' | OpenString;
+  effect: 'scheduled' | 'permanent_base' | 'noop_covered_by_permanent' | OpenString;
+  state: 'running' | 'queued' | 'active_base' | 'elapsed' | 'cancelled' | 'truncated' | 'noop' | OpenString;
+  start_at?: string | null;
+  end_at?: string | null;
+};
+
+export type AdminUserEntitlementProjectionDTO = {
+  as_of: string;
+  plan_id?: number | null;
+  plan_code?: string;
+  plan_name?: string;
+  benefit_id?: number | null;
+  benefit_version_no?: number;
+  effective_tier: number;
+  grant_id?: number | null;
+  source_kind?: string;
+  segment_end?: string | null;
+  timed_queue_end?: string | null;
+  has_permanent_base: boolean;
+  next_change_at?: string | null;
+  source_summary?: AdminMembershipSourceSummaryDTO[];
+};
+
+export type AdminUserEntitlementsDTO = {
+  user_id: number;
+  email: string;
+  daily_limit: number;
+  entitlement_rev: number;
+  projection: AdminUserEntitlementProjectionDTO;
+  grants: AdminUserEntitlementGrantDTO[];
+  candidate_plans: AdminCandidatePlanBenefitDTO[];
+};
+
+export type AdminManualGrantPreviewInput = {
+  plan_id: number;
+  expected_benefit_id: number;
+  term_kind: 'finite' | 'permanent';
+  duration_days?: number;
+  expires_at?: string;
+};
+
+export type AdminManualGrantPreviewDTO = {
+  plan_id: number;
+  benefit_id: number;
+  version_no: number;
+  term_kind: string;
+  duration_days?: number | null;
+  duration_seconds?: number | null;
+  duration_policy: string;
+  effect: string;
+  planned_start?: string | null;
+  planned_end?: string | null;
+  will_clear_daily_limit: boolean;
+  current_daily_limit: number;
+};
+
+export type AdminManualGrantInput = AdminManualGrantPreviewInput & {
+  request_id: string;
+  reason?: string;
+};
+
+export type AdminManualGrantResultDTO = {
+  assignment_id: number;
+  grant_id: number;
+  plan_id: number;
+  benefit_id: number;
+  effect: string;
+  start_at?: string | null;
+  end_at?: string | null;
+  cleared_daily_limit: boolean;
+  idempotent: boolean;
+  entitlements: AdminUserEntitlementsDTO;
+};
+
+export type AdminRevokeAffectedSegmentDTO = {
+  grant_id: number;
+  action: string;
+  old_start: string;
+  old_end?: string | null;
+  new_start?: string | null;
+  new_end?: string | null;
+};
+
+export type AdminRevokePreviewDTO = {
+  grant_id: number;
+  plan_id: number;
+  benefit_id: number;
+  term_kind: string;
+  action: string;
+  previous_start: string;
+  previous_end?: string | null;
+  retained_until?: string | null;
+  removed_duration_seconds: number;
+  affected: AdminRevokeAffectedSegmentDTO[];
+  fallback_to_permanent_base: boolean;
+  fallback_benefit_id?: number | null;
+};
+
+export type AdminRevokeManualGrantInput = {
+  request_id: string;
+  reason: string;
+};
+
+export type AdminRevokeManualGrantResultDTO = {
+  revocation_id: number;
+  grant_id: number;
+  idempotent: boolean;
+  affected: AdminRevokeAffectedSegmentDTO[];
+  entitlements: AdminUserEntitlementsDTO;
 };
 
 export type CheckoutResultDTO = {

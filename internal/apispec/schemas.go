@@ -1063,6 +1063,17 @@ func Schemas() map[string]Schema {
 				"format":      "int64",
 				"description": "周期套餐有效期天数；0 表示永久。",
 			},
+			"current_benefit_id": Schema{
+				"type":        "integer",
+				"format":      "uint64",
+				"nullable":    true,
+				"description": "当前生效的不可变套餐权益版本 ID，供下单或发码时显式确认权益快照。",
+			},
+			"current_benefit_version_no": Schema{
+				"type":        "integer",
+				"format":      "int64",
+				"description": "当前不可变权益版本号。",
+			},
 			"created_at": stringSchema("date-time"),
 			"updated_at": stringSchema("date-time"),
 		}),
@@ -1070,12 +1081,16 @@ func Schemas() map[string]Schema {
 			"plans": arraySchema(schemaRef("Plan")),
 		}),
 		"BillingOrder": objectSchema([]string{"id", "order_no", "user_id", "plan_id", "duration", "amount_cents", "status", "provider", "provider_trade_no", "expire_at", "created_at"}, map[string]any{
-			"id":           integerSchema("uint64"),
-			"order_no":     stringSchema(""),
-			"user_id":      integerSchema("uint64"),
-			"plan_id":      integerSchema("uint64"),
-			"duration":     stringSchema(""),
-			"amount_cents": integerSchema("int64"),
+			"id":                      integerSchema("uint64"),
+			"order_no":                stringSchema(""),
+			"user_id":                 integerSchema("uint64"),
+			"plan_id":                 integerSchema("uint64"),
+			"benefit_id":              nullable(integerSchema("uint64")),
+			"confirmed_duration_days": integerSchema("int64"),
+			"duration_policy":         stringSchema(""),
+			"sale_config_rev":         integerSchema("int64"),
+			"duration":                stringSchema(""),
+			"amount_cents":            integerSchema("int64"),
 			"status": Schema{
 				"type":        "string",
 				"description": "pending / paid / expired / cancelled / manual_review。",
@@ -1101,7 +1116,8 @@ func Schemas() map[string]Schema {
 		"BillingOrderPage": pageSchema(schemaRef("BillingOrder")),
 		"CheckoutRequest": objectSchema([]string{"expected_cents"}, map[string]any{
 			"kind": Schema{"type": "string", "enum": []string{"plan", "topup"}}, "request_id": stringSchema(""), "expected_cents": integerSchema("int64"),
-			"plan_id": integerSchema("uint64"),
+			"plan_id":             integerSchema("uint64"),
+			"expected_benefit_id": integerSchema("uint64"),
 			"duration": Schema{
 				"type":        "string",
 				"description": "monthly / quarterly / yearly。",
@@ -1317,6 +1333,12 @@ func Schemas() map[string]Schema {
 			"ledgers":           arraySchema(Schema{"type": "object", "required": []string{"id", "domain_id"}, "properties": map[string]any{"id": integerSchema("uint64"), "domain_id": integerSchema("uint64")}, "additionalProperties": true}),
 			"history":           arraySchema(Schema{"type": "object", "additionalProperties": true}),
 			"machine_json":      Schema{"type": "string", "description": "奖池配置，缺省的 base_cents、base_api_calls 和 base_draws 按 0 计算。"},
+		}),
+		"DonateDrawRequest": objectSchema(nil, map[string]any{
+			"request_id": Schema{
+				"type":        "string",
+				"description": "可选的幂等请求号；相同 request_id 重放返回同一次抽奖结果而不重复扣次或发奖。",
+			},
 		}),
 		"DonateDrawData": objectSchema([]string{"prize_id", "prize_kind", "granted", "draws_available", "stage", "growth_days", "draw_id"}, map[string]any{
 			"prize_id":        stringSchema(""),

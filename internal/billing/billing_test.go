@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -40,6 +41,9 @@ func openTestDB(t *testing.T) *gorm.DB {
 	if err := database.AutoMigrate(
 		&models.User{}, &models.Plan{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
 		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{},
+		&models.PlanBenefitVersion{}, &models.CDKIssueSpec{}, &models.RootAssignment{},
+		&models.MembershipGrant{}, &models.MembershipSchedule{}, &models.MembershipRevocation{},
+		&models.SiteCalendar{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -72,20 +76,33 @@ func seedPlan(t *testing.T, database *gorm.DB, code string, monthly int64, activ
 	if err := database.Create(&plan).Error; err != nil {
 		t.Fatal(err)
 	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(database, &plan, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
 	return plan
 }
 
 func seedOrder(t *testing.T, database *gorm.DB, userID, planID uint, status string) models.Order {
 	t.Helper()
+	var plan models.Plan
+	if err := database.First(&plan, "id = ?", planID).Error; err != nil {
+		t.Fatal(err)
+	}
 	order := models.Order{
-		OrderNo:     fmt.Sprintf("JMTEST%d%d", planID, time.Now().UnixNano()),
-		UserID:      userID,
-		PlanID:      planID,
-		Duration:    models.OrderDurationMonthly,
-		AmountCents: 990,
-		Status:      status,
-		Provider:    models.PaymentProviderEpay,
-		ExpireAt:    time.Now().Add(30 * time.Minute),
+		Kind:                  "plan",
+		OrderNo:               fmt.Sprintf("JMTEST%d%d", planID, time.Now().UnixNano()),
+		UserID:                userID,
+		PlanID:                planID,
+		BenefitID:             plan.CurrentBenefitID,
+		ConfirmedDurationDays: DurationDays(models.OrderDurationMonthly),
+		DurationPolicy:        models.DurationPolicyCalendarDays,
+		SaleConfigRev:         plan.ConfigRev,
+		DisplayLabelAtSale:    OrderSubject(plan, models.OrderDurationMonthly),
+		Duration:              models.OrderDurationMonthly,
+		AmountCents:           990,
+		Status:                status,
+		Provider:              models.PaymentProviderEpay,
+		ExpireAt:              time.Now().Add(30 * time.Minute),
 	}
 	if status == models.OrderStatusManualReview {
 		order.Provider = models.PaymentProviderManual
@@ -168,11 +185,22 @@ func TestFulfillOrderIsIdempotentAndAssignsPlan(t *testing.T) {
 	if err := database.First(&fresh, user.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fresh.PlanID == nil || *fresh.PlanID != plan.ID {
-		t.Fatalf("user plan_id = %v, want %d", fresh.PlanID, plan.ID)
+	if fresh.PlanID != nil || fresh.PlanExpiresAt != nil {
+		t.Fatalf("legacy users.plan_id/plan_expires_at must not be written: %v / %v", fresh.PlanID, fresh.PlanExpiresAt)
 	}
-	if fresh.PlanExpiresAt == nil || time.Until(*fresh.PlanExpiresAt) < 29*24*time.Hour {
-		t.Fatalf("plan_expires_at = %v, want ~+30d", fresh.PlanExpiresAt)
+	activePlan, expiresAt, err := quota.MembershipAt(database, &fresh, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activePlan == nil || activePlan.ID != plan.ID {
+		t.Fatalf("membership plan = %v, want %d", activePlan, plan.ID)
+	}
+	if expiresAt == nil || time.Until(*expiresAt) < 29*24*time.Hour {
+		t.Fatalf("membership expires_at = %v, want ~+30d", expiresAt)
+	}
+	var grantCount int64
+	if err := database.Model(&models.MembershipGrant{}).Where("user_id = ? AND source_kind = ?", user.ID, models.EntitlementSourceOrder).Count(&grantCount).Error; err != nil || grantCount != 1 {
+		t.Fatalf("membership_grants = %d err=%v, want 1", grantCount, err)
 	}
 
 	var ledgerCount int64
@@ -185,7 +213,7 @@ func TestFulfillOrderIsIdempotentAndAssignsPlan(t *testing.T) {
 		t.Fatalf("ledger rows = %d, want 1", ledgerCount)
 	}
 
-	// 回调重放：幂等命中，不再入账。
+	// 回调重放：幂等命中，不再入账也不重复写权益。
 	_, status, err = FulfillOrder(database, order.OrderNo, "EXT-1")
 	if err != nil || status != FulfillAlready {
 		t.Fatalf("replay status=%v err=%v, want FulfillAlready/nil", status, err)
@@ -196,6 +224,9 @@ func TestFulfillOrderIsIdempotentAndAssignsPlan(t *testing.T) {
 	}
 	if ledgerCount != 1 {
 		t.Fatalf("ledger rows after replay = %d, want 1", ledgerCount)
+	}
+	if err := database.Model(&models.MembershipGrant{}).Where("user_id = ?", user.ID).Count(&grantCount).Error; err != nil || grantCount != 1 {
+		t.Fatalf("membership_grants after replay = %d err=%v, want 1", grantCount, err)
 	}
 }
 
@@ -221,8 +252,16 @@ func TestFulfillOrderSkipsExpiredOrder(t *testing.T) {
 	if err := database.First(&fresh, user.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fresh.PlanID != nil {
-		t.Fatalf("expired order must not assign plan, got plan %d", *fresh.PlanID)
+	activePlan, _, err := quota.MembershipAt(database, &fresh, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activePlan != nil {
+		t.Fatalf("expired order must not assign plan, got plan %d", activePlan.ID)
+	}
+	var grantCount int64
+	if err := database.Model(&models.MembershipGrant{}).Where("user_id = ?", user.ID).Count(&grantCount).Error; err != nil || grantCount != 0 {
+		t.Fatalf("expired order created grants = %d err=%v", grantCount, err)
 	}
 	var reloaded models.Order
 	if err := database.First(&reloaded, "order_no = ?", order.OrderNo).Error; err != nil {
@@ -255,8 +294,12 @@ func TestFulfillOrderRevivesExpiredWithinGrace(t *testing.T) {
 	if err := database.First(&buyer, user.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if buyer.PlanID == nil || *buyer.PlanID != plan.ID {
-		t.Fatalf("buyer plan_id = %v, want %d", buyer.PlanID, plan.ID)
+	activePlan, _, err := quota.MembershipAt(database, &buyer, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activePlan == nil || activePlan.ID != plan.ID {
+		t.Fatalf("buyer membership plan = %v, want %d", activePlan, plan.ID)
 	}
 	var ledgerCount int64
 	if err := database.Model(&models.CreditLedger{}).
@@ -321,39 +364,61 @@ func TestAssignUserPlanKeepsPermanentOnSamePlanRenewal(t *testing.T) {
 	database := openTestDB(t)
 	user := seedUser(t, database, "permanent@example.test")
 	plan := seedPlan(t, database, "pro", 2990, true)
-	// 永久指派：PlanID 相同、PlanExpiresAt=nil。
-	if err := database.Model(&models.User{}).Where("id = ?", user.ID).
-		Updates(map[string]interface{}{"plan_id": plan.ID, "plan_expires_at": nil}).Error; err != nil {
+	now := time.Now().UTC()
+	// 永久底座：经统一权益引擎写入 base 通道。
+	if err := database.Transaction(func(tx *gorm.DB) error {
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID:         user.ID,
+			PlanID:         plan.ID,
+			BenefitID:      *plan.CurrentBenefitID,
+			SourceKind:     models.EntitlementSourceRootAssignment,
+			SourceID:       "perm-pro-1",
+			TermKind:       models.EntitlementTermPermanent,
+			DurationPolicy: models.DurationPolicyPermanent,
+			GrantedAt:      now,
+		})
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 
 	order := seedOrder(t, database, user.ID, plan.ID, models.OrderStatusPending)
-	if _, status, err := FulfillOrder(database, order.OrderNo, "EXT-PERM"); err != nil || status != FulfillNew {
+	if _, status, err := FulfillOrderAt(database, order.OrderNo, "EXT-PERM", now); err != nil || status != FulfillNew {
 		t.Fatalf("fulfill status=%v err=%v", status, err)
 	}
-	var buyer models.User
-	if err := database.First(&buyer, user.ID).Error; err != nil {
+	activePlan, expiresAt, err := quota.MembershipAt(database, &user, now)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if buyer.PlanExpiresAt != nil {
-		t.Fatalf("plan_expires_at = %v, want nil (permanent preserved)", buyer.PlanExpiresAt)
+	if expiresAt != nil {
+		t.Fatalf("membership expires_at = %v, want nil (permanent preserved)", expiresAt)
 	}
-	if buyer.PlanID == nil || *buyer.PlanID != plan.ID {
-		t.Fatalf("plan_id = %v, want %d", buyer.PlanID, plan.ID)
+	if activePlan == nil || activePlan.ID != plan.ID {
+		t.Fatalf("membership plan = %v, want %d", activePlan, plan.ID)
 	}
 
-	// 跨档购买仍按现在起算（永久不阻止换档起算新周期）。
+	// 跨档购买高档仍立即生效并在高档到期后回落原永久底座。
 	other := seedPlan(t, database, "max", 9990, true)
 	orderUpgrade := seedOrder(t, database, user.ID, other.ID, models.OrderStatusPending)
-	if _, status, err := FulfillOrder(database, orderUpgrade.OrderNo, "EXT-UP"); err != nil || status != FulfillNew {
+	if _, status, err := FulfillOrderAt(database, orderUpgrade.OrderNo, "EXT-UP", now); err != nil || status != FulfillNew {
 		t.Fatalf("upgrade fulfill status=%v err=%v", status, err)
 	}
-	var upgraded models.User
-	if err := database.First(&upgraded, user.ID).Error; err != nil {
+	upgradedPlan, upgradedExp, err := quota.MembershipAt(database, &user, now)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if upgraded.PlanExpiresAt == nil || time.Until(*upgraded.PlanExpiresAt) < 29*24*time.Hour {
-		t.Fatalf("upgrade plan_expires_at = %v, want ~+30d", upgraded.PlanExpiresAt)
+	if upgradedPlan == nil || upgradedPlan.ID != other.ID {
+		t.Fatalf("upgrade plan = %v, want %d", upgradedPlan, other.ID)
+	}
+	if upgradedExp == nil || upgradedExp.Sub(now) < 29*24*time.Hour {
+		t.Fatalf("upgrade expires_at = %v, want ~+30d", upgradedExp)
+	}
+	fallbackPlan, fallbackExp, err := quota.MembershipAt(database, &user, upgradedExp.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallbackPlan == nil || fallbackPlan.ID != plan.ID || fallbackExp != nil {
+		t.Fatalf("fallback after max expiry = plan:%v exp:%v, want permanent pro", fallbackPlan, fallbackExp)
 	}
 }
 
@@ -414,39 +479,58 @@ func TestFulfillOrderRenewalExtendsUpgradeResets(t *testing.T) {
 	plus := seedPlan(t, database, "plus", 990, true)
 	pro := seedPlan(t, database, "pro", 2990, true)
 
-	// 同档续期：从当前到期日顺延。
-	renewBase := time.Now().Add(10 * 24 * time.Hour)
-	if err := database.Model(&models.User{}).Where("id = ?", user.ID).
-		Updates(map[string]interface{}{"plan_id": plus.ID, "plan_expires_at": renewBase}).Error; err != nil {
+	// 同档续期：从现有有效有限段尾部顺延排队。
+	now := time.Now().UTC()
+	tenDays := int64(10)
+	if err := database.Transaction(func(tx *gorm.DB) error {
+		_, err := quota.GrantEntitlement(tx, nil, quota.GrantRequest{
+			UserID:         user.ID,
+			PlanID:         plus.ID,
+			BenefitID:      *plus.CurrentBenefitID,
+			SourceKind:     models.EntitlementSourceRootAssignment,
+			SourceID:       "seed-plus-10d",
+			TermKind:       models.EntitlementTermFinite,
+			DurationDays:   &tenDays,
+			DurationPolicy: models.DurationPolicyCalendarDays,
+			GrantedAt:      now,
+		})
+		return err
+	}); err != nil {
 		t.Fatal(err)
+	}
+	_, renewBase, err := quota.MembershipAt(database, &user, now)
+	if err != nil || renewBase == nil {
+		t.Fatalf("seed membership = %v err=%v", renewBase, err)
 	}
 	order := seedOrder(t, database, user.ID, plus.ID, models.OrderStatusPending)
-	if _, status, err := FulfillOrder(database, order.OrderNo, "EXT-3"); err != nil || status != FulfillNew {
+	if _, status, err := FulfillOrderAt(database, order.OrderNo, "EXT-3", now); err != nil || status != FulfillNew {
 		t.Fatalf("renewal fulfill status=%v err=%v", status, err)
 	}
-	var renewed models.User
-	if err := database.First(&renewed, user.ID).Error; err != nil {
+	renewedPlan, renewedExp, err := quota.MembershipAt(database, &user, now)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if renewedPlan == nil || renewedPlan.ID != plus.ID {
+		t.Fatalf("renewal plan = %v, want %d", renewedPlan, plus.ID)
 	}
 	wantRenew := renewBase.Add(30 * 24 * time.Hour)
-	if renewed.PlanExpiresAt == nil || renewed.PlanExpiresAt.Sub(wantRenew) > time.Minute {
-		t.Fatalf("renewal expiry = %v, want ~%v", renewed.PlanExpiresAt, wantRenew)
+	if renewedExp == nil || renewedExp.Sub(wantRenew).Abs() > 2*time.Hour {
+		t.Fatalf("renewal expiry = %v, want ~%v", renewedExp, wantRenew)
 	}
 
-	// 升级：从现在起算，不继承旧档剩余时长。
+	// 升级：从现在起算独立高档周期，不吞并旧档排队时长。
 	orderUpgrade := seedOrder(t, database, user.ID, pro.ID, models.OrderStatusPending)
-	before := time.Now()
-	if _, status, err := FulfillOrder(database, orderUpgrade.OrderNo, "EXT-4"); err != nil || status != FulfillNew {
+	if _, status, err := FulfillOrderAt(database, orderUpgrade.OrderNo, "EXT-4", now); err != nil || status != FulfillNew {
 		t.Fatalf("upgrade fulfill status=%v err=%v", status, err)
 	}
-	var upgraded models.User
-	if err := database.First(&upgraded, user.ID).Error; err != nil {
+	upgradedPlan, upgradedExp, err := quota.MembershipAt(database, &user, now)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if upgraded.PlanID == nil || *upgraded.PlanID != pro.ID {
-		t.Fatalf("upgrade plan_id = %v, want %d", upgraded.PlanID, pro.ID)
+	if upgradedPlan == nil || upgradedPlan.ID != pro.ID {
+		t.Fatalf("upgrade plan = %v, want %d", upgradedPlan, pro.ID)
 	}
-	elapsed := upgraded.PlanExpiresAt.Sub(before)
+	elapsed := upgradedExp.Sub(now)
 	if elapsed < 29*24*time.Hour || elapsed > 31*24*time.Hour {
 		t.Fatalf("upgrade expiry delta = %v, want ~30d from now", elapsed)
 	}

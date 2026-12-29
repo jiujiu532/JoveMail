@@ -200,14 +200,17 @@ func TestEpayCallbackStrictlyRejectsUnsignedAndInvalidSignatures(t *testing.T) {
 	}
 
 	order := models.Order{
-		OrderNo:     "ORD-EPAY-STRICT-1",
-		ExpireAt:    time.Now().Add(billingOrderTTL),
-		UserID:      buyer.ID,
-		PlanID:      plan.ID,
-		Duration:    models.OrderDurationMonthly,
-		AmountCents: 990,
-		Status:      models.OrderStatusPending,
-		Provider:    models.PaymentProviderEpay,
+		OrderNo:               "ORD-EPAY-STRICT-1",
+		ExpireAt:              time.Now().Add(billingOrderTTL),
+		UserID:                buyer.ID,
+		PlanID:                plan.ID,
+		BenefitID:             plan.CurrentBenefitID,
+		ConfirmedDurationDays: 30,
+		DurationPolicy:        models.DurationPolicyCalendarDays,
+		Duration:              models.OrderDurationMonthly,
+		AmountCents:           990,
+		Status:                models.OrderStatusPending,
+		Provider:              models.PaymentProviderEpay,
 	}
 	if err := db.Create(&order).Error; err != nil {
 		t.Fatal(err)

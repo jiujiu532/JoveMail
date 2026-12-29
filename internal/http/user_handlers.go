@@ -81,7 +81,7 @@ func (h *Handler) listUsers(c *gin.Context) {
 	case "disabled":
 		db = db.Where("enabled = ?", false)
 	}
-	now := time.Now()
+	now := h.now()
 	plans, err := quota.LoadMembershipCatalog(h.DB)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, "failed to load membership plans")
@@ -89,8 +89,8 @@ func (h *Handler) listUsers(c *gin.Context) {
 	}
 	if filter := strings.TrimSpace(c.Query("plan_id")); filter != "" {
 		switch filter {
-		case "none": // 未人工指派，可持有其他来源的有效会员。
-			db = db.Where("plan_id IS NULL")
+		case "none": // 当前无生效人工授予，可持有其他来源的有效会员。
+			db = quota.FilterUsersWithoutManualAt(db, now)
 		case "free":
 			db = plans.FilterUsersAt(db, 0, now)
 		default:
@@ -322,14 +322,16 @@ type userPatchInput struct {
 	IsRoot   *bool   `json:"is_root"`
 	// Role 与 AdminPermissions 均采用 json.RawMessage，区分「键缺省」(len==0) 与显式传值（含 "" / null / []），
 	// 确保 PATCH /api/admin/users/:id 只要携带任一键即返回 400 零副作用。
-	AdminPermissions json.RawMessage       `json:"admin_permissions"`
-	Role             json.RawMessage       `json:"role"`
-	Enabled          *bool                 `json:"enabled"`
-	DailyLimit       *int64                `json:"daily_limit"`
-	TotalLimit       *int64                `json:"total_limit"`
-	PlanID           *uint                 `json:"plan_id"`
-	PlanExpiresAt    *string               `json:"plan_expires_at"`
-	QuotaOverrides   *[]quotaOverrideInput `json:"quota_overrides"`
+	AdminPermissions json.RawMessage `json:"admin_permissions"`
+	Role             json.RawMessage `json:"role"`
+	Enabled          *bool           `json:"enabled"`
+	DailyLimit       *int64          `json:"daily_limit"`
+	TotalLimit       *int64          `json:"total_limit"`
+	// PlanID 与 PlanExpiresAt 均采用 json.RawMessage，区分缺省与显式传值（含 0 / null / ""），
+	// 确保 PATCH /api/admin/users/:id 只要携带任一键即返回 400 零副作用。
+	PlanID         json.RawMessage       `json:"plan_id"`
+	PlanExpiresAt  json.RawMessage       `json:"plan_expires_at"`
+	QuotaOverrides *[]quotaOverrideInput `json:"quota_overrides"`
 }
 
 func (h *Handler) patchUser(c *gin.Context) {
@@ -382,61 +384,13 @@ func (h *Handler) patchUser(c *gin.Context) {
 		}
 		user.TotalLimit = *input.TotalLimit
 	}
-	planAssigned := false
-	planCleared := false
-	if input.PlanID != nil {
-		// 0 = 仅清空直接指派；非 0 必须是已存在的 plan。
-		if *input.PlanID == 0 {
-			user.PlanID = nil
-			user.PlanExpiresAt = nil
-			planAssigned = true
-			planCleared = true
-		} else {
-			var plan models.Plan
-			if err := h.DB.First(&plan, "id = ?", *input.PlanID).Error; err != nil {
-				fail(c, http.StatusBadRequest, "plan not found")
-				return
-			}
-			user.PlanID = &plan.ID
-			// 改派且本请求未显式给到期时间时清掉旧值：遗留的过去日期会让
-			// resolve 忽略过期指派，指派形同未指派
-			//（review F11/M-2）。nil = 永久指派，admin 手动改派的运营默认。
-			if input.PlanExpiresAt == nil {
-				user.PlanExpiresAt = nil
-			}
-			// 与 FulfillOrder.assignUserPlan 同口径：遗留建号默认 DailyLimit=1000
-			// 会把付费套餐的 api_call_daily 钳死在旧值（review F3），仅在该值
-			// 大于 0 时归零（0=不限交由 plan 接管；admin 显式设置过的值同样
-			// 让位给套餐基线，显式额度可用单维度覆盖表达）。
-			if user.DailyLimit > 0 {
-				user.DailyLimit = 0
-			}
-			planAssigned = true
-		}
-	}
-	// 本请求已显式清空套餐时忽略随带的到期时间：free 回退态没有到期语义，
-	// 避免落库出「无套餐但带过期时间」的无效状态。
-	if input.PlanExpiresAt != nil && !planCleared {
-		value := strings.TrimSpace(*input.PlanExpiresAt)
-		if value == "" {
-			user.PlanExpiresAt = nil
-		} else {
-			expires, err := parseRFC3339Time(value)
-			if err != nil {
-				fail(c, http.StatusBadRequest, "plan_expires_at must be RFC3339 or empty")
-				return
-			}
-			user.PlanExpiresAt = &expires
-		}
-		planAssigned = true
-	}
 	if err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if input.Enabled != nil && !*input.Enabled {
 			if _, err := remotepool.NewService(tx).RevokeForUser(user.ID, "user_disabled"); err != nil {
 				return err
 			}
 		}
-		// 只更新提交过的字段，停用不能顺带改写账号身份、套餐或任何使用计数。
+		// 只更新提交过的资料与配额旋钮，普通资料 PATCH 绝不触碰会员排期或隐式重置日限。
 		updates := map[string]any{}
 		if input.Nickname != nil {
 			updates["nickname"] = user.Nickname
@@ -444,17 +398,11 @@ func (h *Handler) patchUser(c *gin.Context) {
 		if input.Enabled != nil {
 			updates["enabled"] = user.Enabled
 		}
-		if input.DailyLimit != nil || (input.PlanID != nil && !planCleared) {
+		if input.DailyLimit != nil {
 			updates["daily_limit"] = user.DailyLimit
 		}
 		if input.TotalLimit != nil {
 			updates["total_limit"] = user.TotalLimit
-		}
-		if input.PlanID != nil {
-			updates["plan_id"] = user.PlanID
-		}
-		if planAssigned {
-			updates["plan_expires_at"] = user.PlanExpiresAt
 		}
 		if err := updateManagedUser(tx, user, previousRole, updates); err != nil {
 			return err
@@ -470,9 +418,6 @@ func (h *Handler) patchUser(c *gin.Context) {
 	}); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
-	}
-	if planAssigned {
-		h.audit("user.plan_assign", actor(c), user.Email, fmt.Sprintf("plan_id=%s expires_at=%s", planIDLabel(user.PlanID), planExpiresLabel(user.PlanExpiresAt)))
 	}
 	h.audit("user.patch", actor(c), user.Email, "")
 	var freshOverrides []models.UserQuotaOverride
@@ -756,18 +701,4 @@ func parseRFC3339Time(value string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("invalid RFC3339 timestamp %q", value)
 	}
 	return parsed.UTC(), nil
-}
-
-func planIDLabel(planID *uint) string {
-	if planID == nil {
-		return "free"
-	}
-	return fmt.Sprintf("%d", *planID)
-}
-
-func planExpiresLabel(expiresAt *time.Time) string {
-	if expiresAt == nil {
-		return ""
-	}
-	return expiresAt.UTC().Format(time.RFC3339)
 }

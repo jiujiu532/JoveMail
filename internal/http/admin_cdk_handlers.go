@@ -18,12 +18,13 @@ import (
 const cdkBatchMaxItems = 50
 
 type adminCDKCreateRequest struct {
-	Type      string          `json:"type"`
-	Payload   json.RawMessage `json:"payload"`
-	MaxUses   *int            `json:"max_uses"`
-	ExpiresAt string          `json:"expires_at"`
-	Batch     string          `json:"batch"`
-	Count     *int            `json:"count"`
+	Type              string          `json:"type"`
+	Payload           json.RawMessage `json:"payload"`
+	MaxUses           *int            `json:"max_uses"`
+	ExpiresAt         string          `json:"expires_at"`
+	Batch             string          `json:"batch"`
+	Count             *int            `json:"count"`
+	ExpectedBenefitID *uint           `json:"expected_benefit_id"`
 }
 
 type adminCDKDTO struct {
@@ -35,6 +36,8 @@ type adminCDKDTO struct {
 	MaxUses     int        `json:"max_uses"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Batch       string     `json:"batch,omitempty"`
+	IssueSpecID *uint      `json:"issue_spec_id,omitempty"`
+	BenefitID   *uint      `json:"benefit_id,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
@@ -71,20 +74,27 @@ func (h *Handler) createAdminCDKs(c *gin.Context) {
 		return
 	}
 	createdBy := admin.ID
-	items := make([]adminCDKCreatedDTO, 0, count)
-	for i := 0; i < count; i++ {
-		issued, err := cdk.Issue(h.DB, cdk.IssueSpec{
-			Type:      input.Type,
-			Payload:   input.Payload,
-			MaxUses:   *input.MaxUses,
-			ExpiresAt: expiresAt,
-			Batch:     input.Batch,
-			CreatedBy: &createdBy,
-		})
-		if err != nil {
-			fail(c, cdkIssueStatus(err), err.Error())
+	issuedBatch, _, err := cdk.IssueBatch(h.DB, cdk.BatchIssueSpec{
+		Type:              input.Type,
+		Payload:           input.Payload,
+		MaxUses:           *input.MaxUses,
+		Count:             count,
+		ExpiresAt:         expiresAt,
+		Batch:             input.Batch,
+		CreatedBy:         &createdBy,
+		ExpectedBenefitID: input.ExpectedBenefitID,
+		Now:               h.now(),
+	})
+	if err != nil {
+		if errors.Is(err, cdk.ErrBenefitChanged) {
+			failWithCode(c, http.StatusConflict, ErrorCodeVersionConflict, err.Error())
 			return
 		}
+		fail(c, cdkIssueStatus(err), err.Error())
+		return
+	}
+	items := make([]adminCDKCreatedDTO, 0, len(issuedBatch))
+	for _, issued := range issuedBatch {
 		h.audit("cdk.create", admin.Email, issued.Row.CodePrefix, "")
 		items = append(items, adminCDKCreatedDTO{
 			adminCDKDTO: adminCDKToDTO(issued.Row),
@@ -170,6 +180,8 @@ func adminCDKToDTO(row models.CDK) adminCDKDTO {
 		MaxUses:     row.MaxUses,
 		ExpiresAt:   row.ExpiresAt,
 		Batch:       row.Batch,
+		IssueSpecID: row.IssueSpecID,
+		BenefitID:   row.BenefitID,
 		CreatedAt:   row.CreatedAt,
 	}
 }
@@ -177,6 +189,12 @@ func adminCDKToDTO(row models.CDK) adminCDKDTO {
 func cdkIssueStatus(err error) int {
 	if err == nil {
 		return http.StatusCreated
+	}
+	if errors.Is(err, cdk.ErrBenefitChanged) {
+		return http.StatusConflict
+	}
+	if errors.Is(err, cdk.ErrFreePlanNotAllowed) {
+		return http.StatusBadRequest
 	}
 	msg := strings.ToLower(err.Error())
 	switch {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -4868,9 +4869,113 @@ func (noopMailer) Send(context.Context, mailer.Settings, mailer.Message) error {
 	return nil
 }
 
+var (
+	httpTestDBTemplateOnce  sync.Once
+	httpTestDBTemplateBytes []byte
+	httpTestDBTemplateErr   error
+)
+
+// loadHTTPTestDBTemplate 在测试进程内仅执行一次完整 AutoMigrate 与 post-ensurer，
+// 后续每个测试用例复制完全一致的空库快照到各自独立临时文件，保持 100% 用例隔离并大幅降低 -race 下纯 Go SQLite DDL 开销。
+func loadHTTPTestDBTemplate() ([]byte, error) {
+	httpTestDBTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "jovemail-httptest-tpl-*")
+		if err != nil {
+			httpTestDBTemplateErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+
+		tplPath := filepath.Join(dir, "template.db")
+		db, err := gorm.Open(sqlite.Open(tplPath+"?_pragma=journal_mode(DELETE)&_pragma=synchronous(OFF)"), &gorm.Config{})
+		if err != nil {
+			httpTestDBTemplateErr = err
+			return
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			httpTestDBTemplateErr = err
+			return
+		}
+		sqlDB.SetMaxOpenConns(1)
+		if err := db.AutoMigrate(
+			&models.User{}, &models.PurchaseConsent{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{},
+			&models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{},
+			&models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{},
+			&models.ExtractorRule{}, &models.ExtractionResult{},
+			&models.ShareLink{}, &models.ShareLinkAccessLog{},
+			&models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{},
+			&models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{},
+			&models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{},
+			&models.FeedbackTicket{}, &models.FeedbackMessage{},
+			&models.AuditLog{}, &models.SystemQuotaSettings{}, &models.SystemMailPlaneSettings{}, &models.LoginSettings{},
+			&models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{},
+			&models.RemoteMessageTombstone{},
+			&models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{},
+			&models.RemoteConnectionTagJoin{}, &models.RemoteAlias{},
+			&models.RemoteRefreshJob{}, &models.RemoteRefreshLog{},
+			&models.RemoteImportJob{}, &models.RemoteImportLog{},
+			&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
+			&models.Plan{}, &models.PlanBenefitVersion{}, &models.UserQuotaOverride{}, &models.Order{}, &models.CreditLedger{},
+			&models.CDKIssueSpec{}, &models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.SystemBillingSettings{},
+			&models.RootAssignment{}, &models.MembershipGrant{}, &models.MembershipSchedule{}, &models.MembershipRevocation{},
+			&models.InboundSpoolItem{}, &models.DeliveryEvidence{},
+			&models.BatchTask{}, &models.BatchRound{}, &models.BatchTarget{}, &models.BatchCorrection{},
+			&models.DonateDomainLedger{}, &models.DonateDomainDraw{}, &models.DonateRewardGrant{}, &models.DonateRewardSettings{},
+			&models.PlanConfigHistory{}, &models.SettingsConfigHistory{},
+			&models.SiteCalendar{}, &models.CalendarJobRun{},
+		); err != nil {
+			_ = sqlDB.Close()
+			httpTestDBTemplateErr = err
+			return
+		}
+		// HTTP 测试库与生产 schema 对齐：唯一索引必须经 post-ensurer 安装
+		//（AutoMigrate 只建同名非唯一索引）。
+		if err := jovedb.EnsureRemoteSafetySchema(db); err != nil {
+			_ = sqlDB.Close()
+			httpTestDBTemplateErr = err
+			return
+		}
+		if err := jovedb.EnsureRemotePoolSchema(db); err != nil {
+			_ = sqlDB.Close()
+			httpTestDBTemplateErr = err
+			return
+		}
+		if err := jovedb.EnsureEntitlementSchema(db); err != nil {
+			_ = sqlDB.Close()
+			httpTestDBTemplateErr = err
+			return
+		}
+		if err := jovedb.EnsureDonatePoolSchema(db); err != nil {
+			_ = sqlDB.Close()
+			httpTestDBTemplateErr = err
+			return
+		}
+		if err := sqlDB.Close(); err != nil {
+			httpTestDBTemplateErr = err
+			return
+		}
+		data, err := os.ReadFile(tplPath)
+		if err != nil {
+			httpTestDBTemplateErr = err
+			return
+		}
+		httpTestDBTemplateBytes = data
+	})
+	return httpTestDBTemplateBytes, httpTestDBTemplateErr
+}
+
 func httpTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	tpl, err := loadHTTPTestDBTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "http-test.db")
+	if err := os.WriteFile(dbPath, tpl, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=journal_mode(MEMORY)&_pragma=synchronous(OFF)"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4879,45 +4984,9 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(
-		&models.User{}, &models.PurchaseConsent{}, &models.PendingRegistration{}, &models.RegistrationCaptcha{},
-		&models.OAuthIdentity{}, &models.OAuthProviderSetting{}, &models.Domain{}, &models.Mailbox{},
-		&models.Message{}, &models.MessageAttachment{}, &models.MessageDailyStat{},
-		&models.ExtractorRule{}, &models.ExtractionResult{},
-		&models.ShareLink{}, &models.ShareLinkAccessLog{},
-		&models.WebhookEndpoint{}, &models.WebhookDelivery{}, &models.EmailDelivery{},
-		&models.APIKey{}, &models.SessionToken{}, &models.APIUsageLog{},
-		&models.Notification{}, &models.Announcement{}, &models.AnnouncementRead{},
-		&models.FeedbackTicket{}, &models.FeedbackMessage{},
-		&models.AuditLog{}, &models.SystemQuotaSettings{}, &models.SystemMailPlaneSettings{}, &models.LoginSettings{},
-		&models.RemotePool{}, &models.RemoteConnection{}, &models.RemotePoolAssignment{},
-		&models.RemoteMessageTombstone{},
-		&models.RemoteConnectionGroup{}, &models.RemoteConnectionTag{},
-		&models.RemoteConnectionTagJoin{}, &models.RemoteAlias{},
-		&models.RemoteRefreshJob{}, &models.RemoteRefreshLog{},
-		&models.RemoteImportJob{}, &models.RemoteImportLog{},
-		&models.DNSProviderAccount{}, &models.DNSChangeSet{}, &models.DNSChangeOperation{},
-		&models.Plan{}, &models.UserQuotaOverride{}, &models.Order{}, &models.CreditLedger{},
-		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.SystemBillingSettings{},
-		&models.InboundSpoolItem{}, &models.DeliveryEvidence{},
-		&models.BatchTask{}, &models.BatchRound{}, &models.BatchTarget{}, &models.BatchCorrection{},
-		&models.DonateDomainLedger{}, &models.DonateDomainDraw{}, &models.DonateRewardGrant{}, &models.DonateRewardSettings{},
-		&models.PlanConfigHistory{}, &models.SettingsConfigHistory{},
-		&models.SiteCalendar{}, &models.CalendarJobRun{},
-	); err != nil {
-		t.Fatal(err)
-	}
-	// HTTP 测试库与生产 schema 对齐：唯一索引必须经 post-ensurer 安装
-	//（AutoMigrate 只建同名非唯一索引）。
-	if err := jovedb.EnsureRemoteSafetySchema(db); err != nil {
-		t.Fatal(err)
-	}
-	if err := jovedb.EnsureRemotePoolSchema(db); err != nil {
-		t.Fatal(err)
-	}
-	if err := jovedb.EnsureDonatePoolSchema(db); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() {
+		_ = sqlDB.Close()
+	})
 	return db
 }
 

@@ -69,7 +69,7 @@ func RentInventoryAt(tx *gorm.DB, in RentalOrder, asOf time.Time, assign func(ti
 	if _, err := quota.CheckPurchase(tx, user, quota.PlaneAdvancedSite, int64(in.Count), asOf); err != nil {
 		return nil, err
 	}
-	quote, err := QuoteRental(tx, in.UserID, in.Family, in.Count)
+	quote, err := QuoteRentalAt(tx, in.UserID, in.Family, in.Count, asOf)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func RentInventoryAt(tx *gorm.DB, in RentalOrder, asOf time.Time, assign func(ti
 	}
 	ids := make([]uint, len(rows))
 	for i, row := range rows {
-		if row.ID == 0 || row.UserID != in.UserID || !row.IsActive() {
+		if row.ID == 0 || row.UserID != in.UserID || !row.IsActiveAt(row.AssignedAt) || !row.ExpiresAt.After(asOf) {
 			return nil, ErrUnconfirmed
 		}
 		ids[i] = row.ID

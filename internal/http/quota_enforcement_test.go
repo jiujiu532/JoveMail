@@ -24,7 +24,41 @@ func quotaSeedPlan(t *testing.T, db *gorm.DB, code, quotaJSON string) models.Pla
 	if err := db.Create(&plan).Error; err != nil {
 		t.Fatal(err)
 	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(db, &plan, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
 	return plan
+}
+
+func grantHTTPTestMembership(t *testing.T, db *gorm.DB, userID uint, plan models.Plan, sourceKind, sourceID string, days int64, at time.Time) quota.GrantResult {
+	t.Helper()
+	if plan.CurrentBenefitID == nil || *plan.CurrentBenefitID == 0 {
+		if _, err := quota.CreateInitialPlanBenefitVersion(db, &plan, 0, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var res quota.GrantResult
+	var err error
+	if days <= 0 {
+		res, err = quota.GrantEntitlement(db, nil, quota.GrantRequest{
+			UserID: userID, PlanID: plan.ID, BenefitID: *plan.CurrentBenefitID,
+			SourceKind: sourceKind, SourceID: sourceID,
+			TermKind: models.EntitlementTermPermanent, DurationPolicy: models.DurationPolicyPermanent,
+			GrantedAt: at,
+		})
+	} else {
+		d := days
+		res, err = quota.GrantEntitlement(db, nil, quota.GrantRequest{
+			UserID: userID, PlanID: plan.ID, BenefitID: *plan.CurrentBenefitID,
+			SourceKind: sourceKind, SourceID: sourceID,
+			TermKind: models.EntitlementTermFinite, DurationDays: &d, DurationPolicy: models.DurationPolicyCalendarDays,
+			GrantedAt: at,
+		})
+	}
+	if err != nil {
+		t.Fatalf("grantHTTPTestMembership(%s/%s): %v", sourceKind, sourceID, err)
+	}
+	return res
 }
 
 func quotaEnforcementUser(t *testing.T, db *gorm.DB, email string, plan *models.Plan, role string) models.User {
@@ -53,14 +87,11 @@ func quotaEnforcementUser(t *testing.T, db *gorm.DB, email string, plan *models.
 		Role:         role,
 		Enabled:      true,
 	}
-	if plan != nil {
-		planID := plan.ID
-		expires := time.Now().Add(24 * time.Hour).UTC()
-		user.PlanID = &planID
-		user.PlanExpiresAt = &expires
-	}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
+	}
+	if plan != nil && plan.Code != models.PlanCodeFree {
+		grantHTTPTestMembership(t, db, user.ID, *plan, models.EntitlementSourceRootAssignment, "qtest-"+email, 1, time.Now().UTC())
 	}
 	return user
 }
@@ -92,7 +123,7 @@ func assertQuotaExhausted(t *testing.T, resp *httptest.ResponseRecorder, dimensi
 
 func TestMailboxTotalQuotaBlocksGenerateEmailButAllowsReuse(t *testing.T) {
 	db := httpTestDB(t)
-	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":1,"api_call_daily":0,"public_mailbox_daily":0}`)
+	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"mailboxes_total":1,"api_call_daily":0}`)
 	owner := quotaEnforcementUser(t, db, "mailbox-cap@example.com", &plan, models.UserRoleUser)
 	domain := models.Domain{Domain: "mailbox-cap.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
 	if err := db.Create(&domain).Error; err != nil {
@@ -407,7 +438,7 @@ func TestAPIKeyRequestsConsumeUserMonthlyBucket(t *testing.T) {
 // generate-email 照常 201 创建邮箱（响应不含 share 字段），不再整体 429。
 func TestShareQuotaExhaustedGenerateEmailDegrades(t *testing.T) {
 	db := httpTestDB(t)
-	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"share_links":1,"mailboxes_total":0,"api_call_daily":0,"public_mailbox_daily":0}`)
+	plan := quotaSeedPlan(t, db, models.PlanCodeFree, `{"share_links":1,"mailboxes_total":0,"api_call_daily":0}`)
 	owner := quotaEnforcementUser(t, db, "share-degrade@example.com", &plan, models.UserRoleUser)
 	domain := models.Domain{Domain: "share-degrade.test", Mode: models.DomainModePrivate, OwnerID: &owner.ID, Active: true, MXVerified: true}
 	if err := db.Create(&domain).Error; err != nil {

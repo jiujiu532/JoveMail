@@ -49,6 +49,8 @@ export const queryKeys = {
     domainHealth: (page: number, perPage: number, search: string, filters: object) => ['admin-domain-health', page, perPage, search, filters] as const,
     quotaAlertsRoot: ['admin-quota-alerts'] as const,
     quotaAlerts: (page: number, perPage: number) => ['admin-quota-alerts', page, perPage] as const,
+    userEntitlementsRoot: ['admin-user-entitlements'] as const,
+    userEntitlements: (userId: number) => ['admin-user-entitlements', userId] as const,
     plansRoot: ['admin-plans'] as const,
     cdksRoot: ['admin-cdks'] as const,
     cdks: (type: string, status: string, page: number, perPage: number) => ['admin-cdks', type, status, page, perPage] as const,

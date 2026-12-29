@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CheckCircle, ChevronDown, ChevronRight, KeyRound, Pencil, Save, Search, SearchX, Trash2, UserCog, Users } from 'lucide-react';
+import { Award, Ban, CheckCircle, ChevronDown, ChevronRight, KeyRound, Pencil, Save, Search, SearchX, Trash2, UserCog, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import type { APIKey, PaginatedResponse, PlanDTO, SystemQuotaSettings, User } from '../api';
 import { api, patchJSON, postJSON } from '../api';
@@ -17,6 +17,7 @@ import type { DataTableColumn } from '../components/shared';
 import { Switch } from '../components/ui';
 import { AdminPermissionsDialog } from '../features/admin/components/AdminPermissionsDialog';
 import { SiteTimezoneReadonlyCard } from '../features/admin/components/SiteTimezoneReadonlyCard';
+import { UserEntitlementsDialog } from '../features/admin/components/UserEntitlementsDialog';
 import { isSiteRoot } from '../features/admin/permissions';
 import { CreateUserDialog } from './CreateUserDialog';
 import { EditUserDialog } from './EditUserDialog';
@@ -46,6 +47,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const root = isSiteRoot(currentUser);
   const [grantTarget, setGrantTarget] = useState<User | null>(null);
+  const [entitlementsTarget, setEntitlementsTarget] = useState<User | null>(null);
   const publicDomainLimitId = useId();
   const storageWarnPercentId = useId();
   const storageWarnMessageId = useId();
@@ -156,6 +158,10 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     if (!grantTarget) return null;
     return visibleUsers.find((item) => item.id === grantTarget.id) ?? grantTarget;
   }, [grantTarget, visibleUsers]);
+  const latestEntitlementsTarget = useMemo(() => {
+    if (!entitlementsTarget) return null;
+    return visibleUsers.find((item) => item.id === entitlementsTarget.id) ?? entitlementsTarget;
+  }, [entitlementsTarget, visibleUsers]);
 
   const reloadGrantTarget = async (): Promise<User | null> => {
     if (!grantTarget) return null;
@@ -572,7 +578,11 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                   user.is_root ? (isZh ? '站长 Root' : 'Root') : roleText(user.role, text),
                   <div className="users-plan-cell" key="plan">
                     <span className="badge">{user.effective_plan_name || (user.effective_plan_id == null ? text.users.planFreeBadge : `#${user.effective_plan_id}`)}</span>
-                    {user.effective_plan_expires_at && <small>{planExpiryLabel(user.effective_plan_expires_at, text)}</small>}
+                    {(user.effective_segment_end || user.effective_plan_expires_at)
+                      ? <small>{planExpiryLabel((user.effective_segment_end || user.effective_plan_expires_at)!, text)}</small>
+                      : user.has_permanent_base
+                        ? <small>{isZh ? '永久底座' : 'Permanent'}</small>
+                        : null}
                   </div>,
                   boolBadge(user.enabled),
                   <b>{user.domain_mailbox_today ?? '—'}</b>,
@@ -584,6 +594,9 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                     {root && !protectedAccount && <>
                       <button className="btn-ghost" onClick={() => setGrantTarget(user)}>
                         <UserCog size={14} />{isZh ? '管理权限' : 'Permissions'}
+                      </button>
+                      <button className="btn-ghost" onClick={() => setEntitlementsTarget(user)}>
+                        <Award size={14} />{isZh ? '会员权益' : 'Entitlements'}
                       </button>
                       <button className="btn-ghost" onClick={() => setEditingUser(user)}>
                         <Pencil size={14} />{text.users.edit}
@@ -667,12 +680,27 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
         />
       )}
 
+      {root && latestEntitlementsTarget && (
+        <UserEntitlementsDialog
+          key={`entitlements-${currentUser.id}-${latestEntitlementsTarget.id}`}
+          actor={currentUser}
+          target={latestEntitlementsTarget}
+          onClose={() => setEntitlementsTarget(null)}
+          onMutated={invalidateUserViews}
+        />
+      )}
+
       {root && editingUser && (
         <EditUserDialog
           currentUser={currentUser}
           user={editingUser}
           isPending={updateUser.isPending}
           onClose={() => setEditingUser(null)}
+          onManageEntitlements={() => {
+            const target = editingUser;
+            setEditingUser(null);
+            setEntitlementsTarget(target);
+          }}
           onSubmit={(nextForm, origin) => {
             userFeedbackOriginRef.current = origin;
             updateUser.mutate({ user: editingUser, form: nextForm });

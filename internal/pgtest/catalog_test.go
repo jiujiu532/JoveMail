@@ -17,6 +17,7 @@ import (
 	httpapi "jovemail/internal/http"
 	"jovemail/internal/localday"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 
 	"gorm.io/gorm"
 )
@@ -46,7 +47,12 @@ func TestPostgresDomainCatalogBatch(t *testing.T) {
 				PoolOrigin: models.PoolOriginSite, Active: true, MXVerified: true}
 			requirePG(t, db.Create(&d).Error)
 			requirePG(t, db.Create(&models.SystemBillingSettings{ID: 1, DomainUnitCents: 25}).Error)
-			requirePG(t, db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Update("domain_free_monthly", 1).Error)
+			var freePlan models.Plan
+			requirePG(t, db.First(&freePlan, "code = ?", models.PlanCodeFree).Error)
+			requirePG(t, db.Model(&freePlan).Update("domain_free_monthly", 1).Error)
+			freePlan.DomainFreeMonthly = 1
+			_, _, benefitErr := quota.PublishPlanBenefitVersionIfChanged(db, &freePlan, 0, time.Now().UTC())
+			requirePG(t, benefitErr)
 			requirePG(t, db.Create(&models.CreditLedger{UserID: buyer.ID, DeltaCents: 100, Reason: models.CreditReasonManualAdjust, RefID: "fixture"}).Error)
 			const chosen = "chosen@pool.test"
 			if tc.status == http.StatusCreated {

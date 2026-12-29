@@ -60,6 +60,10 @@ func Run(ctx context.Context) error {
 	if err := db.AutoMigrate(database); err != nil {
 		return fmt.Errorf("database migration failed: %w", err)
 	}
+	// Q57：禁止自动迁移或静默丢弃旧版会员/订单/CDK 数据；检测到不受支持的旧权益引用时 fail-closed 停止启动。
+	if err := db.CheckLegacyEntitlementCompatibility(database); err != nil {
+		return fmt.Errorf("legacy entitlement compatibility check failed: %w", err)
+	}
 	// 单站单 HTTP 进程重启后，旧刷新与导入作业没有可重放的目标清单，保留已有进度并明确结束。
 	startupAt := time.Now()
 	if err := jobs.CloseInterruptedRefreshes(database, startupAt); err != nil {

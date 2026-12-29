@@ -102,17 +102,16 @@ func TestT08_1_MigrationToUTCHostAndCrossTimezoneReset(t *testing.T) {
 	if err := db.Create(&root).Error; err != nil {
 		t.Fatal(err)
 	}
-	plan := quotaSeedPlan(t, db, "t08_strict", `{"api_call_daily":4,"api_call_monthly":10,"domain_mailbox_monthly":3}`)
-	planID := plan.ID
-	planExp := beforeMidnight.Add(30 * 24 * time.Hour)
+	plan := quotaSeedPlan(t, db, "t08_strict", `{"api_call_daily":4,"api_call_monthly":10}`)
 	user := models.User{
 		Email: "t08-user@example.test", PasswordHash: hash,
 		Role: models.UserRoleUser, Enabled: true, EmailVerified: true,
-		PlanID: &planID, PlanExpiresAt: &planExp, DailyLimit: 100,
+		DailyLimit: 100,
 	}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
+	grantHTTPTestMembership(t, db, user.ID, plan, models.EntitlementSourceRootAssignment, "t08-strict-user", 30, beforeMidnight)
 	dom := models.Domain{
 		Domain: "t08-cal.test", Mode: models.DomainModePrivate, OwnerID: &user.ID,
 		Active: true, MXVerified: true,
@@ -452,17 +451,16 @@ func TestT08_2_CrossMonthLateSettlementWithSQLiteMixedOffsets(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := quotaSeedPlan(t, db, "t08_late_settle", `{"api_call_daily":1,"api_call_monthly":2}`)
-	planID := plan.ID
-	planExp := marchLate.Add(60 * 24 * time.Hour)
 	hash, _ := auth.HashSecret("password123")
 	user := models.User{
 		Email: "late-settle@example.test", PasswordHash: hash,
 		Role: models.UserRoleUser, Enabled: true, EmailVerified: true,
-		PlanID: &planID, PlanExpiresAt: &planExp, DailyLimit: 100,
+		DailyLimit: 100,
 	}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
+	grantHTTPTestMembership(t, db, user.ID, plan, models.EntitlementSourceCDKRedemption, "t08-late-user", 60, marchLate.Add(-time.Hour))
 	if err := db.Create(&models.CreditLedger{
 		UserID: user.ID, DeltaCents: 500, Reason: models.CreditReasonManualAdjust, RefID: "t08-seed-credit",
 	}).Error; err != nil {
@@ -493,11 +491,12 @@ func TestT08_2_CrossMonthLateSettlementWithSQLiteMixedOffsets(t *testing.T) {
 	planUser := models.User{
 		Email: "late-plan@example.test", PasswordHash: hash,
 		Role: models.UserRoleUser, Enabled: true, EmailVerified: true,
-		PlanID: &planID, PlanExpiresAt: &planExp, DailyLimit: 100,
+		DailyLimit: 100,
 	}
 	if err := db.Create(&planUser).Error; err != nil {
 		t.Fatal(err)
 	}
+	grantHTTPTestMembership(t, db, planUser.ID, plan, models.EntitlementSourceCDKRedemption, "t08-late-planuser", 60, marchLate.Add(-time.Hour))
 	planKey, _, err := keySvc.CreateScoped(planUser.ID, "late-plan-key", 10, 0, nil, models.APIKeyScope{
 		AllResources: true, Operations: []string{"listEmails"},
 	})
@@ -674,11 +673,11 @@ func TestT08_2_CrossMonthLateSettlementWithSQLiteMixedOffsets(t *testing.T) {
 	nullUser := models.User{
 		Email: "null-month@example.test", PasswordHash: hash,
 		Role: models.UserRoleUser, Enabled: true, EmailVerified: true,
-		PlanID: &planID, PlanExpiresAt: &planExp,
 	}
 	if err := db.Create(&nullUser).Error; err != nil {
 		t.Fatal(err)
 	}
+	grantHTTPTestMembership(t, db, nullUser.ID, plan, models.EntitlementSourceCDKRedemption, "t08-null-month", 60, marchLate.Add(-time.Hour))
 	nullKey, _, err := keySvc.CreateScoped(nullUser.ID, "null-month-key", 10, 0, nil, models.APIKeyScope{
 		AllResources: true, Operations: []string{"listEmails"},
 	})
@@ -822,16 +821,14 @@ func TestT08_2_DSTTransitionsAndAbsoluteDurations(t *testing.T) {
 
 		hash, _ := auth.HashSecret("password123")
 		plan := quotaSeedPlan(t, db, "havana_plan", `{"api_call_daily":1}`)
-		planID := plan.ID
-		planExp := beforeJump.Add(30 * 24 * time.Hour)
 		u := models.User{
 			Email: "havana@example.test", PasswordHash: hash,
 			Role: models.UserRoleAdmin, IsRoot: true, Enabled: true, EmailVerified: true,
-			PlanID: &planID, PlanExpiresAt: &planExp,
 		}
 		if err := db.Create(&u).Error; err != nil {
 			t.Fatal(err)
 		}
+		grantHTTPTestMembership(t, db, u.ID, plan, models.EntitlementSourceRootAssignment, "t08-havana-user", 30, beforeJump.Add(-time.Hour))
 
 		_, router := t08CalendarRouter(t, db, havana, clock)
 		headers := quotaLogin(t, router, u.Email)

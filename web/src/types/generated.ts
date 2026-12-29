@@ -667,7 +667,7 @@ export interface paths {
         put?: never;
         /**
          * 抽取捐域奖励
-         * @description 消耗本人一次抽奖次数，按本站当前奖池抽取，退池后仍可使用剩余次数。
+         * @description 消耗本人一次抽奖次数，按本站当前奖池抽取，退池后仍可使用剩余次数。可选携带 request_id 实现网络超时后的幂等重放。
          */
         post: operations["donateRewardDraw"];
         delete?: never;
@@ -2771,11 +2771,16 @@ export interface components {
         BillingOrder: {
             /** Format: int64 */
             amount_cents: number;
+            /** Format: uint64 */
+            benefit_id?: number | null;
             /** @description 人工核销申请时用户提交的付款凭证备注；未申请核销时为空串。 */
             claim_note?: string;
+            /** Format: int64 */
+            confirmed_duration_days?: number;
             /** Format: date-time */
             created_at: string;
             duration: string;
+            duration_policy?: string;
             /** Format: date-time */
             expire_at: string;
             /** Format: uint64 */
@@ -2789,6 +2794,8 @@ export interface components {
             plan_name?: string;
             provider: string;
             provider_trade_no: string;
+            /** Format: int64 */
+            sale_config_rev?: number;
             /** @description pending / paid / expired / cancelled / manual_review。 */
             status: string;
             /** @description 管理员订单列表附带的下单用户邮箱；用户本人列表不返回。 */
@@ -2966,6 +2973,8 @@ export interface components {
         CheckoutRequest: {
             /** @description monthly / quarterly / yearly。 */
             duration?: string;
+            /** Format: uint64 */
+            expected_benefit_id?: number;
             /** Format: int64 */
             expected_cents: number;
             /** @enum {string} */
@@ -3085,6 +3094,10 @@ export interface components {
             prize_id: string;
             prize_kind: string;
             stage: string;
+        };
+        DonateDrawRequest: {
+            /** @description 可选的幂等请求号；相同 request_id 重放返回同一次抽奖结果而不重复扣次或发奖。 */
+            request_id?: string;
         };
         DonateRewardsMeData: {
             account?: components["schemas"]["DonationAccount"];
@@ -4511,6 +4524,16 @@ export interface components {
             code: string;
             /** Format: date-time */
             created_at?: string;
+            /**
+             * Format: uint64
+             * @description 当前生效的不可变套餐权益版本 ID，供下单或发码时显式确认权益快照。
+             */
+            current_benefit_id?: number | null;
+            /**
+             * Format: int64
+             * @description 当前不可变权益版本号。
+             */
+            current_benefit_version_no?: number;
             /** Format: int64 */
             domain_free_monthly?: number;
             /**
@@ -8694,7 +8717,12 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description 可选幂等参数。 */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DonateDrawRequest"];
+            };
+        };
         responses: {
             /** @description 成功 */
             200: {

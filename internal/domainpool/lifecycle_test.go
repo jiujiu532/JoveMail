@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 	"jovemail/internal/models"
+	"jovemail/internal/quota"
 )
 
 var start = time.Date(2026, 3, 1, 11, 30, 0, 0, time.UTC)
@@ -254,19 +255,30 @@ func TestGrantPrizePlanExtendsSameTier(t *testing.T) {
 	if err := db.Create(&plan).Error; err != nil {
 		t.Fatal(err)
 	}
+	if _, err := quota.CreateInitialPlanBenefitVersion(db, &plan, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Create(&models.DonateAccount{UserID: u.ID, DrawsAvailable: 2}).Error; err != nil {
 		t.Fatal(err)
 	}
 	setPool(t, db, PrizeSpec{ID: "week", Kind: models.DonatePrizePlan, PlanID: plan.ID, PlanDays: 7, Weight: 1})
-	before := time.Now()
+	now := time.Now().UTC()
 	for i := 0; i < 2; i++ {
-		if err := db.Transaction(func(tx *gorm.DB) error { _, err := DrawOnce(tx, u.ID, time.Now()); return err }); err != nil {
+		if err := db.Transaction(func(tx *gorm.DB) error { _, err := DrawOnce(tx, u.ID, now); return err }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var granted models.UserPlanGrant
-	if err := db.Order("expires_at desc").First(&granted).Error; err != nil || granted.ExpiresAt == nil || granted.ExpiresAt.Before(before.AddDate(0, 0, 14).Add(-time.Second)) {
-		t.Fatal(granted, err)
+	activePlan, expiresAt, err := quota.MembershipAt(db, &u, now)
+	if err != nil || activePlan == nil || activePlan.ID != plan.ID || expiresAt == nil || expiresAt.Before(now.AddDate(0, 0, 14).Add(-2*time.Hour)) {
+		t.Fatalf("membership plan=%v exp=%v err=%v", activePlan, expiresAt, err)
+	}
+	var grants []models.MembershipGrant
+	if err := db.Where("user_id = ? AND source_kind = ?", u.ID, models.EntitlementSourceDonationDraw).Find(&grants).Error; err != nil || len(grants) != 2 {
+		t.Fatalf("donation_draw grants = %d err=%v, want 2", len(grants), err)
+	}
+	var legacy int64
+	if err := db.Model(&models.UserPlanGrant{}).Count(&legacy).Error; err != nil || legacy != 0 {
+		t.Fatalf("legacy user_plan_grants = %d err=%v, want 0", legacy, err)
 	}
 	if err := validatePool([]PrizeSpec{{ID: "permanent", Kind: models.DonatePrizePlan, Weight: 1, PlanID: plan.ID}}, db); err == nil {
 		t.Fatal("unlimited plan accepted")

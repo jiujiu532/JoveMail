@@ -42,8 +42,22 @@ func donateTestDB(t *testing.T) *gorm.DB {
 		&models.DonateRewardGrant{},
 		&models.DonateRewardSettings{},
 		&models.CreditLedger{},
+		&models.Order{},
 		&models.Plan{},
+		&models.UserQuotaOverride{},
+		&models.SystemQuotaSettings{},
+		&models.UserAddonGrant{},
+		&models.PlanBenefitVersion{},
+		&models.CDKIssueSpec{},
+		&models.RootAssignment{},
+		&models.MembershipGrant{},
+		&models.MembershipSchedule{},
+		&models.MembershipRevocation{},
+		&models.SiteCalendar{},
 	); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_donate_draws_user_req ON donate_domain_draws(user_id, request_id) WHERE request_id IS NOT NULL`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadSettings(db); err != nil {

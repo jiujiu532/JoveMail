@@ -263,7 +263,7 @@ func TestRedrawReturnsExactlyOneAndDoesNotReapplyMultiplier(t *testing.T) {
 	var result DrawResult
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		result, err = drawOnce(tx, u.ID, start, func(pool []PrizeSpec) (PrizeSpec, error) { return pool[0], nil })
+		result, err = drawOnce(tx, u.ID, "", start, func(pool []PrizeSpec) (PrizeSpec, error) { return pool[0], nil })
 		return err
 	}); err != nil {
 		t.Fatal(err)

@@ -175,19 +175,37 @@ func waitForBoth(ctx context.Context, db *gorm.DB, blocker int, pids [2]int) err
 func TestPostgresConcurrentPlanRenewals(t *testing.T) {
 	db := openPostgres(t)
 	// 显式写入 UTC site_calendar，确保会员自然日历天续期在任何 DST 宿主环境上与 base.AddDate(0, 0, 60) 精确对齐。
-	_, _, calErr := appdb.ConfirmSiteCalendar(db, "UTC", nil, models.SiteCalendarSourceInstall, time.Now().UTC())
+	now := time.Now().UTC().Truncate(time.Second)
+	cal, _, calErr := appdb.ConfirmSiteCalendar(db, "UTC", nil, models.SiteCalendarSourceInstall, now)
 	requirePG(t, calErr)
 	var plan models.Plan
 	requirePG(t, db.First(&plan, "code = ?", models.PlanCodePlus).Error)
-	base := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, 10)
-	u := models.User{Email: "renew@example.test", Role: models.UserRoleUser, Enabled: true, PlanID: &plan.ID, PlanExpiresAt: &base}
+	if plan.CurrentBenefitID == nil || *plan.CurrentBenefitID == 0 {
+		t.Fatal("plus plan missing current_benefit_id")
+	}
+	u := models.User{Email: "renew@example.test", Role: models.UserRoleUser, Enabled: true}
 	requirePG(t, db.Create(&u).Error)
+	initDays := int64(10)
+	initGrant, err := quota.GrantEntitlement(db, cal, quota.GrantRequest{
+		UserID: u.ID, PlanID: plan.ID, BenefitID: *plan.CurrentBenefitID,
+		SourceKind: models.EntitlementSourceRootAssignment, SourceID: "pg-init-10d",
+		TermKind: models.EntitlementTermFinite, DurationDays: &initDays, DurationPolicy: models.DurationPolicyCalendarDays,
+		GrantedAt: now,
+	})
+	requirePG(t, err)
+	base := initGrant.Schedule.EndAt.UTC()
+
 	orders := []models.Order{{OrderNo: "renew-a"}, {OrderNo: "renew-b"}}
 	for i := range orders {
 		o := &orders[i]
+		o.Kind = "plan"
 		o.UserID, o.PlanID, o.AmountCents = u.ID, plan.ID, plan.PriceMonthlyCents
+		o.BenefitID = plan.CurrentBenefitID
+		o.ConfirmedDurationDays = 30
+		o.DurationPolicy = models.DurationPolicyCalendarDays
+		o.SaleConfigRev = plan.ConfigRev
 		o.Duration, o.Provider, o.Status = models.OrderDurationMonthly, models.PaymentProviderEpay, models.OrderStatusPending
-		o.ExpireAt = time.Now().Add(time.Hour)
+		o.ExpireAt = now.Add(time.Hour)
 	}
 	requirePG(t, db.Create(&orders).Error)
 	var results [2]billing.FulfillResult
@@ -208,13 +226,21 @@ func TestPostgresConcurrentPlanRenewals(t *testing.T) {
 			t.Fatalf("%s replay=%v", o.OrderNo, result)
 		}
 	}
-	var grant models.UserPlanGrant
-	requirePG(t, db.First(&grant, "user_id = ? AND plan_id = ?", u.ID, plan.ID).Error)
+	var scheds []models.MembershipSchedule
+	requirePG(t, db.Where("user_id = ? AND plan_id = ? AND lane = ?", u.ID, plan.ID, models.EntitlementLaneTimed).Order("sequence ASC").Find(&scheds).Error)
+	if len(scheds) != 3 {
+		t.Fatalf("timed schedules = %d, want 3", len(scheds))
+	}
+	want := base.AddDate(0, 0, 60)
+	proj, err := quota.ResolveMembershipAt(db, &u, now.Add(time.Second))
+	requirePG(t, err)
+	if proj.TimedQueueEnd == nil || !proj.TimedQueueEnd.Equal(want) {
+		t.Fatalf("timed_queue_end=%v want=%v", proj.TimedQueueEnd, want)
+	}
 	var current models.User
 	requirePG(t, db.First(&current, u.ID).Error)
-	want := base.AddDate(0, 0, 60)
-	if grant.ExpiresAt == nil || !grant.ExpiresAt.Equal(want) || current.PlanExpiresAt == nil || !current.PlanExpiresAt.Equal(want) {
-		t.Fatalf("grant=%v user=%v want=%v", grant.ExpiresAt, current.PlanExpiresAt, want)
+	if current.PlanID != nil || current.PlanExpiresAt != nil {
+		t.Fatalf("legacy users.plan_id/plan_expires_at must stay nil, got %v / %v", current.PlanID, current.PlanExpiresAt)
 	}
 }
 
