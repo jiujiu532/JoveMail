@@ -5536,10 +5536,147 @@
           "控制台管理接口"
         ],
         "summary": "查询号池库存",
+        "description": "T06 标准分页（默认 50，最大 500）、多维筛选与排序，并在同一只读视图下返回全量状态汇总 summary。",
         "operationId": "adminListRemoteInventory",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码，从 1 开始。",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数，默认 50，允许 1..500（标准档位 50/200/500）。",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "description": "厂商过滤：all|gmail|outlook。",
+            "schema": {
+              "enum": [
+                "all",
+                "gmail",
+                "outlook"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "pool_id",
+            "in": "query",
+            "description": "号池 ID（正整数）。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": ""
+          },
+          {
+            "name": "inventory_status",
+            "in": "query",
+            "description": "库存状态：all|available|assigned|reading|handover|revoking|quarantined|disabled。",
+            "schema": {
+              "enum": [
+                "all",
+                "available",
+                "assigned",
+                "reading",
+                "handover",
+                "revoking",
+                "quarantined",
+                "quarantine",
+                "disabled",
+                "retired",
+                "expired"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "description": "当前承租用户 ID（正整数）。",
+            "schema": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起点（RFC3339 含时区）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间上界（RFC3339 含时区，开区间）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "搜索邮箱地址、展示名、号池名或精确 ID/号池 ID。",
+            "schema": {
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序键：created_at|email|inventory_status|access_generation|id。",
+            "schema": {
+              "enum": [
+                "created_at",
+                "email",
+                "inventory_status",
+                "access_generation",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向：asc|desc。",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
           }
         ],
         "responses": {
@@ -5548,7 +5685,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminRemoteInventoryPage"
                 }
               }
             }
@@ -9121,6 +9258,97 @@
         "x-jovemail-domain": "admin_governance"
       }
     },
+    "/api/app/external-accounts/refresh-preview": {
+      "post": {
+        "tags": [
+          "控制台本人会话"
+        ],
+        "summary": "预览外部账号批量刷新范围",
+        "description": "仅按本人自绑外部账号（self_bound）与厂商分组返回范围预览；超过单批上限（50）时标记 exceeds_single_batch 且不开启跨页新执行。",
+        "operationId": "externalAccountsRefreshPreview",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalAccountsRefreshPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeExternalAccountsRefreshPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "session",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "remote_mail"
+      }
+    },
     "/api/auth/me": {
       "get": {
         "tags": [
@@ -12518,6 +12746,177 @@
         },
         "type": "object"
       },
+      "AdminRemoteInventoryItem": {
+        "additionalProperties": false,
+        "properties": {
+          "access_generation": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "access_mode": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "assigned_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "assignee_user_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "assignment_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "assignment_status": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "family": {
+            "type": "string"
+          },
+          "has_secret": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "inventory_status": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_sync_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "pool_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "provider_kind": {
+            "type": "string"
+          },
+          "read_revision": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "pool_id",
+          "family",
+          "provider_kind",
+          "address",
+          "display_name",
+          "status",
+          "inventory_status",
+          "access_mode",
+          "access_generation",
+          "has_secret",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "AdminRemoteInventoryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminRemoteInventoryItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminRemoteInventorySummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AdminRemoteInventorySummary": {
+        "additionalProperties": false,
+        "properties": {
+          "assigned": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "available": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "disabled": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quarantined": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "available",
+          "assigned",
+          "quarantined",
+          "disabled"
+        ],
+        "type": "object"
+      },
       "AdminRescheduleDiffItem": {
         "additionalProperties": false,
         "properties": {
@@ -14785,6 +15184,31 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdminRemoteInventoryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminRemoteInventoryPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminTransactionDetail": {
         "additionalProperties": false,
         "properties": {
@@ -15060,6 +15484,31 @@
         ],
         "type": "object"
       },
+      "EnvelopeExternalAccountsRefreshPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ExternalAccountsRefreshPreviewResponse"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeMailPlanesHistoryDetail": {
         "additionalProperties": false,
         "properties": {
@@ -15157,6 +15606,159 @@
           "success",
           "data",
           "error"
+        ],
+        "type": "object"
+      },
+      "ExternalAccountsRefreshPreviewGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_ids": {
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "eligible_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "exceeds_single_batch": {
+            "type": "boolean"
+          },
+          "family": {
+            "enum": [
+              "gmail",
+              "outlook"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "family",
+          "eligible_count",
+          "connection_ids",
+          "exceeds_single_batch"
+        ],
+        "type": "object"
+      },
+      "ExternalAccountsRefreshPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_ids": {
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "created_before": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "family": {
+            "enum": [
+              "",
+              "all",
+              "gmail",
+              "outlook"
+            ],
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "only_failed": {
+            "type": "boolean"
+          },
+          "q": {
+            "type": "string"
+          },
+          "scope_mode": {
+            "enum": [
+              "matching",
+              "selected"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "",
+              "all",
+              "healthy",
+              "reauth",
+              "error",
+              "ok",
+              "paused",
+              "syncing"
+            ],
+            "type": "string"
+          },
+          "tag_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "ungrouped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scope_mode"
+        ],
+        "type": "object"
+      },
+      "ExternalAccountsRefreshPreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "cross_page_execution_supported": {
+            "type": "boolean"
+          },
+          "eligible_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalAccountsRefreshPreviewGroup"
+            },
+            "type": "array"
+          },
+          "max_batch_size": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "rejected_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "scope_mode": {
+            "enum": [
+              "matching",
+              "selected"
+            ],
+            "type": "string"
+          },
+          "total_matched": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope_mode",
+          "total_matched",
+          "eligible_count",
+          "rejected_count",
+          "cross_page_execution_supported",
+          "max_batch_size",
+          "groups"
         ],
         "type": "object"
       },

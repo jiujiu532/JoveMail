@@ -1,4 +1,5 @@
 import {
+  ApiError,
   api,
   CLIENT_VERSION_MISMATCH_CODE,
   CONSOLE_CONTRACT_HEADER,
@@ -29,6 +30,9 @@ import {
   type CreateConnectionInput,
   type CreateRemoteImportJobInput,
   type CreateRemoteRefreshJobInput,
+  type CreateRemoteRefreshJobResponse,
+  type ExternalRefreshPreviewRequest,
+  type ExternalRefreshPreviewResponse,
   type RemoteAlias,
   type RemoteConnection,
   type RemoteConnectionGroup,
@@ -508,8 +512,28 @@ export function updateRemoteCredentials(
   );
 }
 
+export const IDEMPOTENCY_CONFLICT_CODE = 'IDEMPOTENCY_CONFLICT';
+
+export function isRefreshIdempotencyConflictError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === IDEMPOTENCY_CONFLICT_CODE;
+}
+
+/** 服务端按本人和 family 分组预览刷新范围，返回每厂商可执行数量与跨页批次门禁。 */
+export function previewExternalAccountsRefresh(
+  input: ExternalRefreshPreviewRequest,
+  options?: { signal?: AbortSignal }
+) {
+  return postJSON<ExternalRefreshPreviewResponse>(
+    '/api/app/external-accounts/refresh-preview',
+    input,
+    options
+  );
+}
+
 /** Always send family so the job is scoped to the active Gmail/Outlook console. */
-export function createRemoteRefreshJob(input: CreateRemoteRefreshJobInput) {
+export function createRemoteRefreshJobWithReceipt(
+  input: CreateRemoteRefreshJobInput
+): Promise<CreateRemoteRefreshJobResponse> {
   const body: CreateRemoteRefreshJobInput = {
     family: input.family,
     only_failed: Boolean(input.only_failed),
@@ -519,13 +543,33 @@ export function createRemoteRefreshJob(input: CreateRemoteRefreshJobInput) {
   if (input.connection_ids !== undefined) {
     body.connection_ids = input.connection_ids;
   }
-  return postJSON<RemoteRefreshJob>('/api/remote-connections/refresh-jobs', body).then((job) => {
-    const matched = assertRefreshJobFamily(job, input.family);
+  const trimmedRequestId = input.request_id?.trim();
+  if (trimmedRequestId) {
+    body.request_id = trimmedRequestId;
+  }
+  return postJSON<CreateRemoteRefreshJobResponse | RemoteRefreshJob>(
+    '/api/remote-connections/refresh-jobs',
+    body
+  ).then((payload) => {
+    const wrapped =
+      payload && typeof payload === 'object' && 'job' in payload && payload.job != null
+        ? (payload as CreateRemoteRefreshJobResponse)
+        : null;
+    const rawJob = wrapped ? wrapped.job : (payload as RemoteRefreshJob);
+    const matched = assertRefreshJobFamily(rawJob, input.family);
     if (!matched) {
       throw new Error('refresh job family mismatch');
     }
-    return matched;
+    return {
+      job: matched,
+      idempotent: wrapped ? Boolean(wrapped.idempotent) : undefined
+    };
   });
+}
+
+/** Always send family so the job is scoped to the active Gmail/Outlook console. */
+export function createRemoteRefreshJob(input: CreateRemoteRefreshJobInput): Promise<RemoteRefreshJob> {
+  return createRemoteRefreshJobWithReceipt(input).then((res) => res.job);
 }
 
 function familyQuery(family: RemoteFamily, extra?: Record<string, string | number | undefined | null>) {
@@ -540,8 +584,12 @@ function familyQuery(family: RemoteFamily, extra?: Record<string, string | numbe
 }
 
 /** List is server-filtered by family before limit; still client-filter for cache safety. */
-export function listRemoteRefreshJobs(family: RemoteFamily, limit = 20) {
-  const params = familyQuery(family, { limit: limit > 0 ? limit : undefined });
+export function listRemoteRefreshJobs(family: RemoteFamily, limit = 20, requestId?: string) {
+  const trimmedRequestId = requestId?.trim();
+  const params = familyQuery(family, {
+    limit: limit > 0 ? limit : undefined,
+    request_id: trimmedRequestId || undefined
+  });
   return api<RemoteRefreshJob[]>(`/api/remote-connections/refresh-jobs?${params.toString()}`).then((rows) =>
     filterRefreshJobsByFamily(rows, family)
   );

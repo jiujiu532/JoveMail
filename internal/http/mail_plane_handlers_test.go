@@ -344,12 +344,21 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 		t.Fatalf("catalog leaked mailbox identity: %s", sold.Body.String())
 	}
 
-	gmailOn := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
+	// 非 Outlook 禁止开启库存开售，整笔保存必须 400 且版本号不变。
+	gmailSellRejected := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
 		"expected_version": 2,
 		"families":         []map[string]any{{"family": "gmail", "sell_enabled": true, "reclaim_hours": 12}},
 	}, adminHeaders)
-	if gmailOn.Code != http.StatusOK {
-		t.Fatalf("enable gmail = %d: %s", gmailOn.Code, gmailOn.Body.String())
+	if gmailSellRejected.Code != http.StatusBadRequest {
+		t.Fatalf("enable gmail sell_enabled = %d, want 400: %s", gmailSellRejected.Code, gmailSellRejected.Body.String())
+	}
+
+	gmailBindUpdated := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
+		"expected_version": 2,
+		"families":         []map[string]any{{"family": "gmail", "bind_enabled": false, "reclaim_hours": 12}},
+	}, adminHeaders)
+	if gmailBindUpdated.Code != http.StatusOK {
+		t.Fatalf("update gmail bind_enabled = %d: %s", gmailBindUpdated.Code, gmailBindUpdated.Body.String())
 	}
 	partial := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
 		"expected_version": 3,
@@ -365,14 +374,14 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	gmailKept, outlookHours := false, 0
 	for _, family := range patchedPlanes.Data.Families {
 		if family.Family == models.RemoteFamilyGmail {
-			gmailKept = family.SellEnabled && family.ReclaimHours == 12
+			gmailKept = !family.SellEnabled && family.BindEnabled != nil && !*family.BindEnabled && family.ReclaimHours == 12
 		}
 		if family.Family == models.RemoteFamilyOutlook {
 			outlookHours = family.ReclaimHours
 		}
 	}
 	if !gmailKept || outlookHours != 48 {
-		t.Fatalf("partial family patch = %+v, want gmail still on sale and outlook reclaim=48", patchedPlanes.Data.Families)
+		t.Fatalf("partial family patch = %+v, want gmail bind=false sell=false reclaim=12 and outlook reclaim=48", patchedPlanes.Data.Families)
 	}
 
 	// 关闭 advanced 平面后，目录返回空列表以隐藏库存。

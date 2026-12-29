@@ -10073,7 +10073,7 @@
           "网页登录会话 API"
         ],
         "summary": "刷新任务列表",
-        "description": "按 owner+family 过滤后再 limit；family 必填。",
+        "description": "按 owner+family 过滤后再 limit；family 必填，可选按 request_id 精确复核。",
         "operationId": "listRemoteRefreshJobs",
         "security": [
           {
@@ -10090,6 +10090,15 @@
               "$ref": "#/components/schemas/RemoteFamily"
             },
             "example": "gmail"
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "description": "可选幂等意图号精确过滤（仅匹配当前 owner+family）。",
+            "schema": {
+              "type": "string"
+            },
+            "example": ""
           },
           {
             "name": "limit",
@@ -10191,7 +10200,7 @@
           "网页登录会话 API"
         ],
         "summary": "创建远程批量刷新任务",
-        "description": "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；进度见 refresh-jobs stream。",
+        "description": "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；支持可选 request_id 按 owner+family 幂等去重（同参重放返回 202，异参返回 409 IDEMPOTENCY_CONFLICT）；进度见 refresh-jobs stream。",
         "operationId": "createRemoteRefreshJob",
         "security": [
           {
@@ -10199,7 +10208,7 @@
           }
         ],
         "requestBody": {
-          "description": "family 必填。可选 only_failed 和 concurrency。省略 connection_ids 表示该产品族下全部符合条件的连接。指定时必须传非空正整数数组，格式错误返回 400。",
+          "description": "family 必填。可选 only_failed、concurrency 与 request_id。省略 connection_ids 表示该产品族下全部符合条件的连接。指定时必须传非空正整数数组，格式错误返回 400。",
           "required": true,
           "content": {
             "application/json": {
@@ -25384,6 +25393,12 @@
           },
           "only_failed": {
             "type": "boolean"
+          },
+          "request_id": {
+            "description": "可选客户端幂等意图号（按 owner+family 作用域去重）；相同参数重放返回 202，异参返回 409 IDEMPOTENCY_CONFLICT。",
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$",
+            "type": "string"
           }
         },
         "required": [

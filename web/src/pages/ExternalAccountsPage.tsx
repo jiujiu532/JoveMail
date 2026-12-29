@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Copy,
   Download,
   History,
@@ -8,7 +9,6 @@ import {
   KeyRound,
   Plus,
   RefreshCw,
-  Search,
   Share2,
   SlidersHorizontal,
   Tag,
@@ -21,15 +21,21 @@ import { toast } from 'sonner';
 import {
   BulkActionDock,
   ConfirmModal,
+  DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
   DataTableViewOptions,
+  DataWorkbenchToolbar,
+  DateTimeRangePicker,
   IconButton,
   PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
   SelectDropdown,
+  matchesTimeRange,
   type DataTableColumn,
-  type DataTableSortState
+  type DataTableSortState,
+  type DataWorkbenchStatItem
 } from '../components/shared';
-import { Button } from '../components/ui';
+import { Badge, Button } from '../components/ui';
 import { ConnectionCreateDialog, gmailFamilyConfig, outlookFamilyConfig } from '../features/remote-mailbox';
 import { BatchImportDialog } from '../features/remote-mailbox/BatchImportDialog';
 import { BulkLabelsDialog } from '../features/remote-mailbox/BulkLabelsDialog';
@@ -46,12 +52,17 @@ import {
 } from '../features/share-links';
 import type { BulkCreateShareLinkFailure } from '../api';
 import { useExternalImportJobs } from '../features/remote-mailbox/useExternalImportJobs';
-import { useExternalRefreshJobs } from '../features/remote-mailbox/useExternalRefreshJobs';
+import {
+  createRefreshIntentRequestId,
+  useExternalRefreshJobs,
+  type RefreshFamilyOutcome
+} from '../features/remote-mailbox/useExternalRefreshJobs';
 import {
   bulkDeleteRemoteConnections,
   deleteRemoteConnection,
   listRemoteConnections,
   listRemoteGroups,
+  previewExternalAccountsRefresh,
   remoteMailboxKeys,
   syncRemoteConnection
 } from '../features/remote-mailbox/remoteMailboxApi';
@@ -59,11 +70,17 @@ import { partialImportCount, storageStopCount } from '../features/remote-mailbox
 import {
   HEALTHY_STATUSES,
   REAUTH_STATUSES,
+  type ExternalRefreshPreviewRequest,
+  type ExternalRefreshPreviewResponse,
   type RemoteConnection,
   type RemoteConnectionGroup,
   type RemoteFamily
 } from '../features/remote-mailbox/types';
 import { useMailPlanes } from '../hooks/useMailPlanes';
+import { useSessionUser } from '../hooks/useSessionUser';
+import { useTableSelection } from '../hooks/useTableSelection';
+import { useTableUrlState } from '../hooks/useTableUrlState';
+import { useTableViewPreferences } from '../hooks/useTableViewPreferences';
 import { copy } from '../lib/clipboard';
 import { relativeTime } from '../lib/display';
 import { runDeleteRowsEffect } from '../lib/feedback';
@@ -72,13 +89,43 @@ import { useText } from '../locales';
 import { useAppStore } from '../store';
 import '../styles/admin.css';
 import '../styles/automation.css';
+import '../styles/data-workspace.css';
 
 type StatusFilter = 'all' | 'healthy' | 'reauth' | 'error';
 type ProviderFilter = 'all' | RemoteFamily;
+type ExternalSortKey = '' | 'account' | 'status' | 'lastSync';
+
+type ExternalAccountFilters = {
+  family: ProviderFilter;
+  group: string;
+  status: StatusFilter;
+};
+
+type PendingRefreshState = {
+  scopeMode: 'matching' | 'selected';
+  summary: string;
+  capturedEpoch: number;
+  targetSignature: string;
+  requestId: string;
+  loading: boolean;
+  error: string | null;
+  preview: ExternalRefreshPreviewResponse | null;
+};
 
 const DEFAULT_MANAGED_FAMILIES: RemoteFamily[] = ['outlook', 'gmail'];
-const EXTERNAL_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 const REMOTE_BULK_BATCH_MAX = 50;
+const STATUS_FILTER_OPTIONS: readonly StatusFilter[] = ['all', 'healthy', 'reauth', 'error'];
+const FAMILY_FILTER_OPTIONS: readonly ProviderFilter[] = ['all', 'outlook', 'gmail'];
+const EXTERNAL_SORT_OPTIONS: readonly string[] = ['account', 'status', 'lastSync'];
+const DEFAULT_EXTERNAL_FILTERS: ExternalAccountFilters = {
+  family: 'all',
+  group: 'all',
+  status: 'all'
+};
+const EXTERNAL_FILTER_OPTIONS = {
+  family: FAMILY_FILTER_OPTIONS,
+  status: STATUS_FILTER_OPTIONS
+} as const;
 
 function familyOf(connection: RemoteConnection): RemoteFamily {
   return connection.provider_kind.startsWith('gmail') || connection.provider_kind === 'generic_imap'
@@ -122,6 +169,10 @@ function chunkIds(ids: number[], size = REMOTE_BULK_BATCH_MAX): number[][] {
   return chunks;
 }
 
+function rowsSignature(rows: RemoteConnection[]): string {
+  return rows.map((row) => `${familyOf(row)}:${row.id}`).join(',');
+}
+
 export function ExternalAccountsPage() {
   const text = useText();
   const language = useAppStore((state) => state.language);
@@ -129,6 +180,8 @@ export function ExternalAccountsPage() {
   const labels = text.placeholders;
   const rm = text.remoteMailbox;
   const queryClient = useQueryClient();
+  const sessionUser = useSessionUser();
+  const accountScope = sessionUser?.id != null ? `u${sessionUser.id}` : 'anon';
 
   const mailPlanes = useMailPlanes();
 
@@ -145,7 +198,34 @@ export function ExternalAccountsPage() {
     });
   }, [mailPlanes.data?.families]);
 
-  const [selectedFamily, setSelectedFamily] = useState<ProviderFilter>('all');
+  const urlState = useTableUrlState<ExternalAccountFilters>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_EXTERNAL_FILTERS,
+    filterOptions: EXTERNAL_FILTER_OPTIONS,
+    createdFromParam: 'created_from',
+    createdBeforeParam: 'created_before',
+    sortParam: 'sort',
+    directionParam: 'direction',
+    defaultSort: '',
+    defaultDirection: 'asc',
+    sortOptions: EXTERNAL_SORT_OPTIONS
+  });
+
+  const selectedFamily = urlState.filters.family;
+  const groupFilter = urlState.filters.group;
+  const statusFilter = urlState.filters.status;
+  const search = urlState.search;
+  const page = urlState.page;
+  const pageSize = urlState.pageSize;
+
+  const sortState = useMemo<DataTableSortState | null>(() => {
+    const key = urlState.sort as ExternalSortKey;
+    if (!key || !EXTERNAL_SORT_OPTIONS.includes(key)) return null;
+    return { key, direction: urlState.direction };
+  }, [urlState.direction, urlState.sort]);
+
   const activeFilter: ProviderFilter | null = useMemo(() => {
     if (enabledFamilies.length === 0) return null;
     if (enabledFamilies.length === 1) return enabledFamilies[0];
@@ -168,21 +248,14 @@ export function ExternalAccountsPage() {
     failed: BulkCreateShareLinkFailure[];
   } | null>(null);
   const [jobsOpen, setJobsOpen] = useState(false);
-  const [pendingRefresh, setPendingRefresh] = useState<{ rows: RemoteConnection[]; summary: string } | null>(null);
+  const [pendingRefresh, setPendingRefresh] = useState<PendingRefreshState | null>(null);
   const [detailTarget, setDetailTarget] = useState<{ connection: RemoteConnection; mode: ConnectionDetailMode } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<RemoteConnection | null>(null);
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
   const [deleteAnimating, setDeleteAnimating] = useState(false);
+  const [resetVersion, setResetVersion] = useState(0);
   const tableContainerRef = useRef<HTMLDivElement | null>(null);
-
-  const [search, setSearch] = useState('');
-  const [groupFilter, setGroupFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
-  const [sortState, setSortState] = useState<DataTableSortState | null>(null);
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [page, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const previewAbortRef = useRef<AbortController | null>(null);
 
   const uiCopy = useMemo(
     () =>
@@ -199,9 +272,35 @@ export function ExternalAccountsPage() {
             refreshing: '正在刷新',
             reloadList: '重新加载列表',
             refreshTitle: (count: number) => `刷新 ${count} 个邮箱？`,
-            refreshAcrossPages: '包含所有分页，刷新将在后台进行。',
-            refreshChanged: '邮箱名单已变化，请取消后重新确认。',
+            refreshPreviewLoadingTitle: '正在向服务端预览刷新范围…',
+            refreshPreviewLoading: '正在按当前权限、服务商和筛选条件计算可执行账号范围…',
+            refreshPreviewFailed: '服务端预览刷新范围失败，请重试。',
+            refreshRetryPreview: '重新预览',
+            refreshAcrossPages: '包含所有分页，刷新将在后台按服务商分组独立执行。',
+            refreshSelectedNote: '仅刷新当前已选账号，按服务商分组独立执行。',
+            refreshChanged: '邮箱名单或当前勾选已变化，请取消后重新确认。',
+            refreshCrossPageBlocked: (limit: number) =>
+              `单服务商超过 ${limit} 个账号的跨页批量刷新需等待 T15 持久任务恢复能力上线后开放。当前暂不可提交此次跨页匹配刷新，请缩小筛选条件，或在当前页勾选最多 ${limit} 个账号后使用「刷新所选」。`,
+            refreshNoEligible: '服务端预览显示当前范围内没有可刷新的账号。',
+            refreshPreviewMatched: (matched: number, eligible: number) =>
+              `服务端预览：匹配 ${matched} 个 · 可执行 ${eligible} 个`,
+            refreshPreviewRejected: (count: number) => `已排除 ${count} 个不可刷新账号`,
+            refreshExceedsBatch: (limit: number) => `超过单批上限 ${limit}`,
             confirmRefresh: '确认刷新',
+            intentPanelTitle: '刷新任务提交结果',
+            intentIdLabel: '意图号',
+            intentViewJobs: '查看刷新任务',
+            intentReconcile: '按意图号复核',
+            intentRetrySame: '以同一意图号重试',
+            intentFreshPreview: '重新预览',
+            intentCreated: (jobId?: number) => `已提交刷新任务${jobId ? ` #${jobId}` : ''}`,
+            intentReconciled: (jobId?: number) =>
+              `已通过同一意图号复核并关联任务${jobId ? ` #${jobId}` : ''}（未重复创建）`,
+            intentRejected: (err?: string) => (err ? `提交被拒绝：${err}` : '提交被服务端拒绝'),
+            intentConflict: (err?: string) =>
+              `意图号参数冲突（409 IDEMPOTENCY_CONFLICT）${err ? `：${err}` : ''}，需重新预览后再提交`,
+            intentUncertain: '回执未确认（网络或服务异常），请先按意图号复核，勿重复新建',
+            intentMissing: '服务端未查到该意图号任务，可使用同一意图号重试',
             groupsAndTags: '分组与标签',
             bulkLabelsAction: '分组 / 标签',
             bulkShareAction: '批量分享',
@@ -248,9 +347,35 @@ export function ExternalAccountsPage() {
             refreshing: 'Refreshing',
             reloadList: 'Reload list',
             refreshTitle: (count: number) => `Refresh ${count} ${count === 1 ? 'account' : 'accounts'}?`,
-            refreshAcrossPages: 'Includes all pages. The refresh will run in the background.',
-            refreshChanged: 'The account list changed. Cancel and review the new selection.',
+            refreshPreviewLoadingTitle: 'Previewing refresh scope…',
+            refreshPreviewLoading: 'Calculating eligible accounts per provider on the server…',
+            refreshPreviewFailed: 'Failed to preview refresh scope. Please try again.',
+            refreshRetryPreview: 'Retry preview',
+            refreshAcrossPages: 'Includes all pages. Refresh jobs will run per provider in the background.',
+            refreshSelectedNote: 'Refreshes only the selected accounts, split by provider.',
+            refreshChanged: 'The account list or selection changed. Cancel and review the new scope.',
+            refreshCrossPageBlocked: (limit: number) =>
+              `Cross-page batch refresh exceeding ${limit} accounts per provider awaits T15 persistent task recovery. Narrow your filters or select up to ${limit} accounts on the current page and use "Refresh selected".`,
+            refreshNoEligible: 'Server preview returned no eligible accounts in this scope.',
+            refreshPreviewMatched: (matched: number, eligible: number) =>
+              `Server preview: ${matched} matched · ${eligible} eligible`,
+            refreshPreviewRejected: (count: number) => `${count} ineligible accounts excluded`,
+            refreshExceedsBatch: (limit: number) => `Exceeds batch limit ${limit}`,
             confirmRefresh: 'Confirm refresh',
+            intentPanelTitle: 'Refresh submission status',
+            intentIdLabel: 'Intent ID',
+            intentViewJobs: 'View refresh jobs',
+            intentReconcile: 'Verify by intent ID',
+            intentRetrySame: 'Retry with same intent',
+            intentFreshPreview: 'Preview again',
+            intentCreated: (jobId?: number) => `Queued job${jobId ? ` #${jobId}` : ''}`,
+            intentReconciled: (jobId?: number) =>
+              `Verified by intent ID and attached job${jobId ? ` #${jobId}` : ''} (no duplicate created)`,
+            intentRejected: (err?: string) => (err ? `Rejected: ${err}` : 'Rejected by server'),
+            intentConflict: (err?: string) =>
+              `Idempotency conflict (409 IDEMPOTENCY_CONFLICT)${err ? `: ${err}` : ''}. Start a fresh preview.`,
+            intentUncertain: 'Receipt unconfirmed (network/server error). Verify by intent ID before retrying.',
+            intentMissing: 'No server job found for this intent ID. You may retry with the same intent.',
             groupsAndTags: 'Groups & tags',
             bulkLabelsAction: 'Groups / tags',
             bulkShareAction: 'Share links',
@@ -319,7 +444,7 @@ export function ExternalAccountsPage() {
   }, [activeFilter, gmailRows, outlookRows]);
 
   const activeFamilies = enabledFamilies.filter((family) => activeFilter === 'all' || family === activeFilter);
-  const queries = activeFamilies.map((family) => family === 'outlook' ? outlookConnections : gmailConnections);
+  const queries = activeFamilies.map((family) => (family === 'outlook' ? outlookConnections : gmailConnections));
   const listLoading = queries.some((query) => query.isPending);
   const listFetching = queries.some((query) => query.isFetching);
   const listError = queries.some((query) => query.isError);
@@ -360,20 +485,27 @@ export function ExternalAccountsPage() {
     [groupNamesByFamily]
   );
 
-  // 切换服务商视图时不沿用上个视图的分组筛选、勾选、弹窗关联对象或翻页位置。
+  // 切换服务商视图时不沿用上个视图的弹窗关联对象或预览确认态。
   useEffect(() => {
-    setGroupFilter('all');
+    previewAbortRef.current?.abort();
     setLabelsOpen(false);
     setBulkLabelsOpen(false);
     setDetailTarget(null);
     setPendingRefresh(null);
-    setSelectedIds([]);
-    setCurrentPage(1);
   }, [activeFilter]);
+
+  useEffect(() => {
+    return () => {
+      previewAbortRef.current?.abort();
+    };
+  }, []);
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
     return activeRows.filter((row) => {
+      if (urlState.timeRange && (!row.created_at || !matchesTimeRange(row.created_at, urlState.timeRange))) {
+        return false;
+      }
       if (groupFilter === 'ungrouped') {
         if (row.group_id != null) return false;
       } else if (groupFilter !== 'all') {
@@ -388,10 +520,12 @@ export function ExternalAccountsPage() {
         row.note || '',
         groupNameOf(row) || '',
         ...(row.tags ?? []).map((tag) => tag.name)
-      ].join(' ').toLowerCase();
+      ]
+        .join(' ')
+        .toLowerCase();
       return haystack.includes(query);
     });
-  }, [activeRows, groupFilter, groupNameOf, search, statusFilter]);
+  }, [activeRows, groupFilter, groupNameOf, search, statusFilter, urlState.timeRange]);
 
   const sortedRows = useMemo(() => {
     if (!sortState) return filteredRows;
@@ -419,40 +553,67 @@ export function ExternalAccountsPage() {
     [sortedRows, safePage, pageSize]
   );
 
-  // 所有勾选动作共用本页交集；后台状态更新或重排移出本页的账号也不可操作。
-  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const visibleSelection = useMemo(
-    () => pagedRows.filter((row) => selectedIdSet.has(row.id)),
-    [pagedRows, selectedIdSet]
-  );
-  const selectedRows = listLoading || listError ? [] : visibleSelection;
-  const selectedByFamily = partitionIdsByFamily(selectedRows);
-  const allOnPageSelected = pagedRows.length > 0 && selectedRows.length === pagedRows.length;
-  const someVisibleSelected = selectedRows.length > 0 && !allOnPageSelected;
-
-  const changePage = (nextPage: number) => {
-    setSelectedIds([]);
-    setCurrentPage(nextPage);
-  };
-
   useEffect(() => {
-    if (page !== safePage) {
-      setSelectedIds([]);
-      setCurrentPage((current) => Math.min(current, safePage));
-    } else if (selectedIds.length && (listError || listLoading)) {
-      setSelectedIds([]);
-    } else if (selectedIds.length !== visibleSelection.length) {
-      // 只从最新勾选中移除不可见项，不能在切换服务商清空后写回旧 ID。
-      const visible = new Set(visibleSelection.map((row) => row.id));
-      setSelectedIds((ids) => ids.filter((id) => visible.has(id)));
+    if (!listLoading && page > totalPages) {
+      urlState.clampPage(totalPages);
     }
-  }, [page, safePage, listError, listLoading, selectedIds.length, visibleSelection]);
+  }, [listLoading, page, totalPages, urlState]);
+
+  // 搜索包含分组名。相关服务商的列表未齐时，不把部分命中当作完整结果。
+  const groupsReady =
+    !search.trim() ||
+    activeFamilies.every((family) => {
+      const query = family === 'outlook' ? outlookGroups : gmailGroups;
+      return query.isSuccess && query.fetchStatus === 'idle';
+    });
+  const accountsReady =
+    mailPlanes.isSuccess &&
+    mailPlanes.fetchStatus === 'idle' &&
+    queries.every((query) => query.isSuccess && query.fetchStatus === 'idle');
+
+  const selectionScopeKey = [
+    accountScope,
+    activeFilter ?? 'none',
+    groupFilter,
+    statusFilter,
+    search,
+    urlState.createdFrom,
+    urlState.createdBefore,
+    urlState.sort,
+    urlState.direction,
+    safePage,
+    pageSize
+  ].join('|');
+
+  const pageItemIds = useMemo(() => pagedRows.map((row) => row.id), [pagedRows]);
+
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: accountsReady && groupsReady ? filteredRows.length : null,
+    scopeKey: selectionScopeKey,
+    loading: listLoading,
+    error: listError,
+    scopeActionsPaused: urlState.scopeActionsPaused,
+    onMembersInvalidated: () => {
+      setPendingBulkDelete(false);
+      setExportOpen(false);
+      setBulkLabelsOpen(false);
+      setBulkShareOpen(false);
+    }
+  });
+
+  const selectedRows = useMemo(
+    () => (listLoading || listError ? [] : pagedRows.filter((row) => selection.isSelected(row.id))),
+    [listError, listLoading, pagedRows, selection]
+  );
+  const selectedByFamily = useMemo(() => partitionIdsByFamily(selectedRows), [selectedRows]);
 
   useEffect(() => {
     if (selectedRows.length > 0) return;
     setPendingBulkDelete(false);
     setExportOpen(false);
     setBulkLabelsOpen(false);
+    setBulkShareOpen(false);
   }, [selectedRows.length]);
 
   const invalidateFamilies = useCallback(
@@ -501,7 +662,9 @@ export function ExternalAccountsPage() {
     mutationFn: (row: RemoteConnection) => deleteRemoteConnection(familyOf(row), row.id),
     onSuccess: async (_data, row) => {
       setPendingDelete(null);
-      setSelectedIds((current) => current.filter((id) => id !== row.id));
+      if (selection.isSelected(row.id)) {
+        selection.toggleRow(row.id);
+      }
       setDeleteAnimating(true);
       try {
         await runDeleteRowsEffect([row.id], { scope: tableContainerRef.current });
@@ -541,8 +704,7 @@ export function ExternalAccountsPage() {
     },
     onSuccess: async ({ deletedIds, total, families }) => {
       setPendingBulkDelete(false);
-      const removed = new Set(deletedIds);
-      setSelectedIds((current) => current.filter((id) => !removed.has(id)));
+      selection.clearSelection();
       if (deletedIds.length > 0) {
         setDeleteAnimating(true);
         try {
@@ -564,81 +726,103 @@ export function ExternalAccountsPage() {
   // 锁定整个删除请求与 400ms 消散动画窗口，防止动画期间双击重复删除
   const deletingBusy = removeOne.isPending || bulkDelete.isPending || deleteAnimating;
 
-  const toggleSelect = (id: number, checked: boolean) => {
-    setSelectedIds((current) => {
-      if (checked) return current.includes(id) ? current : [...current, id];
-      return current.filter((value) => value !== id);
-    });
-  };
+  const columns = useMemo<DataTableColumn[]>(
+    () => [
+      {
+        key: 'select',
+        header: (
+          <input
+            type="checkbox"
+            checked={selection.allPageSelected}
+            ref={(el) => {
+              if (el) el.indeterminate = selection.somePageSelected;
+            }}
+            aria-label={uiCopy.selectAll}
+            disabled={pagedRows.length === 0}
+            onChange={() => selection.toggleAllOnPage()}
+          />
+        ),
+        width: '2.75rem',
+        align: 'center',
+        hideable: false,
+        lockedOrder: true,
+        mobileBadge: true
+      },
+      {
+        key: 'account',
+        header: uiCopy.colAccount,
+        viewLabel: uiCopy.colAccount,
+        sortLabel: uiCopy.colAccount,
+        minWidth: 'clamp(15rem, 30vw, 18rem)',
+        hideable: false,
+        sortable: true,
+        mobileTitle: true
+      },
+      {
+        key: 'status',
+        header: uiCopy.colStatus,
+        viewLabel: uiCopy.colStatus,
+        sortLabel: uiCopy.colStatus,
+        align: 'center',
+        width: '7.5rem',
+        sortable: true,
+        mobileBadge: true
+      },
+      {
+        key: 'lastSync',
+        header: uiCopy.colLastSync,
+        viewLabel: uiCopy.colLastSync,
+        sortLabel: uiCopy.colLastSync,
+        width: '9rem',
+        sortable: true,
+        mobilePriority: 1
+      },
+      {
+        key: 'actions',
+        role: 'actions',
+        header: uiCopy.colActions,
+        viewLabel: uiCopy.colActions,
+        align: 'right',
+        minWidth: '15rem',
+        hideable: false,
+        lockedOrder: true
+      }
+    ],
+    [
+      pagedRows.length,
+      selection,
+      uiCopy.colAccount,
+      uiCopy.colActions,
+      uiCopy.colLastSync,
+      uiCopy.colStatus,
+      uiCopy.selectAll
+    ]
+  );
 
-  const toggleSelectPage = useCallback((checked: boolean) => {
-    setSelectedIds(checked ? pagedRows.map((row) => row.id) : []);
-  }, [pagedRows]);
+  const viewPrefColumns = useMemo(
+    () =>
+      columns.map((col) => ({
+        key: col.key,
+        role: col.role,
+        hideable: col.hideable,
+        lockedOrder: col.lockedOrder,
+        minWidthPx: col.minWidthPx,
+        maxWidthPx: col.maxWidthPx
+      })),
+    [columns]
+  );
 
-  const columns = useMemo<DataTableColumn[]>(() => [
-    {
-      key: 'select',
-      header: (
-        <input
-          type="checkbox"
-          checked={allOnPageSelected}
-          ref={(el) => {
-            if (el) el.indeterminate = someVisibleSelected;
-          }}
-          aria-label={uiCopy.selectAll}
-          disabled={pagedRows.length === 0}
-          onChange={(event) => toggleSelectPage(event.target.checked)}
-        />
-      ),
-      width: '2.75rem',
-      align: 'center',
-      hideable: false,
-      mobileBadge: true
-    },
-    {
-      key: 'account',
-      header: uiCopy.colAccount,
-      viewLabel: uiCopy.colAccount,
-      sortLabel: uiCopy.colAccount,
-      minWidth: 'clamp(15rem, 30vw, 18rem)',
-      hideable: false,
-      sortable: true,
-      mobileTitle: true
-    },
-    {
-      key: 'status',
-      header: uiCopy.colStatus,
-      viewLabel: uiCopy.colStatus,
-      sortLabel: uiCopy.colStatus,
-      align: 'center',
-      width: '7.5rem',
-      sortable: true,
-      mobileBadge: true
-    },
-    {
-      key: 'lastSync',
-      header: uiCopy.colLastSync,
-      viewLabel: uiCopy.colLastSync,
-      sortLabel: uiCopy.colLastSync,
-      width: '9rem',
-      sortable: true,
-      mobilePriority: 1
-    },
-    {
-      key: 'actions',
-      role: 'actions',
-      header: uiCopy.colActions,
-      viewLabel: uiCopy.colActions,
-      align: 'right',
-      minWidth: '15rem',
-      hideable: false
-    }
-  ], [allOnPageSelected, pagedRows.length, someVisibleSelected, toggleSelectPage, uiCopy.colAccount, uiCopy.colActions, uiCopy.colLastSync, uiCopy.colStatus, uiCopy.selectAll]);
+  const viewPrefs = useTableViewPreferences({
+    tableId: 'external-accounts',
+    mode: 'workspace',
+    userId: sessionUser?.id ?? null,
+    columns: viewPrefColumns
+  });
 
-  const currentDetail = detailTarget &&
-    (activeFilter === 'all' || activeFilter === familyOf(detailTarget.connection))
-    ? activeRows.find((row) => row.id === detailTarget.connection.id) ?? null
-    : null;
+  const currentDetail =
+    detailTarget && (activeFilter === 'all' || activeFilter === familyOf(detailTarget.connection))
+      ? activeRows.find((row) => row.id === detailTarget.connection.id) ?? null
+      : null;
   const searchLabel = isZh ? '搜索地址、名称、备注、分组或标签' : 'Search address, name, note, group or tag';
 
   const activeFilterLabel =
@@ -700,24 +884,23 @@ export function ExternalAccountsPage() {
     return options;
   }, [activeFilter, enabledFamilies, groupsByFamily, text, uiCopy.groupAll, uiCopy.groupUngrouped]);
 
-  const hasActiveFilter = search.trim().length > 0 || groupFilter !== 'all' || statusFilter !== 'all';
+  const hasActiveFilter =
+    search.trim().length > 0 ||
+    groupFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    Boolean(urlState.timeRange);
   const canSwitchDialogFamily = activeFilter === 'all' && enabledFamilies.length > 1;
   const refreshAction = hasActiveFilter
     ? uiCopy.refreshFiltered
-    : activeFilter === 'all' ? uiCopy.refreshAll : `${text.common.refresh} ${activeFilterLabel}`;
-  // 搜索包含分组名。相关服务商的列表未齐时，不把部分命中当作完整结果。
-  const groupsReady = !search.trim() || activeFamilies.every((family) => {
-    const query = family === 'outlook' ? outlookGroups : gmailGroups;
-    return query.isSuccess && query.fetchStatus === 'idle';
-  });
-  const accountsReady = mailPlanes.isSuccess && mailPlanes.fetchStatus === 'idle' &&
-    queries.every((query) => query.isSuccess && query.fetchStatus === 'idle');
-  const refreshReady = accountsReady && groupsReady && filteredRows.length > 0 && !refresh.isPending;
-  // 确认期间即使总数未变也不能偷换邮箱；已提交的任务只使用点击时的明确 ID。
-  const targetsChanged = pendingRefresh !== null && (
-    pendingRefresh.rows.length !== filteredRows.length ||
-    pendingRefresh.rows.some((row, i) => row.id !== filteredRows[i].id || familyOf(row) !== familyOf(filteredRows[i]))
-  );
+    : activeFilter === 'all'
+      ? uiCopy.refreshAll
+      : `${text.common.refresh} ${activeFilterLabel}`;
+  const refreshReady =
+    accountsReady &&
+    groupsReady &&
+    filteredRows.length > 0 &&
+    !refresh.isPending &&
+    !urlState.scopeActionsPaused;
 
   const pageFilterSummary = useMemo(() => {
     const parts: string[] = [];
@@ -760,6 +943,171 @@ export function ExternalAccountsPage() {
     uiCopy.statusReauth
   ]);
 
+  const buildPreviewRequest = useCallback(
+    (scopeMode: 'matching' | 'selected'): ExternalRefreshPreviewRequest => {
+      if (scopeMode === 'selected') {
+        const req: ExternalRefreshPreviewRequest = {
+          scope_mode: 'selected',
+          connection_ids: selectedRows.map((row) => row.id)
+        };
+        if (activeFilter && activeFilter !== 'all') {
+          req.family = activeFilter;
+        }
+        return req;
+      }
+      const req: ExternalRefreshPreviewRequest = {
+        scope_mode: 'matching'
+      };
+      if (activeFilter && activeFilter !== 'all') {
+        req.family = activeFilter;
+      }
+      if (groupFilter === 'ungrouped') {
+        req.ungrouped = true;
+      } else if (groupFilter !== 'all') {
+        const [targetFamily, rawGroupId] = groupFilter.split(':');
+        const parsedGroupId = Number(rawGroupId);
+        if (Number.isFinite(parsedGroupId) && parsedGroupId > 0) {
+          req.group_id = parsedGroupId;
+          if (!req.family && (targetFamily === 'gmail' || targetFamily === 'outlook')) {
+            req.family = targetFamily;
+          }
+        }
+      }
+      if (statusFilter !== 'all') {
+        req.status = statusFilter;
+      }
+      if (search.trim()) {
+        req.q = search.trim();
+      }
+      if (urlState.createdFrom) {
+        req.created_from = urlState.createdFrom;
+      }
+      if (urlState.createdBefore) {
+        req.created_before = urlState.createdBefore;
+      }
+      return req;
+    },
+    [
+      activeFilter,
+      groupFilter,
+      search,
+      selectedRows,
+      statusFilter,
+      urlState.createdBefore,
+      urlState.createdFrom
+    ]
+  );
+
+  const openRefreshPreview = useCallback(
+    async (scopeMode: 'matching' | 'selected') => {
+      if (scopeMode === 'matching' && !refreshReady) return;
+      if (scopeMode === 'selected' && (!selection.canRunSelectionAction || !accountsReady || refresh.isPending)) {
+        return;
+      }
+
+      previewAbortRef.current?.abort();
+      const controller = new AbortController();
+      previewAbortRef.current = controller;
+
+      const targetRows = scopeMode === 'selected' ? selectedRows : filteredRows;
+      const summary =
+        scopeMode === 'selected'
+          ? isZh
+            ? `已选 ${selectedRows.length} 个账号`
+            : `${selectedRows.length} selected accounts`
+          : pageFilterSummary;
+      const requestId = createRefreshIntentRequestId();
+      const targetSignature = rowsSignature(targetRows);
+      const capturedEpoch = selection.selectionEpoch;
+
+      setPendingRefresh({
+        scopeMode,
+        summary,
+        capturedEpoch,
+        targetSignature,
+        requestId,
+        loading: true,
+        error: null,
+        preview: null
+      });
+
+      try {
+        const preview = await previewExternalAccountsRefresh(buildPreviewRequest(scopeMode), {
+          signal: controller.signal
+        });
+        if (controller.signal.aborted) return;
+        setPendingRefresh((current) =>
+          current && current.requestId === requestId
+            ? { ...current, loading: false, error: null, preview }
+            : current
+        );
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        const message = err instanceof Error && err.message ? err.message : uiCopy.refreshPreviewFailed;
+        setPendingRefresh((current) =>
+          current && current.requestId === requestId
+            ? { ...current, loading: false, error: message, preview: null }
+            : current
+        );
+      }
+    },
+    [
+      accountsReady,
+      buildPreviewRequest,
+      filteredRows,
+      isZh,
+      pageFilterSummary,
+      refresh.isPending,
+      refreshReady,
+      selectedRows,
+      selection.canRunSelectionAction,
+      selection.selectionEpoch,
+      uiCopy.refreshPreviewFailed
+    ]
+  );
+
+  const closePendingRefresh = useCallback(() => {
+    previewAbortRef.current?.abort();
+    setPendingRefresh(null);
+  }, []);
+
+  // 确认期间即使总数未变也不能偷换邮箱；已提交的任务只使用预览返回的明确 ID 与同一意图号。
+  const targetsChanged = useMemo(() => {
+    if (!pendingRefresh) return false;
+    if (pendingRefresh.scopeMode === 'selected') {
+      return (
+        !selection.isEpochCurrent(pendingRefresh.capturedEpoch) ||
+        rowsSignature(selectedRows) !== pendingRefresh.targetSignature
+      );
+    }
+    return rowsSignature(filteredRows) !== pendingRefresh.targetSignature;
+  }, [filteredRows, pendingRefresh, selectedRows, selection]);
+
+  const previewData = pendingRefresh?.preview ?? null;
+  const crossPageBlocked = Boolean(
+    previewData &&
+      !previewData.cross_page_execution_supported &&
+      previewData.groups.some((group) => group.exceeds_single_batch)
+  );
+  const previewBatches = useMemo(
+    () =>
+      (previewData?.groups ?? [])
+        .filter((group) => group.connection_ids.length > 0)
+        .map((group) => ({ family: group.family, ids: group.connection_ids })),
+    [previewData]
+  );
+  const confirmRefreshDisabled =
+    !pendingRefresh ||
+    pendingRefresh.loading ||
+    Boolean(pendingRefresh.error) ||
+    !previewData ||
+    previewData.eligible_count <= 0 ||
+    previewBatches.length === 0 ||
+    crossPageBlocked ||
+    targetsChanged ||
+    refresh.isPending ||
+    urlState.scopeActionsPaused;
+
   // 按当前筛选视图统计只读状态胶囊数量（不随搜索筛选抖动，便于随时掌握全局健康度）
   const accountStats = useMemo(() => {
     let healthy = 0;
@@ -779,12 +1127,28 @@ export function ExternalAccountsPage() {
     };
   }, [activeRows]);
 
+  const statItems = useMemo<DataWorkbenchStatItem[]>(
+    () => [
+      { key: 'all', label: uiCopy.statAll, value: accountStats.total, tone: 'neutral' },
+      { key: 'healthy', label: uiCopy.statHealthy, value: accountStats.healthy, tone: 'good' },
+      { key: 'reauth', label: uiCopy.statReauth, value: accountStats.reauth, tone: 'warn' },
+      { key: 'error', label: uiCopy.statError, value: accountStats.error, tone: 'bad' }
+    ],
+    [
+      accountStats.error,
+      accountStats.healthy,
+      accountStats.reauth,
+      accountStats.total,
+      uiCopy.statAll,
+      uiCopy.statError,
+      uiCopy.statHealthy,
+      uiCopy.statReauth
+    ]
+  );
+
   const resetFilters = () => {
-    setSearch('');
-    setSelectedFamily('all');
-    setGroupFilter('all');
-    setStatusFilter('all');
-    changePage(1);
+    urlState.resetAll();
+    setResetVersion((v) => v + 1);
   };
 
   const openCreateDialog = () => {
@@ -798,35 +1162,112 @@ export function ExternalAccountsPage() {
     setImportOpen(true);
   };
 
-  const tableEmptyNode = hasActiveFilter && activeRows.length > 0 ? (
-    <div className="external-empty-stage is-compact" role="status" aria-live="polite">
-      <p className="external-empty-title">{labels.externalNoMatch}</p>
-      <Button
-        type="button"
-        size="sm"
-        variant="secondary"
-        onClick={resetFilters}
+  const renderIntentOutcomeRow = (outcome: RefreshFamilyOutcome) => {
+    const familyLabel = remoteFamilyLabel(outcome.family, text);
+    let badgeVariant: 'success' | 'warning' | 'danger' | 'secondary';
+    let message: string;
+    if (outcome.status === 'created') {
+      badgeVariant = 'success';
+      message = uiCopy.intentCreated(outcome.job?.id);
+    } else if (outcome.status === 'reconciled') {
+      badgeVariant = 'success';
+      message = uiCopy.intentReconciled(outcome.job?.id);
+    } else if (outcome.status === 'conflict') {
+      badgeVariant = 'danger';
+      message = uiCopy.intentConflict(outcome.error);
+    } else if (outcome.status === 'rejected') {
+      badgeVariant = 'danger';
+      message = uiCopy.intentRejected(outcome.error);
+    } else if (outcome.status === 'uncertain') {
+      badgeVariant = 'warning';
+      message = uiCopy.intentUncertain;
+    } else {
+      badgeVariant = 'warning';
+      message = uiCopy.intentMissing;
+    }
+
+    return (
+      <div
+        key={outcome.family}
+        data-intent-family={outcome.family}
+        data-intent-status={outcome.status}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+          flexWrap: 'wrap',
+          paddingTop: '0.375rem'
+        }}
       >
-        {uiCopy.resetFilters}
-      </Button>
-    </div>
-  ) : (
-    <div className="external-empty-stage" role="status" aria-live="polite">
-      <span className="external-empty-badge" aria-hidden="true">
-        <Inbox size={18} />
-      </span>
-      <p className="external-empty-title">
-        {activeFilter === 'all' ? uiCopy.emptyTitleAll : uiCopy.emptyTitle(activeFilterLabel)}
-      </p>
-      <p className="external-empty-desc">
-        {activeFilter === 'all'
-          ? uiCopy.emptyDescAll
-          : activeFilter === 'outlook'
-            ? uiCopy.emptyDescOutlook
-            : uiCopy.emptyDescGmail}
-      </p>
-    </div>
-  );
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <Badge size="sm" variant={badgeVariant}>{familyLabel}</Badge>
+          <span style={{ fontSize: '0.8125rem' }}>{message}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          {outcome.status === 'uncertain' ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={refresh.isReconciling}
+              onClick={() => refresh.reconcileFamily(outcome.family)}
+            >
+              {uiCopy.intentReconcile}
+            </Button>
+          ) : null}
+          {outcome.status === 'rejected' || outcome.status === 'unconfirmed_missing' ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={refresh.isRetrying || refresh.isReconciling}
+              onClick={() => refresh.retryFamilyWithSameIntent(outcome.family)}
+            >
+              {uiCopy.intentRetrySame}
+            </Button>
+          ) : null}
+          {outcome.status === 'conflict' ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const retryScope = refresh.lastIntent?.scopeMode ?? 'matching';
+                refresh.clearIntent();
+                void openRefreshPreview(retryScope);
+              }}
+            >
+              {uiCopy.intentFreshPreview}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
+  const tableEmptyNode =
+    hasActiveFilter && activeRows.length > 0 ? (
+      <div className="external-empty-stage is-compact" role="status" aria-live="polite">
+        <p className="external-empty-title">{labels.externalNoMatch}</p>
+        <Button type="button" size="sm" variant="secondary" onClick={resetFilters}>
+          {uiCopy.resetFilters}
+        </Button>
+      </div>
+    ) : (
+      <div className="external-empty-stage" role="status" aria-live="polite">
+        <span className="external-empty-badge" aria-hidden="true">
+          <Inbox size={18} />
+        </span>
+        <p className="external-empty-title">
+          {activeFilter === 'all' ? uiCopy.emptyTitleAll : uiCopy.emptyTitle(activeFilterLabel)}
+        </p>
+        <p className="external-empty-desc">
+          {activeFilter === 'all'
+            ? uiCopy.emptyDescAll
+            : activeFilter === 'outlook'
+              ? uiCopy.emptyDescOutlook
+              : uiCopy.emptyDescGmail}
+        </p>
+      </div>
+    );
 
   return (
     <div className="console-list-page external-account-page">
@@ -853,40 +1294,34 @@ export function ExternalAccountsPage() {
         ) : (
           <>
             <div className="external-card-body">
-              {/* 工具栏操作筛选结果；勾选时只保留底部的本页操作。 */}
-              <div
+              {/* T05 双行工作台工具栏：按条件匹配刷新与底部所选刷新双入口始终并存，互不隐藏 */}
+              <DataWorkbenchToolbar
                 className="external-toolbar-box"
-                role="toolbar"
-                aria-label={uiCopy.toolbarAria}
-              >
-                <div className="console-list-toolbar-row">
-                  <div className="external-toolbar-left">
-                    <label className="table-toolbar-search external-toolbar-search">
-                      <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                      <input
-                        type="search"
-                        value={search}
-                        onChange={(event) => {
-                          setSearch(event.target.value);
-                          changePage(1);
-                        }}
-                        placeholder={searchLabel}
-                        aria-label={searchLabel}
-                      />
-                      {search ? (
-                        <button
-                          type="button"
-                          className="table-toolbar-search-clear"
-                          onClick={() => {
-                            setSearch('');
-                            changePage(1);
-                          }}
-                          aria-label={text.common.clear}
-                        >
-                          <X size={13} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </label>
+                ariaLabel={uiCopy.toolbarAria}
+                scopeNotice={
+                  urlState.missingSearchKeyword || urlState.queryScopeDegraded
+                    ? {
+                        missingSearchKeyword: urlState.missingSearchKeyword,
+                        queryScopeDegraded: urlState.queryScopeDegraded,
+                        onConfirmBroadenedScope: urlState.confirmBroadenedScope
+                      }
+                    : undefined
+                }
+                timeRange={
+                  <DateTimeRangePicker
+                    value={urlState.timeRange}
+                    onChange={(nextRange) => urlState.setTimeRange(nextRange)}
+                  />
+                }
+                search={{
+                  value: search,
+                  resetVersion,
+                  onSubmit: (nextKeyword) => urlState.setSearch(nextKeyword),
+                  placeholder: searchLabel,
+                  ariaLabel: searchLabel
+                }}
+                filters={
+                  <>
                     {familyOptions.length > 0 ? (
                       <SelectDropdown
                         size="sm"
@@ -897,7 +1332,14 @@ export function ExternalAccountsPage() {
                         }
                         value={activeFilter}
                         ariaLabel={uiCopy.tabsAria}
-                        onChange={(value) => setSelectedFamily(value as ProviderFilter)}
+                        onChange={(value) => {
+                          const nextFamily = value as ProviderFilter;
+                          urlState.setFilters({
+                            ...urlState.filters,
+                            family: nextFamily,
+                            group: 'all'
+                          });
+                        }}
                         options={familyOptions}
                       />
                     ) : null}
@@ -910,21 +1352,19 @@ export function ExternalAccountsPage() {
                       }
                       value={groupFilter}
                       ariaLabel={uiCopy.groupFilterAria}
-                      onChange={(value) => {
-                        setGroupFilter(value);
-                        changePage(1);
-                      }}
+                      onChange={(value) => urlState.setFilter('group', value)}
                       options={groupOptions}
                     />
                     <SelectDropdown
                       size="sm"
-                      className={statusFilter !== 'all' ? 'external-status-filter is-active' : 'external-status-filter'}
+                      className={
+                        statusFilter !== 'all'
+                          ? 'external-status-filter is-active'
+                          : 'external-status-filter'
+                      }
                       value={statusFilter}
                       ariaLabel={uiCopy.colStatus}
-                      onChange={(value) => {
-                        setStatusFilter(value as StatusFilter);
-                        changePage(1);
-                      }}
+                      onChange={(value) => urlState.setFilter('status', value as StatusFilter)}
                       options={[
                         { value: 'all', label: uiCopy.statusAll },
                         { value: 'healthy', label: uiCopy.statusHealthy },
@@ -932,134 +1372,141 @@ export function ExternalAccountsPage() {
                         { value: 'error', label: uiCopy.statusError }
                       ]}
                     />
-                    {hasActiveFilter || (enabledFamilies.length > 1 && activeFilter !== 'all') ? (
-                      <button
-                        type="button"
-                        className="console-toolbar-reset"
-                        onClick={resetFilters}
-                      >
-                        {text.common.reset}
-                      </button>
-                    ) : null}
-                  </div>
-
-                  <div className="external-toolbar-right">
-                    <div className="external-toolbar-ops">
-                      {selectedRows.length === 0 ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="external-bulk-refresh-trigger"
-                          leadingIcon={<RefreshCw size={14} />}
-                          disabled={!refreshReady}
-                          loading={refresh.isPending}
-                          onClick={() => setPendingRefresh({ rows: filteredRows, summary: pageFilterSummary })}
-                        >
-                          {refreshAction} ({accountsReady && groupsReady ? filteredRows.length : '—'})
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        leadingIcon={<Tag size={14} />}
-                        onClick={() => setLabelsOpen(true)}
-                      >
-                        {uiCopy.groupsAndTags}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className={`external-import-trigger external-progress-btn${importJobs.progress ? ' is-running' : importJobs.hasUnseenCompletion ? ' is-done' : ''}`}
-                        leadingIcon={
-                          importJobs.progress ? (
-                            <RefreshCw size={13} className="motion-safe:animate-spin" />
-                          ) : importJobs.hasUnseenCompletion ? (
-                            <span className="external-btn-done-dot" aria-hidden="true" />
-                          ) : (
-                            <Upload size={14} />
-                          )
-                        }
-                        onClick={openImportDialog}
-                      >
-                        <span className="external-progress-btn-label">
-                          {importJobs.progress
-                            ? `${uiCopy.importing} ${importJobs.progress.done} / ${importJobs.progress.total}`
-                            : importJobs.hasUnseenCompletion
-                              ? uiCopy.importDone
-                              : uiCopy.batchImport}
-                        </span>
-                        {importJobs.progress ? (
-                          <span className="external-btn-progress-rail" aria-hidden="true">
-                            {importJobs.progress.okPct > 0 ? (
-                              <span className="is-ok" style={{ width: `${importJobs.progress.okPct}%` }} />
-                            ) : null}
-                            {importJobs.progress.warnPct > 0 ? (
-                              <span className="is-warn" style={{ width: `${importJobs.progress.warnPct}%` }} />
-                            ) : null}
-                            {importJobs.progress.failPct > 0 ? (
-                              <span className="is-fail" style={{ width: `${importJobs.progress.failPct}%` }} />
-                            ) : null}
-                          </span>
-                        ) : null}
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        leadingIcon={<Plus size={15} />}
-                        data-onboarding-target="external-connect"
-                        onClick={openCreateDialog}
-                      >
-                        {uiCopy.importOne}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 任务详情独立于当前筛选和勾选，查看进度不会触发刷新。 */}
-                <div className="external-toolbar-row-secondary">
-                  <div className="external-stat-pills" aria-label={uiCopy.statsAria}>
-                    <span className="external-stat-pill">
-                      <span className="external-stat-bar is-neutral" aria-hidden="true" />
-                      <span>{uiCopy.statAll}</span>
-                      <strong className="external-stat-value">{accountStats.total}</strong>
-                    </span>
-                    <span className="external-stat-pill">
-                      <span className="external-stat-bar is-good" aria-hidden="true" />
-                      <span>{uiCopy.statHealthy}</span>
-                      <strong className="external-stat-value">{accountStats.healthy}</strong>
-                    </span>
-                    <span className="external-stat-pill">
-                      <span className="external-stat-bar is-warn" aria-hidden="true" />
-                      <span>{uiCopy.statReauth}</span>
-                      <strong className="external-stat-value">{accountStats.reauth}</strong>
-                    </span>
-                    <span className="external-stat-pill">
-                      <span className="external-stat-bar is-bad" aria-hidden="true" />
-                      <span>{uiCopy.statError}</span>
-                      <strong className="external-stat-value">{accountStats.error}</strong>
-                    </span>
-                    {hasActiveFilter ? (
-                      <span className="external-toolbar-match-meta">
-                        {isZh
-                          ? `已匹配 ${filteredRows.length} / ${activeRows.length}`
-                          : `Showing ${filteredRows.length} of ${activeRows.length}`}
+                  </>
+                }
+                hasActiveFilters={hasActiveFilter || (enabledFamilies.length > 1 && activeFilter !== 'all')}
+                onReset={resetFilters}
+                resetLabel={text.common.reset}
+                scopeAction={{
+                  label: refreshAction,
+                  matchingCount: selection.matchingCount,
+                  disabled: !refreshReady,
+                  loading:
+                    refresh.isPending ||
+                    Boolean(pendingRefresh?.loading && pendingRefresh.scopeMode === 'matching'),
+                  icon: <RefreshCw size={13} aria-hidden="true" />,
+                  onClick: () => {
+                    void openRefreshPreview('matching');
+                  }
+                }}
+                actions={
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leadingIcon={<Tag size={14} />}
+                      onClick={() => setLabelsOpen(true)}
+                    >
+                      {uiCopy.groupsAndTags}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className={`external-import-trigger external-progress-btn${importJobs.progress ? ' is-running' : importJobs.hasUnseenCompletion ? ' is-done' : ''}`}
+                      leadingIcon={
+                        importJobs.progress ? (
+                          <RefreshCw size={13} className="motion-safe:animate-spin" />
+                        ) : importJobs.hasUnseenCompletion ? (
+                          <span className="external-btn-done-dot" aria-hidden="true" />
+                        ) : (
+                          <Upload size={14} />
+                        )
+                      }
+                      onClick={openImportDialog}
+                    >
+                      <span className="external-progress-btn-label">
+                        {importJobs.progress
+                          ? `${uiCopy.importing} ${importJobs.progress.done} / ${importJobs.progress.total}`
+                          : importJobs.hasUnseenCompletion
+                            ? uiCopy.importDone
+                            : uiCopy.batchImport}
                       </span>
-                    ) : null}
-                  </div>
-
-                  <div className="external-toolbar-maint">
+                      {importJobs.progress ? (
+                        <span className="external-btn-progress-rail" aria-hidden="true">
+                          {importJobs.progress.okPct > 0 ? (
+                            <span className="is-ok" style={{ width: `${importJobs.progress.okPct}%` }} />
+                          ) : null}
+                          {importJobs.progress.warnPct > 0 ? (
+                            <span className="is-warn" style={{ width: `${importJobs.progress.warnPct}%` }} />
+                          ) : null}
+                          {importJobs.progress.failPct > 0 ? (
+                            <span className="is-fail" style={{ width: `${importJobs.progress.failPct}%` }} />
+                          ) : null}
+                        </span>
+                      ) : null}
+                    </Button>
+                  </>
+                }
+                primaryAction={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    leadingIcon={<Plus size={15} />}
+                    data-onboarding-target="external-connect"
+                    onClick={openCreateDialog}
+                  >
+                    {uiCopy.importOne}
+                  </Button>
+                }
+                stats={statItems}
+                statsAriaLabel={uiCopy.statsAria}
+                statsUnavailable={listError}
+                statsExtra={
+                  hasActiveFilter ? (
+                    <span className="external-toolbar-match-meta">
+                      {isZh
+                        ? `已匹配 ${filteredRows.length} / ${activeRows.length}`
+                        : `Showing ${filteredRows.length} of ${activeRows.length}`}
+                    </span>
+                  ) : null
+                }
+                refreshing={listFetching && !listLoading}
+                viewOptions={
+                  <DataTableViewOptions
+                    size="sm"
+                    columns={columns}
+                    hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+                    onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+                    columnOrder={viewPrefs.columnOrder}
+                    onMoveColumn={viewPrefs.moveColumn}
+                    columnWidths={viewPrefs.columnWidths}
+                    onColumnWidthChange={viewPrefs.setColumnWidth}
+                    density={viewPrefs.density}
+                    onDensityChange={viewPrefs.setDensity}
+                    isCustomized={viewPrefs.isCustomized}
+                    onResetView={viewPrefs.resetView}
+                    label={text.common.view}
+                    menuLabel={text.common.toggleColumns}
+                  />
+                }
+                onRefresh={() => {
+                  if (mailPlanes.isError) void mailPlanes.refetch();
+                  if (outlookEnabled && outlookGroups.isError) void outlookGroups.refetch();
+                  if (gmailEnabled && gmailGroups.isError) void gmailGroups.refetch();
+                  void invalidateActive();
+                }}
+                refreshLabel={uiCopy.reloadList}
+                maintenanceExtra={
+                  <>
                     {/* 移动卡片不渲染表头，整页只提供一处全选。 */}
                     {pagedRows.length > 0 && !listLoading && !listError ? (
-                      <label className="external-mobile-select-page">{columns[0].header}{uiCopy.selectAll}</label>
+                      <label className="external-mobile-select-page">
+                        {columns[0].header}
+                        {uiCopy.selectAll}
+                      </label>
                     ) : null}
                     {refresh.hasHistory ? (
                       <Button
                         size="sm"
                         variant="ghost"
                         className={`external-refresh-jobs-trigger external-progress-btn${refresh.progress ? ' is-running' : ''}`}
-                        leadingIcon={refresh.progress
-                          ? <RefreshCw size={13} className="motion-safe:animate-spin" />
-                          : <History size={14} />}
+                        leadingIcon={
+                          refresh.progress ? (
+                            <RefreshCw size={13} className="motion-safe:animate-spin" />
+                          ) : (
+                            <History size={14} />
+                          )
+                        }
                         aria-haspopup="dialog"
                         onClick={() => setJobsOpen(true)}
                       >
@@ -1080,55 +1527,89 @@ export function ExternalAccountsPage() {
                         ) : null}
                       </Button>
                     ) : null}
-                    <DataTableViewOptions
-                      size="sm"
-                      columns={columns}
-                      hiddenColumnKeys={hiddenColumns}
-                      onHiddenColumnKeysChange={setHiddenColumns}
-                      label={text.common.view}
-                      menuLabel={text.common.toggleColumns}
-                      resetLabel={text.common.reset}
-                    />
-                    <IconButton
-                      title={uiCopy.reloadList}
-                      ariaLabel={uiCopy.reloadList}
-                      onClick={() => {
-                        if (mailPlanes.isError) void mailPlanes.refetch();
-                        if (outlookEnabled && outlookGroups.isError) void outlookGroups.refetch();
-                        if (gmailEnabled && gmailGroups.isError) void gmailGroups.refetch();
-                        void invalidateActive();
-                      }}
-                      className={listFetching ? 'is-pending' : ''}
-                    >
-                      <RefreshCw size={14} />
-                    </IconButton>
+                  </>
+                }
+              />
+
+              {/* 跨服务商刷新提交/丢回执复核状态栏（按厂商独立展示，不自动重发 POST） */}
+              {refresh.lastIntent ? (
+                <div
+                  role="region"
+                  aria-label={uiCopy.intentPanelTitle}
+                  data-refresh-intent-panel="true"
+                  data-intent-request-id={refresh.lastIntent.requestId}
+                  style={{
+                    marginBottom: '0.75rem',
+                    padding: '0.75rem 0.875rem',
+                    borderRadius: 'var(--radius-md, 0.5rem)',
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface-subtle, var(--surface))'
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      flexWrap: 'wrap',
+                      marginBottom: '0.25rem'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.875rem' }}>{uiCopy.intentPanelTitle}</strong>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+                        {uiCopy.intentIdLabel}: <code>{refresh.lastIntent.requestId}</code>
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <Button size="sm" variant="ghost" onClick={() => setJobsOpen(true)}>
+                        {uiCopy.intentViewJobs}
+                      </Button>
+                      <IconButton
+                        title={text.common.close}
+                        ariaLabel={text.common.close}
+                        onClick={() => refresh.clearIntent()}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </IconButton>
+                    </div>
                   </div>
+                  {refresh.lastIntent.outcomes.map(renderIntentOutcomeRow)}
                 </div>
-              </div>
+              ) : null}
 
               {/* 第二块：唯一可滚动的独立圆角数据表格框（粘性表头、骨架屏与克制无重复按钮空态） */}
               <div className="external-table-box" ref={tableContainerRef}>
                 <DataTable
                   ariaLabel={`${text.page['external-accounts']} - ${activeFilterLabel}`}
                   columns={columns}
-                  hiddenColumnKeys={hiddenColumns}
-                  onHiddenColumnKeysChange={setHiddenColumns}
+                  hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+                  onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+                  columnOrder={viewPrefs.columnOrder}
+                  columnWidths={viewPrefs.columnWidths}
+                  density={viewPrefs.density}
                   sortState={sortState}
                   onSortChange={(nextSort) => {
-                    setSortState(nextSort);
-                    if (safePage !== 1) changePage(1);
+                    urlState.setSort(nextSort.key, nextSort.direction, { resetPage: safePage !== 1 });
                   }}
                   loading={listLoading}
+                  refreshing={listFetching && !listLoading}
                   error={listError}
-                  onRetry={() => queries.forEach((query) => { void query.refetch(); })}
+                  onRetry={() => {
+                    queries.forEach((query) => {
+                      void query.refetch();
+                    });
+                  }}
                   retryPending={listFetching}
                   emptyLabel={tableEmptyNode}
                   rows={pagedRows.map((row) => {
                     const rowFamily = familyOf(row);
                     const rowGroupName = groupNameOf(row);
                     const bucket = statusBucketOf(row.status);
-                    const checked = selectedIdSet.has(row.id);
-                    const statusClass = bucket === 'healthy' ? 'status-ok' : bucket === 'reauth' ? 'status-warn' : 'status-bad';
+                    const checked = selection.isSelected(row.id);
+                    const statusClass =
+                      bucket === 'healthy' ? 'status-ok' : bucket === 'reauth' ? 'status-warn' : 'status-bad';
                     const statusLabel =
                       bucket === 'healthy'
                         ? labels.externalStatusHealthy
@@ -1145,7 +1626,11 @@ export function ExternalAccountsPage() {
                           type="checkbox"
                           checked={checked}
                           aria-label={row.address}
-                          onChange={(event) => toggleSelect(row.id, event.target.checked)}
+                          onChange={(event) =>
+                            selection.toggleRow(row.id, {
+                              shiftKey: (event.nativeEvent as MouseEvent).shiftKey
+                            })
+                          }
                         />,
                         <div className="external-table-account-cell">
                           <div className="external-account-title-line">
@@ -1166,7 +1651,9 @@ export function ExternalAccountsPage() {
                               </span>
                             ) : null}
                             {(row.tags ?? []).map((tag) => (
-                              <span key={tag.id} className="mail-inline-chip max-w-40 truncate" title={tag.name}>{tag.name}</span>
+                              <span key={tag.id} className="mail-inline-chip max-w-40 truncate" title={tag.name}>
+                                {tag.name}
+                              </span>
                             ))}
                           </div>
                           {row.note ? (
@@ -1180,9 +1667,7 @@ export function ExternalAccountsPage() {
                         </div>,
                         <span className={`status-pill ${statusClass}`}>{statusLabel}</span>,
                         <span className="text-xs text-[var(--muted)] tabular-nums">
-                          {row.last_sync_at
-                            ? relativeTime(row.last_sync_at)
-                            : uiCopy.neverRefreshed}
+                          {row.last_sync_at ? relativeTime(row.last_sync_at) : uiCopy.neverRefreshed}
                         </span>,
                         <div className="table-actions">
                           <IconButton
@@ -1240,20 +1725,17 @@ export function ExternalAccountsPage() {
               </div>
             </div>
 
-            {/* 第三块：贯通大容器左右的 1px 超细线隔开的全局统一分页器（不套圆角框） */}
+            {/* 第三块：贯通大容器左右的 1px 超细线隔开的全局统一分页器（50/200/500，默认 50） */}
             <div className="external-pager-bar">
               <PaginationControls
                 className="external-pagination"
                 page={safePage}
                 totalPages={totalPages}
                 totalItems={sortedRows.length}
-                onPageChange={changePage}
+                onPageChange={(nextPage) => urlState.setPage(nextPage)}
                 rowsPerPage={pageSize}
-                rowsPerPageOptions={EXTERNAL_PAGE_SIZE_OPTIONS}
-                onRowsPerPageChange={(nextSize) => {
-                  setPageSize(nextSize);
-                  changePage(1);
-                }}
+                rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
+                onRowsPerPageChange={(nextSize) => urlState.setPageSize(nextSize)}
                 rowsPerPageLabel={text.common.rowsPerPage}
               />
             </div>
@@ -1281,7 +1763,10 @@ export function ExternalAccountsPage() {
         onJobStarted={importJobs.upsertJob}
         onJobUpdated={importJobs.upsertJob}
         onRefreshImported={(jobFamily, connectionIds) => {
-          refresh.submit([{ family: jobFamily, ids: connectionIds }]);
+          refresh.submit({
+            requestId: createRefreshIntentRequestId(),
+            batches: [{ family: jobFamily, ids: connectionIds }]
+          });
         }}
         onFamilyChange={canSwitchDialogFamily ? setDialogFamily : undefined}
         onClose={() => setImportOpen(false)}
@@ -1356,20 +1841,104 @@ export function ExternalAccountsPage() {
 
       <ConfirmModal
         open={pendingRefresh !== null}
-        title={uiCopy.refreshTitle(pendingRefresh?.rows.length ?? 0)}
+        title={
+          pendingRefresh?.loading
+            ? uiCopy.refreshPreviewLoadingTitle
+            : uiCopy.refreshTitle(previewData?.eligible_count ?? 0)
+        }
         description={pendingRefresh?.summary ?? ''}
         confirmText={uiCopy.confirmRefresh}
-        confirmDisabled={!refreshReady || targetsChanged}
+        confirmDisabled={confirmRefreshDisabled}
+        confirmLoading={refresh.isPending}
         onConfirm={() => {
-          if (!pendingRefresh || !refreshReady || targetsChanged) return;
-          refresh.submit(partitionIdsByFamily(pendingRefresh.rows));
+          if (!pendingRefresh || confirmRefreshDisabled) return;
+          refresh.submit({
+            requestId: pendingRefresh.requestId,
+            scopeMode: pendingRefresh.scopeMode,
+            batches: previewBatches
+          });
           setPendingRefresh(null);
         }}
-        onCancel={() => setPendingRefresh(null)}
+        onCancel={closePendingRefresh}
       >
-        <p className="external-refresh-note" role="status">
-          {targetsChanged ? uiCopy.refreshChanged : uiCopy.refreshAcrossPages}
-        </p>
+        {pendingRefresh?.loading ? (
+          <p className="external-refresh-note" role="status">
+            {uiCopy.refreshPreviewLoading}
+          </p>
+        ) : pendingRefresh?.error ? (
+          <div role="alert" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <p className="external-refresh-note">{pendingRefresh.error}</p>
+            <div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void openRefreshPreview(pendingRefresh.scopeMode)}
+              >
+                {uiCopy.refreshRetryPreview}
+              </Button>
+            </div>
+          </div>
+        ) : previewData ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <p className="external-refresh-note" role="status" data-preview-summary="true">
+              {uiCopy.refreshPreviewMatched(previewData.total_matched, previewData.eligible_count)}
+              {previewData.rejected_count > 0
+                ? ` · ${uiCopy.refreshPreviewRejected(previewData.rejected_count)}`
+                : ''}
+            </p>
+            {previewData.groups.length > 0 ? (
+              <div
+                data-preview-groups="true"
+                style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}
+              >
+                {previewData.groups.map((group) => (
+                  <Badge
+                    key={group.family}
+                    size="sm"
+                    variant={group.exceeds_single_batch ? 'warning' : 'secondary'}
+                  >
+                    {remoteFamilyLabel(group.family, text)}: {group.eligible_count}
+                    {group.exceeds_single_batch
+                      ? ` (${uiCopy.refreshExceedsBatch(previewData.max_batch_size)})`
+                      : ''}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+            {targetsChanged ? (
+              <p className="external-refresh-note" role="alert">
+                {uiCopy.refreshChanged}
+              </p>
+            ) : crossPageBlocked ? (
+              <div
+                role="alert"
+                data-cross-page-gate="true"
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.5rem',
+                  padding: '0.625rem 0.75rem',
+                  borderRadius: 'var(--radius-sm, 0.375rem)',
+                  border: '1px solid color-mix(in srgb, var(--warning, #d97706) 45%, var(--border))',
+                  fontSize: '0.8125rem'
+                }}
+              >
+                <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '0.125rem' }} aria-hidden="true" />
+                <span>{uiCopy.refreshCrossPageBlocked(previewData.max_batch_size)}</span>
+              </div>
+            ) : previewData.eligible_count <= 0 ? (
+              <p className="external-refresh-note" role="status">
+                {uiCopy.refreshNoEligible}
+              </p>
+            ) : (
+              <p className="external-refresh-note" role="status">
+                {pendingRefresh?.scopeMode === 'selected'
+                  ? uiCopy.refreshSelectedNote
+                  : uiCopy.refreshAcrossPages}
+              </p>
+            )}
+          </div>
+        ) : null}
       </ConfirmModal>
 
       {jobsOpen && activeFilter ? (
@@ -1392,7 +1961,7 @@ export function ExternalAccountsPage() {
 
       <BulkActionDock
         count={selectedRows.length}
-        onClear={() => setSelectedIds([])}
+        onClear={() => selection.clearSelection()}
         clearLabel={labels.externalClearSelection}
         disabled={deletingBusy}
         ariaLabel={labels.externalSelectedCount.replace('{count}', String(selectedRows.length))}
@@ -1401,33 +1970,29 @@ export function ExternalAccountsPage() {
         <button
           type="button"
           className="bulk-dock-btn is-accent"
-          disabled={!accountsReady || refresh.isPending || deletingBusy}
-          onClick={() => refresh.submit(selectedByFamily)}
+          disabled={!selection.canRunSelectionAction || !accountsReady || refresh.isPending || deletingBusy}
+          onClick={() => {
+            void openRefreshPreview('selected');
+          }}
         >
-          <RefreshCw size={13} aria-hidden="true" className={refresh.isPending ? 'motion-safe:animate-spin' : undefined} />
-          <span>{uiCopy.refreshSelected} ({selectedRows.length})</span>
+          <RefreshCw
+            size={13}
+            aria-hidden="true"
+            className={refresh.isPending ? 'motion-safe:animate-spin' : undefined}
+          />
+          <span>
+            {uiCopy.refreshSelected} ({selectedRows.length})
+          </span>
         </button>
-        <button
-          type="button"
-          className="bulk-dock-btn"
-          onClick={() => setBulkLabelsOpen(true)}
-        >
+        <button type="button" className="bulk-dock-btn" onClick={() => setBulkLabelsOpen(true)}>
           <Tags size={13} aria-hidden="true" />
           <span>{uiCopy.bulkLabelsAction}</span>
         </button>
-        <button
-          type="button"
-          className="bulk-dock-btn"
-          onClick={() => setBulkShareOpen(true)}
-        >
+        <button type="button" className="bulk-dock-btn" onClick={() => setBulkShareOpen(true)}>
           <Share2 size={13} aria-hidden="true" />
           <span>{uiCopy.bulkShareAction}</span>
         </button>
-        <button
-          type="button"
-          className="bulk-dock-btn"
-          onClick={() => setExportOpen(true)}
-        >
+        <button type="button" className="bulk-dock-btn" onClick={() => setExportOpen(true)}>
           <Download size={13} aria-hidden="true" />
           <span>{labels.externalExportCreds}</span>
         </button>

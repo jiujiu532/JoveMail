@@ -174,11 +174,42 @@ var adminCDKsDatasetSpec = ConsoleDatasetSpec{
 	CandidateExportColumns: nil,
 }
 
+var adminRemoteInventoryDatasetSpec = ConsoleDatasetSpec{
+	Name:                   "admin_remote_inventory",
+	DefaultPerPage:         consoleDefaultPerPage,
+	MaxPerPage:             consoleMaxPerPage,
+	StandardPerPageOptions: []int{50, 200, 500},
+	SupportsTimeRange:      true,
+	TimeField:              "created_at",
+	AllowedFilters: map[string][]string{
+		"family": {"all", models.RemoteFamilyGmail, models.RemoteFamilyOutlook},
+		"inventory_status": {
+			"all",
+			models.RemotePoolInventoryAvailable,
+			models.RemotePoolInventoryAssigned,
+			models.RemotePoolInventoryReading,
+			models.RemotePoolInventoryHandover,
+			models.RemotePoolInventoryRevoking,
+			"quarantined",
+			models.RemotePoolInventoryQuarantine,
+			"disabled",
+			models.RemotePoolInventoryRetired,
+			models.RemotePoolInventoryExpired,
+		},
+	},
+	AllowedSortKeys:        []string{"created_at", "email", "inventory_status", "access_generation", "id"},
+	DefaultSort:            "created_at",
+	DefaultDirection:       "desc",
+	SummaryKeys:            []string{"total", "available", "assigned", "quarantined", "disabled"},
+	CandidateExportColumns: nil,
+}
+
 var consoleDatasetRegistry = map[string]ConsoleDatasetSpec{
-	adminOrdersDatasetSpec.Name:       adminOrdersDatasetSpec,
-	adminQuotaAlertsDatasetSpec.Name:  adminQuotaAlertsDatasetSpec,
-	adminTransactionsDatasetSpec.Name: adminTransactionsDatasetSpec,
-	adminCDKsDatasetSpec.Name:         adminCDKsDatasetSpec,
+	adminOrdersDatasetSpec.Name:          adminOrdersDatasetSpec,
+	adminQuotaAlertsDatasetSpec.Name:     adminQuotaAlertsDatasetSpec,
+	adminTransactionsDatasetSpec.Name:    adminTransactionsDatasetSpec,
+	adminCDKsDatasetSpec.Name:            adminCDKsDatasetSpec,
+	adminRemoteInventoryDatasetSpec.Name: adminRemoteInventoryDatasetSpec,
 }
 
 // consoleDatasetSpec 按数据集标识返回已注册的查询协议定义。

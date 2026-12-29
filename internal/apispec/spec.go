@@ -1384,10 +1384,10 @@ var registry = []Operation{
 	{
 		ID: "createRemoteRefreshJob", Method: http.MethodPost, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
 		Summary:     "创建远程批量刷新任务",
-		Description: "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；进度见 refresh-jobs stream。",
+		Description: "生产级批量同步：默认并发 20、最大 50；body.family 必填，按 owner+family 选择连接；支持可选 request_id 按 owner+family 幂等去重（同参重放返回 202，异参返回 409 IDEMPOTENCY_CONFLICT）；进度见 refresh-jobs stream。",
 		Auth:        AuthSession,
 		RequestBody: &RequestBody{
-			Description: "family 必填。可选 only_failed 和 concurrency。省略 connection_ids 表示该产品族下全部符合条件的连接。指定时必须传非空正整数数组，格式错误返回 400。",
+			Description: "family 必填。可选 only_failed、concurrency 与 request_id。省略 connection_ids 表示该产品族下全部符合条件的连接。指定时必须传非空正整数数组，格式错误返回 400。",
 			SchemaName:  "RemoteRefreshJobCreateRequest",
 			Example:     "{\n  \"family\": \"gmail\",\n  \"only_failed\": false,\n  \"concurrency\": 20\n}",
 			Required:    true,
@@ -1396,9 +1396,10 @@ var registry = []Operation{
 	},
 	{
 		ID: "listRemoteRefreshJobs", Method: http.MethodGet, Path: "/api/remote-connections/refresh-jobs", Tags: []string{TagWebSession},
-		Summary: "刷新任务列表", Description: "按 owner+family 过滤后再 limit；family 必填。", Auth: AuthSession,
+		Summary: "刷新任务列表", Description: "按 owner+family 过滤后再 limit；family 必填，可选按 request_id 精确复核。", Auth: AuthSession,
 		Parameters: []Parameter{
 			queryParam("family", "产品族，必填。", schemaRef("RemoteFamily"), true, "gmail"),
+			queryParam("request_id", "可选幂等意图号精确过滤（仅匹配当前 owner+family）。", stringSchema(""), false, ""),
 			queryParam("limit", "返回条数，默认 20，最大 100。", integerSchema("int"), false, 20),
 		},
 		Responses: okResponses("EnvelopeGeneric"),

@@ -314,6 +314,9 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := EnsureRemotePoolSchema(db); err != nil {
 		return err
 	}
+	if err := EnsureRemoteRefreshIdempotencySchema(db); err != nil {
+		return err
+	}
 	if err := EnsureEntitlementSchema(db); err != nil {
 		return err
 	}
@@ -347,6 +350,22 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	return EnsureDonatePoolSchema(db)
+}
+
+// EnsureRemoteRefreshIdempotencySchema 在 AutoMigrate 之后幂等确保 remote_refresh_jobs
+// 按 (owner_id, family, request_id) 的非空部分唯一索引存在，覆盖全新空库、存量升级库与双次 AutoMigrate。
+func EnsureRemoteRefreshIdempotencySchema(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	session := db.Session(&gorm.Session{NewDB: true})
+	if !session.Migrator().HasTable(&models.RemoteRefreshJob{}) {
+		return nil
+	}
+	if err := session.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_refresh_jobs_owner_family_request_id ON remote_refresh_jobs (owner_id, family, request_id) WHERE request_id <> ''`).Error; err != nil {
+		return fmt.Errorf("ensure remote_refresh_jobs idempotency index: %w", err)
+	}
+	return nil
 }
 
 // EnsureRemoteSafetySchema dedupes remote connections/messages and creates

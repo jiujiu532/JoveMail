@@ -403,8 +403,10 @@ describe('ConsoleHubHeader', () => {
       if (page === 'admin-cdk') expect(toolbar?.textContent).toContain(text.adminCdk.issue);
       if (page === 'admin-mail-planes')
         expect(panel().textContent).toContain(text.adminPlaceholders.savePlanes);
-      if (page === 'admin-remote-pools')
-        expect(panel().textContent).toContain(text.adminPlaceholders.savePools);
+      if (page === 'admin-remote-pools') {
+        expect(panel().textContent).toMatch(/管理号池|Manage pools/);
+        expect(panel().textContent).not.toContain(text.adminPlaceholders.savePools);
+      }
       if (['admin-quota-alerts', 'admin-orders'].includes(page)) {
         expect(toolbar?.querySelector('button')).toBeTruthy();
       }

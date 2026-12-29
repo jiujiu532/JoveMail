@@ -595,19 +595,21 @@ type ShareLink struct {
 
 // RemoteRefreshJob tracks a bulk sync/refresh run for production fleets.
 type RemoteRefreshJob struct {
-	ID            uint       `gorm:"primaryKey" json:"id"`
-	OwnerID       uint       `gorm:"index;not null" json:"owner_id"`
-	Family        string     `gorm:"size:20;index" json:"family,omitempty"`
-	Status        string     `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|running|completed|stopped|failed
-	Total         int        `gorm:"not null;default:0" json:"total"`
-	Succeeded     int        `gorm:"not null;default:0" json:"succeeded"`
-	Failed        int        `gorm:"not null;default:0" json:"failed"`
-	Concurrency   int        `gorm:"not null;default:20" json:"concurrency"`
-	StopRequested bool       `gorm:"not null;default:false" json:"stop_requested"`
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	FinishedAt    *time.Time `json:"finished_at,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	ID                 uint       `gorm:"primaryKey" json:"id"`
+	OwnerID            uint       `gorm:"index;not null" json:"owner_id"`
+	Family             string     `gorm:"size:20;index" json:"family,omitempty"`
+	RequestID          string     `gorm:"size:128;not null;default:''" json:"request_id,omitempty"`
+	RequestFingerprint string     `gorm:"size:64;not null;default:''" json:"-"`
+	Status             string     `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|running|completed|stopped|failed
+	Total              int        `gorm:"not null;default:0" json:"total"`
+	Succeeded          int        `gorm:"not null;default:0" json:"succeeded"`
+	Failed             int        `gorm:"not null;default:0" json:"failed"`
+	Concurrency        int        `gorm:"not null;default:20" json:"concurrency"`
+	StopRequested      bool       `gorm:"not null;default:false" json:"stop_requested"`
+	StartedAt          *time.Time `json:"started_at,omitempty"`
+	FinishedAt         *time.Time `json:"finished_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // RemoteRefreshLog is one connection attempt inside a bulk refresh job.

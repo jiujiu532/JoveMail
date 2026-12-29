@@ -267,6 +267,7 @@ func (h *Handler) registerRemoteMailRoutes(api *gin.RouterGroup) {
 	remoteMgmtGroup.POST("/remote-connections/refresh-jobs/:id/stop", h.stopRemoteRefreshJob)
 	remoteMgmtGroup.GET("/remote-connections/refresh-jobs/:id/stream", h.streamRemoteRefreshJob)
 	remoteMgmtGroup.GET("/remote-connections/refresh-logs", h.listRemoteRefreshLogs)
+	remoteMgmtGroup.POST("/app/external-accounts/refresh-preview", h.previewExternalAccountsRefresh)
 	remoteMgmtGroup.PATCH("/remote-connections/:id", h.patchRemoteConnectionMeta)
 	remoteMgmtGroup.DELETE("/remote-connections/:id", h.deleteRemoteConnection)
 	remoteMgmtGroup.POST("/remote-connections/:id/sync", h.syncRemoteConnection)

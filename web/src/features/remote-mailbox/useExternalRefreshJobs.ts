@@ -1,11 +1,13 @@
-import { useEffect, useRef } from 'react';
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { ApiError } from '../../api';
 import { remoteFamilyLabel } from '../../lib/remoteFamilies';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import {
-  createRemoteRefreshJob,
+  createRemoteRefreshJobWithReceipt,
+  isRefreshIdempotencyConflictError,
   isRefreshJobActive,
   listRemoteRefreshJobs,
   refreshJobProgress,
@@ -13,8 +15,126 @@ import {
 } from './remoteMailboxApi';
 import type { RemoteFamily, RemoteRefreshJob } from './types';
 
-type RefreshBatch = { family: RemoteFamily; ids: number[] };
+export type RefreshBatch = { family: RemoteFamily; ids: number[] };
+
+export type RefreshFamilyOutcomeStatus =
+  | 'created'
+  | 'reconciled'
+  | 'rejected'
+  | 'conflict'
+  | 'uncertain'
+  | 'unconfirmed_missing';
+
+export type RefreshFamilyOutcome = {
+  family: RemoteFamily;
+  ids: number[];
+  status: RefreshFamilyOutcomeStatus;
+  job?: RemoteRefreshJob;
+  idempotent?: boolean;
+  error?: string;
+};
+
+export type RefreshIntentOutcome = {
+  requestId: string;
+  scopeMode: 'matching' | 'selected';
+  outcomes: RefreshFamilyOutcome[];
+};
+
 const historyLimit = 30;
+const reconcileLimit = 10;
+
+export function createRefreshIntentRequestId(): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : Math.random().toString(36).slice(2, 12);
+  return `ext-refresh-${Date.now()}-${rand}`;
+}
+
+function isUncertainReceiptError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return (
+      error.status === 0 ||
+      error.status === 408 ||
+      error.status >= 500 ||
+      error.kind === 'timeout' ||
+      error.kind === 'parse'
+    );
+  }
+  return true;
+}
+
+async function attachJobToCache(client: QueryClient, family: RemoteFamily, job: RemoteRefreshJob) {
+  const key = remoteMailboxKeys.refreshJobs(family);
+  // 不让发起前在途的历史列表覆盖新任务。详情和日志等打开抽屉再读。
+  await client.cancelQueries({ queryKey: key });
+  client.setQueryData<RemoteRefreshJob[]>(key, (rows) =>
+    [job, ...(rows ?? []).filter((row) => row.id !== job.id)].slice(0, historyLimit)
+  );
+  if (!isRefreshJobActive(job.status)) {
+    void client.invalidateQueries({ queryKey: ['remote-connections', family] });
+  }
+}
+
+async function reconcileOneFamily(
+  client: QueryClient,
+  family: RemoteFamily,
+  ids: number[],
+  requestId: string
+): Promise<RefreshFamilyOutcome> {
+  try {
+    const matchedJobs = await listRemoteRefreshJobs(family, reconcileLimit, requestId);
+    if (matchedJobs.length > 0) {
+      const existing = matchedJobs[0];
+      await attachJobToCache(client, family, existing);
+      return { family, ids, status: 'reconciled', job: existing, idempotent: true };
+    }
+    return { family, ids, status: 'unconfirmed_missing' };
+  } catch (err) {
+    return {
+      family,
+      ids,
+      status: 'uncertain',
+      error: err instanceof Error ? err.message : undefined
+    };
+  }
+}
+
+async function submitOneFamily(
+  client: QueryClient,
+  family: RemoteFamily,
+  ids: number[],
+  requestId: string
+): Promise<RefreshFamilyOutcome> {
+  try {
+    const { job, idempotent } = await createRemoteRefreshJobWithReceipt({
+      family,
+      connection_ids: ids,
+      request_id: requestId
+    });
+    await attachJobToCache(client, family, job);
+    return { family, ids, status: 'created', job, idempotent };
+  } catch (err) {
+    if (isRefreshIdempotencyConflictError(err)) {
+      return {
+        family,
+        ids,
+        status: 'conflict',
+        error: err instanceof Error ? err.message : 'IDEMPOTENCY_CONFLICT'
+      };
+    }
+    if (isUncertainReceiptError(err)) {
+      // 回执丢失（网络中断 / 5xx / 超时）：仅按 family + 同一 request_id 查询确认，绝不自动重发 POST。
+      return reconcileOneFamily(client, family, ids, requestId);
+    }
+    return {
+      family,
+      ids,
+      status: 'rejected',
+      error: err instanceof Error ? err.message : undefined
+    };
+  }
+}
 
 // 列表轮询和实时流可能乱序。终态优先，运行中的进度和停止请求不能倒退。
 export function mergeRefreshJob(previous: RemoteRefreshJob, next: RemoteRefreshJob) {
@@ -60,73 +180,185 @@ function useFamilyJobs(family: RemoteFamily, enabled: boolean) {
   return jobs;
 }
 
+function hasAttentionOutcome(outcomes: RefreshFamilyOutcome[]): boolean {
+  return outcomes.some(
+    (item) =>
+      item.status === 'rejected' ||
+      item.status === 'conflict' ||
+      item.status === 'uncertain' ||
+      item.status === 'unconfirmed_missing'
+  );
+}
+
 export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
   const client = useQueryClient();
   const text = useText();
   const isZh = useAppStore((state) => state.language === 'zh-CN');
   const outlook = useFamilyJobs('outlook', enabledFamilies.includes('outlook'));
   const gmail = useFamilyJobs('gmail', enabledFamilies.includes('gmail'));
-  const queries = enabledFamilies.map((family) => family === 'outlook' ? outlook : gmail);
+  const queries = enabledFamilies.map((family) => (family === 'outlook' ? outlook : gmail));
   const jobs = queries.flatMap((query) => query.data ?? []);
   const submitting = useRef(false);
+  const [lastIntent, setLastIntent] = useState<RefreshIntentOutcome | null>(null);
 
   const start = useMutation({
-    mutationFn: async (batches: RefreshBatch[]) => {
-      const results = await Promise.allSettled(batches.map(async ({ family, ids }) => {
-        const job = await createRemoteRefreshJob({ family, connection_ids: ids });
-        const key = remoteMailboxKeys.refreshJobs(family);
-        // 不让发起前在途的历史列表覆盖新任务。详情和日志等打开抽屉再读。
-        await client.cancelQueries({ queryKey: key });
-        client.setQueryData<RemoteRefreshJob[]>(key, (rows) =>
-          [job, ...(rows ?? []).filter((row) => row.id !== job.id)].slice(0, historyLimit)
-        );
-        if (!isRefreshJobActive(job.status)) {
-          void client.invalidateQueries({ queryKey: ['remote-connections', family] });
-        }
-        return job;
-      }));
-      const created: RemoteRefreshJob[] = [];
-      const failed: RemoteFamily[] = [];
-      results.forEach((result, index) => {
-        if (result.status === 'fulfilled') created.push(result.value);
-        else failed.push(batches[index].family);
-      });
-      return { created, failed };
+    mutationFn: async (payload: {
+      requestId: string;
+      scopeMode: 'matching' | 'selected';
+      batches: RefreshBatch[];
+    }) => {
+      const outcomes = await Promise.all(
+        payload.batches.map(({ family, ids }) =>
+          submitOneFamily(client, family, ids, payload.requestId)
+        )
+      );
+      const created = outcomes
+        .map((item) => item.job)
+        .filter((job): job is RemoteRefreshJob => Boolean(job));
+      return { requestId: payload.requestId, scopeMode: payload.scopeMode, outcomes, created };
     },
-    onSuccess: ({ created, failed }) => {
+    onSuccess: ({ requestId, scopeMode, outcomes, created }) => {
+      const attention = hasAttentionOutcome(outcomes);
+      const reconciledCount = outcomes.filter((item) => item.status === 'reconciled').length;
+      if (attention || reconciledCount > 0) {
+        setLastIntent({ requestId, scopeMode, outcomes });
+      } else {
+        setLastIntent(null);
+      }
+
       const count = created.reduce((sum, job) => sum + job.total, 0);
       const receipt = isZh ? `已提交 ${count} 个邮箱的刷新任务` : `Refresh queued for ${count} accounts`;
-      if (failed.length === 0) {
-        toast.success(receipt);
+      if (!attention) {
+        if (reconciledCount > 0) {
+          toast.success(
+            isZh
+              ? `${receipt}（已通过同一意图号复核关联，未重复创建）`
+              : `${receipt} (verified by intent ID without duplicates)`
+          );
+        } else {
+          toast.success(receipt);
+        }
         return;
       }
-      // POST 可能已经受理但回执丢失，只补读对应历史，绝不重发写入。
-      for (const family of failed) {
-        void client.invalidateQueries({ queryKey: remoteMailboxKeys.refreshJobs(family) });
-      }
-      const names = failed.map((family) => remoteFamilyLabel(family, text)).join(' / ');
-      const warning = isZh ? `${names} 未确认提交，请先查看刷新任务` : `${names}: check refresh jobs before retrying`;
-      if (created.length) toast.warning(`${receipt} · ${warning}`);
+
+      const failedNames = outcomes
+        .filter((item) => item.status !== 'created' && item.status !== 'reconciled')
+        .map((item) => remoteFamilyLabel(item.family, text))
+        .join(' / ');
+      const hasConflict = outcomes.some((item) => item.status === 'conflict');
+      const warning = hasConflict
+        ? isZh
+          ? `${failedNames} 意图号参数冲突，请重新预览`
+          : `${failedNames}: intent parameter conflict, please preview again`
+        : isZh
+          ? `${failedNames} 未完成提交，请按厂商状态复核或重试`
+          : `${failedNames}: incomplete submission, review per-provider status`;
+      if (created.length > 0) toast.warning(`${receipt} · ${warning}`);
       else toast.error(warning);
     },
-    onSettled: () => { submitting.current = false; }
+    onSettled: () => {
+      submitting.current = false;
+    }
+  });
+
+  const reconcileMutation = useMutation({
+    mutationFn: async (family: RemoteFamily) => {
+      if (!lastIntent) return null;
+      const target = lastIntent.outcomes.find((item) => item.family === family);
+      if (!target) return null;
+      const updated = await reconcileOneFamily(client, family, target.ids, lastIntent.requestId);
+      return { requestId: lastIntent.requestId, updated };
+    },
+    onSuccess: (result) => {
+      if (!result) return;
+      setLastIntent((prev) => {
+        if (!prev || prev.requestId !== result.requestId) return prev;
+        return {
+          ...prev,
+          outcomes: prev.outcomes.map((item) =>
+            item.family === result.updated.family ? result.updated : item
+          )
+        };
+      });
+      const label = remoteFamilyLabel(result.updated.family, text);
+      if (result.updated.status === 'reconciled' && result.updated.job) {
+        toast.success(
+          isZh
+            ? `${label} 已按意图号关联任务 #${result.updated.job.id}，无需重复提交`
+            : `${label} attached existing job #${result.updated.job.id} without duplicating`
+        );
+      } else if (result.updated.status === 'unconfirmed_missing') {
+        toast.warning(
+          isZh
+            ? `${label} 服务端未查到该意图号任务，可使用同一意图号重试`
+            : `${label}: no server job found for this intent; you may retry with the same intent`
+        );
+      } else {
+        toast.error(
+          isZh
+            ? `${label} 复核失败，请稍后再试`
+            : `${label}: verification failed, please try again`
+        );
+      }
+    }
+  });
+
+  const retryMutation = useMutation({
+    mutationFn: async (family: RemoteFamily) => {
+      if (!lastIntent) return null;
+      const target = lastIntent.outcomes.find((item) => item.family === family);
+      if (!target) return null;
+      if (target.status !== 'rejected' && target.status !== 'unconfirmed_missing') return null;
+      const updated = await submitOneFamily(client, family, target.ids, lastIntent.requestId);
+      return { requestId: lastIntent.requestId, updated };
+    },
+    onSuccess: (result) => {
+      if (!result) return;
+      setLastIntent((prev) => {
+        if (!prev || prev.requestId !== result.requestId) return prev;
+        return {
+          ...prev,
+          outcomes: prev.outcomes.map((item) =>
+            item.family === result.updated.family ? result.updated : item
+          )
+        };
+      });
+      const label = remoteFamilyLabel(result.updated.family, text);
+      if (result.updated.status === 'created' || result.updated.status === 'reconciled') {
+        toast.success(
+          isZh
+            ? `${label} 已提交刷新任务 #${result.updated.job?.id ?? ''}`
+            : `${label} refresh job #${result.updated.job?.id ?? ''} submitted`
+        );
+      } else if (result.updated.status === 'conflict') {
+        toast.error(
+          isZh
+            ? `${label} 意图号参数冲突（IDEMPOTENCY_CONFLICT），请重新预览`
+            : `${label}: IDEMPOTENCY_CONFLICT — please start a fresh preview`
+        );
+      } else if (result.updated.status === 'rejected') {
+        toast.error(result.updated.error || (isZh ? `${label} 提交被拒绝` : `${label} submission rejected`));
+      }
+    }
   });
 
   // 同一次跨服务商提交中，先完成的任务也计入分母，直到整批结束。
-  const inLatest = (job: RemoteRefreshJob) => start.data?.created.some(
-    (item) => item.id === job.id && item.family === job.family
-  );
+  const inLatest = (job: RemoteRefreshJob) =>
+    start.data?.created.some((item) => item.id === job.id && item.family === job.family);
   const latestActive = jobs.some((job) => isRefreshJobActive(job.status) && inLatest(job));
   const shown = jobs.filter((job) => isRefreshJobActive(job.status) || (latestActive && inLatest(job)));
-  const progress = shown.reduce((sum, job) => {
-    const { done, total } = refreshJobProgress(job);
-    return {
-      done: sum.done + done,
-      total: sum.total + total,
-      succeeded: sum.succeeded + (Number(job.succeeded) || 0),
-      failed: sum.failed + (Number(job.failed) || 0)
-    };
-  }, { done: 0, total: 0, succeeded: 0, failed: 0 });
+  const progress = shown.reduce(
+    (sum, job) => {
+      const { done, total } = refreshJobProgress(job);
+      return {
+        done: sum.done + done,
+        total: sum.total + total,
+        succeeded: sum.succeeded + (Number(job.succeeded) || 0),
+        failed: sum.failed + (Number(job.failed) || 0)
+      };
+    },
+    { done: 0, total: 0, succeeded: 0, failed: 0 }
+  );
 
   const progressWithPct = shown.length
     ? {
@@ -145,13 +377,38 @@ export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
     : null;
 
   return {
-    hasHistory: jobs.length > 0 || queries.some((query) => query.isError) || Boolean(start.data?.failed.length),
+    hasHistory:
+      jobs.length > 0 ||
+      queries.some((query) => query.isError) ||
+      Boolean(lastIntent && hasAttentionOutcome(lastIntent.outcomes)),
     progress: progressWithPct,
     isPending: start.isPending,
-    submit(batches: RefreshBatch[]) {
+    isReconciling: reconcileMutation.isPending,
+    isRetrying: retryMutation.isPending,
+    lastIntent,
+    clearIntent() {
+      setLastIntent(null);
+    },
+    reconcileFamily(family: RemoteFamily) {
+      if (reconcileMutation.isPending || retryMutation.isPending) return;
+      reconcileMutation.mutate(family);
+    },
+    retryFamilyWithSameIntent(family: RemoteFamily) {
+      if (reconcileMutation.isPending || retryMutation.isPending) return;
+      retryMutation.mutate(family);
+    },
+    submit(
+      input:
+        | RefreshBatch[]
+        | { requestId?: string; scopeMode?: 'matching' | 'selected'; batches: RefreshBatch[] }
+    ) {
+      const batches = Array.isArray(input) ? input : input.batches;
+      const requestId =
+        (!Array.isArray(input) && input.requestId?.trim()) || createRefreshIntentRequestId();
+      const scopeMode = (!Array.isArray(input) && input.scopeMode) || 'selected';
       if (submitting.current || !batches.length || batches.some(({ ids }) => !ids.length)) return;
       submitting.current = true;
-      start.mutate(batches);
+      start.mutate({ requestId, scopeMode, batches });
     }
   };
 }

@@ -5,15 +5,16 @@ import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
-import { remoteMailboxKeys } from '../../remote-mailbox/remoteMailboxApi';
+import { adminRemoteInventoryT06Key } from '../api/remoteInventoryApi';
 import { AdminRemotePoolsPage } from './AdminRemotePoolsPage';
 
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 const pool = { id: 5, family: 'outlook', name: 'East', enabled: true };
 const item = {
   id: 41, pool_id: pool.id, access_mode: 'pool', address: 'pool@example.test', status: 'healthy',
-  inventory_status: 'available', provider_kind: 'microsoft_graph', family: 'outlook', access_generation: 3, has_secret: true
+  inventory_status: 'available', provider_kind: 'microsoft_graph', family: 'outlook', access_generation: 3, has_secret: true,
+  created_at: '2026-10-01T00:00:00Z'
 };
 const assigned = {
   ...item, inventory_status: 'assigned', assignment_id: 92, assignee_user_id: 15, assignment_status: 'active',
@@ -22,8 +23,22 @@ const assigned = {
 const reading = { ...assigned, inventory_status: 'reading', read_revision: crypto.randomUUID() };
 const inventory = '/api/admin/remote-inventory';
 const pools = '/api/admin/remote-pools';
+const defaultT06Query = `${inventory}?page=1&per_page=50&sort=created_at&direction=desc`;
+const defaultT06Key = adminRemoteInventoryT06Key('u1', {
+  page: 1,
+  perPage: 50,
+  sort: 'created_at',
+  direction: 'desc'
+});
 const ok = (data: unknown) => Response.json({ success: true, data });
-const list = (items: unknown[]) => ({ items, page: 1, per_page: 20, total: items.length, total_pages: 1 });
+const list = (items: unknown[]) => ({
+  items,
+  page: 1,
+  per_page: 50,
+  total: items.length,
+  total_pages: 1,
+  summary: { total: items.length, available: 0, assigned: 0, quarantined: 0, disabled: 0 }
+});
 
 function button(name: string) {
   const target = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === name);
@@ -57,16 +72,16 @@ describe('Admin inventory operations', () => {
   const writes = vi.fn<(path: string, body: unknown) => Response>();
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    window.history.replaceState({}, '', '/');
     useAppStore.setState({ language: 'zh-CN' });
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(queryKeys.me, { user: { id: 1, role: 'admin', enabled: true, admin_permissions: ['inventory'] } });
-    client.setQueryData(queryKeys.mailPlanes, { advanced_enabled: true, families: [] });
     reads.mockReset().mockImplementation(() => ok(list([reading])));
     writes.mockReset();
-    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-      if (init.method === 'POST') return writes(path, JSON.parse(String(init.body)));
-      if (path === `${inventory}?page=1&per_page=20`) return reads();
-      throw new Error('Unexpected request');
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return writes(path, JSON.parse(String(init.body)));
+      if (path === defaultT06Query) return reads();
+      throw new Error(`Unexpected request: ${path}`);
     });
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -80,7 +95,7 @@ describe('Admin inventory operations', () => {
     vi.clearAllMocks();
   });
   async function render(rows: unknown[]) {
-    client.setQueryData(remoteMailboxKeys.adminInventory(), list(rows));
+    client.setQueryData(defaultT06Key, list(rows));
     await act(async () => root.render(<QueryClientProvider client={client}><AdminRemotePoolsPage /></QueryClientProvider>));
     await settle();
   }
@@ -113,7 +128,7 @@ describe('Admin inventory operations', () => {
     expect(writes).toHaveBeenCalledExactlyOnceWith(`${inventory}/41/${verb}`, { access_generation: assigned.access_generation });
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledOnce();
-    expect(client.getQueryData(remoteMailboxKeys.adminInventory())).toEqual(list([replacement]));
+    expect(client.getQueryData(defaultT06Key)).toEqual(list([replacement]));
   });
 
   it('checks the exact read revision, confirms interruption, and requires a second action to release quarantine', async () => {
@@ -202,10 +217,10 @@ describe('Admin inventory operations', () => {
     let added = false;
     let validRequest = false;
     const transient = crypto.randomUUID();
-    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
       if (path === `${pools}?family=outlook&page=1&per_page=20`) return ok(list(created ? [pool] : []));
-      if (path === `${inventory}?pool_id=5&page=1&per_page=20` || path === `${inventory}?page=1&per_page=20`) return ok(list(added ? [item] : []));
-      if (init.method !== 'POST') throw new Error('Unexpected request');
+      if (path.startsWith(`${inventory}?`)) return ok(list(added ? [item] : []));
+      if (init?.method !== 'POST') throw new Error(`Unexpected request: ${path}`);
       routes.push(path);
       const data = JSON.parse(String(init.body));
       if (path === pools) {

@@ -629,6 +629,12 @@ func Schemas() map[string]Schema {
 			"connection_ids": Schema{"type": "array", "minItems": 1, "items": Schema{"type": "integer", "format": "uint64", "minimum": 1}},
 			"only_failed":    boolSchema(),
 			"concurrency":    integerSchema("int"),
+			"request_id": Schema{
+				"type":        "string",
+				"maxLength":   128,
+				"pattern":     "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$",
+				"description": "可选客户端幂等意图号（按 owner+family 作用域去重）；相同参数重放返回 202，异参返回 409 IDEMPOTENCY_CONFLICT。",
+			},
 		}),
 		"RemoteImportItemRequest": objectSchema([]string{"provider_kind", "address", "secret"}, map[string]any{
 			"line":          integerSchema("int32"),

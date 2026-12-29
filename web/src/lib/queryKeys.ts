@@ -73,6 +73,9 @@ export const queryKeys = {
     donateSettingsHistoryVersion: (version: number | null) =>
       ['admin-donate-rewards-settings-history', version] as const,
     mailPlanes: ['admin-mail-planes'] as const,
+    mailPlanesHistory: ['admin-mail-planes-history'] as const,
+    mailPlanesHistoryVersion: (version: number | null) =>
+      ['admin-mail-planes-history', version] as const,
     donateLedgersRoot: ['admin-donate-rewards-ledgers'] as const,
     donateLedgers: (status: string, q: string, page: number, perPage: number) => ['admin-donate-rewards-ledgers', status, q, page, perPage] as const,
     domainCheckSettings: ['admin-domain-check-settings'] as const,

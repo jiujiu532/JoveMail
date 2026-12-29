@@ -110,6 +110,9 @@ func allowUndocumentedAPIRoute(key routeKey) bool {
 	if strings.HasPrefix(key.path, "/api/admin/") {
 		return true
 	}
+	if strings.HasPrefix(key.path, "/api/app/") {
+		return true
+	}
 	if strings.HasPrefix(key.path, "/api/auth/") {
 		return true
 	}

@@ -34,6 +34,7 @@ export const ADMIN_QUERY_PERMISSION_MAP: Readonly<Record<string, AdminQueryAcces
 
   // 邮件供给与库存 (supply / inventory)
   'admin-mail-planes': { kind: 'permission', permission: 'supply' },
+  'admin-mail-planes-history': { kind: 'permission', permission: 'supply' },
   'admin-remote-inventory': { kind: 'permission', permission: 'inventory' },
   'admin-remote-inventory-messages': { kind: 'permission', permission: 'inventory' },
   'admin-remote-pools': { kind: 'permission', permission: 'inventory' },

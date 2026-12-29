@@ -300,6 +300,9 @@ func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
 				if !models.IsRemoteFamily(family) {
 					return httpStatusError{Status: http.StatusBadRequest, Message: "unknown remote family"}
 				}
+				if row.SellEnabled != nil && *row.SellEnabled && family != models.RemoteFamilyOutlook {
+					return httpStatusError{Status: http.StatusBadRequest, Message: "only outlook inventory can be enabled for sale"}
+				}
 				if row.ReclaimHours != nil && (*row.ReclaimHours < 0 || *row.ReclaimHours > maxMailboxHours) {
 					return httpStatusError{Status: http.StatusBadRequest, Message: "reclaim_hours must be between 0 and 2562047"}
 				}
@@ -468,30 +471,32 @@ func (h *Handler) getAdvancedCatalog(c *gin.Context) {
 		return
 	}
 	for _, family := range families {
-		if !family.SellEnabled {
+		// 仅 Outlook 支持库存开售；非 Outlook 类型绝不进入可购目录。
+		if family.Family != models.RemoteFamilyOutlook || !family.SellEnabled {
 			continue
 		}
 		kinds := models.ProviderKindsForFamily(family.Family)
 		if len(kinds) == 0 {
 			continue
 		}
-		item := advancedCatalogItemDTO{Family: family.Family, LeaseHours: family.ReclaimHours}
-		if family.Family == models.RemoteFamilyOutlook {
-			price, err := billing.QuoteRental(h.DB, currentUser(c).ID, family.Family, 1)
+		price, err := billing.QuoteRental(h.DB, currentUser(c).ID, family.Family, 1)
+		if err != nil {
+			walletFailure(c, err)
+			return
+		}
+		item := advancedCatalogItemDTO{
+			Family:      family.Family,
+			LeaseHours:  family.ReclaimHours,
+			UnitCents:   price.UnitCents,
+			DiscountBPS: price.DiscountBPS,
+			AmountCents: price.AmountCents,
+			SellEnabled: price.AmountCents > 0 && poolLeaseDuration(families, family.Family) > 0,
+		}
+		if item.SellEnabled {
+			item.Available, err = countAvailablePoolInventory(h.DB, family.Family)
 			if err != nil {
-				walletFailure(c, err)
+				fail(c, http.StatusInternalServerError, "inventory unavailable")
 				return
-			}
-			item.UnitCents = price.UnitCents
-			item.DiscountBPS = price.DiscountBPS
-			item.AmountCents = price.AmountCents
-			item.SellEnabled = price.AmountCents > 0 && poolLeaseDuration(families, family.Family) > 0
-			if item.SellEnabled {
-				item.Available, err = countAvailablePoolInventory(h.DB, family.Family)
-				if err != nil {
-					fail(c, http.StatusInternalServerError, "inventory unavailable")
-					return
-				}
 			}
 		}
 		items = append(items, item)

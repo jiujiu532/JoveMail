@@ -4942,6 +4942,11 @@ func loadHTTPTestDBTemplate() ([]byte, error) {
 			httpTestDBTemplateErr = err
 			return
 		}
+		if err := jovedb.EnsureRemoteRefreshIdempotencySchema(db); err != nil {
+			_ = sqlDB.Close()
+			httpTestDBTemplateErr = err
+			return
+		}
 		if err := jovedb.EnsureEntitlementSchema(db); err != nil {
 			_ = sqlDB.Close()
 			httpTestDBTemplateErr = err

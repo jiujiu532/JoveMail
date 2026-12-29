@@ -20,6 +20,8 @@ const (
 	ErrorCodeVersionConflict = "VERSION_CONFLICT"
 	// ErrorCodeEpayInFlightOrders 表示存在待支付或处于 30h 回调补偿期内的易支付订单，禁止变更易支付配置。
 	ErrorCodeEpayInFlightOrders = "EPAY_IN_FLIGHT_ORDERS"
+	// ErrorCodeIdempotencyConflict 表示相同幂等意图号携带了不同的请求参数指纹。
+	ErrorCodeIdempotencyConflict = "IDEMPOTENCY_CONFLICT"
 )
 
 const (
@@ -159,6 +161,19 @@ func InternalContractRoutes() []InternalRouteSpec {
 			Description:    "返回站点安装态及当前用户有效角色、管理权限和 authz_revision。",
 			ResponseSchema: "EnvelopeAuthMe",
 			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:                     "externalAccountsRefreshPreview",
+			Method:                 http.MethodPost,
+			Path:                   "/api/app/external-accounts/refresh-preview",
+			Domain:                 "remote_mail",
+			Tag:                    TagConsoleSession,
+			Summary:                "预览外部账号批量刷新范围",
+			Description:            "仅按本人自绑外部账号（self_bound）与厂商分组返回范围预览；超过单批上限（50）时标记 exceeds_single_batch 且不开启跨页新执行。",
+			RequireConsoleContract: true,
+			RequestSchema:          "ExternalAccountsRefreshPreviewRequest",
+			ResponseSchema:         "EnvelopeExternalAccountsRefreshPreview",
+			SuccessStatus:          http.StatusOK,
 		},
 		// Root 专属版本更新检查
 		{
@@ -788,7 +803,31 @@ func InternalContractRoutes() []InternalRouteSpec {
 		// Inventory（10 条）
 		adminRoute("adminListRemotePools", http.MethodGet, "/api/admin/remote-pools", "admin_domain", models.AdminInventory, "查询号池列表"),
 		adminRoute("adminCreateRemotePool", http.MethodPost, "/api/admin/remote-pools", "admin_domain", models.AdminInventory, "创建远程号池"),
-		adminRoute("adminListRemoteInventory", http.MethodGet, "/api/admin/remote-inventory", "admin_domain", models.AdminInventory, "查询号池库存"),
+		{
+			ID:          "adminListRemoteInventory",
+			Method:      http.MethodGet,
+			Path:        "/api/admin/remote-inventory",
+			Domain:      "admin_domain",
+			Tag:         TagConsoleAdmin,
+			Summary:     "查询号池库存",
+			Description: "T06 标准分页（默认 50，最大 500）、多维筛选与排序，并在同一只读视图下返回全量状态汇总 summary。",
+			AdminScope:  models.AdminInventory,
+			Parameters: []Parameter{
+				queryParam("page", "页码，从 1 开始。", integerSchema("int32"), false, 1),
+				queryParam("per_page", "每页条数，默认 50，允许 1..500（标准档位 50/200/500）。", integerSchema("int32"), false, 50),
+				queryParam("family", "厂商过滤：all|gmail|outlook。", Schema{"type": "string", "enum": []string{"all", "gmail", "outlook"}}, false, "all"),
+				queryParam("pool_id", "号池 ID（正整数）。", integerSchema("uint64"), false, ""),
+				queryParam("inventory_status", "库存状态：all|available|assigned|reading|handover|revoking|quarantined|disabled。", Schema{"type": "string", "enum": []string{"all", "available", "assigned", "reading", "handover", "revoking", "quarantined", "quarantine", "disabled", "retired", "expired"}}, false, "all"),
+				queryParam("user_id", "当前承租用户 ID（正整数）。", integerSchema("uint64"), false, ""),
+				queryParam("created_from", "创建时间起点（RFC3339 含时区）。", stringSchema("date-time"), false, ""),
+				queryParam("created_before", "创建时间上界（RFC3339 含时区，开区间）。", stringSchema("date-time"), false, ""),
+				queryParam("q", "搜索邮箱地址、展示名、号池名或精确 ID/号池 ID。", stringSchema(""), false, ""),
+				queryParam("sort", "排序键：created_at|email|inventory_status|access_generation|id。", Schema{"type": "string", "enum": []string{"created_at", "email", "inventory_status", "access_generation", "id"}}, false, "created_at"),
+				queryParam("direction", "排序方向：asc|desc。", Schema{"type": "string", "enum": []string{"asc", "desc"}}, false, "desc"),
+			},
+			ResponseSchema: "EnvelopeAdminRemoteInventoryPage",
+			SuccessStatus:  http.StatusOK,
+		},
 		adminRoute("adminImportRemoteInventory", http.MethodPost, "/api/admin/remote-inventory", "admin_domain", models.AdminInventory, "导入号池库存"),
 		adminRoute("adminAssignRemoteInventory", http.MethodPost, "/api/admin/remote-inventory/{id}/assign", "admin_domain", models.AdminInventory, "分配号池库存"),
 		adminRoute("adminReturnRemoteInventory", http.MethodPost, "/api/admin/remote-inventory/{id}/return", "admin_domain", models.AdminInventory, "归还号池库存"),
@@ -2436,5 +2475,84 @@ func internalContractSchemas() map[string]Schema {
 			"total":       integerSchema("int64"),
 			"total_pages": integerSchema("int32"),
 		}),
+		"AdminRemoteInventorySummary": objectSchema([]string{"total", "available", "assigned", "quarantined", "disabled"}, map[string]any{
+			"total":       integerSchema("int64"),
+			"available":   integerSchema("int64"),
+			"assigned":    integerSchema("int64"),
+			"quarantined": integerSchema("int64"),
+			"disabled":    integerSchema("int64"),
+		}),
+		"AdminRemoteInventoryItem": objectSchema([]string{
+			"id", "pool_id", "family", "provider_kind", "address", "display_name",
+			"status", "inventory_status", "access_mode", "access_generation", "has_secret",
+			"created_at", "updated_at",
+		}, map[string]any{
+			"id":                integerSchema("uint64"),
+			"pool_id":           integerSchema("uint64"),
+			"family":            stringSchema(""),
+			"provider_kind":     stringSchema(""),
+			"address":           stringSchema(""),
+			"display_name":      stringSchema(""),
+			"status":            stringSchema(""),
+			"inventory_status":  stringSchema(""),
+			"access_mode":       stringSchema(""),
+			"access_generation": integerSchema("uint64"),
+			"read_revision":     stringSchema(""),
+			"has_secret":        boolSchema(),
+			"last_sync_at":      nullable(stringSchema("date-time")),
+			"last_error":        stringSchema(""),
+			"assignee_user_id":  nullable(integerSchema("uint64")),
+			"assignment_id":     nullable(integerSchema("uint64")),
+			"assignment_status": stringSchema(""),
+			"assigned_at":       nullable(stringSchema("date-time")),
+			"expires_at":        nullable(stringSchema("date-time")),
+			"created_at":        stringSchema("date-time"),
+			"updated_at":        stringSchema("date-time"),
+		}),
+		"AdminRemoteInventoryPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AdminRemoteInventoryItem")),
+			"page":        integerSchema("int32"),
+			"per_page":    integerSchema("int32"),
+			"total":       integerSchema("int64"),
+			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AdminRemoteInventorySummary"),
+		}),
+		"EnvelopeAdminRemoteInventoryPage": internalEnvelope(schemaRef("AdminRemoteInventoryPage")),
+		"ExternalAccountsRefreshPreviewRequest": objectSchema([]string{"scope_mode"}, map[string]any{
+			"scope_mode": Schema{"type": "string", "enum": []string{"matching", "selected"}},
+			"connection_ids": Schema{
+				"type":     "array",
+				"maxItems": 500,
+				"items":    integerSchema("uint64"),
+			},
+			"family":         Schema{"type": "string", "enum": []string{"", "all", "gmail", "outlook"}},
+			"group_id":       nullable(integerSchema("uint64")),
+			"ungrouped":      boolSchema(),
+			"tag_id":         nullable(integerSchema("uint64")),
+			"status":         Schema{"type": "string", "enum": []string{"", "all", "healthy", "reauth", "error", "ok", "paused", "syncing"}},
+			"only_failed":    boolSchema(),
+			"q":              stringSchema(""),
+			"created_from":   stringSchema("date-time"),
+			"created_before": stringSchema("date-time"),
+		}),
+		"ExternalAccountsRefreshPreviewGroup": objectSchema([]string{"family", "eligible_count", "connection_ids", "exceeds_single_batch"}, map[string]any{
+			"family":               Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
+			"eligible_count":       integerSchema("int32"),
+			"connection_ids":       arraySchema(integerSchema("uint64")),
+			"exceeds_single_batch": boolSchema(),
+		}),
+		"ExternalAccountsRefreshPreviewResponse": objectSchema([]string{
+			"scope_mode", "total_matched", "eligible_count", "rejected_count",
+			"cross_page_execution_supported", "max_batch_size", "groups",
+		}, map[string]any{
+			"scope_mode":                     Schema{"type": "string", "enum": []string{"matching", "selected"}},
+			"total_matched":                  integerSchema("int32"),
+			"eligible_count":                 integerSchema("int32"),
+			"rejected_count":                 integerSchema("int32"),
+			"cross_page_execution_supported": boolSchema(),
+			"max_batch_size":                 integerSchema("int32"),
+			"groups":                         arraySchema(schemaRef("ExternalAccountsRefreshPreviewGroup")),
+		}),
+		"EnvelopeExternalAccountsRefreshPreview": internalEnvelope(schemaRef("ExternalAccountsRefreshPreviewResponse")),
 	}
 }

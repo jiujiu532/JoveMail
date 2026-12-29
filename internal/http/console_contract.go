@@ -20,6 +20,8 @@ const (
 	ErrorCodeVersionConflict = apispec.ErrorCodeVersionConflict
 	// ErrorCodeEpayInFlightOrders 表示存在未完成或处于回调补偿期内的易支付订单，禁止修改易支付配置。
 	ErrorCodeEpayInFlightOrders = apispec.ErrorCodeEpayInFlightOrders
+	// ErrorCodeIdempotencyConflict 表示相同幂等意图号携带了不同的请求参数指纹。
+	ErrorCodeIdempotencyConflict = apispec.ErrorCodeIdempotencyConflict
 )
 
 const consoleContractMismatchMessage = "client version mismatch, please refresh the page"

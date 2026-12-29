@@ -11,13 +11,17 @@ import {
 } from '../../api';
 import { partialImportCount } from './syncOutcome';
 import {
+  IDEMPOTENCY_CONFLICT_CODE,
   createRemoteRefreshJob,
+  createRemoteRefreshJobWithReceipt,
   deleteAdminRemoteInventoryMessage,
   exportSelectedRemoteConnections,
   getRemoteRefreshJob,
+  isRefreshIdempotencyConflictError,
   listAdminRemoteInventory,
   listRemoteRefreshJobs,
   listRemoteRefreshLogs,
+  previewExternalAccountsRefresh,
   pullAllRemoteMessages,
   purchaseAdvancedCatalog,
   remoteMailboxKeys,
@@ -211,6 +215,124 @@ describe('remote refresh wrappers send family', () => {
     expect(streamUrl).toContain('family=gmail');
     // Wrong-family job frame is dropped; matching job + done remain.
     expect(events).toEqual(['job:gmail', 'done:gmail']);
+  });
+
+  it('calls POST /api/app/external-accounts/refresh-preview with scope filters', async () => {
+    const previewPayload = {
+      scope_mode: 'matching' as const,
+      total_matched: 150,
+      eligible_count: 148,
+      rejected_count: 2,
+      cross_page_execution_supported: false,
+      max_batch_size: 50,
+      groups: [
+        { family: 'outlook' as const, eligible_count: 100, connection_ids: [1, 2], exceeds_single_batch: true },
+        { family: 'gmail' as const, eligible_count: 48, connection_ids: [3], exceeds_single_batch: false }
+      ]
+    };
+    const fetchMock = vi.fn<Window['fetch']>().mockResolvedValueOnce(
+      jsonResponse({ success: true, data: previewPayload })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await previewExternalAccountsRefresh({
+      scope_mode: 'matching',
+      status: 'error',
+      q: 'vip',
+      created_from: '2026-12-01T00:00:00Z',
+      created_before: '2026-12-29T00:00:00Z'
+    });
+
+    expect(result).toEqual(previewPayload);
+    expect(requestUrl(fetchMock.mock.calls[0])).toBe('/api/app/external-accounts/refresh-preview');
+    expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      scope_mode: 'matching',
+      status: 'error',
+      q: 'vip',
+      created_from: '2026-12-01T00:00:00Z',
+      created_before: '2026-12-29T00:00:00Z'
+    });
+  });
+
+  it('forwards request_id on createRemoteRefreshJobWithReceipt, unwraps { job, idempotent }, and identifies 409 IDEMPOTENCY_CONFLICT', async () => {
+    const fetchMock = vi
+      .fn<Window['fetch']>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            success: true,
+            data: {
+              job: {
+                id: 88,
+                family: 'gmail',
+                request_id: 'intent-1',
+                status: 'running',
+                total: 2,
+                succeeded: 0,
+                failed: 0,
+                concurrency: 20
+              },
+              idempotent: true
+            }
+          },
+          { status: 202 }
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            success: false,
+            error: 'idempotency conflict',
+            code: IDEMPOTENCY_CONFLICT_CODE
+          },
+          { status: 409 }
+        )
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const receipt = await createRemoteRefreshJobWithReceipt({
+      family: 'gmail',
+      connection_ids: [1, 2],
+      request_id: 'intent-1'
+    });
+    expect(receipt.idempotent).toBe(true);
+    expect(receipt.job.id).toBe(88);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      family: 'gmail',
+      only_failed: false,
+      connection_ids: [1, 2],
+      request_id: 'intent-1'
+    });
+
+    await expect(
+      createRemoteRefreshJobWithReceipt({
+        family: 'gmail',
+        connection_ids: [1, 3],
+        request_id: 'intent-1'
+      })
+    ).rejects.toSatisfy((err: unknown) => isRefreshIdempotencyConflictError(err));
+  });
+
+  it('passes request_id on listRemoteRefreshJobs and strictly filters out wrong-family rows', async () => {
+    const fetchMock = vi.fn<Window['fetch']>().mockResolvedValueOnce(
+      jsonResponse({
+        success: true,
+        data: [
+          { id: 51, family: 'gmail', request_id: 'intent-xyz', status: 'running', total: 1, succeeded: 0, failed: 0, concurrency: 20 },
+          { id: 52, family: 'outlook', request_id: 'intent-xyz', status: 'running', total: 1, succeeded: 0, failed: 0, concurrency: 20 }
+        ]
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const jobs = await listRemoteRefreshJobs('gmail', 10, 'intent-xyz');
+    const url = requestUrl(fetchMock.mock.calls[0]);
+    expect(url).toContain('/api/remote-connections/refresh-jobs?');
+    expect(url).toContain('family=gmail');
+    expect(url).toContain('limit=10');
+    expect(url).toContain('request_id=intent-xyz');
+    expect(jobs.map((job) => job.id)).toEqual([51]);
   });
 });
 

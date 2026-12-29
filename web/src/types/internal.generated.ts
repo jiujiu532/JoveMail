@@ -885,7 +885,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查询号池库存 */
+        /**
+         * 查询号池库存
+         * @description T06 标准分页（默认 50，最大 500）、多维筛选与排序，并在同一只读视图下返回全量状态汇总 summary。
+         */
         get: operations["adminListRemoteInventory"];
         put?: never;
         /** 导入号池库存 */
@@ -1487,6 +1490,26 @@ export interface paths {
         put?: never;
         /** 禁用 Webhook */
         post: operations["adminDisableWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/external-accounts/refresh-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 预览外部账号批量刷新范围
+         * @description 仅按本人自绑外部账号（self_bound）与厂商分组返回范围预览；超过单批上限（50）时标记 exceeds_single_batch 且不开启跨页新执行。
+         */
+        post: operations["externalAccountsRefreshPreview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2493,6 +2516,63 @@ export interface components {
             smtp_security?: "none" | "starttls" | "tls";
             smtp_username?: string;
         };
+        AdminRemoteInventoryItem: {
+            /** Format: uint64 */
+            access_generation: number;
+            access_mode: string;
+            address: string;
+            /** Format: date-time */
+            assigned_at?: string | null;
+            /** Format: uint64 */
+            assignee_user_id?: number | null;
+            /** Format: uint64 */
+            assignment_id?: number | null;
+            assignment_status?: string;
+            /** Format: date-time */
+            created_at: string;
+            display_name: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            family: string;
+            has_secret: boolean;
+            /** Format: uint64 */
+            id: number;
+            inventory_status: string;
+            last_error?: string;
+            /** Format: date-time */
+            last_sync_at?: string | null;
+            /** Format: uint64 */
+            pool_id: number;
+            provider_kind: string;
+            read_revision?: string;
+            status: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AdminRemoteInventoryPage: {
+            items: components["schemas"]["AdminRemoteInventoryItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminRemoteInventorySummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminRemoteInventorySummary: {
+            /** Format: int64 */
+            assigned: number;
+            /** Format: int64 */
+            available: number;
+            /** Format: int64 */
+            disabled: number;
+            /** Format: int64 */
+            quarantined: number;
+            /** Format: int64 */
+            total: number;
+        };
         AdminRescheduleDiffItem: {
             action: string;
             /** Format: uint64 */
@@ -3216,6 +3296,13 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeAdminRemoteInventoryPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminRemoteInventoryPage"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminTransactionDetail: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -3293,6 +3380,13 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeExternalAccountsRefreshPreview: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["ExternalAccountsRefreshPreviewResponse"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeMailPlanesHistoryDetail: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -3320,6 +3414,48 @@ export interface components {
             data: components["schemas"]["VersionCheckData"];
             error: string | null;
             success: boolean;
+        };
+        ExternalAccountsRefreshPreviewGroup: {
+            connection_ids: number[];
+            /** Format: int32 */
+            eligible_count: number;
+            exceeds_single_batch: boolean;
+            /** @enum {string} */
+            family: "gmail" | "outlook";
+        };
+        ExternalAccountsRefreshPreviewRequest: {
+            connection_ids?: number[];
+            /** Format: date-time */
+            created_before?: string;
+            /** Format: date-time */
+            created_from?: string;
+            /** @enum {string} */
+            family?: "" | "all" | "gmail" | "outlook";
+            /** Format: uint64 */
+            group_id?: number | null;
+            only_failed?: boolean;
+            q?: string;
+            /** @enum {string} */
+            scope_mode: "matching" | "selected";
+            /** @enum {string} */
+            status?: "" | "all" | "healthy" | "reauth" | "error" | "ok" | "paused" | "syncing";
+            /** Format: uint64 */
+            tag_id?: number | null;
+            ungrouped?: boolean;
+        };
+        ExternalAccountsRefreshPreviewResponse: {
+            cross_page_execution_supported: boolean;
+            /** Format: int32 */
+            eligible_count: number;
+            groups: components["schemas"]["ExternalAccountsRefreshPreviewGroup"][];
+            /** Format: int32 */
+            max_batch_size: number;
+            /** Format: int32 */
+            rejected_count: number;
+            /** @enum {string} */
+            scope_mode: "matching" | "selected";
+            /** Format: int32 */
+            total_matched: number;
         };
         MailPlanesHistoryDetail: {
             actor_email: string;
@@ -7619,7 +7755,63 @@ export interface operations {
     };
     adminListRemoteInventory: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码，从 1 开始。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数，默认 50，允许 1..500（标准档位 50/200/500）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 厂商过滤：all|gmail|outlook。
+                 * @example all
+                 */
+                family?: "all" | "gmail" | "outlook";
+                /**
+                 * @description 号池 ID（正整数）。
+                 * @example
+                 */
+                pool_id?: number;
+                /**
+                 * @description 库存状态：all|available|assigned|reading|handover|revoking|quarantined|disabled。
+                 * @example all
+                 */
+                inventory_status?: "all" | "available" | "assigned" | "reading" | "handover" | "revoking" | "quarantined" | "quarantine" | "disabled" | "retired" | "expired";
+                /**
+                 * @description 当前承租用户 ID（正整数）。
+                 * @example
+                 */
+                user_id?: number;
+                /**
+                 * @description 创建时间起点（RFC3339 含时区）。
+                 * @example
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间上界（RFC3339 含时区，开区间）。
+                 * @example
+                 */
+                created_before?: string;
+                /**
+                 * @description 搜索邮箱地址、展示名、号池名或精确 ID/号池 ID。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 排序键：created_at|email|inventory_status|access_generation|id。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "email" | "inventory_status" | "access_generation" | "id";
+                /**
+                 * @description 排序方向：asc|desc。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7632,7 +7824,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminRemoteInventoryPage"];
                 };
             };
             /** @description 请求参数错误 */
@@ -10278,6 +10470,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    externalAccountsRefreshPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalAccountsRefreshPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeExternalAccountsRefreshPreview"];
                 };
             };
             /** @description 请求参数错误 */

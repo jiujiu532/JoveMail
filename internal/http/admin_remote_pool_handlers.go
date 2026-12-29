@@ -214,71 +214,235 @@ func (h *Handler) createAdminRemotePool(c *gin.Context) {
 	created(c, toAdminRemotePoolDTO(row))
 }
 
-func (h *Handler) listAdminRemoteInventory(c *gin.Context) {
-	if _, ok := h.requireAdminSession(c); !ok {
-		return
+type adminRemoteInventorySummaryDTO struct {
+	Total       int64 `json:"total"`
+	Available   int64 `json:"available"`
+	Assigned    int64 `json:"assigned"`
+	Quarantined int64 `json:"quarantined"`
+	Disabled    int64 `json:"disabled"`
+}
+
+type adminRemoteInventoryListResponse struct {
+	Items      []adminRemoteInventoryItem     `json:"items"`
+	Page       int                            `json:"page"`
+	PerPage    int                            `json:"per_page"`
+	Total      int64                          `json:"total"`
+	TotalPages int                            `json:"total_pages"`
+	Summary    adminRemoteInventorySummaryDTO `json:"summary"`
+}
+
+type adminRemoteInventoryFilter struct {
+	Family          string
+	PoolID          *uint
+	InventoryStatus string
+	UserID          *uint
+	CreatedFrom     *time.Time
+	CreatedBefore   *time.Time
+	Q               string
+	Sort            string
+	Direction       string
+}
+
+func parseAdminRemoteInventoryQuery(c *gin.Context) (int, int, adminRemoteInventoryFilter, error) {
+	spec := adminRemoteInventoryDatasetSpec
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return 0, 0, adminRemoteInventoryFilter{}, err
 	}
-	query := h.DB.Model(&models.RemoteConnection{}).
-		Where("access_mode = ?", models.RemoteAccessModePool).
-		Preload("Pool")
+	perPage, err := parseConsolePerPage(c.Query("per_page"), spec)
+	if err != nil {
+		return 0, 0, adminRemoteInventoryFilter{}, err
+	}
+	family, err := parseConsoleEnumFilter("family", c.Query("family"), spec)
+	if err != nil {
+		return 0, 0, adminRemoteInventoryFilter{}, err
+	}
+	inventoryStatus, err := parseConsoleEnumFilter("inventory_status", c.Query("inventory_status"), spec)
+	if err != nil {
+		return 0, 0, adminRemoteInventoryFilter{}, err
+	}
+	var poolIDPtr *uint
 	if poolIDRaw := strings.TrimSpace(c.Query("pool_id")); poolIDRaw != "" {
-		poolID, err := auth.ParseUintID(poolIDRaw)
-		if err != nil {
-			fail(c, http.StatusBadRequest, "invalid pool_id")
-			return
+		poolID, parseErr := auth.ParseUintID(poolIDRaw)
+		if parseErr != nil {
+			return 0, 0, adminRemoteInventoryFilter{}, errors.New("invalid pool_id")
 		}
-		query = query.Where("pool_id = ?", poolID)
+		poolIDPtr = &poolID
 	}
-	if family := strings.TrimSpace(c.Query("family")); family != "" {
-		if !models.IsRemoteFamily(family) {
-			fail(c, http.StatusBadRequest, "unknown remote family")
-			return
-		}
-		kinds := models.ProviderKindsForFamily(family)
-		if len(kinds) == 0 {
-			fail(c, http.StatusBadRequest, "unknown remote family")
-			return
-		}
-		query = query.Where("provider_kind IN ?", kinds)
-	}
-	if status := strings.TrimSpace(c.Query("inventory_status")); status != "" {
-		query = query.Where("inventory_status = ?", status)
-	}
+	var userIDPtr *uint
 	if userIDRaw := strings.TrimSpace(c.Query("user_id")); userIDRaw != "" {
-		userID, err := auth.ParseUintID(userIDRaw)
-		if err != nil {
-			fail(c, http.StatusBadRequest, "invalid user_id")
-			return
+		userID, parseErr := auth.ParseUintID(userIDRaw)
+		if parseErr != nil {
+			return 0, 0, adminRemoteInventoryFilter{}, errors.New("invalid user_id")
 		}
-		query = query.Where("id IN (?)", models.ScopeActivePoolAssignments(h.DB, time.Now()).Select("remote_connection_id").Where("user_id = ?", userID))
+		userIDPtr = &userID
 	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 20, 100)
-	var total int64
-	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), spec)
+	if err != nil {
+		return 0, 0, adminRemoteInventoryFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return 0, 0, adminRemoteInventoryFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), spec)
+	if err != nil {
+		return 0, 0, adminRemoteInventoryFilter{}, err
+	}
+	return page, perPage, adminRemoteInventoryFilter{
+		Family:          family,
+		PoolID:          poolIDPtr,
+		InventoryStatus: inventoryStatus,
+		UserID:          userIDPtr,
+		CreatedFrom:     fromTime,
+		CreatedBefore:   beforeTime,
+		Q:               q,
+		Sort:            sortKey,
+		Direction:       direction,
+	}, nil
+}
+
+func buildAdminRemoteInventoryQuery(tx *gorm.DB, filter adminRemoteInventoryFilter, now time.Time) *gorm.DB {
+	query := tx.Model(&models.RemoteConnection{}).
+		Where("remote_connections.access_mode = ?", models.RemoteAccessModePool)
+	if filter.PoolID != nil {
+		query = query.Where("remote_connections.pool_id = ?", *filter.PoolID)
+	}
+	if filter.Family != "" {
+		kinds := models.ProviderKindsForFamily(filter.Family)
+		query = query.Where("remote_connections.provider_kind IN ?", kinds)
+	}
+	if filter.InventoryStatus != "" {
+		switch filter.InventoryStatus {
+		case models.RemotePoolInventoryAvailable:
+			query = query.Where("remote_connections.inventory_status = ?", models.RemotePoolInventoryAvailable)
+		case models.RemotePoolInventoryAssigned:
+			query = query.Where("remote_connections.inventory_status IN ?", []string{
+				models.RemotePoolInventoryAssigned,
+				models.RemotePoolInventoryReading,
+				models.RemotePoolInventoryHandover,
+				models.RemotePoolInventoryRevoking,
+			})
+		case models.RemotePoolInventoryReading, models.RemotePoolInventoryHandover, models.RemotePoolInventoryRevoking:
+			query = query.Where("remote_connections.inventory_status = ?", filter.InventoryStatus)
+		case "quarantined", models.RemotePoolInventoryQuarantine:
+			query = query.Where("remote_connections.inventory_status IN ?", []string{
+				models.RemotePoolInventoryQuarantine,
+				"quarantined",
+			})
+		case "disabled", models.RemotePoolInventoryRetired, models.RemotePoolInventoryExpired:
+			query = query.Where("remote_connections.inventory_status IN ?", []string{
+				"disabled",
+				models.RemotePoolInventoryRetired,
+				models.RemotePoolInventoryExpired,
+			})
+		}
+	}
+	if filter.UserID != nil {
+		query = query.Where("remote_connections.id IN (?)", models.ScopeActivePoolAssignments(tx, now).Select("remote_connection_id").Where("user_id = ?", *filter.UserID))
+	}
+	query = applyConsoleTimeRange(query, "remote_connections.created_at", filter.CreatedFrom, filter.CreatedBefore)
+	if filter.Q != "" {
+		like := likeContainsLiteral(strings.ToLower(filter.Q))
+		cond := "(LOWER(remote_connections.address) LIKE ?" + likeEscapeClause +
+			" OR LOWER(remote_connections.display_name) LIKE ?" + likeEscapeClause +
+			" OR EXISTS (SELECT 1 FROM remote_pools WHERE remote_pools.id = remote_connections.pool_id AND LOWER(remote_pools.name) LIKE ?" + likeEscapeClause + ")"
+		args := []any{like, like, like}
+		if idVal, okID := parseConsolePositiveInt64(filter.Q); okID {
+			cond += " OR remote_connections.id = ? OR remote_connections.pool_id = ?"
+			args = append(args, idVal, idVal)
+		}
+		cond += ")"
+		query = query.Where(cond, args...)
+	}
+	return query
+}
+
+func applyAdminRemoteInventoryOrder(tx *gorm.DB, sortKey, direction string) *gorm.DB {
+	dir := "DESC"
+	if direction == "asc" {
+		dir = "ASC"
+	}
+	switch sortKey {
+	case "email":
+		return tx.Order("LOWER(remote_connections.address) " + dir + ", remote_connections.id " + dir)
+	case "inventory_status":
+		return tx.Order("remote_connections.inventory_status " + dir + ", remote_connections.id " + dir)
+	case "access_generation":
+		return tx.Order("remote_connections.access_generation " + dir + ", remote_connections.id " + dir)
+	case "id":
+		return tx.Order("remote_connections.id " + dir)
+	default:
+		return tx.Order(consoleTimestampOrderExpr(tx, "remote_connections.created_at") + " " + dir + ", remote_connections.id " + dir)
+	}
+}
+
+func (h *Handler) listAdminRemoteInventory(c *gin.Context) {
+	if _, okSession := h.requireAdminSession(c); !okSession {
+		return
+	}
+	page, perPage, filter, err := parseAdminRemoteInventoryQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	now := h.now().UTC()
+	var (
+		total      int64
+		totalPages int
+		summary    adminRemoteInventorySummaryDTO
+		items      []adminRemoteInventoryItem
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := buildAdminRemoteInventoryQuery(tx, filter, now)
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"COUNT(*) AS total, "+
+					"COALESCE(SUM(CASE WHEN remote_connections.inventory_status = ? THEN 1 ELSE 0 END), 0) AS available, "+
+					"COALESCE(SUM(CASE WHEN remote_connections.inventory_status IN (?, ?, ?, ?) THEN 1 ELSE 0 END), 0) AS assigned, "+
+					"COALESCE(SUM(CASE WHEN remote_connections.inventory_status IN (?, ?) THEN 1 ELSE 0 END), 0) AS quarantined, "+
+					"COALESCE(SUM(CASE WHEN remote_connections.inventory_status IN (?, ?, ?) THEN 1 ELSE 0 END), 0) AS disabled",
+				models.RemotePoolInventoryAvailable,
+				models.RemotePoolInventoryAssigned, models.RemotePoolInventoryReading, models.RemotePoolInventoryHandover, models.RemotePoolInventoryRevoking,
+				models.RemotePoolInventoryQuarantine, "quarantined",
+				"disabled", models.RemotePoolInventoryRetired, models.RemotePoolInventoryExpired,
+			).
+			Scan(&summary).Error; err != nil {
+			return err
+		}
+		total = summary.Total
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			items = []adminRemoteInventoryItem{}
+			return nil
+		}
+		var rows []models.RemoteConnection
+		if err := applyAdminRemoteInventoryOrder(base.Session(&gorm.Session{}).Preload("Pool"), filter.Sort, filter.Direction).
+			Offset((page - 1) * perPage).
+			Limit(perPage).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		assignments := loadActiveAssignmentsByConnectionAt(tx, rows, now)
+		items = make([]adminRemoteInventoryItem, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, toAdminRemoteInventoryItem(row, assignments[row.ID]))
+		}
+		return nil
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
 		return
 	}
-	totalPages := pageCount(total, perPage)
-	if page > totalPages {
-		page = totalPages
-	}
-	var rows []models.RemoteConnection
-	if err := query.Order("id desc").Offset((page - 1) * perPage).Limit(perPage).Find(&rows).Error; err != nil {
-		fail(c, http.StatusInternalServerError, "failed to process remote inventory")
-		return
-	}
-	assignments := loadActiveAssignmentsByConnection(h.DB, rows)
-	items := make([]adminRemoteInventoryItem, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, toAdminRemoteInventoryItem(row, assignments[row.ID]))
-	}
-	ok(c, paginatedResponse[adminRemoteInventoryItem]{
+	ok(c, adminRemoteInventoryListResponse{
 		Items:      items,
 		Page:       page,
 		PerPage:    perPage,
 		Total:      total,
 		TotalPages: totalPages,
+		Summary:    summary,
 	})
 }
 
@@ -541,6 +705,10 @@ func reloadAdminPoolConnection(db *gorm.DB, id uint) *models.RemoteConnection {
 }
 
 func loadActiveAssignmentsByConnection(db *gorm.DB, rows []models.RemoteConnection) map[uint]*models.RemotePoolAssignment {
+	return loadActiveAssignmentsByConnectionAt(db, rows, time.Now())
+}
+
+func loadActiveAssignmentsByConnectionAt(db *gorm.DB, rows []models.RemoteConnection, now time.Time) map[uint]*models.RemotePoolAssignment {
 	out := make(map[uint]*models.RemotePoolAssignment, len(rows))
 	if len(rows) == 0 {
 		return out
@@ -550,7 +718,7 @@ func loadActiveAssignmentsByConnection(db *gorm.DB, rows []models.RemoteConnecti
 		ids = append(ids, row.ID)
 	}
 	var assignments []models.RemotePoolAssignment
-	if err := models.ScopeActivePoolAssignments(db, time.Now()).Where("remote_connection_id IN ?", ids).
+	if err := models.ScopeActivePoolAssignments(db, now).Where("remote_connection_id IN ?", ids).
 		Find(&assignments).Error; err != nil {
 		return out
 	}

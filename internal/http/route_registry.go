@@ -288,6 +288,7 @@ var routeContracts = []RouteContract{
 	sessionRoute(http.MethodPost, "/api/remote-connections/refresh-jobs/{id}/stop", "remote_mail"),
 	sessionRoute(http.MethodGet, "/api/remote-connections/refresh-jobs/{id}/stream", "remote_mail"),
 	sessionRoute(http.MethodGet, "/api/remote-connections/refresh-logs", "remote_mail"),
+	sessionRoute(http.MethodPost, "/api/app/external-accounts/refresh-preview", "remote_mail"),
 	sessionRoute(http.MethodPatch, "/api/remote-connections/{id}", "remote_mail"),
 	sessionRoute(http.MethodDelete, "/api/remote-connections/{id}", "remote_mail"),
 	sessionRoute(http.MethodPost, "/api/remote-connections/{id}/sync", "remote_mail"),

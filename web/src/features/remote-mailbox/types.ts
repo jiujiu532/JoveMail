@@ -115,6 +115,7 @@ export type RemoteRefreshJob = {
   id: number;
   owner_id?: number;
   family?: RemoteFamily | string;
+  request_id?: string;
   status: RemoteRefreshJobStatus;
   total: number;
   succeeded: number;
@@ -146,6 +147,43 @@ export type CreateRemoteRefreshJobInput = {
   connection_ids?: number[];
   only_failed?: boolean;
   concurrency?: number;
+  request_id?: string;
+};
+
+export type CreateRemoteRefreshJobResponse = {
+  job: RemoteRefreshJob;
+  idempotent?: boolean;
+};
+
+export type ExternalRefreshPreviewRequest = {
+  scope_mode: 'matching' | 'selected';
+  connection_ids?: number[];
+  family?: string;
+  group_id?: number | null;
+  ungrouped?: boolean;
+  tag_id?: number | null;
+  status?: string;
+  only_failed?: boolean;
+  q?: string;
+  created_from?: string;
+  created_before?: string;
+};
+
+export type ExternalRefreshPreviewGroup = {
+  family: RemoteFamily;
+  eligible_count: number;
+  connection_ids: number[];
+  exceeds_single_batch: boolean;
+};
+
+export type ExternalRefreshPreviewResponse = {
+  scope_mode: 'matching' | 'selected';
+  total_matched: number;
+  eligible_count: number;
+  rejected_count: number;
+  cross_page_execution_supported: boolean;
+  max_batch_size: number;
+  groups: ExternalRefreshPreviewGroup[];
 };
 
 export type RemoteRefreshStreamEvent =
